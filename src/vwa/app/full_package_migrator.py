@@ -1,12 +1,6 @@
 """Standalone 2-hop Full-Package Downloader & Auto-Migrator for VWA (100% stdlib, zero Qt/Tkinter)."""
 from __future__ import annotations
 
-if __package__ in (None, ""):
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone
@@ -49,16 +43,23 @@ SOURCE_ALIASES = {
     'accelerated': 'mirror', 'git-proxy': 'gitproxy', 'ghproxy': 'gh-proxy',
     'gh_proxy': 'gh-proxy', 'gh_fast': 'ghfast',
 }
-QWEN_WEIGHT_FILES = (
-    'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_encoder_backend.fp16.onnx',
-    'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_encoder_frontend.fp16.onnx',
-    'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf',
-)
-MIGRATED_DIRS = ('jobs', 'user-presets', 'publish-packages', 'cache/accounts', 'dependencies/optional')
-_INTERNAL_CONFIG_KEYS = frozenset({
-    'python', 'vocal2midi', 'ffmpeg', 'mdx_model', 'mdx_metadata',
-    'chorus_model', 'chorus_metadata', 'publish_browser_executable',
-})
+_EMBEDDED_MIGRATION_RULES = None
+
+
+def _load_migration_rules():
+    if _EMBEDDED_MIGRATION_RULES is not None:
+        return _EMBEDDED_MIGRATION_RULES
+    path = Path(__file__).resolve().parents[3] / 'packaging/migration-rules.json'
+    rules = json.loads(path.read_text(encoding='utf-8'))
+    if rules['schema'] != 1 or rules['config']['rewrite_mode'] != 'source_rooted_absolute_paths':
+        raise ValueError('数据迁移规则版本不受支持。')
+    return rules
+
+
+MIGRATION_RULES = _load_migration_rules()
+QWEN_WEIGHT_FILES = tuple(MIGRATION_RULES['qwen_weight_files'])
+MIGRATED_DIRS = tuple(MIGRATION_RULES['directories'].values())
+_INTERNAL_CONFIG_KEYS = frozenset(MIGRATION_RULES['config']['protected_keys'])
 
 
 def _native_path(path: Path) -> str:
@@ -76,7 +77,7 @@ def normalize_source(source: str | None) -> str:
 def load_network_preferences(source_root: Path) -> dict:
     """Read proxy, download_source, and download_workers from existing config.json."""
     prefs = {'source': 'auto', 'proxy_mode': 'system', 'proxy_url': '', 'workers': 4}
-    cfg_path = Path(source_root).resolve() / 'config.json'
+    cfg_path = Path(source_root).resolve() / MIGRATION_RULES['config']['file']
     if not cfg_path.is_file():
         return prefs
     try:
@@ -209,11 +210,13 @@ def detect_install_variant(source_root: Path) -> str:
 
 
 def installed_version(source_root: Path) -> str:
-    path = Path(source_root).resolve() / 'version.json'
+    probe = MIGRATION_RULES['version_probe']
+    path = Path(source_root).resolve() / probe['file']
     if not path.is_file():
         return 'unknown'
     try:
-        return str(json.loads(path.read_text(encoding='utf-8-sig')).get('version') or 'unknown')
+        value = json.loads(path.read_text(encoding='utf-8-sig'))
+        return str(value.get(probe['key']) or 'unknown') if isinstance(value, dict) else 'unknown'
     except (OSError, ValueError):
         return 'unknown'
 
@@ -607,11 +610,12 @@ def extract_verified_archive(
                         shutil.copyfileobj(src_f, dst_f, length=1024 * 1024)
                 if idx % 25 == 0 or idx == total:
                     progress(idx, total, f'正在解压安装包 ({idx}/{total})…')
-        ver_file = staging / 'version.json'
+        probe = MIGRATION_RULES['version_probe']
+        ver_file = staging / probe['file']
         if not ver_file.is_file():
             raise ValueError('解压后的安装包缺少 version.json。')
         if expected_version:
-            got_ver = str(json.loads(ver_file.read_text(encoding='utf-8-sig')).get('version') or '')
+            got_ver = str(json.loads(ver_file.read_text(encoding='utf-8-sig')).get(probe['key']) or '')
             if got_ver != expected_version.removeprefix('v'):
                 raise ValueError(f'解压后的安装包版本不匹配（期望 {expected_version}，实际 {got_ver}）。')
         target_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -627,7 +631,7 @@ def _rewrite_config_paths(obj, old_root: Path, new_root: Path):
         return {k: _rewrite_config_paths(v, old_root, new_root) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_rewrite_config_paths(v, old_root, new_root) for v in obj]
-    if isinstance(obj, str) and obj and not obj.startswith('@/'):
+    if isinstance(obj, str) and obj and not obj.startswith(MIGRATION_RULES['config']['relative_prefix']):
         try:
             p = Path(obj)
             if p.is_absolute() and p.resolve().is_relative_to(old_root):
@@ -660,7 +664,9 @@ def migrate_user_data(
     migrated: dict[str, object] = {'directories': {}, 'config_migrated': False, 'qwen_weights_migrated': 0}
     total_steps, step = len(MIGRATED_DIRS) + 2, 0
 
-    old_cfg_path, new_cfg_path, new_example = old_root / 'config.json', dst_root / 'config.json', dst_root / 'config.example.json'
+    config = MIGRATION_RULES['config']
+    old_cfg_path, new_cfg_path = (root / config['file'] for root in (old_root, dst_root))
+    new_example = dst_root / config['example_file']
     if old_cfg_path.is_file():
         try:
             old_cfg = json.loads(old_cfg_path.read_text(encoding='utf-8-sig'))
@@ -669,7 +675,7 @@ def migrate_user_data(
             if isinstance(old_cfg, dict) and isinstance(base_cfg, dict):
                 merged = dict(base_cfg)
                 for key, val in old_cfg.items():
-                    if key not in _INTERNAL_CONFIG_KEYS:
+                    if key.casefold() not in _INTERNAL_CONFIG_KEYS:
                         merged[key] = _rewrite_config_paths(val, old_root, dst_root)
                 new_cfg_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
                 migrated['config_migrated'] = True
@@ -683,6 +689,26 @@ def migrate_user_data(
             migrated['directories'][rel] = _copy_tree_merge(old_root / rel, dst_root / rel, check_cancel)
         step += 1
         progress(step, total_steps, f'已迁移 {rel}')
+
+    state_files = 0
+    for rel in MIGRATION_RULES['state_json']:
+        if check_cancel and check_cancel():
+            raise InterruptedError('数据迁移已取消。')
+        source, target = old_root / rel, dst_root / rel
+        if not source.is_file() or target.exists():
+            continue
+        raw = source.read_bytes()
+        try:
+            data = json.loads(raw.decode('utf-8-sig'))
+            data = _rewrite_config_paths(data, old_root, dst_root)
+            raw = (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        except (UnicodeError, ValueError):
+            pass
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('xb') as stream:
+            stream.write(raw)
+        state_files += 1
+    migrated['state_files_migrated'] = state_files
 
     qwen_copied = 0
     for rel in QWEN_WEIGHT_FILES:

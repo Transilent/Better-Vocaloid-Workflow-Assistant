@@ -1,4 +1,5 @@
 using System;
+using VwaMigration;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -800,7 +801,7 @@ namespace VwaOnlineInstaller
             if (!string.IsNullOrEmpty(picked))
             {
                 string leaf = System.IO.Path.GetFileName(picked.TrimEnd('\\', '/'));
-                if (!string.Equals(leaf, "VWA", StringComparison.OrdinalIgnoreCase) && !File.Exists(System.IO.Path.Combine(picked, "version.json")))
+                if (!string.Equals(leaf, "VWA", StringComparison.OrdinalIgnoreCase) && !File.Exists(System.IO.Path.Combine(picked, MigrationRules.VersionFile)))
                     picked = System.IO.Path.Combine(picked, "VWA");
                 _txtTargetDir.Text = picked;
             }

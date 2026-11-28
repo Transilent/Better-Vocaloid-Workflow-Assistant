@@ -1,4 +1,5 @@
 using System;
+using VwaMigration;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -74,26 +75,8 @@ namespace VwaDataMigrator
 
     internal static class MigrationEngine
     {
-        public static readonly string[] QwenWeightFiles =
-        {
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_backend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_frontend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_llm.f16.gguf"
-        };
-
-        public static readonly string[] UserStateJsonFiles =
-        {
-            "cache\\workspace.json",
-            "cache\\appearance.json",
-            "cache\\ui-state.json",
-            "cache\\recent-items.json"
-        };
-
-        private static readonly HashSet<string> InternalConfigKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "python", "vocal2midi", "ffmpeg", "mdx_model", "mdx_metadata",
-            "chorus_model", "chorus_metadata", "publish_browser_executable"
-        };
+        public static readonly string[] QwenWeightFiles = MigrationRules.QwenWeightFiles;
+        public static readonly string[] UserStateJsonFiles = MigrationRules.UserStateJsonFiles;
 
         public static string LongPath(string p)
         {
@@ -114,18 +97,18 @@ namespace VwaDataMigrator
                 if (!Directory.Exists(full)) return probe;
                 probe.Exists = true;
                 probe.HasLauncher = File.Exists(Path.Combine(full, "VWA.exe")) || File.Exists(Path.Combine(full, "BVWA.exe"));
-                probe.HasConfigOrJobs = File.Exists(Path.Combine(full, "config.json"))
-                    || Directory.Exists(Path.Combine(full, "jobs"))
-                    || Directory.Exists(Path.Combine(full, "user-presets"))
-                    || Directory.Exists(Path.Combine(full, "dependencies\\optional"));
+                probe.HasConfigOrJobs = File.Exists(Path.Combine(full, MigrationRules.ConfigFile))
+                    || Directory.Exists(Path.Combine(full, MigrationRules.Jobs))
+                    || Directory.Exists(Path.Combine(full, MigrationRules.Presets))
+                    || Directory.Exists(Path.Combine(full, MigrationRules.Optional));
 
-                string verPath = Path.Combine(full, "version.json");
+                string verPath = Path.Combine(full, MigrationRules.VersionFile);
                 if (File.Exists(verPath))
                 {
                     var ser = new JavaScriptSerializer();
                     var doc = ser.DeserializeObject(File.ReadAllText(verPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
                     object v;
-                    if (doc != null && doc.TryGetValue("version", out v) && v != null)
+                    if (doc != null && doc.TryGetValue(MigrationRules.VersionKey, out v) && v != null)
                         probe.Version = Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
                 }
 
@@ -157,7 +140,7 @@ namespace VwaDataMigrator
 
             // 1. Config & UI state JSONs
             var cfgStats = summary.Categories["config"];
-            string oldCfg = Path.Combine(srcRoot, "config.json");
+            string oldCfg = Path.Combine(srcRoot, MigrationRules.ConfigFile);
             if (File.Exists(oldCfg))
             {
                 cfgStats.FileCount++;
@@ -174,11 +157,11 @@ namespace VwaDataMigrator
             }
 
             // 2. Directory trees
-            ScanDirInto(Path.Combine(srcRoot, "jobs"), summary.Categories["jobs"]);
-            ScanDirInto(Path.Combine(srcRoot, "user-presets"), summary.Categories["presets"]);
-            ScanDirInto(Path.Combine(srcRoot, "cache\\accounts"), summary.Categories["accounts"]);
-            ScanDirInto(Path.Combine(srcRoot, "publish-packages"), summary.Categories["publish"]);
-            ScanDirInto(Path.Combine(srcRoot, "dependencies\\optional"), summary.Categories["optional"]);
+            ScanDirInto(Path.Combine(srcRoot, MigrationRules.Jobs), summary.Categories["jobs"]);
+            ScanDirInto(Path.Combine(srcRoot, MigrationRules.Presets), summary.Categories["presets"]);
+            ScanDirInto(Path.Combine(srcRoot, MigrationRules.Accounts), summary.Categories["accounts"]);
+            ScanDirInto(Path.Combine(srcRoot, MigrationRules.Publish), summary.Categories["publish"]);
+            ScanDirInto(Path.Combine(srcRoot, MigrationRules.Optional), summary.Categories["optional"]);
 
             // 3. Qwen3-ASR canonical weights
             var qStats = summary.Categories["qwen"];
@@ -299,11 +282,11 @@ namespace VwaDataMigrator
                 var plan = new List<TransferItem>();
                 long totalTransferBytes = 0;
 
-                if (opts.IncludeJobs) CollectTree(oldRoot, newRoot, "jobs", "jobs", plan);
-                if (opts.IncludePresets) CollectTree(oldRoot, newRoot, "user-presets", "presets", plan);
-                if (opts.IncludeAccounts) CollectTree(oldRoot, newRoot, "cache\\accounts", "accounts", plan);
-                if (opts.IncludePublish) CollectTree(oldRoot, newRoot, "publish-packages", "publish", plan);
-                if (opts.IncludeOptional) CollectTree(oldRoot, newRoot, "dependencies\\optional", "optional", plan);
+                if (opts.IncludeJobs) CollectTree(oldRoot, newRoot, MigrationRules.Jobs, "jobs", plan);
+                if (opts.IncludePresets) CollectTree(oldRoot, newRoot, MigrationRules.Presets, "presets", plan);
+                if (opts.IncludeAccounts) CollectTree(oldRoot, newRoot, MigrationRules.Accounts, "accounts", plan);
+                if (opts.IncludePublish) CollectTree(oldRoot, newRoot, MigrationRules.Publish, "publish", plan);
+                if (opts.IncludeOptional) CollectTree(oldRoot, newRoot, MigrationRules.Optional, "optional", plan);
                 if (opts.IncludeQwen)
                 {
                     foreach (string rel in QwenWeightFiles)
@@ -324,7 +307,7 @@ namespace VwaDataMigrator
                     }
                 }
 
-                bool hasConfigWork = opts.IncludeConfig && (File.Exists(Path.Combine(oldRoot, "config.json"))
+                bool hasConfigWork = opts.IncludeConfig && (File.Exists(Path.Combine(oldRoot, MigrationRules.ConfigFile))
                     || AnyUserStatePresent(oldRoot));
 
                 if (plan.Count == 0 && !hasConfigWork)
@@ -514,11 +497,11 @@ namespace VwaDataMigrator
 
         private static bool MergeConfigJson(string oldRoot, string newRoot)
         {
-            string oldCfgPath = Path.Combine(oldRoot, "config.json");
+            string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
             if (!File.Exists(oldCfgPath)) return false;
 
-            string newCfgPath = Path.Combine(newRoot, "config.json");
-            string newExPath = Path.Combine(newRoot, "config.example.json");
+            string newCfgPath = Path.Combine(newRoot, MigrationRules.ConfigFile);
+            string newExPath = Path.Combine(newRoot, MigrationRules.ConfigExampleFile);
             var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
 
             var oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
@@ -531,8 +514,8 @@ namespace VwaDataMigrator
 
             foreach (var kv in oldCfg)
             {
-                if (!InternalConfigKeys.Contains(kv.Key))
-                    merged[kv.Key] = RewritePathsRecursive(kv.Value, oldRoot, newRoot);
+                if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
+                    merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, newRoot);
             }
 
             if (File.Exists(newCfgPath))
@@ -551,75 +534,7 @@ namespace VwaDataMigrator
 
         private static int MigrateUserStateJsons(string oldRoot, string newRoot)
         {
-            int count = 0;
-            var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
-            var utf8 = new UTF8Encoding(false);
-            foreach (string rel in UserStateJsonFiles)
-            {
-                string sf = Path.Combine(oldRoot, rel);
-                string df = Path.Combine(newRoot, rel);
-                if (!File.Exists(sf) || File.Exists(df)) continue;
-                try
-                {
-                    string raw = File.ReadAllText(sf, Encoding.UTF8).TrimStart('\uFEFF');
-                    object parsed = ser.DeserializeObject(raw);
-                    object rewritten = RewritePathsRecursive(parsed, oldRoot, newRoot);
-                    string dir = Path.GetDirectoryName(df);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllText(df, FormatJsonPretty(ser.Serialize(rewritten)) + "\n", utf8);
-                    count++;
-                }
-                catch (Exception)
-                {
-                    try
-                    {
-                        string dir = Path.GetDirectoryName(df);
-                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                        File.Copy(sf, df, false);
-                        count++;
-                    }
-                    catch (Exception) { }
-                }
-            }
-            return count;
-        }
-
-        private static object RewritePathsRecursive(object obj, string oldRoot, string newRoot)
-        {
-            if (obj == null) return null;
-            var dict = obj as Dictionary<string, object>;
-            if (dict != null)
-            {
-                var copy = new Dictionary<string, object>(dict.Count);
-                foreach (var kv in dict) copy[kv.Key] = RewritePathsRecursive(kv.Value, oldRoot, newRoot);
-                return copy;
-            }
-            var arr = obj as object[];
-            if (arr != null)
-            {
-                var copy = new object[arr.Length];
-                for (int i = 0; i < arr.Length; i++) copy[i] = RewritePathsRecursive(arr[i], oldRoot, newRoot);
-                return copy;
-            }
-            var list = obj as ArrayList;
-            if (list != null)
-            {
-                var copy = new ArrayList(list.Count);
-                foreach (object item in list) copy.Add(RewritePathsRecursive(item, oldRoot, newRoot));
-                return copy;
-            }
-            string s = obj as string;
-            if (s != null && s.Length > 2 && !s.StartsWith("@/", StringComparison.Ordinal))
-            {
-                string normOld = Path.GetFullPath(oldRoot).TrimEnd('\\');
-                string normNew = Path.GetFullPath(newRoot).TrimEnd('\\');
-                string candidate = s.Replace('/', '\\');
-                if (candidate.Equals(normOld, StringComparison.OrdinalIgnoreCase))
-                    return normNew;
-                if (candidate.StartsWith(normOld + "\\", StringComparison.OrdinalIgnoreCase))
-                    return normNew + candidate.Substring(normOld.Length);
-            }
-            return obj;
+            return MigrationRules.MigrateStateFiles(oldRoot, newRoot);
         }
 
         private static string WriteReceipt(

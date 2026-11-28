@@ -2,6 +2,10 @@
   "format": 1,
   "entries": [
     {
+      "file": "packaging/migration-rules.json",
+      "source": "packaging/migration-rules.json"
+    },
+    {
       "file": "src/vwa/formats/acep_adapter.py",
       "source": "src/vwa/formats/acep_adapter.py"
     },

@@ -1,4 +1,5 @@
 using System;
+using VwaMigration;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -46,28 +47,6 @@ namespace VwaOnlineInstaller
 
     internal static class DownloadEngine
     {
-        private static readonly string[] PreservedDirs =
-        {
-            "jobs",
-            "user-presets",
-            "publish-packages",
-            "cache\\accounts",
-            "dependencies\\optional"
-        };
-
-        private static readonly string[] QwenWeightFiles =
-        {
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_backend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_frontend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_llm.f16.gguf"
-        };
-
-        private static readonly HashSet<string> InternalConfigKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "python", "vocal2midi", "ffmpeg", "mdx_model", "mdx_metadata",
-            "chorus_model", "chorus_metadata", "publish_browser_executable"
-        };
-
         static DownloadEngine()
         {
             // Enable TLS 1.2 (3072) and TLS 1.3 (12288) on .NET Framework 4.8.
@@ -735,7 +714,7 @@ namespace VwaOnlineInstaller
                 }
             }
 
-            string verPath = Path.Combine(stagingDir, "version.json");
+            string verPath = Path.Combine(stagingDir, MigrationRules.VersionFile);
             if (!File.Exists(verPath))
                 throw new InvalidDataException("Extracted archive is missing version.json.");
             if (!string.IsNullOrEmpty(expectedVersion))
@@ -743,7 +722,7 @@ namespace VwaOnlineInstaller
                 var ser = new JavaScriptSerializer();
                 string raw = File.ReadAllText(verPath, Encoding.UTF8).TrimStart('\uFEFF');
                 var doc = ser.DeserializeObject(raw) as Dictionary<string, object>;
-                string got = ReleaseCatalog.GetString(doc, "version").TrimStart('v', 'V');
+                string got = ReleaseCatalog.GetString(doc, MigrationRules.VersionKey).TrimStart('v', 'V');
                 string want = expectedVersion.TrimStart('v', 'V');
                 if (!string.Equals(got, want, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Extracted version mismatch: expected " + want + ", got " + got);
@@ -797,9 +776,9 @@ namespace VwaOnlineInstaller
 
         private static void MigrateExistingUserData(string oldRoot, string newRoot, CancellationToken ct)
         {
-            string oldCfgPath = Path.Combine(oldRoot, "config.json");
-            string newCfgPath = Path.Combine(newRoot, "config.json");
-            string newExamplePath = Path.Combine(newRoot, "config.example.json");
+            string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
+            string newCfgPath = Path.Combine(newRoot, MigrationRules.ConfigFile);
+            string newExamplePath = Path.Combine(newRoot, MigrationRules.ConfigExampleFile);
             if (File.Exists(oldCfgPath))
             {
                 try
@@ -814,7 +793,8 @@ namespace VwaOnlineInstaller
                     {
                         foreach (var kv in oldCfg)
                         {
-                            if (!InternalConfigKeys.Contains(kv.Key)) merged[kv.Key] = kv.Value;
+                            if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
+                                merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, newRoot);
                         }
                         File.WriteAllText(newCfgPath, ser.Serialize(merged), new UTF8Encoding(false));
                     }
@@ -822,13 +802,15 @@ namespace VwaOnlineInstaller
                 catch (Exception) { }
             }
 
-            foreach (string rel in PreservedDirs)
+            foreach (string rel in MigrationRules.UserDataDirectories)
             {
                 string src = Path.Combine(oldRoot, rel);
                 if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(newRoot, rel), ct);
             }
 
-            foreach (string rel in QwenWeightFiles)
+            MigrationRules.MigrateStateFiles(oldRoot, newRoot);
+
+            foreach (string rel in MigrationRules.QwenWeightFiles)
             {
                 string src = Path.Combine(oldRoot, rel);
                 string dst = Path.Combine(newRoot, rel);

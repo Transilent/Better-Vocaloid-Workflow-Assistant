@@ -99,7 +99,7 @@ shared_tests = (
     'test_amd_gpu_foundation.py',
     'test_hotfix_v211_regressions.py',
     'test_roformer_onnx_experimental.py',
-    'test_full_package_migrator.py',
+    'test_full_package_migrator.py', 'test_migration_rules.py',
     'test_online_installer.py',
     'test_data_migrator.py',
 )

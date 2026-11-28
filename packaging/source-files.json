@@ -1,6 +1,9 @@
 {
   "format": 1,
   "files": [
+    "packaging/migration-rules.json",
+    "packaging/MigrationRules.cs",
+    "tests/test_migration_rules.py",
     "src/vwa/formats/acep_adapter.py",
     "src/vwa/formats/vpr_adapter.py",
     "src/vwa/formats/vsqx_adapter.py",

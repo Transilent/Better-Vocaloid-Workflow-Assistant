@@ -322,6 +322,9 @@ def _legacy_program_source(relative):
 def render_embedded_bridge_entry(target_version: str, *, default_source: str = 'auto') -> bytes:
     """Return a single self-contained Python entry embedding migrator core + Web UI for Hop-2 launch."""
     core_src = _legacy_program_source('app/full_package_migrator.py')
+    rules = json.loads((ROOT / 'packaging/migration-rules.json').read_text(encoding='utf-8'))
+    core_src = core_src.replace('_EMBEDDED_MIGRATION_RULES = None',
+                               '_EMBEDDED_MIGRATION_RULES = ' + repr(rules), 1)
     core_src = core_src.split("\nif __name__ == '__main__':", 1)[0]
     ui_src = _legacy_program_source('ui/full_package_migrator_ui.py')
     ui_src = ui_src.split("\nif __name__ == '__main__':", 1)[0]

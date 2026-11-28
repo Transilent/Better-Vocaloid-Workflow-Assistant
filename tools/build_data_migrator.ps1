@@ -34,6 +34,7 @@ if (-not (Test-Path -LiteralPath $Csc)) {
 }
 
 $Sources = @(
+    (Join-Path $RepoRoot 'packaging\MigrationRules.cs'),
     (Join-Path $SrcDir 'I18n.cs'),
     (Join-Path $SrcDir 'WindowsHelpers.cs'),
     (Join-Path $SrcDir 'MigrationEngine.cs'),
