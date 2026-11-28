@@ -4,20 +4,14 @@ The controller owns only projection and editable draft state. Task metadata is
 written by publication.prepare in one explicit transaction, after the selected
 video and the source job have been re-verified by the application controller.
 Restoring an existing bundle is read-only and never registers it again.
-Bilibili filling reuses the existing safe runner; final submission is always a
-user action on the platform page.
 """
 from __future__ import annotations
 
 import copy
-import json
 import math
-import os
 from pathlib import Path
 import re
 from vwa_io import safe_rmtree, strip_extended_prefix
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -26,10 +20,9 @@ from typing import Any, Mapping
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from common import ROOT, atomic_json, file_hash, load_config
+from common import ROOT, file_hash, load_config
 from i18n import tr
 import publication
-import publication_browser_service as _browser_svc
 import publication_draft_service as _draft_svc
 import quick_results
 
@@ -53,6 +46,7 @@ from publication_draft_service import (
     _MAX_DRAFT_BYTES,
     _PlatformDraft,
     _PreviewRequest,
+    _PublicationState,
     _Snapshot,
     _TAG_SPLIT,
     _check_stop,
@@ -109,7 +103,7 @@ class QuickPublication(QObject):
         self._worker = worker
         self._closed = False
         self._lock = threading.RLock()
-        self._state = _browser_svc.BrowserPublicationState()
+        self._state = _PublicationState()
         self._active_kind = ''
         self._cancel_requested = False
         self._restoring_saved = False
@@ -118,10 +112,6 @@ class QuickPublication(QObject):
         self._drift_timer = QTimer(self)
         self._drift_timer.setInterval(1500)
         self._drift_timer.timeout.connect(self._poll_drift)
-        self._browser_timer = QTimer(self)
-        self._browser_timer.setInterval(700)
-        self._browser_timer.timeout.connect(self._poll_browser)
-        self._browser_sig = ()
         self._restore_timer = QTimer(self)
         self._restore_timer.setSingleShot(True)
         self._restore_timer.setInterval(100)
@@ -144,7 +134,7 @@ class QuickPublication(QObject):
 
         Only structural reads happen here. Large video hashes and manifest
         verification are repeated on the shared worker before any prepare,
-        check, open, or launch action.
+        check or open action.
         """
         try:
             with self._lock:
@@ -190,7 +180,7 @@ class QuickPublication(QObject):
                 original = self._cached_original_cover(job_path)
                 source_stamp = self._source_stamp(job_path, video.path, original)
 
-                next_state = _browser_svc.BrowserPublicationState()
+                next_state = _PublicationState()
                 next_state.job = str(job_path)
                 next_state.video = str(video.path)
                 next_state.video_ref = video
@@ -307,8 +297,6 @@ class QuickPublication(QObject):
                 self._preview_dir = None
                 self._cancel_requested = False
                 self._drift_timer.start()
-                self._browser_timer.start()
-                self._refresh_browser_locked()
                 self._recompute_locked()
             self._emit()
             return True
@@ -455,7 +443,7 @@ class QuickPublication(QObject):
                 original = self._cached_original_cover(job_path)
                 title = _text((info or {}).get('title'))
                 preferred = f'【翻唱】{_song_title(title)}' if _song_title(title) else ''
-                next_state = _browser_svc.BrowserPublicationState()
+                next_state = _PublicationState()
                 next_state.job = str(job_path)
                 next_state.source_ready = not source_problem
                 next_state.source_problem = source_problem
@@ -476,8 +464,6 @@ class QuickPublication(QObject):
                 self._discard_preview_dir(self._preview_dir, None)
                 self._preview_dir = None
                 self._drift_timer.start()
-                self._browser_timer.start()
-                self._refresh_browser_locked()
                 self._recompute_locked()
                 self._save_draft_safe_locked()
             self._emit()
@@ -736,7 +722,7 @@ class QuickPublication(QObject):
                 info = publication.read_source_info(job_path)
             except (OSError, ValueError):
                 info = None
-        next_state = _browser_svc.BrowserPublicationState()
+        next_state = _PublicationState()
         next_state.job = str(job_path) if job_path is not None else ''
         next_state.video = str(Path(publication.clean_path(video_data.get('path', ''))).resolve())
         next_state.selected_platforms = tuple(item for item in PLATFORMS if item in content)
@@ -803,8 +789,6 @@ class QuickPublication(QObject):
         self._discard_preview_dir(self._preview_dir, None)
         self._preview_dir = None
         self._drift_timer.start()
-        self._browser_timer.start()
-        self._refresh_browser_locked()
         self._recompute_locked()
         self._save_draft_safe_locked()
 
@@ -1370,11 +1354,10 @@ class QuickPublication(QObject):
     @Slot(str)
     def openCreatorFor(self, platform):
         platform = _text(platform).strip().lower()
-        if platform not in PLATFORMS:
-            self._notice('未知发布平台。')
+        if platform != XIAOHONGSHU:
             return False
         with self._lock:
-            if self._state.busy or self._active_kind:
+            if self._closed or self._state.busy or self._active_kind:
                 return False
             self._maybe_mark_drift_locked()
             if platform not in self._state.selected_platforms:
@@ -1383,142 +1366,17 @@ class QuickPublication(QObject):
             if not self._state.verified or self._state.bundle_stale or not self._state.handoffs.get(platform):
                 self._notice('请先核对当前发布资料，再打开平台。')
                 return False
-            if platform == BILIBILI:
-                self._refresh_browser_locked()
-                if self._browser_live_locked():
-                    self._notice('B站填写会话已打开。请使用“继续填写”或“停止填写”。')
-                    return False
             snapshot = self._snapshot_locked(check_only=True)
             bundle_ref = self._state.bundle_ref
-            self._state.message = ('正在复核发布资料，准备启动 B站填写会话…'
-                                   if platform == BILIBILI else
-                                   '正在复核发布资料，准备打开小红书创作中心…')
+            self._state.message = '正在检查发布资料，准备打开小红书创作中心…'
             self._recompute_locked()
         self._emit()
 
         def work(stop, _send):
-            verified = self._verify_current_bundle(snapshot, bundle_ref, stop, platform=platform)
-            return {'platform': platform, 'bundle': snapshot.bundle,
-                    'handoff': verified['handoffs'][platform],
-                    'data': verified['data']}
+            self._verify_current_bundle(snapshot, bundle_ref, stop, platform=platform)
+            return True
 
         return self._start_work('publication-open-creator', work, self._finish_open_creator)
-
-    @Slot()
-    def loginBilibili(self):
-        """Start the existing isolated login window only when the user asks."""
-        with self._lock:
-            if self._closed or self._state.busy or self._active_kind:
-                return False
-            self._refresh_browser_locked()
-            if self._browser_live_locked():
-                self._notice('B站填写会话已经打开；请先使用或停止当前会话。')
-                return False
-            storage_busy = self._storage_busy_locked()
-            if storage_busy:
-                self._notice('请等待缓存管理结束后再打开 B站登录会话。')
-                return False
-            try:
-                self._launch_browser_locked(login_only=True, bundle=None)
-            except Exception as exc:
-                self._notice('无法启动 B站登录会话：' + str(exc))
-                return False
-            self._browser_timer.start()
-            self._recompute_locked()
-        self._emit()
-        return True
-
-    @Slot()
-    def continueFill(self):
-        """Ask the live helper to refill from this verified bundle without re-uploading."""
-        with self._lock:
-            if self._closed or self._state.busy or self._active_kind:
-                return False
-            self._maybe_mark_drift_locked()
-            self._refresh_browser_locked()
-            if not self._browser_live_locked():
-                self._notice('B站填写会话已关闭，请重新打开并填写。')
-                return False
-            source_session = self._state.browser
-            session = _browser_svc._BrowserSession(
-                mode=source_session.mode, output=source_session.output,
-                control_bundle=source_session.control_bundle,
-                state=source_session.state, message=source_session.message,
-                updated_at=source_session.updated_at,
-                checks=dict(source_session.checks), returncode=source_session.returncode,
-            )
-            if session.mode != 'fill':
-                self._notice('当前是登录会话；登录完成后请关闭窗口，再打开 B站填写。')
-                return False
-            if BILIBILI not in self._state.selected_platforms:
-                self._notice('当前发布包不包含 B站。')
-                return False
-            if not self._state.verified or self._state.bundle_stale or not self._state.handoffs.get(BILIBILI):
-                self._notice('当前 B站发布资料尚未核验，不能继续填写。')
-                return False
-            if not session.checks.get('video_selected'):
-                self._notice('请先在 B站页面选择视频，再继续填写标题、简介与封面。')
-                return False
-            snapshot = self._snapshot_locked(check_only=True)
-            bundle_ref = self._state.bundle_ref
-            self._state.message = '正在复核当前发布包，准备继续填写…'
-            self._recompute_locked()
-        self._emit()
-
-        def work(stop, _send):
-            _check_stop(stop)
-            verified = self._verify_current_bundle(snapshot, bundle_ref, stop, platform=BILIBILI)
-            active = self._read_active_browser_record()
-            if not isinstance(active, dict):
-                raise ValueError('B站填写会话已关闭。')
-            if session.output and Path(_text(active.get('bundle'))).resolve() != Path(session.output).resolve():
-                raise ValueError('B站填写会话已经切换到其他发布包，请重新打开当前资料。')
-            current = Path(snapshot.bundle).resolve()
-            active_bundle = Path(_text(active.get('bundle'))).resolve()
-            old = _read_json(active_bundle / 'manifest.json')
-            new = _read_json(current / 'manifest.json')
-            old_video = old.get('video') if isinstance(old, dict) else None
-            new_video = new.get('video') if isinstance(new, dict) else None
-            if not isinstance(old_video, dict) or not isinstance(new_video, dict):
-                raise ValueError('无法核对 B站填写会话绑定的成品。')
-            if (Path(publication.clean_path(new_video.get('path', ''))).resolve()
-                    != Path(publication.clean_path(old_video.get('path', ''))).resolve()
-                    or new_video.get('sha256') != old_video.get('sha256')):
-                raise ValueError('新发布包的成品与已上传视频不同，不能直接继续填写。')
-            control = Path(_text(active.get('control_bundle')) or active_bundle).resolve()
-            if control not in (active_bundle, current):
-                raise ValueError('B站填写控制目录不属于当前发布交接。')
-            _check_stop(stop)
-            atomic_json(control / (BILIBILI + '.replacement.json'), {'bundle': str(current)})
-            (control / (BILIBILI + '.repair')).touch()
-            return {'bundle': str(current), 'handoff': verified['handoffs'][BILIBILI]}
-
-        return self._start_work('publication-browser-continue', work, self._finish_continue_fill)
-
-    @Slot()
-    def stopFill(self):
-        """Write the helper's public stop marker; never kill or submit automatically."""
-        with self._lock:
-            if self._closed or self._state.busy or self._active_kind:
-                return False
-            self._refresh_browser_locked()
-            if not self._browser_live_locked():
-                self._notice('当前没有可停止的 B站填写会话。')
-                return False
-            output = Path(self._state.browser.output or self._browser_profile_path()).resolve()
-            try:
-                output.mkdir(parents=True, exist_ok=True)
-                (output / (BILIBILI + '.stop')).touch()
-            except OSError as exc:
-                self._notice('无法请求停止 B站填写会话：' + str(exc))
-                return False
-            self._state.browser.state = 'stopping'
-            self._state.browser.message = '已请求停止；等待填写会话释放浏览器。'
-            self._state.message = '已请求停止 B站填写；不会自动保存、提交或发布。'
-            self._browser_timer.start()
-            self._recompute_locked()
-        self._emit()
-        return True
 
     @Slot()
     def requestExit(self):
@@ -1547,20 +1405,12 @@ class QuickPublication(QObject):
     def close(self):
         with self._lock:
             self._drift_timer.stop()
-            self._browser_timer.stop()
             self._restore_timer.stop()
             if self._closed:
                 return
             self._closed = True
             if self._active_kind:
                 self._worker.cancel()
-            stream = self._state.browser.log_stream
-            self._state.browser.log_stream = None
-        if stream is not None:
-            try:
-                stream.close()
-            except OSError:
-                pass
         try:
             self._worker.changed.disconnect(self._worker_changed)
         except (RuntimeError, TypeError):
@@ -1771,123 +1621,12 @@ class QuickPublication(QObject):
 
     def _finish_open_creator(self, value, error):
         if error is not None:
-            self._notice('无法打开平台：' + str(error))
+            self._notice('无法打开小红书创作中心，请重新检查发布资料后再试。')
             return
-        if not isinstance(value, dict):
-            self._notice('平台交接结果无效。')
+        if not value or not self._open_url(XIAOHONGSHU_CREATOR_URL):
+            self._notice('浏览器无法打开小红书创作中心，请手动访问：' + XIAOHONGSHU_CREATOR_URL)
             return
-        platform = _text(value.get('platform'))
-        if platform == XIAOHONGSHU:
-            if not self._open_url(XIAOHONGSHU_CREATOR_URL):
-                self._notice('系统无法打开小红书创作中心，请手动访问：' + XIAOHONGSHU_CREATOR_URL)
-            else:
-                with self._lock:
-                    self._state.message = (
-                        '已打开小红书创作中心。请使用小红书交接区的复制按钮，'
-                        '手动上传视频与封面并核对 AI、原创/转载与授权。'
-                    )
-                    self._recompute_locked()
-                self._emit()
-            return
-        if platform != BILIBILI:
-            self._notice('未知发布平台。')
-            return
-        with self._lock:
-            try:
-                self._launch_browser_locked(login_only=False, bundle=Path(value.get('bundle')))
-            except Exception as exc:
-                self._notice('无法启动 B站填写会话：' + str(exc))
-                return
-            self._browser_timer.start()
-            self._state.message = (
-                '已启动 B站填写会话。请在网页登录并选择视频；其余字段仍由你确认，'
-                '助手不会提交最终投稿。'
-            )
-            self._recompute_locked()
-        self._emit()
-
-    def _finish_continue_fill(self, value, error):
-        if error is not None:
-            self._notice('无法继续填写：' + str(error))
-            return
-        with self._lock:
-            self._refresh_browser_locked()
-            if not self._browser_live_locked():
-                self._notice('B站填写会话已关闭；继续填写未生效。')
-                return
-            self._state.message = (
-                '已请求在现有 B站页面继续填写当前资料；视频不会重新上传，'
-                '请核对网页字段与最终声明。'
-            )
-            self._browser_timer.start()
-            self._recompute_locked()
-        self._emit()
-
-    def _browser_root_path(self) -> Path:
-        return _browser_svc.browser_root_path(self._owner)
-
-    def _browser_profile_path(self) -> Path:
-        return _browser_svc.browser_profile_path(self._owner)
-
-    def _read_active_browser_record(self):
-        return _browser_svc.read_active_browser_record(self._owner)
-
-    def _browser_output_allowed(self, path: Path) -> bool:
-        return _browser_svc.browser_output_allowed(self._owner, self._state, path)
-
-    def _browser_profile_locked(self) -> bool:
-        return _browser_svc.browser_profile_locked(self._owner)
-
-    def _browser_live_locked(self) -> bool:
-        return _browser_svc.browser_live(self._owner, self._state)
-
-    def _storage_busy_locked(self) -> bool:
-        return _browser_svc.storage_busy(self._owner)
-
-    def _launch_browser_locked(self, *, login_only: bool, bundle: Path | None):
-        _browser_svc.launch_browser(
-            self._owner, self._state, login_only=login_only, bundle=bundle,
-            script_dir=Path(__file__).resolve().parent,
-        )
-
-    def _status_candidates_locked(self) -> list[Path]:
-        return _browser_svc.status_candidates(self._state)
-
-    def _browser_log_locked(self):
-        return _browser_svc.browser_log_path(self._owner, self._state)
-
-    @Slot(result=str)
-    def browserLogTail(self):
-        from preparation_commands import read_log_tail
-        try:
-            with self._lock:
-                path = self._browser_log_locked()
-            return read_log_tail(path) if path is not None else '当前会话没有可读取的填写日志。'
-        except OSError as exc:
-            return '无法读取填写日志：' + str(exc)[:500]
-
-    def _refresh_browser_locked(self):
-        _browser_svc.refresh_browser(self._owner, self._state)
-
-    def _browser_view_locked(self):
-        return _browser_svc.browser_view(self._owner, self._state, self._active_kind)
-
-    def _browser_signature_locked(self):
-        return _browser_svc.browser_signature(self._owner, self._state, self._active_kind)
-
-    def _poll_browser(self):
-        changed = False
-        with self._lock:
-            if self._closed:
-                return
-            self._refresh_browser_locked()
-            signature = self._browser_signature_locked()
-            if signature != self._browser_sig:
-                self._browser_sig = signature
-                self._recompute_locked()
-                changed = True
-        if changed:
-            self._emit()
+        self._notice('已打开小红书创作中心。请上传视频和封面，粘贴文稿，并核对投稿声明。')
 
     def _verify_video(self, job: str, expected: _ArtifactRef | _LocalVideoRef, stop):
         return _draft_svc.verify_video(self._owner, job, expected, stop, local_path_fn=_local_path)
@@ -1967,11 +1706,7 @@ class QuickPublication(QObject):
         return _draft_svc.review_view(self._state)
 
     def _recompute_view_locked(self):
-        view = _draft_svc.build_view(self._state, self._active_kind,
-                                     include_platform_details=self._state.browser.state != 'idle')
-        if 'selectedPlatforms' in view:
-            view['browserSession'] = self._browser_view_locked()
-        return view
+        return _draft_svc.build_view(self._state, self._active_kind)
 
     def _actions_locked(self):
         return _draft_svc.actions_view(self._state)

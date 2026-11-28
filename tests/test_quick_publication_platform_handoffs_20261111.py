@@ -72,11 +72,9 @@ class FakeWorker(QObject):
 
 
 class Owner(QObject):
-    def __init__(self, draft, browser_root):
+    def __init__(self, draft):
         super().__init__()
         self.quick_publication_draft_path = draft
-        self.quick_publication_browser_root = browser_root
-        self.quick_publication_python = Path(sys.executable)
         self.storage = None
         self.copied = []
         self.verified_roles = []
@@ -97,20 +95,6 @@ class Owner(QObject):
     def copy_text(self, value):
         self.copied.append(value)
         return True
-
-
-class FakeProcess:
-    def __init__(self, argv, base):
-        self.argv = list(argv)
-        self.pid = 3000 + len(base)
-        self._returncode = None
-        base.append(self)
-
-    def poll(self):
-        return self._returncode
-
-    def finish(self, returncode=0):
-        self._returncode = int(returncode)
 
 
 def artifact_row(path: Path, role: str, *, identifier='1' * 32, revision='2' * 64):
@@ -144,7 +128,7 @@ class PublicationFixture(unittest.TestCase):
         self.addCleanup(known.stop)
         artifact = task_contract.bind(self.job, 'video', self.video, validate=False, dependencies=[])
         self.video_row = next(row for row in task_contract.inspect(self.job) if row['id'] == artifact)
-        self.owner = Owner(self.root / 'draft.json', self.root / 'cache/publish-browser')
+        self.owner = Owner(self.root / 'draft.json')
         self.worker = FakeWorker()
         self.controller = QuickPublication(self.owner, self.worker)
 
@@ -250,78 +234,13 @@ class QuickPublicationPlatformTests(PublicationFixture):
         self.assertIn('小红书独立标题', self.owner.copied[-1])
         self.assertNotIn('B站独立标题', self.owner.copied[-1])
 
-    def test_bilibili_manual_session_lifecycle_is_explicit_and_status_bound(self):
-        bundle, manifest, _content = self.prepare(both=False)
-        processes = []
-
-        def start(argv, **kwargs):
-            return FakeProcess(argv, processes)
-
-        with patch.object(quick_publication.subprocess, 'Popen', side_effect=start), \
-                patch.object(quick_publication.QDesktopServices, 'openUrl') as open_url, \
-                patch.object(quick_publication.publication, 'load_bundle', return_value=manifest):
-            self.assertTrue(self.controller.openCreatorFor('bilibili'))
-            open_url.assert_not_called()
-            self.assertEqual(len(processes), 1, self.controller.view['message'])
-            self.assertIn('--bundle', processes[0].argv)
-            self.assertEqual(Path(processes[0].argv[-1]), bundle.resolve())
-            self.assertTrue(self.controller.view['browserSession']['active'])
-
-            status = bundle / 'bilibili_上传状态.json'
-            status.write_text(json.dumps({
-                'state': 'uploading',
-                'message': '视频已选择，等待编辑表单。',
-                'updated_at': '2026-11-11T12:00:00+08:00',
-                'checks': {'video_selected': True, 'upload_complete': False},
-                'final_publish': 'human_only',
-            }, ensure_ascii=False), encoding='utf-8')
-            self.controller._poll_browser()
-            session = self.controller.view['browserSession']
-            self.assertEqual(session['state'], 'uploading')
-            self.assertTrue(session['checks']['video_selected'])
-            self.assertTrue(session['canContinue'])
-            self.assertTrue(session['canStop'])
-
-            profile = self.owner.quick_publication_browser_root / 'bilibili'
-            profile.mkdir(parents=True, exist_ok=True)
-            (profile / 'active.json').write_text(json.dumps({
-                'pid': processes[0].pid, 'bundle': str(bundle), 'control_bundle': str(bundle),
-            }), encoding='utf-8')
-            self.assertTrue(self.controller.continueFill())
-            self.assertEqual(json.loads((bundle / 'bilibili.replacement.json').read_text(encoding='utf-8'))['bundle'],
-                             str(bundle.resolve()))
-            self.assertTrue((bundle / 'bilibili.repair').is_file())
-
-            self.assertTrue(self.controller.stopFill())
-            self.assertTrue((bundle / 'bilibili.stop').is_file())
-            processes[0].finish(0)
-            status.write_text(json.dumps({
-                'state': 'cancelled', 'message': '已停止浏览器任务。',
-                'updated_at': '2026-11-11T12:00:01+08:00', 'checks': {'video_selected': True},
-                'final_publish': 'human_only',
-            }, ensure_ascii=False), encoding='utf-8')
-            self.controller._poll_browser()
-            final = self.controller.view['browserSession']
-            self.assertFalse(final['active'])
-            self.assertEqual(final['state'], 'cancelled')
-            self.assertEqual(final['finalPublish'], 'human_only')
-
-            self.assertTrue(self.controller.loginBilibili())
-            self.assertEqual(len(processes), 2)
-            self.assertIn('--login', processes[1].argv)
-            open_url.assert_not_called()
-            processes[1].finish(0)
-            self.controller._poll_browser()
-
     def test_xiaohongshu_remains_copy_and_official_manual_handoff(self):
         _bundle, manifest, _content = self.prepare(both=True)
         opened = []
         with patch.object(quick_publication.publication, 'load_bundle', return_value=manifest), \
                 patch.object(quick_publication.QDesktopServices, 'openUrl',
-                             side_effect=lambda url: opened.append(url) or True), \
-                patch.object(quick_publication.subprocess, 'Popen') as popen:
+                             side_effect=lambda url: opened.append(url) or True):
             self.assertTrue(self.controller.openCreatorFor('xiaohongshu'))
-            popen.assert_not_called()
             self.assertEqual(len(opened), 1)
             self.assertEqual(opened[0].toString(), publication.XIAOHONGSHU_CREATOR_URL)
             self.assertTrue(self.controller.copyFieldFor('xiaohongshu', 'title'))
@@ -400,18 +319,6 @@ class UiController(QObject):
         return None
 
     @Slot()
-    def loginBilibili(self):
-        return None
-
-    @Slot()
-    def continueFill(self):
-        return None
-
-    @Slot()
-    def stopFill(self):
-        return None
-
-    @Slot()
     def requestExit(self):
         return None
 
@@ -436,7 +343,7 @@ def make_theme():
 
 
 class QuickPublicationQmlTests(unittest.TestCase):
-    def test_page_compiles_with_two_handoffs_and_bilibili_lifecycle(self):
+    def test_page_compiles_with_two_manual_handoffs(self):
         evidence = Path(os.environ.get(
             'VWA_QUICK_PUBLICATION_EVIDENCE',
             APP / 'work/quick-capability-migration-20261111-publication-handoffs'))
@@ -476,15 +383,7 @@ class QuickPublicationQmlTests(unittest.TestCase):
                                 'fields': {'title': '小红书独立标题', 'ai_generated': False},
                                 'video': 'C:/fixture/final.mp4', 'cover': 'C:/fixture/bundle/cover.jpg'},
             },
-            'browserSession': {
-                'state': 'uploading', 'message': '视频已选择，等待编辑表单。',
-                'active': True, 'mode': 'fill', 'pid': 4242, 'updatedAt': '2026-11-11T12:00:00+08:00',
-                'checks': {'video_selected': True, 'upload_complete': False,
-                           'title_filled': False, 'description_filled': False, 'cover_filled': False},
-                'output': 'C:/fixture/bundle', 'controlBundle': 'C:/fixture/bundle',
-                'returncode': None, 'finalPublish': 'human_only', 'canLogin': False,
-                'canOpen': False, 'canContinue': True, 'canStop': True,
-            },
+
         }
         controller = UiController(view)
         theme = make_theme()
@@ -499,14 +398,10 @@ class QuickPublicationQmlTests(unittest.TestCase):
         self.assertEqual(component.status(), QQmlComponent.Ready)
         self.assertIsNotNone(page.findChild(QObject, 'publicationPlatformBilibili'))
         self.assertIsNotNone(page.findChild(QObject, 'publicationPlatformXiaohongshu'))
-        self.assertIsNotNone(page.findChild(QObject, 'publicationBilibiliLogin'))
-        self.assertIsNotNone(page.findChild(QObject, 'publicationBilibiliContinue'))
-        self.assertIsNotNone(page.findChild(QObject, 'publicationBilibiliStop'))
+        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliLogin'))
+        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliContinue'))
+        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliStop'))
         self.assertIsNotNone(page.findChild(QObject, 'publicationXiaohongshuCreator'))
-        continue_button = page.findChild(QObject, 'publicationBilibiliContinue')
-        stop_button = page.findChild(QObject, 'publicationBilibiliStop')
-        self.assertTrue(continue_button.property('enabled'))
-        self.assertTrue(stop_button.property('enabled'))
         window = QQuickWindow()
         window.resize(1440, 900)
         page.setParentItem(window.contentItem())

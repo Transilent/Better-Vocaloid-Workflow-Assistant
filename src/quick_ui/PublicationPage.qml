@@ -39,8 +39,6 @@ Item {
     readonly property bool bilibiliSelected: page.platformSelected("bilibili")
     readonly property bool xiaohongshuSelected: page.platformSelected("xiaohongshu")
     readonly property var handoffs: page.objectOf(view.handoffs)
-    readonly property var browserSession: page.objectOf(view.browserSession)
-    readonly property var browserChecks: page.objectOf(page.browserSession.checks)
     readonly property string coverRatio: page.textOf(view.coverRatio || "16:9") === "4:3" ? "4:3" : "16:9"
     readonly property var coverVariants: page.arrayOf(view.coverVariants)
     readonly property var selectedCoverVariant: page.coverVariantFor(page.coverRatio)
@@ -221,29 +219,6 @@ Item {
                             creditDialog.close()
                     }
                 }
-            }
-        }
-    }
-
-    UiDialog {
-        id: browserLog
-        objectName: "publicationBrowserLogDialog"
-        theme: page.theme
-        width: Math.min(parent.width - 36, 760 * page.theme.scale)
-        height: Math.min(parent.height - 40, 450 * page.theme.scale)
-        title: page.controller.text("B站填写日志")
-        standardButtons: Dialog.Close
-        onAboutToShow: logText.text = page.controller.browserLogTail()
-        ScrollView {
-            anchors.fill: parent
-            TextArea {
-                id: logText
-                objectName: "publicationBrowserLogText"
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
-                color: page.theme.text
             }
         }
     }
@@ -453,24 +428,6 @@ Item {
         return page.coverRatio === "4:3" ? "1440 × 1080" : "1920 × 1080";
     }
 
-    function browserCheck(key, label) {
-        return {
-            key: key,
-            label: page.controller.text(label),
-            ready: page.browserChecks[key] === true
-        };
-    }
-
-    function browserChecksModel() {
-        return [
-            page.browserCheck("video_selected", "已选择视频"),
-            page.browserCheck("upload_complete", "上传完成"),
-            page.browserCheck("title_filled", "标题已填写"),
-            page.browserCheck("description_filled", "简介已填写"),
-            page.browserCheck("cover_filled", "封面已填写")
-        ];
-    }
-
     function handoffAiLabel(id) {
         const fields = page.objectOf(page.handoffFor(id).fields);
         if (fields.ai_generated === true)
@@ -478,30 +435,6 @@ Item {
         if (fields.ai_generated === false)
             return page.controller.text("不含 AI 生成或合成内容");
         return page.controller.text("未记录 AI 声明");
-    }
-
-    function browserStateLabel() {
-        const state = page.textOf(page.browserSession.state).toLowerCase();
-        if (state === "waiting_login") return page.controller.text("等待网页登录");
-        if (state === "login_window_closed") return page.controller.text("登录窗口已关闭");
-        if (state === "opening_browser" || state === "starting") return page.controller.text("正在打开会话");
-        if (state === "opening_editor") return page.controller.text("正在载入填写页");
-        if (state === "uploading") return page.controller.text("正在上传视频");
-        if (state === "needs_manual") return page.controller.text("需要人工处理");
-        if (state === "cancelled") return page.controller.text("填写已停止");
-        if (state === "failed") return page.controller.text("会话失败");
-        if (state === "stopping") return page.controller.text("正在停止");
-        if (page.browserSession.active) return page.controller.text("会话进行中");
-        if (state === "closed") return page.controller.text("会话已关闭");
-        return page.controller.text("尚未启动");
-    }
-
-    function browserStateColor() {
-        const state = page.textOf(page.browserSession.state).toLowerCase();
-        if (state === "failed" || state === "needs_manual") return page.theme.error;
-        if (state === "cancelled" || state === "closed" || state === "login_window_closed") return page.theme.muted;
-        if (page.browserSession.active || state === "starting" || state === "stopping") return page.theme.accent;
-        return page.theme.muted;
     }
 
     FileDialog {
@@ -1180,7 +1113,7 @@ Item {
                                 theme: page.theme
                                 text: page.platform === "xiaohongshu"
                                     ? page.controller.text("小红书继续使用复制文稿、本地素材和官方创作中心手动投稿。")
-                                    : page.controller.text("B站会生成 4:3 与 16:9 补边封面；网页登录、继续填写和最终发布均由你操作。")
+                                    : page.controller.text("发布资料包含 4:3 和 16:9 两张 B 站封面。投稿时按网页提示上传。")
                             }
                         }
 
@@ -2002,154 +1935,10 @@ Item {
 
                     SurfaceCard {
                         Layout.fillWidth: true
-                        visible: page.bilibiliSelected
-                        theme: page.theme
-                        heading: page.controller.text("B站填写会话")
-                        explanation: page.controller.text("只在你点击后启动现有隔离填写服务。页面登录、验证码、字段核对与最终投稿都由你完成。")
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Math.round(8 * page.theme.scale)
-
-                            Rectangle {
-                                Layout.preferredWidth: Math.round(8 * page.theme.scale)
-                                Layout.preferredHeight: Layout.preferredWidth
-                                radius: width / 2
-                                color: page.browserStateColor()
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: page.browserStateLabel()
-                                color: page.browserStateColor()
-                                font.pixelSize: Math.round(12 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
-                            }
-
-                            HelperText {
-                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                                theme: page.theme
-                                text: page.browserSession.active && page.browserSession.pid > 0
-                                    ? "PID " + String(page.browserSession.pid) : ""
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: page.textOf(page.browserSession.message)
-                                || page.controller.text("尚未启动。可先打开隔离登录窗口，或核对资料后直接打开填写。")
-                            color: page.theme.muted
-                            font.pixelSize: Math.round(11 * page.theme.scale)
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                        }
-
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Math.round(6 * page.theme.scale)
-
-                            Repeater {
-                                model: page.browserChecksModel()
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    implicitWidth: checkText.implicitWidth + Math.round(12 * page.theme.scale)
-                                    implicitHeight: Math.round(24 * page.theme.scale)
-                                    radius: height / 2
-                                    color: modelData.ready
-                                        ? Qt.rgba(page.theme.success.r, page.theme.success.g, page.theme.success.b, 0.12)
-                                        : page.theme.raised
-                                    border.width: 1
-                                    border.color: modelData.ready ? page.theme.success : page.theme.line
-
-                                    Text {
-                                        id: checkText
-                                        anchors.centerIn: parent
-                                        text: (modelData.ready ? page.controller.text("已 ") : page.controller.text("未 ")) + modelData.label
-                                        color: modelData.ready ? page.theme.success : page.theme.muted
-                                        font.pixelSize: Math.round(10 * page.theme.scale)
-                                        textFormat: Text.PlainText
-                                    }
-                                }
-                            }
-                        }
-
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: page.compact ? 1 : 2
-                            columnSpacing: Math.round(6 * page.theme.scale)
-                            rowSpacing: Math.round(6 * page.theme.scale)
-
-                            UiButton {
-                                objectName: "publicationBilibiliLogin"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                text: page.controller.text("打开隔离登录会话")
-                                enabled: !page.busy && page.browserSession.canLogin === true
-                                onClicked: page.controller.loginBilibili()
-                            }
-
-                            UiButton {
-                                objectName: "publicationCreator"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                primary: page.handoffReady("bilibili")
-                                    && page.browserSession.canOpen === true
-                                text: page.controller.text("打开 B站并填写")
-                                enabled: !page.busy && page.handoffReady("bilibili")
-                                    && page.browserSession.canOpen === true
-                                onClicked: page.controller.openCreatorFor("bilibili")
-                            }
-
-                            UiButton {
-                                objectName: "publicationBilibiliContinue"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                text: page.controller.text("继续填写")
-                                enabled: !page.busy && page.browserSession.canContinue === true
-                                onClicked: page.controller.continueFill()
-                            }
-
-                            UiButton {
-                                objectName: "publicationBilibiliStop"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                quiet: true
-                                text: page.browserSession.mode === "login"
-                                    ? page.controller.text("停止登录会话")
-                                    : page.controller.text("停止填写")
-                                enabled: !page.busy && page.browserSession.canStop === true
-                                onClicked: page.controller.stopFill()
-                            }
-                            UiButton {
-                                objectName: "publicationOpenBrowserLog"
-                                theme: page.theme
-                                quiet: true
-                                text: page.controller.text("查看填写日志")
-                                enabled: page.browserSession.hasLog === true
-                                onClicked: browserLog.open()
-                            }
-                        }
-
-                        HelperText {
-                            Layout.fillWidth: true
-                            theme: page.theme
-                            text: page.browserSession.active
-                                ? page.controller.text("“继续填写”只更新标题、简介与封面；必须先在网页选择视频。停止操作不会保存草稿或投稿。")
-                                : page.handoffReady("bilibili")
-                                    ? page.controller.text("资料已独立核验。启动会话后仍需人工登录、选择视频、核对声明并确认发布。")
-                                    : page.controller.text("生成并核对 B站交接后，才能启动填写会话。")
-                        }
-                    }
-
-                    SurfaceCard {
-                        Layout.fillWidth: true
                         visible: page.xiaohongshuSelected
                         theme: page.theme
                         heading: page.controller.text("小红书手动投稿")
-                        explanation: page.controller.text("小红书始终使用复制与本地文件交接，不启动自动登录或自动填写。")
+                        explanation: page.controller.text("文稿可直接复制，视频和封面请在小红书上传。")
 
                         Text {
                             Layout.fillWidth: true

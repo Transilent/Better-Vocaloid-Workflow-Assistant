@@ -36,7 +36,7 @@ foreach ($name in $files) {
     $copies += @{ Source = $name; Destination = [IO.Path]::GetFileName($name) }
 }
 foreach ($name in @('source-files.json', 'portable-files.json', 'config.example.json',
-                    'publish-selectors.json', 'version.json', 'requirements-runtime.lock.txt')) {
+                    'version.json', 'requirements-runtime.lock.txt')) {
     $copies += @{ Source = ('packaging/' + $name); Destination = $name }
 }
 if (!(Test-Path -LiteralPath (Join-Path $app 'config.json'))) {
@@ -54,7 +54,7 @@ foreach ($copy in $copies) {
     if (!(Test-Path -LiteralPath $copy.Source -PathType Leaf)) { throw 'Source file is missing.' }
 }
 foreach ($name in $mapping.retired_generated) {
-    if (($name -notmatch '^[A-Za-z0-9_]+\.py$' -and $name -notmatch '^quick_ui/[A-Za-z0-9_]+\.qml$') -or
+    if (($name -ne 'publish-selectors.json' -and $name -notmatch '^[A-Za-z0-9_]+\.py$' -and $name -notmatch '^quick_ui/[A-Za-z0-9_]+\.qml$') -or
         $files -contains ('src/' + $name)) {
         throw 'Invalid retired generated path.'
     }

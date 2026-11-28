@@ -39,7 +39,7 @@ def verify(root):
     pairs.extend((name, name.removeprefix('src/')) for name in sorted(catalogued_qml))
     pairs.extend(('packaging/' + name, name) for name in
                  ('source-files.json', 'portable-files.json', 'config.example.json',
-                  'publish-selectors.json', 'version.json', 'requirements-runtime.lock.txt'))
+                  'version.json', 'requirements-runtime.lock.txt'))
     mismatches = [target for source, target in pairs
                   if not (root / target).is_file() or (root / source).read_bytes() != (root / target).read_bytes()]
     mismatches.extend(f'quick_ui/{path.name}' for path in (root / 'quick_ui').iterdir()

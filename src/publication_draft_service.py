@@ -732,7 +732,7 @@ def actions_view(state: _PublicationState) -> dict[str, str]:
     }
 
 
-def build_view(state: _PublicationState, active_kind: str, *, include_platform_details=False) -> dict[str, Any]:
+def build_view(state: _PublicationState, active_kind: str) -> dict[str, Any]:
     draft = state.draft()
     view = {
         'step': int(state.step),
@@ -765,7 +765,7 @@ def build_view(state: _PublicationState, active_kind: str, *, include_platform_d
         'bundleOnly': bool(state.bundle_only),
         'review': review_view(state),
     }
-    if state.job or state.bundle or include_platform_details or state.selected_platforms != (BILIBILI,):
+    if state.job or state.bundle or state.selected_platforms != (BILIBILI,):
         selected = list(state.selected_platforms)
         view.update({
             'selectedPlatforms': selected,

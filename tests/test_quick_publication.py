@@ -416,7 +416,7 @@ class QuickPublicationTests(unittest.TestCase):
             prepare.assert_not_called()
             self.assertTrue(self.controller.checkBundle())
         self.assertTrue(self.controller.view['verified'])
-        self.assertEqual(self.controller.view['browserSession']['finalPublish'], 'human_only')
+        self.assertEqual(json.loads((bundle / 'manifest.json').read_text(encoding='utf-8'))['final_publish'], 'human_only')
         self.assertTrue(self.controller.copyFieldFor('xiaohongshu', 'title'))
 
     def test_saved_bundle_draft_restores_with_local_edits(self):

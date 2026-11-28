@@ -178,10 +178,6 @@
       "source": "src/quick_publication.py"
     },
     {
-      "file": "publication_browser_service.py",
-      "source": "src/publication_browser_service.py"
-    },
-    {
       "file": "publication_draft_service.py",
       "source": "src/publication_draft_service.py"
     },
@@ -690,14 +686,6 @@
       "source": "src/publication.py"
     },
     {
-      "file": "publish-selectors.json",
-      "source": "packaging/publish-selectors.json"
-    },
-    {
-      "file": "publish_browser.py",
-      "source": "src/publish_browser.py"
-    },
-    {
       "file": "roformer.py",
       "source": "src/roformer.py"
     },
@@ -812,10 +800,6 @@
     {
       "file": "bilibili_session.py",
       "source": "src/bilibili_session.py"
-    },
-    {
-      "file": "browser_runtime.py",
-      "source": "src/browser_runtime.py"
     },
     {
       "file": "video_mixdown.py",
@@ -1300,10 +1284,6 @@
     {
       "file": "mixdown_sources.py",
       "source": "src/mixdown_sources.py"
-    },
-    {
-      "file": "vwa_project_memory.py",
-      "source": "src/vwa_project_memory.py"
     },
     {
       "file": "mixdown_export.py",

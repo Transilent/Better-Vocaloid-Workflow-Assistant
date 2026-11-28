@@ -16,7 +16,7 @@ PROGRAM_DIRECTORIES = ('src', 'quick_ui', 'tests', 'tools', 'assets', 'docs', 'p
 PROGRAM_FILES = {'VWA.exe', 'BVWA.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
                  'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.zh-CN.md',
                  'source-files.json', 'portable-files.json', 'config.example.json',
-                 'publish-selectors.json', 'version.json', 'requirements-runtime.lock.txt',
+                 'version.json', 'requirements-runtime.lock.txt',
                  'pyproject.toml', '.editorconfig', 'CMakePresets.json'}
 
 

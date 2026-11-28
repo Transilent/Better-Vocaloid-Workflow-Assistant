@@ -13,7 +13,7 @@
 .\VWA.ps1 memory show audio.preview --history
 ```
 
-源码checkout也可用 `python -B tools/project_memory.py bootstrap`。首次使用新项目先`init`；`--root <项目根>`、`--store <项目内存储绝对路径>`在具体子命令之前传入。维护根从`workspace/paths.json`发现；没有统一工作台的独立checkout以仓库为根。
+在维护根运行 `.\VWA.ps1 memory bootstrap`。首次使用新项目先运行 `.\VWA.ps1 memory init`。需要指定目录时，把 `--root <项目根>` 和 `--store <项目内存储绝对路径>` 放在子命令前。
 
 每次接手都重新运行bootstrap，不能只读上次生成的文件。入口打印现场Git HEAD/分支/脏状态、桌面TRYOUT身份、生成源码映射、当前任务及带证据状态的精简记忆。桌面身份读取不冒充本轮重新核对全部程序摘要；需要时读取真实同步回执或重新验证。doctor快照与当前HEAD不一致时明确标记。
 

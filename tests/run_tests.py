@@ -92,7 +92,7 @@ shared_tests = (
     'test_context_workflow.py', 'test_task_contract.py', 'test_expression_density.py',
     'test_video_mixdown.py', 'test_bilibili_login.py', 'test_mixdown_native_output.py',
     'test_mixdown_realtime_renderer.py', 'test_mixdown_realtime_session.py', 'test_mixdown_limiter.py',
-    'test_mixdown_realtime_graph.py', 'test_mixdown_realtime_service.py', 'test_project_memory.py',
+    'test_mixdown_realtime_graph.py', 'test_mixdown_realtime_service.py',
     'test_mixdown_export.py', 'test_mixdown_request.py', 'test_mixdown_preview_controller.py',
     'test_mixdown_full_sample_acceptance.py', 'test_mixdown_catalog.py', 'test_audio_mixdown.py',
     'test_reproducible_fixes.py', 'test_manual_bpm.py', 'test_note_benchmark.py', 'test_reference_audio.py',
@@ -103,8 +103,8 @@ shared_tests = (
     'test_vocal_expression.py', 'test_vocal_timbre.py', 'test_pitch_accuracy.py',
     'test_transcription_quality.py', 'test_core.py', 'test_bilibili_network.py', 'test_japanese_midi.py',
     'test_chinese_lyrics.py', 'test_components.py', 'test_local_music.py', 'test_output_directory.py',
-    'test_subtitles.py', 'test_publish_browser.py', 'test_publish_adapters.py',
-    'test_bilibili_dual_cover.py', 'test_launchers.py', 'test_source_layout.py',
+    'test_subtitles.py',
+    'test_launchers.py', 'test_source_layout.py',
     'test_architecture_guards.py', 'test_stability_and_perf_guards.py',
     'test_project_convert.py', 'test_project_convert_e2e.py',
     'test_updater_and_infra_upgrade.py', 'test_tier1_infra.py', 'test_tier2_infra.py', 'test_tier3_ux.py',
@@ -162,9 +162,6 @@ L1_RUNTIME_REQUIREMENTS = {
     # Optional WORLD acoustic analyzer component
     'test_quick_tuning_capabilities.py': ('world',),
     # Playwright browser automation
-    'test_publish_browser.py': ('playwright',),
-    'test_publish_adapters.py': ('playwright',),
-    'test_bilibili_dual_cover.py': ('playwright',),
     # yt-dlp Bilibili downloader
     'test_bilibili_login.py': ('yt_dlp',),
     'test_bilibili_network.py': ('yt_dlp',),

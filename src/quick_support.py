@@ -292,10 +292,6 @@ class QuickSupport(QObject):
             publication = self.owner.publication
             if _view_busy(publication):
                 add('发布准备')
-            publication_view = publication.view
-            browser = publication_view.get('browserSession', {}) if isinstance(publication_view, dict) else {}
-            if isinstance(browser, dict) and browser.get('active'):
-                add('登录或上传浏览器')
         except (AttributeError, RuntimeError, TypeError):
             pass
         return tuple(names)

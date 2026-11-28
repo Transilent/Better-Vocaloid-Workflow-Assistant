@@ -151,7 +151,7 @@ def dynamic_checks():
                 self.mixdown._preview_pending = False
                 self.mixdown._preview_timer = type('Timer', (), {'isActive': lambda self: False})()
                 self.video = View(busy=False)
-                self.publication = View(busy=False, browserSession={'active': False})
+                self.publication = View(busy=False)
                 self.preparationTask = {'state': 'idle'}
             def set_component_source(self, _value):
                 return None

@@ -117,11 +117,7 @@ try:
         assert manifest['cover']['seconds'] == .47 and manifest['cover']['frame_source'] == 'original'
         assert Path(manifest['cover']['source']) == original and file_hash(video) == before
         assert manifest['final_publish'] == 'human_only'
-        log = bundle / 'bilibili_浏览器.log'
-        log.write_text('a' * 21000 + '\n最近一条日志', encoding='utf-8')
-        # The controller derives an owned log path and reads a bounded tail.
-        assert pub.browserLogTail().strip() == '最近一条日志'
-        print('PASS distinct source frame, fractional time, actual bundle receipt and bounded log', flush=True)
+        print('PASS distinct source frame, fractional time and local publication bundle', flush=True)
 finally:
     modes.close()
     owner.close()
