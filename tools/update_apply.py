@@ -121,7 +121,7 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'components/native-audio/',
 )
 _ROOT_PY_RE = re.compile(r'^[a-z][a-z0-9_]*\.py$')
-_QUICK_UI_RE = re.compile(r'^(?:src/)?quick_ui/[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
+_QUICK_UI_RE = re.compile(r'^(?:(?:src/)?quick_ui/|src/quick_ui/core/)[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
 _PACKAGED_PY_RE = re.compile(
     r'^src/(?:launch\.py|vwa/(?:__init__\.py|'
     r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'

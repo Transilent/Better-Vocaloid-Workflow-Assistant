@@ -332,6 +332,26 @@ class QuickChorus(QObject):
         self._replace(ChorusProject.fresh(), {}, None)
         self._say('新建修音工程')
 
+    def load_song_project(self, document):
+        path = document.get('source_path', '')
+        if path and Path(path).is_file() and Path(path).suffix.casefold() == '.vwachorus':
+            self._open_project(path)
+        elif document.get('editor'):
+            def work(stop, send):
+                from vwa.chorus.chorus_analysis import feature_track
+                check = lambda: _check(stop)
+                project = ChorusProject.from_document(document['editor'], check,
+                                                       lambda name: send(f'正在读取 {name}…'))
+                return project, {track.sha: feature_track(track, check) for track in project.tracks}
+
+            def finish(result):
+                project, features = result
+                self._replace(project, features, None)
+
+            self._start('open', '正在打开修音工程', work, finish)
+        else:
+            self.newProject()
+
     def _open_project(self, source, *, replace_dirty=False, target_path=None, mark_dirty=False,
                       label='正在打开修音工程', notice='已打开修音工程', on_finished=None):
         if self.dirty and not replace_dirty:

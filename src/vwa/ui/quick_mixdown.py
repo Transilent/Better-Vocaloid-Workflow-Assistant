@@ -1718,6 +1718,28 @@ class QuickMixdown(QObject):
         except (OSError, ValueError) as error:
             self._notice(error)
 
+    def load_song_project(self, job, document):
+        if not self._ensure_entered() or self._active_kind:
+            return
+        if self._preview is not None:
+            self._preview.release()
+        with self._lock:
+            self._state = MixdownWorkspaceState()
+            self._state.job = str(job or '')
+            apply_mixdown_draft(self._state, document)
+            self._state.result = document.get('last_export_path', '')
+            self._clear_match()
+            self._preset_plan = None
+            self._preset_history.clear()
+            self._result_fingerprint = ''
+            self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
+            self._registered_mix_id = ''
+            self._listen_reduction = ''
+        self._clear_hotspots()
+        self._schedule_preview(0)
+        self._refresh_alignment()
+        self._recompute_and_emit()
+
     def accept_task(self, job, artifacts):
         """Load only verified separation WAVs belonging to this exact task."""
         if not self._ensure_entered():

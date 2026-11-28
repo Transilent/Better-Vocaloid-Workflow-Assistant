@@ -34,8 +34,8 @@ Item {
             const info = overlay.controller.ux.inspectDropUrls(drop.urls)
             if (!info || !info.targets || info.targets.length === 0)
                 return
-            if (info.targets.length === 1) {
-                overlay.controller.ux.routeDroppedFiles(info.targets[0].id, info.paths)
+            if (info.defaultTarget || info.targets.length === 1) {
+                overlay.controller.ux.routeDroppedFiles(info.defaultTarget || info.targets[0].id, info.paths)
                 return
             }
             overlay.pendingDrop = info

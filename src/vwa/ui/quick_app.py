@@ -151,6 +151,10 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     engine = QQmlApplicationEngine()
     controller = QuickBridge()
     try:
+        if os.environ.get('VWA_TESTING') != '1':
+            from vwa.state.ui_state import load_last_route
+            route = load_last_route(root)
+            controller.restore_shell('processing' if controller.isStageTool(route) else route)
         engine.rootContext().setContextProperty('quickTranslation', controller)
         display = app.primaryScreen().availableGeometry()
         initial = viewport or (max(1, min(1440, display.width() - 42)),
@@ -271,19 +275,19 @@ def main(argv=None):
                     taskbar = None
         print(f'VWA Quick · Qt {qVersion()} · {runtime}', flush=True)
         if options.check:
-            loader = window.findChild(QObject, 'pageLoader')
             for spec in controller.state.routes:
                 # Load each view without starting a task scan or a startup check.
                 controller.state.navigate(spec.page_id)
                 controller.navigationChanged.emit()
                 app.processEvents()
+                loader = window.findChild(QObject, 'shellLoader_' + spec.page_id)
                 if loader is None or loader.property('item') is None:
                     raise RuntimeError(f'Quick workspace could not load route: {spec.page_id}')
             if warnings:
-                raise RuntimeError('Quick runtime or QML check reported warnings.')
-            print(f'Quick runtime, assets, {len(controller.state.routes)} workspaces and startup dialogs are ready.', flush=True)
+                raise RuntimeError('Quick runtime or QML check reported warnings:\n' + '\n'.join(warnings[:12]))
+            print(f'Quick runtime, assets, {len(controller.state.routes)} workspaces are ready.', flush=True)
             return 0
-        controller.refresh()
+        QTimer.singleShot(0, controller.refresh)
         if options.smoke_test:
             controller.navigate('components')
             deadline = QTimer()
@@ -307,13 +311,6 @@ def main(argv=None):
             controller.activityChanged.connect(complete_smoke)
             QTimer.singleShot(150, complete_smoke)
         else:
-            if os.environ.get('VWA_TESTING') != '1':
-                from vwa.state.ui_state import load_last_route
-                from vwa.app import vwa_config as startup_preferences
-                if not startup_preferences.tour_due(controller.support.state.preferences):
-                    saved_route = load_last_route(ROOT, default='processing')
-                    if saved_route != controller.route:
-                        controller.navigate(saved_route)
             QTimer.singleShot(0, controller.support.begin_startup)
         exit_code = app.exec()
         return exit_code
@@ -332,7 +329,7 @@ def main(argv=None):
                             'height': int(window.height()),
                             'maximized': bool(maximized),
                         },
-                        'last_page': str(controller.route) if controller is not None else 'processing',
+                        'last_page': str(window.property('workPage') or 'processing'),
                     },
                     root=ROOT,
                 )

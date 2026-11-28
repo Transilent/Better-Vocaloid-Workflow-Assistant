@@ -359,6 +359,14 @@ class QuickPublication(QObject):
 
         return self._start_work('publication-task-scan', work, finish)
 
+    def load_song_project(self, job):
+        with self._lock:
+            self._state = _PublicationState()
+            self._recompute_locked()
+        self._emit()
+        if job:
+            self.chooseTask(str(job))
+
     @Slot(str)
     def chooseTask(self, job):
         """Load source-task fields while keeping video and bundle choices separate."""

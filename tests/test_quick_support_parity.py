@@ -98,13 +98,7 @@ def recovery_checks():
 
 def qml_and_source_checks():
     qml_root = APP / 'src/quick_ui'
-    startup = (qml_root / 'StartupDialogs.qml').read_text(encoding='utf-8-sig')
     settings = '\n'.join(p.read_text(encoding='utf-8-sig') for p in sorted(qml_root.glob('Settings*.qml')))
-    for page in ('processing', 'components', 'tuning', 'audio_mixdown', 'video_mixdown', 'publishing', 'updates'):
-        assert f'pageId: "{page}"' in startup
-    assert 'controller.tutorialStepCount' in startup
-    assert 'objectName: "tutorialPrevious"' in startup
-    assert 'sequence: "Left"' in startup and 'previousTutorial()' in startup
     assert 'objectName: "updateReleaseNotes"' in settings
     assert 'objectName: "presetInspectText"' in settings
     assert 'setMonitorActive(true)' in settings and 'setMonitorActive(false)' in settings
@@ -174,16 +168,11 @@ def dynamic_checks():
             owner.mixdown._preview_pending = True
             support.setMonitorActive(False)
             support.setMonitorActive(True)
-            assert '简易混音试听会话' in support.operationBlockers
+            assert '简易混音试听' in support.operationBlockers
             assert '简易混音试听准备' in support.operationBlockers
             support.refreshActivity()
             assert support._activity_timer.isActive() is True
 
-            state.tour_open = True
-            state.tour_step = 2
-            support.previousTutorial()
-            assert state.tour_step == 1
-            assert support.tutorialStepCount == 11
 
             class FakeLane:
                 kind = ''
@@ -227,4 +216,4 @@ def dynamic_checks():
 recovery_checks()
 qml_and_source_checks()
 dynamic_checks()
-print('PASS: Quick support recovery, tutorial, preset inspection, monitor coalescing and test-safe restart')
+print('PASS: Quick support recovery, preset inspection, monitor coalescing and test-safe restart')

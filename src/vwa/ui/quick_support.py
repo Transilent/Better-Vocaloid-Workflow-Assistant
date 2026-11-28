@@ -11,7 +11,6 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
-from vwa.ui import tutorial_catalog
 from vwa.app import updater
 from vwa.app.common import ROOT, environment_value, job_directories, output_directory
 from vwa.preparation.download_sources import read_small
@@ -23,7 +22,6 @@ from vwa.state.task_store import format_size, size
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
 
-TOUR_STEP_COUNT = len(tutorial_catalog.TOUR_STEPS)
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
 
 
@@ -208,16 +206,6 @@ class QuickSupport(QObject):
 
     @Property(str, constant=True)
     def qqGroup(self): return QQ_GROUP
-    @Property(int, constant=True)
-    def tutorialStepCount(self): return TOUR_STEP_COUNT
-    @Property('QVariantList', constant=True)
-    def scenarioCards(self): return [dict(x) for x in tutorial_catalog.SCENARIO_CARDS]
-    @Property('QVariantList', constant=True)
-    def whatsNewItems(self): return [dict(x) for x in tutorial_catalog.WHATS_NEW_HIGHLIGHTS]
-    @Property(str, constant=True)
-    def whatsNewVersion(self): return tutorial_catalog.FEATURE_HIGHLIGHTS_VERSION
-    @Property('QVariantList', constant=True)
-    def shortcutGroups(self): return [dict(x) for x in tutorial_catalog.SHORTCUT_GROUPS]
     @Property(str, constant=True)
     def currentVersion(self): return self.version
     @Property(bool, constant=True)
@@ -226,6 +214,10 @@ class QuickSupport(QObject):
     def workBusy(self): return bool(self._last_operation_names if self._monitor_active else self._active_operation_names())
     @Property('QStringList', notify=workChanged)
     def operationBlockers(self): return list(self._last_operation_names if self._monitor_active else self._active_operation_names())
+
+    def _loaded_panel(self, name):
+        lookup = getattr(self.owner, 'loaded_panel', None)
+        return lookup(name) if lookup else getattr(self.owner, name, getattr(self.owner, '_' + name, None))
 
     def _active_operation_names(self):
         names = []
@@ -255,41 +247,41 @@ class QuickSupport(QObject):
         if self.discovery.kind:
             add('更新检查')
         try:
-            if _view_busy(self.owner.tuning):
+            if _view_busy(self._loaded_panel('tuning')):
                 add('调音')
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            mixdown = self.owner.mixdown
+            mixdown = self._loaded_panel('mixdown')
             mixdown_view = mixdown.view
             if isinstance(mixdown_view, dict) and mixdown_view.get('busy'):
                 add('简易混音')
             if isinstance(mixdown_view, dict) and (mixdown_view.get('playing') or mixdown_view.get('loading')): add('简易混音试听')
             preview = getattr(mixdown, '_preview', None)
-            if preview is not None and (getattr(preview, 'play_intent', False) or not hasattr(preview, 'play_intent')): add('简易混音试听会话')
+            if preview is not None and (getattr(preview, 'play_intent', False) or not hasattr(preview, 'play_intent')): add('简易混音试听')
             preview_timer = getattr(mixdown, '_preview_timer', None)
             if getattr(mixdown, '_preview_pending', False) or (preview_timer is not None and preview_timer.isActive()): add('简易混音试听准备')
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            chorus = getattr(self.owner, '_chorus', None)
+            chorus = self._loaded_panel('chorus')
             if chorus is not None and getattr(getattr(chorus, 'worker', None), 'kind', ''):
                 add('修音工作台')
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            converter = getattr(self.owner, '_converter', None)
+            converter = self._loaded_panel('converter')
             if converter is not None and getattr(getattr(converter, 'worker', None), 'kind', ''):
                 add('工程互转')
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            if _view_busy(self.owner.video):
+            if _view_busy(self._loaded_panel('video')):
                 add('视频处理')
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            publication = self.owner.publication
+            publication = self._loaded_panel('publication')
             if _view_busy(publication):
                 add('发布准备')
         except (AttributeError, RuntimeError, TypeError):
@@ -953,10 +945,6 @@ class QuickSupport(QObject):
         self.settingsChanged.emit()
 
     def begin_startup(self):
-        if startup_preferences.tour_due(self.state.preferences):
-            self.showTutorial()
-        elif startup_preferences.whats_new_due(tutorial_catalog.FEATURE_HIGHLIGHTS_VERSION, self.state.preferences):
-            self.state.show_whats_new(); self.startupChanged.emit()
         if self.state.open_recovered_pending():
             self.startupChanged.emit()
         self._auto_check = self.state.values['check_for_updates']
@@ -1256,52 +1244,3 @@ class QuickSupport(QObject):
         if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(folder))):
             self._diagnostics['message'] = tr('本机日志目录暂不可打开。')
             self.diagnosticsChanged.emit()
-
-    @Slot()
-    def showTutorial(self):
-        blockers = self._active_operation_names()
-        if blockers:
-            msg = '请先完成 ' + '、'.join(blockers) + '，再查看入门教程。'; self.state.update.update(message=msg); self.startupChanged.emit()
-            if hasattr(self.owner, 'pushToast'): self.owner.pushToast(msg, 'warning')
-            return False
-        self.state.show_tour(mode='scenarios'); self.startupChanged.emit(); return True
-
-    @Slot()
-    def startFullTour(self):
-        self.state.start_full_tour(); self.startupChanged.emit()
-
-    @Slot(str)
-    def chooseScenario(self, page_id):
-        self._finish_tutorial('completed')
-        if page_id and hasattr(self.owner, 'navigate'): self.owner.navigate(str(page_id))
-
-    @Slot()
-    def showWhatsNew(self):
-        self.state.show_whats_new(); self.startupChanged.emit()
-
-    @Slot()
-    def dismissWhatsNew(self):
-        try: self.state.dismiss_whats_new(tutorial_catalog.FEATURE_HIGHLIGHTS_VERSION)
-        except (OSError, ValueError) as exc: self.state.whats_new_open = False; self._error(exc)
-        self.startupChanged.emit()
-
-    def _finish_tutorial(self, outcome):
-        try: self.state.finish_tour(outcome)
-        except (OSError, ValueError) as exc: self.state.tour_open = False; self._error(exc)
-        self.startupChanged.emit()
-
-    @Slot()
-    def advanceTutorial(self):
-        if not self.state.tour_open: return
-        if getattr(self.state, 'tour_mode', 'tour') == 'scenarios': self.startFullTour(); return
-        if self.state.tour_step >= self.tutorialStepCount - 1: self._finish_tutorial('completed')
-        else: self.state.tour_step += 1; self.startupChanged.emit()
-
-    @Slot()
-    def previousTutorial(self):
-        if not self.state.tour_open: return
-        if getattr(self.state, 'tour_mode', 'tour') == 'tour' and self.state.tour_step > 0: self.state.tour_step -= 1; self.startupChanged.emit()
-
-    @Slot()
-    def skipTutorial(self):
-        if self.state.tour_open: self._finish_tutorial('skipped')

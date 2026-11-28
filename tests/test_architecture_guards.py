@@ -202,7 +202,6 @@ LEGACY_FILE_LINE_CEILINGS = {
     'quick_ui/ProjectConvertPage.qml': 854,
     'quick_ui/PublicationPage.qml': 2330,
     'quick_ui/ResultsPage.qml': 2537,
-    'quick_ui/StartupDialogs.qml': 868,
     'quick_ui/TuningPage.qml': 1850,
     'quick_ui/TuningTimeline.qml': 1783,
     'quick_ui/VideoPage.qml': 1562,

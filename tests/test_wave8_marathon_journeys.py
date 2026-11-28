@@ -19,7 +19,7 @@ Covers W8-BUG-01..03 and cross-cutting quality gates:
      x 3 viewports (1280x720@100%, 1050x620@130%, 960x640@130%) = 234 live UI
      combinations with 0 horizontal overflows and 0 QML warnings (locks W8-BUG-02..03).
    - W8-04: Long-session stability stress (65 rapid cross-page navigations + 12 theme
-     flips + 6 tutorial open/skip cycles + clean bridge/window teardown).
+     flips + clean bridge/window teardown).
    - W8-05: Direct \\\\?\\ and \\\\?\\UNC\\ extended-path safety verification across all
      5 remaining openUrl sites (QuickBridge, QuickPublication, QuickSupport, QuickVideo x2).
 """
@@ -453,7 +453,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         self.assertEqual(qml_warning_failures, [], 'QML runtime warnings detected:\n' + '\n'.join(qml_warning_failures[:8]))
 
     def test_w8_04_long_session_stability_rapid_navigation_and_theme_stress(self):
-        """Long-session stress: 65 rapid route flips + 12 theme toggles + 6 tutorial cycles -> 0 warnings."""
+        """Long-session stress: 65 rapid route flips + 12 theme toggles -> 0 warnings."""
         from vwa.app import vwa_config as appearance_state
         from vwa.ui.quick_app import create_workspace
 
@@ -475,19 +475,10 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
                         bridge.support.state.values['theme'] = theme
                         bridge.support.settingsChanged.emit()
                         self._pump(2)
-                    # Open & skip tutorial cleanly
-                    bridge.support.showTutorial()
-                    self._pump(2)
-                    bridge.support.skipTutorial()
-                    self._pump(2)
                 for theme in ('light', 'dark'):
                     bridge.support.state.values['theme'] = theme
                     bridge.support.settingsChanged.emit()
                     self._pump(2)
-                bridge.support.showTutorial()
-                self._pump(2)
-                bridge.support.skipTutorial()
-                self._pump(3)
             finally:
                 self._teardown_workspace(engine, window, bridge, modes)
 

@@ -15,42 +15,54 @@ ApplicationWindow {
     required property bool systemDark
     required property bool showWindow
     readonly property QtObject tokens: theme
-    readonly property bool compact: width < 1110 || (theme.scale > 1.2 && width < 1280)
-    readonly property bool useArtwork: preferences.material === "glass"
     readonly property var preferences: controller.support.settings
-    readonly property bool mixAway: controller.route !== "audio_mixdown" && controller.mixdown.view.playing
-    readonly property bool chorusAway: controller.route !== "chorus" && controller.chorus.view.playing
-    readonly property bool previewLoading: controller.mixdown.view.loading
-    property int previewWait: 0
-    readonly property var operations: controller.activeOperations
-    readonly property var issue: controller.latestOperationIssue
-    readonly property var primaryOperation: operations.length > 0 ? operations[0] : ({})
+    readonly property bool compact: width < 1120
+    readonly property var navPages: [
+        {route: "processing", label: "准备", short: "准备", icon: "◈"},
+        {route: "tuning", label: "歌姬调音", short: "调音", icon: "♫"},
+        {route: "chorus", label: "人声修音", short: "修音", icon: "∿"},
+        {route: "audio_mixdown", label: "混音", short: "混音", icon: "≋"},
+        {route: "video_mixdown", label: "交付", short: "交付", icon: "↗"}
+    ]
+    readonly property var managementPages: [
+        {route: "results", label: "任务", short: "任务", icon: "≡"},
+        {route: "updates", label: "设置", short: "设置", icon: "⚙"}
+    ]
+    property string workPage: controller.isStageTool(controller.route) ? "processing" : controller.route
+    property string deliveryPage: "video_mixdown"
+    readonly property string stageTool: controller.isStageTool(controller.route) ? controller.route : ""
+    readonly property bool drawerDocked: drawerRequested && !stageTool
+    property bool drawerRequested: false
     property bool closingAfterTask: false
     property bool discardChorusOnExit: false
-
-    onPreviewLoadingChanged: previewWait = 0
-    Timer {
-        interval: 1000
-        repeat: true
-        running: window.previewLoading
-        onTriggered: window.previewWait += 1
-    }
+    property string issueSeen: ""
+    readonly property var operations: controller.activeOperations.filter(row =>
+        row.kind === "preparation" || (row.kind === "component" && row.action !== "verify"))
+    readonly property var leadOperation: operations.length ? operations[0] : ({})
+    readonly property bool downloadRunning: operations.some(row => row.kind === "component")
+    readonly property var issue: controller.latestOperationIssue
 
     width: initialWidth
     height: initialHeight
+    minimumWidth: 960
+    minimumHeight: 640
     visible: showWindow
     title: "VWA"
-    color: theme.base
-    flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinimizeButtonHint
-        | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint
-    palette.window: theme.base
+    color: theme.bgBase
+    palette.window: theme.bgBase
     palette.windowText: theme.text
     palette.text: theme.text
-    palette.base: theme.surface
-    palette.button: theme.surface
+    palette.base: theme.bgSurface
+    palette.button: theme.bgRaised
     palette.buttonText: theme.text
     palette.highlight: theme.accent
     palette.highlightedText: theme.accentInk
+    onIssueChanged: {
+        if (issue.id && issue.id !== issueSeen) {
+            issueSeen = issue.id
+            controller.pushToast(String(issue.title || "") + " · " + String(issue.hint || ""), "warning")
+        }
+    }
 
     WorkspaceTheme {
         id: theme
@@ -60,11 +72,446 @@ ApplicationWindow {
         reduceMotion: window.initialReducedMotion || !!window.preferences.reduce_motion
     }
 
+    function t(label) { return controller.text(label) }
+    function sameSection(a, b) {
+        if (a === "tuning_workshop") a = "tuning"
+        if (a === "publishing") a = "video_mixdown"
+        return a === b
+    }
+    function go(route) {
+        songPopover.close()
+        activityPopover.close()
+        controller.navigate(route === "video_mixdown" ? deliveryPage : route)
+    }
+    function setTool(route) {
+        if (stageTool === route)
+            controller.navigate(workPage)
+        else
+            controller.openStageTool(route, workPage)
+    }
+    function openSubtitles() {
+        subtitleLoader.active = true
+        if (subtitleLoader.item)
+            subtitleLoader.item.openLocal()
+    }
+
+    Connections {
+        target: window.controller
+        function onNavigationChanged() {
+            const route = window.controller.route
+            if (!window.controller.isStageTool(route))
+                window.workPage = route
+            if (route === "video_mixdown" || route === "publishing")
+                window.deliveryPage = route
+        }
+        function onSubtitlesRequested() { window.openSubtitles() }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+K"
+        onActivated: songPopover.visible ? songPopover.close() : songPopover.open()
+    }
+    Shortcut {
+        sequence: "Ctrl+B"
+        enabled: !window.stageTool
+        onActivated: window.drawerRequested = !window.drawerRequested
+    }
+    Shortcut {
+        sequence: "Esc"
+        enabled: !!window.stageTool && !songPopover.visible && !activityPopover.visible
+            && !exitDialog.visible && !chorusExitDialog.visible
+        onActivated: window.controller.navigate(window.workPage)
+    }
+    Shortcut { sequence: "Alt+1"; onActivated: window.go("processing") }
+    Shortcut { sequence: "Alt+2"; onActivated: window.go("tuning") }
+    Shortcut { sequence: "Alt+3"; onActivated: window.go("chorus") }
+    Shortcut { sequence: "Alt+4"; onActivated: window.go("audio_mixdown") }
+    Shortcut { sequence: "Alt+5"; onActivated: window.go("video_mixdown") }
+
+    Rectangle {
+        id: topBar
+        objectName: "shellTopBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 44
+        color: theme.bgSurface
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            spacing: 6
+
+            ShellButton {
+                theme: window.tokens
+                glyph: "◈"
+                text: "VWA"
+                onClicked: if (!window.controller.songs.current.id) window.go("processing")
+            }
+            ShellButton {
+                id: songButton
+                objectName: "shellSongButton"
+                theme: window.tokens
+                centered: false
+                glyph: "♫"
+                idleColor: theme.bgRaised
+                Layout.maximumWidth: 310
+                text: window.controller.songs.current.title
+                    ? window.controller.songs.current.title + " ▾" : window.t("选择或新建歌曲") + " ▾"
+                onClicked: songPopover.visible ? songPopover.close() : songPopover.open()
+            }
+            ShellButton {
+                id: activityButton
+                objectName: "shellActivityButton"
+                theme: window.tokens
+                visible: window.operations.length > 0
+                glyph: "◌"
+                text: window.leadOperation.total
+                    ? Math.round(100 * window.leadOperation.fraction) + "%" : window.t("进行中")
+                onClicked: activityPopover.visible ? activityPopover.close() : activityPopover.open()
+            }
+            Item { Layout.fillWidth: true }
+            ShellButton {
+                objectName: "shellConvertButton"
+                theme: window.tokens
+                selected: window.stageTool === "project_convert"
+                text: window.t("格式互转")
+                onClicked: window.setTool("project_convert")
+            }
+            ShellButton {
+                objectName: "shellModelsButton"
+                theme: window.tokens
+                selected: window.stageTool === "components"
+                text: window.t("模型组件")
+                glyph: window.downloadRunning ? "◌" : window.controller.shellNeedsModels ? "•" : ""
+                onClicked: window.setTool("components")
+            }
+            ShellButton {
+                objectName: "shellDrawerButton"
+                theme: window.tokens
+                selected: window.drawerDocked
+                enabled: !window.stageTool
+                text: window.t("产物栏") + " ◧"
+                onClicked: window.drawerRequested = !window.drawerRequested
+            }
+        }
+    }
+
+    Popup {
+        id: songPopover
+        objectName: "shellSongPopover"
+        parent: Overlay.overlay
+        x: songButton.mapToItem(parent, 0, 0).x
+        y: 46
+        width: 320
+        padding: 10
+        focus: true
+        background: Rectangle { color: theme.bgRaised; radius: 10 }
+        onAboutToShow: window.controller.songs.refreshRecent()
+        onOpened: songSearch.forceActiveFocus()
+        onClosed: songSearch.clear()
+        contentItem: ColumnLayout {
+            spacing: 4
+            TextField {
+                id: songSearch
+                objectName: "shellSongSearch"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                font.pixelSize: theme.fontBody
+                placeholderText: window.t("搜最近歌曲…")
+            }
+            Repeater {
+                model: window.controller.songs.recent.filter(song =>
+                    song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
+                delegate: ShellButton {
+                    required property var modelData
+                    theme: window.tokens
+                    nav: true
+                    Layout.fillWidth: true
+                    selected: modelData.id === window.controller.songs.current.id
+                    text: modelData.title
+                    onClicked: {
+                        if (window.controller.songs.switchSong(modelData.id))
+                            songPopover.close()
+                    }
+                }
+            }
+            Rectangle { Layout.fillWidth: true; height: 1; color: theme.line }
+            ShellButton {
+                theme: window.tokens
+                nav: true
+                Layout.fillWidth: true
+                text: window.t("+ 新建歌曲（去准备）")
+                onClicked: if (window.controller.songs.newSong()) window.go("processing")
+            }
+            ShellButton {
+                theme: window.tokens
+                nav: true
+                Layout.fillWidth: true
+                text: window.t("查看全部历史工程 →")
+                onClicked: window.go("results")
+            }
+        }
+    }
+
+    Popup {
+        id: activityPopover
+        objectName: "shellActivityPopover"
+        parent: Overlay.overlay
+        x: Math.min(activityButton.mapToItem(parent, 0, 0).x, parent.width - width - 10)
+        y: 46
+        width: 340
+        padding: 12
+        focus: true
+        background: Rectangle { color: theme.bgRaised; radius: 10 }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Repeater {
+                model: window.operations
+                delegate: ColumnLayout {
+                    id: taskRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 5
+                    Label {
+                        Layout.fillWidth: true
+                        text: taskRow.modelData.label
+                        font.pixelSize: theme.fontBody
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    ProgressBar {
+                        Layout.fillWidth: true
+                        indeterminate: !taskRow.modelData.total
+                        value: taskRow.modelData.fraction || 0
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        font.pixelSize: theme.fontSm
+                        color: theme.muted
+                        elide: Text.ElideRight
+                        text: taskRow.modelData.remaining || taskRow.modelData.timing || ""
+                    }
+                    RowLayout {
+                        ShellButton {
+                            theme: window.tokens
+                            text: window.t("取消")
+                            visible: !!taskRow.modelData.canCancel
+                            enabled: !taskRow.modelData.cancelling
+                            onClicked: window.controller.cancelActiveOperation(taskRow.modelData.id)
+                        }
+                        ShellButton {
+                            theme: window.tokens
+                            text: window.t("查看详情")
+                            onClicked: window.go(taskRow.modelData.kind === "component" ? "components" : "processing")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: sidebar
+        objectName: "shellSidebar"
+        anchors.top: topBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        width: window.compact ? 64 : 168
+        color: theme.bgSurface
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 8
+            spacing: 4
+            Repeater { model: window.navPages; delegate: navButton }
+            Item { Layout.fillHeight: true }
+            Rectangle { Layout.fillWidth: true; height: 1; color: theme.line }
+            Repeater { model: window.managementPages; delegate: navButton }
+        }
+        Component {
+            id: navButton
+            ShellButton {
+                required property var modelData
+                objectName: "shellNav_" + modelData.route
+                theme: window.tokens
+                nav: !window.compact
+                glyph: window.compact ? "" : modelData.icon
+                text: window.t(window.compact ? modelData.short : modelData.label)
+                selected: window.sameSection(window.workPage, modelData.route)
+                Layout.fillWidth: true
+                Layout.preferredHeight: 38
+                onClicked: window.go(modelData.route)
+            }
+        }
+    }
+
+    RowLayout {
+        id: shellBody
+        anchors.top: topBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: sidebar.right
+        anchors.right: parent.right
+        spacing: 0
+
+        ColumnLayout {
+            id: stage
+            objectName: "workspaceStage"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            RecoveryBanner {
+                theme: window.tokens
+                controller: window.controller
+                visible: active && !window.stageTool
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                visible: !!window.stageTool || window.sameSection(window.workPage, "video_mixdown")
+                ShellButton {
+                    id: toolBack
+                    objectName: "shellToolBack"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    theme: window.tokens
+                    visible: !!window.stageTool
+                    text: window.t("← 返回当前工作区")
+                    onClicked: window.controller.navigate(window.workPage)
+                }
+                Row {
+                    id: deliveryTabs
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    visible: !window.stageTool && window.sameSection(window.workPage, "video_mixdown")
+                    ShellButton {
+                        theme: window.tokens
+                        text: window.t("合成视频")
+                        selected: window.workPage === "video_mixdown"
+                        onClicked: window.controller.navigate("video_mixdown")
+                    }
+                    ShellButton {
+                        theme: window.tokens
+                        text: window.t("发布")
+                        selected: window.workPage === "publishing"
+                        onClicked: window.controller.navigate("publishing")
+                    }
+                }
+            }
+
+            Item {
+                id: pages
+                objectName: "shellPages"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                readonly property string displayed: window.stageTool || window.workPage
+                PageLoader { route: "processing"; file: "PreparationPage.qml" }
+                PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
+                PageLoader { route: "tuning_workshop"; file: "TuningWorkshopPage.qml" }
+                PageLoader { route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
+                PageLoader { route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
+                PageLoader { route: "video_mixdown"; file: "VideoPage.qml"; panel: "video" }
+                PageLoader { route: "publishing"; file: "PublicationPage.qml"; panel: "publication" }
+                PageLoader { route: "results"; file: "ResultsPage.qml" }
+                PageLoader { route: "updates"; file: "SettingsPage.qml"; panel: "support" }
+                PageLoader { route: "components"; file: "ComponentsPage.qml" }
+                PageLoader { route: "project_convert"; file: "ProjectConvertPage.qml"; panel: "converter" }
+            }
+        }
+
+        Loader {
+            id: artifactLoader
+            objectName: "shellArtifactLoader"
+            Layout.fillHeight: true
+            property real dockWidth: window.drawerDocked ? 300 : 0
+            Layout.preferredWidth: dockWidth
+            Layout.minimumWidth: dockWidth
+            Layout.maximumWidth: dockWidth
+            visible: window.drawerDocked || dockWidth > 0
+            property bool visited: false
+            active: window.drawerDocked || visited
+            onLoaded: visited = true
+            sourceComponent: ArtifactDrawer {
+                theme: window.tokens
+                controller: window.controller
+                onCloseRequested: window.drawerRequested = false
+            }
+            Behavior on dockWidth {
+                enabled: !window.stageTool && !theme.reduceMotion
+                NumberAnimation { duration: theme.panelMotionMs; easing.type: Easing.OutCubic }
+            }
+        }
+    }
+
+    component PageLoader: Loader {
+        id: pageLoader
+        required property string route
+        required property string file
+        property string panel: ""
+        objectName: "shellLoader_" + route
+        anchors.fill: parent
+        readonly property bool selected: pages.displayed === route
+        property bool completed: false
+        property bool visited: false
+        active: visited
+        visible: selected && status === Loader.Ready
+        enabled: visible
+        function loadWhenVisible() {
+            if (!completed || !selected || visited)
+                return
+            setSource(Qt.resolvedUrl(file), {
+                theme: window.tokens,
+                controller: panel ? window.controller[panel] : window.controller
+            })
+            visited = true
+        }
+        onSelectedChanged: loadWhenVisible()
+        Component.onCompleted: {
+            completed = true
+            loadWhenVisible()
+        }
+        Connections {
+            target: pageLoader.item
+            ignoreUnknownSignals: true
+            function onSubtitleRequested() { window.openSubtitles() }
+            function onWorkshopRequested(pane) { window.controller.openTuningWorkshop(pane) }
+            function onTaskVideoRequested() { window.go("results") }
+        }
+    }
+
+    GlobalDropOverlay { theme: window.tokens; controller: window.controller }
+    UiToastStack { theme: window.tokens; controller: window.controller }
+
+    Loader {
+        id: subtitleLoader
+        active: false
+        sourceComponent: SubtitleDialog {
+            theme: window.tokens
+            controller: window.controller.subtitles
+            onNeteaseRequested: subtitleSources.openPane("lyrics")
+            PreparationSourcesDialog {
+                id: subtitleSources
+                theme: window.tokens
+                controller: window.controller.preparationSources
+                lyricPurpose: "subtitles"
+            }
+        }
+    }
+    Loader {
+        active: !!window.controller.support.diagnostics.open
+        sourceComponent: DiagnosticsDialog { theme: window.tokens; controller: window.controller.support }
+    }
+
     onClosing: function(event) {
-        if ((controller.hasActiveOperations || window.previewLoading) && !closingAfterTask) {
+        if ((controller.hasActiveOperations || controller.mixPreviewLoading) && !closingAfterTask) {
             event.accepted = false
             exitDialog.open()
-        } else if (controller.chorus.dirty && !discardChorusOnExit) {
+        } else if (controller.chorusHasUnsavedChanges && !discardChorusOnExit) {
             event.accepted = false
             chorusExitDialog.open()
         }
@@ -149,699 +596,6 @@ ApplicationWindow {
 
     Connections {
         target: window.controller
-        function onCloseReady() {
-            window.closingAfterTask = true
-            window.close()
-        }
-    }
-
-    Rectangle {
-        id: sidebar
-        objectName: "workspaceNavigation"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        width: window.compact ? Math.round(66 * Math.min(1.15, theme.scale)) : Math.round(198 * Math.min(1.18, theme.scale))
-        color: theme.sidebar
-        clip: true
-
-        function routeSectionTitle(pageId) {
-            if (pageId === "processing") return window.controller.text("前期与人声")
-            if (pageId === "audio_mixdown") return window.controller.text("后期与交付")
-            if (pageId === "project_convert") return window.controller.text("实用工具")
-            if (pageId === "components") return window.controller.text("系统")
-            return ""
-        }
-        function routeHasOperation(pageId) {
-            for (let i = 0; i < window.operations.length; ++i) {
-                if (window.operations[i] && window.operations[i].route === pageId)
-                    return true
-            }
-            return false
-        }
-        function routePlaying(pageId) {
-            if (pageId === "chorus") return !!window.controller.chorus.view.playing
-            if (pageId === "audio_mixdown") return !!window.controller.mixdown.view.playing
-            return false
-        }
-
-        Image {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: Math.min(320, parent.height * 0.42)
-            visible: window.useArtwork
-            source: window.assets + "moonlight-background.png"
-            fillMode: Image.PreserveAspectCrop
-            sourceSize.width: 480
-            opacity: theme.dark ? 0.18 : 0.14
-        }
-        Rectangle {
-            anchors.fill: parent
-            visible: window.useArtwork
-            gradient: Gradient {
-                GradientStop { position: 0.62; color: theme.sidebar }
-                GradientStop { position: 1; color: Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, 0.30) }
-            }
-        }
-        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: theme.lineSubtle }
-
-        Flickable {
-            id: navScroll
-            objectName: "workspaceNavigationViewport"
-            anchors.fill: parent
-            anchors.margins: window.compact ? 7 : 10
-            contentWidth: width
-            contentHeight: navColumn.height
-            boundsBehavior: Flickable.StopAtBounds
-            clip: true
-            ScrollBar.vertical: UiScrollBar { theme: window.tokens; policy: ScrollBar.AsNeeded }
-
-            function reveal(item) {
-                if (!item || contentHeight <= height)
-                    return;
-                const y = item.mapToItem(navColumn, 0, 0).y;
-                const target = y < contentY ? y
-                    : y + item.height > contentY + height ? y + item.height - height : contentY;
-                contentY = Math.max(0, Math.min(contentHeight - height, target));
-            }
-
-          ColumnLayout {
-            id: navColumn
-            width: navScroll.width
-            height: Math.max(implicitHeight, navScroll.height)
-            spacing: 4
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 40
-                Layout.leftMargin: window.compact ? 0 : 4
-                spacing: 9
-                Image {
-                    Layout.alignment: window.compact ? Qt.AlignHCenter : Qt.AlignVCenter
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
-                    source: window.assets + "app.png"
-                    sourceSize: Qt.size(64, 64)
-                }
-                Text {
-                    visible: !window.compact
-                    text: "VWA"
-                    color: theme.text
-                    font.pixelSize: 18
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.6
-                }
-                Item { visible: !window.compact; Layout.fillWidth: true }
-            }
-            Rectangle {
-                objectName: "sidebarCommandTrigger"
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.round((window.compact ? 30 : 30) * Math.min(1.15, theme.scale))
-                Layout.bottomMargin: 4
-                radius: theme.radiusMd
-                color: cmdTriggerHover.containsMouse ? theme.hover : theme.raised
-                border.width: 1
-                border.color: cmdTriggerHover.containsMouse ? theme.selectedLine : theme.lineSubtle
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: window.compact ? 0 : 9
-                    anchors.rightMargin: window.compact ? 0 : 7
-                    spacing: 6
-                    UiIcon {
-                        Layout.alignment: window.compact ? Qt.AlignHCenter : Qt.AlignVCenter
-                        Layout.preferredWidth: 13
-                        Layout.preferredHeight: 13
-                        glyph: "target"
-                        tint: theme.muted
-                    }
-                    Text {
-                        visible: !window.compact
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: window.controller.text("快捷命令")
-                        color: theme.muted
-                        font.pixelSize: Math.round(12 * Math.min(1.12, theme.scale))
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                    }
-                    Rectangle {
-                        objectName: "sidebarCommandShortcutBadge"
-                        visible: !window.compact
-                        radius: 4
-                        color: theme.surface
-                        border.color: theme.line
-                        Layout.preferredWidth: kbdTxt.implicitWidth + 10
-                        Layout.minimumWidth: Layout.preferredWidth
-                        Layout.preferredHeight: kbdTxt.implicitHeight + 4
-                        implicitWidth: Layout.preferredWidth
-                        implicitHeight: Layout.preferredHeight
-                        Text {
-                            id: kbdTxt
-                            anchors.centerIn: parent
-                            text: "Ctrl+K"
-                            color: theme.muted
-                            font.pixelSize: Math.round(10 * Math.min(1.12, theme.scale))
-                            font.family: theme.monoFont
-                        }
-                    }
-                }
-                MouseArea {
-                    id: cmdTriggerHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: commandPalette.open()
-                }
-                ToolTip.visible: cmdTriggerHover.containsMouse
-                ToolTip.text: window.controller.text("打开全局快捷命令面板 (Ctrl+K)")
-            }
-            Repeater {
-                model: window.controller.routes
-                delegate: ColumnLayout {
-                    required property var modelData
-                    readonly property string sectionLabel: sidebar.routeSectionTitle(modelData.pageId)
-                    readonly property bool isBusyRoute: sidebar.routeHasOperation(modelData.pageId)
-                    readonly property bool isPlayingRoute: sidebar.routePlaying(modelData.pageId)
-                    readonly property int chorusReviewCount: modelData.pageId === "chorus"
-                        ? ((window.controller.chorus.view.issues || []).length) : 0
-                    readonly property bool chorusHasHigh: modelData.pageId === "chorus"
-                        && ((window.controller.chorus.view.highIssueCount || 0) > 0)
-                    readonly property bool isDirtyRoute: modelData.pageId === "chorus" && !!window.controller.chorus.dirty
-                    Layout.fillWidth: true
-                    Layout.fillHeight: modelData.pageId === "project_convert"
-                    spacing: 3
-                    Item { visible: modelData.pageId === "project_convert"; Layout.fillHeight: true; Layout.minimumHeight: 8 }
-                    Rectangle {
-                        visible: sectionLabel.length > 0 && modelData.pageId !== "processing"
-                        Layout.fillWidth: true
-                        Layout.topMargin: 6
-                        Layout.bottomMargin: window.compact ? 4 : 2
-                        Layout.leftMargin: window.compact ? 8 : 6
-                        Layout.rightMargin: window.compact ? 8 : 6
-                        height: 1
-                        color: theme.lineSubtle
-                    }
-                    Text {
-                        visible: !window.compact && sectionLabel.length > 0
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 10
-                        Layout.topMargin: modelData.pageId === "processing" ? 2 : 3
-                        Layout.bottomMargin: 2
-                        text: sectionLabel
-                        color: theme.muted
-                        opacity: 0.78
-                        font.pixelSize: Math.round(10.5 * Math.min(1.15, theme.scale))
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.5
-                        textFormat: Text.PlainText
-                    }
-                    UiButton {
-                        id: navButton
-                        objectName: "nav_" + modelData.pageId
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round((window.compact ? 44 : 36) * Math.min(1.15, theme.scale))
-                        theme: window.tokens
-                        text: window.compact ? modelData.short : modelData.title
-                        leadingGlyph: modelData.icon || ""
-                        leadingIconSize: window.compact ? 16 : 16
-                        stackedIcon: window.compact
-                        Accessible.name: modelData.title
-                        leftPadding: window.compact ? 3 : 11
-                        rightPadding: window.compact ? 3 : 10
-                        topPadding: window.compact ? 4 : Math.round(6 * theme.scale)
-                        bottomPadding: topPadding
-                        leftAligned: !window.compact
-                        quiet: true
-                        borderlessSelected: true
-                        selected: window.controller.route === modelData.pageId
-                        Accessible.checkable: true
-                        Accessible.checked: selected
-                        onClicked: window.controller.navigate(modelData.pageId)
-                        onActiveFocusChanged: {
-                            if (activeFocus)
-                                navScroll.reveal(navButton);
-                        }
-                        onSelectedChanged: {
-                            if (selected)
-                                navScroll.reveal(navButton);
-                        }
-                        ToolTip.visible: hovered && window.compact
-                        ToolTip.text: modelData.title
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 3
-                            height: Math.round(16 * theme.scale)
-                            radius: width / 2
-                            color: theme.accent
-                            opacity: navButton.selected ? 1 : 0
-                            Behavior on opacity {
-                                enabled: !theme.reduceMotion
-                                NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
-                            }
-                        }
-                        // Live route activity badges (playing / running / pending review / unsaved)
-                        Row {
-                            anchors.right: parent.right
-                            anchors.rightMargin: window.compact ? 4 : 8
-                            anchors.verticalCenter: window.compact ? undefined : parent.verticalCenter
-                            anchors.top: window.compact ? parent.top : undefined
-                            anchors.topMargin: window.compact ? 4 : 0
-                            spacing: 4
-                            Rectangle {
-                                visible: isPlayingRoute
-                                width: 7
-                                height: 7
-                                radius: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: theme.success
-                            }
-                            Rectangle {
-                                visible: isBusyRoute
-                                width: 7
-                                height: 7
-                                radius: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: theme.accent
-                            }
-                            Rectangle {
-                                visible: !window.compact && chorusReviewCount > 0
-                                radius: 8
-                                color: chorusHasHigh ? theme.error : theme.attention
-                                implicitWidth: Math.max(16, badgeTxt.implicitWidth + 8)
-                                implicitHeight: 16
-                                Text {
-                                    id: badgeTxt
-                                    anchors.centerIn: parent
-                                    text: chorusReviewCount > 99 ? "99+" : String(chorusReviewCount)
-                                    color: "#111318"
-                                    font.pixelSize: 10
-                                    font.weight: Font.Bold
-                                }
-                            }
-                            Rectangle {
-                                visible: isDirtyRoute && chorusReviewCount === 0 && !isBusyRoute && !isPlayingRoute
-                                width: 6
-                                height: 6
-                                radius: 3
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: theme.attention
-                            }
-                        }
-                    }
-                }
-            }
-          }
-        }
-    }
-
-    ColumnLayout {
-        anchors.left: sidebar.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
-        spacing: 0
-
-        RecoveryBanner {
-            theme: window.tokens
-            controller: window.controller
-        }
-
-        Item {
-            id: workspaceStage
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            GlobalDropOverlay {
-                theme: window.tokens
-                controller: window.controller
-            }
-
-            UiToastStack {
-                theme: window.tokens
-                controller: window.controller
-            }
-
-            WorkspaceStage {
-                id: pageLoader
-                anchors.fill: parent
-                route: window.controller.route
-                reduceMotion: window.tokens.reduceMotion
-                pageComponents: ({
-                    components: componentsPage,
-                    results: resultsPage,
-                    updates: settingsPage,
-                    tuning: tuningPage,
-                    tuning_workshop: workshopPage,
-                    chorus: chorusPage,
-                    audio_mixdown: mixdownPage,
-                    video_mixdown: videoPage,
-                    publishing: publicationPage,
-                    project_convert: convertPage,
-                    processing: preparationPage
-                })
-            }
-
-            // Floating Activity Island (overlays bottom edge without compressing editor canvas height)
-            Column {
-                id: floatingStack
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Math.round(14 * theme.scale)
-                width: Math.min(parent.width - Math.round(32 * theme.scale), Math.round(620 * theme.scale))
-                spacing: Math.round(8 * theme.scale)
-                z: 40
-
-                Rectangle {
-                    objectName: "backgroundStudioActivity"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(parent.width, Math.max(Math.round(320 * theme.scale), studioBar.implicitWidth + Math.round(28 * theme.scale)))
-                    height: studioBar.implicitHeight + Math.round(12 * theme.scale)
-                    visible: window.mixAway
-                    radius: Math.round(14 * theme.scale)
-                    color: theme.surface
-                    border.width: 1
-                    border.color: theme.selectedLine
-                    Rectangle {
-                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius
-                        height: 1; color: theme.highlightTop
-                    }
-                    RowLayout {
-                        id: studioBar
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(14 * theme.scale)
-                        anchors.rightMargin: Math.round(10 * theme.scale)
-                        spacing: Math.round(8 * theme.scale)
-                        Rectangle { width: 8; height: 8; radius: 4; color: theme.success }
-                        Text {
-                            Layout.fillWidth: true
-                            color: theme.text
-                            font.pixelSize: Math.round(13 * theme.scale)
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                            text: window.controller.text("简易混音 · 后台试听")
-                        }
-                        UiButton {
-                            objectName: "pauseBackgroundMix"
-                            visible: window.mixAway && window.controller.mixdown.view.playing
-                            theme: window.tokens
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("暂停")
-                            onClicked: window.controller.mixdown.togglePlay()
-                        }
-                        UiButton {
-                            objectName: "returnBackgroundStudio"
-                            theme: window.tokens
-                            primary: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("返回混音")
-                            onClicked: window.controller.navigate("audio_mixdown")
-                        }
-                    }
-                }
-
-                Rectangle {
-                    objectName: "backgroundChorusActivity"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(parent.width, Math.max(Math.round(320 * theme.scale), chorusBar.implicitWidth + Math.round(28 * theme.scale)))
-                    height: chorusBar.implicitHeight + Math.round(12 * theme.scale)
-                    visible: window.chorusAway
-                    radius: Math.round(14 * theme.scale)
-                    color: theme.surface
-                    border.width: 1
-                    border.color: theme.selectedLine
-                    Rectangle {
-                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius
-                        height: 1; color: theme.highlightTop
-                    }
-                    RowLayout {
-                        id: chorusBar
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(14 * theme.scale)
-                        anchors.rightMargin: Math.round(10 * theme.scale)
-                        spacing: Math.round(8 * theme.scale)
-                        Rectangle { width: 8; height: 8; radius: 4; color: theme.success }
-                        Text {
-                            Layout.fillWidth: true
-                            color: theme.text
-                            font.pixelSize: Math.round(13 * theme.scale)
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            text: window.controller.text("修音工作台 · 后台试听")
-                        }
-                        UiButton {
-                            objectName: "pauseBackgroundChorus"
-                            theme: window.tokens
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("暂停")
-                            onClicked: window.controller.chorus.togglePlay()
-                        }
-                        UiButton {
-                            objectName: "returnBackgroundChorus"
-                            theme: window.tokens
-                            primary: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("返回修音")
-                            onClicked: window.controller.navigate("chorus")
-                        }
-                    }
-                }
-
-                Rectangle {
-                    objectName: "workspaceActivity"
-                    width: parent.width
-                    height: footer.implicitHeight + Math.round(18 * theme.scale)
-                    visible: window.operations.length > 0 || !!window.issue.id || window.previewLoading
-                        || window.controller.notice.length > 0
-                    radius: Math.round(14 * theme.scale)
-                    color: theme.surface
-                    border.width: 1
-                    border.color: (!window.operations.length && !window.previewLoading && !!window.issue.id)
-                        ? theme.error : theme.line
-                    Rectangle {
-                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius
-                        height: 1; color: theme.highlightTop
-                    }
-                    RowLayout {
-                        id: footer
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: Math.round(14 * theme.scale)
-                        anchors.rightMargin: Math.round(12 * theme.scale)
-                        spacing: Math.round(10 * theme.scale)
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 4
-                            Text {
-                                objectName: "operationHeadline"
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: window.operations.length ? window.primaryOperation.detail
-                                    : window.previewLoading ? window.controller.text("正在准备连续试听…")
-                                    : window.issue.title || window.controller.notice
-                                color: window.operations.length || window.previewLoading || !window.issue.id ? theme.text : theme.error
-                                font.pixelSize: 13 * theme.scale
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                ToolTip.visible: activityHover.hovered && (truncated || !!window.issue.details)
-                                ToolTip.text: window.operations.length || window.previewLoading ? text
-                                    : window.issue.details || text
-                                HoverHandler { id: activityHover }
-                            }
-                            Text {
-                                objectName: "operationTiming"
-                                Layout.fillWidth: true
-                                visible: text.length > 0
-                                text: window.operations.length ? [window.primaryOperation.timing,
-                                      window.primaryOperation.count].filter(s => s).join(" · ")
-                                    : window.previewLoading ? window.controller.text("已等待 {0}")
-                                        .replace("{0}", Math.floor(window.previewWait / 60).toString().padStart(2, "0")
-                                            + ":" + (window.previewWait % 60).toString().padStart(2, "0"))
-                                    : window.issue.hint || ""
-                                font.pixelSize: 11 * theme.scale
-                                color: theme.muted
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
-                            }
-                            UiProgressBar {
-                                objectName: "workspaceOperationProgress"
-                                theme: window.tokens
-                                Layout.fillWidth: true
-                                visible: (window.operations.length || window.previewLoading)
-                                    && (window.primaryOperation.fraction !== undefined || !theme.reduceMotion)
-                                indeterminate: window.primaryOperation.fraction === undefined && !theme.reduceMotion
-                                value: window.primaryOperation.fraction === undefined ? 0 : window.primaryOperation.fraction
-                                Accessible.name: window.controller.text("当前操作进度")
-                            }
-                        }
-                        UiButton {
-                            objectName: "openOperationWorkspace"
-                            visible: window.operations.length
-                                ? window.primaryOperation.route !== window.controller.route
-                                : window.previewLoading ? window.controller.route !== "audio_mixdown"
-                                : !!window.issue.route && window.issue.route !== window.controller.route
-                            theme: window.tokens
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text(window.operations.length ? "查看进度"
-                                : window.previewLoading ? "返回混音" : "查看工作区")
-                            onClicked: {
-                                const entry = window.operations.length ? window.primaryOperation
-                                    : window.previewLoading ? {kind: "mixdown-preview", route: "audio_mixdown"}
-                                    : window.issue
-                                window.controller.navigate(entry.route)
-                            }
-                        }
-                        UiButton {
-                            objectName: "activityDiagnostics"
-                            theme: window.tokens
-                            quiet: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.operations.length > 1
-                                ? window.controller.text("{0} 项操作").replace("{0}", window.operations.length)
-                                : window.controller.text("本机诊断")
-                            onClicked: window.controller.support.showDiagnostics()
-                        }
-                        UiButton {
-                            objectName: "dismissOperationIssue"
-                            visible: !window.operations.length && !window.previewLoading
-                                && (!!window.issue.id || window.controller.notice.length > 0)
-                            theme: window.tokens
-                            quiet: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("关闭")
-                            onClicked: window.controller.dismissOperationIssue(window.issue.id || "")
-                        }
-                        UiButton {
-                            objectName: "cancelWorkspaceOperation"
-                            visible: !!window.primaryOperation.canCancel
-                            enabled: !window.primaryOperation.cancelling
-                            theme: window.tokens
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.controller.text("取消")
-                            onClicked: window.controller.cancelActiveOperation(window.primaryOperation.id)
-                        }
-                    }
-                }
-            }
-        }
-        Component {
-            id: componentsPage
-            ComponentsPage { theme: window.tokens; controller: window.controller }
-        }
-        Component {
-            id: preparationPage
-            PreparationPage {
-                theme: window.tokens
-                controller: window.controller
-                onSubtitleRequested: subtitleDialog.openLocal()
-            }
-        }
-        Component {
-            id: resultsPage
-            ResultsPage { theme: window.tokens; controller: window.controller }
-        }
-        Component {
-            id: settingsPage
-            SettingsPage { theme: window.tokens; controller: window.controller.support }
-        }
-        Component {
-            id: tuningPage
-            TuningPage {
-                theme: window.tokens
-                controller: window.controller.tuning
-                onWorkshopRequested: pane => window.controller.openTuningWorkshop(pane)
-            }
-        }
-        Component {
-            id: workshopPage
-            TuningWorkshopPage { theme: window.tokens; controller: window.controller }
-        }
-        Component {
-            id: chorusPage
-            ChorusPage { theme: window.tokens; controller: window.controller.chorus }
-        }
-        Component {
-            id: mixdownPage
-            MixdownPage { theme: window.tokens; controller: window.controller.mixdown }
-        }
-        Component {
-            id: videoPage
-            VideoPage { theme: window.tokens; controller: window.controller.video }
-        }
-        Component {
-            id: publicationPage
-            PublicationPage {
-                theme: window.tokens
-                controller: window.controller.publication
-                onTaskVideoRequested: window.controller.navigate("results")
-            }
-        }
-        Component {
-            id: convertPage
-            ProjectConvertPage {
-                theme: window.tokens
-                controller: window.controller.converter
-            }
-        }
-    }
-
-    readonly property bool modalShortcutBlocked: exitDialog.visible || chorusExitDialog.visible
-        || shortcutSheet.visible || subtitleDialog.visible || !!(window.controller.support.diagnostics && window.controller.support.diagnostics.open)
-
-    function navigateByRouteIndex(index) {
-        if (commandPalette.visible || window.modalShortcutBlocked)
-            return
-        const routes = window.controller.routes || []
-        if (index >= 0 && index < routes.length && routes[index] && routes[index].pageId)
-            window.controller.navigate(routes[index].pageId)
-    }
-
-    Shortcut { objectName: "globalCommandPaletteShortcut"; sequence: "Ctrl+K"; context: Qt.WindowShortcut; enabled: !window.modalShortcutBlocked; onActivated: commandPalette.visible ? commandPalette.close() : commandPalette.open() }
-    Shortcut { objectName: "globalShortcutSheet"; sequence: "Ctrl+/"; context: Qt.WindowShortcut; enabled: !exitDialog.visible && !chorusExitDialog.visible; onActivated: shortcutSheet.visible ? shortcutSheet.close() : shortcutSheet.open() }
-    Shortcut { sequence: "F1"; context: Qt.WindowShortcut; enabled: !exitDialog.visible && !chorusExitDialog.visible; onActivated: shortcutSheet.visible ? shortcutSheet.close() : shortcutSheet.open() }
-    Shortcut { sequence: "Ctrl+1"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(0) }
-    Shortcut { sequence: "Ctrl+2"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(1) }
-    Shortcut { sequence: "Ctrl+3"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(2) }
-    Shortcut { sequence: "Ctrl+4"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(3) }
-    Shortcut { sequence: "Ctrl+5"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(4) }
-    Shortcut { sequence: "Ctrl+6"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(5) }
-    Shortcut { sequence: "Ctrl+7"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(6) }
-    Shortcut { sequence: "Ctrl+8"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(7) }
-    Shortcut { sequence: "Ctrl+9"; context: Qt.WindowShortcut; onActivated: window.navigateByRouteIndex(8) }
-
-    UiCommandPalette { id: commandPalette; theme: window.tokens; controller: window.controller; onShortcutSheetRequested: shortcutSheet.open() }
-    ShortcutSheetDialog { id: shortcutSheet; theme: window.tokens; controller: window.controller.support }
-    DiagnosticsDialog { theme: window.tokens; controller: window.controller.support }
-
-    SubtitleDialog {
-        id: subtitleDialog
-        theme: window.tokens
-        controller: window.controller.subtitles
-        onNeteaseRequested: subtitleSources.openPane("lyrics")
-    }
-
-    PreparationSourcesDialog {
-        id: subtitleSources
-        theme: window.tokens
-        controller: window.controller.preparationSources
-        lyricPurpose: "subtitles"
-    }
-
-    Connections {
-        target: window.controller
-        function onSubtitlesRequested() { subtitleDialog.openLocal() }
-    }
-
-    StartupDialogs {
-        theme: window.tokens
-        controller: window.controller.support
-        navigationApi: window.controller
+        function onCloseReady() { window.closingAfterTask = true; window.close() }
     }
 }

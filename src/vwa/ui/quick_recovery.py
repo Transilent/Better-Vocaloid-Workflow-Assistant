@@ -36,11 +36,19 @@ class QuickRecoveryBridge(QObject):
         self._chorus_timer = AutoSave(QTimer(self), self._flush_chorus_draft)
         self._mixdown_timer = AutoSave(QTimer(self), self._flush_mixdown_draft)
 
-        if self._chorus is not None:
-            self._chorus.changed.connect(self._on_chorus_changed)
-        if self._mixdown is not None:
-            self._mixdown.viewChanged.connect(self._on_mixdown_changed)
-            self._mixdown.tracksChanged.connect(self._on_mixdown_changed)
+        if chorus is not None:
+            self.attach_chorus(chorus)
+        if mixdown is not None:
+            self.attach_mixdown(mixdown)
+
+    def attach_chorus(self, panel):
+        self._chorus = panel
+        panel.changed.connect(self._on_chorus_changed)
+
+    def attach_mixdown(self, panel):
+        self._mixdown = panel
+        panel.viewChanged.connect(self._on_mixdown_changed)
+        panel.tracksChanged.connect(self._on_mixdown_changed)
 
     def _refresh_existing(self):
         self._chorus_meta = draft_recovery.read_draft_meta('chorus', self._root)

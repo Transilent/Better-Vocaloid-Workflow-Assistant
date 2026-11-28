@@ -398,7 +398,7 @@ def mix_flow(folder, audio, job):
     capture('mixdown-eq-focus')
     start = mix.position
     owner.navigate('updates')
-    assert visual('pageLoader').opacity() == 1
+    assert visual('shellPages').opacity() == 1
     wait('playback and telemetry persist off page', lambda: mix.position > start + 125 and mix.meters.get('source'))
     owner.navigate('audio_mixdown')
     wait('expanded state returns and meters remain available',

@@ -63,13 +63,6 @@ ColumnLayout {
                     text: page.tr("GitHub 反馈")
                     onClicked: page.controller.openFeedback()
                 }
-                UiButton {
-                    objectName: "supportSidebarReplayTutorial"
-                    theme: page.theme
-                    quiet: true
-                    text: page.tr("重新查看教程")
-                    onClicked: page.controller.showTutorial()
-                }
             }
             Rectangle {
                 Layout.fillWidth: true

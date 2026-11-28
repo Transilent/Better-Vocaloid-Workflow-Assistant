@@ -1,6 +1,7 @@
 """Qt projections of the shared workspace, task library and worker commands."""
 
 import os
+from functools import cached_property
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,16 +18,7 @@ from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
 from vwa.ui.quick_media_handoff import (artifact_identity, verify_preparation_vocal, verify_publication_bundle,
                                   verify_task_artifact)
-from vwa.ui.quick_publication import QuickPublication
-from vwa.ui.quick_subtitles import QuickSubtitles, read_task_midi
 from vwa.ui.quick_support import QuickSupport
-from vwa.ui.quick_preparation_sources import QuickPreparationSources
-from vwa.ui.quick_tuning import QuickTuning
-from vwa.ui.quick_workshop import QuickWorkshop
-from vwa.ui.quick_mixdown import QuickMixdown
-from vwa.ui.quick_chorus import QuickChorus
-from vwa.ui.quick_convert import QuickConvert
-from vwa.ui.quick_video import QuickVideo
 from vwa.ui.quick_work import WorkerLane
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
@@ -174,41 +166,14 @@ class QuickBridge(QObject):
         self.activityChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.taskPrimaryActionChanged)
         self._support = QuickSupport(self, self._work, update_source_options())
-        self._tuning = QuickTuning(self, self._work)
-        self._workshop = QuickWorkshop(self, self._tuning, self._support, self._work)
         self._workshop_vocal_pick = False
-        self._mixdown = QuickMixdown(self, self._work)
-        self._chorus = QuickChorus(self)
-        self._chorus.worker.changed.connect(self._work_changed)
-        self._chorus.mixdownHandoffReady.connect(self._open_chorus_mixdown)
         from vwa.ui.quick_recovery import QuickRecoveryBridge
-        self._recovery = QuickRecoveryBridge(self, self._chorus, self._mixdown)
-        self._recovery.toastRequested.connect(self.toastRequested)
         from vwa.ui.quick_ux_hub import QuickUxHub
+        self._recovery = QuickRecoveryBridge(self, None, None)
+        self._recovery.toastRequested.connect(self.toastRequested)
         self._ux = QuickUxHub(self)
-        self._converter = QuickConvert(self)
-        self._converter.worker.changed.connect(self._work_changed)
-        self._converter.tuningHandoffRequested.connect(self._open_converted_in_tuning)
-        self._converter.chorusScoreHandoffRequested.connect(self._open_converted_in_chorus)
-        self._video = QuickVideo(self, self._work)
-        self._publication = QuickPublication(self, self._work)
-        self._subtitles = QuickSubtitles(self)
-        self._sources = QuickPreparationSources(self, self._work)
-        self._video.publishRequested.connect(self._open_verified_video)
-        self._tuning.presetLibraryChanged.connect(self._mixdown.refresh_presets)
-        for signal in (self._mixdown.viewChanged, self._mixdown.tracksChanged, self._tuning.changed,
-                       self._video.changed, self._publication.viewChanged,
-                       self._subtitles.changed, self.preparationTaskChanged, self._chorus.tracksChanged):
-            signal.connect(self._schedule_task_safety)
-        # Settings observes the actual cross-page operation owners used by the
-        # deferred update restart, not just the preparation/component lane.
-        for signal in (self._tuning.changed, self._video.changed,
-                       self._publication.viewChanged,
-                       self._mixdown.viewChanged, self._chorus.worker.changed,
-                       self._converter.worker.changed,
-                       self._catalog.changed, self._read.changed, self._details.changed,
-                       self._task_work.changed, self.preparationTaskChanged):
-            signal.connect(self._support.refreshActivity)
+        self.preparationTaskChanged.connect(self._schedule_task_safety)
+        self.preparationTaskChanged.connect(self._support.refreshActivity)
         saved_workflow = workflow.read_state()
         self._legacy_workflow = saved_workflow
         self._legacy_workflow_presets = dict(saved_workflow['presets'])
@@ -242,23 +207,126 @@ class QuickBridge(QObject):
         self._task_safety_timer.timeout.connect(self._refresh_task_safety)
         self._task_safety_cache = {'job': '', 'groups': (), 'blockers': [], 'signature': ()}
         self._dismissed_issue = ''
-        self._activities = (self._work, self._task_work, self._catalog,
+        self._activities = [self._work, self._task_work, self._catalog,
                             self._read, self._details, self._support.storage_lane,
                             self._support.preset_lane, self._support.inspect_lane, self._support.discovery,
-                            self._mixdown.support_lane, self._chorus.worker, self._converter.worker)
+                            ]
         self._operation_timer = QTimer(self)
         self._operation_timer.setInterval(1000)
         self._operation_timer.timeout.connect(self.operationActivityChanged)
         for lane in self._activities:
             lane.activityChanged.connect(self._refresh_activity)
+        from vwa.ui.quick_song_workspace import QuickSongWorkspace
+        self._songs = QuickSongWorkspace(self)
+
+    def _observe_panel(self, *signals):
+        for signal in signals:
+            signal.connect(self._schedule_task_safety)
+            signal.connect(self._support.refreshActivity)
+
+    def _observe_lane(self, lane):
+        self._activities.append(lane)
+        lane.activityChanged.connect(self._refresh_activity)
+
+    def loaded_panel(self, name):
+        return self.__dict__.get('_' + name)
+
+    @cached_property
+    def _tuning(self):
+        from vwa.ui.quick_tuning import QuickTuning
+        panel = QuickTuning(self, self._work)
+        self._observe_panel(panel.changed)
+        panel.presetLibraryChanged.connect(self._refresh_mixdown_presets)
+        self._ux.observe_panel('tuning', panel)
+        return panel
+
+    def _refresh_mixdown_presets(self):
+        panel = self.loaded_panel('mixdown')
+        if panel is not None:
+            panel.refresh_presets()
+
+    @cached_property
+    def _workshop(self):
+        from vwa.ui.quick_workshop import QuickWorkshop
+        return QuickWorkshop(self, self._tuning, self._support, self._work)
+
+    @cached_property
+    def _mixdown(self):
+        from vwa.ui.quick_mixdown import QuickMixdown
+        panel = QuickMixdown(self, self._work)
+        self._observe_panel(panel.viewChanged, panel.tracksChanged)
+        self._observe_lane(panel.support_lane)
+        self._recovery.attach_mixdown(panel)
+        self._ux.observe_panel('mixdown', panel)
+        return panel
+
+    @cached_property
+    def _chorus(self):
+        from vwa.ui.quick_chorus import QuickChorus
+        panel = QuickChorus(self)
+        panel.worker.changed.connect(self._work_changed)
+        panel.mixdownHandoffReady.connect(self._open_chorus_mixdown)
+        self._observe_panel(panel.tracksChanged, panel.worker.changed)
+        self._observe_lane(panel.worker)
+        self._recovery.attach_chorus(panel)
+        self._ux.observe_panel('chorus', panel)
+        return panel
+
+    @cached_property
+    def _converter(self):
+        from vwa.ui.quick_convert import QuickConvert
+        panel = QuickConvert(self)
+        panel.worker.changed.connect(self._work_changed)
+        panel.tuningHandoffRequested.connect(self._open_converted_in_tuning)
+        panel.chorusScoreHandoffRequested.connect(self._open_converted_in_chorus)
+        self._observe_panel(panel.worker.changed)
+        self._observe_lane(panel.worker)
+        self._ux.observe_panel('converter', panel)
+        return panel
+
+    @cached_property
+    def _video(self):
+        from vwa.ui.quick_video import QuickVideo
+        panel = QuickVideo(self, self._work)
+        panel.publishRequested.connect(self._open_verified_video)
+        self._observe_panel(panel.changed)
+        return panel
+
+    @cached_property
+    def _publication(self):
+        from vwa.ui.quick_publication import QuickPublication
+        panel = QuickPublication(self, self._work)
+        self._observe_panel(panel.viewChanged)
+        return panel
+
+    @cached_property
+    def _subtitles(self):
+        from vwa.ui.quick_subtitles import QuickSubtitles
+        panel = QuickSubtitles(self)
+        self._observe_panel(panel.changed)
+        return panel
+
+    @cached_property
+    def _sources(self):
+        from vwa.ui.quick_preparation_sources import QuickPreparationSources
+        return QuickPreparationSources(self, self._work)
+
+    @Property(bool)
+    def mixPreviewLoading(self):
+        panel = self.loaded_panel('mixdown')
+        return bool(panel is not None and panel.view.get('loading'))
+
+    @Property(bool)
+    def chorusHasUnsavedChanges(self):
+        panel = self.loaded_panel('chorus')
+        return bool(panel is not None and panel.dirty)
 
     @Property(bool, notify=operationActivityChanged)
     def hasActiveOperations(self):
         # Quiet catalog reads and the automatic startup check may finish while
         # closing. Only operations initiated by the user need the exit choice.
-        return any(lane.kind for lane in (self._work, self._task_work,
-                                          self._support.storage_lane, self._support.preset_lane,
-                                          self._chorus.worker, self._converter.worker))
+        quiet = (self._catalog, self._read, self._details, self._support.inspect_lane, self._support.discovery)
+        return any(lane.kind for lane in self._activities if lane not in quiet)
 
     def _refresh_activity(self):
         busy = any(lane.kind for lane in self._activities)
@@ -333,6 +401,9 @@ class QuickBridge(QObject):
                                 else f'{row["fraction"]:.0%}')
             else:
                 row['count'] = ''
+            if row.get('fraction', 0) > 0 and row.get('elapsed', 0) > 3:
+                estimate = row['elapsed'] * (1.0 / row['fraction'] - 1.0)
+                row['remaining'] = tr('预计还需 {0}', clock_text(max(0, estimate)))
             active.append(row)
         return active
 
@@ -364,7 +435,9 @@ class QuickBridge(QObject):
         self.activityChanged.emit()
 
     def _task_reference_groups(self):
-        tracks = self._mixdown.tracks
+        mixdown, tuning, video, publication, subtitles, chorus = (
+            self.loaded_panel(name) for name in ('mixdown', 'tuning', 'video', 'publication', 'subtitles', 'chorus'))
+        tracks = mixdown.tracks if mixdown is not None else []
         preparation = self.state.preparation_task if self.preparationBusy else {}
         operations = []
         if self._work_task_lock:
@@ -373,16 +446,15 @@ class QuickBridge(QObject):
             operations.append({'label': '任务文件 · 正在核验', 'paths': (self._detail_job_id,)})
         if self._task_mutation_job:
             operations.append({'label': '任务记录操作 · 进行中', 'paths': (self._task_mutation_job,)})
-        tuning_kind = self._tuning.worker.kind
-        tuning_job = str(getattr(self._tuning, '_selected_tuning_task', '') or '')
+        tuning_kind = tuning.worker.kind if tuning is not None else ''
+        tuning_job = str(getattr(tuning, '_selected_tuning_task', '') or '')
         if tuning_job and tuning_kind in ('task-picker-detail', 'task-picker-load'):
             operations.append({'label': '调音 · 正在核验所选任务', 'paths': (tuning_job,)})
-        drafts = self._subtitles._drafts
         return _task_reference_groups(
-            mixdown=self._mixdown, mixdown_tracks=tracks, tuning=self._tuning, video=self._video,
-            publication=self._publication, subtitles=self._subtitles,
-            subtitle_drafts=drafts, preparation=preparation, operations=operations,
-            chorus_paths=self._chorus.source_paths,
+            mixdown=mixdown, mixdown_tracks=tracks, tuning=tuning, video=video,
+            publication=publication, subtitles=subtitles,
+            subtitle_drafts=subtitles._drafts if subtitles is not None else (), preparation=preparation,
+            operations=operations, chorus_paths=chorus.source_paths if chorus is not None else (),
         )
 
     def _task_blockers(self, job, *, canonical=False):
@@ -490,7 +562,6 @@ class QuickBridge(QObject):
     @Property(QObject, constant=True)
     def tuning(self): return self._tuning
     @Property(QObject, constant=True)
-    @Property(QObject, constant=True)
     def workshop(self): return self._workshop
     @Property(QObject, constant=True)
     def preparationSources(self): return self._sources
@@ -524,6 +595,48 @@ class QuickBridge(QObject):
     @Property(str, notify=activityChanged)
     def operationKind(self):
         return self._task_work.kind or self._work.kind
+
+    @Property(QObject, constant=True)
+    def songs(self): return self._songs
+
+    @Slot(str, result=bool)
+    def isStageTool(self, route):
+        return route in ('components', 'project_convert')
+
+    @Slot(str, str)
+    def openStageTool(self, tool, page):
+        if self.isStageTool(tool):
+            self.navigate(tool)
+            self.state.return_route = page
+
+    @Property(bool, notify=activityChanged)
+    def shellNeedsModels(self):
+        return bool(self.state.rows and self.state.component_plan['missingIds'])
+
+    def restore_song_preparation(self, project):
+        from vwa.preparation.preparation_commands import PreparationDraft
+        saved = self._legacy_workflow
+        draft = preparation.restore_draft_settings(PreparationDraft().with_options(saved['options'], saved['graph']))
+        source = project.get('source', {})
+        media = source.get('media_path', '')
+        origin = source.get('origin_ref', '')
+        if source.get('kind') in ('bilibili', 'bv') and origin:
+            draft = draft.edit('input_mode', 'bilibili').edit('source', origin)
+        elif media and Path(media).is_file():
+            from dataclasses import replace
+            draft = replace(draft, music_path=media)
+        if self.state.set_draft(draft):
+            self.draftChanged.emit()
+
+    def focus_song_task(self, job):
+        if self.state.focus_task(job):
+            self.taskChanged.emit()
+            self._request_detail(job)
+
+    def restore_shell(self, route):
+        if route != self.route:
+            self.state.navigate(route)
+        self.songs.apply_to_page(self.route)
 
     @Property(str, notify=navigationChanged)
     def route(self):
@@ -725,6 +838,7 @@ class QuickBridge(QObject):
         if self.state.route != 'results':
             self._workshop_vocal_pick = False
         self.navigationChanged.emit()
+        self.songs.apply_to_page(self.state.route)
         if self.state.route == 'results':
             self._invalidate_task_safety(emit=False)
             self._schedule_task_safety()
@@ -1572,6 +1686,7 @@ class QuickBridge(QObject):
             self.subtitlesRequested.emit()
 
         self._set_work_task_lock('字幕工具 · 正在读取任务 MIDI', job)
+        from vwa.ui.quick_subtitles import read_task_midi
         if not self._work.start('artifact-check', lambda stop, _send: read_task_midi(job, row, stop.is_set), finish):
             self._clear_work_task_lock()
 
@@ -1805,13 +1920,9 @@ class QuickBridge(QObject):
         self.cancelOperation()
         self.cancelPreparation()
         self._support.cancelUpdate()
-        self._tuning.cancel()
-        self._workshop.cancel()
-        self._mixdown.cancel()
-        self._chorus.cancel()
-        self._converter.cancel()
-        self._video.cancel()
-        self._publication.cancel()
+        for name in ('tuning', 'workshop', 'mixdown', 'chorus', 'converter', 'video', 'publication'):
+            if (panel := self.loaded_panel(name)) is not None:
+                panel.cancel()
         for lane in self._activities:
             lane.cancel()
         if not self.hasActiveOperations:
@@ -1823,15 +1934,14 @@ class QuickBridge(QObject):
         self._closed = True
         self._task_safety_timer.stop()
         self._operation_timer.stop()
+        self._songs.close()
         self._support.close()
-        self._video.cancel()
-        self._publication.cancel()
+        for name in ('video', 'publication'):
+            if (panel := self.loaded_panel(name)) is not None:
+                panel.cancel()
         for lane in (self._work, self._task_work, self._catalog, self._read, self._details):
             lane.close()
-        self._tuning.close()
-        self._mixdown.close()
-        self._chorus.close()
         self._recovery.close()
-        self._converter.close()
-        self._video.close()
-        self._publication.close()
+        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video', 'publication'):
+            if (panel := self.loaded_panel(name)) is not None:
+                panel.close()

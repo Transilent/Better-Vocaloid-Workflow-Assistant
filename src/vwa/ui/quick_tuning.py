@@ -895,6 +895,21 @@ class QuickTuning(QObject):
         else:
             self._load(self.project.project['path'], self.job, self.artifact)
 
+    def load_song_project(self, source, song):
+        if source:
+            self._load(source, str(song or ''))
+        elif self._flush_draft():
+            self.project, self.job, self.artifact = None, '', None
+            self.session, self.candidate = None, None
+            self._display_source = self._saved_copy = ''
+            self._reload_session = None
+            self._query = self._selected_region = ''
+            self._selected_notes = ()
+            self._notes, self._regions, self._matches = [], [], []
+            self._history.clear()
+            self.state = 'idle'
+            self.changed.emit()
+
     @Slot(QUrl)
     def chooseProject(self, url):
         if url.isLocalFile():

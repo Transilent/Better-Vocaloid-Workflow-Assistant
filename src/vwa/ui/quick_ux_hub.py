@@ -44,24 +44,26 @@ class QuickUxHub(QObject):
         self._reconnect_timer.setInterval(self._reconnect_guard.backoff_ms)
         self._reconnect_timer.timeout.connect(self._execute_mixdown_reconnect)
         self._audio_devices_cache: list[dict] | None = None
-        self._connect_auto_recorders()
-
-    def _connect_auto_recorders(self):
-        chorus = getattr(self._bridge, '_chorus', None)
-        if chorus is not None:
-            chorus.changed.connect(self._watch_chorus)
-        tuning = getattr(self._bridge, '_tuning', None)
-        if tuning is not None:
-            tuning.changed.connect(self._watch_tuning)
-        converter = getattr(self._bridge, '_converter', None)
-        if converter is not None:
-            converter.changed.connect(self._watch_converter)
-        mixdown = getattr(self._bridge, '_mixdown', None)
-        if mixdown is not None:
-            mixdown.tracksChanged.connect(self._watch_mixdown)
-            mixdown.viewChanged.connect(self._watch_mixdown_device)
         if hasattr(self._bridge, 'activityChanged'):
             self._bridge.activityChanged.connect(self._watch_preparation_queue)
+        for name in ('chorus', 'tuning', 'converter', 'mixdown'):
+            if (panel := self._panel(name)) is not None:
+                self.observe_panel(name, panel)
+
+    def _panel(self, name):
+        lookup = getattr(self._bridge, 'loaded_panel', None)
+        return lookup(name) if lookup else getattr(self._bridge, '_' + name, None)
+
+    def observe_panel(self, name, panel):
+        if name == 'chorus':
+            panel.changed.connect(self._watch_chorus)
+        elif name == 'tuning':
+            panel.changed.connect(self._watch_tuning)
+        elif name == 'converter':
+            panel.changed.connect(self._watch_converter)
+        elif name == 'mixdown':
+            panel.tracksChanged.connect(self._watch_mixdown)
+            panel.viewChanged.connect(self._watch_mixdown_device)
 
     def _auto_record(self, slot_key: str, path: str, kind: str, title: str = '', fmt: str = ''):
         if os.environ.get('VWA_TESTING') == '1':
@@ -79,14 +81,14 @@ class QuickUxHub(QObject):
             _LOG.debug('MRU auto-record skipped: %s', exc)
 
     def _watch_chorus(self):
-        chorus = getattr(self._bridge, '_chorus', None)
+        chorus = self._panel('chorus')
         path = getattr(chorus, '_path', None)
         if path:
             title = getattr(getattr(chorus, 'project', None), 'title', '')
             self._auto_record('chorus', str(path), 'chorus', title=str(title or ''), fmt='VWACHORUS')
 
     def _watch_tuning(self):
-        tuning = getattr(self._bridge, '_tuning', None)
+        tuning = self._panel('tuning')
         proj = getattr(tuning, 'project', None)
         raw = proj.project if proj is not None and hasattr(proj, 'project') else None
         if isinstance(raw, dict) and raw.get('path'):
@@ -99,7 +101,7 @@ class QuickUxHub(QObject):
             )
 
     def _watch_converter(self):
-        conv = getattr(self._bridge, '_converter', None)
+        conv = self._panel('converter')
         info = getattr(conv, '_inspection', None)
         if isinstance(info, dict) and info.get('path'):
             self._auto_record(
@@ -111,7 +113,7 @@ class QuickUxHub(QObject):
             )
 
     def _watch_mixdown(self):
-        mixdown = getattr(self._bridge, '_mixdown', None)
+        mixdown = self._panel('mixdown')
         state = getattr(mixdown, '_state', None)
         if state is None:
             return
@@ -196,7 +198,16 @@ class QuickUxHub(QObject):
     @Slot('QVariantList', result='QVariantMap')
     def inspectDropUrls(self, urls):
         paths = [p for p in (_to_local_path(u) for u in (urls or ())) if p]
-        return recent_items.classify_dropped_files(paths)
+        if paths and all(Path(path).suffix.casefold() == '.vwastyle' for path in paths):
+            return {'category': 'singing_style', 'paths': paths, 'primaryName': Path(paths[0]).name,
+                    'targets': [{'id': 'style_import', 'label': tr('导入唱腔风格')}]}
+        info = recent_items.classify_dropped_files(paths)
+        preferred = {'processing': 'prep_audio', 'chorus': 'chorus_audio',
+                     'audio_mixdown': 'mixdown_vocal', 'video_mixdown': 'video_source',
+                     'publishing': 'video_source'}.get(getattr(self._bridge, 'route', ''))
+        if info['category'] in ('audio', 'video') and any(row['id'] == preferred for row in info['targets']):
+            info['defaultTarget'] = preferred
+        return info
 
     def _import_chorus_audio_and_score(self, audio_paths: list[str], score_path: str):
         chorus = self._bridge._chorus
@@ -228,7 +239,10 @@ class QuickUxHub(QObject):
             return
         first_url = QUrl.fromLocalFile(clean[0])
         tid = str(target_id or '').strip()
-        if tid == 'chorus_project':
+        if tid == 'style_import':
+            self._bridge.navigate('tuning')
+            self._bridge._tuning.importPresets(first_url)
+        elif tid == 'chorus_project':
             chorus = self._bridge._chorus
             if getattr(chorus, 'dirty', False):
                 self._bridge.navigate('chorus')
@@ -316,7 +330,7 @@ class QuickUxHub(QObject):
     def _watch_mixdown_device(self):
         if os.environ.get('VWA_TESTING') == '1':
             return
-        mixdown = getattr(self._bridge, '_mixdown', None)
+        mixdown = self._panel('mixdown')
         if mixdown is None or getattr(mixdown, '_closed', False):
             return
         player = getattr(mixdown, '_player', None)
@@ -333,7 +347,7 @@ class QuickUxHub(QObject):
             self._reconnect_timer.start()
 
     def _execute_mixdown_reconnect(self):
-        mixdown = getattr(self._bridge, '_mixdown', None)
+        mixdown = self._panel('mixdown')
         if mixdown is None or getattr(mixdown, '_closed', False):
             return
         replace_fn = getattr(mixdown, '_replace_player', None)

@@ -546,6 +546,18 @@
       "source": "src/quick_ui/core/WorkspaceTheme.qml"
     },
     {
+      "file": "src/quick_ui/core/ShellButton.qml",
+      "source": "src/quick_ui/core/ShellButton.qml"
+    },
+    {
+      "file": "src/quick_ui/core/ArtifactDrawer.qml",
+      "source": "src/quick_ui/core/ArtifactDrawer.qml"
+    },
+    {
+      "file": "src/vwa/ui/quick_song_workspace.py",
+      "source": "src/vwa/ui/quick_song_workspace.py"
+    },
+    {
       "file": "src/quick_ui/Main.qml",
       "source": "src/quick_ui/Main.qml"
     },
@@ -566,10 +578,6 @@
       "source": "src/quick_ui/SettingsPage.qml"
     },
     {
-      "file": "src/quick_ui/StartupDialogs.qml",
-      "source": "src/quick_ui/StartupDialogs.qml"
-    },
-    {
       "file": "src/quick_ui/UiButton.qml",
       "source": "src/quick_ui/UiButton.qml"
     },
@@ -588,10 +596,6 @@
     {
       "file": "src/quick_ui/UiComboBox.qml",
       "source": "src/quick_ui/UiComboBox.qml"
-    },
-    {
-      "file": "src/quick_ui/UiCommandPalette.qml",
-      "source": "src/quick_ui/UiCommandPalette.qml"
     },
     {
       "file": "src/quick_ui/UiDialog.qml",
@@ -1246,24 +1250,8 @@
       "source": "src/vwa/app/worker_runner.py"
     },
     {
-      "file": "src/vwa/ui/tutorial_catalog.py",
-      "source": "src/vwa/ui/tutorial_catalog.py"
-    },
-    {
       "file": "src/quick_ui/ShortcutSheetDialog.qml",
       "source": "src/quick_ui/ShortcutSheetDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/WhatsNewDialog.qml",
-      "source": "src/quick_ui/WhatsNewDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/TutorialScenarioGrid.qml",
-      "source": "src/quick_ui/TutorialScenarioGrid.qml"
-    },
-    {
-      "file": "src/quick_ui/WorkspaceStage.qml",
-      "source": "src/quick_ui/WorkspaceStage.qml"
     },
     {
       "file": "src/quick_ui/SettingsChoiceChip.qml",

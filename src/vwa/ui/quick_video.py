@@ -344,6 +344,13 @@ class QuickVideo(QObject):
             return True
         return self._result_signature is not None and _signature(Path(self._result)) != self._result_signature
 
+    def load_song_project(self, document):
+        self._job = self._task_title = self._result = ''
+        self._result_token = self._result_signature = None
+        for key, name in (('sourceVideo', 'video_path'), ('mixdown', 'mix_audio_path')):
+            path = document.get(name, '')
+            self.chooseFile(key, QUrl.fromLocalFile(path) if path and Path(path).is_file() else QUrl())
+
     @Slot(str, QUrl)
     def chooseFile(self, key: str, url):
         if self._closed or self._worker.kind or self._active_kind:

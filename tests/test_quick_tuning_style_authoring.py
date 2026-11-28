@@ -108,7 +108,7 @@ def exercise(root, viewport, scale):
         wait('loaded target', lambda: tune.project and not tune.view['busy'])
         tune.setSessionLocation(QUrl.fromLocalFile(str(root / 'sessions')))
         tune.selectSpan(0., .625)
-        click('nav_tuning_workshop')
+        bridge.navigate('tuning_workshop')
         assert workshop.view['method'] == 'design' and not workshop.view['design']['hasChanges']
         click('styleMethodReference')
         wait('current-file reference', lambda: workshop.view['reference'] and not tune.view['busy'])
@@ -153,7 +153,7 @@ def exercise(root, viewport, scale):
         workshop.edit('name', f'Reference style {scale}')
         points = workshop.view['points']
         click('workshopReturnTuning')
-        click('nav_tuning_workshop')
+        bridge.navigate('tuning_workshop')
         assert workshop.view['ready'] and workshop.view['points'] == points
         assert not item('styleAuthorApply').isEnabled()
         click('styleAuthorTrial')
@@ -185,7 +185,7 @@ def exercise(root, viewport, scale):
         assert (file_hash(source), file_hash(target)) == hashes
         print('PASS reference style authoring', viewport, scale, flush=True)
 
-        click('nav_tuning_workshop')
+        bridge.navigate('tuning_workshop')
         workshop.edit('mode', 'compare')
         workshop.loadComparison(QUrl.fromLocalFile(str(different_clock)))
         wait('different clock loaded', lambda: workshop.view['canAnalyze'] and not workshop.view['busy'])
@@ -270,7 +270,7 @@ def exercise(root, viewport, scale):
              and tune.view['styleBrush'].get('recipeName') == f'Opera authoring {scale}')
         assert tune.view['style_technique'] == 'none'
         assert tune.view['styleBrush']['strength'] == .7
-        click('nav_tuning_workshop')
+        bridge.navigate('tuning_workshop')
         click('designRestoreDefault')
         assert not workshop.view['design']['hasLocalDefault']
         assert workshop.view['design']['draft']['pitch']['vibrato']['depth'] == 48
@@ -316,7 +316,7 @@ def exercise(root, viewport, scale):
         task_contract.register(job, [{'path': audio_dir / 'source.wav', 'role': 'audio'}], 'audio', parents=())
         task_contract.register(job, [{'path': audio_dir / name, 'role': 'audio'}
                                     for name in ('lead.wav', 'backing.wav', 'instrumental.wav')], 'separation')
-        click('nav_tuning_workshop')
+        bridge.navigate('tuning_workshop')
         click('styleMethodReference')
         workshop.edit('mode', 'audio')
         workshop.edit('measurePitch', False)
