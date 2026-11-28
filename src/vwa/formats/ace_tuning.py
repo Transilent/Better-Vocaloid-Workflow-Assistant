@@ -15,7 +15,7 @@ import math
 from pathlib import Path
 import struct
 from vwa.app.common import ROOT, bundled_export_module
-from vwa.formats.svp_tuning import Note, Track
+from vwa.formats.svp_adapter import Note, Track
 from vwa.tuning.tuning_clock import meter_events
 
 

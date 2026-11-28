@@ -9,7 +9,7 @@ import json
 import math
 from pathlib import Path
 
-from vwa.formats.svp_tuning import GROUP_STYLE_ONLY, Layout
+from vwa.formats.svp_adapter import GROUP_STYLE_ONLY, Layout
 from vwa.tuning.tuning_plan_core import (
     DEFAULTS,
     EXPRESSION,

@@ -2,6 +2,18 @@
   "format": 1,
   "entries": [
     {
+      "file": "src/vwa/formats/score_ir.py",
+      "source": "src/vwa/formats/score_ir.py"
+    },
+    {
+      "file": "src/vwa/formats/svp_adapter.py",
+      "source": "src/vwa/formats/svp_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/ustx_adapter.py",
+      "source": "src/vwa/formats/ustx_adapter.py"
+    },
+    {
       "file": "src/vwa/__init__.py",
       "source": "src/vwa/__init__.py"
     },

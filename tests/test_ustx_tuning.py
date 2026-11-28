@@ -156,7 +156,15 @@ class UstxTuningTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ustx-session-', dir=APP) as root:
             source = write_source(root, original)
             self.assertEqual(read(source.read_bytes()), original)
-            before = sha256(source.read_bytes()).hexdigest()
+            from vwa.formats.project_io import read_source
+
+            source_bytes = source.read_bytes()
+            score = read_source(source).score
+            self.assertEqual(score.format_id, 'ustx')
+            self.assertEqual((score.tracks[0].notes[0].start_sec, score.tracks[0].notes[0].lyric), (.625, 'no'))
+            self.assertTrue(score.tracks[0].dynamics_points)
+            self.assertEqual(encode(original, source_bytes), source_bytes)
+            before = sha256(source_bytes).hexdigest()
             notes = ProjectNotes.load(source)
             lead, harmony = notes.editable
             self.assertEqual([row['noteCount'] for row in notes.tracks.values()], [3, 1])

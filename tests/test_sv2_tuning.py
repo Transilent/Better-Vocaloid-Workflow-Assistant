@@ -179,6 +179,25 @@ class SV2TuningTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '多个片段'):
             process_project(shared, {'track_indices': [0], 'performance_style': 'gentle'})
 
+    def test_score_ir_marks_a_cropped_placement_read_only_without_losing_native_data(self):
+        from vwa.formats.project_io import read_score, read_source
+        from vwa.formats.svp_adapter import encode
+
+        data = {**project(), 'version': 203}
+        data['tracks'][0]['groups'][0]['blickAbsoluteEnd'] = 10 * Q + Q // 2
+        with tempfile.TemporaryDirectory(dir=APP) as temp:
+            path = write_project(temp, data, native_envelope=True)
+            source = read_source(path)
+            self.assertEqual(source.data, data)
+            self.assertEqual(encode(data, path.read_bytes()), path.read_bytes())
+            score = source.score
+            self.assertEqual(score.format_id, 'svp')
+            notes = score.tracks[0].notes
+            self.assertEqual((notes[0].start_sec, notes[0].pitch), (4., 62))
+            self.assertIn('read_only', notes[0].flags)
+            self.assertNotIn('read_only', notes[-1].flags)
+            self.assertEqual(read_score(path)['notes'][0]['onset_seconds'], notes[0].start_sec)
+
     def test_newer_sv2_format_version_remains_writable_when_structure_is_valid(self):
         data = {**project(), 'version': 203}
         with tempfile.TemporaryDirectory(dir=APP) as temp:

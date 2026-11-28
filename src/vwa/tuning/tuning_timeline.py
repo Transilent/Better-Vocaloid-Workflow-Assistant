@@ -13,7 +13,7 @@ from vwa.preparation.preparation_languages import normalize_english_punctuation
 from vwa.formats.project_io import context_for_snapshot, note_components
 from vwa.tuning.style_drafts import DraftStore
 from vwa.tuning.style_presets import region_settings, time_range_settings
-from vwa.formats.svp_tuning import GROUPS_PARTLY_PROTECTED
+from vwa.formats.svp_adapter import GROUPS_PARTLY_PROTECTED
 from vwa.tuning.tuning_engine import DEFAULTS, digest
 from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options
 from vwa.tuning.tuning_pitch_layer import PitchLayer

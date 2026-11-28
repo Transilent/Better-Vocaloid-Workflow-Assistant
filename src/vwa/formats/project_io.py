@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import copy
 import hashlib
 from importlib import import_module
-import json
 import math
 from pathlib import Path
 import re
@@ -19,9 +18,11 @@ from typing import Any
 from vwa.app.common import app_path, file_hash, load_config, native_path
 from vwa.formats.project_score_reader import read_score as read_score
 from vwa.tuning import style_catalog
-from vwa.formats.svp_tuning import Layout
-from vwa.tuning.tuning_clock import ProjectClock, SV_QUARTER as _SV_QUARTER
-from vwa.tuning.tuning_native import NativeProject
+from vwa.formats import svp_adapter, ustx_adapter
+from vwa.formats.score_ir import ScoreProject, score_note
+from vwa.formats.svp_adapter import project_data as project_data
+from vwa.formats.ustx_adapter import USTX_MAX_BYTES as USTX_MAX_BYTES, read_ustx as read_ustx, read_ustx_bytes as read_ustx_bytes
+from vwa.tuning.tuning_clock import SV_QUARTER as _SV_QUARTER
 from vwa.app.vwa_io import json_digest as _json_digest
 
 STYLE_ADAPTERS = {
@@ -42,18 +43,11 @@ class SourceSnapshot:
     size: int
     data: dict
 
+    @property
+    def score(self) -> ScoreProject:
+        return score_project(self.data, self.format, source_path=self.path)
 
-def project_data(path):
-    """Read an SVP JSON project stripping any trailing NUL byte."""
-    return json.loads(Path(native_path(path)).read_bytes().removesuffix(b'\x00').decode('utf-8-sig'))
 
-
-USTX_MAX_BYTES = 64 * 1024**2
-_USTX_TEXT_FIELDS = frozenset((
-    'ustx_version', 'name', 'comment', 'lyric', 'singer', 'phonemizer',
-    'phoneme', 'relative_path', 'abbr', 'track_name', 'track_color',
-    'output_dir', 'cache_dir', 'renderer', 'resampler', 'wavtool',
-))
 PROJECT_FORMATS = ('ustx', 'vsqx', 'svp')
 AUDIO_FORMATS = ('wav', 'flac', 'mp3', 'ogg')
 
@@ -83,74 +77,6 @@ def library():
     from libresvip.plugins.svp.synthv_studio_converter import SynthVStudioConverter
     from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
     return {'ustx': OpenUtauConverter, 'vsqx': VsqxConverter, 'svp': SynthVStudioConverter}, Project, SingingTrack, InstrumentalTrack
-
-
-def read_ustx_bytes(raw, *, require_version=True):
-    """Parse ordinary OpenUtau YAML without aliases, ambiguous keys or YAML 1.1 booleans."""
-    import re
-    import yaml
-
-    fast_loader = getattr(yaml, 'CSafeLoader', None)
-
-    class Loader(fast_loader or yaml.SafeLoader):
-        depth = 0
-
-        def compose_node(self, parent, index):
-            if self.depth >= 64 or self.check_event(yaml.AliasEvent):
-                raise ValueError('USTX 不支持 YAML 别名或过深的嵌套。')
-            self.depth += 1
-            try:
-                return super().compose_node(parent, index)
-            finally:
-                self.depth -= 1
-
-        def construct_mapping(self, node, deep=False):
-            result = {}
-            for key_node, value_node in node.value:
-                key = self.construct_object(key_node, deep=deep)
-                if not isinstance(key, str) or key in result:
-                    raise ValueError('USTX 包含非文本或重复的 YAML 键。')
-                if (key in _USTX_TEXT_FIELDS and isinstance(value_node, yaml.ScalarNode)
-                        and value_node.tag != 'tag:yaml.org,2002:null'):
-                    value = value_node.value
-                else:
-                    value = self.construct_object(value_node, deep=deep)
-                result[key] = value
-            return result
-
-    Loader.yaml_implicit_resolvers = {
-        ch: [rule for rule in rules if rule[0] not in
-             ('tag:yaml.org,2002:bool', 'tag:yaml.org,2002:timestamp')]
-        for ch, rules in Loader.yaml_implicit_resolvers.items()
-    }
-    Loader.add_implicit_resolver('tag:yaml.org,2002:bool',
-                                 re.compile(r'^(?:true|True|TRUE|false|False|FALSE)$'), list('tTfF'))
-    if not 0 < len(raw) <= USTX_MAX_BYTES:
-        raise ValueError('USTX 工程为空或超过 64 MiB。')
-    try:
-        text = raw.decode('utf-8-sig')
-        if fast_loader:
-            depth = 0
-            for event in yaml.parse(text, Loader=fast_loader):
-                if isinstance(event, yaml.AliasEvent):
-                    raise ValueError('USTX 不支持 YAML 别名。')
-                if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
-                    depth += 1
-                    if depth >= 64:
-                        raise ValueError('USTX 的 YAML 嵌套过深。')
-                elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
-                    depth -= 1
-        data = yaml.load(text, Loader=Loader)
-    except (UnicodeError, yaml.YAMLError, TypeError, OverflowError) as error:
-        raise ValueError('USTX 工程不是有效的 UTF-8 YAML。') from error
-    if not isinstance(data, dict) or (require_version and 'ustx_version' not in data):
-        raise ValueError('请选择带版本号的 OpenUtau USTX 工程。')
-    return data
-
-
-def read_ustx(path):
-    """Use the same lyric and YAML rules for export verification and tuning."""
-    return read_ustx_bytes(Path(path).read_bytes(), require_version=False)
 
 
 def voices_for(request):
@@ -206,13 +132,16 @@ def style_adapter(format):
     return getattr(adapter, symbol) if symbol else adapter
 
 
+def native_adapter(format):
+    if format == 'svp':
+        return svp_adapter
+    if format == 'ustx':
+        return ustx_adapter
+    return style_adapter(format)
+
+
 def _project(raw, format='svp'):
-    if adapter := style_adapter(format):
-        return adapter.read(raw)
-    value = json.loads(raw.decode('utf-8-sig').rstrip('\x00'))
-    if not isinstance(value, dict) or not isinstance(value.get('tracks'), list) or not isinstance(value.get('time'), dict):
-        raise ValueError('请选择有效的SVP工程。')
-    return value
+    return native_adapter(format).read(raw)
 
 
 def read_project(path, format=None):
@@ -243,25 +172,20 @@ def read_source(path):
     return SourceSnapshot(path, format, sha, size, data)
 
 
+def score_project(data, format, *, source_path=None) -> ScoreProject:
+    return ScoreProject.from_native(data, format, native_adapter(format),
+                                    source_path=source_path)
+
+
 def score_layout(data, format):
-    if adapter := style_adapter(format):
-        layout = adapter.Layout(data)
-        score = layout.score
-    else:
-        score, layout = data, Layout(data)
-    layout.clock = ProjectClock(
-        score['time'], step=getattr(layout, 'step', 1),
-        native_origin=getattr(layout, 'native_origin', 0),
-        measure_prefix=getattr(layout, 'measure_prefix', 0),
-    )
-    layout.native = NativeProject(data, format, layout)
-    return score, layout
+    """Compatibility geometry view for the existing tuning editor."""
+    return score_project(data, format).geometry
 
 
 def inspect_project(path, *, snapshot=None, geometry=None):
     snapshot = read_source(path) if snapshot is None else snapshot
     path, format, sha = snapshot.path, snapshot.format, snapshot.sha256
-    score, layout = geometry or score_layout(snapshot.data, format)
+    score, layout = geometry or snapshot.score.geometry
     tracks = []
     for row, track in zip(layout.tracks, score['tracks']):
         if row.instrumental is None:
@@ -337,7 +261,7 @@ def _context_unknown(
 
 def context_for_snapshot(snapshot, geometry=None) -> dict[str, Any]:
     source, format, source_sha = snapshot.path, snapshot.format, snapshot.sha256
-    project, layout = geometry or score_layout(snapshot.data, format)
+    project, layout = geometry or snapshot.score.geometry
     clock = layout.clock
     track_rows: list[dict[str, Any]] = []
     note_rows: list[dict[str, Any]] = []
@@ -419,8 +343,8 @@ def context_for_snapshot(snapshot, geometry=None) -> dict[str, Any]:
             onset, duration = raw_note["onset"], raw_note["duration"]
             offset, project_onset = placement.offset, note.start
             try:
-                start_seconds = float(clock.to_seconds(project_onset))
-                end_seconds = float(clock.to_seconds(note.end))
+                projected = score_note(track, placement, note, clock)
+                start_seconds, end_seconds = projected.start_sec, projected.end_sec
             except (TypeError, ValueError, OverflowError) as error:
                 reason("note.time_invalid", "音符时间无法通过速度表换算。")
                 unknown_rows.append(_context_unknown(

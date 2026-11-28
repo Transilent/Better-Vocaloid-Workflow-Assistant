@@ -34,7 +34,7 @@ from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,s
 from vwa.tuning.tuning_clock import ProjectClock
 from vwa.tuning.tuning_native import NativeProject
 from vwa.tuning.tuning_sources import all_standard_vpr, apply_native_source, validate_source
-from vwa.formats.svp_tuning import Layout, SV2_MIN
+from vwa.formats.svp_adapter import Layout, encode as encode_svp
 from vwa.formats.project_io import (
     STYLE_ADAPTERS,
     TUNING_SUFFIXES,
@@ -56,9 +56,10 @@ COMMIT_SCHEMA=1
 _LOCKS={};_LOCK_GUARD=threading.Lock()
 CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
  'src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
- 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/tuning_preset_documents.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_tuning.py',
+ 'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
+ 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/tuning_preset_documents.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
- 'src/vwa/formats/ustx_tuning.py','src/vwa/formats/vpr_tuning.py','src/vwa/formats/vocaloid_pitch.py')
+ 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_tuning.py','src/vwa/formats/vocaloid_pitch.py')
 
 
 def _read(path):
@@ -90,13 +91,7 @@ def _candidate_payload(output, original, raw, format='svp'):
         return raw
     if (adapter:=style_adapter(format)) and hasattr(adapter,'encode'):
         return adapter.encode(output,raw)
-    version = original.get('version')
-    if type(version) is int and version >= SV2_MIN:
-        # Keep the native file's encoding envelope as well as its JSON data.
-        nul = len(raw) - len(raw.rstrip(b'\0'))
-        encoding = 'utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8'
-        return json.dumps(output, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode(encoding) + b'\0' * nul
-    return (json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
+    return encode_svp(output, raw)
 
 
 def _relocate_media(data,source,format='svp'):

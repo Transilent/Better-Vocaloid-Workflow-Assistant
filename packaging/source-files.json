@@ -1,6 +1,9 @@
 {
   "format": 1,
   "files": [
+    "src/vwa/formats/score_ir.py",
+    "src/vwa/formats/svp_adapter.py",
+    "src/vwa/formats/ustx_adapter.py",
     "packaging/requirements-quick.lock.txt",
     "tools/build_migrator_bridge.py",
     "tools/build_online_installer.ps1",

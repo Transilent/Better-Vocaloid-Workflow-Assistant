@@ -198,7 +198,7 @@ def _native_gain(snapshot, layout, note, times, cache):
         values = step_values(local, source['events'], default)
         return (values - default) / 4. if np.all(values) else None
     if fmt == 'ustx':
-        from vwa.formats.ustx_tuning import CHANNELS, _native_samples
+        from vwa.formats.ustx_adapter import CHANNELS, _native_samples
 
         if not source['xs']:
             return _UNAUTHORED

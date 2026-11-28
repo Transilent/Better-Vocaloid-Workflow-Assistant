@@ -70,7 +70,7 @@ def _collect(data, format, part):
             result.append(_curve('absolute_anchors', xs, np.asarray(ys) * 100.))
         return tuple(result)
     if format == 'ustx':
-        from vwa.formats.ustx_tuning import _native_curve
+        from vwa.formats.ustx_adapter import _native_curve
         _, points, _ = _native_curve(data, part, 'pitd')
         return (_curve('ustx', points['xs'], points['ys']),) if points and points['xs'] else ()
     if format in ('vpr', 'vsqx'):
@@ -137,7 +137,7 @@ def sample_authored_pitch(curves, positions, key):
             result[known] = ys[owners[known] - 1]
             return result - key * 100. if curve.mode == 'absolute' else result
         if curve.mode == 'ustx':
-            from vwa.formats.ustx_tuning import _native_samples
+            from vwa.formats.ustx_adapter import _native_samples
             return _native_samples(np.rint(positions).astype(np.int64), xs, ys)
         return np.interp(positions, xs, ys)
     return None
@@ -198,7 +198,7 @@ def _viewport(curve, first, last, key):
     else:
         grid = np.unique(np.r_[np.linspace(first, last, POINT_BUDGET), xs[a:b]])
         if curve.mode == 'ustx':
-            from vwa.formats.ustx_tuning import _native_samples
+            from vwa.formats.ustx_adapter import _native_samples
             grid = np.unique(np.rint(grid).astype(np.int64))
             grid = grid[(grid >= first) & (grid <= last)]
             values = _native_samples(grid, xs, ys)

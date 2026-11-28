@@ -122,33 +122,30 @@ class Score:
             from vwa.formats.project_io import read_score
 
             score = read_score(path)
-            metadata = score['tracks']
-            rows = score['notes']
+            rows = {}
+            for note in score['notes']:
+                start, end, pitch = note['onset_seconds'], note['end_seconds'], note['pitch']
+                if end is not None and start < end and 0 <= pitch <= 127:
+                    rows.setdefault(note['track_index'], []).append(ScoreNote(start, end, pitch, note['lyric'] or ''))
+            tracks = ((track['track_index'], track['name'], rows.get(track['track_index'], ()))
+                      for track in score['tracks'])
             digest = score['source_sha256']
         else:
-            from vwa.formats.project_io import context_for_snapshot, read_source
+            from vwa.formats.project_io import read_source
 
             source = read_source(path)
-            context = context_for_snapshot(source)
-            metadata, rows = context['tracks'], context['notes']
+            tracks = ((track.metadata['index'], track.name, [
+                ScoreNote(note.start_sec, note.end_sec, int(note.pitch), note.lyric or '')
+                for note in track.notes if note.pitch is not None and 0 <= int(note.pitch) <= 127
+            ]) for track in source.score.tracks)
             digest = source.sha256
+        lanes = tuple(
+            ScoreLane(str(index), name or f'谱轨 {index + 1}',
+                      tuple(sorted(notes, key=lambda note: (note.start, note.end, note.pitch))))
+            for index, name, notes in tracks if notes
+        )
         if fingerprint(path) != before:
             raise ValueError('读取期间乐谱已变化。')
-        notes = {}
-        for row in rows:
-            if row.get('end_seconds') is None:
-                continue
-            start = number(row.get('start_seconds', row.get('onset_seconds')))
-            end = number(row['end_seconds'])
-            pitch = int(row['pitch'])
-            if start < end and 0 <= pitch <= 127:
-                notes.setdefault(str(row['track_index']), []).append(
-                    ScoreNote(start, end, pitch, str(row.get('lyric') or '')))
-        lanes = tuple(
-            ScoreLane(key, str(track.get('name') or f'谱轨 {int(key) + 1}'),
-                      tuple(sorted(notes[key], key=lambda note: (note.start, note.end, note.pitch))))
-            for track in metadata if (key := str(track['track_index'])) in notes
-        )
         if not lanes:
             raise ValueError('乐谱中没有可用音符。')
         is_confirmed = (source_kind != 'preparation_draft') if confirmed is None else bool(confirmed)

@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 
-from vwa.formats.svp_tuning import GROUP_STYLE_ONLY, Layout
+from vwa.formats.svp_adapter import GROUP_STYLE_ONLY, Layout
 
 VERSION = 3
 REFERENCE_CONTROLS = ("dynamics", "tension", "breathiness", "voicing")

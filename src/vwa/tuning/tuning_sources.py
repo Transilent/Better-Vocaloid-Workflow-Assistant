@@ -3,7 +3,7 @@
 from copy import deepcopy
 from pathlib import Path
 
-from vwa.formats.svp_tuning import GROUP_STYLE_ONLY
+from vwa.formats.svp_adapter import GROUP_STYLE_ONLY
 from vwa.tuning.tuning_native import at_path, native_group_path
 
 
@@ -84,7 +84,7 @@ def _curve(data, format, part, name):
         index, value = controller(raw, name)
         return index, value, 'vpr_invalid_controller_preserved' if value is None else ''
     if format == 'ustx':
-        from vwa.formats.ustx_tuning import _native_curve
+        from vwa.formats.ustx_adapter import _native_curve
         return _native_curve(data, raw, name)
     if format == 'acep':
         from vwa.formats.ace_tuning import _ace_curve
@@ -143,7 +143,7 @@ def _audio_delta(data, format, part, clock, parameter, original, rendered):
         from vwa.formats.vpr_tuning import _add_delta
         return _add_delta(part, _part_data(data, format, part), parameter, original, rendered, saturate=True)
     if format == 'ustx':
-        from vwa.formats.ustx_tuning import _add_native_delta
+        from vwa.formats.ustx_adapter import _add_native_delta
         replacement, reason = _add_native_delta(original, rendered, parameter, saturate=True)
         return replacement, reason, []
     from vwa.formats.ace_tuning import _delta, _native_pitch

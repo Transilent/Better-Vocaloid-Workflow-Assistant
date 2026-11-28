@@ -16,7 +16,7 @@ from unicodedata import normalize
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from vwa.app.common import ROOT, bundled_export_module, native_path
-from vwa.formats.svp_tuning import Note, Track
+from vwa.formats.svp_adapter import Note, Track
 from vwa.tuning.tuning_project_identity import MAX_VPR_PROJECT_BYTES as MAX_FILE_BYTES
 from vwa.formats.vocaloid_pitch import PBS_SPEC, PIT_SPEC, step_values
 from vwa.tuning.tuning_clock import meter_events

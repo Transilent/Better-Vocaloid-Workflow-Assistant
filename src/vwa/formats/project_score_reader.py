@@ -3,17 +3,16 @@ from __future__ import annotations
 
 import bisect
 from collections import defaultdict, deque
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 import hashlib
 import io
-import json
-import math
 from pathlib import Path
 from typing import Any
 
 from vwa.tuning.tuning_clock import SV_QUARTER as _SV_QUARTER
 from vwa.app.vwa_paths import native_path
+from vwa.formats import svp_adapter, ustx_adapter
+from vwa.formats.score_ir import ScoreProject
 
 
 _SCORE_SCHEMA_VERSION = 1
@@ -83,24 +82,15 @@ def _round_seconds(value: float | None) -> float | None:
     return None if value is None else round(float(value), 9)
 
 
-def _as_number(value: Any, field_name: str, *, minimum: float | None = None) -> float:
-    if type(value) not in (int, float):
-        raise ValueError(f"{field_name} 必须是有限数值。")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"{field_name} 必须是有限数值。")
-    if minimum is not None and number < minimum:
-        raise ValueError(f"{field_name} 不能小于 {minimum}。")
-    return number
-
-
 def _file_kind(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix in (".mid", ".midi"):
         return "midi"
     if suffix == ".svp":
         return "svp"
-    raise ValueError("不支持的乐谱格式；请使用 .mid、.midi 或 .svp 文件。")
+    if suffix == ".ustx":
+        return "ustx"
+    raise ValueError("请选择 MIDI、SVP 或 USTX 乐谱。")
 
 
 def _read_input(path: Any) -> tuple[Path, bytes, str]:
@@ -415,179 +405,57 @@ def _midi_score(parsed: _ParsedMidi) -> dict[str, Any]:
     }
 
 
-def _strip_svp_nuls(raw: bytes) -> bytes:
-    end = len(raw)
-    while end and raw[end - 1] == 0:
-        end -= 1
-    return raw[:end]
-
-
-def _svp_position(value: Any, field_name: str) -> int | float:
-    if type(value) not in (int, float):
-        raise ValueError(f"SVP {field_name} 必须是有限非负数。")
-    number = float(value)
-    if not math.isfinite(number) or number < 0:
-        raise ValueError(f"SVP {field_name} 必须是有限非负数。")
-    return int(number) if number.is_integer() else number
-
-
-def _svp_timeline(entries: list[dict[str, Any]]) -> tuple[list[int | float], list[tuple[float, float]]]:
-    ordered: list[tuple[float, float]] = []
-    for index, entry in enumerate(entries):
-        if not isinstance(entry, Mapping):
-            raise ValueError(f"SVP tempo[{index}] 必须是对象。")
-        position = _svp_position(entry.get("position"), f"tempo[{index}].position")
-        bpm = _as_number(entry.get("bpm"), f"SVP tempo[{index}].bpm", minimum=0.000001)
-        ordered.append((float(position), bpm))
-    ordered.sort(key=lambda row: row[0])
-    positions: list[int | float] = [0]
-    points: list[tuple[float, float]] = [(0.0, 120.0)]
-    current_position = 0.0
-    current_seconds = 0.0
-    current_bpm = 120.0
-    for position, bpm in ordered:
-        current_seconds += (position - current_position) * 60.0 / (current_bpm * _SV_QUARTER)
-        current_position = position
-        current_bpm = bpm
-        normalized_position = int(position) if position.is_integer() else position
-        if positions[-1] == normalized_position:
-            points[-1] = (current_seconds, bpm)
-        else:
-            positions.append(normalized_position)
-            points.append((current_seconds, bpm))
-    return positions, points
-
-
-def _svp_seconds_at(position: int | float, positions: list[int | float], points: list[tuple[float, float]]) -> float:
-    point_index = max(0, bisect.bisect_right(positions, position) - 1)
-    start_seconds, bpm = points[point_index]
-    return start_seconds + (position - positions[point_index]) * 60.0 / (bpm * _SV_QUARTER)
-
-
-def _svp_score(raw: bytes, path_text: str) -> dict[str, Any]:
-    source_sha = _sha256(raw)
-    payload = _strip_svp_nuls(raw)
-    try:
-        data = json.loads(payload.decode("utf-8-sig"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"无法解析 SVP JSON：{exc}") from exc
-    if not isinstance(data, Mapping):
-        raise ValueError("SVP 顶层必须是对象。")
-    raw_tracks = data.get("tracks")
-    if not isinstance(raw_tracks, list):
-        raise ValueError("SVP 缺少 tracks 数组。")
-    time_section = data.get("time") or {}
-    if not isinstance(time_section, Mapping):
-        raise ValueError("SVP time 字段必须是对象。")
-    tempo_entries = time_section.get("tempo") or []
-    if not isinstance(tempo_entries, list):
-        raise ValueError("SVP time.tempo 必须是数组。")
-    positions, points = _svp_timeline(tempo_entries)
-    tempo_events = []
-    for index, entry in enumerate(tempo_entries):
-        position = _svp_position(entry["position"], f"tempo[{index}].position")
-        tempo_events.append({
-            "position": position,
-            "bpm": float(entry["bpm"]),
-            "seconds": _round_seconds(_svp_seconds_at(position, positions, points)),
+def _native_score(raw, source, source_sha, kind):
+    adapter = svp_adapter if kind == 'svp' else ustx_adapter
+    score = ScoreProject.from_native(adapter.read(raw), kind, adapter, source_path=source)
+    clock = score.geometry[1].clock
+    tracks, notes = [], []
+    for track in score.tracks:
+        index = track.metadata['index']
+        note_ids, lyrics = [], []
+        for ordinal, note in enumerate(track.notes):
+            note_id = f'note-{source_sha[:16]}-t{index}-n{ordinal}'
+            note_ids.append(note_id)
+            if note.lyric:
+                lyrics.append({'note_index': ordinal, 'text': note.lyric})
+            notes.append({
+                'note_id': note_id, 'track_index': index, 'channel': None,
+                'pitch': note.pitch, 'velocity': None,
+                'onset_tick': note.start_tick, 'end_tick': note.end_tick,
+                'duration_tick': note.end_tick - note.start_tick,
+                'onset_seconds': _round_seconds(note.start_sec), 'end_seconds': _round_seconds(note.end_sec),
+                'duration_seconds': _round_seconds(note.end_sec - note.start_sec),
+                'lyric': note.lyric, 'lyric_event_index': None, 'pairing_ambiguous': False,
+            })
+        tracks.append({
+            'track_index': index, 'name': track.name, 'instrument_name': None,
+            'instrumental': track.role == 'instrumental', 'channels': [], 'note_count': len(note_ids),
+            'note_ids': note_ids, 'lyric_count': len(lyrics), 'lyric_events': lyrics,
+            'end_tick': max((note.end_tick for note in track.notes), default=0),
         })
-    tempo_events.sort(key=lambda row: row["position"])
-
-    output_tracks = []
-    output_notes = []
-    for track_index, track in enumerate(raw_tracks):
-        if not isinstance(track, Mapping):
-            raise ValueError(f"SVP tracks[{track_index}] 必须是对象。")
-        main_ref = track.get("mainRef") or {}
-        main_group = track.get("mainGroup") or {}
-        if not isinstance(main_ref, Mapping) or not isinstance(main_group, Mapping):
-            raise ValueError(f"SVP tracks[{track_index}] 的 mainRef/mainGroup 无效。")
-        raw_notes = main_group.get("notes") or []
-        if not isinstance(raw_notes, list):
-            raise ValueError(f"SVP tracks[{track_index}].mainGroup.notes 必须是数组。")
-        track_note_ids = []
-        for note_index, note in enumerate(raw_notes):
-            if not isinstance(note, Mapping):
-                raise ValueError(f"SVP tracks[{track_index}] 音符 {note_index} 必须是对象。")
-            onset = _svp_position(note.get("onset"), f"track[{track_index}].note[{note_index}].onset")
-            duration = _svp_position(note.get("duration"), f"track[{track_index}].note[{note_index}].duration")
-            if duration <= 0:
-                raise ValueError(f"SVP tracks[{track_index}] 音符 {note_index} 时长必须为正。")
-            pitch = _as_number(note.get("pitch"), f"SVP track[{track_index}].note[{note_index}].pitch")
-            if not 0 <= pitch <= 127:
-                raise ValueError(f"SVP tracks[{track_index}] 音符 {note_index} 的 pitch 超出 0..127。")
-            normalized_pitch: int | float = int(pitch) if pitch.is_integer() else pitch
-            end = onset + duration
-            onset_seconds = _svp_seconds_at(onset, positions, points)
-            end_seconds = _svp_seconds_at(end, positions, points)
-            note_id = f"note-{source_sha[:16]}-t{track_index}-n{note_index}"
-            lyric = note.get("lyrics")
-            if lyric is not None and not isinstance(lyric, str):
-                raise ValueError(f"SVP tracks[{track_index}] 音符 {note_index} 的歌词必须是字符串或 null。")
-            row = {
-                "note_id": note_id,
-                "track_index": track_index,
-                "channel": None,
-                "pitch": normalized_pitch,
-                "velocity": None,
-                "onset_tick": onset,
-                "duration_tick": duration,
-                "end_tick": end,
-                "onset_seconds": _round_seconds(onset_seconds),
-                "duration_seconds": _round_seconds(end_seconds - onset_seconds),
-                "end_seconds": _round_seconds(end_seconds),
-                "lyric": lyric,
-                "lyric_event_index": None,
-                "pairing_ambiguous": False,
-            }
-            output_notes.append(row)
-            track_note_ids.append(note_id)
-        output_tracks.append({
-            "track_index": track_index,
-            "name": track.get("name") if isinstance(track.get("name"), str) else None,
-            "instrument_name": None,
-            "instrumental": main_ref.get("isInstrumental") is True,
-            "channels": [],
-            "note_count": len(raw_notes),
-            "note_ids": track_note_ids,
-            "lyric_count": sum(1 for note in raw_notes if isinstance(note.get("lyrics"), str) and note.get("lyrics")),
-            "lyric_events": [
-                {"note_index": index, "text": note.get("lyrics")}
-                for index, note in enumerate(raw_notes)
-                if isinstance(note.get("lyrics"), str) and note.get("lyrics")
-            ],
-            "end_tick": max((row["end_tick"] for row in output_notes if row["track_index"] == track_index), default=0),
-        })
-
     return {
-        "schema_version": _SCORE_SCHEMA_VERSION,
-        "format": "svp",
-        "source_sha256": source_sha,
-        "path": path_text,
-        "midi_type": None,
-        "ticks_per_beat": _SV_QUARTER,
-        "timing": {
-            "tick_unit": "SVP positions (705600000 per quarter note)",
-            "ticks_per_beat": _SV_QUARTER,
-            "seconds_basis": "SVP time.tempo positions",
-            "tempo_events": tempo_events,
+        'schema_version': _SCORE_SCHEMA_VERSION, 'format': kind, 'source_sha256': source_sha,
+        'path': str(source), 'midi_type': None, 'ticks_per_beat': _SV_QUARTER,
+        'timing': {
+            'tick_unit': 'score positions (705600000 per quarter note)', 'ticks_per_beat': _SV_QUARTER,
+            'seconds_basis': 'project tempo',
+            'tempo_events': [{'position': tick, 'bpm': bpm, 'seconds': _round_seconds(clock.to_seconds(tick))}
+                             for tick, bpm in score.tempo_map],
         },
-        "tracks": output_tracks,
-        "notes": output_notes,
-        "integrity_issues": [],
-        "write_supported": False,
-        "write_unsupported_reason": "Score worker 不写 SVP：SVP 项目还包含声库、参数曲线和编辑器专用字段，通用 MIDI 补丁无法保持这些不变量。",
-        "warnings": ["SVP 读取仅展开各轨 mainGroup.notes；其他分组和编辑器专用字段作为原项目内容保留，但不在本视图展开。"],
+        'tracks': tracks, 'notes': notes, 'integrity_issues': [],
+        'write_supported': False,
+        'write_unsupported_reason': '请在歌姬调音页编辑工程。',
+        'warnings': [],
     }
 
 
 def read_score(path) -> dict:
-    """Read a MIDI or SVP score into JSON-serializable track and note evidence."""
+    """Return the existing score inspection format to callers."""
     source, raw, source_sha = _read_input(path)
     kind = _file_kind(source)
-    if kind == "midi":
+    if kind == 'midi':
         parsed = _parse_midi(raw, str(source))
         if parsed.source_sha256 != source_sha:
-            raise ValueError("乐谱文件在读取期间发生变化，请重试。")
+            raise ValueError('乐谱文件在读取期间发生变化，请重试。')
         return _midi_score(parsed)
-    return _svp_score(raw, str(source))
+    return _native_score(raw, source, source_sha, kind)

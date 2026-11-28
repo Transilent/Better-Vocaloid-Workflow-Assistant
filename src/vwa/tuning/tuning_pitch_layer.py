@@ -177,7 +177,7 @@ def _native_group(format, data, part, score_target):
     path = score_target.path[:-2]
     raw = _get(data, path)
     if format == 'ustx':
-        from vwa.formats.ustx_tuning import _native_curve
+        from vwa.formats.ustx_adapter import _native_curve
         return path, not _native_curve(data, raw, 'pitd')[2], set()
     system = part.ref.get('systemPitchDelta')
     if isinstance(system, dict):
@@ -459,7 +459,7 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
             if not changed:
                 continue
         elif format == 'ustx':
-            from vwa.formats.ustx_tuning import MAX_SAMPLES, _native_curve, _native_samples, encode_native_curve
+            from vwa.formats.ustx_adapter import MAX_SAMPLES, _native_curve, _native_samples, encode_native_curve
             idx, styled, _ = _native_curve(output, dest, 'pitd')
             _, native, _ = _native_curve(base, original, 'pitd')
             if styled is None or native is None:
