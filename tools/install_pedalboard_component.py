@@ -120,7 +120,7 @@ def _verify_wheel(path: Path, spec: dict) -> None:
 
 
 def _download(spec: dict, folder: Path, source: str) -> Path:
-    from optional_components import download
+    from vwa.app.optional_components import download
     wheel = download(spec['wheel'], folder, lambda *_: None, source=source, workers=1)
     _verify_wheel(wheel, spec)
     return wheel
@@ -329,10 +329,8 @@ def _install(app_root: Path, spec: dict, wheel: Path, python: Path, force: bool,
 def main(argv=None):
     # The packaged interpreter ignores PYTHONPATH. Prefer checked-out source
     # when running this tool from a development tree, otherwise use the app.
-    sys.path.insert(0, str(ROOT))
-    if (ROOT / 'src').is_dir():
-        sys.path.insert(0, str(ROOT / 'src'))
-    from download_sources import component_source_options
+    sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
+    from vwa.preparation.download_sources import component_source_options
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('check', 'install', 'status'))
     parser.add_argument('--app-root', type=Path, default=ROOT,

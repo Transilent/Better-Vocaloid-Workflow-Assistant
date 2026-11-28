@@ -15,7 +15,7 @@ from unittest.mock import patch
 import zipfile
 
 APP = Path(__file__).resolve().parents[1]
-SRC = APP if (APP / 'src/vwa/app/common.py').is_file() else (APP / 'src')
+SRC = APP / 'src'
 SOURCE_TREE = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -56,9 +56,9 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
                 created = folder
         shutil.rmtree(created, ignore_errors=True)
 
-        # Static AST verification: zero bare TemporaryDirectory() in src/*.py
+        # Static AST verification: zero bare TemporaryDirectory() in the application package
         offenders = []
-        for path in sorted(SOURCE_TREE.glob('*.py')):
+        for path in sorted(SOURCE_TREE.rglob('*.py')):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):

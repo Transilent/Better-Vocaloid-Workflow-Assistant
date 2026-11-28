@@ -85,11 +85,11 @@ def variations(request):
 
 
 def profile(mode, block, request, root, args, np, sf, pb):
-    from mixdown_native_output import NativeOutput
-    from mixdown_realtime_renderer import PreLimiterMixSession
-    from mixdown_realtime_session import RealtimeAuditionSession
+    from vwa.mixdown.mixdown_native_output import NativeOutput
+    from vwa.mixdown.mixdown_realtime_renderer import PreLimiterMixSession
+    from vwa.mixdown.mixdown_realtime_session import RealtimeAuditionSession
     if args.limited:
-        from mixdown_realtime_graph import LimitedMixSession
+        from vwa.mixdown.mixdown_realtime_graph import LimitedMixSession
         renderer = LimitedMixSession(request, cache_dir=root / 'source-cache',
                                      dll_path=args.dll, numpy=np, soundfile=sf,
                                      pedalboard=pb, ffmpeg=args.ffmpeg)
@@ -273,10 +273,10 @@ def main():
     request = fixture(args.out / 'fixtures', np, sf)
     report = {'schema': 'vwa.mixdown.native-four-track-probe/v1',
               'source_sha256': {str(p.relative_to(APP)): digest(p) for p in (
-                  Path(__file__).resolve(), APP / 'src/mixdown_realtime_session.py',
-                  APP / 'src/mixdown_realtime_renderer.py', APP / 'src/mixdown_native_output.py',
-                  APP / 'src/mixdown_realtime_graph.py', APP / 'src/mixdown_limiter.py',
-                  APP / 'src/mixdown_limiter_spec.py')},
+                  Path(__file__).resolve(), APP / 'src/vwa/mixdown/mixdown_realtime_session.py',
+                  APP / 'src/vwa/mixdown/mixdown_realtime_renderer.py', APP / 'src/vwa/mixdown/mixdown_native_output.py',
+                  APP / 'src/vwa/mixdown/mixdown_realtime_graph.py', APP / 'src/vwa/mixdown/mixdown_limiter.py',
+                  APP / 'src/vwa/mixdown/mixdown_limiter_spec.py')},
               'source_fingerprints': {str(p): digest(p) for p in (args.out / 'fixtures').iterdir()},
               'dll': str(args.dll.resolve()), 'dll_sha256': digest(args.dll),
               'limiter_dll_sha256': digest(args.dll.with_name('vwa_limiter.dll')) if args.limited else None,

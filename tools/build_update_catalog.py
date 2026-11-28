@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from tools.build_portable import digest
 from tools.update_apply import (RUNTIME_PROGRAM_FILES, ROOT_FILES, TOOL_FILES, _runtime_path,
                                 MAX_PROGRAM_BYTES, MAX_QUICK_PROGRAM_FILES, POLICY_TARGETS,
@@ -683,7 +683,7 @@ def build(folder, version, migrations, *, legacy_update=None, legacy_program=Non
     target = validate_destination(folder, output)
     verify_catalog_assets(catalog, folder, target_manifest=target_manifest, external_reason=external_reason,
                           require_source_policy=require_source_policy)
-    from common import atomic_json
+    from vwa.app.common import atomic_json
     atomic_json(target, catalog)
     if candidate is not None:
         sidecar = folder/'CANDIDATE-CATALOG.json'

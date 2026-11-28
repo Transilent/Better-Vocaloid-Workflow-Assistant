@@ -2,7 +2,7 @@
 
 Key design choices for AMD/NVIDIA/Intel WebGPU compatibility:
 1. Strips complex ``torch.stft`` / ``torch.istft`` outside the ONNX graph
-   (handled by ``src/roformer_onnx.py`` using NumPy + SciPy).
+   (handled by ``src/vwa/preparation/roformer_onnx.py`` using NumPy + SciPy).
 2. Disables ``flash_attn``, replaces ``einsum`` with pure ``matmul``, disables
    in-place grouped caches in ``BandSplit`` / ``MaskEstimator``, and chunks the
    62 independent frequency bands inside each Time Transformer into small groups

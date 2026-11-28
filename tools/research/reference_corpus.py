@@ -15,7 +15,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "src"), str(Path(__file__).resolve().parents[2])]
 
 import numpy as np
 
@@ -115,7 +115,7 @@ def song_title(text):
 
 
 def inspect(path):
-    from vocal_expression import TempoMap
+    from vwa.tuning.vocal_expression import TempoMap
     data,sha=project(path);clock=TempoMap(data['time']['tempo']);groups=[]
     curve_count=note_edits=pitch_controls=static=0;warnings=[]
     for ti,track,g,ref,key in used_groups(data):
@@ -173,7 +173,7 @@ def song_splits(records):
 
 def sample_groups(record,name):
     """Use exact source knots inside notes, never approximated cubic labels."""
-    from vocal_expression import TempoMap
+    from vwa.tuning.vocal_expression import TempoMap
     data,_=project(record['file']);clock=TempoMap(data['time']['tempo'])
     for ti,track,g,ref,key in used_groups(data):
         curve=g.get('parameters',{}).get(name)
@@ -248,7 +248,7 @@ def fit_priors(records,splits):
 
 
 def run(directory,output):
-    from common import atomic_json
+    from vwa.app.common import atomic_json
     directory=Path(directory).resolve();output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
     mapping=list(csv.DictReader((directory/'svp_bilibili_map.csv').open(encoding='utf-8-sig')))
     by_id={int(row['#']):row for row in mapping};records=[]

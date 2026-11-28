@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from vwa import installation_file
+
 from vwa.state import appearance_state
 from vwa.app.common import ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
@@ -92,7 +94,7 @@ def load_update_recovery(root=ROOT):
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
         try:
-            installed_ver = json.loads((root / 'version.json').read_text(encoding='utf-8-sig')).get('version')
+            installed_ver = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig')).get('version')
         except (OSError, ValueError, TypeError):
             installed_ver = None
         if ver and ver == installed_ver:

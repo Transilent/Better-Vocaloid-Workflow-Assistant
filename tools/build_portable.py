@@ -11,8 +11,8 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from common import native_path
+sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
+from vwa.app.common import native_path
 BLOCK = 4 * 1024**2
 FORBIDDEN = {'cache', 'jobs', 'publish-packages', 'user-presets', 'quality-test', 'work', '.git'}
 LAYOUT_ROOTS = ('VWA', 'BVWA')
@@ -55,6 +55,10 @@ def package_sources():
     for entry in entries:
         checked_path(ROOT, entry['file'])
         checked_path(ROOT, entry['source'])
+        name, source = entry['file'], entry['source']
+        if source == 'src/launch.py' or source.startswith(('src/vwa/', 'src/quick_ui/')):
+            if name != source:
+                raise ValueError('Application source must retain its relative path: ' + source)
     return {entry['file']: entry['source'] for entry in entries}
 
 
@@ -109,7 +113,7 @@ def package_selection(variant='full'):
     if len(expected) != len(entries):
         raise ValueError('Duplicate dependency destination')
     if _desktop_identity():
-        from quick_runtime import legacy_widget_runtime_file
+        from vwa.ui.quick_runtime import legacy_widget_runtime_file
         expected = {name: entry for name, entry in expected.items() if not legacy_widget_runtime_file(name)}
         sources = {name: source for name, source in sources.items() if not legacy_widget_runtime_file(name)}
     omitted = {}
@@ -376,7 +380,7 @@ def write_release_metadata(report, folder, migration=None, *, full_package_requi
             raise ValueError('Publish Quick releases separately from historical Widgets runtime migration catalogs.')
         from tools.build_app_update import build as build_app_update
         from tools.update_apply import desktop_identity, runtime_patch_name, validate_quick_program
-        from common import atomic_json
+        from vwa.app.common import atomic_json
         public.update(**identity)
         if not full_package_required:
             program = folder / 'VWA-Program-Update.zip'
@@ -428,7 +432,7 @@ def write_release_metadata(report, folder, migration=None, *, full_package_requi
                        for route in existing['updates']):
                 raise ValueError('Migration metadata is absent from the verified update catalog.')
         combined = dict(existing, **public)
-        from common import atomic_json
+        from vwa.app.common import atomic_json
         atomic_json(destination, combined)
         return combined
     from tools.build_app_update import build as build_app_update
@@ -455,7 +459,7 @@ def write_release_metadata(report, folder, migration=None, *, full_package_requi
     else:
         update = build_app_update(program)
     public['program_update' if migration else 'update'] = update
-    from common import atomic_json
+    from vwa.app.common import atomic_json
     atomic_json(destination, public)
     return public
 
@@ -733,7 +737,7 @@ def main(argv=None):
         print(json.dumps(portable_plan(args.variant, args.layout_root, args.runtime_dir), ensure_ascii=False, indent=2))
         return 0
     if args.plan_profile:
-        from dependency_profiles import installation_plan
+        from vwa.app.dependency_profiles import installation_plan
         print(json.dumps(installation_plan(args.plan_profile),indent=2))
         return 0
     if args.candidate_build and args.user_test_confirmed:

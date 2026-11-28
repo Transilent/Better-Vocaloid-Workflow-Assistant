@@ -176,12 +176,12 @@ class Wave8HermeticGlobalGuardTests(unittest.TestCase):
         self.assertEqual(vwa_paths.strip_extended_prefix(Path(r'C:\Songs\demo.wav')), r'C:\Songs\demo.wav')
         self.assertEqual(vwa_paths.strip_extended_prefix(''), '')
 
-        # 2) Full-repo AST scan over src/*.py
+        # 2) Full-repo AST scan over the application package
         src_dir = APP / 'src' if (APP / 'src').is_dir() else APP
         allowed_cleaners = frozenset({'strip_extended_prefix', 'clean_local_path', 'local_file_path'})
         unguarded_open = []
         bare_tempdirs = []
-        for py_file in sorted(src_dir.glob('*.py')):
+        for py_file in sorted(src_dir.rglob('*.py')):
             tree = ast.parse(py_file.read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):

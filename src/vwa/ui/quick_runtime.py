@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import json
 from pathlib import Path
+
+from vwa import installation_file
 import sys
 from types import ModuleType
 from typing import Any
@@ -26,7 +28,7 @@ def installed_for_program_update(root) -> bool:
     """Only a canonical, installed Quick launcher can restart into an update."""
     root = Path(root)
     try:
-        version = json.loads((root / 'version.json').read_text(encoding='utf-8-sig'))
+        version = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig'))
         return (version.get('desktop_frontend') == 'quick' and version.get('qt_version') == QT6_VERSION
                 and (root / 'VWA.exe').is_file()
                 and (root / DEFAULT_RUNTIME / 'PySide6/plugins/platforms/qwindows.dll').is_file())

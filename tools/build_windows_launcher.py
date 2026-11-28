@@ -40,6 +40,9 @@ def render_launcher_source(template, version):
 
 
 def build():
+    entry = ROOT / "src/launch.py"
+    if not entry.is_file():
+        raise FileNotFoundError(entry)
     icon = ROOT / 'assets/app.ico'
     if not icon.is_file():
         raise FileNotFoundError('The checked-in multi-resolution assets/app.ico is required.')

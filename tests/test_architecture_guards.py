@@ -10,7 +10,7 @@ SRC = ROOT / 'src' if (ROOT / 'src').is_dir() else ROOT
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# Ratchet ceiling for circular imports across flat src/*.py.
+# Ratchet ceiling for circular imports across application modules.
 # Both direct 2-way pairs AND multi-hop Tarjan SCCs are locked at 0.
 MAX_CIRCULAR_IMPORT_PAIRS = 0
 MAX_SCC_COUNT = 0
@@ -20,14 +20,15 @@ QT_MODULES = frozenset({'PySide6', 'PyQt6', 'PyQt5'})
 
 
 def _iter_source_py():
-    return sorted(SRC.glob('*.py'))
+    return [SRC / 'launch.py', *sorted(path for path in (SRC / 'vwa').rglob('*.py')
+                                            if path.name != '__init__.py')]
 
 
 def test_no_qt_in_domain_modules():
     offenders = []
     for path in _iter_source_py():
         mod = path.stem
-        if mod.startswith('quick_') or mod.startswith('qt_') or mod in ('launch', 'main', 'gui', 'app', 'desktop'):
+        if path.parent.name == 'ui' or mod in ('launch', 'main', 'gui', 'app', 'desktop'):
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'))
         for node in ast.walk(tree):
@@ -68,13 +69,14 @@ def test_circular_import_ratchet():
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    root = alias.name.split('.')[0]
-                    if root in local_mods and root != mod:
+                    root = alias.name.rsplit('.', 1)[-1]
+                    if alias.name.startswith('vwa.') and root in local_mods and root != mod:
                         deps.add(root)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                root = node.module.split('.')[0]
-                if root in local_mods and root != mod:
-                    deps.add(root)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('vwa.'):
+                parts = node.module.split('.')
+                names = ({alias.name for alias in node.names}
+                         if parts[0] == 'vwa' and len(parts) < 3 else {parts[-1]})
+                deps.update((names & local_mods) - {mod})
         graph[mod] = deps
     cycles = set()
     for a, deps in graph.items():
@@ -172,25 +174,25 @@ def test_chorus_cache_never_inside_src():
 NEW_FILE_MAX_LINES = 800
 # Per-file ratchet ceilings for existing >800-line legacy files (only allowed to shrink).
 LEGACY_FILE_LINE_CEILINGS = {
-    'audio_mixdown.py': 1751,
-    'chorus_analysis.py': 980,
-    'chorus_audio.py': 958,
-    'chorus_pitch_dsp.py': 814,
-    'chorus_score_match.py': 962,
-    'mixdown_realtime_renderer.py': 1481,
-    'mixdown_realtime_service.py': 1212,
-    'mixdown_workspace_state.py': 1202,
-    'pipeline.py': 1350,
-    'pitch_accuracy.py': 1226,
-    'preset_library.py': 1597,
-    'project_exports.py': 848,
-    'publication_draft_service.py': 1005,
-    'quick_bridge.py': 1853,
-    'quick_chorus.py': 2361,
-    'quick_mixdown.py': 1806,
-    'quick_publication.py': 2046,
-    'quick_support.py': 1322,
-    'quick_tuning.py': 2320,
+    'vwa/mixdown/audio_mixdown.py': 1751,
+    'vwa/chorus/chorus_analysis.py': 980,
+    'vwa/chorus/chorus_audio.py': 958,
+    'vwa/chorus/chorus_pitch_dsp.py': 814,
+    'vwa/chorus/chorus_score_match.py': 962,
+    'vwa/mixdown/mixdown_realtime_renderer.py': 1481,
+    'vwa/mixdown/mixdown_realtime_service.py': 1212,
+    'vwa/mixdown/mixdown_workspace_state.py': 1202,
+    'vwa/preparation/pipeline.py': 1350,
+    'vwa/analysis/pitch_accuracy.py': 1226,
+    'vwa/tuning/preset_library.py': 1597,
+    'vwa/formats/project_exports.py': 848,
+    'vwa/delivery/publication_draft_service.py': 1005,
+    'vwa/ui/quick_bridge.py': 1853,
+    'vwa/ui/quick_chorus.py': 2361,
+    'vwa/ui/quick_mixdown.py': 1806,
+    'vwa/ui/quick_publication.py': 2046,
+    'vwa/ui/quick_support.py': 1322,
+    'vwa/ui/quick_tuning.py': 2320,
     'quick_ui/ChorusPage.qml': 2128,
     'quick_ui/ChorusPitchLane.qml': 1017,
     'quick_ui/Main.qml': 895,
@@ -205,11 +207,11 @@ LEGACY_FILE_LINE_CEILINGS = {
     'quick_ui/TuningTimeline.qml': 1783,
     'quick_ui/VideoPage.qml': 1562,
     'quick_ui/WorkshopStylePane.qml': 888,
-    'quick_video.py': 1314,
-    'quick_workshop.py': 829,
-    'style_drafts.py': 838,
-    'task_contract.py': 972,
-    'transcription_quality.py': 1175,
+    'vwa/ui/quick_video.py': 1314,
+    'vwa/ui/quick_workshop.py': 829,
+    'vwa/tuning/style_drafts.py': 838,
+    'vwa/state/task_contract.py': 972,
+    'vwa/analysis/transcription_quality.py': 1175,
 }
 
 

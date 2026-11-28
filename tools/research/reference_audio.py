@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 APP=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(APP),str(Path(__file__).resolve().parent)]
+sys.path[:0]=[str(APP / "src"),str(APP),str(Path(__file__).resolve().parent)]
 
 import numpy as np
 
@@ -20,7 +20,7 @@ FEATURES=('bias','spectral_tilt','noise_ratio','periodicity','level','pitch',
 
 def score_tracks(data):
     """Audio-time notes, including repeated audible instances of linked groups."""
-    from vocal_expression import TempoMap
+    from vwa.tuning.vocal_expression import TempoMap
     clock=TempoMap(data['time']['tempo']);library={g['uuid']:g for g in data.get('library',[])}
     for ti,track in enumerate(data['tracks']):
         if track.get('mainRef',{}).get('isInstrumental') or track.get('mixer',{}).get('mute'):continue
@@ -86,7 +86,7 @@ def exact_acoustic_samples(record,selection,frames,pitch):
     preserve that distinction in provenance and keep this trial shadow-only.
     """
     from reference_corpus import project,used_groups,curve_info
-    from vocal_expression import TempoMap
+    from vwa.tuning.vocal_expression import TempoMap
     data,_=project(record['file']);clock=TempoMap(data['time']['tempo'])
     cues,derivative,valid,norm=acoustic_design(frames)
     times=frames[:,0];offset=selection['offset_seconds'];shift=selection['transpose_semitones']
@@ -196,10 +196,10 @@ def run(corpus,manifest,output):
     """
     import json
     import time
-    from common import atomic_json,file_hash
+    from vwa.app.common import atomic_json,file_hash
     from reference_corpus import project,song_clusters
-    from vocal_timbre import cached_features,map_features
-    from pitch_accuracy import load_pitch
+    from vwa.tuning.vocal_timbre import cached_features,map_features
+    from vwa.analysis.pitch_accuracy import load_pitch
     corpus=Path(corpus).resolve();manifest=Path(manifest).resolve();output=Path(output).resolve()
     records=json.loads(corpus.read_text(encoding='utf-8'))
     clusters=song_clusters([r for r in records if r['eligible']])

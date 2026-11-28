@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+
+from vwa import installation_file
 import re
 import subprocess
 import sys
@@ -26,12 +28,12 @@ DEFAULT_FULL_PACKAGE_NOTICE = (
 
 
 def current_version():
-    return json.loads((ROOT / 'version.json').read_text(encoding='utf-8'))['version']
+    return json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8'))['version']
 
 
 def current_channel():
     try:
-        data = json.loads((ROOT / 'version.json').read_text(encoding='utf-8-sig'))
+        data = json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8-sig'))
         value = str(data.get('channel') or 'stable').strip().lower()
         return value if value in ('stable', 'beta', 'prerelease') else 'stable'
     except (OSError, ValueError, TypeError):
@@ -68,7 +70,7 @@ def legacy_release(inventory):
 def compatible_update(inventory, *, root=None):
     from tools.update_apply import desktop_identity, runtime_patch_name
     root = Path(ROOT if root is None else root).resolve()
-    version_meta = json.loads((root / 'version.json').read_text(encoding='utf-8-sig'))
+    version_meta = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig'))
     installed_ver = version_meta.get('version')
     if inventory.get('full_package_required') is True:
         return None
@@ -208,7 +210,7 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
 
 
 def _installed_version(root):
-    data = json.loads((Path(root) / 'version.json').read_text(encoding='utf-8-sig'))
+    data = json.loads(installation_file(Path(root), 'version.json').read_text(encoding='utf-8-sig'))
     if not isinstance(data, dict):
         raise ValueError('当前程序版本信息无效。')
     version = data.get('version')
@@ -278,7 +280,7 @@ def pending_update(root=ROOT):
                             '更新计划格式或助手目录无效，已忽略该 pending 回执；暂存文件已保留。')
             return None
         from tools.update_apply import desktop_identity
-        local_identity = desktop_identity(json.loads((root / 'version.json').read_text(encoding='utf-8-sig')))
+        local_identity = desktop_identity(json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig')))
         if desktop_identity(data) != local_identity or (local_identity and (
                 data.get('kind') == 'runtime_upgrade' or receipt.get('plan_sha256') != file_hash(plan))):
             _reject_pending(root, plan, receipt, None, 'desktop_identity_mismatch',

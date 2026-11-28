@@ -17,10 +17,20 @@ def _imports_of(path: Path) -> set[str]:
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                found.add(alias.name.split('.')[0])
+            found.update(alias.name.rsplit('.', 1)[-1] for alias in node.names
+                         if alias.name.startswith('vwa.'))
         elif isinstance(node, ast.ImportFrom) and node.module:
-            found.add(node.module.split('.')[0])
+            parts = node.module.split('.')
+            if parts[0] == 'vwa':
+                if len(parts) < 3:
+                    found.update(alias.name for alias in node.names)
+                else:
+                    found.add(parts[-1])
+        elif isinstance(node, ast.Call) and node.args:
+            name = getattr(node.func, 'attr', getattr(node.func, 'id', ''))
+            target = node.args[0]
+            if name in ('import_module', '__import__') and isinstance(target, ast.Constant) and isinstance(target.value, str) and target.value.startswith('vwa.'):
+                found.add(target.value.rsplit('.', 1)[-1])
     return found
 
 
@@ -32,12 +42,12 @@ def registered_tests(repo: Path) -> list[str]:
 def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
     repo = Path(repo).resolve()
     known = set(registered_tests(repo))
-    src_dir = repo / 'src'
-    src_modules = {p.stem for p in src_dir.glob('*.py')}
+    files = [repo / 'src/launch.py', *(repo / 'src/vwa').rglob('*.py')]
+    files = [path for path in files if path.is_file() and path.stem != '__init__']
+    src_modules = {path.stem for path in files}
 
-    # Reverse import graph among src/*.py
     rev_graph: dict[str, set[str]] = defaultdict(set)
-    for py in src_dir.glob('*.py'):
+    for py in files:
         for imp in _imports_of(py):
             if imp in src_modules and imp != py.stem:
                 rev_graph[imp].add(py.stem)

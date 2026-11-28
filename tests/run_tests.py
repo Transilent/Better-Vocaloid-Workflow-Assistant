@@ -12,9 +12,9 @@ from runner_contract import classify_output, run_bounded_process
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
+sys.path.insert(0, str(APP / 'src'))
 from vwa.app.common import native_path
-sys.path.insert(0, str(APP / 'tools'))
-from verify_source_layout import verify as verify_source_layout
+from tools.verify_source_layout import verify as verify_source_layout
 verify_source_layout(APP)
 runtime = Path(sys.executable).parent
 env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
@@ -195,7 +195,11 @@ def _run_one(sandbox, name):
         test_env = dict(env, TEMP=str(sandbox / 'work/temp'), TMP=str(sandbox / 'work/temp'),
                         NUMBA_CACHE_DIR=native_path(sandbox / 'cache/numba'))
         test_file = str(sandbox / 'tests' / name)
-        command = [sys.executable, '-B', '-u', test_file]
+        bootstrap = ('import runpy, sys; from pathlib import Path; '
+                     'test = Path(sys.argv.pop(1)); root = test.parents[1]; '
+                     'sys.path[:0] = [str(root / "src"), str(root), str(test.parent)]; '
+                     'runpy.run_path(str(test), run_name="__main__")')
+        command = [sys.executable, '-B', '-u', '-c', bootstrap, test_file]
         if name in qt6_tests:
             command = [sys.executable, '-B', '-u', str(sandbox / 'tests/qt6_bootstrap.py'), test_file]
         result = run_bounded_process(command, cwd=sandbox, env=test_env, timeout=180)

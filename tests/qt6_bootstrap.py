@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 APP = Path.cwd()
-sys.path.insert(0, str(APP))
+sys.path[:0] = [str(APP / "src"), str(APP), str(APP / "tests")]
 runtime = os.environ.get("VWA_TEST_QT6_ROOT")
 if not runtime:
     raise SystemExit("VWA_TEST_QT6_ROOT must point at the verified Qt 6 runtime")

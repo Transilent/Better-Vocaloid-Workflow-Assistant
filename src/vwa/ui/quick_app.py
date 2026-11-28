@@ -177,7 +177,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
             'systemDark': app.styleHints().colorScheme() == Qt.ColorScheme.Dark,
             'showWindow': show,
         })
-        engine.load(QUrl.fromLocalFile(str(root / 'quick_ui/Main.qml')))
+        engine.load(QUrl.fromLocalFile(str(root / 'src/quick_ui/Main.qml')))
         if not engine.rootObjects():
             raise RuntimeError('Quick workspace could not load quick_ui/Main.qml.')
         window = engine.rootObjects()[0]

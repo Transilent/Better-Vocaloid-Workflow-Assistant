@@ -36,10 +36,8 @@ def invoke_main(arguments):
 # entries, so it is not a physical copy of every distributable input.
 script=APP/'tools/build_portable.py'
 actual_sources,actual_dependencies,actual_omitted=builder.package_selection('jpn')
-# Runtime modules must travel with their consumers. Two developer/first-hop
-# utilities have separate entry points and are intentionally omitted.
-runtime_modules = {path.name for path in (APP / 'src').glob('*.py')} - {
-    'separate_audio.py', 'upgrade_bootstrap.py'}
+# Runtime modules and the checkout entry point keep their canonical paths.
+runtime_modules = {'src/launch.py', *(path.relative_to(APP).as_posix() for path in (APP / 'src/vwa').rglob('*.py'))}
 assert runtime_modules <= set(actual_sources), sorted(runtime_modules - set(actual_sources))
 # Every program file shipped in portable-files.json must be allowed by update_apply.validate_file().
 portable_entries = json.loads((APP / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']

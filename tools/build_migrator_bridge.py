@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -306,11 +307,23 @@ def _default_target_runtime_sha256() -> str:
     return LEGACY_RUNTIME_SHAS['2.x']
 
 
+def _legacy_program_source(relative):
+    source = (ROOT / 'src/vwa' / relative).read_text(encoding='utf-8')
+    source = source.replace(
+        'if __package__ in (None, ""):\n    import sys\n    from pathlib import Path\n\n'
+        '    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))\n\n',
+        '',
+    )
+    source = source.replace('from vwa import installation_file',
+                            'def installation_file(root, name):\n    return Path(root) / name')
+    return re.sub(r'\bfrom vwa\.[a-z_]+\.([a-z0-9_]+) import', r'from \1 import', source)
+
+
 def render_embedded_bridge_entry(target_version: str, *, default_source: str = 'auto') -> bytes:
     """Return a single self-contained Python entry embedding migrator core + Web UI for Hop-2 launch."""
-    core_src = (ROOT / 'src/full_package_migrator.py').read_text(encoding='utf-8')
+    core_src = _legacy_program_source('app/full_package_migrator.py')
     core_src = core_src.split("\nif __name__ == '__main__':", 1)[0]
-    ui_src = (ROOT / 'src/full_package_migrator_ui.py').read_text(encoding='utf-8')
+    ui_src = _legacy_program_source('ui/full_package_migrator_ui.py')
     ui_src = ui_src.split("\nif __name__ == '__main__':", 1)[0]
     ui_lines: list[str] = []
     skipping = False
@@ -373,8 +386,8 @@ def build_quick_v2_bridge(
         'launch.py': bridge_bytes,
         'version.json': version_doc,
         'quick_app.py': b'from launch import _bridge_main as main\n',
-        'quick_runtime.py': (ROOT / 'src/quick_runtime.py').read_bytes(),
-        'updater.py': (ROOT / 'src/updater.py').read_bytes(),
+        'quick_runtime.py': _legacy_program_source('ui/quick_runtime.py').encode('utf-8'),
+        'updater.py': _legacy_program_source('app/updater.py').encode('utf-8'),
         'tools/update_apply.py': (ROOT / 'tools/update_apply.py').read_bytes(),
         'quick_ui/Main.qml': b'import QtQuick\nItem {}\n',
     }

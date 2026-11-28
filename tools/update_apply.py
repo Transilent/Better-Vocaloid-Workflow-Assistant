@@ -122,7 +122,11 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'components/native-audio/',
 )
 _ROOT_PY_RE = re.compile(r'^[a-z][a-z0-9_]*\.py$')
-_QUICK_UI_RE = re.compile(r'^quick_ui/[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
+_QUICK_UI_RE = re.compile(r'^(?:src/)?quick_ui/[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
+_PACKAGED_PY_RE = re.compile(
+    r'^src/(?:launch\.py|vwa/(?:__init__\.py|'
+    r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'
+    r'(?:__init__|[a-z][a-z0-9_]*)\.py))$')
 _ASSET_TOP_RE = re.compile(r'^assets/[A-Za-z0-9_.-]+\.(?:svg|ico|png)$')
 _ASSET_I18N_RE = re.compile(r'^assets/i18n/[A-Za-z0-9_.-]+\.json$')
 _REPLACE_RETRY_WINERRORS = frozenset({5, 32, 33})
@@ -295,7 +299,7 @@ def _is_managed_program_path(name: str, *, allow_legacy_removal: bool = False) -
         return True
     if _ASSET_TOP_RE.fullmatch(name) or _ASSET_I18N_RE.fullmatch(name):
         return True
-    if _QUICK_UI_RE.fullmatch(name):
+    if _QUICK_UI_RE.fullmatch(name) or _PACKAGED_PY_RE.fullmatch(name):
         return True
     if _ROOT_PY_RE.fullmatch(name) and name not in LEGACY_FRONTEND_FILES:
         return True
@@ -368,7 +372,13 @@ def desktop_identity(data):
 
 def validate_quick_program(names):
     names = set(names)
-    if not QUICK_PROGRAM_REQUIRED.issubset(names) or names & LEGACY_FRONTEND_FILES:
+    required = (frozenset({
+        'src/launch.py', 'src/vwa/__init__.py', 'src/vwa/app/launch.py',
+        'src/vwa/ui/quick_app.py', 'src/vwa/ui/quick_runtime.py',
+        'src/quick_ui/Main.qml', 'src/vwa/app/updater.py', 'tools/update_apply.py', 'version.json',
+    }) if 'src/launch.py' in names or any(name.startswith('src/vwa/') for name in names)
+        else QUICK_PROGRAM_REQUIRED)
+    if not required.issubset(names) or names & LEGACY_FRONTEND_FILES:
         raise ValueError('程序更新不是完整的 Quick 界面，或仍带有旧界面文件。')
     if any(name.startswith('runtime/') for name in names):
         raise ValueError('程序更新不能替换 Qt 运行库。')

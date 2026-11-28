@@ -610,11 +610,10 @@ def select_application_entries(entries: Iterable[tuple[str, str]]):
         target_path = PurePosixPath(target)
         suffix = source_path.suffix.casefold()
         wanted = False
-        if source.startswith("src/"):
-            if suffix == ".py":
-                wanted = True
-            elif source.startswith("src/quick_ui/") or target.startswith("quick_ui/"):
-                wanted = True
+        if source == "src/launch.py" or source.startswith(("src/vwa/", "src/quick_ui/")):
+            if target != source:
+                raise CandidateError(f"Application source must retain its relative path: {source}")
+            wanted = True
         if source.startswith("assets/") or source.startswith("components/"):
             wanted = True
         if target in {"config.json", "dependencies/manifest.json", "version.json"}:
@@ -626,10 +625,8 @@ def select_application_entries(entries: Iterable[tuple[str, str]]):
             wanted = True
         if wanted:
             selected[target] = source
-    if "launch.py" not in selected:
-        raise CandidateError("portable-files.json must map src/launch.py to launch.py")
-    if selected["launch.py"].casefold() != "src/launch.py":
-        raise CandidateError("launch.py must map the real src/launch.py")
+    if "src/launch.py" not in selected:
+        raise CandidateError("portable-files.json must contain src/launch.py")
     if "config.json" not in selected:
         raise CandidateError("portable-files.json must provide the default config.json mapping")
     if "dependencies/manifest.json" not in selected:
@@ -1123,7 +1120,7 @@ def add_start_launcher(payload: Payload, source_root: Path, entries):
     source = mapping.get(target, "tools/portable/Start-Quick.bat")
     path = checked_source(source_root, source)
     text = path.read_text(encoding="utf-8-sig")
-    if "launch.py" not in text:
+    if r"src\launch.py" not in text:
         raise CandidateError("Start-Quick.bat must call the real launch.py")
     payload.copy_path(path, target, f"portable-files:{source}" if target in mapping else source)
 
@@ -1220,7 +1217,7 @@ def write_manifest(stage: Path, source_manifest: Path, lock_path: Path, selected
         "candidate_kind": candidate_kind,
         "accepted_release": False,
         "notice": notice,
-        "entrypoint": {"launcher": "Start-Quick.bat", "python": f"{PYTHON_TARGET}/python.exe", "command": "launch.py"},
+        "entrypoint": {"launcher": "Start-Quick.bat", "python": f"{PYTHON_TARGET}/python.exe", "command": "src/launch.py"},
         "source_manifest": {"path": SOURCE_MANIFEST, "sha256": digest(source_manifest)},
         "requirements_lock": {"path": LOCK_FILE, "sha256": digest(lock_path)},
         "application": {
@@ -1308,9 +1305,11 @@ def build(args):
 
     source_manifest, entries = load_source_inventory(source_root)
     selected, quick_apps, qml = select_application_entries(entries)
-    launch_source = checked_source(source_root, selected["launch.py"])
-    if "from quick_app import main" not in launch_source.read_text(encoding="utf-8-sig"):
-        raise CandidateError("The real launch.py does not start the Qt Quick frontend")
+    launch_source = checked_source(source_root, selected["src/launch.py"])
+    launch_impl = checked_source(source_root, selected["src/vwa/app/launch.py"])
+    if ("from vwa.app.launch import run" not in launch_source.read_text(encoding="utf-8-sig")
+            or "from vwa.ui.quick_app import main" not in launch_impl.read_text(encoding="utf-8-sig")):
+        raise CandidateError("The packaged launcher does not start the Qt Quick frontend")
     lock_path, lock = load_lock(source_root)
     wheels = verify_wheels(wheel_dir, lock)
 

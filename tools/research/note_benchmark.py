@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 APP=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(APP),str(Path(__file__).resolve().parent)]
+sys.path[:0]=[str(APP / "src"),str(APP),str(Path(__file__).resolve().parent)]
 
 
 def notes(values):
@@ -87,7 +87,7 @@ def read_midi(path):
 
 if __name__=='__main__':
     import argparse,json
-    from common import atomic_json
+    from vwa.app.common import atomic_json
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reference');parser.add_argument('midi');parser.add_argument('output')
     args=parser.parse_args();reference=json.loads(Path(args.reference).read_text(encoding='utf-8'))

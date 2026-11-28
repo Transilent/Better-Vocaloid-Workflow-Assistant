@@ -6,7 +6,7 @@ SRC = Path(__file__).resolve().parent
 if str(SRC) != sys.path[0]:
     sys.path.insert(0, str(SRC))
 
-from vwa.app.launch import run
-
 if __name__ == "__main__":
+    from vwa.app.launch import run
+
     run()

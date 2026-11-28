@@ -11,7 +11,7 @@ set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONNOUSERSITE=1"
 
 if not exist "%VWA_PYTHON%" goto missing_python
-if not exist "%VWA_ROOT%\launch.py" goto missing_launch
+if not exist "%VWA_ROOT%\src\launch.py" goto missing_launch
 if not exist "%VWA_QT6%\PySide6\plugins\platforms\qwindows.dll" goto missing_qt
 
 set "PATH=%VWA_QT6%\PySide6;%VWA_ROOT%\dependencies\vocal2midi\python;%PATH%"
@@ -21,7 +21,7 @@ set "QT_QPA_PLATFORM_PLUGIN_PATH=%VWA_QT6%\PySide6\plugins\platforms"
 set "QML2_IMPORT_PATH=%VWA_QT6%\PySide6\qml"
 set "QML_IMPORT_PATH=%VWA_QT6%\PySide6\qml"
 
-"%VWA_PYTHON%" -B -u "%VWA_ROOT%\launch.py" %* > "%VWA_QUICK_LOG%" 2>&1
+"%VWA_PYTHON%" -B -u "%VWA_ROOT%\src\launch.py" %* > "%VWA_QUICK_LOG%" 2>&1
 set "VWA_EXIT=%ERRORLEVEL%"
 if "%VWA_EXIT%"=="0" exit /b 0
 
@@ -37,7 +37,7 @@ pause
 exit /b 1
 
 :missing_launch
-echo Real launch.py is missing: %VWA_ROOT%\launch.py
+echo Real launch.py is missing: %VWA_ROOT%\src\launch.py
 pause
 exit /b 1
 

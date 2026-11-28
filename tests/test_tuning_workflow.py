@@ -310,7 +310,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertTrue(Path(result['output']).is_file())
             self.assertEqual(json.loads((root / 'session/status.json').read_text(encoding='utf-8'))['state'], 'done')
 
-    def test_audio_and_profile_changes_invalidate_result_signatures(self):
+    def test_audio_changes_invalidate_result_signatures_and_retired_profiles_are_rejected(self):
         with tempfile.TemporaryDirectory(prefix='dependencies-', dir=TEST_TEMP) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -337,11 +337,10 @@ class TuningWorkflowTests(unittest.TestCase):
                 'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
                 'expression_density': 'original',
             }
-            third = run_session(session, profile_options)
-            profile.write_text(profile.read_text(encoding='utf-8') + '\n', encoding='utf-8')
-            fourth = run_session(session, profile_options)
-            self.assertFalse(fourth['cached'])
-            self.assertNotEqual(third['signature'], fourth['signature'])
+            previous = Path(second['output']).read_bytes()
+            with self.assertRaisesRegex(ValueError, '旧试音设置已停用'):
+                run_session(session, profile_options)
+            self.assertEqual(Path(second['output']).read_bytes(), previous)
 
     def test_snapshot_tamper_is_rejected_before_run(self):
         with tempfile.TemporaryDirectory(prefix='tamper-', dir=TEST_TEMP) as temp:
