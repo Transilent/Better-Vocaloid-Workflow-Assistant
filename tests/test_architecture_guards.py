@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import ast
-import collections
-import hashlib
 from pathlib import Path
 import sys
 
@@ -147,21 +145,6 @@ def test_no_eager_heavy_imports_in_ui_and_mdx():
     assert not offenders, f'Heavy AI/scientific libraries must be lazy-imported: {offenders}'
 
 
-def test_no_exact_duplicate_agent_helpers():
-    hashes = collections.defaultdict(list)
-    for path in sorted(SRC.glob('agent_*.py')):
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef):
-                span = (node.end_lineno or node.lineno) - node.lineno + 1
-                if span >= 12:
-                    dump = ast.dump(ast.Module(body=node.body, type_ignores=[]), include_attributes=False)
-                    h = hashlib.md5(dump.encode()).hexdigest()[:12]
-                    hashes[h].append((path.name, node.name, span))
-    dups = [items for items in hashes.values() if len({r for r, _, _ in items}) >= 2]
-    assert not dups, f'Duplicate helper functions across agent_*.py (move to agent_primitives.py): {dups}'
-
-
 def test_chorus_cache_never_inside_src():
     if (ROOT / 'src').is_dir():
         assert not (ROOT / 'src' / 'cache').exists(), 'Cache directory leaked into src/cache/'
@@ -186,53 +169,14 @@ def test_chorus_cache_never_inside_src():
             os.environ['VWA_CAS_CACHE_DIR'] = prev_dir
 
 
-def test_agent_primitives_contract():
-    import agent_primitives as ap
-
-    payload = {'b': 1, 'a': [2, 3]}
-    assert ap.canonical_json(payload) == '{"a":[2,3],"b":1}'
-    assert ap.canonical_json_bytes(payload, pretty=True).endswith(b'\n')
-    assert len(ap.json_digest(payload)) == 64
-    assert ap.finite_number(3, 'x', preserve_int=True) == 3
-    assert type(ap.finite_number(3, 'x', preserve_int=True)) is int
-    try:
-        ap.finite_number(True, 'x')
-        raise AssertionError('bool must be rejected')
-    except ValueError:
-        pass
-    try:
-        ap.finite_number(float('nan'), 'x')
-        raise AssertionError('NaN must be rejected')
-    except ValueError:
-        pass
-
-
 NEW_FILE_MAX_LINES = 800
 # Per-file ratchet ceilings for existing >800-line legacy files (only allowed to shrink).
 LEGACY_FILE_LINE_CEILINGS = {
-    'agent_control.py': 1223,
-    'agent_delivery.py': 857,
-    'agent_export_audit.py': 1483,
-    'agent_exports.py': 1393,
-    'agent_lyric_timeline.py': 933,
-    'agent_lyrics.py': 1401,
-    'agent_mcp_standard_flow.py': 1168,
-    'agent_pitch.py': 1380,
-    'agent_preparation.py': 1719,
-    'agent_pronunciation.py': 1624,
-    'agent_reference.py': 1494,
-    'agent_score.py': 1355,
-    'agent_separation_repair.py': 1003,
-    'agent_structure.py': 897,
-    'agent_style.py': 1728,
-    'agent_views.py': 1309,
-    'agent_workflow.py': 1639,
     'audio_mixdown.py': 1751,
     'chorus_analysis.py': 980,
     'chorus_audio.py': 958,
     'chorus_pitch_dsp.py': 814,
     'chorus_score_match.py': 962,
-    'context_planner.py': 1033,
     'mixdown_realtime_renderer.py': 1481,
     'mixdown_realtime_service.py': 1212,
     'mixdown_workspace_state.py': 1202,
@@ -410,9 +354,7 @@ def main():
     test_no_silent_except_exception()
     test_circular_import_ratchet()
     test_no_eager_heavy_imports_in_ui_and_mdx()
-    test_no_exact_duplicate_agent_helpers()
     test_chorus_cache_never_inside_src()
-    test_agent_primitives_contract()
     test_file_size_ratchet()
     test_no_bare_temporary_directory()
     test_no_unguarded_open_url_from_local_file()

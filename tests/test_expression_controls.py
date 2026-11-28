@@ -14,15 +14,12 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 import numpy as np
-from expression_controls import (CONTROL_SPECS, STYLE_CONTROL_NAMES,
-                                 adaptation_controls, calibration_controls,
-                                 control_limits, neutral_values)
+from tuning_expression_helpers import CONTROL_SPECS, STYLE_CONTROL_NAMES, control_limits, neutral_values
 import vocal_timbre
 
 
 class ExpressionBoundaryTests(unittest.TestCase):
-    def test_consumers_keep_existing_units_neutrals_and_distinct_step_policies(self):
-        import context_adapter
+    def test_consumers_keep_existing_units_and_neutrals(self):
         import style_presets
         import vocal_expression
         legacy = {
@@ -34,26 +31,12 @@ class ExpressionBoundaryTests(unittest.TestCase):
         self.assertEqual(style_presets.CONTROLS, {name: legacy[name] for name in STYLE_CONTROL_NAMES})
         self.assertEqual(tuple(vocal_expression.CONTROL_NAMES), STYLE_CONTROL_NAMES)
         self.assertEqual(vocal_timbre.NEUTRAL, {'tension': 0., 'breathiness': 0., 'voicing': 1.})
-        trial_controls = calibration_controls()
         for name, spec in CONTROL_SPECS.items():
-            self.assertEqual(trial_controls[name][:3], legacy[name])
+            self.assertEqual((spec.minimum, spec.maximum, spec.neutral), legacy[name])
             self.assertLessEqual(spec.minimum, spec.neutral)
             self.assertLessEqual(spec.neutral, spec.maximum)
-            self.assertGreaterEqual(spec.neutral + spec.calibration_step, spec.minimum)
-            self.assertLessEqual(spec.neutral + spec.calibration_step, spec.maximum)
-        self.assertEqual(trial_controls['voicing'][3], -.2)
-        self.assertEqual(context_adapter.CONTROLS['voicing']['step'], .04)
-        self.assertEqual(trial_controls['tension'][3], .3)
-        self.assertEqual(context_adapter.CONTROLS['tension']['step'], .08)
-        self.assertEqual(set(context_adapter.CONTROLS), set(STYLE_CONTROL_NAMES))
 
-    def test_projections_are_independent_and_canonical_specs_are_immutable(self):
-        fit = calibration_controls()
-        fit['voicing'] = (-1., 1., 0., 1.)
-        adaptation = adaptation_controls()
-        adaptation['voicing']['neutral'] = 0.
-        self.assertEqual(calibration_controls()['voicing'], (0., 1., 1., -.2))
-        self.assertEqual(adaptation_controls()['voicing']['neutral'], 1.)
+    def test_canonical_specs_are_immutable(self):
         self.assertEqual(neutral_values(('voicing',)), {'voicing': 1.})
         with self.assertRaises(TypeError):
             CONTROL_SPECS['voicing'] = CONTROL_SPECS['tension']
@@ -61,9 +44,9 @@ class ExpressionBoundaryTests(unittest.TestCase):
             CONTROL_SPECS['voicing'].neutral = 0.
 
     def test_registry_import_does_not_load_gui_or_acoustic_engines(self):
-        code = ('import sys;sys.path.insert(0,sys.argv[1]);import expression_controls;'
+        code = ('import sys;sys.path.insert(0,sys.argv[1]);import tuning_expression_helpers;'
                 'assert not any(x in sys.modules for x in '
-                '("numpy","PyQt5","style_presets","expression_calibration"))')
+                '("numpy","PyQt5","style_presets","vocal_expression"))')
         result = subprocess.run([sys.executable, '-B', '-c', code, str(APP / 'src')],
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))

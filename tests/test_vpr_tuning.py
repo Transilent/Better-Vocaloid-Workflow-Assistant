@@ -17,7 +17,6 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
 
-import agent_style
 from tuning_timeline import ProjectNotes, freeze_plan
 import tuning_workflow as workflow
 from vpr_tuning import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
@@ -406,7 +405,7 @@ class VprTuningTests(unittest.TestCase):
         _, disabled = process_project(data, options)
         self.assertIn('delayed_vibrato', json.dumps(disabled))
 
-    def test_overlap_protects_notes_locally_and_agent_targets_one_part(self):
+    def test_overlap_protects_notes_locally(self):
         data = project()
         old = data['tracks'][1]['parts'][0]
         old['notes'].append(note(1100, 480, 59, '重'))
@@ -419,22 +418,6 @@ class VprTuningTests(unittest.TestCase):
             new = output['tracks'][1]['parts'][0]
             self.assertEqual([sampled(new, name, x) for x in range(960, 1580)],
                              [sampled(old, name, x) for x in range(960, 1580)])
-        with tempfile.TemporaryDirectory(prefix='vpr-agent-', dir=APP) as root:
-            source = write_source(Path(root) / 'original.vpr', data)
-            context = agent_style.read_context(source)
-            chosen = next(n for n in context['notes'] if n['lyric'] == '春')
-            plan = agent_style.plan_style(source, {'track_indices': [1], 'brief': 'single part only',
-                'regions': [{'start_note_id': chosen['note_id'], 'end_note_id': chosen['note_id'],
-                             'preset': 'gentle', 'strength': .6, 'style_pitch': False,
-                             'rationale': 'fixture', 'evidence_refs': []}]})
-            result = agent_style.render_style(source, plan, Path(root) / 'output')
-            self.assertTrue(result['receipt_verified'])
-            self.assertEqual(result['report']['curve_changes'],
-                             [{'track_index': 1, 'group_placement': 'part:1', 'parameter': DYN}])
-            self.assertTrue(result['media_relocation']['archive']['non_sequence_members_unchanged'])
-            after = read(Path(result['candidate_path']))
-            self.assertEqual(after['tracks'][1]['parts'][0], old)
-
     def test_archive_and_format_validation(self):
         data = project()
         data['masterTrack']['tempo']['global']['isEnabled'] = True

@@ -609,10 +609,7 @@ def check_cas_cache_and_impact_selector(root):
     m_edit = merged_adj.edits_for('t1', 'pitch')[0]
     assert 45. <= m_edit.value <= 55., m_edit
 
-    import agent_mcp_standard_routing as routing
-    rewritten = routing.standardize({'next': {'tool': 'vwa_workflow_get', 'repair': {'tool': 'vwa_workflow_advance'}}})
-    assert rewritten['next']['repair']['tool'] == 'vwa_run', rewritten
-    print('PASS: CAS cache, impacted selector, AuditionPCM EOF fade, merge adjacency & MCP repair rewrite')
+    print('PASS: CAS cache, impacted selector, AuditionPCM EOF fade and merge adjacency')
 
 
 def main():

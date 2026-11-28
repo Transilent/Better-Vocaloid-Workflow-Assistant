@@ -34,7 +34,7 @@ _ERROR_META = {
 
 
 class VocalPartitionError(ValueError):
-    """Fail-closed error shaped for agent_errors.error_payload."""
+    """A partition error with a machine-readable reason."""
 
     component = 'vocal_partition'
 

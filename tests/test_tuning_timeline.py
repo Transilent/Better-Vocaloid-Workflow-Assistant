@@ -9,7 +9,7 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import agent_style
+from project_io import context_for_snapshot, read_source
 from common import native_path
 from style_drafts import DraftConflict, DraftStore
 from style_presets import region_settings
@@ -52,7 +52,7 @@ class TimelineTest(unittest.TestCase):
         match = self.project.matches('你 好')
         self.assertEqual(len(match), 6)
         self.assertEqual({row['trackId'] for row in match}, set(self.project.editable))
-        context = agent_style.read_context(self.source)
+        context = context_for_snapshot(read_source(self.source))
         self.assertEqual(set(self.project.notes), {row['note_id'] for row in context['notes']})
         self.assertEqual(match[0]['start'], 0)
         self.assertEqual(next(row for row in match if row['trackId'] == self.backing)['start'], .125)

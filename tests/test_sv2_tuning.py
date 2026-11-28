@@ -13,7 +13,6 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import agent_style
 from tuning_engine import process_project
 from tuning_timeline import ProjectNotes, freeze_plan
 from tuning_workflow import create_session, export_verified_copy, run_session
@@ -150,28 +149,6 @@ class SV2TuningTest(unittest.TestCase):
                     self.assertTrue(actual['library'][0]['parameters'].pop(name)['points'])
             self.assertEqual(actual, source)
             self.assertTrue(run_session(session, opts)['cached'])
-
-    def test_agent_and_style_engine_address_the_same_placement(self):
-        source = project()
-        with tempfile.TemporaryDirectory(prefix='sv2-agent-', dir=APP) as temp:
-            path = write_project(temp, source)
-            project_notes = ProjectNotes.load(path)
-            lead = project_notes.editable[0]
-            note = project_notes.visible([lead], 7., 9.)[0]
-            plan = agent_style.plan_style(path, {
-                'track_indices': [0], 'brief': '单独处理第二组的第一个音符',
-                'regions': [{'start_note_id': note['id'], 'end_note_id': note['id'],
-                             'preset': 'bold', 'strength': .6, 'style_pitch': True,
-                             'rationale': 'fixture', 'evidence_refs': []}],
-            })
-            result = agent_style.render_style(path, plan, Path(temp) / 'render')
-            self.assertTrue(result['receipt_verified'])
-            output = json.loads(Path(result['candidate_path']).read_bytes())
-            self.assertEqual(output['tracks'], source['tracks'])
-            self.assertEqual(output['library'][::2], source['library'][::2])
-            self.assertTrue(output['library'][1]['parameters']['pitchDelta']['points'])
-            self.assertTrue(all(row['group_placement'] == 'group:1' and row['track_index'] == 0
-                                for row in result['report']['curve_changes']))
 
     def test_shared_and_cropped_groups_leave_independent_groups_editable(self):
         source = project()

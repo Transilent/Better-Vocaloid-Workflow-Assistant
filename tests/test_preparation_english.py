@@ -24,10 +24,6 @@ configure(V2)
 from inference.API import asr_api, game_api
 from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
 
-import agent_exports
-from agent_export_audit import audit_export
-from agent_lyrics import review_lyrics
-from agent_preparation import _target_request, plan_preparation
 from artifact_cache import inference_inputs
 from dependency_profiles import task_features
 from lyrics_sources import from_file
@@ -117,11 +113,6 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         else:
             raise AssertionError(changes)
 
-    options = {'language': 'en', 'lyrics': raw_reference, 'backing_lyrics': "I won't go"}
-    plan = plan_preparation(str(audio), options)
-    saved = _target_request({}, plan['options'])
-    assert saved['language'] == 'en' and saved['lyrics'] == cleaned and saved['backing_lyrics'] == "I won't go"
-    assert saved['lyric_lines'] == ["Don't melody", 'Flimzork']
     assert asr_api.QWEN_ASR_LANGUAGE_NAMES['en'] == 'English'
     assert asr_api._filter_qwen_asr_text_for_lyric_flow('Don’t sing 42 中文 words.', 'en') == "Don't sing words"
 
@@ -168,11 +159,6 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         atomic_json(job / 'status.json', {'state': 'done', 'steps': {'midi': {'state': 'done'}}})
         assert progress_view(job)['lyric_notices'] == [{'voice': 'vocals', 'state': 'partial', 'chunks': 1}]
         assert [cue.text for cue in midi_cues(midi, reference_lines=["Don't melody"], language='en')] == ["don't melody"]
-        assert not any(hint['code'] == 'reference_mismatch' for hint in
-                       review_lyrics(midi, reference_text="DON’T melody", language='en')['hints'])
-        assert any(hint['code'] == 'reference_mismatch' for hint in
-                   review_lyrics(midi, reference_text="DON’T rhythm", language='en')['hints'])
-
         projects = export_projects(job, request)
         project = read_ustx(job / 'exports/voices.ustx')
         notes = project['voice_parts'][0]['notes']
@@ -211,19 +197,6 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         else:
             raise AssertionError('A locked English continuation was overwritten.')
         assert next(item for item in projects['outputs'] if item['file'].endswith('.vsqx'))['english_pronunciation']['notes'] == len(notes)
-        export_plan = agent_exports.plan_export(midi, options={'language': 'en', 'preserve_pitch': False})
-        assert export_plan['formats'] == ['ustx']
-        export_plan = agent_exports.plan_export(midi, ['ustx', 'svp', 'vsqx'],
-                                               {'language': 'en', 'preserve_pitch': False,
-                                                'include_instrumental': True, 'instrumental_path': str(audio)})
-        runtime = APP / 'dependencies/export'
-        receipt = agent_exports.apply_export(midi, export_plan, root / 'agent', export_runtime=runtime)
-        agent_notes = read_ustx(Path(receipt['candidates'][0]['candidate_path']))['voice_parts'][0]['notes']
-        assert [note['lyric'] for note in agent_notes[:5]] == ["don't", '+~', 'melody', '+', '+']
-        assert receipt['candidates'][1]['instrumental_included']
-        assert receipt['candidates'][2]['english_pronunciation']['notes'] == len(notes)
-        assert not audit_export(midi, receipt, export_runtime=runtime, output_root=root / 'audit')['blockers']
-
         native = job / 'midi/vocals.ustx'
         score = read_ustx(native)
         source_notes = score['voice_parts'][0]['notes']
@@ -260,29 +233,5 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         assert alignment['state'] == 'unavailable' and alignment['pitch_only_chunks'] == 2
         assert all(item['reason'] == 'no_asr_text' for item in alignment['fallback'])
 
-    # The last voiced frame at 1.010 s rounds to tick 970, just outside
-    # the note. Native VSQX readback must use the sounding note at that frame.
-    boundary_midi = root / 'boundary.mid'
-    clip = mido.MidiFile(ticks_per_beat=480, charset='utf8')
-    clip.tracks.append(mido.MidiTrack([
-        mido.MetaMessage('lyrics', text="Don't"),
-        mido.Message('note_on', note=60, velocity=80),
-        mido.Message('note_off', note=60, time=970),
-    ]))
-    clip.save(boundary_midi)
-    boundary_pitch = root / 'boundary.pitch.npz'
-    f0 = 60.0 + .31 * np.sin(np.arange(102) * 1.12)
-    f0[-2:] = 60.12
-    np.savez_compressed(boundary_pitch, midi_pitch=f0, voiced_mask=np.ones(102, dtype=bool),
-                        time_step=.01, schema=1)
-    plan = agent_exports.plan_export(boundary_midi, ['ustx', 'svp', 'vsqx'], {
-        'language': 'en', 'pitch_sources': [{'vocal_track_index': 0, 'path': str(boundary_pitch)}],
-    })
-    result = agent_exports.apply_export(boundary_midi, plan, root / 'boundary-agent', export_runtime=runtime)
-    assert all(row['pitch']['readback']['verified'] for row in result['candidates'])
-    native = ET.parse(result['candidates'][-1]['candidate_path'])
-    assert native.findtext('.//{*}note/{*}y') == "Don't"
-    assert native.findtext('.//{*}note/{*}p') == 'd @U n t'
-    assert not audit_export(boundary_midi, result, export_runtime=runtime, output_root=root / 'audit')['blockers']
 
 print('PASS: English preparation, native lyrics and pitch, editing, unknown words, and three-format round trips')

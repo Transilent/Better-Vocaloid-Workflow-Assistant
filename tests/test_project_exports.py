@@ -271,14 +271,15 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     # notes and measured pitch. Losing the source fails before replacing output.
     from project_io import project_data
     from tuning_expression_helpers import inherit_expression, score_identity
-    from expression_controls import calibration_controls
-    controls = calibration_controls()
+    from tuning_expression_helpers import CONTROL_SPECS
+    controls = CONTROL_SPECS
     from common import atomic_json,file_hash
     import copy
     sf.write(job/'audio/source.wav',wave,44100,subtype='FLOAT')
     atomic_json(job/'request.json',request)
     tuned=project_data(job/'exports/voices.svp')
-    for name,(lo,hi,neutral,step) in controls.items():
+    for name, spec in controls.items():
+        neutral, step = spec.neutral, spec.calibration_step
         tuned['tracks'][0]['mainGroup'].setdefault('parameters',{})[name]={
             'mode':'linear','points':[0,neutral,705600000,neutral+step*.3,1411200000,neutral]}
     tuned['tracks'][0]['mainRef']['database']={'name':'Retained Test Voice'}

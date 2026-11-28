@@ -16,10 +16,8 @@ import common
 # Focus this script on the canonical source tree before generated root copies
 # are refreshed by the main workspace prepare step.
 common.ROOT = APP
-import agent_preparation
 import pipeline
 import roformer
-agent_preparation.ROOT = APP
 pipeline.ROOT = APP
 from lyrics_sources import fetch
 from multi_file_commit import (
@@ -32,6 +30,7 @@ from source_contract import (
     BILIBILI_SUBPAGE_QUERY_KEYS,
     UNSUPPORTED_BILIBILI_SUBPAGE,
     SourceContractError,
+    bilibili_query_pairs,
 )
 
 
@@ -45,11 +44,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # The GUI and preparation boundary use one explicit subpage denylist. A URL
     # containing one of these selectors is rejected instead of becoming p=1.
     try:
-        agent_preparation._bilibili_query_pairs('p=2&vd_source=fixture')
+        bilibili_query_pairs('p=2&vd_source=fixture')
     except SourceContractError as error:
         assert error.code == UNSUPPORTED_BILIBILI_SUBPAGE
     else:
-        raise AssertionError('preparation subpage wrapper bypassed the shared rule')
+        raise AssertionError('Bilibili query parser accepted a subpage selector')
     rejected_sources = (
         'https://www.bilibili.com/video/BV1r668YbEyp/?p=2',
         'https://www.bilibili.com/video/BV1r668YbEyp/?cid=111',

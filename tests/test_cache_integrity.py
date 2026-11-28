@@ -17,7 +17,7 @@ import common
 import pipeline
 import task_store
 import workflow
-from agent_control import ControlError, file_lock
+from vwa_io import SidecarBusy, exclusive_sidecar
 from optional_components import use_ready
 from artifact_cache import receipt, valid_receipt
 from midi_bridge import silent_audio
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'])
     assert json.loads((restart/'request.json').read_text(encoding='utf-8'))['source_audio']==common.saved_path(source)
     # The old one-byte Windows protocol still coordinates new task reads,
-    # Agent locks and component users. An empty sidecar belongs to the holder.
+    # and component users. An empty sidecar belongs to the holder.
     lock_path = early / 'run.lock'
     lock_path.write_bytes(b'')
     holder = subprocess.Popen([sys.executable, '-B', '-c',
@@ -121,10 +121,10 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         except RuntimeError as error:
             assert '正在安装或使用' in str(error), error
         try:
-            with file_lock(lock_path, blocking=False):
-                raise AssertionError('Agent ignored legacy run.lock')
-        except ControlError as error:
-            assert error.code == 'busy'
+            with exclusive_sidecar(lock_path, create=False):
+                raise AssertionError('Sidecar lock ignored legacy run.lock')
+        except SidecarBusy:
+            pass
         assert not blocked.exists() and lock_path.stat().st_size == 0
     finally:
         holder.communicate(input='release\n', timeout=15)

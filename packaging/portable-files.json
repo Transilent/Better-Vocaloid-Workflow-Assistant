@@ -506,32 +506,8 @@
       "source": "src/quick_ui/UiSlider.qml"
     },
     {
-      "file": "context_structure.py",
-      "source": "src/context_structure.py"
-    },
-    {
       "file": "gesture_catalog.py",
       "source": "src/gesture_catalog.py"
-    },
-    {
-      "file": "context_semantics.py",
-      "source": "src/context_semantics.py"
-    },
-    {
-      "file": "context_planner.py",
-      "source": "src/context_planner.py"
-    },
-    {
-      "file": "context_evidence.py",
-      "source": "src/context_evidence.py"
-    },
-    {
-      "file": "context_plan.py",
-      "source": "src/context_plan.py"
-    },
-    {
-      "file": "context_workflow.py",
-      "source": "src/context_workflow.py"
     },
     {
       "file": "VWA.exe",
@@ -818,22 +794,6 @@
       "source": "src/task_contract.py"
     },
     {
-      "file": "context_alignment.py",
-      "source": "src/context_alignment.py"
-    },
-    {
-      "file": "context_adapter.py",
-      "source": "src/context_adapter.py"
-    },
-    {
-      "file": "context_reading.py",
-      "source": "src/context_reading.py"
-    },
-    {
-      "file": "context_project.py",
-      "source": "src/context_project.py"
-    },
-    {
       "file": "style_presets.py",
       "source": "src/style_presets.py"
     },
@@ -922,50 +882,6 @@
       "source": "docs/DownloadSources.zh-CN.md"
     },
     {
-      "file": "agent_control.py",
-      "source": "src/agent_control.py"
-    },
-    {
-      "file": "agent_worker.py",
-      "source": "src/agent_worker.py"
-    },
-    {
-      "file": "agent_mcp.py",
-      "source": "src/agent_mcp.py"
-    },
-    {
-      "file": "agent_mcp_models.py",
-      "source": "src/agent_mcp_models.py"
-    },
-    {
-      "file": "agent_mcp_standard_routing.py",
-      "source": "src/agent_mcp_standard_routing.py"
-    },
-    {
-      "file": "agent_mcp_standard_read.py",
-      "source": "src/agent_mcp_standard_read.py"
-    },
-    {
-      "file": "agent_mcp_standard_assets.py",
-      "source": "src/agent_mcp_standard_assets.py"
-    },
-    {
-      "file": "agent_mcp_standard_decide.py",
-      "source": "src/agent_mcp_standard_decide.py"
-    },
-    {
-      "file": "agent_mcp_standard_flow.py",
-      "source": "src/agent_mcp_standard_flow.py"
-    },
-    {
-      "file": "agent_score.py",
-      "source": "src/agent_score.py"
-    },
-    {
-      "file": "agent_style.py",
-      "source": "src/agent_style.py"
-    },
-    {
       "file": "tools/Setup-AgentMCP.ps1",
       "source": "tools/Setup-AgentMCP.ps1"
     },
@@ -986,100 +902,8 @@
       "source": "packaging/requirements-mcp.lock.txt"
     },
     {
-      "file": "agent_preparation.py",
-      "source": "src/agent_preparation.py"
-    },
-    {
-      "file": "agent_lyrics.py",
-      "source": "src/agent_lyrics.py"
-    },
-    {
-      "file": "agent_exports.py",
-      "source": "src/agent_exports.py"
-    },
-    {
-      "file": "agent_workflow.py",
-      "source": "src/agent_workflow.py"
-    },
-    {
-      "file": "agent_supervision.py",
-      "source": "src/agent_supervision.py"
-    },
-    {
-      "file": "agent_export_audit.py",
-      "source": "src/agent_export_audit.py"
-    },
-    {
-      "file": "agent_reference.py",
-      "source": "src/agent_reference.py"
-    },
-    {
-      "file": "agent_structure.py",
-      "source": "src/agent_structure.py"
-    },
-    {
       "file": "style_drafts.py",
       "source": "src/style_drafts.py"
-    },
-    {
-      "file": "agent_drafts.py",
-      "source": "src/agent_drafts.py"
-    },
-    {
-      "file": "agent_pronunciation.py",
-      "source": "src/agent_pronunciation.py"
-    },
-    {
-      "file": "agent_refinement.py",
-      "source": "src/agent_refinement.py"
-    },
-    {
-      "file": "agent_errors.py",
-      "source": "src/agent_errors.py"
-    },
-    {
-      "file": "agent_monophony.py",
-      "source": "src/agent_monophony.py"
-    },
-    {
-      "file": "agent_media.py",
-      "source": "src/agent_media.py"
-    },
-    {
-      "file": "agent_views.py",
-      "source": "src/agent_views.py"
-    },
-    {
-      "file": "agent_delivery.py",
-      "source": "src/agent_delivery.py"
-    },
-    {
-      "file": "agent_segments.py",
-      "source": "src/agent_segments.py"
-    },
-    {
-      "file": "agent_segment_workflow.py",
-      "source": "src/agent_segment_workflow.py"
-    },
-    {
-      "file": "agent_lyric_timeline.py",
-      "source": "src/agent_lyric_timeline.py"
-    },
-    {
-      "file": "agent_lyric_reconcile.py",
-      "source": "src/agent_lyric_reconcile.py"
-    },
-    {
-      "file": "agent_pitch.py",
-      "source": "src/agent_pitch.py"
-    },
-    {
-      "file": "agent_primitives.py",
-      "source": "src/agent_primitives.py"
-    },
-    {
-      "file": "agent_separation_repair.py",
-      "source": "src/agent_separation_repair.py"
     },
     {
       "file": "audio_mixdown.py",
@@ -1166,16 +990,8 @@
       "source": "docs/examples/presets/style_recipe.vwa-preset.json"
     },
     {
-      "file": "agent_project_state.py",
-      "source": "src/agent_project_state.py"
-    },
-    {
       "file": "component_health.py",
       "source": "src/component_health.py"
-    },
-    {
-      "file": "expression_controls.py",
-      "source": "src/expression_controls.py"
     },
     {
       "file": "tuning_expression_helpers.py",
