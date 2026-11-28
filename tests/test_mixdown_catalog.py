@@ -11,9 +11,9 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-import mixdown_presets  # noqa: E402
-from mixdown_presets import PRESET_KEYS, catalog, resolve_preset  # noqa: E402
-from mixdown_contract import (  # noqa: E402
+from vwa.mixdown import mixdown_presets  # noqa: E402
+from vwa.mixdown.mixdown_presets import PRESET_KEYS, catalog, resolve_preset  # noqa: E402
+from vwa.mixdown.mixdown_contract import (  # noqa: E402
     EQ_BAND_TYPES,
     REVERB_PROFILES,
     normalize_eq_bands,

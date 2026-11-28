@@ -13,10 +13,10 @@ from urllib.error import URLError
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from common import direct_urlopen
-import operation_diagnostics as diag
-from optional_components import download
-from preparation_commands import progress_view
+from vwa.app.common import direct_urlopen
+from vwa.app import operation_diagnostics as diag
+from vwa.app.optional_components import download
+from vwa.preparation.preparation_commands import progress_view
 
 
 PRIVATE = 'LYRICS_AND_ACCOUNT_MUST_NOT_APPEAR'
@@ -92,7 +92,7 @@ class LocalJournal(unittest.TestCase):
         (self.root / (WEIGHT+'.partial')).write_bytes(b'ab')
         token = diag.bind(self.journal, {'id': 'aabbcc112233', 'kind': 'component', 'route': 'components'})
         try:
-            with patch('optional_components.component_download_urls', return_value=[
+            with patch('vwa.app.optional_components.component_download_urls', return_value=[
                     item['url'], 'https://github.com/owner/repo/releases/download/tag/file']):
                 target = download(item, self.root, lambda *_: None, workers=1, opener=open_request)
                 self.assertEqual(target.read_bytes(), b'abcd')
@@ -144,7 +144,7 @@ class LocalJournal(unittest.TestCase):
         (self.root/'status.json').write_text(json.dumps(status))
         record = {'stage': 'separation', 'updated': 700, 'detail': 'old', 'done': 8, 'total': 8}
         (self.root/'progress.json').write_text(json.dumps(record))
-        with patch('task_store.locked', return_value=True), patch('progress_state.time.time', return_value=900):
+        with patch('vwa.state.task_store.locked', return_value=True), patch('vwa.state.progress_state.time.time', return_value=900):
             self.assertFalse(progress_view(self.root)['stage_progress'])
             record.update(updated=850, detail='now', done=2)
             (self.root/'progress.json').write_text(json.dumps(record))

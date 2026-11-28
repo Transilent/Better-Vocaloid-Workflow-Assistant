@@ -10,16 +10,16 @@ from unittest.mock import patch
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-from common import native_path
+from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR']=native_path(APP/'work/test-numba-cache')
-from v2m_runtime import configure
+from vwa.app.v2m_runtime import configure
 configure(APP/'dependencies/vocal2midi2')
 import numpy as np
 import soundfile as sf
 from inference.API.ustx_api import save_ustx
 from inference.API.rmvpe_api import RmvpeResult
-from project_exports import export_job,library,outputs_intact
-from common import load_config
+from vwa.formats.project_exports import export_job,library,outputs_intact
+from vwa.app.common import load_config
 
 with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as temp:
     job=Path(temp)
@@ -40,19 +40,19 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     request={'voice_mode':'dual','language':'zh','project_formats':['ustx','vsqx','svp'],
              'audio_formats':['wav','flac','mp3','ogg'],'export_pitch':True,'tools':load_config(False)}
     starting_directory=Path.cwd()
-    with patch('project_exports.os.chdir',side_effect=AssertionError('Project export changed the global working directory')):
+    with patch('vwa.formats.project_exports.os.chdir',side_effect=AssertionError('Project export changed the global working directory')):
         report=export_job(job,request)
     assert Path.cwd()==starting_directory
     assert len(report['projects']['outputs'])==3 and len(report['audio'])==12
     # Styles are independent SVP candidates over the verified cached baseline.
     # Switching/retrying a style must not reconvert or compound the baseline.
     import copy
-    from common import file_hash
-    import task_contract
+    from vwa.app.common import file_hash
+    from vwa.state import task_contract
     base_hashes={fmt:file_hash(job/'exports'/('voices.'+fmt)) for fmt in ('ustx','vsqx','svp')}
     baseline=json.loads((job/'exports/voices.svp').read_text(encoding='utf-8-sig').rstrip('\x00'))
     styled={**request,'performance_style':'soft_ballad','style_strength':.6,'style_scope':'lead'}
-    with patch('project_exports.library',side_effect=AssertionError('A cached baseline was reconverted')):
+    with patch('vwa.formats.project_exports.library',side_effect=AssertionError('A cached baseline was reconverted')):
         style_report=export_job(job,styled)
     style_item=style_report['styles']['outputs'][0];candidate=job/style_item['file']
     styled_data=json.loads(candidate.read_text(encoding='utf-8'))
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert outputs_intact(job,styled)
     # Every algorithm dependency must invalidate candidate reuse even when the
     # verified baseline bytes and user settings remain unchanged.
-    import project_exports
+    from vwa.formats import project_exports
     style_path,style_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
     detailed_path,detailed_signature=project_exports._style_target(job,{**styled,'style_detail':{'onset':.625}},
                                                                    {'sha256':base_hashes['svp']})
@@ -71,11 +71,11 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         def updated_hash(path):
             value=file_hash(path)
             return value+'-updated' if Path(path).name==dependency else value
-        with patch('project_exports.file_hash',side_effect=updated_hash):
+        with patch('vwa.formats.project_exports.file_hash',side_effect=updated_hash):
             updated_path,updated_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
             assert updated_signature!=style_signature and updated_path!=style_path,dependency
     style_bytes=candidate.read_bytes()
-    with patch('style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
+    with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
         export_job(job,styled)
     assert candidate.read_bytes()==style_bytes
     candidate.write_bytes(style_bytes+b' ')
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     else:assert pitched_item['adaptation']['pitch_changed'],json.dumps(pitch_receipt,ensure_ascii=False)
     assert all(file_hash(job/'exports'/('voices.'+fmt))==digest for fmt,digest in base_hashes.items())
     pitched_path=job/pitched_item['file'];pitched_bytes=pitched_path.read_bytes()
-    with patch('style_presets.apply_style',side_effect=AssertionError('Pitch candidate was compounded')):
+    with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Pitch candidate was compounded')):
         export_job(job,pitched_request)
     assert pitched_path.read_bytes()==pitched_bytes
     # Disabling styles retires receipts without deleting either trial; the
@@ -109,13 +109,13 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     export_job(job,request)
     assert outputs_intact(job,request) and candidate.is_file() and (job/next_item['file']).is_file()
     assert pitched_path.is_file()
-    import task_contract
+    from vwa.state import task_contract
     task_contract.begin_stage(job,'exports')
     export_job(job,request)
     assert all(row['state']=='verified' for row in task_contract.inspect(job)), 'Cache reuse left committed files stale'
     assert all(item['pitch_points']>10 for item in report['projects']['tracks'])
     # Project export remains independent when the audio-export card is disabled.
-    with patch('project_exports.audio_inputs', side_effect=AssertionError('Disabled audio was scanned')):
+    with patch('vwa.formats.project_exports.audio_inputs', side_effect=AssertionError('Disabled audio was scanned')):
         projects_only=dict(request,audio_formats=[])
         project_report=export_job(job,projects_only)
         assert len(project_report['projects']['outputs'])==3 and project_report['audio']==[]
@@ -161,23 +161,23 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert info.frames==len(wave) and info.samplerate==44100
     assert outputs_intact(job,request)
     originals={item['file']:(job/item['file']).stat().st_mtime_ns for item in report['projects']['outputs']+report['audio']}
-    with patch('process_control.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
-         patch('project_exports.library',side_effect=AssertionError('Unnecessary project conversion')):
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
+         patch('vwa.formats.project_exports.library',side_effect=AssertionError('Unnecessary project conversion')):
         export_job(job,request)
     (job/'exports/audio/backing.flac').write_bytes(b'broken file')
     assert not outputs_intact(job,request)
-    from process_control import run_process as real_run_process
+    from vwa.app.process_control import run_process as real_run_process
     commands=[]
     def encode(command,*args,**kwargs):
         commands.append(command)
         return real_run_process(command,*args,**kwargs)
-    with patch('process_control.run_process',side_effect=encode):
+    with patch('vwa.app.process_control.run_process',side_effect=encode):
         export_job(job,request)
     assert len(commands)==1 and 'backing.pending.flac' in commands[0][-1]
     assert outputs_intact(job,request)
     assert all((job/name).stat().st_mtime_ns==modified for name,modified in originals.items() if name!='exports/audio/backing.flac')
     selected_formats=dict(request,audio_formats=['wav','flac','mp3'])
-    with patch('process_control.run_process',side_effect=AssertionError('Previously encoded format lost')):
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Previously encoded format lost')):
         export_job(job,selected_formats)
     # A user can tune and save the generated SVP in place. Regeneration must
     # preserve those bytes, while leaving unrelated generated outputs alone.
@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert all(a.end_pos<=b.start_pos for a,b in zip(track.note_list,track.note_list[1:]))
     # Float separation stems can legitimately exceed full scale. Integer FLAC
     # must preserve their shape with one shared gain instead of hard clipping.
-    from common import file_hash
+    from vwa.app.common import file_hash
     for voice,scale in (('lead',10),('backing',8),('instrumental',12)):
         sf.write(job/'audio'/(voice+'.wav'),wave*scale,44100,subtype='FLOAT')
     before={voice:file_hash(job/'audio'/(voice+'.wav')) for voice in ('lead','backing','instrumental')}
@@ -264,16 +264,16 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert np.max(np.abs(encoded-original*gain))<2e-7,'Integer export clipped or changed stem balance'
     assert outputs_intact(job,request)
     encoded_stamps={item['file']:(job/item['file']).stat().st_mtime_ns for item in peak_report['audio']}
-    with patch('process_control.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
         export_job(job,request)
     assert all((job/name).stat().st_mtime_ns==stamp for name,stamp in encoded_stamps.items())
     # A same-song redo must retain the fitted controls while keeping revised
     # notes and measured pitch. Losing the source fails before replacing output.
-    from project_io import project_data
-    from tuning_expression_helpers import inherit_expression, score_identity
-    from tuning_expression_helpers import CONTROL_SPECS
+    from vwa.formats.project_io import project_data
+    from vwa.tuning.tuning_expression_helpers import inherit_expression, score_identity
+    from vwa.tuning.tuning_expression_helpers import CONTROL_SPECS
     controls = CONTROL_SPECS
-    from common import atomic_json,file_hash
+    from vwa.app.common import atomic_json,file_hash
     import copy
     sf.write(job/'audio/source.wav',wave,44100,subtype='FLOAT')
     atomic_json(job/'request.json',request)

@@ -12,7 +12,7 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-from quick_runtime import configure_quick_runtime
+from vwa.ui.quick_runtime import configure_quick_runtime
 
 QT6_ROOT = os.environ.get('VWA_TEST_QT6_ROOT')
 assert QT6_ROOT, 'Run this test with the verified isolated Qt 6 runtime'
@@ -22,14 +22,14 @@ from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 
-from common import atomic_json, file_hash, native_path
-import quick_results
-import quick_support
-import quick_tuning as quick_tuning_module
-import task_store
-import tuning_workflow as workflow
-from quick_tuning import QuickTuning
-from quick_work import WorkerLane
+from vwa.app.common import atomic_json, file_hash, native_path
+from vwa.ui import quick_results
+from vwa.ui import quick_support
+from vwa.ui import quick_tuning as quick_tuning_module
+from vwa.state import task_store
+from vwa.tuning import tuning_workflow as workflow
+from vwa.ui.quick_tuning import QuickTuning
+from vwa.ui.quick_work import WorkerLane
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'The test must run against isolated test state'
@@ -311,7 +311,7 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     assert 'page.Window.activeFocusItem' in qml
     assert 'TextInput' in qml and 'SpinBox' in qml and 'ComboBox' in qml
     main_qml = (APP / 'src/quick_ui/Main.qml').read_text(encoding='utf-8')
-    window_modes = (APP / 'src/quick_window_modes.py').read_text(encoding='utf-8')
+    window_modes = (APP / 'src/vwa/ui/quick_window_modes.py').read_text(encoding='utf-8')
     assert 'Qt.WindowMaximizeButtonHint' in main_qml
     assert 'native maximize, restore and move' in window_modes
     for kind in ('tuning-loading-session', 'tuning-draft-reload', 'tuning-draft-save',

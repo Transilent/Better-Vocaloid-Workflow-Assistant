@@ -9,7 +9,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 assert os.environ.get('BVWA_TESTING') == '1'
 
-import i18n
+from vwa.app import i18n
 
 
 def _unique_json_object(pairs):

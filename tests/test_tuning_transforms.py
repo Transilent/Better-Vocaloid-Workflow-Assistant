@@ -11,11 +11,11 @@ APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'src'))
 import numpy as np
 import soundfile as sf
-import tuning_expression_helpers
-import vocal_expression
-from tuning_expression_helpers import retain_parameters
-from tuning_expression_helpers import retain_project
-from vocal_expression import SV_QUARTER as Q
+from vwa.tuning import tuning_expression_helpers
+from vwa.tuning import vocal_expression
+from vwa.tuning.tuning_expression_helpers import retain_parameters
+from vwa.tuning.tuning_expression_helpers import retain_project
+from vwa.tuning.vocal_expression import SV_QUARTER as Q
 
 
 def raises(kind,function,*args,**kwargs):
@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     project=reference_project()
     untouched=copy.deepcopy(project)
     sources=[{'voice':'lead','path':source}]
-    with patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('vwa.tuning.tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=AssertionError('pure API serialized')):
         transformed,report=vocal_expression.apply_project(project,sources,density_mode='dense',finalize=False)
     assert project==untouched and transformed is not project
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     def count_dumps(*args,**kwargs):
         if kwargs.get('ensure_ascii') is False:serializations.append(1)
         return _real_json_dumps(*args,**kwargs)
-    with patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('vwa.tuning.tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=count_dumps):
         wrapped_report=vocal_expression.apply_svp(transform_file,sources,density_mode='dense',finalize=False)
     assert transform_file.read_bytes()==serialized(transformed,True)

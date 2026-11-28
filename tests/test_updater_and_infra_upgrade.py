@@ -17,11 +17,11 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
-import appearance_state
-import operation_diagnostics
-import storage
-import updater
-import workspace_settings
+from vwa.state import appearance_state
+from vwa.app import operation_diagnostics
+from vwa.state import storage
+from vwa.app import updater
+from vwa.state import workspace_settings
 from tools import update_apply as ua
 
 

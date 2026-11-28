@@ -14,7 +14,7 @@ SRC = ROOT / 'src'
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from mixdown_realtime_core import PlaybackState, RealtimePreviewPlayerCore
+from vwa.mixdown.mixdown_realtime_core import PlaybackState, RealtimePreviewPlayerCore
 
 
 class Service:

@@ -10,14 +10,14 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'dependencies/vocal2midi')]
-from common import native_path
+from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR'] = native_path(APP / 'work/test-numba-cache')
 from inference.API.hfa_api import _repair_short_word_boundaries, run_hubert_fa
 from inference.API.game_api import extract_vowel_boundaries
 from inference.HubertFA.tools.align_word import Word, WordList
 from inference.HubertFA.tools.infer_base import InferenceBase
-from midi_merge import merge_voices
-from midi_checks import inspect_midi
+from vwa.formats.midi_merge import merge_voices
+from vwa.formats.midi_checks import inspect_midi
 import mido
 import numpy as np
 
@@ -166,7 +166,7 @@ class JapaneseMidiTests(unittest.TestCase):
             self.assertEqual(inspect_midi(destination)['notes'], 2)
             self.assertFalse(any(m.type == 'sysex' for t in midi.tracks for m in t))
             before = destination.read_bytes()
-            with patch('midi_checks.inspect_midi', side_effect=ValueError('Invalid MIDI')):
+            with patch('vwa.formats.midi_checks.inspect_midi', side_effect=ValueError('Invalid MIDI')):
                 with self.assertRaises(ValueError):
                     merge_voices(paths, destination)
             self.assertEqual(destination.read_bytes(), before)

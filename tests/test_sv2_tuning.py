@@ -13,9 +13,9 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-from tuning_engine import process_project
-from tuning_timeline import ProjectNotes, freeze_plan
-from tuning_workflow import create_session, export_verified_copy, run_session
+from vwa.tuning.tuning_engine import process_project
+from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan
+from vwa.tuning.tuning_workflow import create_session, export_verified_copy, run_session
 
 
 Q = 705600000

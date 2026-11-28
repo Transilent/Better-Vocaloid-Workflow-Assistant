@@ -10,10 +10,10 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QUrl
 from PySide6.QtGui import QGuiApplication
 
-from common import ROOT, atomic_json, file_hash, load_config
-import pipeline
-import publication
-from quick_app import create_workspace
+from vwa.app.common import ROOT, atomic_json, file_hash, load_config
+from vwa.preparation import pipeline
+from vwa.delivery import publication
+from vwa.ui.quick_app import create_workspace
 
 
 assert os.environ.get('VWA_TESTING') == '1'
@@ -94,8 +94,8 @@ try:
         assert pub.nextStep()
         cover = root / 'cache-cover.jpg'
         publication.extract_cover(original, cover, .32)
-        with patch('cover_art.job_cover', return_value=(cover, {})) as refresh, \
-                patch('cover_art.cached_cover', return_value=(cover, {})):
+        with patch('vwa.delivery.cover_art.job_cover', return_value=(cover, {})) as refresh, \
+                patch('vwa.delivery.cover_art.cached_cover', return_value=(cover, {})):
             click('publicationFetchOriginalCover')
             wait('explicit cover refresh makes the original cover selectable', lambda: not pub.view['busy']
                  and pub.setField('coverMode', 'original'))

@@ -12,8 +12,8 @@ import zipfile
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
-import expression_component as world
-import optional_components as components
+from vwa.analysis import expression_component as world
+from vwa.app import optional_components as components
 world.ROOT = APP
 components.ROOT = APP
 

@@ -25,7 +25,7 @@ if not os.environ.get(DEPENDENCY_ENV):
         print('SKIP: ' + DEPENDENCY_ENV + ' is not set and the optional Pedalboard component is not installed.')
         raise SystemExit(0)
 
-if not (APP / 'src/audio_mixdown.py').is_file():
+if not (APP / 'src/vwa/mixdown/audio_mixdown.py').is_file():
     print('ERROR: src/audio_mixdown.py is missing; the shared render(request, cancel=None) interface is unavailable.')
     raise SystemExit(1)
 
@@ -58,7 +58,7 @@ except RuntimeError as error:
 sys.path[:0] = [str(pedalboard_root), str(APP / 'src')]
 try:
     import pedalboard  # noqa: F401 - verifies the explicitly selected dependency without installing it
-    import audio_mixdown
+    from vwa.mixdown import audio_mixdown
 except Exception as error:
     print('ERROR: cannot import the isolated mixing dependency: ' + type(error).__name__ + ': ' + str(error))
     raise SystemExit(1)

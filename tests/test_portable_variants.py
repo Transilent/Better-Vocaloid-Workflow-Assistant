@@ -15,7 +15,7 @@ import zipfile
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
 assert os.environ.get('BVWA_TESTING')=='1' and APP.parent.name in ('test-sandboxes', 'sb'), 'Use the isolated runner'
-from common import native_path
+from vwa.app.common import native_path
 from tools import build_portable as builder
 from tools import update_apply
 

@@ -15,27 +15,27 @@ import soundfile as sf
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import atomic_json, clean_lyrics
-from preparation_languages import HUBERTFA_MODEL
-from v2m_runtime import configure
+from vwa.app.common import atomic_json, clean_lyrics
+from vwa.preparation.preparation_languages import HUBERTFA_MODEL
+from vwa.app.v2m_runtime import configure
 
 V2 = APP / 'dependencies/vocal2midi2'
 configure(V2)
 from inference.API import asr_api, game_api
 from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
 
-from artifact_cache import inference_inputs
-from dependency_profiles import task_features
-from lyrics_sources import from_file
-from midi_bridge import run
-from pipeline import create_job
-from preparation_commands import (
+from vwa.preparation.artifact_cache import inference_inputs
+from vwa.app.dependency_profiles import task_features
+from vwa.preparation.lyrics_sources import from_file
+from vwa.formats.midi_bridge import run
+from vwa.preparation.pipeline import create_job
+from vwa.preparation.preparation_commands import (
     PreparationDraft, create_from_draft, make_preset_document, progress_view, selected_component_issues,
 )
-from project_exports import export_projects, read_ustx
-from subtitles import midi_cues
-from tuning_timeline import ProjectNotes, split_batch_lyrics
-from tuning_workflow import read_project
+from vwa.formats.project_exports import export_projects, read_ustx
+from vwa.formats.subtitles import midi_cues
+from vwa.tuning.tuning_timeline import ProjectNotes, split_batch_lyrics
+from vwa.tuning.tuning_workflow import read_project
 import yaml
 
 
@@ -81,11 +81,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     document = make_preset_document(draft, 'English fixture')
     assert document['payload']['options']['project_formats'] == ['ustx', 'vsqx', 'svp']
     assert 'lyrics' not in document['payload']['options']
-    with patch('feature_components.status', return_value={'ready': False}):
+    with patch('vwa.app.feature_components.status', return_value={'ready': False}):
         assert 'Qwen3-ASR' in selected_component_issues(draft)[0]
         assert not selected_component_issues(draft.edit('recognize_lyrics', False))
         assert not selected_component_issues(draft.edit('language', 'ja'))
-    with patch('feature_components.status', return_value={'ready': True}):
+    with patch('vwa.app.feature_components.status', return_value={'ready': True}):
         job = create_from_draft(draft.edit('export_pitch', False))
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
     assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'hfa'

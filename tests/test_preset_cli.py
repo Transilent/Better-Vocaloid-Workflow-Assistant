@@ -10,7 +10,7 @@ import unittest
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import native_path
+from vwa.app.common import native_path
 
 
 class CliTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class CliTests(unittest.TestCase):
 
             def run(*args, code=0):
                 result = subprocess.run(
-                    [sys.executable, '-B', str(APP / 'preset_cli.py'), '--root', str(library), *args],
+                    [sys.executable, '-B', str(APP / 'src/vwa/tuning/preset_cli.py'), '--root', str(library), *args],
                     capture_output=True, env=env, timeout=30)
                 self.assertEqual(result.returncode, code, result.stderr.decode('utf-8', errors='replace'))
                 return json.loads((result.stdout if code == 0 else result.stderr).decode('utf-8'))

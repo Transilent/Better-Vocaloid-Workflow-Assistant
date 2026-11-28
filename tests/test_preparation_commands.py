@@ -10,10 +10,10 @@ import wave
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-import common
-import workflow
-from preparation_commands import create_from_draft
-from workspace_controller import WorkspaceController
+from vwa.app import common
+from vwa.preparation import workflow
+from vwa.preparation.preparation_commands import create_from_draft
+from vwa.state.workspace_controller import WorkspaceController
 
 
 def make_audio(path):

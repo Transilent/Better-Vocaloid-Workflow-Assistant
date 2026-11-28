@@ -12,8 +12,8 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
-import common
-import optional_components as components
+from vwa.app import common
+from vwa.app import optional_components as components
 components.load_config = lambda *args, **kwargs: {'download_workers': 1, 'python': sys.executable}
 common.load_config = components.load_config
 (APP / 'work').mkdir(exist_ok=True)

@@ -12,7 +12,7 @@ from runner_contract import classify_output, run_bounded_process
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import native_path
+from vwa.app.common import native_path
 sys.path.insert(0, str(APP / 'tools'))
 from verify_source_layout import verify as verify_source_layout
 verify_source_layout(APP)

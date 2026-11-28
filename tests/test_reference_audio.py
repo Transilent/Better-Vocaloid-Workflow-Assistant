@@ -10,7 +10,7 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tools/research')]
-from common import atomic_json
+from vwa.app.common import atomic_json
 from reference_audio import choose_track,accepted_pair,acoustic_design,exact_acoustic_samples,leave_song_out,FEATURES
 
 

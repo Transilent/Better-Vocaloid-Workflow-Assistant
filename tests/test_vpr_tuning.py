@@ -17,9 +17,9 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
 
-from tuning_timeline import ProjectNotes, freeze_plan
-import tuning_workflow as workflow
-from vpr_tuning import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
+from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan
+from vwa.tuning import tuning_workflow as workflow
+from vwa.formats.vpr_tuning import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
 
 
 AUDIO = 'Project/Audio/demo.wav'
@@ -132,7 +132,7 @@ class VprTuningTests(unittest.TestCase):
             # Fix the analyzer evidence for this routing test. Dynamics is measured from the WAV.
             breaths = {'parameters': {'breathiness': {'status': 'applied', 'points': [
                 [.625, 0], [.75, .25], [.95, .2], [1.125, 0]]}}}
-            with patch('vocal_timbre.analyze', return_value=breaths):
+            with patch('vwa.tuning.vocal_timbre.analyze', return_value=breaths):
                 result = workflow.run_session(session, opts)
             output = workflow.read_project(Path(result['output']))
             first = output['tracks'][1]['parts'][0]
@@ -344,7 +344,7 @@ class VprTuningTests(unittest.TestCase):
                 self.assertEqual(len(ProjectNotes.load(saved).notes), len(timeline.notes))
             self.assertEqual(sha256(source.read_bytes()).hexdigest(), source_sha)
             self.assertEqual(sha256(saved.read_bytes()).hexdigest(), result['output_sha256'])
-            from task_contract import bind, selected
+            from vwa.state.task_contract import bind, selected
             job = root / 'task'
             job.mkdir()
             (job / 'request.json').write_text('{}', encoding='utf-8')

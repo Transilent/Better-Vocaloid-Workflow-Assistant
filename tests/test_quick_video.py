@@ -15,8 +15,8 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import common
-import task_contract
+from vwa.app import common
+from vwa.state import task_contract
 
 
 def digest(value: bytes) -> str:
@@ -55,16 +55,16 @@ class FakeHandoff(ModuleType):
         return dict(expected)
 
 
-@unittest.skipIf(not (APP / 'src/quick_video.py').is_file(), 'quick video controller unavailable')
+@unittest.skipIf(not (APP / 'src/vwa/ui/quick_video.py').is_file(), 'quick video controller unavailable')
 class QuickVideoTests(unittest.TestCase):
     def setUp(self):
         try:
             from PySide6.QtCore import QCoreApplication, QUrl
-            from quick_video import QuickVideo
-            from quick_work import WorkerLane
+            from vwa.ui.quick_video import QuickVideo
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
-        import quick_video
+        from vwa.ui import quick_video
         self.quick_video = quick_video
         self.QCoreApplication = QCoreApplication
         self.QUrl = QUrl
@@ -196,8 +196,8 @@ class QuickVideoTests(unittest.TestCase):
 
         with patch.object(task_contract, 'bind', side_effect=fake_bind), \
                 patch.object(task_contract, 'inspect', return_value=[registered_row]), \
-                patch('task_store.known_job', side_effect=lambda value: Path(value).resolve()), \
-                patch('task_store.locked', return_value=False):
+                patch('vwa.state.task_store.known_job', side_effect=lambda value: Path(value).resolve()), \
+                patch('vwa.state.task_store.locked', return_value=False):
             self.controller.registerResult()
             wait_for(self.application, lambda: not self.controller.view['busy'])
         self.assertEqual(self.controller.view['state'], 'registered')
@@ -216,7 +216,7 @@ class QuickVideoTests(unittest.TestCase):
         self.handoff.pins['video'] = dict(registered_row)
         published = []
         self.controller.publishRequested.connect(lambda job_id, row: published.append((job_id, row)))
-        with patch('task_store.known_job', side_effect=lambda value: Path(value).resolve()):
+        with patch('vwa.state.task_store.known_job', side_effect=lambda value: Path(value).resolve()):
             self.controller.publishResult()
             wait_for(self.application, lambda: not self.controller.view['busy'])
         self.assertEqual(published[0][0], str(self.job.resolve()))
@@ -281,8 +281,8 @@ class QuickVideoTests(unittest.TestCase):
             'artifacts': [dict(self.source_row)],
             'studioTargets': {},
         }
-        with patch('quick_results.detail', return_value=detail), \
-                patch('task_store.known_job', side_effect=lambda value: Path(value).resolve()):
+        with patch('vwa.ui.quick_results.detail', return_value=detail), \
+                patch('vwa.state.task_store.known_job', side_effect=lambda value: Path(value).resolve()):
             self.controller.restoreTaskSource(str(self.job), '')
             wait_for(self.application, lambda: not self.controller.view['busy'])
 

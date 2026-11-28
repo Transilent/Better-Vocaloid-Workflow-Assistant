@@ -9,11 +9,11 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from common import ROOT, atomic_json, workspace_state
-from operation_diagnostics import close_journal
-from pipeline import planned_steps
-from preparation_commands import PreparationDraft, create_from_draft, restore_draft_settings
-from quick_app import create_workspace
+from vwa.app.common import ROOT, atomic_json, workspace_state
+from vwa.app.operation_diagnostics import close_journal
+from vwa.preparation.pipeline import planned_steps
+from vwa.preparation.preparation_commands import PreparationDraft, create_from_draft, restore_draft_settings
+from vwa.ui.quick_app import create_workspace
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Run in an isolated application'

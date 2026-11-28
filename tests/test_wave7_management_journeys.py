@@ -40,17 +40,17 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import appearance_state
-import common
-import mirror_probe
-import preset_library
-import quick_results
-import storage
-import task_contract
-import task_store
-import vwa_config
-import vwa_io
-import workspace_settings
+from vwa.state import appearance_state
+from vwa.app import common
+from vwa.app import mirror_probe
+from vwa.tuning import preset_library
+from vwa.ui import quick_results
+from vwa.state import storage
+from vwa.state import task_contract
+from vwa.state import task_store
+from vwa.app import vwa_config
+from vwa.app import vwa_io
+from vwa.state import workspace_settings
 
 
 def _has_qt6() -> bool:
@@ -553,7 +553,7 @@ class Wave7QtOffscreenTests(unittest.TestCase):
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtCore import QCoreApplication
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.app = QGuiApplication.instance() or QGuiApplication(sys.argv)

@@ -13,13 +13,13 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import tuning_workflow
-from common import file_hash,native_path
-from preset_documents import PresetError, encode_document
-from preset_library import PresetLibrary
-from style_presets import freeze_recipe
-from tuning_preset_documents import make_document, plan_application, validate_plan
-from tuning_workflow import create_session, inspect_project, register_result, run_session
+from vwa.tuning import tuning_workflow
+from vwa.app.common import file_hash,native_path
+from vwa.tuning.preset_documents import PresetError, encode_document
+from vwa.tuning.preset_library import PresetLibrary
+from vwa.tuning.style_presets import freeze_recipe
+from vwa.tuning.tuning_preset_documents import make_document, plan_application, validate_plan
+from vwa.tuning.tuning_workflow import create_session, inspect_project, register_result, run_session
 
 
 class LongPathTemporaryDirectory(tempfile.TemporaryDirectory):
@@ -168,7 +168,7 @@ class TuningPresetWorkflowTests(unittest.TestCase):
         import numpy as np
         import soundfile as sf
         from types import SimpleNamespace
-        from style_authoring import analyze_reference, make_recipe
+        from vwa.tuning.style_authoring import analyze_reference, make_recipe
 
         with LongPathTemporaryDirectory(prefix='reference-style-', dir=TEST_TEMP) as temp:
             root = Path(temp)
@@ -236,16 +236,16 @@ class TuningPresetWorkflowTests(unittest.TestCase):
             time = np.arange(100) / 100
             phase = (time % .5) * 2
             midi = np.where(time < .5, 60., 64.) - .44 * np.exp(-((phase - .116) / .08)**2)
-            with patch('tuning_expression_helpers._infer_pitch', return_value=SimpleNamespace(
+            with patch('vwa.tuning.tuning_expression_helpers._infer_pitch', return_value=SimpleNamespace(
                     midi_pitch=midi, time_step_seconds=.01)):
                 pitched = analyze_reference(source, 0, (.125, 1.125), audio=wav, audio_zero=.125, pitch=True)
             self.assertEqual(pitched['report']['pitch_notes'], 2)
             self.assertLess(pitched['gestures'][0]['cents'], -30.)
 
     def test_positional_reference_keeps_score_neighbors_and_writes_only_selected_gestures(self):
-        from style_authoring import (adopt_reference_position, analyze_reference, make_structure_recipe,
+        from vwa.tuning.style_authoring import (adopt_reference_position, analyze_reference, make_structure_recipe,
                                      structure_draft)
-        from style_pitch import apply_pitch
+        from vwa.tuning.style_pitch import apply_pitch
 
         with LongPathTemporaryDirectory(prefix='position-style-', dir=TEST_TEMP) as temp:
             root = Path(temp)

@@ -17,11 +17,11 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import component_operations as operations
-import gpu_backend
-import optional_components as components
-import svp_tuning
-from workspace_controller import WorkspaceController
+from vwa.app import component_operations as operations
+from vwa.app import gpu_backend
+from vwa.app import optional_components as components
+from vwa.formats import svp_tuning
+from vwa.state.workspace_controller import WorkspaceController
 
 
 def _digest(payload: bytes) -> str:

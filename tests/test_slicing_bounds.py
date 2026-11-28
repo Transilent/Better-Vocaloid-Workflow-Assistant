@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from v2m_runtime import configure
+from vwa.app.v2m_runtime import configure
 configure(ROOT / 'dependencies/vocal2midi2')
 import numpy as np
 from inference.API import slicer_api as slicer_v2

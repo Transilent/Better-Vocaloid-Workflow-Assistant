@@ -14,9 +14,9 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import tuning_workflow
-from common import file_hash
-from tuning_workflow import (create_session, inspect_project, job_projects, read_session,
+from vwa.tuning import tuning_workflow
+from vwa.app.common import file_hash
+from vwa.tuning.tuning_workflow import (create_session, inspect_project, job_projects, read_session,
                              register_result, run_session)
 
 
@@ -254,7 +254,7 @@ class TuningWorkflowTests(unittest.TestCase):
                     destination.write_bytes(b'another project')
                 publish(pending, destination)
 
-            with patch('tuning_workflow._publish_new_file', side_effect=compete):
+            with patch('vwa.tuning.tuning_workflow._publish_new_file', side_effect=compete):
                 with self.assertRaises(FileExistsError):
                     tuning_workflow.export_verified_copy(result, saved)
             self.assertEqual(saved.read_bytes(), b'another project')
@@ -450,7 +450,7 @@ class TuningWorkflowTests(unittest.TestCase):
             session = create_session(source, root / 'session')
             options_path = root / 'options.json'
             options_path.write_text(json.dumps({'track_indices': [0], 'expression_density': 'original'}), encoding='utf-8')
-            command = [sys.executable, '-B', str(APP / 'src/tuning_workflow.py'),
+            command = [sys.executable, '-B', str(APP / 'src/vwa/tuning/tuning_workflow.py'),
                        '--session', str(session), '--options', str(options_path)]
             completed = subprocess.run(command, cwd=APP, capture_output=True, text=True,
                                        encoding='utf-8', errors='replace', timeout=30)
@@ -471,7 +471,7 @@ class RegionalStyleSessionTests(unittest.TestCase):
                 {'start':.04,'end':.42,'preset':'gentle','strength':.625,'detail':{'onset':.625},'pitch':True}]}
             first=run_session(session,options)
             before=Path(first['output']).read_bytes()
-            with patch('tuning_workflow.process_project',side_effect=AssertionError('Cached regions were stacked')):
+            with patch('vwa.tuning.tuning_workflow.process_project',side_effect=AssertionError('Cached regions were stacked')):
                 reused=run_session(session,options)
             self.assertTrue(reused['cached'])
             self.assertEqual(Path(reused['output']).read_bytes(),before)

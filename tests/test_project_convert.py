@@ -14,7 +14,7 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import project_convert_service as svc
+from vwa.formats import project_convert_service as svc
 
 
 def _sample_svp(path: Path, *, version: int = 122, two_tracks: bool = True) -> Path:
@@ -221,8 +221,8 @@ class ProjectConvertServiceTests(unittest.TestCase):
 
     def test_vsqx_language_options_and_still_image_detection(self):
         """Regression tests for ISS-006 (still image detection) and ISS-007 (Japanese VSQX voice)."""
-        import project_exports
-        import video_mixdown
+        from vwa.formats import project_exports
+        from vwa.delivery import video_mixdown
 
         ja_opts = project_exports.project_output_options('vsqx', 'ja')
         self.assertEqual(ja_opts.get('default_lang_id'), 0)

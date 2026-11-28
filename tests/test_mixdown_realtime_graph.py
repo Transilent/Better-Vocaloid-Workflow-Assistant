@@ -7,8 +7,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import numpy as np
-from mixdown_limiter import StreamingLimiter
-from mixdown_realtime_graph import LimitedMixSession
+from vwa.mixdown.mixdown_limiter import StreamingLimiter
+from vwa.mixdown.mixdown_realtime_graph import LimitedMixSession
 
 APP = Path(__file__).resolve().parents[1]
 DLL = Path(os.environ.get('VWA_MIXDOWN_NATIVE_DLL', APP / 'components/native-audio/vwa_native_output.dll'))

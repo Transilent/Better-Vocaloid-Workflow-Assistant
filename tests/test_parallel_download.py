@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-import parallel_download as downloader
+from vwa.app import parallel_download as downloader
 
 payload=bytes(range(256))*32768
 active=0

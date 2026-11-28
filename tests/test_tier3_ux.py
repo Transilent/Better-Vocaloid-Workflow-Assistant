@@ -15,8 +15,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 assert os.environ.get("BVWA_TESTING") == "1"
 
-import startup_preferences as sp
-import tutorial_catalog as tc
+from vwa.state import startup_preferences as sp
+from vwa.ui import tutorial_catalog as tc
 
 # --- T3-M1: Tutorial catalog & What's New preferences ---
 step_ids = [row["pageId"] for row in tc.TOUR_STEPS]
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
     assert sp.page_tip_seen(sp.load_preferences(root), "chorus") is False
 
 # --- T3-M2: Multi-monitor-safe window geometry & route persistence + WorkspaceStage LRU ---
-import workspace_ui_state as ui_state
+from vwa.state import workspace_ui_state as ui_state
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-") as tmp:
     root = Path(tmp)
@@ -81,10 +81,10 @@ ws_stage = (APP / "src/quick_ui/WorkspaceStage.qml").read_text(encoding="utf-8")
 assert 'objectName: "pageLoader"' in ws_stage and "maxCachedPages" in ws_stage and "lruRoutes" in ws_stage
 
 # --- T3-M3: Crash-safe draft recovery, Windows taskbar progress & Toast stack ---
-import draft_recovery as dr
-import win_taskbar as wt
-from chorus_project import ChorusProject
-from mixdown_workspace_state import MixdownWorkspaceState
+from vwa.state import draft_recovery as dr
+from vwa.ui import win_taskbar as wt
+from vwa.chorus.chorus_project import ChorusProject
+from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m3-") as tmp:
     root = Path(tmp)
@@ -140,7 +140,7 @@ banner_qml = (APP / "src/quick_ui/RecoveryBanner.qml").read_text(encoding="utf-8
 assert 'objectName: "recoveryBanner"' in banner_qml and "restoreChorusDraft" in banner_qml and "restoreMixdownDraft" in banner_qml
 
 # --- T3-M4: Global MRU, window-level smart drop & full Ctrl+K palette ---
-import recent_items as ri
+from vwa.state import recent_items as ri
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m4-") as tmp:
     root = Path(tmp)
@@ -181,10 +181,10 @@ drop_qml = (APP / "src/quick_ui/GlobalDropOverlay.qml").read_text(encoding="utf-
 assert 'objectName: "globalDropOverlay"' in drop_qml and "inspectDropUrls" in drop_qml
 
 # --- T3-M5: WASAPI device recovery, 60fps Canvas overlays, Happy Eyeballs mirror race & Prep queue ---
-import audio_device_recovery as adr
-import download_sources as ds
-import mirror_probe as mp
-from preparation_queue import PrepQueueStore
+from vwa.mixdown import audio_device_recovery as adr
+from vwa.preparation import download_sources as ds
+from vwa.app import mirror_probe as mp
+from vwa.preparation.preparation_queue import PrepQueueStore
 
 # 1. WASAPI reconnect guard (bounded 1-shot + cooldown)
 now_box = [100.0]

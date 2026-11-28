@@ -6,8 +6,8 @@ from pathlib import Path
 
 def ensure_fixture(app):
     app = Path(app).resolve()
-    from common import atomic_json, load_config
-    from publication import load_bundle, prepare
+    from vwa.app.common import atomic_json, load_config
+    from vwa.delivery.publication import load_bundle, prepare
     scratch = app / 'work/test-fixtures'
     scratch.mkdir(parents=True, exist_ok=True)
     pointer = scratch / 'bundle.txt'

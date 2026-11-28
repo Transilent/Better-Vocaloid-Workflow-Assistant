@@ -12,11 +12,11 @@ import soundfile as sf
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from common import atomic_json
-from pitch_accuracy import clear_explicit_pitch_scaffolding
-from project_exports import remove_pitch_data
-from vocal_expression import SV_QUARTER as Q
-from workflow import request_options
+from vwa.app.common import atomic_json
+from vwa.analysis.pitch_accuracy import clear_explicit_pitch_scaffolding
+from vwa.formats.project_exports import remove_pitch_data
+from vwa.tuning.vocal_expression import SV_QUARTER as Q
+from vwa.preparation.workflow import request_options
 
 
 # AUD-13: task files persist runtime choices under tools.  The projection must

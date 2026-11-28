@@ -13,8 +13,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-from tuning_expression_helpers import retain_parameters, retain_project
-from tuning_engine import process_project
+from vwa.tuning.tuning_expression_helpers import retain_parameters, retain_project
+from vwa.tuning.tuning_engine import process_project
 
 Q = 705600000
 DRIFT = Q // 5
@@ -98,7 +98,7 @@ class TuningRetentionTests(unittest.TestCase):
                                  'source_track_index': 0, 'voice': 'lead'}],
             'expression_density': 'original',
         }
-        with patch('project_io.project_data', return_value=source):
+        with patch('vwa.formats.project_io.project_data', return_value=source):
             with self.assertRaisesRegex(ValueError, '严格沿用参数.*未匹配'):
                 process_project(target, options)
         self.assertEqual(target, target_before)
@@ -231,7 +231,7 @@ class TuningRetentionTests(unittest.TestCase):
             target_path.write_text(json.dumps(target, ensure_ascii=False), encoding='utf-8')
             source_path.write_text(json.dumps(source, ensure_ascii=False), encoding='utf-8')
             source_digest = digest(source_path)
-            with patch('project_io.project_data', side_effect=read_project):
+            with patch('vwa.formats.project_io.project_data', side_effect=read_project):
                 report = retain_parameters(target_path, source_path)
             self.assertEqual(digest(source_path), source_digest)
             self.assertEqual(read_project(source_path), source_before)

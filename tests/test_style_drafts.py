@@ -14,9 +14,9 @@ APP = Path(__file__).resolve().parents[1]
 SRC = APP / 'src'
 sys.path.insert(0, str(SRC))
 
-import style_drafts
-from common import native_path
-from style_drafts import DraftConflict, DraftError, DraftStore, normalize_draft
+from vwa.tuning import style_drafts
+from vwa.app.common import native_path
+from vwa.tuning.style_drafts import DraftConflict, DraftError, DraftStore, normalize_draft
 
 
 SOURCE_SHA = '1' * 64
@@ -71,7 +71,7 @@ def remove_long_tree(path):
 
 def draft_worker(module_root, store_root, sha, revision, marker, ready, gate, results):
     sys.path.insert(0, str(module_root))
-    from style_drafts import DraftStore
+    from vwa.tuning.style_drafts import DraftStore
     data = {
         'schema_version': 1,
         'input_sha256': sha,

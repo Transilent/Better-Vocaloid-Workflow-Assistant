@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-import download_sources as sources
-import updater
+from vwa.preparation import download_sources as sources
+from vwa.app import updater
 
 
 GITHUB_RELEASE = 'https://github.com/acme/tool/releases/download/v1.2.3/tool.zip'

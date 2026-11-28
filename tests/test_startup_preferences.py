@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-import startup_preferences as state
+from vwa.state import startup_preferences as state
 
 
 class PreferencesTests(unittest.TestCase):

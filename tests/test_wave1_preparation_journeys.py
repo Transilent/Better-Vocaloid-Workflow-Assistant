@@ -44,18 +44,18 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import common
+from vwa.app import common
 import mido
-import preparation_commands as prep
-from preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
-import preset_library
-import project_exports as pe
-import subtitles
-import vwa_io
+from vwa.preparation import preparation_commands as prep
+from vwa.preparation.preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
+from vwa.tuning import preset_library
+from vwa.formats import project_exports as pe
+from vwa.formats import subtitles
+from vwa.app import vwa_io
 
 
 def _ensure_export_runtime() -> bool:
-    import project_convert_service as svc
+    from vwa.formats import project_convert_service as svc
     bundled_export = APP / 'dependencies/export'
     if (bundled_export / 'libresvip/__init__.py').is_file():
         os.environ['VWA_EXPORT_RUNTIME'] = str(bundled_export)
@@ -353,7 +353,7 @@ class Wave1QtOffscreenTests(unittest.TestCase):
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from PySide6.QtCore import QCoreApplication, QPointF, QUrl
         from PySide6.QtGui import QGuiApplication
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.QPointF = QPointF

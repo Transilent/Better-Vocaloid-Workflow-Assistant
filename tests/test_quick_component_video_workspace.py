@@ -14,10 +14,10 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QtMsgType, QUr
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-import component_operations as components
-from common import ROOT, atomic_json, file_hash, load_config
-from quick_app import create_workspace
-import task_contract
+from vwa.app import component_operations as components
+from vwa.app.common import ROOT, atomic_json, file_hash, load_config
+from vwa.ui.quick_app import create_workspace
+from vwa.state import task_contract
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use the isolated test runner'

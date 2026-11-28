@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from mixdown_workspace_state import (
+from vwa.mixdown.mixdown_workspace_state import (
     TELEMETRY_SCHEMA,
     MixdownWorkspaceState,
     classic_default_bands,
@@ -288,8 +288,8 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from PySide6.QtCore import QCoreApplication
-        from quick_mixdown import QuickMixdown
-        from quick_work import WorkerLane
+        from vwa.ui.quick_mixdown import QuickMixdown
+        from vwa.ui.quick_work import WorkerLane
 
         app = QCoreApplication.instance() or QCoreApplication([])
         worker = WorkerLane(app, 'mixdown-audible-telemetry-test')
@@ -309,7 +309,7 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         live = {'state': 'playing', 'native': {'media_frame': 1200, 'epoch': 7},
                 'parameter_revision': 3, 'telemetry': packet}
         try:
-            with patch('quick_mixdown.time.monotonic', return_value=20.0) as clock:
+            with patch('vwa.ui.quick_mixdown.time.monotonic', return_value=20.0) as clock:
                 controller._telemetry(live)
                 self.assertEqual(controller.meters['gr'], 1.5)
                 self.assertEqual(controller.meters['reverb']['return_rms'], -31)
@@ -333,8 +333,8 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
     def test_constructor_is_read_only_until_enter(self):
         try:
             from PySide6.QtCore import QCoreApplication
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
         app = QCoreApplication.instance() or QCoreApplication([])
@@ -359,9 +359,9 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         try:
             from unittest.mock import patch
             from PySide6.QtCore import QCoreApplication
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
-            from common import ROOT
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
+            from vwa.app.common import ROOT
         except ImportError as error:
             self.skipTest(str(error))
         app = QCoreApplication.instance() or QCoreApplication([])
@@ -384,8 +384,8 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         try:
             from unittest.mock import patch
             from PySide6.QtCore import QCoreApplication
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
         with tempfile.TemporaryDirectory(dir=Path.cwd() / 'tests') as temporary:
@@ -420,9 +420,9 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         try:
             from unittest.mock import patch
             from PySide6.QtCore import QCoreApplication, QObject
-            from mixdown_preview_controller import MixdownPreviewController
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.mixdown.mixdown_preview_controller import MixdownPreviewController
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
 
@@ -531,8 +531,8 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
     def test_standalone_video_handoff_is_enabled_only_with_a_fresh_verified_export(self):
         try:
             from PySide6.QtCore import QObject, QCoreApplication
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
 
@@ -581,8 +581,8 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
             from types import SimpleNamespace
             from unittest.mock import patch
             from PySide6.QtCore import QCoreApplication
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
         app = QCoreApplication.instance() or QCoreApplication([])
@@ -604,7 +604,7 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         try:
             with patch.object(controller, '_ensure_entered', return_value=True), \
                     patch.object(controller, '_start_owned', side_effect=start), \
-                    patch('quick_mixdown.mixdown_export.plan_export', return_value=plan):
+                    patch('vwa.ui.quick_mixdown.mixdown_export.plan_export', return_value=plan):
                 controller.exportMix()
             self.assertEqual(captured['kind'], 'mixdown-export')
             self.assertTrue(callable(captured['progress']))
@@ -619,9 +619,9 @@ class QuickMixdownLifecycleTests(unittest.TestCase):
         try:
             from unittest.mock import patch
             from PySide6.QtCore import QCoreApplication
-            from mixdown_preset_documents import make_document
-            from quick_mixdown import QuickMixdown
-            from quick_work import WorkerLane
+            from vwa.mixdown.mixdown_preset_documents import make_document
+            from vwa.ui.quick_mixdown import QuickMixdown
+            from vwa.ui.quick_work import WorkerLane
         except ImportError as error:
             self.skipTest(str(error))
         app = QCoreApplication.instance() or QCoreApplication([])

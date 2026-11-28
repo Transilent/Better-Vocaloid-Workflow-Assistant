@@ -23,10 +23,10 @@ TEST_WORK = APP / "work"
 SRC = APP / "src"
 sys.path.insert(0, str(SRC))
 
-import preset_library as library
-from common import exclusive_sidecar, native_path
-from preset_builtin_documents import builtin_documents, example_documents
-from preset_documents import (
+from vwa.tuning import preset_library as library
+from vwa.app.common import exclusive_sidecar, native_path
+from vwa.tuning.preset_builtin_documents import builtin_documents, example_documents
+from vwa.tuning.preset_documents import (
     MAX_DOCUMENT_BYTES,
     PresetError,
     encode_document,
@@ -1021,22 +1021,7 @@ class PresetLibraryTests(unittest.TestCase):
             document["id"] = identifier
             document["version"] = "0.1.0"
             documents.append(document)
-        worker = r'''
-import json, sys
-config = json.loads(sys.argv[1])
-sys.path.insert(0, config["src"])
-from preset_library import PresetLibrary
-from preset_documents import PresetError
-try:
-    result = PresetLibrary(config["root"]).put_document(
-        config["document"], expected_revision=config["revision"]
-    )
-    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
-except PresetError as error:
-    print(json.dumps({"ok": False, "code": error.code, "details": error.details}, ensure_ascii=False))
-except BaseException as error:
-    print(json.dumps({"ok": False, "code": "raw_error", "reason": repr(error)}))
-'''
+        worker = '\nimport json, sys\nconfig = json.loads(sys.argv[1])\nsys.path.insert(0, config["src"])\nfrom vwa.tuning.preset_library import PresetLibrary\nfrom vwa.tuning.preset_documents import PresetError\ntry:\n    result = PresetLibrary(config["root"]).put_document(\n        config["document"], expected_revision=config["revision"]\n    )\n    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))\nexcept PresetError as error:\n    print(json.dumps({"ok": False, "code": error.code, "details": error.details}, ensure_ascii=False))\nexcept BaseException as error:\n    print(json.dumps({"ok": False, "code": "raw_error", "reason": repr(error)}))\n'
         processes = []
         for document in documents:
             config = {

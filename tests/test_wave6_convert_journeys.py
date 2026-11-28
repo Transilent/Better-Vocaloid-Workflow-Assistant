@@ -45,10 +45,10 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import common
-import project_convert_compat as compat
-import project_convert_service as svc
-import vwa_io
+from vwa.app import common
+from vwa.formats import project_convert_compat as compat
+from vwa.formats import project_convert_service as svc
+from vwa.app import vwa_io
 
 CODEX_FIXTURES = Path('C:/vwa/work/codex-e2e-20261126/fixtures')
 
@@ -406,7 +406,7 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         _ensure_export_runtime()
         from PySide6.QtCore import QCoreApplication, QUrl
         from PySide6.QtGui import QGuiApplication
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.QUrl = QUrl

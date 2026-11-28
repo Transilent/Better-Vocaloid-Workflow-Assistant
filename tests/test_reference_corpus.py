@@ -8,7 +8,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tools/research')]
 from reference_corpus import inspect,curve_info,score_fingerprint,song_clusters,song_splits,sample_groups,fit_priors
-from common import atomic_json,file_hash
+from vwa.app.common import atomic_json,file_hash
 
 Q=705600000
 def data():

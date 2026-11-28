@@ -59,10 +59,10 @@ try:
     import numpy as np
     import soundfile as sf
     import pedalboard  # noqa: F401 - dependency is injected explicitly below
-    import audio_mixdown as backend
-    import mixdown_sources as audition
-    import mixdown_realtime_graph as realtime_graph
-    import mixdown_realtime_renderer as realtime
+    from vwa.mixdown import audio_mixdown as backend
+    from vwa.mixdown import mixdown_sources as audition
+    from vwa.mixdown import mixdown_realtime_graph as realtime_graph
+    from vwa.mixdown import mixdown_realtime_renderer as realtime
 except Exception as error:
     print(
         "ERROR: cannot import realtime renderer runtime: "

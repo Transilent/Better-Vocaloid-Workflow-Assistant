@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from v2m_runtime import configure
+from vwa.app.v2m_runtime import configure
 configure(ROOT/'dependencies/vocal2midi2')
 from inference.API.hfa_api import _repair_short_word_boundaries
 from inference.HubertFA.tools.align_word import Word
@@ -13,9 +13,9 @@ from application.pipeline import run_auto_lyric_job
 import json
 import tempfile
 from unittest.mock import patch
-import midi_bridge
-import pipeline as assistant_pipeline
-from common import atomic_json
+from vwa.formats import midi_bridge
+from vwa.preparation import pipeline as assistant_pipeline
+from vwa.app.common import atomic_json
 assert not any(name.startswith(('PySide6','qfluentwidgets')) for name in sys.modules)
 words=[Word(0,.8,'a',init_phoneme=True),Word(.8,.81,'i',init_phoneme=True),
        Word(.81,5,'SP',init_phoneme=True),Word(5,5.8,'u',init_phoneme=True)]
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
     def voice_run(path, voice, asr_session=None):
         assert path == job
         received.append((voice, asr_session))
-    with patch('runtime_devices.available_memory', return_value=20*1024**3), \
+    with patch('vwa.app.runtime_devices.available_memory', return_value=20*1024**3), \
          patch('application.pipeline.open_asr_session', return_value=session) as opened, \
          patch.object(midi_bridge, 'run', side_effect=voice_run):
         midi_bridge.run_many(job, ['lead','backing'])
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
     assert worker['asr_reused'] and set(worker['seconds']) == {'lead','backing'}
 
     received.clear()
-    with patch('runtime_devices.available_memory', return_value=4*1024**3), \
+    with patch('vwa.app.runtime_devices.available_memory', return_value=4*1024**3), \
          patch('application.pipeline.open_asr_session') as opened, \
          patch.object(midi_bridge, 'run', side_effect=voice_run):
         midi_bridge.run_many(job, ['lead','backing'])
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
                 (job/'cancel.flag').touch()
             if voice == 'backing':
                 raise RuntimeError('recognizer failure')
-        with patch('runtime_devices.available_memory', return_value=20*1024**3), \
+        with patch('vwa.app.runtime_devices.available_memory', return_value=20*1024**3), \
              patch('application.pipeline.open_asr_session', return_value=session), \
              patch.object(midi_bridge, 'run', side_effect=failing_run):
             try:
@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-') as tempo
     import numpy as np
     import soundfile as sf
     import mido
-    from common import load_config
+    from vwa.app.common import load_config
     job=Path(temporary)
     (job/'audio').mkdir()
     sf.write(job/'audio/vocals.wav',np.full(44100,.1,dtype='float32'),44100,subtype='FLOAT')

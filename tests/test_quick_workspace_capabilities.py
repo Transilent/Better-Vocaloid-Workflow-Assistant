@@ -15,17 +15,17 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, Qt, Q
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-import artifact_cache
-from common import ROOT, atomic_json, file_hash, load_config, native_path
-import lyrics_sources
-import pipeline
-import preparation_commands
-from preset_library import PresetLibrary
-from quick_app import create_workspace
-import quick_support
-import storage
-from subtitles import Cue
-import task_contract
+from vwa.preparation import artifact_cache
+from vwa.app.common import ROOT, atomic_json, file_hash, load_config, native_path
+from vwa.preparation import lyrics_sources
+from vwa.preparation import pipeline
+from vwa.preparation import preparation_commands
+from vwa.tuning.preset_library import PresetLibrary
+from vwa.ui.quick_app import create_workspace
+from vwa.ui import quick_support
+from vwa.state import storage
+from vwa.formats.subtitles import Cue
+from vwa.state import task_contract
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Run only in an isolated test copy'
@@ -283,8 +283,8 @@ try:
         wait('different same-version content triggers conflict without overwriting', lambda: support.presetLibrary['conflict'])
         check('default append leaves two existing entries untouched',
               sum(not row['builtin'] for row in support.presetLibrary['entries']) == 2)
-        from preset_builtin_documents import example_documents
-        from preset_documents import encode_document
+        from vwa.tuning.preset_builtin_documents import example_documents
+        from vwa.tuning.preset_documents import encode_document
         for example in example_documents():
             example_path = private / (example['type'] + '.json')
             example_path.write_bytes(encode_document(example))

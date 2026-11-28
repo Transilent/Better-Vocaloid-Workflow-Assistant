@@ -10,7 +10,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import component_operations as operations
+from vwa.app import component_operations as operations
 
 
 BASE_MANIFEST = {

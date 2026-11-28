@@ -24,7 +24,7 @@ except ImportError:
     print("SKIP: soundfile is unavailable")
     raise SystemExit(0)
 
-from mixdown_limiter import (  # noqa: E402
+from vwa.mixdown.mixdown_limiter import (  # noqa: E402
     ATTACK_MS,
     LimiterClosedError,
     LimiterError,
@@ -269,8 +269,8 @@ class StreamingLimiterTests(unittest.TestCase):
                     for path in (
                         SOURCE_C,
                         SOURCE_H,
-                        APP / "src/mixdown_limiter.py",
-                        APP / "src/mixdown_limiter_spec.py",
+                        APP / 'src/vwa/mixdown/mixdown_limiter.py',
+                        APP / 'src/vwa/mixdown/mixdown_limiter_spec.py',
                         Path(__file__).resolve(),
                     )
                 },

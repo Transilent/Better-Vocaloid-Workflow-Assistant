@@ -30,10 +30,10 @@ except ModuleNotFoundError as error:
             pass
     unittest.main(exit=True)
 
-import publication
-import task_contract
-import quick_publication
-from quick_publication import QuickPublication
+from vwa.delivery import publication
+from vwa.state import task_contract
+from vwa.ui import quick_publication
+from vwa.ui.quick_publication import QuickPublication
 
 
 QQuickStyle.setStyle('Basic')
@@ -123,7 +123,7 @@ class PublicationFixture(unittest.TestCase):
         }), encoding='utf-8')
         self.video = self.job / 'final.mp4'
         self.video.write_bytes(b'quick-publication-platform-fixture-video')
-        known = patch('task_store.job_directories', return_value=[self.job])
+        known = patch('vwa.state.task_store.job_directories', return_value=[self.job])
         known.start()
         self.addCleanup(known.stop)
         artifact = task_contract.bind(self.job, 'video', self.video, validate=False, dependencies=[])

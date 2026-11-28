@@ -55,7 +55,7 @@ try:
     assert '11 workspaces and startup dialogs are ready.' in diagnostic_log.read_text(encoding='utf-8'), (
         diagnostic_log.read_text(encoding='utf-8'),diagnostic.stdout.decode(errors='replace'),diagnostic.stderr.decode(errors='replace'))
     original_state = json.loads(before_workspace) if before_workspace else {}
-    from workflow import default_graph, DEFAULT_OPTIONS
+    from vwa.preparation.workflow import default_graph, DEFAULT_OPTIONS
     fixture_state = {**original_state, 'workflow': {'graph': default_graph(), 'options': dict(DEFAULT_OPTIONS), 'presets': {}, 'preset': '自定义'},
                      'quick_preparation': {'version': 1, 'options': {'separation_device': 'cpu', 'midi_device': 'cpu'}}}
     workspace.parent.mkdir(exist_ok=True)

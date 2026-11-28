@@ -12,21 +12,21 @@ import soundfile as sf
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-import common
+from vwa.app import common
 # Focus this script on the canonical source tree before generated root copies
 # are refreshed by the main workspace prepare step.
 common.ROOT = APP
-import pipeline
-import roformer
+from vwa.preparation import pipeline
+from vwa.preparation import roformer
 pipeline.ROOT = APP
-from lyrics_sources import fetch
-from multi_file_commit import (
+from vwa.preparation.lyrics_sources import fetch
+from vwa.app.multi_file_commit import (
     FileTransactionError,
     OUTPUT_COMMIT_ROLLBACK_FAILED,
     STALE_OUTPUT_BACKUP,
     commit_file_pair,
 )
-from source_contract import (
+from vwa.preparation.source_contract import (
     BILIBILI_SUBPAGE_QUERY_KEYS,
     UNSUPPORTED_BILIBILI_SUBPAGE,
     SourceContractError,
@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # be recorded successfully.
     for source, value in zip(staging, (b'new-vocals', b'new-instrumental')):
         source.write_bytes(value)
-    with patch('multi_file_commit._sha256', side_effect=OSError('fixture receipt read failure')):
+    with patch('vwa.app.multi_file_commit._sha256', side_effect=OSError('fixture receipt read failure')):
         try:
             commit_file_pair(staging, targets)
         except OSError as error:

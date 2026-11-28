@@ -28,9 +28,9 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import audio_device_recovery as adr
-import chorus_model_worker as cmw
-import vwa_io
+from vwa.mixdown import audio_device_recovery as adr
+from vwa.chorus import chorus_model_worker as cmw
+from vwa.app import vwa_io
 
 
 def _write_vocal_wav(path: Path, rate: int = 44100, *, freq_a: float = 264.6, freq_b: float = 297.0,
@@ -215,7 +215,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
                                 backend=backend, device_index=device_index)
 
         with patch.object(adr, 'resolve_device_index', return_value=3), \
-             patch('mixdown_native_output.NativeOutput', _FakeOutput):
+             patch('vwa.mixdown.mixdown_native_output.NativeOutput', _FakeOutput):
             adr.make_wasapi_output('fake.dll', 44100)
         self.assertEqual(captured['device_index'], 3)
         self.assertEqual(captured['backend'], 'wasapi')
@@ -250,7 +250,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
 
     def _make_controller(self):
         from PySide6.QtCore import QObject
-        from quick_chorus import QuickChorus
+        from vwa.ui.quick_chorus import QuickChorus
 
         self._parent = QObject()
         ctrl = QuickChorus(self._parent)
@@ -262,9 +262,9 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
             self.skipTest('PySide6 not available in this Python environment')
 
         from PySide6.QtCore import QUrl
-        from chorus_notes import Suggestion
-        import chorus_pitch
-        import quick_chorus
+        from vwa.chorus.chorus_notes import Suggestion
+        from vwa.chorus import chorus_pitch
+        from vwa.ui import quick_chorus
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -501,7 +501,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                             time.sleep(0.02)
                     return np.zeros((proj.frames, 2), dtype=np.float32)
 
-                with patch('chorus_audio.render_monitor', side_effect=slow_then_fast_render):
+                with patch('vwa.chorus.chorus_audio.render_monitor', side_effect=slow_then_fast_render):
                     ctrl.setVariant('processed')
                     ctrl.togglePlay()
                     self._pump(lambda: bool(ctrl.monitor_worker.kind), label='render #1 started')
@@ -526,7 +526,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                         time.sleep(0.02)
                     raise AssertionError('Should have been cancelled')
 
-                with patch('chorus_audio.render_monitor', side_effect=slow_render):
+                with patch('vwa.chorus.chorus_audio.render_monitor', side_effect=slow_render):
                     ctrl.togglePlay()
                     self._pump(lambda: bool(ctrl.monitor_worker.kind), label='slow monitor start')
                     ctrl.cancel()

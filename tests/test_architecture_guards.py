@@ -148,7 +148,7 @@ def test_no_eager_heavy_imports_in_ui_and_mdx():
 def test_chorus_cache_never_inside_src():
     if (ROOT / 'src').is_dir():
         assert not (ROOT / 'src' / 'cache').exists(), 'Cache directory leaked into src/cache/'
-    import chorus_cache
+    from vwa.chorus import chorus_cache
     import os
 
     prev_test = os.environ.pop('VWA_TESTING', None)

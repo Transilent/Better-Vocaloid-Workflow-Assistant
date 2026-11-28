@@ -19,8 +19,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import full_package_migrator as migrator
-import full_package_migrator_ui as migrator_ui
+from vwa.app import full_package_migrator as migrator
+from vwa.ui import full_package_migrator_ui as migrator_ui
 from tools import build_migrator_bridge as bridge_builder
 from tools import update_apply
 

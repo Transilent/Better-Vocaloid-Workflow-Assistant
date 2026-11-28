@@ -8,11 +8,11 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import common
-import i18n
-import quick_results
-import task_contract
-import task_store
+from vwa.app import common
+from vwa.app import i18n
+from vwa.ui import quick_results
+from vwa.state import task_contract
+from vwa.state import task_store
 
 
 def write_json(path, value):

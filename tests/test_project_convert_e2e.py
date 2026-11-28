@@ -12,7 +12,7 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import project_convert_service as svc
+from vwa.formats import project_convert_service as svc
 
 
 def _write_svp(path: Path, *, version: int = 122) -> Path:

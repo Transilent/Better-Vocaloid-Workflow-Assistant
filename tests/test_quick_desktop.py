@@ -2,9 +2,9 @@
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QtMsgType, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from time import monotonic, sleep
-from quick_app import create_workspace
-from appearance_state import save_appearance
-from i18n import current_language, tr
+from vwa.ui.quick_app import create_workspace
+from vwa.state.appearance_state import save_appearance
+from vwa.app.i18n import current_language, tr
 
 
 app = QGuiApplication([])

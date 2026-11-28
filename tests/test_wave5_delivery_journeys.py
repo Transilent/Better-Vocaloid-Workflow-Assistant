@@ -44,14 +44,14 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import common
-import project_io
-import publication
-import publication_draft_service as draft_svc
-import task_contract
-import task_store
-import video_mixdown
-import vwa_io
+from vwa.app import common
+from vwa.formats import project_io
+from vwa.delivery import publication
+from vwa.delivery import publication_draft_service as draft_svc
+from vwa.state import task_contract
+from vwa.state import task_store
+from vwa.delivery import video_mixdown
+from vwa.app import vwa_io
 
 
 def _find_ffmpeg() -> Path | None:
@@ -351,7 +351,7 @@ class Wave5QtOffscreenTests(unittest.TestCase):
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtCore import QCoreApplication, QUrl
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.QUrl = QUrl

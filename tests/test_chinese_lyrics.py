@@ -10,13 +10,13 @@ sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
 import mido
-from common import midi_signature, completed_voice, load_config
-from pipeline import create_job
-from v2m_runtime import configure
+from vwa.app.common import midi_signature, completed_voice, load_config
+from vwa.preparation.pipeline import create_job
+from vwa.app.v2m_runtime import configure
 configure(load_config()['vocal2midi'])
 from inference.API.lfa_api import _select_matched_display_tokens
 from inference.io.note_io import NoteInfo, _save_midi
-from midi_merge import merge_voices
+from vwa.formats.midi_merge import merge_voices
 
 seen = []
 
@@ -36,7 +36,7 @@ def transcription_fixture(config):
 fake_pipeline = types.ModuleType('application.pipeline')
 fake_pipeline.run_auto_lyric_job = transcription_fixture
 sys.modules['application.pipeline'] = fake_pipeline
-from midi_bridge import run
+from vwa.formats.midi_bridge import run
 
 with tempfile.TemporaryDirectory(prefix='chinese-export-', dir=APP / 'work') as folder:
     root = Path(folder)

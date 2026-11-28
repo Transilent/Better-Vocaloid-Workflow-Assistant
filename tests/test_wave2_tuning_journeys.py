@@ -43,18 +43,18 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import common
-from common import atomic_json, file_hash
-import preset_library
-from preset_documents import PresetError
-from preset_builtin_documents import example_documents
-import tuning_engine as engine
-import tuning_session_store as session_store
-from tuning_timeline import ProjectNotes
-import tuning_workflow as workflow
-import ustx_tuning
-import vpr_tuning
-import vwa_io
+from vwa.app import common
+from vwa.app.common import atomic_json, file_hash
+from vwa.tuning import preset_library
+from vwa.tuning.preset_documents import PresetError
+from vwa.tuning.preset_builtin_documents import example_documents
+from vwa.tuning import tuning_engine as engine
+from vwa.tuning import tuning_session_store as session_store
+from vwa.tuning.tuning_timeline import ProjectNotes
+from vwa.tuning import tuning_workflow as workflow
+from vwa.formats import ustx_tuning
+from vwa.formats import vpr_tuning
+from vwa.app import vwa_io
 
 
 CODEX_FIXTURES = Path('C:/vwa/work/codex-e2e-20261126/fixtures')
@@ -442,8 +442,8 @@ class Wave2PurePythonJourneysTests(unittest.TestCase):
         self.assertFalse(unselected_nonzero, f'Unselected region was unexpectedly modified: {unselected_nonzero[:5]}')
 
         # Resume session from immutable input snapshot
-        from tuning_timeline import TimelineDraftStore
-        from style_drafts import DraftStore
+        from vwa.tuning.tuning_timeline import TimelineDraftStore
+        from vwa.tuning.style_drafts import DraftStore
         import threading
         resumed = session_store.resume_project(
             session,
@@ -553,7 +553,7 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         """W2-02b + W2-04 + W2-06: 5-format edits, Workshop style authoring->apply, Calibration & \\\\?\\ URL safety."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
@@ -710,7 +710,7 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         """W2-07 (locks W2-BUG-01): Zero QML errors & zero horizontal overflow across DPIs, narrow 784px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         svp_path = self.work / 'visual_sv1.svp'
         atomic_json(svp_path, _make_svp([(0, 1, 60, 'あ'), (1, 1, 62, 'い')]))

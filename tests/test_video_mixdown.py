@@ -12,9 +12,9 @@ import soundfile as sf
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import file_hash, load_config
-import video_mixdown
-from video_mixdown import analyze_alignment, estimate_offset, render
+from vwa.app.common import file_hash, load_config
+from vwa.delivery import video_mixdown
+from vwa.delivery.video_mixdown import analyze_alignment, estimate_offset, render
 
 
 ffmpeg = load_config()['ffmpeg']
@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='mixdown-') as folder:
            'Pending cancellation was cleared by a non-resetting analysis')
     assert not (cancel_job/'video-alignment.json').exists()
 
-    from pipeline import job_lock
+    from vwa.preparation.pipeline import job_lock
     lock_job = root/'lock-job'; lock_job.mkdir()
     with job_lock(lock_job):
         expect(RuntimeError, lambda: analyze_alignment(lock_job, video, late, max_shift=3),

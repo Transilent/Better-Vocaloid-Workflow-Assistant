@@ -41,12 +41,12 @@ os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
 import numpy as np
-from mixdown_contract import MAX_VOCALS
-import mixdown_handoff_service as handoff_svc
-import mixdown_limiter as limiter
-import mixdown_realtime_service as rt_svc
-from mixdown_workspace_state import MixdownWorkspaceState
-import vwa_io
+from vwa.mixdown.mixdown_contract import MAX_VOCALS
+from vwa.mixdown import mixdown_handoff_service as handoff_svc
+from vwa.mixdown import mixdown_limiter as limiter
+from vwa.mixdown import mixdown_realtime_service as rt_svc
+from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
+from vwa.app import vwa_io
 
 
 def _has_soundfile() -> bool:
@@ -116,7 +116,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
 
         # 3) try_schedule_device_reconnect 1-shot budget & cooldown semantics
         now = [100.0]
-        from audio_device_recovery import DeviceReconnectGuard
+        from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard
         guard = DeviceReconnectGuard(max_attempts=1, cooldown_seconds=2.0, backoff_ms=10, clock=lambda: now[0])
         self.assertIsNone(handoff_svc.try_schedule_device_reconnect(
             guard, was_playing=False, message='AUDCLNT_E_DEVICE_INVALIDATED'))
@@ -148,7 +148,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
         graph = types.SimpleNamespace(sample_rate=44100, channels=2)
         spec = types.SimpleNamespace(dll_path='C:/fake/vwa_output.dll')
 
-        import audio_device_recovery as adr
+        from vwa.mixdown import audio_device_recovery as adr
         with mock.patch.object(rt_svc, '_RUNTIME_NATIVE_OUTPUT', fake_mod):
             with mock.patch.object(adr, 'resolve_device_index', return_value=2):
                 factory = service._default_output_factory_factory(graph, spec)
@@ -201,7 +201,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
     def test_w4_02b_full_fx_chain_render_silence_and_hot_signal(self):
         """W4-02b: Full audio_mixdown.render() FX chain on 0.1s silence and +12 dB hot vocal+backing."""
         import soundfile as sf
-        import audio_mixdown as am
+        from vwa.mixdown import audio_mixdown as am
 
         ffmpeg_path = None
         for cand in (
@@ -304,7 +304,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
         """W4-03..W4-05: A/B & de-esser listen, preset lifecycle, WASAPI hot-swap reconnect, \\\\?\\ open, video handoff."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
@@ -426,7 +426,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
             self.assertEqual(Path(opened_urls[1].toLocalFile()), out_wav.parent)
 
             # Video handoff via composeVideo() with verified export receipt SHA-256
-            from common import file_hash
+            from vwa.app.common import file_hash
             sha = file_hash(out_wav)
             mx._state.result = str(out_wav)
             mx._export_receipt = {'output': {'path': str(out_wav), 'sha256': sha}}
@@ -442,7 +442,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
         """W4-06: Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         v1 = _write_wav(self.work / 'vis1.wav', freq=261.63, dur=1.2, amp=0.20)
         v2 = _write_wav(self.work / 'vis2.wav', freq=329.63, dur=1.2, amp=0.18)

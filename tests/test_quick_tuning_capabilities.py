@@ -9,11 +9,11 @@ import time
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 
-from common import ROOT, atomic_json
-from quick_app import create_workspace
-from quick_tuning import QuickTuning
-from quick_work import WorkerLane
-from style_drafts import DraftError
+from vwa.app.common import ROOT, atomic_json
+from vwa.ui.quick_app import create_workspace
+from vwa.ui.quick_tuning import QuickTuning
+from vwa.ui.quick_work import WorkerLane
+from vwa.tuning.style_drafts import DraftError
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use an isolated test application'

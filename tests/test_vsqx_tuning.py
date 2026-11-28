@@ -12,12 +12,12 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
 
-from common import atomic_json, file_hash
-from tuning_timeline import ProjectNotes
-import tuning_workflow as workflow
-from vocaloid_pitch import step_values
-from vpr_tuning import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
-from vsqx_tuning import Layout, read
+from vwa.app.common import atomic_json, file_hash
+from vwa.tuning.tuning_timeline import ProjectNotes
+from vwa.tuning import tuning_workflow as workflow
+from vwa.formats.vocaloid_pitch import step_values
+from vwa.formats.vpr_tuning import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
+from vwa.formats.vsqx_tuning import Layout, read
 
 
 def write_fixture(path, version, *, with_audio=False):
@@ -171,7 +171,7 @@ class VsqxTuningTests(unittest.TestCase):
                 reference, = result['media_references']
                 self.assertEqual(Path(reference['output_reference']), wav)
                 self.assertEqual(Path(new.getElementsByTagName('filePath')[0].firstChild.data), wav)
-                from task_contract import bind, selected
+                from vwa.state.task_contract import bind, selected
                 job = self.root / f'job-{version}'
                 job.mkdir()
                 atomic_json(job / 'request.json', {})

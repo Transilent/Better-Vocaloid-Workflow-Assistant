@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-from common import atomic_json, file_hash
-from quick_media_handoff import (preparation_vocal_role, preparation_vocals, studio_targets, verify_preparation_vocal,
+from vwa.app.common import atomic_json, file_hash
+from vwa.ui.quick_media_handoff import (preparation_vocal_role, preparation_vocals, studio_targets, verify_preparation_vocal,
                                  verify_publication_bundle, verify_task_artifact)
-import task_contract
-import task_store
+from vwa.state import task_contract
+from vwa.state import task_store
 
 
 class MediaHandoffTests(unittest.TestCase):

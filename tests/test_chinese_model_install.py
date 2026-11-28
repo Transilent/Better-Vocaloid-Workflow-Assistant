@@ -9,11 +9,11 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-import check_dependencies as checks
-import dependency_profiles as profiles
-import download_sources
-import feature_components as features
-from common import native_path
+from vwa.preparation import check_dependencies as checks
+from vwa.app import dependency_profiles as profiles
+from vwa.preparation import download_sources
+from vwa.app import feature_components as features
+from vwa.app.common import native_path
 
 REVISION = 'a' * 40
 PAYLOADS = {
@@ -74,7 +74,7 @@ def install_fixture(root, rows, fake, cancel=None):
     check = cancel if cancel is not None else None
     with patch.object(features, 'ROOT', root), \
          patch.object(features, 'dependency_manifest', return_value={'entries': rows}), \
-         patch('optional_components.download', side_effect=fake):
+         patch('vwa.app.optional_components.download', side_effect=fake):
         return features.install('chinese', lambda *args: None, check, source='mirror')
 
 
@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='cf-', dir=TEST_TMP) as temporary:
     never = FakeDownload()
     with patch.object(features, 'ROOT', root), \
          patch.object(features, 'dependency_manifest', return_value={'entries': escaped}), \
-         patch('optional_components.download', side_effect=never):
+         patch('vwa.app.optional_components.download', side_effect=never):
         try:
             features.install('chinese', lambda *args: None, source='mirror')
             raise AssertionError('Escaping target path was accepted')
@@ -240,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix='lf-', dir=TEST_TMP) as temporary:
         except FileNotFoundError as error:
             message = str(error)
             assert ('Qwen3-ASR' in message or '下载中文模型' in message) and '模型与组件' in message
-            from error_recovery import explain
+            from vwa.app.error_recovery import explain
             assert explain(message)['action'] == 'components'
         chinese_target = root / chinese_file
         chinese_target.parent.mkdir(parents=True, exist_ok=True)
@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix='lf-', dir=TEST_TMP) as temporary:
                   'project_formats': []}
     request_notes = dict(request_ja, language='zh', recognize_lyrics=False)
     with patch.object(profiles, 'dependency_manifest', return_value={'entries': entries}), \
-         patch('common.resolve_tools', side_effect=lambda tools: tools):
+         patch('vwa.app.common.resolve_tools', side_effect=lambda tools: tools):
         japanese_features = profiles.task_features(request_ja, {'midi'})
         notes_features = profiles.task_features(request_notes, {'midi'})
     assert 'japanese' in japanese_features and 'chinese' not in japanese_features

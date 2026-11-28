@@ -10,9 +10,9 @@ import numpy as np
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import atomic_json, file_hash
-from pitch_accuracy import absolute_curve, save_pitch
-from project_exports import export_job, library, outputs_intact
+from vwa.app.common import atomic_json, file_hash
+from vwa.analysis.pitch_accuracy import absolute_curve, save_pitch
+from vwa.formats.project_exports import export_job, library, outputs_intact
 
 
 def ustx(path, notes, *, authored=False, beats=3):
@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp
     assert loaded.time_signature_list[0].numerator == 3
     assert [(n.start_pos, n.length, n.key_number, n.lyric) for n in loaded.track_list[0].note_list] == notes
     # The protected preparation output enters Tuning with the same playable clock.
-    from tuning_timeline import ProjectNotes
+    from vwa.tuning.tuning_timeline import ProjectNotes
     timeline = ProjectNotes.load(output)
     lead_note, = timeline.matches('好')
     assert abs(lead_note['start'] - 1.2) < 1e-10
@@ -129,13 +129,13 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp
     assert file_hash(sidecar) == raw_hash and file_hash(lead) == receipt['native_sha256']['ustx']
     assert outputs_intact(job, request)
     original = output.read_bytes()
-    with patch('project_exports.library', side_effect=AssertionError('verified output was rebuilt')):
+    with patch('vwa.formats.project_exports.library', side_effect=AssertionError('verified output was rebuilt')):
         assert export_job(job, request)['projects']['outputs'][0]['pitch_protection'] == policy
 
     # A failed final validation cannot replace or register the prior output.
     atomic_json(job / 'midi/lead/report.json', {**receipt, 'regenerate': True})
     assert not outputs_intact(job, request)
-    with patch('vocaloid_pitch._verify_bends', side_effect=ValueError('simulated native readback failure')):
+    with patch('vwa.formats.vocaloid_pitch._verify_bends', side_effect=ValueError('simulated native readback failure')):
         try:
             export_job(job, request)
         except ValueError as error:
@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp
     # The USTX reader rejects overlaps. Exercise the native writer directly
     # with a part containing overlaps to check that its guard is independent.
     from libresvip.model.base import Note, ParamCurve
-    from vocaloid_pitch import write_vsqx_pitch
+    from vwa.formats.vocaloid_pitch import write_vsqx_pitch
     overlap = converters['ustx'].load(lead, {'import_pitch': False})
     overlap.song_tempo_list = skip_tempo_list(overlap.song_tempo_list, 1920)
     track = overlap.track_list[0]

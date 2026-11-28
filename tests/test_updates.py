@@ -11,8 +11,8 @@ import zipfile
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-import updater
-from download_sources import accelerated_url, download_urls
+from vwa.app import updater
+from vwa.preparation.download_sources import accelerated_url, download_urls
 from tools.update_apply import apply_update
 
 assert updater.is_newer('0.3.0', '0.3.0-preview.1')
@@ -27,7 +27,7 @@ assert len(download_urls('https://github.com/a/b', 'direct')) == 1
 
 # Validate the future archive inventory without creating a distributable package.
 inventory = json.loads((APP / 'portable-files.json').read_text(encoding='utf-8'))['entries']
-from common import file_hash
+from vwa.app.common import file_hash
 from tools.update_apply import validate_file
 for entry in inventory:
     assert (APP / entry['source']).is_file(), entry

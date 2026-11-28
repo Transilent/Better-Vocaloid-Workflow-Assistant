@@ -45,9 +45,9 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import i18n
-import vwa_io
-import vwa_paths
+from vwa.app import i18n
+from vwa.app import vwa_io
+from vwa.app import vwa_paths
 
 
 WAVE_TEST_FILES = (
@@ -323,7 +323,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
     def test_w8_02_cross_page_marathon_end_to_end(self):
         """Single live QuickBridge marathon across Convert->Tuning->Chorus->Mixdown->Video->Publishing->Results."""
         from PySide6.QtCore import QUrl
-        from quick_bridge import QuickBridge
+        from vwa.ui.quick_bridge import QuickBridge
 
         bridge = QuickBridge()
         try:
@@ -399,8 +399,8 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
 
     def test_w8_03_global_13_pages_3_languages_2_themes_3_viewports_zero_overflow(self):
         """234 live UI combos: 13 pages x 3 real languages (zh-CN/en/ja) x 2 themes x 3 viewports."""
-        import appearance_state
-        from quick_app import create_workspace
+        from vwa.state import appearance_state
+        from vwa.ui.quick_app import create_workspace
 
         expected_workshop = {
             'zh-CN': '调音工坊',
@@ -454,8 +454,8 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
 
     def test_w8_04_long_session_stability_rapid_navigation_and_theme_stress(self):
         """Long-session stress: 65 rapid route flips + 12 theme toggles + 6 tutorial cycles -> 0 warnings."""
-        import appearance_state
-        from quick_app import create_workspace
+        from vwa.state import appearance_state
+        from vwa.ui.quick_app import create_workspace
 
         fake_appearance = dict(appearance_state.DEFAULTS, ui_language='zh-CN')
         before_w = len(self.qt_warnings)
@@ -501,8 +501,8 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
     def test_w8_05_remaining_five_open_url_sites_extended_prefix_safety(self):
         """Verify all 5 Wave-8 guarded openUrl sites strip \\\\?\\ and \\\\?\\UNC\\ prefixes."""
         from PySide6.QtGui import QDesktopServices
-        from quick_bridge import QuickBridge
-        import quick_support
+        from vwa.ui.quick_bridge import QuickBridge
+        from vwa.ui import quick_support
 
         opened_urls: list = []
 

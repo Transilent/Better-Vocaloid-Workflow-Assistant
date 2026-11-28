@@ -9,16 +9,16 @@ sys.path[:0]=[str(APP),str(APP/'tools/research')]
 import numpy as np
 import soundfile as sf
 import mido
-from common import atomic_json,file_hash,midi_signature
-from music_timing import validate_bpm,effective_bpm
-from pipeline import create_job
-from workflow import validate_options
-from midi_bridge import run
-from midi_merge import merge_voices
-from project_exports import export_job,library
+from vwa.app.common import atomic_json,file_hash,midi_signature
+from vwa.formats.music_timing import validate_bpm,effective_bpm
+from vwa.preparation.pipeline import create_job
+from vwa.preparation.workflow import validate_options
+from vwa.formats.midi_bridge import run
+from vwa.formats.midi_merge import merge_voices
+from vwa.formats.project_exports import export_job,library
 from note_benchmark import read_midi
-from subtitles import midi_cues
-from v2m_runtime import configure
+from vwa.formats.subtitles import midi_cues
+from vwa.app.v2m_runtime import configure
 configure(APP/'dependencies/vocal2midi2')
 
 assert validate_bpm(None) is None and effective_bpm({})==120.
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
             from inference.API.ustx_api import save_ustx
             from inference.API.vsqx_api import save_vsqx
             from inference.API.rmvpe_api import RmvpeResult
-            from pitch_accuracy import save_pitch
+            from vwa.analysis.pitch_accuracy import save_pitch
             assert cfg.tempo==tempo
             voice=Path(cfg.output_filename).stem
             base=60 if voice=='lead' else 64

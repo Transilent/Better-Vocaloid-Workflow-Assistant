@@ -16,15 +16,15 @@ import urllib.request
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-from vwa_io import error_payload
-import bilibili_session
-import common
-import cover_art
-import pipeline
+from vwa.app.vwa_io import error_payload
+from vwa.preparation import bilibili_session
+from vwa.app import common
+from vwa.delivery import cover_art
+from vwa.preparation import pipeline
 import yt_dlp
-import download_sources
-import optional_components
-from error_recovery import explain
+from vwa.preparation import download_sources
+from vwa.app import optional_components
+from vwa.app.error_recovery import explain
 
 
 class PublicFixture(BaseHTTPRequestHandler):

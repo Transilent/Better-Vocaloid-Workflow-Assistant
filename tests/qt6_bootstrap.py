@@ -9,7 +9,7 @@ sys.path.insert(0, str(APP))
 runtime = os.environ.get("VWA_TEST_QT6_ROOT")
 if not runtime:
     raise SystemExit("VWA_TEST_QT6_ROOT must point at the verified Qt 6 runtime")
-from quick_runtime import configure_quick_runtime
+from vwa.ui.quick_runtime import configure_quick_runtime
 configure_quick_runtime(APP, runtime, software=True)
 test_file = Path(sys.argv[1]).resolve()
 if APP not in test_file.parents:

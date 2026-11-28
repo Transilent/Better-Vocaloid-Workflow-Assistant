@@ -14,9 +14,9 @@ sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import tuning_workflow
-from common import file_hash, native_path
-from tuning_workflow import create_session, register_result, run_session
+from vwa.tuning import tuning_workflow
+from vwa.app.common import file_hash, native_path
+from vwa.tuning.tuning_workflow import create_session, register_result, run_session
 
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
@@ -130,7 +130,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
                              tuning_workflow.read_session(session)['id'])
             job = root / 'registration-job';job.mkdir()
             (job / 'request.json').write_text('{"language":"zh"}', encoding='utf-8')
-            with patch('task_contract.bind') as binder:
+            with patch('vwa.state.task_contract.bind') as binder:
                 registered = register_result(deep_session, job=job)
             self.assertEqual(registered, Path(repaired['output']))
             binder.assert_called_once_with(job, 'project', registered, expected_sha256=file_hash(registered))

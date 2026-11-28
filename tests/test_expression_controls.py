@@ -14,14 +14,14 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 import numpy as np
-from tuning_expression_helpers import CONTROL_SPECS, STYLE_CONTROL_NAMES, control_limits, neutral_values
-import vocal_timbre
+from vwa.tuning.tuning_expression_helpers import CONTROL_SPECS, STYLE_CONTROL_NAMES, control_limits, neutral_values
+from vwa.tuning import vocal_timbre
 
 
 class ExpressionBoundaryTests(unittest.TestCase):
     def test_consumers_keep_existing_units_and_neutrals(self):
-        import style_presets
-        import vocal_expression
+        from vwa.tuning import style_presets
+        from vwa.tuning import vocal_expression
         legacy = {
             'loudness': (-48., 12., 0.), 'tension': (-1., 1., 0.),
             'breathiness': (-1., 1., 0.), 'voicing': (0., 1., 1.),
@@ -44,9 +44,7 @@ class ExpressionBoundaryTests(unittest.TestCase):
             CONTROL_SPECS['voicing'].neutral = 0.
 
     def test_registry_import_does_not_load_gui_or_acoustic_engines(self):
-        code = ('import sys;sys.path.insert(0,sys.argv[1]);import tuning_expression_helpers;'
-                'assert not any(x in sys.modules for x in '
-                '("numpy","PyQt5","style_presets","vocal_expression"))')
+        code = ('import sys;sys.path.insert(0,sys.argv[1]);from vwa.tuning import tuning_expression_helpers;assert not any(x in sys.modules for x in ("numpy","PyQt5","style_presets","vocal_expression"))')
         result = subprocess.run([sys.executable, '-B', '-c', code, str(APP / 'src')],
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
@@ -88,8 +86,8 @@ class ChannelCacheTests(unittest.TestCase):
         self.assertEqual(calls, ['standard', 'sv-extra', 'sv-isolated'])
 
     def test_legacy_standard_cache_remains_warm_without_reanalysis(self):
-        from common import file_hash
-        from expression_component import SPEC, __file__ as loader_file
+        from vwa.app.common import file_hash
+        from vwa.analysis.expression_component import SPEC, __file__ as loader_file
         # Frozen schema-2 layout from the pre-registry implementation. It had
         # no channel field because its public cache only analyzed standard WAV.
         legacy_identity = {

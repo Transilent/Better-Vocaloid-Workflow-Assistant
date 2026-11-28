@@ -29,7 +29,7 @@ sys.path.insert(0, str(APP / "tools"))
 assert os.environ.get("BVWA_TESTING") == "1"
 
 import extract_i18n
-from process_control import Win32JobObject, _JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+from vwa.app.process_control import Win32JobObject, _JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 
 
 def _pid_alive(pid: int) -> bool:

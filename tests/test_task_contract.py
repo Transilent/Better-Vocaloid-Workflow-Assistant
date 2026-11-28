@@ -12,12 +12,12 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
-import common
-import pipeline
-import storage
-import task_contract as contract
-import task_store
-import workflow
+from vwa.app import common
+from vwa.preparation import pipeline
+from vwa.state import storage
+from vwa.state import task_contract as contract
+from vwa.state import task_store
+from vwa.preparation import workflow
 
 
 def load(path):
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     # Export each format immediately. Failure to produce another format cannot erase it.
     project = job/'exports/voices.svp'; project.parent.mkdir()
     common.atomic_json(project, {'tracks':[{'mainGroup':{'notes':[{'onset':0,'duration':100,'pitch':60,'lyrics':'a'}]},'mainRef':{}}]})
-    from project_exports import commit_receipt
+    from vwa.formats.project_exports import commit_receipt
     contract.begin_stage(job,'exports')
     commit_receipt(job, project, 'export-revision-1', {})
     contract.fail_stage(job,'exports','failed','next format failed')
@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     concurrent=root/'concurrent';concurrent.mkdir()
     for name in ('a','b'):
         (concurrent/(name+'.txt')).write_text(name,encoding='utf-8')
-    code="import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import task_contract as c;j=Path(sys.argv[2]);c.register(j,[{'path':j/(sys.argv[3]+'.txt'),'role':'report'}],'metadata')"
+    code="import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from vwa.state import task_contract as c;j=Path(sys.argv[2]);c.register(j,[{'path':j/(sys.argv[3]+'.txt'),'role':'report'}],'metadata')"
     processes=[subprocess.Popen([sys.executable,'-B','-c',code,str(APP),str(concurrent),name],stdout=subprocess.PIPE,stderr=subprocess.PIPE) for name in ('a','b')]
     for process in processes:
         out,err=process.communicate(timeout=30);assert process.returncode==0,err.decode(errors='replace')

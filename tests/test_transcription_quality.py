@@ -7,12 +7,12 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from v2m_runtime import configure
+from vwa.app.v2m_runtime import configure
 configure(ROOT/'dependencies/vocal2midi2')
 from inference.API import game_api
 from inference.io.note_io import NoteInfo
 from inference.API.rmvpe_api import RmvpeResult
-from transcription_quality import (chinese_boundaries,refine_notes,_plateau_splits,syllables_from_alignment,
+from vwa.analysis.transcription_quality import (chinese_boundaries,refine_notes,_plateau_splits,syllables_from_alignment,
     install,expand_reference_match,collapsed_windows,connect_phrase_notes,retry_collapsed_alignment,unvoiced_from_alignment,
     japanese_tail_windows,accept_japanese_tails,japanese_boundaries,continue_releases,confirm_note_boundaries,
     aligned_coverage_gaps)
@@ -322,7 +322,7 @@ assert not refine_notes([],unsupported,[{'start':.2,'end':.5,'lyric':'对'}])[0]
 
 # A long measured vowel falsely labelled SP is re-aligned as a phrase, using
 # the same recognized word sequence. Real rests and worse candidates stay.
-from transcription_quality import retry_voiced_pauses,chinese_gap_windows,bounded_candidates
+from vwa.analysis.transcription_quality import retry_voiced_pauses,chinese_gap_windows,bounded_candidates
 pause_words=[aligned(0,.2,'a'),aligned(.2,.4,'b'),aligned(.4,1.2,'SP'),
     aligned(1.2,1.3,'c'),aligned(1.3,1.8,'d'),aligned(1.8,2.5,'SP')]
 f0=np.full(251,60.,dtype='float32');f0[180:]=np.nan
@@ -398,7 +398,7 @@ arguments=dict(rmvpe_model_path='not-loaded',output_format_set=frozenset({'mid'}
                output_pitch_curve=False,device='cpu',cancel_checker=None)
 hybrid._extract_pitch_curve(np.zeros(100),44100,**arguments)
 assert not pitch_calls[-1]['output_pitch_curve']
-with patch('transcription_quality.japanese_tail_windows',side_effect=AssertionError('Pitch-disabled job started tail inference')):
+with patch('vwa.analysis.transcription_quality.japanese_tail_windows',side_effect=AssertionError('Pitch-disabled job started tail inference')):
     assert hybrid._run_game_stage([],44100,SimpleNamespace(fa_language='ja'),SimpleNamespace(pred_dict={},chars_dict={}))==[]
 # Internal verification is independent of exported curves. The real export
 # hook receives measured f0 for checks, then withholds it from a pitch-off writer.
@@ -409,7 +409,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-') as
     assert pitch_calls[-1]['output_pitch_curve'] and 'ustx' in pitch_calls[-1]['output_format_set']
     assert not arguments['output_pitch_curve'] and arguments['output_format_set']=={'mid'}
     measured=RmvpeResult(.01,np.full(100,60.,dtype='float32'),np.ones(100,bool))
-    with patch('vocal_expression.energy_frames',return_value=(np.arange(100)*.01,np.full(100,-20.),None)):
+    with patch('vwa.tuning.vocal_expression.energy_frames',return_value=(np.arange(100)*.01,np.full(100,-20.),None)):
         output=hybrid._export_outputs([NoteInfo(.1,.4,60,'a')],SimpleNamespace(),rmvpe_result=measured)
         assert output['rmvpe_result'] is None
         audit=json.loads(report.read_text(encoding='utf-8'))
@@ -417,13 +417,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-') as
         hybrid._extract_pitch_curve(np.zeros(100),44100,**dict(arguments,output_pitch_curve=True,output_format_set={'ustx'}))
         output=hybrid._export_outputs([NoteInfo(.1,.4,60,'a')],SimpleNamespace(),rmvpe_result=measured)
         assert output['rmvpe_result'] is not None
-        import transcription_quality as quality_module
+        from vwa.analysis import transcription_quality as quality_module
         quality_module._state['syllables']=[{'start':.2,'end':.5,'lyric':'中'}]
         hybrid._export_outputs([],SimpleNamespace(),rmvpe_result=varying)
         assert json.loads(report.read_text(encoding='utf-8'))['aligned_coverage']['voiced_gap_count']==1
         quality_module._state['peer']=object()
         excluded={'onset':.2,'offset':.5,'pitch':60,'lyric':'中','reason':'residual_shared_lead'}
-        with patch('vocal_partition.suppress_shared_notes',return_value=([],[excluded])):
+        with patch('vwa.tuning.vocal_partition.suppress_shared_notes',return_value=([],[excluded])):
             hybrid._export_outputs([NoteInfo(.2,.5,60,'中')],SimpleNamespace(),rmvpe_result=measured)
         receipt=json.loads(report.read_text(encoding='utf-8'))
         assert receipt['output_notes']==0 and receipt['aligned_coverage']['voiced_gap_count']==0
@@ -437,13 +437,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='local-note-boundary-') 
     args=([{'offset':0.,'waveform':np.zeros(44100,dtype='float32')}],44100,SimpleNamespace(fa_language='ja',device='cpu'),outcome)
     kwargs=dict(game_model_dir='not-loaded',ts=[0.],seg_threshold=.2,seg_radius=.02,est_threshold=.2)
     install('ja',path,Path(directory)/'quality.json')
-    with patch('pitch_accuracy.current_pitch',return_value=brief),patch.object(game_api,'load_game_model',return_value=object()), \
+    with patch('vwa.analysis.pitch_accuracy.current_pitch',return_value=brief),patch.object(game_api,'load_game_model',return_value=object()), \
             patch.object(game_api,'extract_pitches_only',return_value=[NoteInfo(0,.12,60,''),NoteInfo(.12,.32,61,'')]) as local:
         assert hybrid._run_game_stage(*args,**kwargs)==stage_notes
-        import transcription_quality as quality_module
+        from vwa.analysis import transcription_quality as quality_module
         assert len(quality_module._state['confirmed_boundaries'])==1 and local.call_count==1
     install('ja',path,Path(directory)/'failed.json')
-    with patch('pitch_accuracy.current_pitch',return_value=brief),patch.object(game_api,'load_game_model',return_value=object()), \
+    with patch('vwa.analysis.pitch_accuracy.current_pitch',return_value=brief),patch.object(game_api,'load_game_model',return_value=object()), \
             patch.object(game_api,'extract_pitches_only',side_effect=RuntimeError('local trial failed')):
         assert hybrid._run_game_stage(*args,**kwargs)==stage_notes
         assert not quality_module._state['confirmed_boundaries']

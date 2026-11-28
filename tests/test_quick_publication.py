@@ -26,11 +26,11 @@ except ModuleNotFoundError as error:
 
     unittest.main(exit=True)
 
-import publication
-import quick_publication
-import task_contract
-from quick_publication import QuickPublication
-from quick_media_handoff import verify_task_artifact
+from vwa.delivery import publication
+from vwa.ui import quick_publication
+from vwa.state import task_contract
+from vwa.ui.quick_publication import QuickPublication
+from vwa.ui.quick_media_handoff import verify_task_artifact
 
 
 APP = QCoreApplication.instance() or QCoreApplication([])
@@ -117,7 +117,7 @@ class QuickPublicationTests(unittest.TestCase):
         }), encoding='utf-8')
         self.video = self.job / 'final.mp4'
         self.video.write_bytes(b'fake-mp4-registered-video')
-        known = patch('task_store.job_directories', return_value=[self.job])
+        known = patch('vwa.state.task_store.job_directories', return_value=[self.job])
         known.start()
         self.addCleanup(known.stop)
         video_id = task_contract.bind(self.job, 'video', self.video, validate=False, dependencies=[])
@@ -272,8 +272,8 @@ class QuickPublicationTests(unittest.TestCase):
         (self.job / '发布简介草稿.txt').write_text('本家与 STAFF 草稿', encoding='utf-8')
         scan_row = {'jobId': str(self.job), 'title': '任务来源歌', 'searchText': '任务来源歌'}
         inspected = []
-        with patch('quick_results.scan', return_value=[scan_row]), \
-                patch('task_store.known_job', side_effect=lambda value: Path(value).resolve()), \
+        with patch('vwa.ui.quick_results.scan', return_value=[scan_row]), \
+                patch('vwa.state.task_store.known_job', side_effect=lambda value: Path(value).resolve()), \
                 patch.object(quick_publication.publication, 'inspect_video',
                              side_effect=lambda path: inspected.append(Path(path)) or {'duration': 10.0}):
             self.assertTrue(self.controller.refreshTaskChoices(''))

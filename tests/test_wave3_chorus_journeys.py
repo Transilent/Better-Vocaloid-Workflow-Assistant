@@ -39,11 +39,11 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import chorus_project as cp
+from vwa.chorus import chorus_project as cp
 import mido
 import numpy as np
-from project_convert_compat import strip_extended_prefix
-import vwa_io
+from vwa.formats.project_convert_compat import strip_extended_prefix
+from vwa.app import vwa_io
 
 
 def _has_audio_deps() -> bool:
@@ -118,7 +118,7 @@ class Wave3PurePythonJourneysTests(unittest.TestCase):
 
         # Lock W3-BUG-02 / W3-BUG-03 / W3-BUG-04 source invariants in pure CI too
         qml_src = (APP / 'src/quick_ui/ChorusPage.qml').read_text(encoding='utf-8')
-        py_src = (APP / 'src/quick_chorus.py').read_text(encoding='utf-8')
+        py_src = (APP / 'src/vwa/ui/quick_chorus.py').read_text(encoding='utf-8')
         self.assertIn('page.view.hasEdits ? "processed" : page.view.variant', qml_src)
         self.assertIn('pendingDroppedScore', qml_src)
         self.assertIn("variant or ('processed' if project.edits else self._variant)", py_src)
@@ -127,8 +127,8 @@ class Wave3PurePythonJourneysTests(unittest.TestCase):
     @unittest.skipUnless(_has_audio_deps(), 'soundfile/soxr not available in minimal CI')
     def test_w3_01b_chorus_gain_and_balance_on_0_1s_silence(self):
         """W3-01b: chorus_gain headroom clamp & chorus_audio.balance_vocal_level safety on 0.1s silence."""
-        import chorus_audio
-        import chorus_gain
+        from vwa.chorus import chorus_audio
+        from vwa.chorus import chorus_gain
 
         self.assertTrue(chorus_gain.vowel_phone('a', 'ja'))
         self.assertTrue(chorus_gain.vowel_phone('aa1', 'en'))
@@ -214,8 +214,8 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
         import soundfile as sf
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtGui import QDesktopServices
-        from chorus_gain import SyllableGain
-        from quick_app import create_workspace
+        from vwa.chorus.chorus_gain import SyllableGain
+        from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
@@ -395,7 +395,7 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
         """W3-06 (locks W3-BUG-01): Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         v1 = _write_wav(self.work / 'vis1.wav', freq=261.63, dur=1.6, amp=0.18)
         v2 = _write_wav(self.work / 'vis2.wav', freq=329.63, dur=1.6, amp=0.18)

@@ -9,13 +9,13 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-from project_io import context_for_snapshot, read_source
-from common import native_path
-from style_drafts import DraftConflict, DraftStore
-from style_presets import region_settings
-from tuning_engine import digest, settings
-from tuning_timeline import ProjectNotes, TimelineDraftStore, freeze_plan, normalize_timeline_draft
-import tuning_workflow
+from vwa.formats.project_io import context_for_snapshot, read_source
+from vwa.app.common import native_path
+from vwa.tuning.style_drafts import DraftConflict, DraftStore
+from vwa.tuning.style_presets import region_settings
+from vwa.tuning.tuning_engine import digest, settings
+from vwa.tuning.tuning_timeline import ProjectNotes, TimelineDraftStore, freeze_plan, normalize_timeline_draft
+from vwa.tuning import tuning_workflow
 
 Q = 705600000
 STYLE = {'preset': 'gentle', 'strength': .7, 'pitch': False}

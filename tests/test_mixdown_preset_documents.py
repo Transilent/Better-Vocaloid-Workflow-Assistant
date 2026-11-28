@@ -6,9 +6,9 @@ import unittest
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-from mixdown_preset_documents import make_document, plan_application
-from preset_builtin_documents import builtin_documents, example_documents
-from preset_documents import PresetError
+from vwa.mixdown.mixdown_preset_documents import make_document, plan_application
+from vwa.tuning.preset_builtin_documents import builtin_documents, example_documents
+from vwa.tuning.preset_documents import PresetError
 
 
 def snapshot():

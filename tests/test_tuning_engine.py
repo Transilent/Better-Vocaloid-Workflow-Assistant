@@ -18,10 +18,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import tuning_expression_helpers
-import tuning_engine
-from tuning_engine import process_project, settings, sources_for
-from tuning_expression_helpers import retain_project
+from vwa.tuning import tuning_expression_helpers
+from vwa.tuning import tuning_engine
+from vwa.tuning.tuning_engine import process_project, settings, sources_for
+from vwa.tuning.tuning_expression_helpers import retain_project
 
 
 Q = 705600000
@@ -190,7 +190,7 @@ class TuningEngineTests(unittest.TestCase):
                 ],
                 'expression_density': 'original',
             }
-            with patch('vocal_expression.apply_project', side_effect=fake_apply):
+            with patch('vwa.tuning.vocal_expression.apply_project', side_effect=fake_apply):
                 output, report = process_project(data, options, cache=root / 'features')
         self.assertEqual(captured['indices'], ['Backing Vocal', 'Lead Vocal'])
         self.assertEqual([row['voice'] for row in captured['sources']], ['backing', 'lead'])
@@ -208,11 +208,11 @@ class TuningEngineTests(unittest.TestCase):
             options={'expression_mode':'reference','track_indices':[0],'reference_dynamics':True,
                      'reference_sources':[{'track_index':0,'voice':'lead','path':str(reference)}],
                      'expression_density':'original'}
-            with patch('vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
+            with patch('vwa.tuning.vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
                 with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
                     process_project(data,options)
             data['tracks'][0]['mainRef']['voice'].pop('paramLoudness')
-            with patch('vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
+            with patch('vwa.tuning.vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
                 with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
                     process_project(data,options)
         self.assertEqual(frozen['tracks'][0]['mainRef']['voice']['paramLoudness'],.25)
@@ -252,8 +252,8 @@ class TuningEngineTests(unittest.TestCase):
             ],
             'expression_density': 'original',
         }
-        with patch('project_io.project_data', side_effect=fake_project_data), \
-             patch('tuning_expression_helpers.retain_project', side_effect=fake_retain):
+        with patch('vwa.formats.project_io.project_data', side_effect=fake_project_data), \
+             patch('vwa.tuning.tuning_expression_helpers.retain_project', side_effect=fake_retain):
             output, report = process_project(data, options)
         self.assertEqual(calls, [(1, 1), (0, 0)])
         self.assertEqual(output['tracks'][2]['mainGroup']['parameters']['loudness']['points'][1], -3.)
@@ -266,7 +266,7 @@ class TuningEngineTests(unittest.TestCase):
         data = base_project()
         frozen = copy.deepcopy(data)
         real_finalize = tuning_expression_helpers.finalize_expression
-        with patch('tuning_expression_helpers.finalize_expression', wraps=real_finalize) as spy:
+        with patch('vwa.tuning.tuning_expression_helpers.finalize_expression', wraps=real_finalize) as spy:
             output, report = process_project(data, {
                 'expression_mode': 'preserve', 'track_indices': [0], 'performance_style': 'power_pop',
                 'style_strength': .6, 'style_pitch': True, 'expression_density': 'dense',
@@ -297,7 +297,7 @@ class TuningEngineTests(unittest.TestCase):
             'technique_strength': .4, 'technique_pitch': False,
             'expression_density': 'dense',
         }
-        with patch('tuning_expression_helpers.finalize_expression',
+        with patch('vwa.tuning.tuning_expression_helpers.finalize_expression',
                    wraps=tuning_expression_helpers.finalize_expression) as finalizer:
             output, report = process_project(data, options)
         self.assertEqual(finalizer.call_count, 1)
@@ -343,8 +343,8 @@ class TuningEngineTests(unittest.TestCase):
         zero = {'track_indices': [0], 'performance_style': 'none',
                 'style_technique': 'chinese_opera', 'technique_strength': 0.,
                 'technique_pitch': False, 'expression_density': 'original'}
-        with (patch('style_presets.apply_style', side_effect=AssertionError('zero technique invoked')),
-              patch('tuning_expression_helpers.finalize_expression',
+        with (patch('vwa.tuning.style_presets.apply_style', side_effect=AssertionError('zero technique invoked')),
+              patch('vwa.tuning.tuning_expression_helpers.finalize_expression',
                     wraps=tuning_expression_helpers.finalize_expression) as finalizer):
             output, report = process_project(data, zero)
         self.assertEqual(finalizer.call_count, 1)
@@ -367,7 +367,7 @@ class TuningEngineTests(unittest.TestCase):
 
     def test_chinese_opera_region_receipt_is_local_and_keeps_unknowns(self):
         import numpy as np
-        from vocal_expression import TempoMap
+        from vwa.tuning.vocal_expression import TempoMap
         data = base_project()
         frozen = copy.deepcopy(data)
         bounds = (.2, .7)
@@ -389,7 +389,7 @@ class TuningEngineTests(unittest.TestCase):
         offset = data['tracks'][0]['mainRef']['blickOffset']
         for name, state in technique_row['controls'].items():
             self.assertEqual(state['status'], 'applied')
-            from style_presets import CONTROLS
+            from vwa.tuning.style_presets import CONTROLS
             old = frozen['tracks'][0]['mainGroup']['parameters'].get(name,{'points':[0,CONTROLS[name][2]]})['points']
             new = output['tracks'][0]['mainGroup']['parameters'][name]['points']
             xs = np.asarray(new[::2])
@@ -411,7 +411,7 @@ class TuningEngineTests(unittest.TestCase):
                 options={'expression_mode':'preserve','track_indices':[0],'performance_style':preset,
                          'style_strength':.6,'expression_density':'dense'}
                 self.assertTrue(settings(options)['style_pitch'])
-                with patch('tuning_expression_helpers.finalize_expression', wraps=tuning_expression_helpers.finalize_expression) as finalizer:
+                with patch('vwa.tuning.tuning_expression_helpers.finalize_expression', wraps=tuning_expression_helpers.finalize_expression) as finalizer:
                     output,report=process_project(data,options)
                 self.assertEqual(finalizer.call_count,1)
                 self.assertEqual(report['final_density_passes'],1)
@@ -433,7 +433,7 @@ class TuningEngineTests(unittest.TestCase):
                 'dynamics_strength': 0, 'expression_density': 'original',
                 'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
             }
-            with patch('vocal_expression.apply_project', side_effect=AssertionError('reference analysis ran')):
+            with patch('vwa.tuning.vocal_expression.apply_project', side_effect=AssertionError('reference analysis ran')):
                 output, report = process_project(data, options)
             self.assertEqual(output, frozen)
             self.assertEqual(report['primary']['status'], 'not_selected')
@@ -664,8 +664,8 @@ class TuningEngineTests(unittest.TestCase):
 class TimeRegionStyles(unittest.TestCase):
     def test_regions_are_local_ordered_and_do_not_stack_global_style(self):
         import numpy as np
-        from style_presets import apply_style,region_settings
-        from vocal_expression import TempoMap
+        from vwa.tuning.style_presets import apply_style,region_settings
+        from vwa.tuning.vocal_expression import TempoMap
         source=base_project();frozen=copy.deepcopy(source)
         regions=[{'start':.8,'end':1.6,'preset':'bold','strength':.7,'pitch':False},
                  {'start':.2,'end':.7,'preset':'gentle','strength':.625,'detail':{'onset':.5},'pitch':True},

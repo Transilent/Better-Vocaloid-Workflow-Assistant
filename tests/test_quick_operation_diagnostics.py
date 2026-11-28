@@ -8,8 +8,8 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
-from quick_app import create_workspace
-from operation_diagnostics import close_journal
+from vwa.ui.quick_app import create_workspace
+from vwa.app.operation_diagnostics import close_journal
 
 assert os.environ.get('VWA_TESTING') == '1'
 width = int(os.environ.get('VWA_QA_LAYOUT_WIDTH', '1440'))
@@ -65,9 +65,9 @@ def component(_component_id, *, progress, check, **_options):
 
 
 try:
-    with patch('component_operations.install', side_effect=component):
+    with patch('vwa.app.component_operations.install', side_effect=component):
         # Start through the same lane and expose it on a different workspace.
-        from component_operations import _row
+        from vwa.app.component_operations import _row
         row = _row('roformer', 'missing', detail='fixture', can_install=True)
         row['download_sources'] = (('魔搭', 'modelscope'),)
         owner.state.set_catalog('cpu', [row])

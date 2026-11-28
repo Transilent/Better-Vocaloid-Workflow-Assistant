@@ -10,13 +10,13 @@ import threading
 from unittest.mock import patch
 
 APP=Path(__file__).resolve().parents[1];sys.path.insert(0,str(APP))
-import check_dependencies as checks
-import feature_components as components
-import optional_components
-import dependency_profiles as profiles
-from common import atomic_json, native_path
-from runtime_devices import prepare_environment, providers, adapters
-from v2m_runtime import configure
+from vwa.preparation import check_dependencies as checks
+from vwa.app import feature_components as components
+from vwa.app import optional_components
+from vwa.app import dependency_profiles as profiles
+from vwa.app.common import atomic_json, native_path
+from vwa.app.runtime_devices import prepare_environment, providers, adapters
+from vwa.app.v2m_runtime import configure
 configure(APP/'dependencies/vocal2midi2')
 from application.config import PipelineConfig
 from application.pipeline import _validate_model_paths

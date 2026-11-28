@@ -12,9 +12,9 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
 
-from tuning_timeline import ProjectNotes, freeze_plan
-from tuning_workflow import create_session, export_verified_copy, read_session, run_session, verified_result
-from ustx_tuning import Layout, encode, process_project, read
+from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan
+from vwa.tuning.tuning_workflow import create_session, export_verified_copy, read_session, run_session, verified_result
+from vwa.formats.ustx_tuning import Layout, encode, process_project, read
 
 
 def project():

@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from common import native_path
+from vwa.app.common import native_path
 sys.path.insert(0, str(APP / 'src'))
-import preset_documents as documents
-from preset_documents import PresetError
-from preset_builtin_documents import builtin_documents, example_documents
+from vwa.tuning import preset_documents as documents
+from vwa.tuning.preset_documents import PresetError
+from vwa.tuning.preset_builtin_documents import builtin_documents, example_documents
 
 
 class DocumentTests(unittest.TestCase):
@@ -52,8 +52,8 @@ class DocumentTests(unittest.TestCase):
         self.assertIn('id', documents.schema_document()['properties'])
 
     def test_builtins_project_current_catalog_without_machine_or_file_state(self):
-        from mixdown_presets import catalog
-        from workflow import builtins
+        from vwa.mixdown.mixdown_presets import catalog
+        from vwa.preparation.workflow import builtins
         docs = builtin_documents()
         self.assertEqual(len(docs), 10)
         self.assertEqual(len({d['id'] for d in docs}), 10)

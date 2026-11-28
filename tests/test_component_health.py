@@ -19,8 +19,8 @@ sys.path.insert(1, str(APP))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['BVWA_TESTING'] = '1'
 
-import component_health
-import optional_components as components
+from vwa.app import component_health
+from vwa.app import optional_components as components
 
 
 def digest(value):

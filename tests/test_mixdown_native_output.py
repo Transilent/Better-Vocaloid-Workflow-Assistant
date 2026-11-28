@@ -16,8 +16,8 @@ import numpy as np
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-import mixdown_native_output as native_output_module
-from mixdown_native_output import NativeDeviceError, NativeOutput, NativeOutputError
+from vwa.mixdown import mixdown_native_output as native_output_module
+from vwa.mixdown.mixdown_native_output import NativeDeviceError, NativeOutput, NativeOutputError
 
 
 def _maintenance_root() -> Path:

@@ -20,14 +20,14 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from chorus_analysis import feature_track
-import chorus_cache
-from chorus_notes import segment_vocal_notes
-from chorus_project import ChorusProject, Recording
-import common
-import project_io
-import publication_draft_service
-import tuning_session_store
+from vwa.chorus.chorus_analysis import feature_track
+from vwa.chorus import chorus_cache
+from vwa.chorus.chorus_notes import segment_vocal_notes
+from vwa.chorus.chorus_project import ChorusProject, Recording
+from vwa.app import common
+from vwa.formats import project_io
+from vwa.delivery import publication_draft_service
+from vwa.tuning import tuning_session_store
 
 
 class StabilityAndPerfGuardTests(unittest.TestCase):

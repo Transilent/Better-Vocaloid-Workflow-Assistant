@@ -13,14 +13,14 @@ import numpy as np
 import soundfile as sf
 import soxr
 
-from chorus_analysis import Features, Suggestion, apply_suggestions, feature_track, proposals
-from chorus_audio import export_delivery, export_stems, monitor_tracks, render_key, render_track
-from chorus_gain import apply_syllables, clear_syllables, gain_time, suggest_syllables, take_spans
-from chorus_pitch_dsp import preserve_low_transients
-from chorus_precision import (fit_timing, mark_note_edges, merge_speech_drafts, move_anchor, note_anchors, phone_anchors,
+from vwa.chorus.chorus_analysis import Features, Suggestion, apply_suggestions, feature_track, proposals
+from vwa.chorus.chorus_audio import export_delivery, export_stems, monitor_tracks, render_key, render_track
+from vwa.chorus.chorus_gain import apply_syllables, clear_syllables, gain_time, suggest_syllables, take_spans
+from vwa.chorus.chorus_pitch_dsp import preserve_low_transients
+from vwa.chorus.chorus_precision import (fit_timing, mark_note_edges, merge_speech_drafts, move_anchor, note_anchors, phone_anchors,
                               phoneme_cache, pitch_from_stroke, reference_pitch, update_phrase)
-from chorus_project import SYLLABLE_GAIN, ChorusProject, Edit, Lyric, Phrase, Recording, Score
-from chorus_speech import SpeechClip, same_text
+from vwa.chorus.chorus_project import SYLLABLE_GAIN, ChorusProject, Edit, Lyric, Phrase, Recording, Score
+from vwa.chorus.chorus_speech import SpeechClip, same_text
 
 
 def write_audio(path, rate, delay=0.):
@@ -176,8 +176,8 @@ def check_precision(root, project, guide, take):
         return [{'route': engine, 'phones': [] if engine == 'tifa' and row.track == take else phones}
                 for row in rows]
 
-    with patch('chorus_precision.alignment_source', side_effect=lambda value: (
-            'tifa' if value == 'auto' else value, root, ())), patch('chorus_precision.speech_batch', measure):
+    with patch('vwa.chorus.chorus_precision.alignment_source', side_effect=lambda value: (
+            'tifa' if value == 'auto' else value, root, ())), patch('vwa.chorus.chorus_precision.speech_batch', measure):
         known = {}
         auto, _ = phoneme_cache([clips], known, root, lambda: None, lambda *_: None, 'auto')
         assert phone_anchors(clips, auto[pair])[0] == 'hubertfa' and calls == ['tifa', 'hubertfa']
@@ -206,7 +206,7 @@ def check_translation_first(root):
     assert not fit.points and not fit.local and not fit.review and abs(fit.movement - .05) < 1.e-7
     assert len(fit.anchors) == 13 and fit.residual_ms == 0
     project = ChorusProject.fresh().add((voice,))
-    with patch('chorus_audio._pedalboard', side_effect=AssertionError('translation needs no stretch')):
+    with patch('vwa.chorus.chorus_audio._pedalboard', side_effect=AssertionError('translation needs no stretch')):
         moved = render_track(replace(project, edits=(Edit(voice.id, 'timing', .36, 3.66, fit.movement),)),
                              voice, 'timing')[:, 0]
     np.testing.assert_array_equal(moved, np.pad(tone, (800, 0))[:len(tone)])
@@ -229,7 +229,7 @@ def check_translation_first(root):
     assert apply_suggestions(replace(project, edits=(previous, locked)), (reset,)).edits == (locked,)
     warped = Suggestion(voice.id, 'timing', .36, 3.66, 0., '', points=localized.points,
                         anchors=localized.anchors, timing_residual_ms=localized.residual_ms)
-    with patch('chorus_analysis._timing_candidates', return_value=[warped]):
+    with patch('vwa.chorus.chorus_analysis._timing_candidates', return_value=[warped]):
         _, rows = proposals(replace(project, edits=(previous,)), (voice,), (.36, 3.66), 'timing', 1., .6,
                             {}, {}, lambda: None, lambda *_: None)
     assert rows == (warped,) and not rows[0].restore_timing
@@ -237,7 +237,7 @@ def check_translation_first(root):
 
 
 def check_native_pitch_transitions(root):
-    from mixdown_runtime import component_manifest, optional_packages
+    from vwa.mixdown.mixdown_runtime import component_manifest, optional_packages
 
     app, spec, _ = component_manifest()
     if optional_packages(app, spec) is None:
@@ -290,7 +290,7 @@ def check_native_pitch_transitions(root):
 
 
 def check_ensemble(root, guide, take):
-    from chorus_ensemble import _preferred_guide
+    from vwa.chorus.chorus_ensemble import _preferred_guide
 
     local_guide = replace(guide, phrase_reference_only=True)
     vocal_project = ChorusProject.fresh().add((local_guide, take))
@@ -336,9 +336,9 @@ def check_ensemble(root, guide, take):
         return result
 
     state = {}
-    with (patch('chorus_ensemble.speech_batch', recognize),
-          patch('chorus_precision.alignment_source', return_value=('tifa', root, ())),
-          patch('chorus_precision.speech_batch', align)):
+    with (patch('vwa.chorus.chorus_ensemble.speech_batch', recognize),
+          patch('vwa.chorus.chorus_precision.alignment_source', return_value=('tifa', root, ())),
+          patch('vwa.chorus.chorus_precision.speech_batch', align)):
         phrases, found = proposals(project, (take, peer, other), (0.,3.), 'timing', 1., .60, features, {},
                                    lambda: None, lambda *_: None, speech=(state,root), ensemble_language='ja')
         repeated = replace(project, phrases=phrases)
@@ -356,12 +356,12 @@ def check_ensemble(root, guide, take):
 
 
 def check_natural_pitch_and_score_matching(root):
-    from chorus_audio import _shift_pitch, compiled_pitch_semitones
-    from chorus_notes import (effective_note_offset, merge_vocal_notes, reset_vocal_notes,
+    from vwa.chorus.chorus_audio import _shift_pitch, compiled_pitch_semitones
+    from vwa.chorus.chorus_notes import (effective_note_offset, merge_vocal_notes, reset_vocal_notes,
                               segment_vocal_notes, shift_vocal_notes, split_vocal_note)
-    from chorus_pitch_dsp import render_continuous_pitch, signalsmith_available
-    from chorus_project import ScoreLane, ScoreNote
-    from chorus_score_match import match_vocal_to_score, recommend_score_lanes
+    from vwa.chorus.chorus_pitch_dsp import render_continuous_pitch, signalsmith_available
+    from vwa.chorus.chorus_project import ScoreLane, ScoreNote
+    from vwa.chorus.chorus_score_match import match_vocal_to_score, recommend_score_lanes
 
     # 1. Vibrato-tolerant vocal note segmentation & split/merge/shift persistence
     step = .01
@@ -492,9 +492,9 @@ def check_natural_pitch_and_score_matching(root):
 
 def check_cas_cache_and_impact_selector(root):
     import os
-    import chorus_cache
-    import chorus_pitch_dsp
-    from chorus_audio import _shift_pitch
+    from vwa.chorus import chorus_cache
+    from vwa.chorus import chorus_pitch_dsp
+    from vwa.chorus.chorus_audio import _shift_pitch
     import importlib.util
 
     cas_dir = root / 'cas-cache'
@@ -578,14 +578,14 @@ def check_cas_cache_and_impact_selector(root):
         spec = importlib.util.spec_from_file_location('select_impacted_tests', selector_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        impacted_py = mod.impacted_tests(repo_root, ['src/chorus_cache.py'])
+        impacted_py = mod.impacted_tests(repo_root, ['src/vwa/chorus/chorus_cache.py'])
         assert 'test_chorus_workbench.py' in impacted_py, impacted_py
         impacted_qml = mod.impacted_tests(repo_root, ['src/quick_ui/ChorusPitchLane.qml'])
         assert 'test_chorus_workbench.py' in impacted_qml, impacted_qml
 
     # 4. Regression guards: AuditionPCM EOF A/B fade, merge adjacency/weighting, MCP repair rewrite
-    from chorus_audio import AuditionPCM, MonitorBuffer
-    from chorus_notes import VocalNote, merge_vocal_notes
+    from vwa.chorus.chorus_audio import AuditionPCM, MonitorBuffer
+    from vwa.chorus.chorus_notes import VocalNote, merge_vocal_notes
 
     pcm_a = np.ones((200, 2), dtype=np.float32) * .25
     pcm_b = np.ones((200, 2), dtype=np.float32) * .50
@@ -762,7 +762,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     # Verify silent tail after 1.35s stays untouched bit-for-bit dry.
     np.testing.assert_array_equal(tuned[round(1.35 * rate):], vowel[round(1.35 * rate):])
     # Verify ensemble scale-aware auto-pitch handles short notes (85 ms), scoops and out-of-key notes.
-    from chorus_analysis import _estimate_ensemble_scale, _scale_aware_target
+    from vwa.chorus.chorus_analysis import _estimate_ensemble_scale, _scale_aware_target
     eb_major = {0, 2, 3, 5, 7, 8, 10}
     step = .01
     fake_midi = np.full(600, np.nan, dtype=np.float32)
@@ -773,7 +773,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     # Add an 85 ms short note and an out-of-key C#3+15c (49.15) note
     fake_midi[510:519] = 53.35
     fake_midi[530:555] = 49.15
-    from chorus_notes import segment_vocal_notes
+    from vwa.chorus.chorus_notes import segment_vocal_notes
     seg_notes = segment_vocal_notes(fake_midi, step)
     detected = _estimate_ensemble_scale({'t1': seg_notes})
     assert detected == frozenset(eb_major), detected
@@ -801,8 +801,8 @@ def check_continuous_time_warp_and_valley_knots(root):
     breath_fit = fit_timing(breath_anchors, .17, 1.17, 1., .4, breath_quiet)
     assert not breath_fit.points and abs(breath_fit.movement - .15) < 1e-6, breath_fit
     # Verify MIDI auto-alignment (time offset + per-track octave), score-guided sub-splitting, and score_octave persistence.
-    from chorus_project import Score, ScoreLane, ScoreNote
-    from chorus_score_match import estimate_score_alignment, expand_vocal_notes_for_score, shift_score_notes
+    from vwa.chorus.chorus_project import Score, ScoreLane, ScoreNote
+    from vwa.chorus.chorus_score_match import estimate_score_alignment, expand_vocal_notes_for_score, shift_score_notes
     midi_lane = ScoreLane('0', 'Lead', (
         ScoreNote(2.40, 2.80, 70),
         ScoreNote(2.80, 3.20, 67),
@@ -826,7 +826,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     assert aligned['tracks']['f1']['octave'] == 0, aligned
     # Sub-split one slurred vocal note spanning two different MIDI notes (58 -> 55).
     shifted_lane = shift_score_notes(midi_lane.notes, offset=-1.40, octave_semitones=-12)
-    from chorus_notes import VocalNote
+    from vwa.chorus.chorus_notes import VocalNote
     slurred = (VocalNote(1.00, 1.80, 57.2, 55.0, 58.2),)
     sub = expand_vocal_notes_for_score(slurred, shifted_lane, curve=(m_curve, .01))
     assert len(sub) == 2 and abs(sub[0].end - 1.40) < .03 and abs(sub[1].start - 1.40) < .03, sub
@@ -838,7 +838,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     kept_steady = expand_vocal_notes_for_score(steady_note, dip_lane, curve=(steady_curve, .01))
     assert len(kept_steady) == 1, kept_steady
     # Phrase pitch-contour shift un-aliases a fast 8th-note phrase sung +200 ms early.
-    from chorus_score_match import estimate_phrase_score_shift
+    from vwa.chorus.chorus_score_match import estimate_phrase_score_shift
     fast_midi = (
         ScoreNote(1.20, 1.40, 58), ScoreNote(1.40, 1.60, 55),
         ScoreNote(1.60, 1.80, 53), ScoreNote(1.80, 2.00, 51),
@@ -853,7 +853,7 @@ def check_continuous_time_warp_and_valley_knots(root):
 
     # P0/P1 checks:
     # 1) Unvoiced sibilant bypass preserves unvoiced noise dry while leaving periodic vowels shifted.
-    from chorus_pitch_dsp import bypass_unvoiced_sibilants
+    from vwa.chorus.chorus_pitch_dsp import bypass_unvoiced_sibilants
     rng = np.random.default_rng(7)
     n_sib = round(.60 * rate)
     t_s = np.arange(n_sib) / rate
@@ -874,7 +874,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     assert float(np.max(np.abs(out_bp[vow_core]))) < 1e-4, 'periodic vowel was erroneously bypassed'
 
     # 2) Harmony phrase guard protects steady +7 st fifth harmony while matching unison melody.
-    from chorus_score_match import detect_harmony_phrases, match_vocal_to_score
+    from vwa.chorus.chorus_score_match import detect_harmony_phrases, match_vocal_to_score
     harm_vocal = (
         VocalNote(1.00, 1.38, 65.05, 64.9, 65.2),
         VocalNote(1.40, 1.78, 62.08, 61.9, 62.2),
@@ -887,7 +887,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     assert all(m.intent == 'harmony' and m.target_pitch is None and not m.review for m in h_matches), h_matches
 
     # 3) 3-layer pitch decomposition stabilizes slow drift (<2 Hz) while preserving 6 Hz vibrato.
-    from chorus_analysis import _build_natural_pitch_curve
+    from vwa.chorus.chorus_analysis import _build_natural_pitch_curve
     t_vib = np.arange(80) * .01
     slow_drift = np.linspace(-.35, .35, 80)  # 70c slow drift
     vibrato_6hz = .45 * np.sin(2. * np.pi * 6.0 * t_vib)  # +/-45c natural vibrato
@@ -907,8 +907,8 @@ def check_continuous_time_warp_and_valley_knots(root):
     assert float(np.std(new_hp)) > .88 * float(np.std(raw_hp)), (np.std(raw_hp), np.std(new_hp))
 
     # 4) MIDI-guided hierarchical timing + scoop guard + wet-input detection + score guide synth.
-    from chorus_analysis import feature_track, proposals
-    from chorus_audio import render_score_guide
+    from vwa.chorus.chorus_analysis import feature_track, proposals
+    from vwa.chorus.chorus_audio import render_score_guide
     # Create a stereo wet vocal (Side/Mid ~ -12 dB) vs mono dry vocal
     wet_stereo = np.column_stack((vowel, np.roll(vowel, 441) * .85)).astype(np.float32)
     wet_path = root / 'wet-vocal.wav'
@@ -951,8 +951,8 @@ def check_continuous_time_warp_and_valley_knots(root):
 
     # V2.3 checks:
     # 1) Whole-track wrong-key detector catches -6 st off-key track & ignores normal melody track.
-    from chorus_score_match import detect_track_key_mismatch
-    from chorus_audio import balance_vocal_level, compile_pitch_spans
+    from vwa.chorus.chorus_score_match import detect_track_key_mismatch
+    from vwa.chorus.chorus_audio import balance_vocal_level, compile_pitch_spans
     flat6_midi = np.full(450, np.nan, dtype=np.float32)
     for idx, p_val in enumerate((70, 67, 65, 63)):
         a = 100 + idx * 40
@@ -978,7 +978,7 @@ def check_continuous_time_warp_and_valley_knots(root):
     trans_sugs = [s for s in off_sugs if s.category == 'transpose']
     assert len(trans_sugs) == 1 and trans_sugs[0].severity == 'high' and trans_sugs[0].target_octave == 0, off_sugs
     assert trans_sugs[0].can_apply and trans_sugs[0].detail and trans_sugs[0].action_hint, trans_sugs[0]
-    from chorus_analysis import transpose_track_to_score
+    from vwa.chorus.chorus_analysis import transpose_track_to_score
     trans_proj, trans_cnt = transpose_track_to_score(
         off_proj, off_rec, (flat6_midi, .01),
         target_octave=trans_sugs[0].target_octave,

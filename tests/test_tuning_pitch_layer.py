@@ -11,12 +11,12 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-from common import native_path
-from tuning_pitch_layer import BOUNDS, PROTECTED, normalize_strokes
-from tuning_timeline import ProjectNotes, freeze_plan, normalize_timeline_draft
-import tuning_workflow as workflow
-from ustx_tuning import _native_samples, encode
-from vocal_expression import SV_QUARTER as Q
+from vwa.app.common import native_path
+from vwa.tuning.tuning_pitch_layer import BOUNDS, PROTECTED, normalize_strokes
+from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan, normalize_timeline_draft
+from vwa.tuning import tuning_workflow as workflow
+from vwa.formats.ustx_tuning import _native_samples, encode
+from vwa.tuning.vocal_expression import SV_QUARTER as Q
 
 
 STYLE = {'preset': 'gentle', 'strength': .85, 'pitch': True}

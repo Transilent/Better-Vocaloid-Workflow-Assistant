@@ -36,8 +36,8 @@ except Exception as error:
 
 sys.path.insert(0, os.environ[DEPENDENCY_ENV])
 import copy
-import audio_mixdown as backend
-from mixdown_realtime_graph import LimitedMixSession
+from vwa.mixdown import audio_mixdown as backend
+from vwa.mixdown.mixdown_realtime_graph import LimitedMixSession
 
 
 def _envelope(seconds, rate, spans):
@@ -153,7 +153,7 @@ class FullSampleAcceptance(unittest.TestCase):
     def test_deessing_is_track_local_and_shared_by_audition_and_export(self):
         import pedalboard
 
-        from mixdown_deesser import VocalDeesser
+        from vwa.mixdown.mixdown_deesser import VocalDeesser
 
         rate = self.rate
         t = np.arange(rate * 2) / rate
@@ -206,7 +206,7 @@ class FullSampleAcceptance(unittest.TestCase):
         np.testing.assert_allclose(device_pcm + delta, vocal, atol=4e-6, rtol=0)
 
     def test_waveforms_follow_signed_pcm_offsets_for_audition_and_export(self):
-        from mixdown_waveform import Waveform, measure_tracks
+        from vwa.mixdown.mixdown_waveform import Waveform, measure_tracks
 
         rate = self.rate
         vocal = np.zeros((rate * 2, 2), np.float32)
@@ -325,7 +325,7 @@ class FullSampleAcceptance(unittest.TestCase):
             graph.close()
 
     def test_same_range_loudness_measurement_and_monitor_gain(self):
-        from mixdown_loudness import compare_range
+        from vwa.mixdown.mixdown_loudness import compare_range
 
         a = self.request()
         a.update(eq_low_cut_hz=0.0, eq_presence_db=0.0, reverb_mix=0.0,

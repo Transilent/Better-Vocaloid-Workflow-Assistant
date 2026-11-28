@@ -10,10 +10,10 @@ from PySide6.QtCore import QPointF, Qt, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
 from PySide6.QtTest import QTest
 
-from common import ROOT, file_hash, native_path
-from quick_app import create_workspace
-from tuning_workflow import read_project, verified_result
-from ustx_tuning import encode
+from vwa.app.common import ROOT, file_hash, native_path
+from vwa.ui.quick_app import create_workspace
+from vwa.tuning.tuning_workflow import read_project, verified_result
+from vwa.formats.ustx_tuning import encode
 
 
 assert os.environ.get('VWA_TESTING') == '1'

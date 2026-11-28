@@ -6,14 +6,14 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-from common import app_path, clean_lyrics, extract_bv, load_config, file_hash
-from publication import load_bundle, validate_content
+from vwa.app.common import app_path, clean_lyrics, extract_bv, load_config, file_hash
+from vwa.delivery.publication import load_bundle, validate_content
 from tests.support import ensure_fixture
 import mido
 import numpy as np
-from mdx import Transform
-from midi_merge import merge_voices
-from midi_checks import inspect_midi
+from vwa.preparation.mdx import Transform
+from vwa.formats.midi_merge import merge_voices
+from vwa.formats.midi_checks import inspect_midi
 
 cfg = load_config()
 assert all(Path(cfg[key]).is_relative_to(APP) for key in ('python', 'vocal2midi', 'ffmpeg', 'mdx_model', 'chorus_model', 'publish_browser_executable'))

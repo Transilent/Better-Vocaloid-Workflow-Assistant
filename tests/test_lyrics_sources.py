@@ -5,7 +5,7 @@ import tempfile
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-from lyrics_sources import song_id,parse_lrc,parse_yrc,search,fetch,from_file
+from vwa.preparation.lyrics_sources import song_id,parse_lrc,parse_yrc,search,fetch,from_file
 
 assert song_id('12345')=='12345'
 assert song_id('https://music.163.com/#/song?id=12345')=='12345'

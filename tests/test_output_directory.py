@@ -10,11 +10,11 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-import common
-import cover_art
-import pipeline
+from vwa.app import common
+from vwa.delivery import cover_art
+from vwa.preparation import pipeline
 import yt_dlp
-from publication import load_bundle
+from vwa.delivery.publication import load_bundle
 from tests.support import ensure_fixture
 
 config = common.load_config()

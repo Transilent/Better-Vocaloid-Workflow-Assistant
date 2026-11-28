@@ -14,10 +14,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import preparation_commands as preparation
-from preset_documents import PREPARATION_KEYS, PresetError
-from preset_library import PresetLibrary
-from workflow import DEFAULT_OPTIONS, default_graph
+from vwa.preparation import preparation_commands as preparation
+from vwa.tuning.preset_documents import PREPARATION_KEYS, PresetError
+from vwa.tuning.preset_library import PresetLibrary
+from vwa.preparation.workflow import DEFAULT_OPTIONS, default_graph
 
 
 class PreparationPresetTests(unittest.TestCase):

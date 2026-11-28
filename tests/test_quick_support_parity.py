@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-from workspace_settings import SettingsState, load_update_recovery
+from vwa.state.workspace_settings import SettingsState, load_update_recovery
 
 
 def write_json(path, value, *, padding=0):
@@ -115,11 +115,11 @@ def dynamic_checks():
     if not runtime:
         print('SKIP: dynamic Quick support import requires VWA_TEST_QT6_ROOT')
         return
-    from quick_runtime import configure_quick_runtime
+    from vwa.ui.quick_runtime import configure_quick_runtime
     configure_quick_runtime(APP, runtime, software=True)
     from PySide6.QtCore import QCoreApplication, QObject, Signal
     app = QCoreApplication.instance() or QCoreApplication([])
-    import quick_support as qs
+    from vwa.ui import quick_support as qs
 
     with tempfile.TemporaryDirectory(prefix='vwa-quick-support-dynamic-', dir=APP / 'work') as value:
         root = Path(value)

@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-import bilibili_session as session
-import pipeline
-import common
+from vwa.preparation import bilibili_session as session
+from vwa.preparation import pipeline
+from vwa.app import common
 import yt_dlp
 
 def cookie(name='SESSDATA', value='fixture-session', domain='.bilibili.com', expires=-1):

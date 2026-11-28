@@ -15,10 +15,10 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QtMsg
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from common import ROOT, atomic_json, file_hash, load_config
-from quick_app import create_workspace
-import quick_bridge
-import task_contract
+from vwa.app.common import ROOT, atomic_json, file_hash, load_config
+from vwa.ui.quick_app import create_workspace
+from vwa.ui import quick_bridge
+from vwa.state import task_contract
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use an isolated copy'
 # Exercise the real render/transport worker without playing sound on the user's device.

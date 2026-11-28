@@ -23,11 +23,11 @@ os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
 import numpy as np
-import error_recovery
-import gpu_backend
-import midi_bridge
-import runtime_devices
-import vwa_io
+from vwa.app import error_recovery
+from vwa.app import gpu_backend
+from vwa.formats import midi_bridge
+from vwa.app import runtime_devices
+from vwa.app import vwa_io
 
 
 def _has_qt6() -> bool:
@@ -242,7 +242,7 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         from PySide6.QtCore import QCoreApplication, QEvent, QObject
         from PySide6.QtGui import QGuiApplication
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         app = QGuiApplication.instance() or QGuiApplication([])
         app.setQuitOnLastWindowClosed(False)

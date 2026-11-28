@@ -12,15 +12,15 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QPoin
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
 from PySide6.QtTest import QTest
 
-from common import ROOT, atomic_json, file_hash, native_path
-from operation_diagnostics import close_journal
-from quick_app import create_workspace
+from vwa.app.common import ROOT, atomic_json, file_hash, native_path
+from vwa.app.operation_diagnostics import close_journal
+from vwa.ui.quick_app import create_workspace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ace_tuning import ace_score, editable_ace_score, editable_uf_score, uf_score, wrap_ace
 from test_vpr_tuning import editable_score as editable_vpr_score
 from test_vpr_tuning import project as vpr_score, write_source as write_vpr
 from test_vsqx_tuning import write_fixture as write_vsqx
-import tuning_workflow as workflow
+from vwa.tuning import tuning_workflow as workflow
 
 
 assert os.environ.get('VWA_TESTING') == '1'
@@ -197,7 +197,7 @@ try:
         assert Path(tune.suggestedCandidatePath().toLocalFile())==target
         assert 'Samples' in tune.view['formatNotice']
         render_candidate(output,native,'窗',target)
-        with patch('quick_tuning.QDesktopServices.openUrl',return_value=True) as open_url:
+        with patch('vwa.ui.quick_tuning.QDesktopServices.openUrl',return_value=True) as open_url:
             tune.openCandidate()
             wait('opens same directory copy',lambda:not tune.view['busy'] and open_url.called)
             assert Path(open_url.call_args.args[0].toLocalFile())==target

@@ -20,10 +20,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 assert os.environ.get("BVWA_TESTING") == "1"
 
-import crash_dump
-import operation_diagnostics
-import task_index
-import vwa_config
+from vwa.app import crash_dump
+from vwa.app import operation_diagnostics
+from vwa.state import task_index
+from vwa.app import vwa_config
 
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
@@ -143,10 +143,10 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
         assert len(dumps_json["dumps"]) >= 1
 
 # --- 4. M3: list_diff incremental engine, pure ViewModels, & QML split size verification ---
-import chorus_viewmodel
-import list_diff
-import style_catalog
-import tuning_viewmodel
+from vwa.chorus import chorus_viewmodel
+from vwa.app import list_diff
+from vwa.tuning import style_catalog
+from vwa.tuning import tuning_viewmodel
 
 # Incremental update only (no reset)
 old_rows = [{"id": "a", "v": 1}, {"id": "b", "v": 2}, {"id": "c", "v": 3}]
@@ -188,7 +188,7 @@ import threading
 import time as _time
 sys.path.insert(0, str(APP / "tools"))
 import generate_sbom
-import worker_runner
+from vwa.app import worker_runner
 
 events = []
 res = worker_runner.run_worker_process(

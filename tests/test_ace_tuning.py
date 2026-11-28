@@ -15,10 +15,10 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from ace_tuning import ACEP, UFDATA
-from common import atomic_json, file_hash
-from tuning_timeline import ProjectNotes
-import tuning_workflow as workflow
+from vwa.formats.ace_tuning import ACEP, UFDATA
+from vwa.app.common import atomic_json, file_hash
+from vwa.tuning.tuning_timeline import ProjectNotes
+from vwa.tuning import tuning_workflow as workflow
 
 
 def codecs():
@@ -179,7 +179,7 @@ class AceFormats(unittest.TestCase):
                 'reference_sources': [{'track_index': 0, 'path': str(wav), 'voice': 'lead'}]}
         curves = {name: {'status': 'applied', 'points': [[.5, 0.], [.65, .21], [.88, .15], [1.1, 0.]]}
                   for name in ('tension', 'breathiness')}
-        with patch('vocal_timbre.analyze', return_value={'parameters': curves}):
+        with patch('vwa.tuning.vocal_timbre.analyze', return_value={'parameters': curves}):
             out, report = workflow.apply_project(data, opts, 'acep', cancel=lambda: None, progress=lambda _: None)
         self.assertEqual({row['parameter'] for row in report['curve_changes']}, {'tension', 'breathiness'})
         actual = out['project']['tracks'][0]['patterns'][0]['parameters']
@@ -429,7 +429,7 @@ class AceFormats(unittest.TestCase):
         self.assertTrue(workflow.inspect_project(saved)['candidate_origin']['verified'])
         with self.assertRaises(FileExistsError):
             workflow.export_verified_copy(result,saved)
-        import task_contract
+        from vwa.state import task_contract
         job = self.root/'job'
         job.mkdir()
         atomic_json(job/'request.json',{'source_kind':'local'})

@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import numpy as np
-from mixdown_realtime_session import RealtimeAuditionSession, RealtimeSessionError, _copy_state
+from vwa.mixdown.mixdown_realtime_session import RealtimeAuditionSession, RealtimeSessionError, _copy_state
 
 
 class Renderer:

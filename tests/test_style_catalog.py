@@ -15,11 +15,11 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import tuning_expression_helpers
-import style_catalog
-import style_drafts
-import style_presets
-import workflow
+from vwa.tuning import tuning_expression_helpers
+from vwa.tuning import style_catalog
+from vwa.tuning import style_drafts
+from vwa.tuning import style_presets
+from vwa.preparation import workflow
 
 
 VISIBLE = ('none', 'gentle', 'sad', 'bold')

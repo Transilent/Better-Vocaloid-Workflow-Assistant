@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-import mixdown_eq_math as eq
+from vwa.mixdown import mixdown_eq_math as eq
 
 
 class AnalyticCurveTests(unittest.TestCase):

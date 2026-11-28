@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from mixdown_preview_controller import MixdownPreviewController
+from vwa.mixdown.mixdown_preview_controller import MixdownPreviewController
 
 
 class Player:

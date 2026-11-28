@@ -12,16 +12,16 @@ sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
 import mido
-import check_dependencies
-import common
-import cover_art
-import dependency_profiles
-import pipeline
-import publication
-import workflow
-from artifact_cache import receipt
-from project_exports import export_job, outputs_intact
-from subtitles import midi_cues
+from vwa.preparation import check_dependencies
+from vwa.app import common
+from vwa.delivery import cover_art
+from vwa.app import dependency_profiles
+from vwa.preparation import pipeline
+from vwa.delivery import publication
+from vwa.preparation import workflow
+from vwa.preparation.artifact_cache import receipt
+from vwa.formats.project_exports import export_job, outputs_intact
+from vwa.formats.subtitles import midi_cues
 
 
 def write_solid_png(path, width=1920, height=1080, rgb=(77, 155, 130)):
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
         except ValueError: pass
     # Disabled output must not scan stems or create an exports/audio directory.
     empty = root/'disabled-exports'; empty.mkdir()
-    with patch('project_exports.audio_inputs', side_effect=AssertionError('Audio export was disabled')):
+    with patch('vwa.formats.project_exports.audio_inputs', side_effect=AssertionError('Audio export was disabled')):
         report = export_job(empty, {'project_formats': [], 'audio_formats': []})
         assert report['audio'] == [] and outputs_intact(empty, {'project_formats': [], 'audio_formats': []})
         assert not (empty/'exports/audio').exists()
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
     common.atomic_json(old/'status.json', {'steps': {stage: {'state': 'done',
         'receipt': receipt(old, request, stage, pipeline.requirements(stage, request))}
         for stage in ('metadata', 'download', 'audio')}})
-    with patch.object(pipeline, 'remember_job'), patch('cover_art.direct_urlopen', side_effect=AssertionError('Offline cache connected')):
+    with patch.object(pipeline, 'remember_job'), patch('vwa.delivery.cover_art.direct_urlopen', side_effect=AssertionError('Offline cache connected')):
         reused = pipeline.reuse_download(old, parent=root/'cover-tasks', voice_mode='single')
         reused_state = json.loads((reused/'status.json').read_text(encoding='utf-8'))
         assert set(reused_state['steps']) == {'metadata', 'download', 'audio'}

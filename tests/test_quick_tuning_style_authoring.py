@@ -12,11 +12,11 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QtMsgType, QUr
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from common import ROOT, atomic_json, file_hash
-from quick_app import create_workspace
-from tuning_workflow import read_project
-from ustx_tuning import encode
-import task_contract
+from vwa.app.common import ROOT, atomic_json, file_hash
+from vwa.ui.quick_app import create_workspace
+from vwa.tuning.tuning_workflow import read_project
+from vwa.formats.ustx_tuning import encode
+from vwa.state import task_contract
 
 
 assert os.environ.get('VWA_TESTING') == '1'
@@ -251,7 +251,7 @@ def exercise(root, viewport, scale):
         assert workshop.view['selectedPreset']['sha256'] == entry['sha256']
         assert window.grabWindow().save(str(captures / f'workshop-local-default-{viewport[0]}.png'))
 
-        from quick_workshop import QuickWorkshop
+        from vwa.ui.quick_workshop import QuickWorkshop
         reopened = QuickWorkshop(bridge, tune, bridge.support, tune.worker, root=ROOT)
         reopened.selectTemplate('chinese_opera')
         assert reopened.view['design']['hasLocalDefault']
@@ -331,7 +331,7 @@ def exercise(root, viewport, scale):
             assert Path(draft.view['music_path']) == audio_dir / 'source.wav'
             return {'job': str(job), 'state': 'done', 'message': 'Fixture separation completed'}
 
-        with patch('quick_bridge._run_preparation', separation_fixture):
+        with patch('vwa.ui.quick_bridge._run_preparation', separation_fixture):
             bridge.startPreparation()
             wait('separation results registered', lambda: not bridge.preparationBusy
                  and bridge.preparationTask['state'] == 'done')

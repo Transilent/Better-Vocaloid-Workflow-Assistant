@@ -12,11 +12,11 @@ import soundfile as sf
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QtMsgType, qInstallMessageHandler
 from PySide6.QtGui import QColor, QGuiApplication
 
-from appearance_state import save_appearance
-from chorus_analysis import Features, Suggestion, _timing_match
-from chorus_project import ChorusProject, Phrase, Recording
-from quick_app import create_workspace
-from quick_chorus import QuickChorus
+from vwa.state.appearance_state import save_appearance
+from vwa.chorus.chorus_analysis import Features, Suggestion, _timing_match
+from vwa.chorus.chorus_project import ChorusProject, Phrase, Recording
+from vwa.ui.quick_app import create_workspace
+from vwa.ui.quick_chorus import QuickChorus
 
 APP = Path(__file__).resolve().parents[1]
 QML_DIR = APP / 'src' / 'quick_ui' if (APP / 'src' / 'quick_ui').is_dir() else APP / 'quick_ui'
@@ -133,7 +133,7 @@ class UserExperienceGuardTests(unittest.TestCase):
 
     def test_03_all_pages_render_without_qml_warnings_or_horizontal_overflow(self):
         """Navigate every route at 1280x720@100% and 1920x1080@125%, guarding sidebar layout & page overflow."""
-        import workspace_routes
+        from vwa.state import workspace_routes
 
         expected_sidebar_ids = [
             spec.page_id for spec in sorted(

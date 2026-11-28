@@ -15,15 +15,15 @@ from unittest.mock import patch
 import zipfile
 
 APP = Path(__file__).resolve().parents[1]
-SRC = APP if (APP / 'common.py').is_file() else (APP / 'src')
+SRC = APP if (APP / 'src/vwa/app/common.py').is_file() else (APP / 'src')
 SOURCE_TREE = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import draft_recovery
-import recent_items
-import task_actions_service
-import vwa_io
+from vwa.state import draft_recovery
+from vwa.state import recent_items
+from vwa.state import task_actions_service
+from vwa.app import vwa_io
 
 
 class TestWave0PurePythonJourneys(unittest.TestCase):
@@ -190,7 +190,7 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
 
     def _boot_window(self, tmp_root: Path):
         from PySide6.QtCore import QEvent
-        import quick_app
+        from vwa.ui import quick_app
 
         warnings: list[str] = []
 
@@ -230,8 +230,8 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         import numpy as np
         import soundfile as sf
         import mido
-        from chorus_project import ChorusProject, Recording
-        import quick_chorus
+        from vwa.chorus.chorus_project import ChorusProject, Recording
+        from vwa.ui import quick_chorus
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

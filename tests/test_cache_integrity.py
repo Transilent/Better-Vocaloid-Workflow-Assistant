@@ -13,14 +13,14 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
-import common
-import pipeline
-import task_store
-import workflow
-from vwa_io import SidecarBusy, exclusive_sidecar
-from optional_components import use_ready
-from artifact_cache import receipt, valid_receipt
-from midi_bridge import silent_audio
+from vwa.app import common
+from vwa.preparation import pipeline
+from vwa.state import task_store
+from vwa.preparation import workflow
+from vwa.app.vwa_io import SidecarBusy, exclusive_sidecar
+from vwa.app.optional_components import use_ready
+from vwa.preparation.artifact_cache import receipt, valid_receipt
+from vwa.formats.midi_bridge import silent_audio
 
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as tmp:
     root = Path(tmp)
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         assert signature != common.midi_signature(job, dict(changed, **edit), 'lead'), edit
     # MIDI-only v2 still verifies f0. Its sidecar is checked and participates in
     # backing deduplication even when no editor curve is requested.
-    from artifact_cache import inference_inputs
+    from vwa.preparation.artifact_cache import inference_inputs
     midi_only=dict(changed,project_formats=[],export_pitch=False,
         tools=dict(changed['tools'],vocal2midi=str(APP/'dependencies/vocal2midi2')))
     inputs=inference_inputs(job,midi_only,'lead')

@@ -13,9 +13,9 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import mixdown_export as export
-import mixdown_runtime as runtime
-from audio_mixdown import MixdownCancelled
+from vwa.mixdown import mixdown_export as export
+from vwa.mixdown import mixdown_runtime as runtime
+from vwa.mixdown.audio_mixdown import MixdownCancelled
 
 
 def digest(path):
