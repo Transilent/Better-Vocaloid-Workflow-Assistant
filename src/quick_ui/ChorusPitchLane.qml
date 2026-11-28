@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Controls
+import "core"
 
-Rectangle {
+CoreTimelineCanvas {
     id: lane
     objectName: "chorusPitchLane"
     required property QtObject theme
@@ -39,11 +40,85 @@ Rectangle {
     property var contextNote: null
     property real contextTime: 0
 
-    color: theme.base
-    border.color: theme.line
-    radius: Math.round(7 * theme.scale)
-    clip: true
+    timelineTheme: theme
+    showPlayhead: true
+    enableAudioTransport: true
+    renderPlayhead: false
+    interactionEnabled: false
+    timeStart: Number(view.viewFirst || 0)
+    timeSpan: Math.max(.01, Number(view.viewSpan || 1))
+    timeOrigin: Number(view.first || 0)
+    timeLimit: Number(view.last || 0)
+    timeInset: headerWidth + 1
+    timeRight: width - 1
+    bpm: snapDivision > 0 ? gridTempo.value : 0
+    snapDivision: [0, 4, 8, 16][gridChoice.currentIndex]
+    timeRulerHeight: Math.round(25 * theme.scale)
+    onTimeViewportRequested: (first, span) => controller.viewport(first, span)
+    onPitchScrollRequested: delta => scrollPitch(delta > 0 ? 2 : -2)
     implicitHeight: Math.round(210 * theme.scale)
+    onFindRequested: {
+        noteSearch.visible = true
+        noteSearch.forceActiveFocus(Qt.ShortcutFocusReason)
+        noteSearch.selectAll()
+    }
+    function closePitchSearch() {
+        noteSearch.visible = false
+        lane.forceActiveFocus(Qt.OtherFocusReason)
+    }
+    function cancelPitchSelection() {
+        selectedKeys = []
+        controller.selectPitchNotes([])
+    }
+    ComboBox {
+        id: gridChoice
+        z: 4
+        width: Math.min(94, lane.headerWidth)
+        height: 32
+        font.pixelSize: Math.max(12, lane.theme.fontSm)
+        Accessible.name: lane.t("网格吸附")
+        model: [lane.t("关闭吸附"), "1/4", "1/8", "1/16"]
+    }
+    SpinBox {
+        id: gridTempo
+        z: 4
+        x: lane.timeInset + 4
+        y: lane.timeRulerHeight + 3
+        visible: lane.snapDivision > 0
+        width: 110
+        height: 32
+        value: 120
+        from: 30
+        to: 320
+        editable: true
+        font.pixelSize: Math.max(12, lane.theme.fontSm)
+        Accessible.name: lane.t("每分钟拍数")
+    }
+    TextField {
+        id: noteSearch
+        z: 5
+        visible: false
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 8
+        width: Math.min(232, parent.width - 16)
+        height: 32
+        font.pixelSize: Math.max(12, lane.theme.fontBody)
+        placeholderText: lane.t("搜索歌词…")
+        Keys.onEscapePressed: lane.closePitchSearch()
+        onAccepted: {
+            const query = text.trim().toLocaleLowerCase()
+            if (!query)
+                return
+            const matches = (lane.curve.notes || []).filter(note =>
+                String(note.lyric || note.text || "").toLocaleLowerCase().includes(query))
+            const note = matches.find(item => item.start > lane.controller.position + .001) || matches[0]
+            if (note) {
+                lane.controller.seek(note.start)
+                lane.controller.viewport(note.start - lane.timeSpan * .25, lane.timeSpan)
+            }
+        }
+    }
 
     function t(text) { return quickTranslation.text(text) }
 
@@ -235,7 +310,7 @@ Rectangle {
             // 1. Piano key gutter and pitch grid
             c.fillStyle = lane.theme.raised
             c.fillRect(0, 0, lane.headerWidth, height)
-            c.font = Math.round(11 * lane.theme.scale) + "px sans-serif"
+            c.font = Math.max(12, Math.round(11 * lane.theme.scale)) + "px sans-serif"
             c.textBaseline = "middle"
             const activeDragRow = lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones) : -999
             for (let note = low; note <= high; note++) {
@@ -283,20 +358,20 @@ Rectangle {
 
             // 2. Bound score lane target notes (background MIDI ghost blocks behind vocal notes)
             if (lane.showScoreBg && scoreNotes.length > 0) {
-                c.font = Math.round(10 * lane.theme.scale) + "px sans-serif"
+                c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px sans-serif"
                 for (let i = 0; i < scoreNotes.length; i++) {
                     const sn = scoreNotes[i]
                     const sx = tx(sn.start)
                     const sw = Math.max(4, tx(sn.end) - sx)
                     const sh = Math.max(9, rh * .82)
                     const sy = py(sn.pitch) - sh / 2
-                    c.fillStyle = lane.theme.success
+                    c.fillStyle = lane.midiCurveColor
                     c.globalAlpha = .16
                     c.fillRect(sx, sy, sw, sh)
                     c.globalAlpha = .78
-                    c.strokeStyle = lane.theme.success
+                    c.strokeStyle = lane.midiCurveColor
                     c.lineWidth = 1.25
-                    c.setLineDash([4, 3])
+                    c.setLineDash(lane.midiCurveDash)
                     c.strokeRect(sx + .5, sy + .5, Math.max(1, sw - 1), Math.max(1, sh - 1))
                     c.setLineDash([])
                     const label = sn.lyric ? sn.lyric : lane.noteShortName(sn.pitch)
@@ -385,7 +460,7 @@ Rectangle {
                         noteText += " " + (shownOffset > 0 ? "+" : "") + shownOffset + "¢"
                     c.fillStyle = lane.theme.text
                     c.globalAlpha = sel ? .98 : .86
-                    c.font = Math.round(10 * lane.theme.scale) + "px sans-serif"
+                    c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px sans-serif"
                     c.fillText(noteText, x1 + (isRisk ? 7 : 6), targetY)
                 }
 
@@ -401,58 +476,27 @@ Rectangle {
             c.globalAlpha = 1
 
             // 4. Raw vocal F0 (dashed) and compiled rendered pitch curve (solid)
-            function drawCurve(values, color, thick, dashed, applyDrag) {
-                c.strokeStyle = color
-                c.lineWidth = thick
-                c.setLineDash(dashed ? [4, 4] : [])
-                c.beginPath()
-                let pending = true
-                for (let i = 0; i < values.length; i++) {
-                    if (values[i] < 0) {
-                        pending = true
-                        continue
-                    }
+            function drawCurve(values, color, thick, applyDrag) {
+                lane.paintPitchCurve(c, values.length, i => {
+                    if (values[i] < 0)
+                        return null
                     const at = lane.curve.first + i * lane.curve.step
-                    let val = values[i]
+                    let value = values[i]
                     if (applyDrag && lane.draggingNote && Math.abs(lane.dragDeltaSemitones) > 1e-4) {
-                        for (let j = 0; j < notes.length; j++) {
-                            const n = notes[j]
-                            if (lane.isSelected(n) && at >= n.start && at <= n.end) {
-                                val += lane.dragDeltaSemitones
+                        for (const note of notes) {
+                            if (lane.isSelected(note) && at >= note.start && at <= note.end) {
+                                value += lane.dragDeltaSemitones
                                 break
                             }
                         }
                     }
-                    const x = tx(at)
-                    const y = py(val)
-                    if (pending)
-                        c.moveTo(x, y)
-                    else
-                        c.lineTo(x, y)
-                    pending = false
-                }
-                c.stroke()
-                c.setLineDash([])
+                    return Qt.point(tx(at), py(value))
+                }, color, thick, [])
             }
-            drawCurve(source, lane.theme.muted, 1.1, true, false)
-            drawCurve(target, lane.theme.accent, 1.9, false, true)
-
-            // 7. Hand-drawn pitch stroke preview
-            if (lane.stroke.length) {
-                c.strokeStyle = lane.theme.success
-                c.lineWidth = 2.4
-                c.beginPath()
-                for (let i = 0; i < lane.stroke.length; i++) {
-                    const dot = lane.stroke[i]
-                    const x = tx(dot.time)
-                    const y = py(dot.note)
-                    if (i)
-                        c.lineTo(x, y)
-                    else
-                        c.moveTo(x, y)
-                }
-                c.stroke()
-            }
+            drawCurve(source, lane.originalCurveColor, 1.1, false)
+            drawCurve(target, lane.currentCurveColor, 1.9, true)
+            lane.paintPitchCurve(c, lane.stroke.length, i =>
+                Qt.point(tx(lane.stroke[i].time), py(lane.stroke[i].note)), lane.drawnCurveColor, 2.4, [])
             c.restore()
         }
     }
@@ -514,7 +558,7 @@ Rectangle {
             Text {
                 width: parent.width
                 color: lane.theme.error
-                font.pixelSize: Math.round(11 * lane.theme.scale)
+                font.pixelSize: Math.max(12, Math.round(11 * lane.theme.scale))
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 text: lane.t("整轨偏调待核对：") + (trackReviewBanner.rev.reason || "")
@@ -523,7 +567,7 @@ Rectangle {
                 width: parent.width
                 visible: !!(trackReviewBanner.rev.actionHint)
                 color: lane.theme.text
-                font.pixelSize: Math.round(10 * lane.theme.scale)
+                font.pixelSize: Math.max(12, Math.round(10 * lane.theme.scale))
                 wrapMode: Text.Wrap
                 text: lane.t("建议：") + (trackReviewBanner.rev.actionHint || "")
             }
@@ -574,7 +618,7 @@ Rectangle {
                 id: infoLabel
                 width: Math.min(implicitWidth, hoverPill.implicitWidth - 10)
                 color: lane.theme.text
-                font.pixelSize: Math.round(11 * lane.theme.scale)
+                font.pixelSize: Math.max(12, Math.round(11 * lane.theme.scale))
                 font.weight: (hoverPill.isHigh || hoverPill.isMed) ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
                 text: {
@@ -594,7 +638,7 @@ Rectangle {
                 width: Math.min(implicitWidth, Math.round(360 * lane.theme.scale))
                 visible: !!(lane.hoveredNote && lane.hoveredNote.reviewReason)
                 color: hoverPill.isHigh ? lane.theme.error : lane.theme.attention
-                font.pixelSize: Math.round(10 * lane.theme.scale)
+                font.pixelSize: Math.max(12, Math.round(10 * lane.theme.scale))
                 wrapMode: Text.Wrap
                 text: lane.hoveredNote && lane.hoveredNote.reviewReason
                     ? (lane.t("原因：") + lane.t(lane.hoveredNote.reviewReason)) : ""
@@ -603,7 +647,7 @@ Rectangle {
                 width: Math.min(implicitWidth, Math.round(360 * lane.theme.scale))
                 visible: !!(lane.hoveredNote && lane.hoveredNote.reviewHint)
                 color: lane.theme.muted
-                font.pixelSize: Math.round(10 * lane.theme.scale)
+                font.pixelSize: Math.max(12, Math.round(10 * lane.theme.scale))
                 wrapMode: Text.Wrap
                 text: lane.hoveredNote && lane.hoveredNote.reviewHint
                     ? (lane.t("建议：") + lane.t(lane.hoveredNote.reviewHint)) : ""
@@ -625,7 +669,7 @@ Rectangle {
             id: dragLabel
             anchors.centerIn: parent
             color: lane.theme.text
-            font.pixelSize: Math.round(11 * lane.theme.scale)
+            font.pixelSize: Math.max(12, Math.round(11 * lane.theme.scale))
             font.weight: Font.DemiBold
             text: {
                 const targetM = lane.dragAnchorMidi + lane.dragDeltaSemitones
@@ -678,7 +722,7 @@ Rectangle {
             y: 0
             width: 1
             height: parent.height
-            visible: px >= -1 && px <= parent.width + 1
+            visible: lane.showPlayhead && px >= -1 && px <= parent.width + 1
             Rectangle {
                 x: 0
                 y: 0
@@ -719,8 +763,8 @@ Rectangle {
             property real panStartLow: 48
 
             function at(x) { return lane.view.viewFirst + Math.max(0, Math.min(1, x / Math.max(1, width))) * lane.view.viewSpan }
-            function dot(x, y) {
-                return {time: at(x), note: lane.highNote + .5 - Math.max(0, Math.min(1, y / Math.max(1, height)))
+            function dot(x, y, modifiers) {
+                return {time: lane.snapToGrid(at(x), modifiers), note: lane.highNote + .5 - Math.max(0, Math.min(1, y / Math.max(1, height)))
                     * (lane.highNote - lane.lowNote + 1)}
             }
             function commitSelection(keys) {
@@ -732,38 +776,12 @@ Rectangle {
             onEntered: { lane.hoverX = mouseX; lane.hoverY = mouseY }
             onExited: { lane.hoverX = -1; lane.hoverY = -1; lane.hoveredNote = null; plot.requestPaint() }
 
-            onWheel: wheel => {
-                const dy = wheel.angleDelta.y
-                const dx = wheel.angleDelta.x
-                if (wheel.modifiers & Qt.ControlModifier) {
-                    if (dy !== 0)
-                        lane.controller.zoomViewportAt(dy > 0 ? .8 : 1.25, at(wheel.x))
-                    wheel.accepted = true
-                    return
-                }
-                if ((wheel.modifiers & Qt.ShiftModifier) || (Math.abs(dx) > Math.abs(dy) && dx !== 0)) {
-                    const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy
-                    if (delta !== 0)
-                        lane.controller.panViewport((-delta / 120) * lane.view.viewSpan * .14)
-                    wheel.accepted = true
-                    return
-                }
-                if (wheel.modifiers & Qt.AltModifier) {
-                    if (dy !== 0)
-                        lane.zoomPitch(dy > 0 ? .85 : 1.18, dot(wheel.x, wheel.y).note)
-                    wheel.accepted = true
-                    return
-                }
-                if (dy !== 0) {
-                    lane.scrollPitch(dy > 0 ? 2 : -2)
-                    wheel.accepted = true
-                }
-            }
+            onWheel: wheel => wheel.accepted = lane.trackWheel(wheel, wheel.x + lane.timeInset)
 
             onPressed: mouse => {
                 pressX = mouse.x
                 pressY = mouse.y
-                startTime = at(mouse.x)
+                startTime = lane.snapToGrid(at(mouse.x), mouse.modifiers)
                 dragged = false
                 pressedNote = null
                 panning = false
@@ -789,7 +807,7 @@ Rectangle {
 
                 lane.controller.setFollowHold(true)
                 if (lane.drawing) {
-                    lane.stroke = [dot(mouse.x, mouse.y)]
+                    lane.stroke = [dot(mouse.x, mouse.y, mouse.modifiers)]
                     return
                 }
                 if (lane.splitting) {
@@ -840,7 +858,7 @@ Rectangle {
                     const dxPx = mouse.x - panLastX
                     panLastX = mouse.x
                     if (Math.abs(dxPx) >= 1)
-                        lane.controller.panViewport(-dxPx * lane.view.viewSpan / Math.max(1, width))
+                        lane.dragTimeViewport(lane.timeStart, dxPx, lane.timeSpan)
                     const deltaSemis = Math.round((mouse.y - panStartY) / Math.max(6, lane.rowHeight()))
                     const span = lane.highNote - lane.lowNote
                     const nextLow = Math.max(24, Math.min(96 - span, panStartLow + deltaSemis))
@@ -853,7 +871,7 @@ Rectangle {
                     return
                 }
                 if (lane.drawing) {
-                    lane.stroke = lane.stroke.concat([dot(mouse.x, mouse.y)])
+                    lane.stroke = lane.stroke.concat([dot(mouse.x, mouse.y, mouse.modifiers)])
                     return
                 }
                 if (lane.splitting)
@@ -866,7 +884,7 @@ Rectangle {
                         lane.dragMouseX = mouse.x
                         lane.dragMouseY = mouse.y
                         const rawDelta = (pressY - mouse.y) / Math.max(1, lane.rowHeight())
-                        const snap = lane.view.pitchSnap && !(mouse.modifiers & Qt.AltModifier)
+                        const snap = lane.view.pitchSnap && lane.snapAllowed(mouse.modifiers)
                         lane.dragDeltaSemitones = snap
                             ? (Math.round(lane.dragAnchorMidi + rawDelta) - lane.dragAnchorMidi)
                             : rawDelta
@@ -891,9 +909,9 @@ Rectangle {
                 }
                 if (mouse.button === Qt.RightButton)
                     return
-                const end = at(mouse.x)
+                const end = lane.snapToGrid(at(mouse.x), mouse.modifiers)
                 if (lane.drawing) {
-                    const captured = lane.stroke.concat([dot(mouse.x, mouse.y)])
+                    const captured = lane.stroke.concat([dot(mouse.x, mouse.y, mouse.modifiers)])
                     lane.stroke = []
                     lane.controller.drawPitch(captured)
                     return

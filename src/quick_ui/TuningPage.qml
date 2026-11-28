@@ -135,74 +135,10 @@ Item {
         return false
     }
 
-    Shortcut {
-        objectName: "tuningUndoShortcut"
-        sequence: "Ctrl+Z"
-        context: Qt.WindowShortcut
-        autoRepeat: false
-        enabled: page.visible && !page.busy && boolOr(page.view.canUndoRegions, false)
-            && !timelineRoll.gestureType && !parameterLane.gesture
-            && !page.focusBlocksEditorShortcut(page.Window.activeFocusItem)
-        onActivated: page.controller.undoRegions()
-    }
-
-    Shortcut {
-        objectName: "tuningRedoShortcut"
-        sequence: "Ctrl+Y"
-        context: Qt.WindowShortcut
-        autoRepeat: false
-        enabled: page.visible && !page.busy && boolOr(page.view.canRedoRegions, false)
-            && !timelineRoll.gestureType && !parameterLane.gesture
-            && !page.focusBlocksEditorShortcut(page.Window.activeFocusItem)
-        onActivated: page.controller.redoRegions()
-    }
-
-    Shortcut {
-        objectName: "tuningRedoShiftShortcut"
-        sequence: "Ctrl+Shift+Z"
-        context: Qt.WindowShortcut
-        autoRepeat: false
-        enabled: page.visible && !page.busy && boolOr(page.view.canRedoRegions, false)
-            && !timelineRoll.gestureType && !parameterLane.gesture
-            && !page.focusBlocksEditorShortcut(page.Window.activeFocusItem)
-        onActivated: page.controller.redoRegions()
-    }
-
-    Shortcut {
-        objectName: "tuningDeleteRegionShortcut"
-        sequence: "Delete"
-        context: Qt.WindowShortcut
-        autoRepeat: false
-        enabled: page.visible && !page.busy && page.textOf(page.view.selectedRegion).length > 0
-            && !timelineRoll.gestureType && !parameterLane.gesture
-            && !page.focusBlocksEditorShortcut(page.Window.activeFocusItem)
-        onActivated: page.controller.removeSelectedRegion()
-    }
-
-    Shortcut {
-        sequence: "Ctrl+F"
-        enabled: page.visible && page.hasSource && !page.busy && !lyricBatchDialog.visible && !issuesDialog.visible
-        onActivated: { lyricSearch.forceActiveFocus(Qt.ShortcutFocusReason); lyricSearch.selectAll() }
-    }
-
-    Shortcut {
-        objectName: "tuningEscapeShortcut"
-        sequence: "Escape"
-        context: Qt.WindowShortcut
-        autoRepeat: false
-        enabled: page.visible && !page.focusBlocksEditorShortcut(page.Window.activeFocusItem)
-            && (page.editorFocus || page.hasRange || !!timelineRoll.gestureType || !!parameterLane.gesture)
-        onActivated: {
-            if (parameterLane.gesture)
-                parameterLane.resetPointer()
-            else if (timelineRoll.gestureType)
-                timelineRoll.clearGesture()
-            else if (page.hasRange)
-                timelineRoll.clearSelection()
-            else
-                page.editorFocus = false
-        }
-    }
+    readonly property bool timelineShortcutReady: visible
+        && !focusBlocksEditorShortcut(page.Window.activeFocusItem)
+    readonly property bool timelineEditShortcutReady: timelineShortcutReady && !busy
+        && !timelineRoll.gestureType && !parameterLane.gesture
 
     function editNoteField(key, value) {
         const note = currentNote
@@ -1527,6 +1463,26 @@ Item {
                             notes: page.notes
                             regions: page.regions
                             compact: page.stacked
+                            undoEnabled: page.timelineEditShortcutReady && page.boolOr(page.view.canUndoRegions, false)
+                            redoEnabled: page.timelineEditShortcutReady && page.boolOr(page.view.canRedoRegions, false)
+                            deleteEnabled: page.timelineEditShortcutReady && page.textOf(page.view.selectedRegion).length > 0
+                            findEnabled: page.visible && page.hasSource && !page.busy && !lyricBatchDialog.visible && !issuesDialog.visible
+                            escapeEnabled: page.timelineShortcutReady
+                                && (page.editorFocus || page.hasRange || !!timelineRoll.gestureType || !!parameterLane.gesture)
+                            onUndoRequested: page.controller.undoRegions()
+                            onRedoRequested: page.controller.redoRegions()
+                            onDeleteRequested: page.controller.removeSelectedRegion()
+                            onFindRequested: { lyricSearch.forceActiveFocus(Qt.ShortcutFocusReason); lyricSearch.selectAll() }
+                            onEscapeRequested: {
+                                if (parameterLane.gesture)
+                                    parameterLane.resetPointer()
+                                else if (timelineRoll.gestureType)
+                                    timelineRoll.clearGesture()
+                                else if (page.hasRange)
+                                    timelineRoll.clearSelection()
+                                else
+                                    page.editorFocus = false
+                            }
                             inspectionTime: parameterLane.inspectionTime
                             inspectPointer: parameterLane.visible
                             onNoteFocused: if (!page.editorFocus) page.inspectorTab = "note"

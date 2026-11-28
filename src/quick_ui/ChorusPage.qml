@@ -111,13 +111,6 @@ FocusScope {
         && page.view.take.role === "vocal"
 
     Shortcut {
-        objectName: "chorusSpace"
-        sequence: "Space"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady
-        onActivated: page.controller.togglePlay()
-    }
-    Shortcut {
         sequence: "F"
         context: Qt.WindowShortcut
         enabled: page.shortcutReady
@@ -218,24 +211,6 @@ FocusScope {
         context: Qt.WindowShortcut
         enabled: page.pitchShortcutReady && pitchLane.hasNotes
         onActivated: page.controller.focusNextReviewNote()
-    }
-    Shortcut {
-        sequences: [StandardKey.Delete, "Backspace"]
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.resetPitchNotes([], false)
-    }
-    Shortcut {
-        sequences: [StandardKey.Undo]
-        context: Qt.WindowShortcut
-        enabled: page.visible && page.view.undo && !page.textFocus(page.Window.activeFocusItem)
-        onActivated: page.controller.undo()
-    }
-    Shortcut {
-        sequences: [StandardKey.Redo]
-        context: Qt.WindowShortcut
-        enabled: page.visible && page.view.redo && !page.textFocus(page.Window.activeFocusItem)
-        onActivated: page.controller.redo()
     }
     Shortcut {
         sequences: [StandardKey.Save]
@@ -975,6 +950,17 @@ FocusScope {
                     theme: page.theme
                     controller: page.controller
                     view: page.view
+                    transportEnabled: page.shortcutReady
+                    undoEnabled: page.shortcutReady && page.view.undo
+                    redoEnabled: page.shortcutReady && page.view.redo
+                    deleteEnabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
+                    findEnabled: page.pitchShortcutReady
+                    escapeEnabled: deleteEnabled
+                    onTransportRequested: page.controller.togglePlay()
+                    onUndoRequested: page.controller.undo()
+                    onRedoRequested: page.controller.redo()
+                    onDeleteRequested: page.controller.resetPitchNotes([], false)
+                    onEscapeRequested: cancelPitchSelection()
                     headerWidth: canvasColumn.laneHeaderWidth
                     Layout.fillWidth: true
                     Layout.fillHeight: true

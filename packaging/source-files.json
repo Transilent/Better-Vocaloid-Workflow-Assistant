@@ -172,6 +172,8 @@
     "src/quick_ui/RoformerRuntimeBar.qml",
     "src/quick_ui/DiagnosticsDialog.qml",
     "src/quick_ui/Main.qml",
+    "src/quick_ui/core/WorkspaceTheme.qml",
+    "src/quick_ui/core/CoreTimelineCanvas.qml",
     "src/quick_ui/PreparationPage.qml",
     "src/quick_ui/ResultsPage.qml",
     "src/quick_ui/SettingsPage.qml",

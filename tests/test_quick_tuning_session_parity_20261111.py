@@ -301,12 +301,13 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     qml = qml_path.read_text(encoding='utf-8')
     for marker in ('tuningResumeSession', 'tuningReloadProject', 'tuningChooseSessionLocation',
                    'tuningEditorFocus', 'tuningOpenTask', 'reloadLatestTuningDraft',
-                   'saveTuningDraftRevision', 'tuningUndoShortcut', 'tuningRedoShortcut',
-                   'tuningRedoShiftShortcut', 'tuningDeleteRegionShortcut', 'tuningEscapeShortcut'):
+                   'saveTuningDraftRevision', 'onUndoRequested', 'onRedoRequested',
+                   'onDeleteRequested', 'onEscapeRequested'):
         assert marker in qml, marker
     assert 'sequence: "F11"' not in qml
     assert 'showFullScreen' not in qml
-    assert 'Ctrl+Z' in qml and 'Ctrl+Y' in qml and 'Ctrl+Shift+Z' in qml
+    canvas = (APP / 'src/quick_ui/core/CoreTimelineCanvas.qml').read_text(encoding='utf-8')
+    assert all(key in canvas for key in ('Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z'))
     assert 'focusBlocksEditorShortcut' in qml
     assert 'page.Window.activeFocusItem' in qml
     assert 'TextInput' in qml and 'SpinBox' in qml and 'ComboBox' in qml

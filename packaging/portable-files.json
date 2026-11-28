@@ -538,6 +538,14 @@
       "source": "src/quick_ui/RoformerRuntimeBar.qml"
     },
     {
+      "file": "src/quick_ui/core/CoreTimelineCanvas.qml",
+      "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
+    },
+    {
+      "file": "src/quick_ui/core/WorkspaceTheme.qml",
+      "source": "src/quick_ui/core/WorkspaceTheme.qml"
+    },
+    {
       "file": "src/quick_ui/Main.qml",
       "source": "src/quick_ui/Main.qml"
     },
