@@ -12,21 +12,10 @@ import time
 from typing import Any, Mapping
 
 from common import ROOT, load_config
+from publication_draft_service import BILIBILI, _PublicationState, _read_json, _text
 
-BILIBILI = 'bilibili'
 BROWSER_STATUS_FILENAME = BILIBILI + '_上传状态.json'
 _MAX_BROWSER_STATUS_BYTES = 64 * 1024
-
-
-def _text(value: Any) -> str:
-    return value if isinstance(value, str) else ''
-
-
-def _read_json(path: Path, limit: int = 2 * 1024 * 1024) -> Any:
-    path = Path(path)
-    if path.stat().st_size > limit:
-        raise ValueError(f'{path.name} 文件过大。')
-    return json.loads(path.read_text(encoding='utf-8'))
 
 
 @dataclass
@@ -43,6 +32,11 @@ class _BrowserSession:
     checks: dict[str, bool] = field(default_factory=dict)
     returncode: int | None = None
     started_ns: int = 0
+
+
+@dataclass
+class BrowserPublicationState(_PublicationState):
+    browser: _BrowserSession = field(default_factory=_BrowserSession)
 
 
 def browser_root_path(owner: Any) -> Path:

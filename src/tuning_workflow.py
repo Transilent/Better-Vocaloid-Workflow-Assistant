@@ -49,8 +49,7 @@ SCHEMA=1
 COMMIT_SCHEMA=1
 _LOCKS={};_LOCK_GUARD=threading.Lock()
 CONTRIBUTORS=('tuning_workflow.py','tuning_engine.py','vocal_expression.py','vocal_timbre.py',
- 'expression_component.py','expression_calibration.py','calibration_refinement.py','calibration_workflow.py',
- 'calibration_session.py','style_presets.py','style_catalog.py','expression_controls.py','style_pitch.py','common.py',
+ 'expression_component.py','tuning_expression_helpers.py','style_presets.py','style_catalog.py','style_pitch.py','common.py',
  'tuning_execution.py','tuning_preset_documents.py','preset_documents.py','tuning_project_identity.py','svp_tuning.py',
  'tuning_clock.py','tuning_native.py','tuning_native_pitch.py','tuning_sources.py',
  'ustx_tuning.py','vpr_tuning.py','vocaloid_pitch.py')
@@ -305,9 +304,11 @@ def _check_source(root,spec):
 def _dependencies(options,format):
     contributors=CONTRIBUTORS+('ace_tuning.py',) if format in ('acep','ufdata') else CONTRIBUTORS
     if format=='vsqx':
-        contributors+=('vsqx_tuning.py','agent_pronunciation.py')
+        contributors+=('vsqx_tuning.py',)
+    if options.get('reference_calibration'):
+        contributors+=('expression_calibration.py','calibration_refinement.py','calibration_session.py')
     if EDITOR_OPTION_KEYS.intersection(options):
-        contributors+=('tuning_score_edits.py','agent_style.py')
+        contributors+=('tuning_score_edits.py','project_io.py','vwa_io.py')
         if format in ('vpr','vsqx'):
             from vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
             contributors+=('vocaloid_english.py', 'preparation_languages.py')

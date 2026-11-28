@@ -1,6 +1,7 @@
 """Zero-cycle atomic JSON, file locking, hashing, safe tree checks, and cancellation helpers."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import datetime as dt
 import errno
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 import uuid
 import weakref
 
@@ -346,3 +348,136 @@ def resilient_tempdir(parent=None, prefix: str = 'vwa-', *, stale_seconds: float
         yield folder
     finally:
         safe_rmtree(folder)
+
+
+def canonical_json(
+    value: Any,
+    *,
+    pretty: bool = False,
+    error_message: str = "值必须只包含有限的 JSON 数据。",
+    error_factory: Callable[[Exception], Exception] | None = None,
+) -> str:
+    """Serialize *value* to deterministic JSON, rejecting NaN/Infinity."""
+    options: dict[str, Any] = {
+        "ensure_ascii": False,
+        "allow_nan": False,
+        "sort_keys": True,
+    }
+    if pretty:
+        options["indent"] = 2
+    else:
+        options["separators"] = (",", ":")
+    try:
+        text = json.dumps(value, **options)
+    except (TypeError, ValueError, UnicodeError, RecursionError) as error:
+        if error_factory is not None:
+            raise error_factory(error) from error
+        raise ValueError(error_message) from error
+    if pretty:
+        text += "\n"
+    return text
+
+
+def canonical_json_bytes(
+    value: Any,
+    *,
+    pretty: bool = False,
+    error_message: str = "值必须只包含有限的 JSON 数据。",
+    error_factory: Callable[[Exception], Exception] | None = None,
+) -> bytes:
+    """Serialize *value* to deterministic UTF-8 JSON bytes."""
+    return canonical_json(
+        value,
+        pretty=pretty,
+        error_message=error_message,
+        error_factory=error_factory,
+    ).encode("utf-8")
+
+
+def json_digest(
+    value: Any,
+    *,
+    error_message: str = "值必须只包含有限的 JSON 数据。",
+) -> str:
+    """Return the SHA-256 hex digest of *value*'s canonical JSON encoding."""
+    return hashlib.sha256(canonical_json_bytes(value, error_message=error_message)).hexdigest()
+
+
+REMEDIATION={
+    'monophonic_overlap':['vwa_score_review','vwa_score_patch_plan','vwa_workflow_rebind_score'],
+    'export_converter_rejected':['vwa_workflow_rebind_score','vwa_score_review'],
+    'style_region_overlap':['vwa_context_read','vwa_style_plan'],
+    'lyric_alignment_broken':['vwa_lyrics_review','vwa_score_patch_plan'],
+    'model_missing':['vwa_preparation_plan'],
+    'preparation_stage_missing':['vwa_jobs_get','vwa_preparation_reuse_plan'],
+    'retry_requires_rebind':['vwa_workflow_rebind_score'],
+    'stale_artifact':['vwa_artifacts_inspect'],
+    'stale_workflow':['vwa_workflow_clone'],
+    'workflow_conflict':['vwa_workflow_get'],
+    'workflow_closed':['vwa_workflow_clone'],
+    'pitch_source_missing':['vwa_jobs_get','vwa_preparation_reuse_plan','vwa_reference_import'],
+    'pitch_source_unverified':['vwa_artifacts_inspect','vwa_reference_import'],
+    'pitch_source_incomplete':['vwa_jobs_get','vwa_preparation_start'],
+    'pitch_track_mapping_required':['vwa_score_read','vwa_reference_import','vwa_exports_plan'],
+    'continuous_pitch_not_preserved':['vwa_exports_plan','vwa_workflow_get'],
+}
+
+
+def error_payload(error):
+    message = str(error)
+    code = getattr(error, 'code', None) or 'business_error'
+    if code in ('business_error','invalid_request'):
+        if '整音符对齐后风格片段' in message and '重叠' in message:
+            code = 'style_region_overlap'
+        elif 'LibreSVIP 无法导入' in message or 'Notes overlapped near bar' in message:
+            code = 'export_converter_rejected'
+    result = {
+        'code': code,
+        'message': message,
+        'component': getattr(error, 'component', None) or 'vwa',
+        'retryable': bool(getattr(error, 'retryable', False)),
+        'remediation': getattr(error, 'remediation', None) or REMEDIATION.get(code, []),
+    }
+    if isinstance(getattr(error, 'details', None), dict):
+        result['details'] = error.details
+    return result
+
+
+def publish_without_overwrite(temporary: Path, target: Path) -> bool:
+    """Publish a prepared file exclusively and return whether it won the name."""
+    target_io = Path(native_path(target))
+    temporary_io = Path(native_path(temporary))
+    target_io.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(str(temporary_io), str(target_io))
+        return True
+    except FileExistsError:
+        return False
+    except OSError as error:
+        if os.name == "nt" and getattr(error, "winerror", None) not in (1, 5, 17, 32, 33, 50, 1142):
+            raise
+        if os.name == "nt":
+            try:
+                os.rename(str(temporary_io), str(target_io))
+                return True
+            except FileExistsError:
+                return False
+        # POSIX rename would replace an existing path. Fall back to an exclusive
+        # create and copy rather than weakening the no-overwrite contract.
+        try:
+            descriptor = os.open(str(target_io), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return False
+        try:
+            with os.fdopen(descriptor, "wb") as output, temporary_io.open("rb") as source:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    output.write(block)
+                output.flush()
+                os.fsync(output.fileno())
+            return True
+        except BaseException:
+            try:
+                target_io.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise

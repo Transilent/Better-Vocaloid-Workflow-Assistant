@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from common import native_path
+from vwa_io import publish_without_overwrite as _publish_without_overwrite
 
 
 class MediaError(ValueError):
@@ -225,42 +226,6 @@ def audio_info(path: Any) -> dict[str, Any]:
             raise MediaError("media_duration_invalid", "音频时长无效。", details={"path": str(source)})
     info.update(path=str(source), bytes=_io_path(source).stat().st_size)
     return info
-
-
-def _publish_without_overwrite(temporary: Path, target: Path) -> bool:
-    target_io = _io_path(target)
-    temporary_io = _io_path(temporary)
-    target_io.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(str(temporary_io), str(target_io))
-        return True
-    except FileExistsError:
-        return False
-    except OSError as error:
-        if os.name == "nt" and getattr(error, "winerror", None) not in (1, 5, 17, 32, 33, 50, 1142):
-            raise
-        if os.name == "nt":
-            try:
-                os.rename(str(temporary_io), str(target_io))
-                return True
-            except FileExistsError:
-                return False
-        # POSIX rename would replace an existing path. Fall back to an exclusive
-        # create and copy rather than weakening the no-overwrite contract.
-        try:
-            descriptor = os.open(str(target_io), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            return False
-        try:
-            with os.fdopen(descriptor, "wb") as output, temporary_io.open("rb") as source:
-                for block in iter(lambda: source.read(_CHUNK), b""):
-                    output.write(block)
-                output.flush(); os.fsync(output.fileno())
-            return True
-        except BaseException:
-            try: target_io.unlink(missing_ok=True)
-            except OSError: pass
-            raise
 
 
 def copy_media_exclusive(source_path: Any, target_path: Any, *,

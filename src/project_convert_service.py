@@ -440,8 +440,8 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
 
 
 def _inspect_midi_project(path: Path) -> dict[str, Any]:
-    """Fast pure-Python MIDI inspection via agent_score.read_score."""
-    from agent_score import read_score
+    """Inspect MIDI using the same score reader as the chorus workbench."""
+    from project_io import read_score
 
     parsed = read_score(path)
     spec = SPECS_BY_ID['mid']
@@ -474,7 +474,7 @@ def _inspect_midi_project(path: Path) -> dict[str, Any]:
         })
         vocal_index += 1
 
-    tempo_rows = [{'bpm': float(row['bpm'])} for row in parsed.get('tempos', []) if 'bpm' in row]
+    tempo_rows = parsed['timing']['tempo_events']
     return {
         'path': strip_extended_prefix(path),
         'fileName': path.name,

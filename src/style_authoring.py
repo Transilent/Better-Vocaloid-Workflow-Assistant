@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 import numpy as np
 
 from common import file_hash, native_path
-from expression_controls import STYLE_CONTROL_NAMES
+from tuning_expression_helpers import STYLE_CONTROL_NAMES
 from preset_documents import (CONTRACTS, STYLE_PITCH_CAPABILITY, STYLE_PITCH_CONTRACT, STYLE_PITCH_MAX_CENTS,
                               STYLE_ACTION_BOUNDS, STYLE_NOTE_FIELDS, STYLE_PHRASE_FIELDS, STYLE_STRUCTURE_CAPABILITY,
                               STYLE_STRUCTURE_CONTRACT, active_style_action, encode_document,
@@ -387,7 +387,7 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, revie
     if not pitch:
         return loudness, {}, evidence
 
-    from calibration_workflow import _infer_pitch
+    from tuning_expression_helpers import _infer_pitch
     result = _infer_pitch(path, cancel, progress, window=window)
     grid = offset + window[0] + np.arange(len(result.midi_pitch)) * result.time_step_seconds
     midi = np.where(result.midi_pitch > 0., result.midi_pitch, np.nan)

@@ -2,11 +2,9 @@
 import http.cookiejar
 import io
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
-import time
 import urllib.error
 from unittest.mock import patch
 
@@ -22,6 +20,13 @@ def cookie(name='SESSDATA', value='fixture-session', domain='.bilibili.com', exp
 
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as folder:
     root = Path(folder)
+    cookie_file = root / 'cookies.txt'
+    cookie_file.write_bytes((
+        '# Netscape HTTP Cookie File\r\n'
+        '#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tfixture-session\r\n'
+        '.bilibili.com\tTRUE\t/\tTRUE\t1\texpired\tfixture-expired\r\n'
+        '.evilbilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tfixture-other-site\r\n'
+    ).encode('utf-8-sig'))
     with patch.object(session, 'ROOT', root):
         (root / 'config.json').write_text('{"ffmpeg":"relative/ffmpeg.exe","other":42}')
         session.save_options(use_login=True, timeout=50, retries=5)
@@ -42,16 +47,29 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
             session.read_cookies()
             raise AssertionError('Corrupted session accepted')
         except ValueError as error:
-            assert '重新登录' in str(error) and 'not-valid' not in str(error)
-        assert not session.save_cookies([]) and not session.session_path().exists()
-        with patch.object(session, 'refresh_from_profile') as refresh:
-            try:
-                session.download_cookies({'use_login': True})
-                raise AssertionError('Opted-in download silently lost authentication')
-            except ValueError as error:
-                assert '登录' in str(error)
-            refresh.assert_called_once()
+            assert '重新导入' in str(error) and 'not-valid' not in str(error)
+        session.session_path().unlink()
+        try:
+            session.download_cookies({'use_login': True})
+            raise AssertionError('Opted-in download silently lost authentication')
+        except ValueError as error:
+            assert '导入登录文件' in str(error)
         assert session.filtered([cookie(expires=1), cookie(value='bad\r\nheader')]) == []
+        session.import_cookie_file(cookie_file)
+        assert session.read_cookies() == [cookie()]
+        imported = session.session_path().read_bytes()
+        for contents in (
+            '# Netscape HTTP Cookie File\ninvalid-line-with-fixture-secret\n',
+            '# HTTP Cookie File\n.evilbilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tfixture-secret\n',
+        ):
+            invalid = root / 'invalid-cookies.txt'
+            invalid.write_text(contents, encoding='utf-8')
+            try:
+                session.import_cookie_file(invalid)
+                raise AssertionError('Unusable cookie file was accepted')
+            except ValueError as error:
+                assert '登录' in str(error) and 'fixture-secret' not in str(error)
+            assert session.session_path().read_bytes() == imported
 
     for bad in ({'use_login': 'yes'}, {'timeout': 0}, {'retries': 50}):
         try:
@@ -62,7 +80,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
 
     tools = {'bilibili_download': {'use_login': True, 'timeout': 50, 'retries': 2}}
     payload = json.dumps({'code': 0, 'data': {'title': 'Fixture'}}).encode()
-    with patch.object(session, 'download_cookies', return_value=[cookie()]), \
+    with patch.object(session, 'ROOT', root), \
          patch.object(pipeline, 'direct_urlopen', side_effect=[urllib.error.URLError('offline'), io.BytesIO(payload)]) as opening, \
          patch.object(pipeline.time, 'sleep'):
         assert pipeline.get_view('BV1000000000', tools)['title'] == 'Fixture'
@@ -83,7 +101,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
             assert any(c.name == 'SESSDATA' for c in self.cookiejar)
             (root / 'video/source.mp4').write_bytes(b'fixture' * 200)
             return {'title': 'Fixture', 'requested_formats': [{'height': 1080}, {'acodec': 'aac'}]}
-    with patch.object(session, 'download_cookies', return_value=[cookie()]), \
+    with patch.object(session, 'ROOT', root), \
          patch.object(yt_dlp, 'YoutubeDL', Downloader), \
          patch.object(session, 'verify_login', return_value=True) as login_checked, \
          patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'fixture'}):
@@ -95,7 +113,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
     assert 'fixture-session' not in (root / 'download-report.json').read_text()
     report['authenticated'] = False
     (root/'download-report.json').write_text(json.dumps(report), encoding='utf-8')
-    with patch.object(session, 'download_cookies', return_value=[cookie()]), \
+    with patch.object(session, 'ROOT', root), \
          patch.object(yt_dlp, 'YoutubeDL', Downloader), patch.object(session, 'verify_login', return_value=True), \
          patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'fixture'}):
         pipeline.download(root, {'url': 'https://www.bilibili.com/video/BV1000000000/', 'tools': tools})
@@ -112,19 +130,4 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
                 except ValueError as error:
                     assert '重新登录' in str(error)
 
-    # Real headless Chromium: profile cookies -> DPAPI snapshot, no network or UI.
-    from playwright.sync_api import sync_playwright
-    from publish_browser import browser_options
-    with patch.object(session, 'ROOT', root), sync_playwright() as browser:
-        profile = root / 'cache/publish-browser/bilibili'
-        profile.mkdir(parents=True)
-        context = browser.chromium.launch_persistent_context(str(profile), **browser_options(True))
-        context.add_cookies([cookie(expires=int(time.time())+86400)])
-        assert session.capture(context)
-        context.close()
-        session.session_path().unlink()
-    with patch.object(session, 'ROOT', root):
-        session.refresh_from_profile()
-        assert any(c['name'] == 'SESSDATA' for c in session.read_cookies())
-
-print('PASS: opt-in Bilibili auth, DPAPI, scoped cookies, timeout/retries, authenticated downloader and real headless profile reuse')
+print('PASS: local Bilibili login-file import, DPAPI, cookie scope, retries and authenticated downloader')

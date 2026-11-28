@@ -67,8 +67,7 @@ def _ensure_export_runtime() -> bool:
         Path('C:/vwa/workspace/preview/vwa/dependencies/export'),
     ):
         if str(candidate) and (candidate / 'libresvip/core/lyric_phoneme/japanese/vocaloid_xsampa.py').is_file():
-            if not (APP / 'dependencies/export/libresvip/__init__.py').is_file():
-                os.environ['VWA_EXPORT_RUNTIME'] = str(candidate)
+            os.environ['VWA_EXPORT_RUNTIME'] = str(candidate)
             return True
     return False
 

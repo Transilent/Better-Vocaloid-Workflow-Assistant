@@ -56,6 +56,9 @@ import vwa_io
 
 def _ensure_export_runtime() -> bool:
     import project_convert_service as svc
+    bundled_export = APP / 'dependencies/export'
+    if (bundled_export / 'libresvip/__init__.py').is_file():
+        os.environ['VWA_EXPORT_RUNTIME'] = str(bundled_export)
     if svc.export_runtime_available():
         return True
     preview_export = Path('C:/vwa/workspace/preview/vwa/dependencies/export')

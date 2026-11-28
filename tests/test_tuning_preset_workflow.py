@@ -261,7 +261,7 @@ class TuningPresetWorkflowTests(unittest.TestCase):
             time = np.arange(100) / 100
             phase = (time % .5) * 2
             midi = np.where(time < .5, 60., 64.) - .44 * np.exp(-((phase - .116) / .08)**2)
-            with patch('calibration_workflow._infer_pitch', return_value=SimpleNamespace(
+            with patch('tuning_expression_helpers._infer_pitch', return_value=SimpleNamespace(
                     midi_pitch=midi, time_step_seconds=.01)):
                 pitched = analyze_reference(source, 0, (.125, 1.125), audio=wav, audio_zero=.125, pitch=True)
             self.assertEqual(pitched['report']['pitch_notes'], 2)

@@ -575,7 +575,6 @@ def run(platform, bundle=None, headless=False, login_only=False):
         stop_path.unlink(missing_ok=True)
         atomic_json(output / (platform + "_helper.json"), {"pid": os.getpid(), "bundle": str(output)})
         atomic_json(profile / "active.json", {"pid": os.getpid(), "bundle": str(output)})
-        last_capture = [0.]
 
         def update(state, checks=None, message=""):
             if checks is None and status_path.exists():
@@ -593,13 +592,6 @@ def run(platform, bundle=None, headless=False, login_only=False):
         def check():
             if stop_path.exists():
                 raise InterruptedError("已停止浏览器任务。")
-            if platform == 'bilibili' and time.monotonic() - last_capture[0] >= 2:
-                last_capture[0] = time.monotonic()
-                try:
-                    from bilibili_session import capture
-                    capture(context)
-                except Exception as exc:
-                    _LOG.debug("bilibili session capture on close ignored: %s", exc)  # Closing a browser must still release its profile lock.
             if inspect_path.exists():
                 inspect_path.unlink()
                 atomic_json(output / (platform + "_DOM诊断.json"), diagnose_page(page))

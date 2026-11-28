@@ -4,86 +4,14 @@ import json
 import math
 from pathlib import Path
 import hashlib
-import re
 
 from expression_controls import calibration_controls
+from tuning_expression_helpers import (
+    calibration_identity, check_render_digest, expected_render_digests, read_profile, score_identity,
+)
 
 CONTROLS = calibration_controls()
 SCHEMA = 1
-
-
-def score_identity(track, data):
-    notes=[{key:n.get(key,'' if key in ('lyrics','phonemes') else 0) for key in ('onset','duration','pitch','lyrics','phonemes')}
-           for n in track.get('mainGroup',{}).get('notes',[])]
-    parameters=track.get('mainGroup',{}).get('parameters',{})
-    values = [notes, data.get('time',{}).get('tempo'),
-              track.get('mainRef', {}).get('blickOffset', 0), track.get('mainRef',{}).get('pitchOffset',0),
-              {name:parameters[name] for name in ('pitchDelta','vibratoEnv') if name in parameters}]
-    return hashlib.sha256(json.dumps(values,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-
-
-def calibration_identity(value):
-    return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,
-                                     separators=(',',':'),allow_nan=False).encode('utf-8')).hexdigest()
-
-
-def read_profile(path, *, require_audio=True):
-    path = Path(path).resolve()
-    data = json.loads(path.read_text(encoding='utf-8-sig'))
-    if path.parent.name=='profiles' and path.parent.parent.name=='calibration-bindings':
-        if not isinstance(data,dict) or 'preset_sha256' not in data or calibration_identity(data)!=path.stem:
-            raise ValueError('本机校准绑定文件已改变，请检查或重新关联试音目录。')
-    if not isinstance(data,dict) or data.get('schema')!=SCHEMA or not isinstance(data.get('tracks'),dict) or not data['tracks']:
-        raise ValueError('声库校准配置格式无效。')
-    result = copy.deepcopy(data)
-    if result.get('fit_strategy','detailed') not in ('detailed','preserve','match'):
-        raise ValueError('校准拟合方式无效。')
-    for voice, row in result['tracks'].items():
-        if voice not in ('lead','backing','vocals') or not isinstance(row,dict):
-            raise ValueError('声库校准声部无效。')
-        if row.get('render_channel_mode','standard') not in ('standard','sv-extra','sv-isolated'):
-            raise ValueError('校准配置中的气声输出方式无效。')
-        if (not isinstance(row.get('score_sha256'),str) or not re.fullmatch('[a-f0-9]{64}',row['score_sha256'])
-                or not isinstance(row.get('database'),dict) or not isinstance(row['database'].get('name'),str)
-                or not row['database']['name'].strip() or not isinstance(row.get('voice',{}),dict)):
-            raise ValueError('校准配置缺少音符身份或目标声库。')
-        probes = row.get('probes')
-        if not isinstance(probes,list) or not 1<=len(probes)<=len(CONTROLS):
-            raise ValueError('校准配置需要 1–6 个参数试音。')
-        names = []
-        for probe in probes:
-            name = probe.get('parameter') if isinstance(probe,dict) else None
-            step = probe.get('step') if isinstance(probe,dict) else None
-            if name not in CONTROLS or name in names or type(step) not in (int,float) or not math.isfinite(step):
-                raise ValueError('参数试音名称或数值无效。')
-            lo,hi,neutral,_ = CONTROLS[name]
-            if abs(step)<1e-6 or not lo<=neutral+step<=hi:
-                raise ValueError('参数试音超出有效范围。')
-            names.append(name)
-        for entry,key,hash_key in [(row,'baseline','baseline_sha256')]+[(probe,'audio','sha256') for probe in probes]:
-            value=entry.get(key)
-            if not isinstance(value,str) or not value.strip(): raise ValueError('校准音频路径为空。')
-            if ('preset_sha256' in result or hash_key in entry) and (
-                    not isinstance(entry.get(hash_key),str) or not re.fullmatch('[a-f0-9]{64}',entry[hash_key])):
-                raise ValueError('校准预设缺少有效的试音摘要。')
-            audio=(path.parent/value).resolve()
-            if require_audio and not audio.is_file():
-                raise FileNotFoundError('缺少校准试音：'+audio.name+'。请先在同一声库中渲染校准工程。')
-            entry[key]=str(audio)
-    return result
-
-
-def expected_render_digests(spec):
-    return {path: digest for row in spec['tracks'].values()
-            for path,digest in [(row['baseline'],row.get('baseline_sha256')),
-                                *((probe['audio'],probe.get('sha256')) for probe in row['probes'])]
-            if digest is not None}
-
-
-def check_render_digest(path,digest,expected):
-    if expected is not None and digest!=expected:
-        raise ValueError('试音文件内容与校准预设不匹配：'+Path(path).name)
-    return digest
 
 
 def signature(path):
@@ -366,7 +294,7 @@ def apply_project(data, sources, profile, strength=.6, cancel=lambda:None, cache
             report['written_points']={name:len(track['mainGroup']['parameters'][name]['points'])//2 for name in curves}
         report['voice']=voice;report['strategy']=strategy;reports.append(report)
     if finalize:
-        from calibration_refinement import finalize_expression
+        from tuning_expression_helpers import finalize_expression
         density=finalize_expression(output,mode=density_mode,cancel=cancel)
         deferred=[]
         for track,report in zip(vocals,reports):

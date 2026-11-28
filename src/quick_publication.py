@@ -10,7 +10,6 @@ user action on the platform page.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
 import json
 import math
 import os
@@ -34,15 +33,8 @@ import publication_browser_service as _browser_svc
 import publication_draft_service as _draft_svc
 import quick_results
 
-from publication_browser_service import (
-    BILIBILI,
-    BROWSER_STATUS_FILENAME,
-    _BrowserSession,
-    _MAX_BROWSER_STATUS_BYTES,
-    _read_json,
-    _text,
-)
 from publication_draft_service import (
+    BILIBILI,
     BILIBILI_COVER_RATIOS,
     BILIBILI_COVER_SIZES,
     COVER_LABELS,
@@ -61,18 +53,19 @@ from publication_draft_service import (
     _MAX_DRAFT_BYTES,
     _PlatformDraft,
     _PreviewRequest,
-    _PublicationState,
     _Snapshot,
     _TAG_SPLIT,
     _check_stop,
     _inspect_bundle,
     _optional_json,
+    _read_json,
     _same_path,
     _sniff_image,
     _song_title,
     _stat_stamp,
     _tags,
     _tags_text,
+    _text,
 )
 
 
@@ -116,7 +109,7 @@ class QuickPublication(QObject):
         self._worker = worker
         self._closed = False
         self._lock = threading.RLock()
-        self._state = _PublicationState()
+        self._state = _browser_svc.BrowserPublicationState()
         self._active_kind = ''
         self._cancel_requested = False
         self._restoring_saved = False
@@ -197,7 +190,7 @@ class QuickPublication(QObject):
                 original = self._cached_original_cover(job_path)
                 source_stamp = self._source_stamp(job_path, video.path, original)
 
-                next_state = _PublicationState()
+                next_state = _browser_svc.BrowserPublicationState()
                 next_state.job = str(job_path)
                 next_state.video = str(video.path)
                 next_state.video_ref = video
@@ -462,7 +455,7 @@ class QuickPublication(QObject):
                 original = self._cached_original_cover(job_path)
                 title = _text((info or {}).get('title'))
                 preferred = f'【翻唱】{_song_title(title)}' if _song_title(title) else ''
-                next_state = _PublicationState()
+                next_state = _browser_svc.BrowserPublicationState()
                 next_state.job = str(job_path)
                 next_state.source_ready = not source_problem
                 next_state.source_problem = source_problem
@@ -743,7 +736,7 @@ class QuickPublication(QObject):
                 info = publication.read_source_info(job_path)
             except (OSError, ValueError):
                 info = None
-        next_state = _PublicationState()
+        next_state = _browser_svc.BrowserPublicationState()
         next_state.job = str(job_path) if job_path is not None else ''
         next_state.video = str(Path(publication.clean_path(video_data.get('path', ''))).resolve())
         next_state.selected_platforms = tuple(item for item in PLATFORMS if item in content)
@@ -1447,7 +1440,7 @@ class QuickPublication(QObject):
                 self._notice('B站填写会话已关闭，请重新打开并填写。')
                 return False
             source_session = self._state.browser
-            session = _BrowserSession(
+            session = _browser_svc._BrowserSession(
                 mode=source_session.mode, output=source_session.output,
                 control_bundle=source_session.control_bundle,
                 state=source_session.state, message=source_session.message,
@@ -1964,7 +1957,8 @@ class QuickPublication(QObject):
         _draft_svc.mark_stale(self._state, reason)
 
     def _recompute_locked(self):
-        self._view = _draft_svc.recompute_state(self._owner, self._state, self._active_kind)
+        _draft_svc.recompute_state(self._state, self._active_kind)
+        self._view = self._recompute_view_locked()
 
     def _platform_handoffs_view_locked(self):
         return _draft_svc.platform_handoffs_view(self._state)
@@ -1973,7 +1967,11 @@ class QuickPublication(QObject):
         return _draft_svc.review_view(self._state)
 
     def _recompute_view_locked(self):
-        return _draft_svc.build_view(self._owner, self._state, self._active_kind)
+        view = _draft_svc.build_view(self._state, self._active_kind,
+                                     include_platform_details=self._state.browser.state != 'idle')
+        if 'selectedPlatforms' in view:
+            view['browserSession'] = self._browser_view_locked()
+        return view
 
     def _actions_locked(self):
         return _draft_svc.actions_view(self._state)

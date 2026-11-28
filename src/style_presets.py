@@ -21,7 +21,7 @@ import sys
 _MODULE_ROOT = Path(__file__).resolve().parent
 if str(_MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(_MODULE_ROOT))
-from expression_controls import STYLE_CONTROL_NAMES, control_limits
+from tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
 import style_catalog as style_registry
 from style_helpers import (
     DETAIL_DEFAULTS, PHRASE_GAP, _curve, _note_spans, _phrases, _range_gate,
@@ -391,7 +391,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
     """
     import numpy as np
     from vocal_expression import TempoMap
-    from calibration_refinement import density_settings,finalize_expression,_serialized_position
+    from tuning_expression_helpers import density_settings, finalize_expression, _serialized_position
     if pitch_enabled is None:
         pitch_enabled = pitch_default(preset)
     preset,strength,_=settings({'performance_style':preset,'style_strength':strength,'style_pitch':pitch_enabled})

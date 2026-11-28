@@ -694,6 +694,10 @@
       "source": "src/project_io.py"
     },
     {
+      "file": "project_score_reader.py",
+      "source": "src/project_score_reader.py"
+    },
+    {
       "file": "vocal_expression.py",
       "source": "src/vocal_expression.py"
     },
@@ -1220,6 +1224,10 @@
     {
       "file": "expression_controls.py",
       "source": "src/expression_controls.py"
+    },
+    {
+      "file": "tuning_expression_helpers.py",
+      "source": "src/tuning_expression_helpers.py"
     },
     {
       "file": "mixdown_contract.py",

@@ -1,4 +1,4 @@
-"""Opt-in download authentication from VWA's own Bilibili browser profile."""
+"""Opt-in Bilibili download authentication from a local cookies.txt export."""
 import base64
 import http.cookiejar
 import json
@@ -6,7 +6,7 @@ import math
 import time
 from pathlib import Path
 
-from common import ROOT, atomic_json, direct_urlopen, load_config
+from common import ROOT, atomic_json, direct_urlopen, load_config, native_path
 
 BILIBILI_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -47,7 +47,10 @@ def filtered(cookies):
     for cookie in cookies:
         if not isinstance(cookie, dict):
             continue
-        domain = cookie.get('domain', '').lower()
+        domain = cookie.get('domain', '')
+        if not isinstance(domain, str):
+            continue
+        domain = domain.lower()
         host = domain.lstrip('.')
         if host != 'bilibili.com' and not host.endswith('.bilibili.com'):
             continue
@@ -56,7 +59,8 @@ def filtered(cookies):
         if (not isinstance(name, str) or not name or not isinstance(value, str)
                 or not isinstance(path, str) or not path.startswith('/')
                 or any(c in name + value + path + domain for c in '\r\n\x00')
-                or type(expires) not in (int, float) or not math.isfinite(expires)
+                or type(expires) not in (int, float)
+                or (type(expires) is float and not math.isfinite(expires))
                 or (expires > 0 and expires <= time.time())):
             continue
         result.append({**cookie, 'domain': domain})
@@ -73,10 +77,9 @@ def save_cookies(cookies):
     cookies = filtered(cookies)
     path = session_path()
     if not any(c['name'] == 'SESSDATA' and c['value'] for c in cookies):
-        path.unlink(missing_ok=True)
         return False
     encoded = json.dumps(cookies, separators=(',', ':')).encode('utf-8')
-    # Avoid rewriting an unchanged session on every browser polling cycle.
+    # Avoid rewriting an unchanged local record.
     if path.is_file():
         try:
             if read_cookies() == cookies:
@@ -105,34 +108,34 @@ def read_cookies():
             raise ValueError('session format')
         return filtered(cookies)
     except Exception:
-        raise ValueError('B站登录状态不可读取，请在助手中重新登录。') from None
+        raise ValueError('无法读取 B 站登录状态，请重新导入 B 站登录文件。') from None
 
 
-def capture(context):
-    return save_cookies(context.cookies(['https://www.bilibili.com/',
-                                         'https://member.bilibili.com/']))
-
-
-def refresh_from_profile():
-    """Import an existing dedicated profile once, without opening a visible UI."""
-    from browser_runtime import browser_options, restore_migrated_session
-    from playwright.sync_api import sync_playwright
-    from process_control import job_lock
-    profile = ROOT / 'cache/publish-browser/bilibili'
-    if not (profile / 'Default').is_dir():
-        raise ValueError('请先点击“登录 B站”，在专用窗口完成登录后关闭窗口。')
+def import_cookie_file(path):
+    """Read a Netscape cookies.txt file and save only the valid Bilibili entries."""
+    rows = []
     try:
-        with job_lock(profile), sync_playwright() as browser:
-            context = browser.chromium.launch_persistent_context(str(profile), **browser_options(True))
-            try:
-                restore_migrated_session(context, profile)
-                capture(context)
-            finally:
-                context.close()
-    except ValueError:
-        raise
-    except Exception:
-        raise ValueError('无法读取助手的B站登录状态。请关闭登录或上传窗口后重试，必要时重新登录。') from None
+        with Path(native_path(path)).open(encoding='utf-8-sig') as source:
+            header = source.readline().strip()
+            if header not in ('# Netscape HTTP Cookie File', '# HTTP Cookie File'):
+                raise ValueError('unexpected cookie file header')
+            for line in source:
+                line = line.rstrip('\r\n')
+                http_only = line.startswith('#HttpOnly_')
+                if not line or (line.startswith('#') and not http_only):
+                    continue
+                domain, subdomains, cookie_path, secure, expires, name, value = (
+                    line.removeprefix('#HttpOnly_').split('\t'))
+                if subdomains not in ('TRUE', 'FALSE') or secure not in ('TRUE', 'FALSE'):
+                    raise ValueError('invalid cookie flags')
+                domain = ('.' if subdomains == 'TRUE' else '') + domain.lstrip('.')
+                rows.append({'domain': domain, 'name': name, 'value': value, 'path': cookie_path,
+                             'expires': int(expires or '0') or -1, 'secure': secure == 'TRUE',
+                             'httpOnly': http_only})
+    except (OSError, ValueError, OverflowError):
+        raise ValueError('无法读取这个登录文件，请选择浏览器导出的 cookies.txt。') from None
+    if not save_cookies(rows):
+        raise ValueError('文件中没有可用的 B 站登录信息，请在浏览器登录后重新导出。')
 
 
 def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None):
@@ -168,10 +171,7 @@ def download_cookies(settings):
         return []
     cookies = read_cookies()
     if not any(c['name'] == 'SESSDATA' and c['value'] for c in cookies):
-        refresh_from_profile()
-        cookies = read_cookies()
-    if not any(c['name'] == 'SESSDATA' and c['value'] for c in cookies):
-        raise ValueError('B站登录已失效或尚未完成，请重新登录后继续；也可取消“使用登录状态”。')
+        raise ValueError('找不到可用的 B 站登录信息。请导入登录文件，或关闭下载登录。')
     return cookies
 
 
@@ -208,5 +208,5 @@ def verify_login(cookies, timeout=30):
     with direct_urlopen(request, timeout=timeout) as response:
         payload = json.loads(response.read(1024**2))
     if payload.get('code') != 0 or not payload.get('data', {}).get('isLogin'):
-        raise ValueError('B站登录已失效，请重新登录后继续；也可取消“下载使用B站登录状态”。')
+        raise ValueError('B 站登录已失效。请在浏览器重新登录并导入登录文件，或关闭下载登录。')
     return True

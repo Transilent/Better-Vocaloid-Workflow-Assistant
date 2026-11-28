@@ -15,16 +15,8 @@ from typing import Any, Callable, Mapping
 from common import ROOT, atomic_json, file_hash, load_config
 from i18n import tr
 import publication
-from publication_browser_service import (
-    BILIBILI,
-    BROWSER_STATUS_FILENAME,
-    _BrowserSession,
-    _MAX_BROWSER_STATUS_BYTES,
-    _read_json,
-    _text,
-    browser_view,
-)
 
+BILIBILI = 'bilibili'
 XIAOHONGSHU = 'xiaohongshu'
 PLATFORMS = (BILIBILI, XIAOHONGSHU)
 PLATFORM_LABELS = {BILIBILI: 'B站', XIAOHONGSHU: '小红书'}
@@ -41,6 +33,17 @@ _HEX_ID = re.compile(r'^[a-f0-9]{32}$')
 _HEX_SHA = re.compile(r'^[a-f0-9]{64}$')
 _MAX_DRAFT_BYTES = 256 * 1024
 _TAG_SPLIT = re.compile(r'[\s,，、]+')
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ''
+
+
+def _read_json(path: Path, limit: int = 2 * 1024 * 1024) -> Any:
+    path = Path(path)
+    if path.stat().st_size > limit:
+        raise ValueError(f'{path.name} 文件过大。')
+    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def _default_local_url(path: Any) -> str:
@@ -241,7 +244,6 @@ class _PublicationState:
     platform_errors: dict[str, str] = field(default_factory=dict)
     cover_ratio: str = '16:9'
     cover_variants: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    browser: _BrowserSession = field(default_factory=_BrowserSession)
     source_drift: bool = False
     bundle_only: bool = False
     task_choices: list[dict[str, Any]] = field(default_factory=list)
@@ -730,7 +732,7 @@ def actions_view(state: _PublicationState) -> dict[str, str]:
     }
 
 
-def build_view(owner: Any, state: _PublicationState, active_kind: str) -> dict[str, Any]:
+def build_view(state: _PublicationState, active_kind: str, *, include_platform_details=False) -> dict[str, Any]:
     draft = state.draft()
     view = {
         'step': int(state.step),
@@ -763,8 +765,7 @@ def build_view(owner: Any, state: _PublicationState, active_kind: str) -> dict[s
         'bundleOnly': bool(state.bundle_only),
         'review': review_view(state),
     }
-    if (state.job or state.bundle or state.browser.state != 'idle'
-            or state.selected_platforms != (BILIBILI,)):
+    if state.job or state.bundle or include_platform_details or state.selected_platforms != (BILIBILI,):
         selected = list(state.selected_platforms)
         view.update({
             'selectedPlatforms': selected,
@@ -773,12 +774,11 @@ def build_view(owner: Any, state: _PublicationState, active_kind: str) -> dict[s
             'coverRatio': state.cover_ratio,
             'coverVariants': copy.deepcopy(state.cover_variants.get(BILIBILI, [])),
             'handoffs': platform_handoffs_view(state),
-            'browserSession': browser_view(owner, state, active_kind),
         })
     return view
 
 
-def recompute_state(owner: Any, state: _PublicationState, active_kind: str) -> dict[str, Any]:
+def recompute_state(state: _PublicationState, active_kind: str) -> None:
     state.busy = bool(active_kind)
     validation = prepare_problem(state)
     declaration = bundle_declaration_problem(state)
@@ -796,7 +796,6 @@ def recompute_state(owner: Any, state: _PublicationState, active_kind: str) -> d
         state.bundle and not state.busy and not state.bundle_stale)
     if state.bundle_stale or (state.verified and declaration):
         state.verified = False
-    return build_view(owner, state, active_kind)
 
 
 def source_stamp(job: Path, video: Path, cover: Path | None) -> tuple:

@@ -1,8 +1,7 @@
 """Pure read-only project/media loaders and inspection helpers shared across layers.
 
-This leaf module deliberately avoids importing workflow/orchestration layers
-(pipeline, task_contract, tuning_workflow, project_exports, publication,
-calibration_session) so every upper layer can depend on it without cycles.
+This module provides read-only score and project access without importing
+workflow or orchestration code.
 """
 from __future__ import annotations
 
@@ -17,12 +16,13 @@ import re
 import subprocess
 from typing import Any
 
-from agent_primitives import json_digest as _json_digest
 from common import app_path, file_hash, load_config, native_path
+from project_score_reader import read_score as read_score
 import style_catalog
 from svp_tuning import Layout
 from tuning_clock import ProjectClock, SV_QUARTER as _SV_QUARTER
 from tuning_native import NativeProject
+from vwa_io import json_digest as _json_digest
 
 STYLE_ADAPTERS = {
     'ustx': 'ustx_tuning',
@@ -155,30 +155,6 @@ def read_ustx(path):
 
 def voices_for(request):
     return ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
-
-
-def context_requested(request):
-    """Inspect optional settings before importing the independent context layer."""
-    enabled = request.get('context_enabled', False)
-    if type(enabled) is not bool:
-        raise ValueError('context_enabled必须为布尔值。')
-    plan = request.get('context_plan')
-    if plan is not None and (not isinstance(plan, str) or not plan.strip()):
-        raise ValueError('context_plan必须为非空计划文件路径。')
-    return enabled or plan is not None
-
-
-def retained_signature(job, request, *, adapter_file=None):
-    spec = request['retained_expression']
-    job = Path(job).resolve()
-    if file_hash(job / 'audio/source.wav') != spec['source_audio_sha256']:
-        raise ValueError('当前音乐与原参数的来源不同，无法保留参数。')
-    for row in spec['tracks'].values():
-        path = (job / row['file']).resolve()
-        if not path.is_relative_to(job) or file_hash(path) != row['sha256']:
-            raise ValueError('待保留的参数工程缺失或已改变，已停止导出。')
-    target_adapter = Path(adapter_file) if adapter_file is not None else Path(__file__).with_name('calibration_workflow.py')
-    return {'spec': spec, 'adapter': file_hash(target_adapter)}
 
 
 def inspect_video(path, ffmpeg=None, *, require_audio=True):
@@ -568,3 +544,28 @@ def context_for_snapshot(snapshot, geometry=None) -> dict[str, Any]:
         "semantic_model_used": False,
         "local_only": True,
     }
+
+
+def note_components(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group notes joined by positive overlap; adjacent edges stay independent."""
+    components: list[dict[str, Any]] = []
+    for note in sorted(
+        notes,
+        key=lambda row: (
+            row["start_seconds"], row["end_seconds"],
+            row["track_index"], row["note_index"],
+        ),
+    ):
+        start = float(note["start_seconds"])
+        end = float(note["end_seconds"])
+        if components and start < components[-1]["end"] - 1e-9:
+            current = components[-1]
+            current["end"] = max(current["end"], end)
+            current["note_ids"].append(note["note_id"])
+        else:
+            components.append({
+                "start": start,
+                "end": end,
+                "note_ids": [note["note_id"]],
+            })
+    return components

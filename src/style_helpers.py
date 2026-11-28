@@ -69,7 +69,7 @@ def _phrases(track, clock):
 def _curve(curve, *, float_positions=True, track_index=None, channel=None):
     if curve is None:
         return [], []
-    from calibration_refinement import _curve_points
+    from tuning_expression_helpers import _curve_points
 
     parsed = _curve_points(curve, track_index=track_index, channel=channel, source='style')
     if parsed and curve.get('mode', 'cubic') != 'linear':

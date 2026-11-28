@@ -62,7 +62,7 @@ def validate_options(options):
         raise ValueError('工程导出参数无效。')
     from vocal_expression import expression_settings
     expression_settings(result)
-    from calibration_refinement import density_settings
+    from tuning_expression_helpers import density_settings
     density_settings(result)
     from runtime_devices import validate
     validate(result['dml_adapter'], result['cpu_threads'])

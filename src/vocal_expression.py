@@ -4,7 +4,7 @@ import copy
 import json
 import math
 from pathlib import Path
-from expression_controls import STYLE_CONTROL_NAMES, control_labels, control_limits
+from tuning_expression_helpers import STYLE_CONTROL_NAMES, control_labels, control_limits
 from tuning_clock import SV_QUARTER, TempoMap
 from tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
@@ -334,7 +334,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                     reason = SKIP_REASONS.get(measured.get('reason'), '缺少可靠的分析结果')
                     print(f'{title}{CONTROL_NAMES[name]}：{reason}，未生成新曲线，保留已有设置。', flush=True)
     if finalize:
-        from calibration_refinement import finalize_expression
+        from tuning_expression_helpers import finalize_expression
         density = finalize_expression(output, mode=density_mode, cancel=cancel)
         deferred = []
     else:

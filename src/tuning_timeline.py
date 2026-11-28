@@ -9,8 +9,8 @@ from pathlib import Path
 import unicodedata
 from uuid import uuid4
 
-import agent_style
 from preparation_languages import normalize_english_punctuation
+from project_io import context_for_snapshot, note_components
 from style_drafts import DraftStore
 from style_presets import region_settings, time_range_settings
 from svp_tuning import GROUPS_PARTLY_PROTECTED
@@ -170,7 +170,7 @@ class ProjectNotes:
                 farthest = max(farthest, row['end'])
                 ends.append(farthest)
             self._windows[key] = (notes, ends)
-            components = agent_style.note_components([row for row in values if not row.get('read_only_reason')])
+            components = note_components([row for row in values if not row.get('read_only_reason')])
             self._components[key] = components
             self._component_ends[key] = [row['end'] for row in components]
             if notes:
@@ -191,7 +191,7 @@ class ProjectNotes:
             raise ValueError('已核验的工程在交接时发生变化。')
         geometry = score_layout(snapshot.data, snapshot.format)
         project = inspect_project(path, snapshot=snapshot, geometry=geometry)
-        context = agent_style.context_for_snapshot(snapshot, geometry)
+        context = context_for_snapshot(snapshot, geometry)
         editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context)
         return cls(project, context, score_editor=editor, pitch_layer=PitchLayer(snapshot.data, editor, geometry[1]))
 

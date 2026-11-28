@@ -100,7 +100,7 @@ def _curve_changes(before,after,layout,indices):
 
 def _review_calibration_channels(view,sources,profile):
     """A partial measured profile must not silently erase unmeasured authorship."""
-    from expression_calibration import read_profile
+    from tuning_expression_helpers import read_profile
     spec=read_profile(profile)
     for track,source in zip(view['tracks'],sources):
         row=spec['tracks'].get(source['voice'])
@@ -147,7 +147,7 @@ def _review_reference_offsets(data,indices,options):
 
 
 def finalize_project(output,indices,mode,cancel,*,before=None):
-    from calibration_refinement import finalize_expression
+    from tuning_expression_helpers import finalize_expression
     view={'time':output['time'],'tracks':[output['tracks'][i] for i in indices]}
     if before is not None:
         for index, track in enumerate(view['tracks']):
@@ -197,7 +197,7 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
                       'tracks':[],'voicebank_calibrated':False}
     elif mode=='retained':
         from project_io import project_data
-        from calibration_workflow import retain_project
+        from tuning_expression_helpers import retain_project
         tracks=[]
         for row in retained_rows(options,indices):
             cancel();index=row['track_index'];path=Path(row['project']).resolve()
@@ -307,7 +307,7 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
         from common import app_path
         options.update(expression_mode='calibrated',reference_calibration=str(app_path(profile)),dynamics_strength=strength)
     elif retained:
-        from calibration_workflow import retained_signature
+        from tuning_expression_helpers import retained_signature
         retained_signature(Path(job),request)
         voices={}
         for i,row in generated:

@@ -14,7 +14,8 @@ import soundfile as sf
 import calibration_workflow
 import expression_calibration as calibration
 import vocal_expression
-from calibration_workflow import retain_parameters,retain_project
+from calibration_workflow import retain_parameters
+from tuning_expression_helpers import retain_project
 from expression_calibration import CONTROLS
 from vocal_expression import SV_QUARTER as Q
 
@@ -113,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     project=reference_project()
     untouched=copy.deepcopy(project)
     sources=[{'voice':'lead','path':source}]
-    with patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=AssertionError('pure API serialized')):
         transformed,report=vocal_expression.apply_project(project,sources,density_mode='dense',finalize=False)
     assert project==untouched and transformed is not project
@@ -136,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     def count_dumps(*args,**kwargs):
         if kwargs.get('ensure_ascii') is False:serializations.append(1)
         return _real_json_dumps(*args,**kwargs)
-    with patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=count_dumps):
         wrapped_report=vocal_expression.apply_svp(transform_file,sources,density_mode='dense',finalize=False)
     assert transform_file.read_bytes()==serialized(transformed,True)
@@ -188,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     # WORLD/spectral extraction is mocked here because the solver, curve
     # installation, bias cleanup and finalize deferral are the adapter contract.
     with patch.object(calibration,'cached_features',side_effect=fake_features), \
-         patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+         patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(calibration.json,'dumps',side_effect=reject_project_serialization):
         calibrated,fit_report=calibration.apply_project(calibrated_project,calibrated_sources,profile_path,
             density_mode='dense',finalize=False)
@@ -216,7 +217,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     calibration_file.write_bytes(calibration_bytes)
     serializations=[]
     with patch.object(calibration,'cached_features',side_effect=fake_features), \
-         patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+         patch('tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(calibration.json,'dumps',side_effect=count_dumps):
         wrapped_fit=calibration.apply_svp(calibration_file,calibrated_sources,profile_path,
             density_mode='dense',finalize=False)

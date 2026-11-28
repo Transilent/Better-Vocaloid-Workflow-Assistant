@@ -1,6 +1,6 @@
 """Conservative relative timbre cues, not a voicebank's inverse synthesis model."""
 import math
-from expression_controls import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
+from tuning_expression_helpers import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
 
 ALGORITHM_VERSION = 6
 PARAMETERS = TIMBRE_CONTROL_NAMES

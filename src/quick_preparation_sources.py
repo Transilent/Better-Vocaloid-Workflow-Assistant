@@ -196,24 +196,23 @@ class QuickPreparationSources(QObject):
 
     @Slot()
     def refreshDownloadSettings(self):
-        def work(_stop, _send):
-            values = bilibili_session.options()
-            if not values['use_login']:
-                return values, '当前不使用下载登录。'
-            try:
-                available = any(row.get('name') == 'SESSDATA' and row.get('value')
-                                for row in bilibili_session.read_cookies())
-            except (ImportError, OSError, ValueError):
-                available = False
-            return values, ('本机登录可读取；下载时再核验在线状态。' if available else
-                            '本机没有可用的下载登录。请登录，或关闭登录选项。')
+        self._start('network', '正在读取本机下载设置…',
+                    lambda _stop, _send: self._download_settings(), self._apply_download_settings)
 
-        def accept(value):
-            self._network, self._login = value
-            self._network_loaded = True
-            self._message = ''
+    def _download_settings(self):
+        values = bilibili_session.options()
+        if not values['use_login']:
+            return values, '当前不使用下载登录。'
+        try:
+            bilibili_session.download_cookies(values)
+        except (ImportError, OSError, ValueError):
+            return values, '找不到可用的 B 站登录信息。请导入登录文件，或关闭下载登录。'
+        return values, '已找到 B 站登录信息，下载时会检查是否仍然有效。'
 
-        self._start('network', '正在读取本机下载设置…', work, accept)
+    def _apply_download_settings(self, value):
+        self._network, self._login = value
+        self._network_loaded = True
+        self._message = ''
 
     @Slot(bool, int, int)
     def saveDownloadSettings(self, use_login, timeout, retries):
@@ -227,14 +226,22 @@ class QuickPreparationSources(QObject):
             return
         self.refreshDownloadSettings()
 
-    @Slot()
-    def loginDownload(self):
-        if not self.worker.kind:
-            if self.owner.publication.loginBilibili():
-                self._message = '请在专用窗口登录，关闭后刷新本机登录状态。'
-            else:
-                self._message = self.owner.publication.view.get('message') or '未能打开登录会话。'
-            self.changed.emit()
+    @Slot(QUrl)
+    def importDownloadCookies(self, url):
+        if self.worker.kind or not url.isLocalFile():
+            return
+        path = Path(url.toLocalFile())
+
+        def work(_stop, _send):
+            bilibili_session.import_cookie_file(path)
+            return self._download_settings()
+
+        def accept(value):
+            self._apply_download_settings(value)
+            self._message = ('已导入 B 站登录文件。' if self._network['use_login'] else
+                             '已导入 B 站登录文件。勾选使用登录状态并保存，下载时才会使用。')
+
+        self._start('network', '正在导入 B 站登录文件…', work, accept)
 
     @Slot()
     def findDownloads(self):

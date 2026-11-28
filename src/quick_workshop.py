@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from calibration_presets import TYPE as CALIBRATION_TYPE, LocalCalibrationBindings, resolve_trials
 from common import ROOT, atomic_json
 from i18n import tr
-from expression_controls import STYLE_CONTROL_NAMES
+from tuning_expression_helpers import STYLE_CONTROL_NAMES
 from preset_documents import (STYLE_ACTION_BOUNDS, STYLE_STRUCTURE_CONTRACT, STYLE_TIMING_BOUNDS,
                               encode_document, read_regular_bytes)
 from preset_library import PresetLibrary

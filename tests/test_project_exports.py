@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     detailed_path,detailed_signature=project_exports._style_target(job,{**styled,'style_detail':{'onset':.625}},
                                                                    {'sha256':base_hashes['svp']})
     assert detailed_path!=style_path and detailed_signature!=style_signature,'Phase controls must invalidate candidate cache'
-    for dependency in ('style_presets.py','style_pitch.py','calibration_refinement.py','vocal_expression.py','expression_calibration.py'):
+    for dependency in ('style_presets.py','style_pitch.py','tuning_expression_helpers.py','vocal_expression.py'):
         def updated_hash(path):
             value=file_hash(path)
             return value+'-updated' if Path(path).name==dependency else value
@@ -161,24 +161,24 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert info.frames==len(wave) and info.samplerate==44100
     assert outputs_intact(job,request)
     originals={item['file']:(job/item['file']).stat().st_mtime_ns for item in report['projects']['outputs']+report['audio']}
-    with patch('pipeline.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
+    with patch('process_control.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
          patch('project_exports.library',side_effect=AssertionError('Unnecessary project conversion')):
         export_job(job,request)
     (job/'exports/audio/backing.flac').write_bytes(b'broken file')
     assert not outputs_intact(job,request)
-    from pipeline import run_process as real_run_process
+    from process_control import run_process as real_run_process
     commands=[]
     def encode(command,*args,**kwargs):
         commands.append(command)
         return real_run_process(command,*args,**kwargs)
-    with patch('pipeline.run_process',side_effect=encode):
+    with patch('process_control.run_process',side_effect=encode):
         export_job(job,request)
     assert len(commands)==1 and 'backing.pending.flac' in commands[0][-1]
     assert outputs_intact(job,request)
     assert all((job/name).stat().st_mtime_ns==modified for name,modified in originals.items() if name!='exports/audio/backing.flac')
-    added=dict(request,audio_formats=['wav','flac','mp3'])
-    with patch('pipeline.run_process',side_effect=AssertionError('Previously encoded format lost')):
-        export_job(job,added)
+    selected_formats=dict(request,audio_formats=['wav','flac','mp3'])
+    with patch('process_control.run_process',side_effect=AssertionError('Previously encoded format lost')):
+        export_job(job,selected_formats)
     # A user can tune and save the generated SVP in place. Regeneration must
     # preserve those bytes, while leaving unrelated generated outputs alone.
     edited=converters['svp'].load(job/'exports/voices.svp',{'import_pitch':True,'import_instrumental_track':False})
@@ -264,7 +264,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert np.max(np.abs(encoded-original*gain))<2e-7,'Integer export clipped or changed stem balance'
     assert outputs_intact(job,request)
     encoded_stamps={item['file']:(job/item['file']).stat().st_mtime_ns for item in peak_report['audio']}
-    with patch('pipeline.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
+    with patch('process_control.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
         export_job(job,request)
     assert all((job/name).stat().st_mtime_ns==stamp for name,stamp in encoded_stamps.items())
     # A same-song redo must retain the fitted controls while keeping revised

@@ -18,10 +18,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import calibration_refinement
+import tuning_expression_helpers
 import tuning_engine
 from tuning_engine import process_project, settings, sources_for
-from calibration_workflow import retain_project
+from tuning_expression_helpers import retain_project
 
 
 Q = 705600000
@@ -281,7 +281,7 @@ class TuningEngineTests(unittest.TestCase):
             'expression_density': 'original',
         }
         with patch('project_io.project_data', side_effect=fake_project_data), \
-             patch('calibration_workflow.retain_project', side_effect=fake_retain):
+             patch('tuning_expression_helpers.retain_project', side_effect=fake_retain):
             output, report = process_project(data, options)
         self.assertEqual(calls, [(1, 1), (0, 0)])
         self.assertEqual(output['tracks'][2]['mainGroup']['parameters']['loudness']['points'][1], -3.)
@@ -293,8 +293,8 @@ class TuningEngineTests(unittest.TestCase):
     def test_style_pitch_has_one_final_density_and_protects_note_bank_retakes(self):
         data = base_project()
         frozen = copy.deepcopy(data)
-        real_finalize = calibration_refinement.finalize_expression
-        with patch('calibration_refinement.finalize_expression', wraps=real_finalize) as spy:
+        real_finalize = tuning_expression_helpers.finalize_expression
+        with patch('tuning_expression_helpers.finalize_expression', wraps=real_finalize) as spy:
             output, report = process_project(data, {
                 'expression_mode': 'preserve', 'track_indices': [0], 'performance_style': 'power_pop',
                 'style_strength': .6, 'style_pitch': True, 'expression_density': 'dense',
@@ -325,8 +325,8 @@ class TuningEngineTests(unittest.TestCase):
             'technique_strength': .4, 'technique_pitch': False,
             'expression_density': 'dense',
         }
-        with patch('calibration_refinement.finalize_expression',
-                   wraps=calibration_refinement.finalize_expression) as finalizer:
+        with patch('tuning_expression_helpers.finalize_expression',
+                   wraps=tuning_expression_helpers.finalize_expression) as finalizer:
             output, report = process_project(data, options)
         self.assertEqual(finalizer.call_count, 1)
         self.assertEqual(report['stages'], ['primary', 'style', 'density'])
@@ -372,8 +372,8 @@ class TuningEngineTests(unittest.TestCase):
                 'style_technique': 'chinese_opera', 'technique_strength': 0.,
                 'technique_pitch': False, 'expression_density': 'original'}
         with (patch('style_presets.apply_style', side_effect=AssertionError('zero technique invoked')),
-              patch('calibration_refinement.finalize_expression',
-                    wraps=calibration_refinement.finalize_expression) as finalizer):
+              patch('tuning_expression_helpers.finalize_expression',
+                    wraps=tuning_expression_helpers.finalize_expression) as finalizer):
             output, report = process_project(data, zero)
         self.assertEqual(finalizer.call_count, 1)
         self.assertEqual(data, frozen)
@@ -439,7 +439,7 @@ class TuningEngineTests(unittest.TestCase):
                 options={'expression_mode':'preserve','track_indices':[0],'performance_style':preset,
                          'style_strength':.6,'expression_density':'dense'}
                 self.assertTrue(settings(options)['style_pitch'])
-                with patch('calibration_refinement.finalize_expression', wraps=calibration_refinement.finalize_expression) as finalizer:
+                with patch('tuning_expression_helpers.finalize_expression', wraps=tuning_expression_helpers.finalize_expression) as finalizer:
                     output,report=process_project(data,options)
                 self.assertEqual(finalizer.call_count,1)
                 self.assertEqual(report['final_density_passes'],1)
@@ -680,7 +680,7 @@ class TuningEngineTests(unittest.TestCase):
             tracks = [{'voice': 'lead'}, {'voice': 'backing'}]
             with patch.object(tuning_engine, 'process_project', side_effect=fake_process), \
                  patch.object(tuning_engine, 'finalize_project', side_effect=fake_finalize), \
-                 patch('calibration_workflow.retained_signature', side_effect=AssertionError('retained must not override profile')):
+                 patch('tuning_expression_helpers.retained_signature', side_effect=AssertionError('retained must not override profile')):
                 output, details = tuning_engine.legacy_export(data, job, request, tracks)
         self.assertEqual(calls['options']['expression_mode'], 'calibrated')
         self.assertFalse(calls['finalize'])

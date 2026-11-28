@@ -26,10 +26,8 @@ from export_receipts import cached_output, commit_receipt, project_input, projec
 from project_io import (
     AUDIO_FORMATS,
     PROJECT_FORMATS,
-    context_requested,
     library,
     read_ustx,
-    retained_signature,
     validate_export_options as validate_options,
     voices_for,
 )
@@ -42,7 +40,7 @@ def _style_target(job, request, baseline):
     signature=fingerprint(['style-candidate-v3',baseline['sha256'],preset,strength,scope,enabled(request),detail_settings(request.get('style_detail')),
         request.get('expression_density','dense'),
         [file_hash(Path(__file__).with_name(name)) for name in
-         ('tuning_engine.py','style_presets.py','style_pitch.py','calibration_refinement.py','vocal_expression.py','expression_calibration.py')]])
+         ('tuning_engine.py','style_presets.py','style_pitch.py','tuning_expression_helpers.py','vocal_expression.py')]])
     return job/'exports'/f'voices-style-{preset}-{signature[:10]}.svp',signature
 
 
@@ -169,10 +167,6 @@ def outputs_intact(job, request):
     job = Path(job)
     receipts = read_receipts(job)
     try:
-        if context_requested(request):
-            from context_workflow import outputs_intact as context_intact
-            if not context_intact(job, request):
-                return False
         if request.get('project_formats'):
             if vsqx_audio_required(job, request) and not cached_output(job, vsqx_audio_path(job), vsqx_audio_signature(job), receipts):
                 return False
@@ -819,9 +813,6 @@ def export_job(job, request):
     report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':2,
             'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
                               'policy':'shared_peak_headroom','original_wav_preserved':True}}
-    if context_requested(request):
-        from context_workflow import prepare_context
-        report['context'] = prepare_context(job, request)
     atomic_json(job/'exports/report.json',report)
     print('工程与分轨音频导出完成。',flush=True)
     return report
@@ -831,8 +822,6 @@ if __name__=='__main__':
     from style_presets import PRESETS
     parser=argparse.ArgumentParser()
     parser.add_argument('--job',required=True,type=Path)
-    parser.add_argument('--context',action='store_true',help='Prepare context evidence and advisory plan')
-    parser.add_argument('--context-plan',help='Validate an existing context plan without changing project parameters')
     parser.add_argument('--performance-style',choices=tuple(PRESETS))
     parser.add_argument('--style-strength',type=float)
     parser.add_argument('--style-scope',choices=('lead','all_vocals'))
@@ -840,8 +829,6 @@ if __name__=='__main__':
     parser.add_argument('--style-detail',type=json.loads)
     args=parser.parse_args()
     options=json.loads((args.job/'request.json').read_text(encoding='utf-8'))
-    if args.context: options['context_enabled']=True
-    if args.context_plan: options['context_plan']=args.context_plan
     for key in ('performance_style','style_strength','style_scope','style_pitch','style_detail'):
         if getattr(args,key) is not None:options[key]=getattr(args,key)
     export_job(args.job,options)

@@ -184,6 +184,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
             mid = _sample_midi(root / 'demo.mid')
             info_mid = svc.inspect_project_file(mid)
             self.assertEqual(info_mid['format'], 'mid')
+            self.assertEqual(info_mid['tempoSummary'], '116 BPM')
             self.assertEqual(info_mid['totalNotes'], 2)
             self.assertTrue(info_mid['tracks'][0]['hasLyrics'])
 

@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from calibration_refinement import _curve_points
+from tuning_expression_helpers import _curve_points
 from tuning_native import at_path
 from tuning_note_detail import VIBRATO_PATHS
 

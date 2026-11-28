@@ -16,7 +16,7 @@ import urllib.request
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-import agent_errors
+from vwa_io import error_payload
 import bilibili_session
 import common
 import cover_art
@@ -311,7 +311,7 @@ class DirectNetworkTests(unittest.TestCase):
                     pipeline.download(job, {'source_kind': 'bilibili', 'bv': 'BV1000000000',
                                             'url': 'https://www.bilibili.com/video/BV1000000000/', 'tools': {}})
         error = raised.exception
-        payload = agent_errors.error_payload(error)
+        payload = error_payload(error)
         self.assertEqual(payload['code'], 'bilibili_download_failed')
         self.assertTrue(payload['retryable'])
         self.assertEqual(payload['details']['next_action'], 'retry_preparation')

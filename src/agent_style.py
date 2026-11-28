@@ -197,7 +197,7 @@ def _indices(value: Any, track_count: int, *, allow_none: bool) -> list[int] | N
 
 from project_io import (
     _context_unknown, _lyric, _note_is_singing, _preset_catalog, _stable_id,
-    context_for_snapshot,
+    context_for_snapshot, note_components,
 )
 
 
@@ -635,31 +635,6 @@ def _validate_proposal(
 
     normalized.sort(key=lambda row: (row["start"], row["end"]))
     return indices, brief, normalized, selected
-
-
-def note_components(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Group notes joined by positive overlap; adjacent edges stay independent."""
-    components: list[dict[str, Any]] = []
-    for note in sorted(
-        notes,
-        key=lambda row: (
-            row["start_seconds"], row["end_seconds"],
-            row["track_index"], row["note_index"],
-        ),
-    ):
-        start = float(note["start_seconds"])
-        end = float(note["end_seconds"])
-        if components and start < components[-1]["end"] - _EPSILON:
-            current = components[-1]
-            current["end"] = max(current["end"], end)
-            current["note_ids"].append(note["note_id"])
-        else:
-            components.append({
-                "start": start,
-                "end": end,
-                "note_ids": [note["note_id"]],
-            })
-    return components
 
 
 _components = note_components

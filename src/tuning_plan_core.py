@@ -78,7 +78,7 @@ def settings(options):
 
     if "style_pitch" not in options:
         result["style_pitch"] = pitch_default(result["performance_style"])
-    from calibration_refinement import density_settings
+    from tuning_expression_helpers import density_settings
 
     style_settings(result)
     density_settings(result)

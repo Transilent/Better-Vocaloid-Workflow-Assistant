@@ -94,7 +94,7 @@ def preset_context(binding,spec,options,data):
 
 
 def _check_calibrated_project(data,indices,sources,profile):
-    from expression_calibration import read_profile,score_identity
+    from tuning_expression_helpers import read_profile, score_identity
     from tuning_engine import _review_calibration_channels
     spec=read_profile(profile)
     for index,source in zip(indices,sources):
@@ -127,7 +127,7 @@ def dependencies(options,contributors,root):
     profile=options['reference_calibration']
     expected={}
     if profile:
-        from expression_calibration import check_render_digest,expected_render_digests,read_profile
+        from tuning_expression_helpers import check_render_digest, expected_render_digests, read_profile
         spec=read_profile(profile);paths.append(Path(profile))
         expected=expected_render_digests(spec)
         for row in spec['tracks'].values():paths.extend((Path(row['baseline']),*(Path(p['audio']) for p in row['probes'])))

@@ -6,7 +6,8 @@ from pathlib import Path
 
 from artifact_cache import fingerprint
 from common import atomic_json, file_hash
-from project_io import retained_signature, voices_for
+from project_io import voices_for
+from tuning_expression_helpers import density_settings, retained_signature
 
 ROOT = Path(__file__).resolve().parent
 
@@ -40,7 +41,6 @@ def project_signatures(job, request):
     """Expression settings affect SVP export, never MIDI inference or other formats."""
     from vocal_expression import expression_settings
     enabled, strength, timbre = expression_settings(request)
-    from calibration_refinement import density_settings
     density_mode = density_settings(request)
     base = project_input(job, request)
     signatures = {fmt: fingerprint([base, fmt]) for fmt in request.get('project_formats', [])}
@@ -72,8 +72,7 @@ def project_signatures(job, request):
         signatures['svp'] = fingerprint([
             signatures['svp'], density_mode,
             [file_hash(ROOT / name) for name in
-             ('tuning_engine.py', 'calibration_refinement.py', 'vocal_expression.py',
-              'expression_calibration.py', 'calibration_workflow.py')],
+             ('tuning_engine.py', 'tuning_expression_helpers.py', 'vocal_expression.py')],
         ])
     return signatures
 

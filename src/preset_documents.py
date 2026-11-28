@@ -16,8 +16,8 @@ import re
 import stat
 
 from common import native_path
-from expression_controls import STYLE_CONTROL_NAMES, calibration_controls
 from preparation_languages import LANGUAGES, validate_english_midi_options
+from tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
 
 MAX_DOCUMENT_BYTES = 256 * 1024
 MAX_DEPTH = 16
@@ -210,7 +210,7 @@ _CALIBRATION = _object({
     'trials': _object({
         'neutral': _TRIAL,
         **{name: _object({**_PROBE, 'step': _number(low - neutral, high - neutral)})
-           for name, (low, high, neutral, _) in calibration_controls().items()},
+           for name, (low, high, neutral) in control_limits().items()},
     }),
 })
 PAYLOAD_SCHEMAS = {

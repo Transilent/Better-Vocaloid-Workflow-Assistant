@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 UiDialog {
@@ -38,6 +39,13 @@ UiDialog {
             controller.checkComponents()
     }
     onOpened: if (pane === "lyrics" && keyword.enabled) keyword.forceActiveFocus()
+
+    FileDialog {
+        id: downloadCookiesDialog
+        title: dialog.vwaTr("选择 B 站登录文件")
+        nameFilters: [dialog.vwaTr("文本文件") + " (*.txt)"]
+        onAccepted: dialog.controller.importDownloadCookies(selectedFile)
+    }
 
     function submitLyrics() {
         const query = keyword.text.trim()
@@ -150,11 +158,11 @@ UiDialog {
             }
             RowLayout {
                 UiButton {
-                    objectName: "openBilibiliDownloadLogin"
+                    objectName: "importBilibiliDownloadCookies"
                     theme: dialog.theme
-                    text: dialog.vwaTr("登录 / 换账号")
+                    text: dialog.vwaTr("导入 B 站登录文件…")
                     enabled: !dialog.view.busy
-                    onClicked: dialog.controller.loginDownload()
+                    onClicked: downloadCookiesDialog.open()
                 }
                 UiButton {
                     theme: dialog.theme

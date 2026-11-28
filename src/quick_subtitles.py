@@ -20,12 +20,12 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 
-from agent_media import _publish_without_overwrite
 from common import file_hash, native_path
 from i18n import tr
 from project_convert_compat import strip_extended_prefix
 from quick_media_handoff import verify_task_artifact
 import subtitles
+from vwa_io import publish_without_overwrite
 
 
 _MAX_MIDI_BYTES = 64 * 1024 * 1024
@@ -152,7 +152,7 @@ def _publish_new_text(target: Path, text: str) -> None:
             stream.write(text.encode('utf-8'))
             stream.flush()
             os.fsync(stream.fileno())
-        if not _publish_without_overwrite(temporary, target_native):
+        if not publish_without_overwrite(temporary, target_native):
             raise FileExistsError('导出目标已存在；没有覆盖现有文件。')
     finally:
         try:

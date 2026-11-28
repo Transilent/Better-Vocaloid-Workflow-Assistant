@@ -8,10 +8,11 @@ import math
 import os
 from pathlib import Path
 import time
-from typing import Any, Callable, Type
+from typing import Any, Type
 import uuid
 
 from common import SidecarBusy, exclusive_sidecar, native_path
+from vwa_io import canonical_json, canonical_json_bytes, json_digest
 
 MAX_JSON = 16 * 1024**2
 
@@ -32,59 +33,6 @@ def io_path(path: Any) -> Path:
 def sha256_bytes(data: bytes) -> str:
     """Return the hex SHA-256 digest of raw bytes."""
     return hashlib.sha256(data).hexdigest()
-
-
-def canonical_json(
-    value: Any,
-    *,
-    pretty: bool = False,
-    error_message: str = "值必须只包含有限的 JSON 数据。",
-    error_factory: Callable[[Exception], Exception] | None = None,
-) -> str:
-    """Serialize *value* to deterministic JSON, rejecting NaN/Infinity."""
-    options: dict[str, Any] = {
-        "ensure_ascii": False,
-        "allow_nan": False,
-        "sort_keys": True,
-    }
-    if pretty:
-        options["indent"] = 2
-    else:
-        options["separators"] = (",", ":")
-    try:
-        text = json.dumps(value, **options)
-    except (TypeError, ValueError, UnicodeError, RecursionError) as error:
-        if error_factory is not None:
-            raise error_factory(error) from error
-        raise ValueError(error_message) from error
-    if pretty:
-        text += "\n"
-    return text
-
-
-def canonical_json_bytes(
-    value: Any,
-    *,
-    pretty: bool = False,
-    error_message: str = "值必须只包含有限的 JSON 数据。",
-    error_factory: Callable[[Exception], Exception] | None = None,
-) -> bytes:
-    """Serialize *value* to deterministic UTF-8 JSON bytes."""
-    return canonical_json(
-        value,
-        pretty=pretty,
-        error_message=error_message,
-        error_factory=error_factory,
-    ).encode("utf-8")
-
-
-def json_digest(
-    value: Any,
-    *,
-    error_message: str = "值必须只包含有限的 JSON 数据。",
-) -> str:
-    """Return the SHA-256 hex digest of *value*'s canonical JSON encoding."""
-    return sha256_bytes(canonical_json_bytes(value, error_message=error_message))
 
 
 def finite_number(

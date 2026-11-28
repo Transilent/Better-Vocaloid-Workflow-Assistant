@@ -68,8 +68,13 @@ def _check_record_capacity(data):
 
 
 def requested(request):
-    from project_io import context_requested
-    return context_requested(request)
+    enabled = request.get('context_enabled', False)
+    if type(enabled) is not bool:
+        raise ValueError('context_enabled必须为布尔值。')
+    plan = request.get('context_plan')
+    if plan is not None and (not isinstance(plan, str) or not plan.strip()):
+        raise ValueError('context_plan必须为非空计划文件路径。')
+    return enabled or plan is not None
 
 
 def _number(value):

@@ -37,6 +37,10 @@ import xml.etree.ElementTree as ET
 
 import agent_score as _score
 from common import native_path
+from vsqx_tuning import (
+    MAX_GROUPS, MAX_NOTES, MAX_STRUCTURE_DEPTH, MAX_TRACKS, MAX_XML_ELEMENTS,
+    VSQX_NAMESPACES, _decode_vsqx as _decode_vsqx_text,
+)
 
 
 SCHEMA_VERSION = 1
@@ -47,23 +51,13 @@ DIFF_SCHEMA = "vwa-pronunciation-diff-v1"
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_CANDIDATE_BYTES = 64 * 1024 * 1024
-MAX_XML_ELEMENTS = 1_000_000
-MAX_STRUCTURE_DEPTH = 128
 MAX_JSON_VALUES = 2_000_000
-MAX_TRACKS = 512
-MAX_GROUPS = 2_048
-MAX_NOTES = 200_000
 MAX_PAGE_SIZE = 500
 MAX_EDITS = 1_024
 MAX_PHONEME_BYTES = 4_096
 MAX_NOTE_REF_BYTES = 512
 MAX_ABSOLUTE_INTEGER = 2**63 - 1
 SVP_UNITS_PER_QUARTER = 705_600_000
-
-VSQX_NAMESPACES = {
-    3: "http://www.yamaha.co.jp/vocaloid/schema/vsq3/",
-    4: "http://www.yamaha.co.jp/vocaloid/schema/vsq4/",
-}
 
 _PLAN_KEYS = {
     "schema_version",
@@ -553,29 +547,10 @@ def _validate_xml_tree(root: ET.Element) -> None:
 
 
 def _decode_vsqx(raw: bytes) -> tuple[str, bool]:
-    if b"\x00" in raw:
-        raise PronunciationError("VSQX 只接收不含 NUL 的 UTF-8/UTF-8 BOM XML。")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")):
-        raise PronunciationError("VSQX 不接受 UTF-16/UTF-32；请先保存为 UTF-8。")
-    bom = raw.startswith(b"\xef\xbb\xbf")
     try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeError as exc:
-        raise PronunciationError("VSQX 只接收 UTF-8/UTF-8 BOM XML。") from exc
-    if "\x00" in text:
-        raise PronunciationError("VSQX 文本包含 NUL。")
-    declaration = re.match(r"^<\?xml\b[^?]*\?>", text, flags=re.IGNORECASE | re.DOTALL)
-    if declaration:
-        encoding = re.search(
-            r"\bencoding\s*=\s*['\"]([^'\"]+)['\"]",
-            declaration.group(0),
-            flags=re.IGNORECASE,
-        )
-        if encoding and encoding.group(1).lower().replace("_", "-") not in {"utf-8", "utf8"}:
-            raise PronunciationError("VSQX XML 声明必须使用 UTF-8 编码。")
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, flags=re.IGNORECASE):
-        raise PronunciationError("VSQX 包含 DTD/ENTITY，拒绝解析。")
-    return text, bom
+        return _decode_vsqx_text(raw)
+    except ValueError as error:
+        raise PronunciationError(str(error)) from error
 
 
 def _parse_vsqx_xml(raw: bytes) -> tuple[ET.Element, dict[str, Any]]:

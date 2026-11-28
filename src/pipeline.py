@@ -65,7 +65,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         reference_calibration=None;performance_style='none';style_pitch=False;expression_density='original'
     from music_timing import validate_bpm
     bpm = validate_bpm(bpm)
-    from calibration_refinement import density_settings
+    from tuning_expression_helpers import density_settings
     density_settings({'expression_density':expression_density})
     from style_presets import settings as style_settings,detail_settings
     style_detail=detail_settings(style_detail)
@@ -89,7 +89,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         raise ValueError('原曲独立提取目前需要选择 BS-RoFormer 分离组件。')
     if reference_calibration:
         if 'svp' not in projects: raise ValueError('声库校准拟合需要启用 SVP 工程导出。')
-        from expression_calibration import read_profile
+        from tuning_expression_helpers import read_profile
         read_profile(app_path(reference_calibration))
         from expression_component import status as calibration_component_status
         if not calibration_component_status()['ready']:
@@ -336,7 +336,7 @@ def _reuse_download_locked(previous, **options):
     if 'metadata' in copied['steps']:
         from cover_art import reuse_cached_cover
         reuse_cached_cover(previous, job)
-    from calibration_workflow import inherit_expression
+    from tuning_expression_helpers import inherit_expression
     inherit_expression(previous,job,new_request)
     atomic_json(job / "status.json", copied)
     remember_job(job)
@@ -1224,7 +1224,7 @@ def _run(job, until):
         status["state"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
         status["error"] = str(exc)
         if isinstance(exc, Exception):
-            from agent_errors import error_payload
+            from vwa_io import error_payload
             status['error_details'] = error_payload(exc)
         current = status.get('current_step')
         if current:

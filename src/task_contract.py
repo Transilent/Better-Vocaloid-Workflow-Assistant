@@ -714,7 +714,7 @@ def register_calibration(job, request):
     profile = request.get('reference_calibration')
     if profile:
         path = app_path(profile)
-        from expression_calibration import read_profile
+        from tuning_expression_helpers import read_profile
         value = read_profile(path)
         specs.append({'path': path, 'role': 'calibration_profile', 'retention': 'reference'})
         for row in value['tracks'].values():
@@ -948,7 +948,7 @@ def protected_references(jobs):
         if profile:
             path = _safe(app_path(profile)); result.append((path, job, 'calibration_profile'))
             if path.is_file():
-                from expression_calibration import read_profile
+                from tuning_expression_helpers import read_profile
                 value = read_profile(path, require_audio=False)
                 for track in value['tracks'].values():
                     for value in [track['baseline'], *(p['audio'] for p in track['probes'])]:

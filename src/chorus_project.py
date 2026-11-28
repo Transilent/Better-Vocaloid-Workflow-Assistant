@@ -119,15 +119,14 @@ class Score:
             raise ValueError('请选择 MIDI、SVP、USTX、VPR、VSQX、ACEP 或 UFData。')
         before = fingerprint(path)
         if suffix in ('.mid', '.midi'):
-            from agent_score import read_score
+            from project_io import read_score
 
             score = read_score(path)
             metadata = score['tracks']
             rows = score['notes']
             digest = score['source_sha256']
         else:
-            from agent_style import context_for_snapshot
-            from tuning_workflow import read_source
+            from project_io import context_for_snapshot, read_source
 
             source = read_source(path)
             context = context_for_snapshot(source)

@@ -12,7 +12,7 @@ import common
 # Exercise the canonical source tree without waiting for root generated copies.
 common.ROOT=ROOT
 from vocal_partition import VocalPartitionError,coherent_transfer,repair,_checked_nonnegative_power
-from agent_errors import error_payload
+from vwa_io import error_payload
 from common import atomic_json,file_hash,load_config
 from artifact_cache import stage_signature
 import pipeline
