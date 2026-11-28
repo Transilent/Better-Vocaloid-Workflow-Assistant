@@ -306,17 +306,14 @@ def _load_worker_runtime() -> None:
     """Load only the resident realtime runtime and its DSP dependencies."""
     import numpy  # noqa: F401 - loaded before graph construction
     import soundfile  # noqa: F401 - loaded before source preparation
-    from vwa.mixdown import audio_mixdown as backend
-
-    backend._load_pedalboard()
     global _RUNTIME_GRAPH, _RUNTIME_SESSION, _RUNTIME_NATIVE_OUTPUT
-    _RUNTIME_GRAPH = importlib.import_module('vwa.mixdown.mixdown_realtime_graph')
+    _RUNTIME_GRAPH = importlib.import_module('vwa.mixdown.graph_engine')
     _RUNTIME_SESSION = importlib.import_module('vwa.mixdown.mixdown_realtime_session')
     _RUNTIME_NATIVE_OUTPUT = importlib.import_module('vwa.mixdown.mixdown_native_output')
 
 
 def _resolve_worker_ffmpeg() -> Path:
-    backend = importlib.import_module('vwa.mixdown.audio_mixdown')
+    backend = importlib.import_module('vwa.mixdown.mixdown_ffmpeg')
     return backend._ffmpeg_executable()
 
 class _RealtimeWorkerServer:
@@ -730,16 +727,11 @@ class _RealtimeWorkerServer:
         try:
             graph_factory = self._graph_factory
             if graph_factory is None:
-                graph_factory = _RUNTIME_GRAPH.LimitedMixSession
+                graph_factory = _RUNTIME_GRAPH.MixGraph
             ffmpeg = None
             if self._ffmpeg_resolver is not None:
                 ffmpeg = self._ffmpeg_resolver()
-            graph = graph_factory(
-                spec.request,
-                spec.cache_dir,
-                spec.dll_path,
-                ffmpeg=ffmpeg,
-            )
+            graph = graph_factory(spec.request, spec.cache_dir, ffmpeg=ffmpeg)
             sample_rate = int(getattr(graph, "sample_rate"))
             channels = int(getattr(graph, "channels"))
             duration_frames = int(getattr(graph, "duration_frames"))

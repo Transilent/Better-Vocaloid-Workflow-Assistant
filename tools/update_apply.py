@@ -73,12 +73,11 @@ ROOT_FILES.update({'docs/InterfaceLanguages.en.md', 'docs/InterfaceLanguages.zh-
 # Keep the standalone first-hop helper aware of the current program payload.
 # Retired names above remain valid removal targets for an existing installation.
 ROOT_FILES.update({
-    'mixdown_native_output.py', 'mixdown_realtime_renderer.py', 'mixdown_realtime_session.py',
-    'mixdown_limiter_spec.py', 'mixdown_limiter.py', 'mixdown_realtime_graph.py',
+    'mixdown_native_output.py', 'mixdown_bus.py', 'mixdown_realtime_session.py',
+    'graph_engine.py', 'mixdown_nodes.py',
     'mixdown_realtime_service.py', 'mixdown_realtime_player.py',
-    'src/native/vwa_limiter.c', 'src/native/vwa_limiter.h',
     'components/ffmpeg-alimiter-LICENSE.txt', 'components/ffmpeg-alimiter-NOTICE.txt',
-    'components/native-audio/vwa_native_output.dll', 'components/native-audio/vwa_limiter.dll',
+    'components/native-audio/vwa_native_output.dll',
     'components/native-audio/native-audio.json', 'components/miniaudio-LICENSE.txt',
     'docs/RealtimeAudition.zh-CN.md', 'mixdown_workspace.py', 'mixdown_transport.py',
     'mixdown_sources.py', 'vwa_project_memory.py', 'mixdown_export.py', 'mixdown_runtime.py',
@@ -94,7 +93,7 @@ ROOT_FILES.update({
     'quick_app.py', 'quick_bridge.py', 'quick_runtime.py', 'quick_window_modes.py',
     'quick_ui/ComponentsPage.qml', 'quick_ui/Main.qml', 'quick_ui/PreparationPage.qml', 'quick_ui/UiButton.qml',
     'quick_ui/ResultsPage.qml', 'quick_ui/SettingsPage.qml', 'quick_ui/StartupDialogs.qml', 'quick_ui/UiComboBox.qml',
-    'mixdown_eq_math.py', 'mixdown_realtime_core.py', 'mixdown_workspace_state.py',
+    'mixdown_realtime_core.py', 'mixdown_workspace_state.py',
     'quick_mixdown.py', 'quick_mixdown_player.py', 'quick_tuning.py', 'tuning_timeline.py',
     'quick_ui/MixdownEq.qml', 'quick_ui/MixdownMeter.qml', 'quick_ui/MixdownPage.qml',
     'quick_ui/TuningLyricBatchDialog.qml', 'quick_ui/TuningPage.qml',
@@ -153,7 +152,7 @@ ROOT_FILES.update({
     'components/runtime-features.json', 'components/roformer.json', 'components/roformer-onnx.json',
     'gpu_backend.py', 'roformer_onnx.py', 'roformer_onnx_component.py', 'full_package_migrator.py',
     'quick_ui/ComponentPlanCard.qml', 'quick_ui/RoformerRuntimeBar.qml', 'quick_ui/RoformerOnnxBar.qml',
-    'mixdown_deesser.py', 'mixdown_loudness.py', 'mixdown_waveform.py', 'quick_ui/MixdownAlignment.qml',
+    'mixdown_loudness.py', 'mixdown_waveform.py', 'quick_ui/MixdownAlignment.qml',
     'tuning_clock.py', 'tuning_native.py', 'tuning_native_pitch.py', 'tuning_note_detail.py',
     'tuning_pitch_layer.py', 'tuning_score_edits.py',
     'style_authoring.py', 'vocaloid_english.py',

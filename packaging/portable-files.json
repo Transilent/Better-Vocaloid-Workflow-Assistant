@@ -2,6 +2,18 @@
   "format": 1,
   "entries": [
     {
+      "file": "src/vwa/mixdown/graph_engine.py",
+      "source": "src/vwa/mixdown/graph_engine.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_nodes.py",
+      "source": "src/vwa/mixdown/mixdown_nodes.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_bus.py",
+      "source": "src/vwa/mixdown/mixdown_bus.py"
+    },
+    {
       "file": "src/vwa/state/preset_store.py",
       "source": "src/vwa/state/preset_store.py"
     },
@@ -234,20 +246,12 @@
       "source": "src/quick_ui/ChorusWaveform.js"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_eq_math.py",
-      "source": "src/vwa/mixdown/mixdown_eq_math.py"
-    },
-    {
       "file": "src/vwa/mixdown/mixdown_realtime_core.py",
       "source": "src/vwa/mixdown/mixdown_realtime_core.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_workspace_state.py",
       "source": "src/vwa/mixdown/mixdown_workspace_state.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_deesser.py",
-      "source": "src/vwa/mixdown/mixdown_deesser.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_loudness.py",
@@ -978,10 +982,6 @@
       "source": "packaging/requirements-mcp.lock.txt"
     },
     {
-      "file": "src/vwa/mixdown/audio_mixdown.py",
-      "source": "src/vwa/mixdown/audio_mixdown.py"
-    },
-    {
       "file": "src/vwa/mixdown/mixdown_presets.py",
       "source": "src/vwa/mixdown/mixdown_presets.py"
     },
@@ -1086,52 +1086,16 @@
       "source": "src/vwa/mixdown/mixdown_native_output.py"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_realtime_renderer.py",
-      "source": "src/vwa/mixdown/mixdown_realtime_renderer.py"
-    },
-    {
       "file": "src/vwa/mixdown/mixdown_realtime_session.py",
       "source": "src/vwa/mixdown/mixdown_realtime_session.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_limiter_spec.py",
-      "source": "src/vwa/mixdown/mixdown_limiter_spec.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_limiter.py",
-      "source": "src/vwa/mixdown/mixdown_limiter.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_realtime_graph.py",
-      "source": "src/vwa/mixdown/mixdown_realtime_graph.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_realtime_service.py",
       "source": "src/vwa/mixdown/mixdown_realtime_service.py"
     },
     {
-      "file": "src/native/vwa_limiter.c",
-      "source": "src/native/vwa_limiter.c"
-    },
-    {
-      "file": "src/native/vwa_limiter.h",
-      "source": "src/native/vwa_limiter.h"
-    },
-    {
-      "file": "components/ffmpeg-alimiter-LICENSE.txt",
-      "source": "components/ffmpeg-alimiter-LICENSE.txt"
-    },
-    {
-      "file": "components/ffmpeg-alimiter-NOTICE.txt",
-      "source": "components/ffmpeg-alimiter-NOTICE.txt"
-    },
-    {
       "file": "components/native-audio/vwa_native_output.dll",
       "source": "components/native-audio/vwa_native_output.dll"
-    },
-    {
-      "file": "components/native-audio/vwa_limiter.dll",
-      "source": "components/native-audio/vwa_limiter.dll"
     },
     {
       "file": "components/native-audio/native-audio.json",

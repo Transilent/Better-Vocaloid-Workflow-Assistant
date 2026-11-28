@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 from pathlib import Path
 import shutil
@@ -92,6 +93,9 @@ def _run_ffmpeg(argv: list[str], log_path: Path, cancel: Callable[[], Any] | Non
 
 def _ffmpeg_executable() -> Path:
     candidates: list[Path] = []
+    explicit = os.environ.get('VWA_MIXDOWN_FFMPEG')
+    if explicit:
+        candidates.append(Path(explicit))
     try:
         from vwa.app.common import load_config
         candidates.append(Path(load_config()["ffmpeg"]))

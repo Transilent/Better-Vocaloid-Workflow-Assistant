@@ -1147,7 +1147,7 @@ class QuickSupport(QObject):
         proxy_mode = str(self.state.values.get('network_proxy_mode', 'direct'))
         native_dir = ROOT / 'components/native-audio'
         native_status = ', '.join(f'{d}={"ok" if (native_dir / d).is_file() else "missing"}'
-                                  for d in ('vwa_chorus_pitch.dll', 'vwa_limiter.dll', 'vwa_native_output.dll'))
+                                  for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'))
         lines = [
             f'VWA: {self.version}', f'Qt Quick: {qVersion()}', f'{tr("渲染后端")}: {render_label}',
             f'{tr("系统")}: {system} ({platform.machine()})',

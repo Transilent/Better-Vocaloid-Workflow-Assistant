@@ -22,7 +22,7 @@ class Renderer:
         self.closed = 0
         self.loud = loud
 
-    def render(self, frames):
+    def render_block(self, frames):
         start = self.position_frame
         self.position_frame += frames
         data = ((np.arange(start, start + frames, dtype=np.float32) % 1000) * .0001 * self.gain)

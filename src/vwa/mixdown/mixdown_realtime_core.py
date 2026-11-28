@@ -47,9 +47,7 @@ def native_output_path(root=None, environment=None):
         manifest = json.loads((directory / 'native-audio.json').read_text(encoding='utf-8-sig'))
         path = directory / 'vwa_native_output.dll'
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        limiter_digest = hashlib.sha256((directory / 'vwa_limiter.dll').read_bytes()).hexdigest()
-        if (manifest.get('dll_sha256', '').lower() == digest
-                and manifest.get('limiter_dll_sha256', '').lower() == limiter_digest):
+        if manifest.get('dll_sha256', '').lower() == digest:
             return path
     except (OSError, ValueError, AttributeError):
         pass

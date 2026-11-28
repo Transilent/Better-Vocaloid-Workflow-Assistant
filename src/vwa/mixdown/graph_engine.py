@@ -7,14 +7,13 @@ from __future__ import annotations
 
 from collections import deque
 import math
-from pathlib import Path
 import threading
 
 import numpy as np
 
 from vwa.mixdown.mixdown_contract import finite_number
-from vwa.mixdown.mixdown_realtime_renderer import (
-    PreLimiterMixSession,
+from vwa.mixdown.mixdown_bus import (
+    VocalBus,
     TELEMETRY_BLOCK_SCHEMA,
     TELEMETRY_HISTORY_BLOCKS,
     TELEMETRY_SCHEMA,
@@ -24,7 +23,8 @@ from vwa.mixdown.mixdown_realtime_renderer import (
     _meter,
     merge_telemetry_blocks,
 )
-from vwa.mixdown.mixdown_limiter import StreamingLimiter
+from vwa.mixdown.mixdown_nodes import PeakGuard, CHUNK_FRAMES
+from vwa.mixdown.mixdown_metering import StreamingMeter
 
 
 LIMITER_TELEMETRY_HISTORY_FRAMES = 32768
@@ -37,25 +37,24 @@ def _monitor_gain(request):
     return 10.0 ** (trim / 20.0)
 
 
-class LimitedMixSession:
+class MixGraph:
     OUTPUT_STAGE = 'post_limiter'
 
-    def __init__(self, request, cache_dir, dll_path, *, ffmpeg=None,
-                 renderer_factory=None, limiter_factory=None, **runtime):
+    def __init__(self, request, cache_dir, *, ffmpeg=None,
+                 renderer_factory=None, **runtime):
         self._lock = threading.RLock()
         self._closed = False
         self._volume = 1.0
         self._monitor_gain = self._monitor_target = self._requested_gain = _monitor_gain(request)
         self._monitor_ramp_left = 0
         self._monitor_changes = deque()
-        self._pre = (renderer_factory or PreLimiterMixSession)(
+        self._pre = (renderer_factory or VocalBus)(
             request, cache_dir, ffmpeg=ffmpeg, **runtime)
+        self.effects_backend = getattr(self._pre, "effects_backend", None)
         self.sample_rate = int(self._pre.sample_rate)
         self.channels = int(self._pre.channels)
         try:
-            self._limiter = (limiter_factory or StreamingLimiter)(
-                Path(dll_path).with_name('vwa_limiter.dll'),
-                sample_rate=self.sample_rate, channels=self.channels)
+            self._limiter = PeakGuard(self.sample_rate)
         except Exception:
             self._pre.close()
             raise
@@ -70,6 +69,7 @@ class LimitedMixSession:
         self._limiter_input_frames = 0
         self._limiter_output_frames = 0
         self._limiter_stream_start = 0
+        self._meter = StreamingMeter(self.sample_rate)
 
     @property
     def source_token(self):
@@ -242,12 +242,7 @@ class LimitedMixSession:
         while len(self._fifo) < frames and not self._finished:
             remaining = self.duration_frames - int(self._pre.position_frame)
             if remaining > 0:
-                missing = frames - len(self._fifo)
-                initial_delay = max(0, int(self._limiter.latency_frames)
-                                    - int(self._limiter.frames_received))
-                # Read only the needed output plus unavoidable lookahead. A
-                # whole extra DSP quantum here would delay every live change.
-                count = min(512, remaining, max(4, missing + initial_delay))
+                count = min(CHUNK_FRAMES, remaining)
                 source_start = int(self._pre.position_frame)
                 if capture_telemetry:
                     source = self._pre.render(count)
@@ -311,23 +306,26 @@ class LimitedMixSession:
         self.position_frame += frames
         return result
 
-    def render(self, frames, *, capture_telemetry=True):
+    def render_block(self, frames, *, capture_telemetry=True):
         if isinstance(frames, bool) or not isinstance(frames, int) or frames <= 0:
             raise ValueError('frames must be a positive integer')
         with self._lock:
             self._ensure_open()
             start = int(self.position_frame)
-            output = np.ascontiguousarray(
-                self._read(frames, capture_telemetry=capture_telemetry) * self._volume, dtype=np.float32
-            )
+            output = self._read(frames, capture_telemetry=capture_telemetry)
+            available = min(frames, self.duration_frames - start)
+            if available > 0:
+                self._meter.observe(output[:available])
+            output = np.ascontiguousarray(output * self._volume, dtype=np.float32)
             if capture_telemetry:
                 telemetry = self._merge_output_telemetry(start, start + frames, output)
                 if telemetry is not None:
+                    telemetry['loudness'] = self._meter.report()
                     self._store_telemetry_record(telemetry)
             return output
 
     def render_without_telemetry(self, frames):
-        return self.render(frames, capture_telemetry=False)
+        return self.render_block(frames, capture_telemetry=False)
 
     def seek(self, frame, preroll_frames=None):
         if isinstance(frame, bool) or not isinstance(frame, int):
@@ -342,6 +340,7 @@ class LimitedMixSession:
             start = max(0, frame - history)
             self._pre.seek(start, preroll_frames=preroll_frames)
             self._limiter.reset()
+            self._meter = StreamingMeter(self.sample_rate)
             self._reset_limiter_history(start)
             self._fifo = np.empty((0, self.channels), dtype=np.float32)
             self._finished = False
@@ -393,6 +392,10 @@ class LimitedMixSession:
             getter = getattr(self._pre, 'reverb_measurement', None)
             return dict(getter()) if callable(getter) else None
 
+    def loudness(self):
+        with self._lock:
+            return self._meter.report()
+
     def telemetry_for_range(self, frame_start, frame_end):
         start, end = int(frame_start), int(frame_end)
         if end <= start:
@@ -415,6 +418,7 @@ class LimitedMixSession:
                         position_frame=self.position_frame,
                         source_read_frame=int(self._pre.position_frame),
                         fifo_frames=len(self._fifo),
+                        loudness=self._meter.report(),
                         limiter_latency_frames=int(self._limiter.latency_frames),
                         seek_history='bounded 100ms limiter history plus FX warmup',
                         output_volume=self._volume)

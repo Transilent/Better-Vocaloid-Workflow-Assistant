@@ -12,7 +12,10 @@ import threading
 from typing import Any, Callable, Mapping
 import uuid
 
-from vwa.mixdown import audio_mixdown as backend
+import re
+from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled, MixdownError, _check_cancel, _ffmpeg_executable, _run_ffmpeg
+from vwa.mixdown import mixdown_request as request_contract
+from vwa.mixdown import mixdown_nodes as nodes
 
 
 AUDITION_CACHE_SCHEMA = "vwa.audio_mixdown.audition-cache/v3"
@@ -71,7 +74,7 @@ def _append_warning(warnings: list[str], message: str) -> None:
         warnings.append(message)
 
 
-def _source_rows(settings: backend._Settings) -> list[dict[str, Any]]:
+def _source_rows(settings: request_contract._Settings) -> list[dict[str, Any]]:
     sources = [
         ("vocal", index, track.path)
         for index, track in enumerate(settings.vocals)
@@ -79,11 +82,11 @@ def _source_rows(settings: backend._Settings) -> list[dict[str, Any]]:
     sources.append(("backing", 0, settings.instrumental_path))
     rows = []
     for role, index, path in sources:
-        fingerprint = backend._source_fingerprint(path)
+        fingerprint = _source_fingerprint(path)
         rows.append({
             "role": role,
             "index": index,
-            "path": backend._normal_path(path),
+            "path": request_contract._normal_path(path),
             "device": int(fingerprint[0]),
             "inode": int(fingerprint[1]),
             "bytes": int(fingerprint[2]),
@@ -94,8 +97,8 @@ def _source_rows(settings: backend._Settings) -> list[dict[str, Any]]:
 
 def _decoder_identity(ffmpeg: Path) -> dict[str, Any]:
     """Invalidate decoded audio if the selected FFmpeg executable changes."""
-    fingerprint = backend._source_fingerprint(ffmpeg)
-    return {"path": backend._normal_path(ffmpeg), "device": int(fingerprint[0]),
+    fingerprint = _source_fingerprint(ffmpeg)
+    return {"path": request_contract._normal_path(ffmpeg), "device": int(fingerprint[0]),
             "inode": int(fingerprint[1]), "bytes": int(fingerprint[2]),
             "mtime_ns": int(fingerprint[3])}
 
@@ -118,7 +121,7 @@ def _safe_cached_name(value: Any) -> bool:
 
 
 def _memory_key(cache_root: Path, token: str) -> tuple[str, str]:
-    return (backend._normal_path(cache_root), token)
+    return (request_contract._normal_path(cache_root), token)
 
 
 def _memory_get(cache_root: Path, token: str) -> _PreparedSources | None:
@@ -201,7 +204,7 @@ def _valid_cached_sources(cache_root: Path, rows: list[dict[str, Any]],
         return None
 
 
-def _prepare_sources(settings: backend._Settings, cache_root: Path,
+def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
                      ffmpeg: Path, soundfile: Any,
                      cancel: Callable[[], Any] | None,
                      rows: list[dict[str, Any]] | None = None) -> _PreparedSources:
@@ -216,7 +219,7 @@ def _prepare_sources(settings: backend._Settings, cache_root: Path,
         for index, path in enumerate([*(track.path for track in settings.vocals), settings.instrumental_path]):
             log = cache_root / ('probe-' + uuid.uuid4().hex + '.log')
             try:
-                infos.append(backend._probe_audio(path, ffmpeg, log, cancel))
+                infos.append(_probe_audio(path, ffmpeg, log, cancel))
             finally:
                 try: log.unlink()
                 except OSError: pass
@@ -227,17 +230,17 @@ def _prepare_sources(settings: backend._Settings, cache_root: Path,
             while len(_SOURCE_INFO_MEMORY) > 16:
                 _SOURCE_INFO_MEMORY.popitem(last=False)
     sample_rate, source_channels = source_info
-    channels = backend._output_channels(settings, list(source_channels))
+    channels = 2
     token = _cache_token(rows, channels, decoder)
     cached = _memory_get(cache_root, token)
     if cached is not None:
-        backend._check_cancel(cancel)
+        _check_cancel(cancel)
         return cached
 
     cache_root.mkdir(parents=True, exist_ok=True)
     cached = _valid_cached_sources(cache_root, rows, token, soundfile, channels, decoder)
     if cached is not None:
-        backend._check_cancel(cancel)
+        _check_cancel(cancel)
         _memory_put(cache_root, cached)
         return cached
 
@@ -250,18 +253,18 @@ def _prepare_sources(settings: backend._Settings, cache_root: Path,
         vocal_frames = []
         for index, track in enumerate(settings.vocals):
             target = stage / ("v%d.wav" % (index + 1))
-            info = backend._decode_to_float_wav(
+            info = _decode_to_float_wav(
                 track.path, target, sample_rate, channels, ffmpeg,
                 stage / ("decode-vocal-%d.log" % (index + 1)), cancel,
             )
             vocal_paths.append(target)
             vocal_frames.append(int(info.frames))
         backing_stage = stage / "b.wav"
-        backing_info = backend._decode_to_float_wav(
+        backing_info = _decode_to_float_wav(
             settings.instrumental_path, backing_stage, sample_rate, channels, ffmpeg,
             stage / "decode-backing.log", cancel,
         )
-        backend._check_cancel(cancel)
+        _check_cancel(cancel)
 
         final_vocals = tuple(
             generation / ("v%d.wav" % (index + 1))
@@ -310,121 +313,16 @@ def _prepare_sources(settings: backend._Settings, cache_root: Path,
         except OSError:
             pass
 
-def _v3_number(item: Mapping[str, Any], name: str, default: float,
-               minimum: float, maximum: float, label: str) -> float:
-    if name not in item:
-        return float(default)
-    return backend._finite_number(item, name, minimum, maximum, label=label)
+def _v3_options(request, settings):
+    bands = tuple({"type": band.kind, "freq_hz": band.freq_hz, "gain_db": band.gain_db,
+                   "q": band.q, "enabled": band.enabled} for band in settings.eq_bands) if settings.eq_bands is not None else None
+    return _V3Options(True, bands, tuple(track.reverb_send for track in settings.vocals),
+                      settings.reverb_predelay_ms, settings.width,
+                      dict.fromkeys(("eq_bands", "reverb_predelay_ms", "width", "vocal_reverb_send"), True),
+                      (), "native")
 
 
-def _parse_eq_bands(request: Mapping[str, Any]) -> tuple[dict[str, Any], ...] | None:
-    if "eq_bands" not in request:
-        return None
-    value = request["eq_bands"]
-    if not isinstance(value, list):
-        raise ValueError("eq_bands 必须是包含至多 4 段的列表。")
-    if len(value) > 4:
-        raise ValueError("eq_bands 最多包含 4 段。")
-    allowed = {"highpass", "lowshelf", "bell", "highshelf"}
-    bands = []
-    for index, item in enumerate(value):
-        prefix = "eq_bands[%d]" % index
-        if not isinstance(item, Mapping):
-            raise ValueError(prefix + " 必须是对象。")
-        band_type = item.get("type")
-        if band_type not in allowed:
-            raise ValueError(prefix + ".type 必须是 highpass、lowshelf、bell 或 highshelf。")
-        bands.append({
-            "type": str(band_type),
-            "freq_hz": backend._finite_number(
-                item, "freq_hz", 10.0, 20000.0, label=prefix + ".freq_hz"
-            ),
-            "gain_db": _v3_number(
-                item, "gain_db", 0.0, -24.0, 24.0, prefix + ".gain_db"
-            ),
-            "q": _v3_number(item, "q", 0.707, 0.1, 18.0, prefix + ".q"),
-            "enabled": backend._boolean_value(
-                item, "enabled", True, label=prefix + ".enabled"
-            ),
-        })
-    return tuple(bands)
-
-
-def _backend_capabilities(settings: backend._Settings) -> dict[str, bool]:
-    try:
-        setting_names = {field.name for field in fields(settings)}
-    except TypeError:
-        setting_names = set()
-    try:
-        track_names = {field.name for field in fields(settings.vocals[0])}
-    except (TypeError, IndexError):
-        track_names = set()
-    return {
-        "eq_bands": "eq_bands" in setting_names,
-        "reverb_predelay_ms": "reverb_predelay_ms" in setting_names,
-        "width": "width" in setting_names,
-        "vocal_reverb_send": "reverb_send" in track_names,
-    }
-
-
-def _v3_options(request: Mapping[str, Any], settings: backend._Settings) -> _V3Options:
-    raw_vocals = request.get("vocals")
-    vocal_send_present = (
-        isinstance(raw_vocals, list)
-        and any(isinstance(item, Mapping) and "reverb_send" in item for item in raw_vocals)
-    )
-    uses_v3 = bool(settings.uses_v3 or backend._uses_v3(request))
-    eq_bands = _parse_eq_bands(request)
-
-    sends = []
-    for index, _track in enumerate(settings.vocals):
-        item = (
-            raw_vocals[index]
-            if isinstance(raw_vocals, list) and index < len(raw_vocals)
-            else None
-        )
-        if isinstance(item, Mapping):
-            sends.append(backend._optional_number(
-                item, "reverb_send", 1.0, 0.0, 1.0,
-                label="vocals[%d].reverb_send" % index,
-            ))
-        else:
-            sends.append(1.0)
-
-    predelay = backend._optional_number(
-        request, "reverb_predelay_ms", 0.0, 0.0, 120.0
-    )
-    width = backend._optional_number(request, "width", 1.0, 0.0, 2.0)
-    capabilities = _backend_capabilities(settings)
-    shimmed = []
-    if uses_v3:
-        if eq_bands is not None and not capabilities["eq_bands"]:
-            shimmed.append("eq_bands")
-        if vocal_send_present and not capabilities["vocal_reverb_send"]:
-            shimmed.append("vocals[].reverb_send")
-        if "reverb_predelay_ms" in request and not capabilities["reverb_predelay_ms"]:
-            shimmed.append("reverb_predelay_ms")
-        if "width" in request and not capabilities["width"]:
-            shimmed.append("width")
-    if not uses_v3:
-        status = "not_requested"
-    elif shimmed:
-        status = "audition_shim"
-    else:
-        status = "native"
-    return _V3Options(
-        uses_v3=uses_v3,
-        eq_bands=eq_bands,
-        reverb_sends=tuple(sends),
-        reverb_predelay_ms=predelay,
-        width=width,
-        backend_fields=capabilities,
-        shimmed_fields=tuple(shimmed),
-        status=status,
-    )
-
-
-def _make_eq_chain(pedalboard: Any, settings: backend._Settings,
+def _make_eq_chain(pedalboard: Any, settings: request_contract._Settings,
                    options: _V3Options, sample_rate: int,
                    warnings: list[str]) -> Any | None:
     nyquist = sample_rate / 2.0
@@ -497,7 +395,7 @@ def _make_eq_chain(pedalboard: Any, settings: backend._Settings,
                             "Pedalboard 缺少 HighShelfFilter，实时试听以 PeakFilter 近似。",
                         )
             except (AttributeError, TypeError, ValueError) as error:
-                raise backend.MixdownError(
+                raise MixdownError(
                     "eq_bands[%d] 的 %s 无法用于试听（%s）。"
                     % (index, band_type, str(error) or type(error).__name__)
                 ) from error
@@ -520,10 +418,10 @@ def _make_eq_chain(pedalboard: Any, settings: backend._Settings,
     try:
         return pedalboard.Pedalboard(plugins)
     except Exception as error:
-        raise backend.MixdownError("无法创建实时试听 EQ 链。") from error
+        raise MixdownError("无法创建实时试听 EQ 链。") from error
 
 
-def _make_compressor(pedalboard: Any, settings: backend._Settings,
+def _make_compressor(pedalboard: Any, settings: request_contract._Settings,
                      warnings: list[str]) -> Any | None:
     if settings.compression_strength <= 0.0:
         return None
@@ -536,7 +434,7 @@ def _make_compressor(pedalboard: Any, settings: backend._Settings,
             release_ms=120.0 + 80.0 * strength,
         )
     except Exception as error:
-        raise backend.MixdownError(
+        raise MixdownError(
             "当前 Pedalboard 无法创建试听压缩器（%s）。"
             % (str(error) or type(error).__name__)
         ) from error
@@ -554,17 +452,17 @@ class _DelayedProcessor:
 
     def process(self, block: Any, sample_rate: int, first: bool, numpy: Any) -> Any:
         if self.delay_frames <= 0:
-            return backend._pedalboard_process(
+            return nodes._pedalboard_process(
                 self.plugin, block, sample_rate, first, numpy
             )
         combined = numpy.concatenate((self.carry, block), axis=0)
         current = combined[:len(block)]
         self.carry = numpy.ascontiguousarray(combined[len(block):], dtype=numpy.float32)
-        return backend._pedalboard_process(
+        return nodes._pedalboard_process(
             self.plugin, current, sample_rate, first, numpy
         )
 
-def _eq_history_seconds(settings: backend._Settings, sample_rate: int) -> float:
+def _eq_history_seconds(settings: request_contract._Settings, sample_rate: int) -> float:
     """Estimate the slowest supported IIR resonance down to the tail floor."""
     max_frequency = min(20000.0, sample_rate * 0.45)
     filters: list[tuple[float, float]] = []
@@ -590,21 +488,21 @@ def _eq_history_seconds(settings: backend._Settings, sample_rate: int) -> float:
         max(0.0, float(q)) / (math.pi * max(10.0, min(float(frequency), max_frequency)))
         for frequency, q in filters
     )
-    amplitude_floor = 10.0 ** (backend.TAIL_FLOOR_DBFS / 20.0)
+    amplitude_floor = 10.0 ** (nodes.TAIL_FLOOR_DBFS / 20.0)
     settling = slowest_tau * -math.log(amplitude_floor)
     return min(AUDITION_EQ_PREROLL_MAX_SECONDS, max(0.0, settling))
 
 
-def _audition_preroll_seconds(settings: backend._Settings, sample_rate: int,
+def _audition_preroll_seconds(settings: request_contract._Settings, sample_rate: int,
                               has_reverb_send: bool) -> float:
     required = max(AUDITION_PREROLL_SECONDS, _eq_history_seconds(settings, sample_rate))
     if settings.reverb_enabled and has_reverb_send:
-        predelay_seconds = (backend._predelay_frames(
+        predelay_seconds = (nodes._predelay_frames(
             settings.reverb_predelay_ms, sample_rate
         ) / float(sample_rate))
         required = max(
             required,
-            backend.MAX_REVERB_TAIL_SECONDS + predelay_seconds + AUDITION_PREROLL_SECONDS,
+            nodes.MAX_REVERB_TAIL_SECONDS + predelay_seconds + AUDITION_PREROLL_SECONDS,
         )
     return required
 
@@ -666,3 +564,139 @@ def _valid_edc(value: Any, signature: Mapping[str, Any],
 
 
 __all__ = []  # Internal source preparation and DSP helpers only; no render service.
+
+
+MAX_SOURCE_SECONDS = 6 * 60 * 60.0
+
+
+@dataclass(frozen=True)
+class _AudioInfo:
+    path: Path
+    sample_rate: int
+    channels: int
+    frames: int
+
+    @property
+    def duration(self) -> float:
+        return self.frames / float(self.sample_rate)
+
+
+def _valid_audio_info(info: _AudioInfo) -> _AudioInfo:
+    if info.sample_rate < 8000 or info.sample_rate > 384000:
+        raise ValueError(f"音频采样率 {info.sample_rate} Hz 不受支持（允许 8000–384000 Hz）。")
+    if info.channels not in (1, 2):
+        raise ValueError(f"简易混音仅支持单声道或双声道音频，当前为 {info.channels} 声道。")
+    if info.frames <= 0:
+        raise ValueError("音频没有可解码的采样。")
+    if info.duration > MAX_SOURCE_SECONDS:
+        raise ValueError("音频超过 6 小时资源限制，已安全拒绝。")
+    return info
+
+
+def _probe_with_ffmpeg(path: Path, ffmpeg: Path, log_path: Path,
+                       cancel: Callable[[], Any] | None) -> _AudioInfo:
+    _, text = _run_ffmpeg(
+        [str(ffmpeg), "-nostdin", "-hide_banner", "-i", str(path)],
+        log_path,
+        cancel,
+        f"无法读取音频信息：{path.name}。",
+        timeout=30.0,
+        allow_failure=True,
+    )
+    audio_lines = [line for line in text.splitlines() if "Audio:" in line]
+    if not audio_lines:
+        raise ValueError(f"文件中没有可用音频流：{path.name}。")
+    audio_line = audio_lines[0]
+    rate_match = re.search(r"(\d+)\s*Hz", audio_line, re.IGNORECASE)
+    if not rate_match:
+        raise ValueError(f"无法确认音频采样率：{path.name}。")
+    sample_rate = int(rate_match.group(1))
+    if re.search(r"\bmono\b", audio_line, re.IGNORECASE):
+        channels = 1
+    elif re.search(r"\bstereo\b", audio_line, re.IGNORECASE):
+        channels = 2
+    else:
+        channel_match = re.search(r"(\d+)\s+channels", audio_line, re.IGNORECASE)
+        if not channel_match:
+            raise ValueError(f"无法确认音频声道数：{path.name}。")
+        channels = int(channel_match.group(1))
+
+    duration = None
+    match = re.search(
+        r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text, re.IGNORECASE
+    )
+    if match:
+        duration = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
+    frames = round(duration * sample_rate) if duration is not None else 0
+    return _valid_audio_info(_AudioInfo(path, sample_rate, channels, frames))
+
+
+def _probe_audio(path: Path, ffmpeg: Path | None, log_path: Path,
+                 cancel: Callable[[], Any] | None) -> _AudioInfo:
+    _check_cancel(cancel)
+    try:
+        import soundfile as sf
+        info = sf.info(str(path))
+        return _valid_audio_info(_AudioInfo(
+            path=path,
+            sample_rate=int(info.samplerate),
+            channels=int(info.channels),
+            frames=int(info.frames),
+        ))
+    except (ImportError, RuntimeError, OSError, ValueError):
+        # Some containers are decoded by FFmpeg but not by libsndfile.  The
+        # fallback still obtains the values needed to plan the render.  UI
+        # metadata probes may omit FFmpeg until the fast path actually fails.
+        return _probe_with_ffmpeg(
+            path, ffmpeg or _ffmpeg_executable(), log_path, cancel)
+
+
+def _decode_to_float_wav(source: Path, target: Path, sample_rate: int, channels: int,
+                         ffmpeg: Path, log_path: Path,
+                         cancel: Callable[[], Any] | None) -> _AudioInfo:
+    _check_cancel(cancel)
+    _run_ffmpeg(
+        [
+            str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-threads", "1", "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-ar", str(sample_rate), "-ac", str(channels), "-c:a", "pcm_f32le",
+            "-rf64", "auto", str(target),
+        ],
+        log_path,
+        cancel,
+        f"解码失败：{source.name}。",
+    )
+    try:
+        import soundfile as sf
+        info = sf.info(str(target))
+    except Exception as error:
+        raise MixdownError(f"无法读取 FFmpeg 解码结果：{source.name}。") from error
+    if int(info.samplerate) != sample_rate or int(info.channels) != channels:
+        raise MixdownError("解码结果与目标采样率或声道数不一致，已停止混音。")
+    return _valid_audio_info(_AudioInfo(target, sample_rate, channels, int(info.frames)))
+
+
+def _read_frames(handle: Any, start: int, count: int, channels: int, numpy: Any) -> Any:
+    if count <= 0:
+        return numpy.empty((0, channels), dtype=numpy.float32)
+    handle.seek(start)
+    data = handle.read(count, dtype="float32", always_2d=True)
+    array = numpy.asarray(data, dtype=numpy.float32)
+    if array.ndim != 2 or array.shape != (count, channels):
+        raise MixdownError("解码音频帧数不足，文件可能不完整。")
+    if not numpy.isfinite(array).all():
+        raise ValueError("音频包含 NaN 或无穷大采样，已停止输出。")
+    return numpy.ascontiguousarray(array)
+
+
+def _source_fingerprint(path: Path) -> tuple[int, int, int, int]:
+    try:
+        stat = path.stat()
+    except OSError as error:
+        raise MixdownError(f"无法读取源音频状态：{path.name}。") from error
+    return (
+        int(getattr(stat, "st_dev", 0)),
+        int(getattr(stat, "st_ino", 0)),
+        int(stat.st_size),
+        int(stat.st_mtime_ns),
+    )

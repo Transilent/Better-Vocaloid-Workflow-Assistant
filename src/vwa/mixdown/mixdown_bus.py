@@ -1,15 +1,4 @@
-"""Persistent PRE-LIMITER block renderer for the interactive mix console.
-
-This module owns the DSP session between the native audio output and the
-existing mixdown implementation.  Source audio is decoded once through the
-audition cache; each later ``render`` call consumes a small block while the EQ,
-shared-bus compressor, reverb, and pre-delay retain their processor state.
-
-The emitted bus is explicitly PRE-LIMITER.  It never invokes the FFmpeg
-``alimiter`` stage and it does not hard-clip samples.  Consequently it is not a
-substitute for, or a parity claim about, the existing final export path.
-"""
-
+"""Vocal and backing nodes, source state, and per-block mix diagnostics."""
 from __future__ import annotations
 
 from collections import deque
@@ -26,7 +15,9 @@ import threading
 from typing import Any, Mapping
 import uuid
 
-from vwa.mixdown import audio_mixdown as backend
+from vwa.mixdown import mixdown_nodes as nodes, mixdown_request as request_contract
+from vwa.mixdown.mixdown_ffmpeg import MixdownError, _ffmpeg_executable
+from vwa.mixdown.mixdown_runtime import load_pedalboard
 from vwa.mixdown import mixdown_sources as audition
 
 
@@ -74,19 +65,19 @@ MONO_ROUTING_NOTE = (
 def _peak_dbfs(block: Any, numpy: Any) -> float:
     samples = numpy.asarray(block)
     peak = float(numpy.max(numpy.abs(samples), initial=0.0)) if samples.size else 0.0
-    return (max(backend.SILENCE_DBFS, 20.0 * math.log10(peak))
-            if peak > 0.0 else backend.SILENCE_DBFS)
+    return (max(nodes.SILENCE_DBFS, 20.0 * math.log10(peak))
+            if peak > 0.0 else nodes.SILENCE_DBFS)
 
 
 def _rms_dbfs(block: Any, numpy: Any) -> float:
     samples = numpy.asarray(block)
     if not samples.size:
-        return backend.SILENCE_DBFS
+        return nodes.SILENCE_DBFS
     square = numpy.square(samples, dtype=numpy.float64)
     power = float(numpy.mean(square, dtype=numpy.float64))
     rms = math.sqrt(max(0.0, power))
-    return (max(backend.SILENCE_DBFS, 20.0 * math.log10(rms))
-            if rms > 0.0 else backend.SILENCE_DBFS)
+    return (max(nodes.SILENCE_DBFS, 20.0 * math.log10(rms))
+            if rms > 0.0 else nodes.SILENCE_DBFS)
 
 
 def _meter(block: Any, numpy: Any) -> dict[str, float]:
@@ -116,18 +107,18 @@ def _power_from_dbfs(value: float) -> float:
 def _merge_meter(values: list[tuple[dict[str, float], int]]) -> dict[str, float]:
     total = sum(max(0, int(frames)) for _, frames in values)
     if total <= 0:
-        return {"peak_dbfs": backend.SILENCE_DBFS, "rms_dbfs": backend.SILENCE_DBFS}
-    peak = max(float(value.get("peak_dbfs", backend.SILENCE_DBFS)) for value, _ in values)
-    power = sum(_power_from_dbfs(value.get("rms_dbfs", backend.SILENCE_DBFS))
+        return {"peak_dbfs": nodes.SILENCE_DBFS, "rms_dbfs": nodes.SILENCE_DBFS}
+    peak = max(float(value.get("peak_dbfs", nodes.SILENCE_DBFS)) for value, _ in values)
+    power = sum(_power_from_dbfs(value.get("rms_dbfs", nodes.SILENCE_DBFS))
                 * max(0, int(frames)) for value, frames in values) / total
-    rms = 10.0 * math.log10(max(power, 10.0 ** (backend.SILENCE_DBFS / 10.0)))
+    rms = 10.0 * math.log10(max(power, 10.0 ** (nodes.SILENCE_DBFS / 10.0)))
     return {"peak_dbfs": round(peak, 4), "rms_dbfs": round(rms, 4)}
 
 
 def _reverb_levels(send_meter, wet_meter, dry_meter):
     wet_rms, dry_rms = wet_meter["rms_dbfs"], dry_meter["rms_dbfs"]
-    wet_power = _power_from_dbfs(wet_rms) if wet_rms > backend.SILENCE_DBFS else 0.0
-    dry_power = _power_from_dbfs(dry_rms) if dry_rms > backend.SILENCE_DBFS else 0.0
+    wet_power = _power_from_dbfs(wet_rms) if wet_rms > nodes.SILENCE_DBFS else 0.0
+    dry_power = _power_from_dbfs(dry_rms) if dry_rms > nodes.SILENCE_DBFS else 0.0
     return {
         "send_meter": send_meter, "wet_meter": wet_meter, "dry_meter": dry_meter,
         "send_peak_dbfs": send_meter["peak_dbfs"],
@@ -147,9 +138,9 @@ def _merge_gr(values: list[tuple[dict[str, Any], int]]) -> dict[str, Any]:
     total = sum(max(0, int(frames)) for _, frames in values)
     if total <= 0:
         return {"gr_db": 0.0, "gr_peak_db": 0.0}
-    input_power = sum(_power_from_dbfs(value.get("input_rms_dbfs", backend.SILENCE_DBFS))
+    input_power = sum(_power_from_dbfs(value.get("input_rms_dbfs", nodes.SILENCE_DBFS))
                       * max(0, int(frames)) for value, frames in values) / total
-    output_power = sum(_power_from_dbfs(value.get("output_rms_dbfs", backend.SILENCE_DBFS))
+    output_power = sum(_power_from_dbfs(value.get("output_rms_dbfs", nodes.SILENCE_DBFS))
                        * max(0, int(frames)) for value, frames in values) / total
     gr = 10.0 * math.log10(max(input_power, 1.0e-30) / max(output_power, 1.0e-30))
     result = dict(values[-1][0])
@@ -255,9 +246,9 @@ class _LiveSpectrumAnalyzer:
             amplitudes = numpy.sqrt(numpy.mean(numpy.square(magnitudes), axis=1))
             available = amplitudes[self.available_indices]
             reduced = numpy.maximum.reduceat(available, self.band_offsets[:-1])
-            floor = 10.0 ** (backend.SILENCE_DBFS / 20.0)
+            floor = 10.0 ** (nodes.SILENCE_DBFS / 20.0)
             values = 20.0 * numpy.log10(numpy.maximum(reduced, floor))
-            selected.append(numpy.maximum(float(backend.SILENCE_DBFS), values))
+            selected.append(numpy.maximum(float(nodes.SILENCE_DBFS), values))
         before, after = [numpy.round(values, audition.AUDITION_SPECTRUM_DB_DECIMALS).tolist()
                          for values in selected]
         return {
@@ -425,11 +416,11 @@ def _process_exact(plugin: Any, block: Any, sample_rate: int, first: bool,
                 "连续 PRE-LIMITER 块必须至少 "
                 + str(MIN_STATEFUL_BLOCK_FRAMES) + " 帧。"
             )
-        return backend._pedalboard_process(
+        return nodes._pedalboard_process(
             plugin, block, sample_rate, first, numpy,
         )
     if frames >= 32:
-        return backend._pedalboard_process(
+        return nodes._pedalboard_process(
             plugin, block, sample_rate, first, numpy,
         )
     channels = block.shape[1]
@@ -437,12 +428,12 @@ def _process_exact(plugin: Any, block: Any, sample_rate: int, first: bool,
     output = plugin.process(
         source,
         sample_rate,
-        buffer_size=backend.PEDALBOARD_BUFFER_SIZE,
+        buffer_size=nodes.PEDALBOARD_BUFFER_SIZE,
         reset=first,
     )
     output = numpy.asarray(output, dtype=numpy.float32)
     if output.ndim != 2 or output.shape[0] != channels or output.shape[1] < frames:
-        raise backend.MixdownError("Pedalboard 返回的音频形状异常，已停止输出。")
+        raise MixdownError("Pedalboard 返回的音频形状异常，已停止输出。")
     output = output[:, :frames].T
     if not numpy.isfinite(output).all():
         raise ValueError("人声处理产生了 NaN 或无穷大采样，已停止输出。")
@@ -509,7 +500,7 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
         cached["cache_hit"] = True
         return cached
     if not hasattr(pedalboard, "Reverb"):
-        raise backend.MixdownError("当前 Pedalboard 缺少 Reverb，无法测量 EDC。")
+        raise MixdownError("当前 Pedalboard 缺少 Reverb，无法测量 EDC。")
     room_size, damping = {
         "small": (0.25, 0.65),
         "natural": (0.58, 0.52),
@@ -519,7 +510,7 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
         room_size=room_size, damping=damping,
         wet_level=1.0, dry_level=0.0, width=0.9,
     )
-    predelay_frames = backend._predelay_frames(predelay_ms, sample_rate)
+    predelay_frames = nodes._predelay_frames(predelay_ms, sample_rate)
     frames = max(
         64, predelay_frames + int(round(
             audition.AUDITION_EDC_TAIL_SECONDS * sample_rate
@@ -539,7 +530,7 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
     reverse = numpy.cumsum(energy[::-1])[::-1]
     reference = float(reverse[0]) if len(reverse) else 0.0
     if reference <= 0.0:
-        raise backend.MixdownError("混响脉冲测试没有测得可分析的尾音。")
+        raise MixdownError("混响脉冲测试没有测得可分析的尾音。")
     curve = 10.0 * numpy.log10(numpy.maximum(reverse / reference, 1e-12))
     curve = numpy.clip(
         curve, audition.AUDITION_EDC_MIN_DB, 0.0
@@ -581,8 +572,8 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
     return measured
 
 
-class PreLimiterMixSession:
-    """A stateful stereo vocal/instrumental bus rendered in caller-sized blocks.
+class VocalBus:
+    """Stateful track processing behind the final mix graph.
 
     The public block contract is intentionally small:
 
@@ -612,7 +603,7 @@ class PreLimiterMixSession:
             try:
                 import numpy as numpy_module
             except ImportError as error:
-                raise backend.MixdownError(
+                raise MixdownError(
                     "实时 PRE-LIMITER 渲染缺少 NumPy。"
                 ) from error
             numpy = numpy_module
@@ -620,39 +611,29 @@ class PreLimiterMixSession:
             try:
                 import soundfile as soundfile_module
             except ImportError as error:
-                raise backend.MixdownError(
+                raise MixdownError(
                     "实时 PRE-LIMITER 渲染缺少 SoundFile。"
                 ) from error
             soundfile = soundfile_module
         if pedalboard is None:
-            pedalboard = backend._load_pedalboard()
-        required = ("HighpassFilter", "PeakFilter", "Compressor", "Reverb")
-        missing = [name for name in required if not hasattr(pedalboard, name)]
-        if missing:
-            raise backend.MixdownError(
-                "Pedalboard 缺少 PRE-LIMITER 所需组件：" + "、".join(missing) + "。"
-            )
-        version = str(getattr(pedalboard, "__version__", ""))
-        if version != backend.PEDALBOARD_VERSION:
-            raise backend.MixdownError(
-                "PRE-LIMITER 实时渲染固定使用 Pedalboard "
-                + backend.PEDALBOARD_VERSION + "，当前版本为 "
-                + (version or "未知") + "。"
-            )
+            pedalboard = load_pedalboard()
+        if pedalboard is None:
+            pedalboard = nodes.ScientificEffects()
 
         self._numpy = numpy
         self._soundfile = soundfile
         self._pedalboard = pedalboard
-        settings = backend._settings(request)
+        self.effects_backend = "scipy" if isinstance(pedalboard, nodes.ScientificEffects) else "pedalboard"
+        settings = request_contract._settings(request)
         options = audition._v3_options(request, settings)
         self._reduction_track = _reduction_track(request, settings)
         self._measure_reverb = bool(measure_reverb)
         if ffmpeg is None:
-            ffmpeg = backend._ffmpeg_executable()
+            ffmpeg = _ffmpeg_executable()
         else:
             ffmpeg = Path(ffmpeg).expanduser().resolve()
             if not ffmpeg.is_file():
-                raise backend.MixdownError(
+                raise MixdownError(
                     "指定的 FFmpeg 不存在或不是文件：" + str(ffmpeg)
                 )
         cache_root = Path(cache_dir).expanduser().resolve()
@@ -673,7 +654,7 @@ class PreLimiterMixSession:
             source_rows, 2, decoder_identity,
         )
         if post_token != prepared.token:
-            raise backend.MixdownError(
+            raise MixdownError(
                 "源文件在解码准备期间发生变化；未建立实时会话。"
             )
         self._request_settings = settings
@@ -698,8 +679,8 @@ class PreLimiterMixSession:
         self._closed = False
         self._first = True
         self._effects_signature = self._effect_structure(options, settings)
-        self._eq_chain = None
-        self._compressor = None
+        self._eq_chain = ()
+        self._compressor = ()
         self._reverb = None
         self._reverb_stage = None
         self._warnings: list[str] = []
@@ -738,7 +719,7 @@ class PreLimiterMixSession:
     def output_stage(self) -> str:
         return OUTPUT_STAGE
 
-    def _source_end(self, settings: backend._Settings) -> int:
+    def _source_end(self, settings: request_contract._Settings) -> int:
         offsets = [
             int(round(track.offset_seconds * self.sample_rate))
             for track in settings.vocals
@@ -749,21 +730,22 @@ class PreLimiterMixSession:
                 self._prepared.vocal_frames, offsets,
             )
         ]
-        return max([int(self._prepared.backing_frames), *ends])
+        backing_end = self._prepared.backing_frames + round(settings.backing.offset_seconds * self.sample_rate)
+        return max(0, backing_end, *ends)
 
-    def _duration(self, settings: backend._Settings) -> int:
+    def _duration(self, settings: request_contract._Settings) -> int:
         end = self._source_end(settings)
         # Muting the return must not shrink the transport or reset the room.
         if settings.reverb_enabled:
-            end += backend._reverb_tail_budget_frames(
+            end += nodes._reverb_tail_budget_frames(
                 self._options.reverb_predelay_ms, self.sample_rate,
             )
         return int(end)
 
     @staticmethod
-    def _source_identity(settings: backend._Settings) -> tuple[str, ...]:
+    def _source_identity(settings: request_contract._Settings) -> tuple[str, ...]:
         return tuple(
-            backend._normal_path(path)
+            request_contract._normal_path(path)
             for path in (
                 *(track.path for track in settings.vocals),
                 settings.instrumental_path,
@@ -771,22 +753,24 @@ class PreLimiterMixSession:
         )
 
     def _effect_structure(self, options: Any,
-                          settings: backend._Settings) -> tuple[Any, ...]:
+                          settings: request_contract._Settings) -> tuple[Any, ...]:
         eq_identity = (
             tuple(options.eq_bands)
             if options.eq_bands is not None else None
         )
-        return (
+        track_effects = tuple((track.bypass, track.eq_bands, track.compression_strength, track.deess_strength)
+                              for track in (*settings.vocals, settings.backing))
+        return (settings.bypass_processing, track_effects,
             eq_identity,
             float(settings.eq_low_cut_hz),
             float(settings.eq_presence_db),
             float(settings.compression_strength),
             settings.reverb_enabled,
             str(settings.reverb_profile),
-            int(backend._predelay_frames(
+            int(nodes._predelay_frames(
                 options.reverb_predelay_ms, self.sample_rate)),
             tuple(track.offset_seconds if track.deess_strength > 0.0 and audible else None
-                  for track, audible in zip(settings.vocals, backend._audibility(settings)[0])),
+                  for track, audible in zip(settings.vocals, request_contract._audibility(settings)[0])),
         )
 
     def _reverb_signature(self, reverb: Any, settings: Any, options: Any) -> tuple:
@@ -895,28 +879,28 @@ class PreLimiterMixSession:
     def _build_effects(self, settings, options) -> _BuiltEffects:
         warnings: list[str] = []
         try:
-            eq_chain = audition._make_eq_chain(
-                self._pedalboard, settings, options, self.sample_rate, warnings,
-            )
-            compressor = audition._make_compressor(
-                self._pedalboard, settings, warnings,
-            )
-            reverb = backend._make_reverb(self._pedalboard, settings)
-            active = [audible and track.deess_strength > 0.0
-                      for audible, track in zip(backend._audibility(settings)[0], settings.vocals)]
-            deessers = (None,) * len(active)
-            if any(active):
-                from vwa.mixdown.mixdown_deesser import VocalDeesser
-                deessers = tuple(
-                    VocalDeesser(self.sample_rate, self.channels, self._pedalboard) if enabled else None
-                    for enabled in active)
+            eq_chain, compressor, deessers = [], [], []
+            for track in (*settings.vocals, settings.backing):
+                bypass = settings.bypass_processing or track.bypass
+                track_settings = replace(settings,
+                    eq_bands=settings.eq_bands if track.eq_bands is None else track.eq_bands,
+                    compression_strength=(settings.compression_strength if track.compression_strength is None
+                                          else track.compression_strength))
+                eq_chain.append(None if bypass else audition._make_eq_chain(
+                    self._pedalboard, track_settings, audition._v3_options(None, track_settings),
+                    self.sample_rate, warnings))
+                compressor.append(None if bypass else audition._make_compressor(
+                    self._pedalboard, track_settings, warnings))
+                deessers.append(nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
+                                 if not bypass and track.deess_strength > 0. else None)
+            reverb = None if settings.bypass_processing else nodes._make_reverb(self._pedalboard, settings)
         except Exception as error:
-            raise backend.MixdownError(
+            raise MixdownError(
                 "无法创建 PRE-LIMITER 人声处理链。"
             ) from error
         reverb_stage = None
         if reverb is not None:
-            delay_frames = backend._predelay_frames(
+            delay_frames = nodes._predelay_frames(
                 options.reverb_predelay_ms, self.sample_rate,
             )
             reverb_stage = _ExactDelayedProcessor(
@@ -990,28 +974,23 @@ class PreLimiterMixSession:
         numpy = self._numpy
         settings = self._request_settings
         channels = self.channels
-        vocal_audible, backing_audible = backend._audibility(settings)
-        offsets = [
-            int(round(track.offset_seconds * self.sample_rate))
-            for track in settings.vocals
-        ]
-        vocal_gains = [
-            10.0 ** (track.gain_db / 20.0) for track in settings.vocals
-        ]
-        vocal_pans = [audition._pan_gains(track.pan) for track in settings.vocals]
-        backing_gain = 10.0 ** (settings.instrumental_db / 20.0)
-        backing_pans = audition._pan_gains(settings.instrumental_pan)
+        vocal_audible, backing_audible = request_contract._audibility(settings)
+        tracks = (*settings.vocals, settings.backing)
+        lengths = (*self._prepared.vocal_frames, self._prepared.backing_frames)
+        audibility = (*vocal_audible, backing_audible)
 
         vocal_block = numpy.zeros((frames, channels), dtype=numpy.float32)
         send_block = numpy.zeros((frames, channels), dtype=numpy.float32)
         backing_block = numpy.zeros((frames, channels), dtype=numpy.float32)
         reduction_audio = None
+        before_eq = numpy.zeros_like(vocal_block) if capture_telemetry else None
+        after_eq = numpy.zeros_like(vocal_block) if capture_telemetry else None
         track_telemetry = ([
             {
                 "role": "vocal",
                 "index": index,
-                "peak_dbfs": backend.SILENCE_DBFS,
-                "rms_dbfs": backend.SILENCE_DBFS,
+                "peak_dbfs": nodes.SILENCE_DBFS,
+                "rms_dbfs": nodes.SILENCE_DBFS,
                 "gr_db": 0.0,
                 "deess_gr_db": 0.0 if self._deessers[index] is not None else None,
                 "audible": bool(audible),
@@ -1023,95 +1002,79 @@ class PreLimiterMixSession:
         backing_telemetry = ({
             "role": "backing",
             "index": 0,
-            "peak_dbfs": backend.SILENCE_DBFS,
-            "rms_dbfs": backend.SILENCE_DBFS,
+            "peak_dbfs": nodes.SILENCE_DBFS,
+            "rms_dbfs": nodes.SILENCE_DBFS,
             "gr_db": 0.0,
             "audible": bool(backing_audible),
             "frames": int(frames),
             "stage": "post_track_gain_pan_pre_mix_bus",
         } if capture_telemetry else None)
 
-        for track_index, (handle, source_frames, offset, gain, pan, audible, track) in enumerate(zip(
-                self._handles[:-1], self._prepared.vocal_frames, offsets,
-                vocal_gains, vocal_pans, vocal_audible, settings.vocals,
-        )):
+        for index, (handle, source_frames, audible, track) in enumerate(
+                zip(self._handles, lengths, audibility, tracks)):
             if not audible:
                 continue
+            is_vocal = index < len(settings.vocals)
+            meter = (track_telemetry[index] if is_vocal else backing_telemetry) if capture_telemetry else None
+            offset = round(track.offset_seconds * self.sample_rate)
             source_start = start - offset
             destination_start = max(0, -source_start)
             source_index = max(0, source_start)
             count = min(frames - destination_start, source_frames - source_index)
-            deesser = self._deessers[track_index]
-            if count <= 0 and deesser is None:
+            deesser, eq, compressor = self._deessers[index], self._eq_chain[index], self._compressor[index]
+            if count <= 0 and not any((deesser, eq, compressor)):
                 continue
             track_block = numpy.zeros((frames, channels), dtype=numpy.float32)
             if count > 0:
-                track_block[destination_start:destination_start + count] = backend._read_frames(
+                track_block[destination_start:destination_start + count] = audition._read_frames(
                     handle, source_index, count, channels, numpy,
                 )
+            gain = numpy.float32(10. ** (track.gain_db / 20.))
+            pan = numpy.asarray(audition._pan_gains(track.pan), dtype=numpy.float32)
             if deesser is not None:
                 original = track_block
                 track_block, reduction_db = deesser.process(track_block, track.deess_strength)
-                if track_telemetry is not None:
-                    track_telemetry[track_index]["deess_gr_db"] = round(reduction_db, 3)
-                if self._reduction_track == track_index:
-                    reduction_audio = original - track_block
-                    reduction_audio *= numpy.float32(gain)
-                    reduction_audio[:, 0] *= numpy.float32(pan[0])
-                    reduction_audio[:, 1] *= numpy.float32(pan[1])
-            track_block *= numpy.float32(gain)
-            track_block[:, 0] *= numpy.float32(pan[0])
-            track_block[:, 1] *= numpy.float32(pan[1])
-            if track_telemetry is not None:
-                track_telemetry[track_index].update(_meter(track_block, numpy))
-            vocal_block = numpy.add(vocal_block, track_block, dtype=numpy.float32)
-            send = float(track.reverb_send)
-            if send > 0.0:
-                send_block = numpy.add(
-                    send_block, track_block * numpy.float32(send),
-                    dtype=numpy.float32,
-                )
-
-        if backing_audible:
-            count = min(frames, self._prepared.backing_frames - start)
-            if count > 0:
-                backing_block[:count] = backend._read_frames(
-                    self._handles[-1], start, count, channels, numpy,
-                )
-                backing_block *= numpy.float32(backing_gain)
-                backing_block[:, 0] *= numpy.float32(backing_pans[0])
-                backing_block[:, 1] *= numpy.float32(backing_pans[1])
-                if backing_telemetry is not None:
-                    backing_telemetry.update(_meter(backing_block, numpy))
+                if meter is not None:
+                    meter["deess_gr_db"] = round(reduction_db, 3)
+                if self._reduction_track == index:
+                    reduction_audio = (original - track_block) * gain * pan
+            track_block *= gain
+            track_block *= pan
+            if meter is not None:
+                meter.update(_meter(track_block, numpy))
+                if is_vocal:
+                    before_eq += track_block
+            if eq is not None:
+                track_block = _process_exact(eq, track_block, self.sample_rate, self._first, numpy,
+                                             allow_terminal_padding=allow_terminal_padding)
+            if capture_telemetry and is_vocal:
+                after_eq += track_block
+            if compressor is not None:
+                dry = track_block
+                track_block = _process_exact(compressor, dry, self.sample_rate, self._first, numpy,
+                                             allow_terminal_padding=allow_terminal_padding)
+                if meter is not None:
+                    meter["gr_db"] = _gr_metrics(dry, track_block, numpy)["gr_db"]
+            if is_vocal:
+                vocal_block += track_block
+            else:
+                backing_block += track_block
+            if not track.bypass and not settings.bypass_processing and track.reverb_send > 0.:
+                send_block += track_block * numpy.float32(track.reverb_send)
 
         vocal = vocal_block
-        if self._eq_chain is not None:
-            vocal = _process_exact(
-                self._eq_chain, vocal, self.sample_rate, self._first, numpy,
-                allow_terminal_padding=allow_terminal_padding,
-            )
-        after_eq = vocal if capture_telemetry else None
         compressor_metrics = None
         if capture_telemetry:
+            reductions = [row["gr_db"] for row in track_telemetry]
             compressor_metrics = {
-                "enabled": self._compressor is not None,
-                "gr_db": 0.0,
-                "gr_peak_db": 0.0,
+                "enabled": any(plugin is not None for plugin in self._compressor),
+                "gr_db": min(reductions, default=0.),
+                "gr_peak_db": min(reductions, default=0.),
                 "input_rms_dbfs": round(_rms_dbfs(after_eq, numpy), 4),
-                "output_rms_dbfs": round(_rms_dbfs(after_eq, numpy), 4),
-                "scope": "shared_vocal_bus",
+                "output_rms_dbfs": round(_rms_dbfs(vocal, numpy), 4),
+                "scope": "individual_vocal_tracks",
                 "method": "aligned_rms_db_difference",
             }
-        if self._compressor is not None:
-            before_compressor = vocal if capture_telemetry else None
-            vocal = _process_exact(
-                self._compressor, vocal, self.sample_rate, self._first, numpy,
-                allow_terminal_padding=allow_terminal_padding,
-            )
-            if capture_telemetry:
-                compressor_metrics.update(_gr_metrics(before_compressor, vocal, numpy))
-                for row in track_telemetry:
-                    row["gr_db"] = compressor_metrics["gr_db"]
         dry_before_reverb = vocal if capture_telemetry else None
         wet = None
         if self._reverb_stage is not None:
@@ -1127,10 +1090,11 @@ class PreLimiterMixSession:
                 self._spectrum = _LiveSpectrumAnalyzer(
                     self.sample_rate, self.channels, numpy
                 )
-            self._spectrum.feed(start, vocal_block, after_eq)
+            self._spectrum.feed(start, before_eq, after_eq)
 
         mixed = numpy.add(vocal, backing_block, dtype=numpy.float32)
-        mixed = backend._apply_width(mixed, float(settings.width), numpy)
+        if not settings.bypass_processing:
+            mixed = nodes._apply_width(mixed, float(settings.width), numpy)
         if self._reduction_track is not None:
             mixed = reduction_audio if reduction_audio is not None else numpy.zeros_like(mixed)
         if not numpy.isfinite(mixed).all():
@@ -1138,7 +1102,7 @@ class PreLimiterMixSession:
         mixed = numpy.ascontiguousarray(mixed, dtype=numpy.float32)
         if not capture_telemetry:
             return mixed
-        silent = {"peak_dbfs": backend.SILENCE_DBFS, "rms_dbfs": backend.SILENCE_DBFS}
+        silent = {"peak_dbfs": nodes.SILENCE_DBFS, "rms_dbfs": nodes.SILENCE_DBFS}
         send_meter = _meter(send_block, numpy) if wet is not None else silent
         wet_meter = _meter(wet, numpy) if wet is not None else silent
         dry_meter = _meter(dry_before_reverb, numpy)
@@ -1245,7 +1209,7 @@ class PreLimiterMixSession:
             audible and track.reverb_send > 0.0
             for track, audible in zip(
                 self._request_settings.vocals,
-                backend._audibility(self._request_settings)[0],
+                request_contract._audibility(self._request_settings)[0],
             )
         )
         seconds = min(
@@ -1286,7 +1250,7 @@ class PreLimiterMixSession:
         self.position_frame = warmup_start
         remaining = target - warmup_start
         while remaining > 0:
-            count = min(backend.CHUNK_FRAMES, remaining)
+            count = min(nodes.CHUNK_FRAMES, remaining)
             tail = remaining - count
             if 0 < tail < MIN_STATEFUL_BLOCK_FRAMES:
                 count -= MIN_STATEFUL_BLOCK_FRAMES - tail
@@ -1340,20 +1304,20 @@ class PreLimiterMixSession:
             source_paths, token = self._source_paths, self.source_token
             channels, ffmpeg = self.channels, self._ffmpeg
             owner = self._parameter_owner
-        settings = backend._settings(request)
+        settings = request_contract._settings(request)
         options = audition._v3_options(request, settings)
         reduction_track = _reduction_track(request, settings)
         identity = self._source_identity(settings)
         if identity != source_paths:
             raise ValueError(
-                "PreLimiterMixSession 的源路径或轨道顺序不可在会话中改变。"
+                "VocalBus 的源路径或轨道顺序不可在会话中改变。"
             )
         rows = audition._source_rows(settings)
         source_token = audition._cache_token(
             rows, channels, audition._decoder_identity(ffmpeg))
         if source_token != token:
             raise ValueError(
-                "PreLimiterMixSession 只接受同一源文件状态、顺序、"
+                "VocalBus 只接受同一源文件状态、顺序、"
                 "解码器、采样率与双声道布局。"
             )
         structure = self._effect_structure(options, settings)
@@ -1442,7 +1406,7 @@ class PreLimiterMixSession:
                 "cache_hit": bool(self._prepared.cache_hit),
                 "cache_source": str(self._prepared.cache_source),
                 "source_token": self.source_token,
-                "ffmpeg_path": backend._normal_path(self._ffmpeg),
+                "ffmpeg_path": request_contract._normal_path(self._ffmpeg),
                 "source_fingerprints": [
                     {
                         "device": int(value[0]),
@@ -1456,7 +1420,7 @@ class PreLimiterMixSession:
 
     def _ensure_open(self) -> None:
         if self._closed:
-            raise RuntimeError("PreLimiterMixSession 已关闭。")
+            raise RuntimeError("VocalBus 已关闭。")
 
     def _close_handles(self) -> None:
         for handle in self._handles:

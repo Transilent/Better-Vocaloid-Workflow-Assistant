@@ -89,8 +89,6 @@ Item {
     readonly property bool compact: width / theme.scale < 1010 || height / theme.scale < 575
     readonly property int pageMargin: Math.round((compact ? 10 : 12) * theme.scale)
     readonly property int vocalTrackCount: page.countVocalTracks()
-    readonly property int vocalTrackLimit: page.number(view.maxVocalTracks, 0)
-    readonly property bool canAddTrack: vocalTrackCount < vocalTrackLimit
     readonly property bool spaceBlocked: page.dialogCount > 0 || page.focusBlocksSpace(page.Window.activeFocusItem)
 
     property bool seeking: false
@@ -591,7 +589,7 @@ Item {
             UiButton {
                 objectName: "mixdownAddTrackCompact"; visible: page.compact && !page.expanded && page.compactPanel === "mixer"
                 theme: page.theme; glyph: "plus"; text: page.vwaTr("添加歌声轨")
-                enabled: page.canAddTrack && !page.busy && !page.loading; onClicked: page.controller.addTrack()
+                enabled: !page.busy && !page.loading; onClicked: page.controller.addTrack()
             }
             // Inline preset picker + grouped preset menu (wraps cleanly in EN/JA & compact DPI)
             UiComboBox {
@@ -707,7 +705,7 @@ Item {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: page.vocalTrackCount + " / " + page.vocalTrackLimit + page.vwaTr(" 路歌声")
+                        text: page.vocalTrackCount + page.vwaTr(" 路歌声")
                         color: page.theme.muted
                         font.pixelSize: Math.round(11 * page.theme.scale)
                     }
@@ -716,7 +714,7 @@ Item {
                         theme: page.theme
                         glyph: "plus"
                         text: page.vwaTr("添加歌声轨")
-                        enabled: page.canAddTrack && !page.busy && !page.loading
+                        enabled: !page.busy && !page.loading
                         onClicked: page.controller.addTrack()
                     }
                 }

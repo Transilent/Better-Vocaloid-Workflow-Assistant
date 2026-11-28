@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
-import inspect
 import json
 import logging
 import os
@@ -19,7 +18,8 @@ import time
 from typing import Any, Callable, Mapping
 import uuid
 
-from vwa.mixdown.audio_mixdown import MixdownCancelled, _install_new_file
+from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled, MixdownError
+from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_runtime import (
     application_root,
     check_cancel,
@@ -60,6 +60,10 @@ class ExportPlan:
     source_job: str | None
     _request_json: str = field(repr=False)
     _parameters_json: str = field(repr=False)
+
+    @property
+    def export_guard_warnings(self):
+        return export_guard_warnings(self.parameters)
 
     @property
     def request(self) -> dict[str, Any]:
@@ -172,14 +176,7 @@ def plan_export(parameters: Mapping[str, Any], *,
     )
 
 
-def _injected_backend(name: str):
-    """Only explicit module doubles may bypass the isolated native worker."""
-    module = sys.modules.get(name)
-    return module if module is not None and not getattr(module, '__file__', None) else None
-
-
 _RENDER_WORKER = """
-import inspect
 import json
 import os
 from pathlib import Path
@@ -210,12 +207,8 @@ try:
         from vwa.mixdown.mixdown_waveform import measure_tracks
         result = measure_tracks(request['rows'], work_dir=request_path.parent, cancel=cancel)
     else:
-        from vwa.mixdown.audio_mixdown import render
-        parameters = inspect.signature(render).parameters
-        if 'progress' in parameters:
-            result = render(request, cancel=cancel, progress=emit)
-        else:
-            result = render(request, cancel=cancel)
+        from vwa.mixdown.mixdown_export import render_wav as render
+        result = render(request, cancel=cancel, progress=emit)
     if not isinstance(result, dict):
         raise TypeError('mixdown worker did not return a dictionary')
     print(json.dumps({'event': 'done', 'fraction': 1.0, 'report': result},
@@ -231,26 +224,14 @@ def render_once(request: Mapping[str, Any],
                 progress: Callable[[dict[str, Any]], Any] | None = None) -> dict[str, Any]:
     """Run the shared renderer and forward progress outside the native UI."""
     check_cancel(check)
-    injected = _injected_backend('audio_mixdown')
-    if injected is not None:
-        from vwa.mixdown.audio_mixdown import render
-        kwargs = {'cancel': check}
-        if progress is not None and 'progress' in inspect.signature(render).parameters:
-            kwargs['progress'] = progress
-        report = render(copy.deepcopy(dict(request)), **kwargs)
-        check_cancel(check)
-        if not isinstance(report, dict):
-            raise ValueError('混音后端没有返回结果字典。')
-        return dict(report)
-
     return _run_worker(request, check, progress, mode='export')
 
 
-def compare_once(before, after, bounds, cache_dir, dll_path, check):
+def compare_once(before, after, bounds, cache_dir, check):
     start_ms, end_ms = bounds
     return _run_worker({
         'before': before, 'after': after, 'start_ms': start_ms, 'end_ms': end_ms,
-        'cache_dir': str(cache_dir), 'dll_path': str(dll_path),
+        'cache_dir': str(cache_dir),
     }, check, mode='compare')
 
 
@@ -437,3 +418,116 @@ __all__ = [
     'validate_render',
     'validate_render_source_hashes',
 ]
+
+
+def _install_new_file(staged: Path, destination: Path) -> None:
+    """Atomically publish a completed file without replacing an existing path."""
+
+    if os.path.lexists(destination):
+        raise FileExistsError(f"输出文件已经存在，为避免覆盖已拒绝：{destination}")
+    try:
+        os.link(staged, destination)
+    except FileExistsError:
+        raise FileExistsError(f"输出文件已经被其他任务创建，已保留原文件：{destination}") from None
+    except OSError as error:
+        # Windows rename is an atomic MoveFileEx call without
+        # MOVEFILE_REPLACE_EXISTING, so it also refuses a destination that
+        # appeared after the initial check.  It supports filesystems that do
+        # not implement hard links (for example some removable media).
+        if os.name == "nt":
+            try:
+                os.rename(staged, destination)
+                return
+            except FileExistsError:
+                raise FileExistsError(
+                    f"输出文件已经被其他任务创建，已保留原文件：{destination}"
+                ) from None
+            except OSError as rename_error:
+                raise MixdownError(
+                    f"无法以原子方式发布输出文件：{destination}"
+                ) from rename_error
+        raise MixdownError(
+            f"无法以原子方式发布输出文件，目标所在文件系统不支持安全的新文件提交：{destination}"
+        ) from error
+    try:
+        staged.unlink()
+    except OSError:
+        # The destination is already a complete hard link; cleanup of the
+        # temporary name must not turn a successful render into a failure.
+        pass
+
+
+def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
+    """Stream the device graph to a new PCM WAV and meter the published samples."""
+    import math
+    import numpy as np
+    import soundfile as sf
+
+    from vwa.app.vwa_io import resilient_tempdir
+    from vwa.mixdown.graph_engine import MixGraph
+    from vwa.mixdown.mixdown_ffmpeg import _ffmpeg_executable
+    from vwa.mixdown.mixdown_metering import measure_file
+    from vwa.mixdown.mixdown_request import _settings
+    from vwa.mixdown.mixdown_runtime import file_sha256
+    from vwa.mixdown.mixdown_sources import _source_fingerprint
+
+    check_cancel(cancel)
+    settings = _settings(request, validate_output=True)
+    destination = settings.output_path
+    paths = tuple(dict.fromkeys([*(track.path for track in settings.vocals), settings.instrumental_path]))
+    source_stamps = {source: _source_fingerprint(source) for source in paths}
+    hashes = {str(path): file_sha256(path, cancel) for path in paths}
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = Path(ffmpeg) if ffmpeg is not None else _ffmpeg_executable()
+
+    def emit(phase, fraction, message):
+        if progress is not None:
+            progress({'phase': phase, 'fraction': fraction, 'message': message})
+
+    emit('prepare', 0.0, '正在读取音轨')
+    with resilient_tempdir(destination.parent, 'mix-') as work:
+        staged = work / 'output.wav'
+        graph = MixGraph(request, work / 'audio', ffmpeg=ffmpeg, cancel=cancel, measure_reverb=False)
+        try:
+            rate, channels = graph.sample_rate, graph.channels
+            begin = min(graph.duration_frames, round((settings.preview_start_seconds or 0.) * rate))
+            end = graph.duration_frames
+            if settings.preview_duration_seconds is not None:
+                end = min(end, begin + round(settings.preview_duration_seconds * rate))
+            if end <= begin:
+                raise ValueError('所选导出范围没有音频。')
+            if begin:
+                graph.seek(begin)
+            peak = 0.
+            with sf.SoundFile(str(staged), mode='w', samplerate=rate, channels=channels,
+                              subtype=f'PCM_{settings.bit_depth}', format='WAV') as stream:
+                frames = 0
+                while begin + frames < end:
+                    check_cancel(cancel)
+                    pcm = graph.render_block(min(8192, end - begin - frames), capture_telemetry=False)
+                    stream.write(pcm)
+                    peak = max(peak, float(np.max(np.abs(pcm), initial=0.)))
+                    frames += len(pcm)
+                    emit('render', .95 * frames / (end - begin), '正在写入混音 WAV')
+            loudness = graph.loudness()
+        finally:
+            graph.close()
+        try:
+            loudness = measure_file(staged, ffmpeg, work / 'loudness.log', rate, frames, cancel)
+        except (MixdownError, OSError, ValueError) as error:
+            _LOG.debug('FFmpeg loudness unavailable, using streaming measurement: %s', error)
+        check_cancel(cancel)
+        if any(_source_fingerprint(source) != stamp for source, stamp in source_stamps.items()):
+            raise ValueError('混音期间源音频发生变化，请重新导出。')
+        output_sha256 = file_sha256(staged, cancel)
+        output_bytes = staged.stat().st_size
+        _install_new_file(staged, destination)
+    emit('done', 1., '混音 WAV 已保存')
+    return {'schema': 'vwa.audio_mixdown.render/v4', 'output_path': str(destination),
+            'sample_rate': rate, 'channels': channels, 'frames': frames, 'bit_depth': settings.bit_depth,
+            'effects_backend': graph.effects_backend,
+            'duration_seconds': frames / rate, 'peak_dbfs': 20. * math.log10(peak) if peak else -144.,
+            'quality': loudness, 'integrated_lufs': loudness['integrated_lufs'],
+            'true_peak_dbtp': loudness['true_peak_dbtp'], 'output_bytes': output_bytes,
+            'source_sha256': hashes, 'output_sha256': output_sha256,
+            'export_guard_warnings': export_guard_warnings(request), 'warnings': []}

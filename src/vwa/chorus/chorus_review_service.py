@@ -168,7 +168,6 @@ def build_view(
                  if edit.start <= (mapped_time(project, selected, middle) if selected else middle) < edit.end), '')
     score = project.score
     issues = build_issues_list(project, suggestions, resolved)
-    from vwa.mixdown.mixdown_contract import MAX_VOCALS
 
     return {
         'title': project.title, 'path': path_str, 'dirty': dirty,
@@ -176,7 +175,6 @@ def build_view(
         'count': len(project.tracks), 'vocals': sum(track.role == 'vocal' for track in project.tracks),
         'hasBacking': any(track.role == 'backing' for track in project.tracks),
         'hasEdits': bool(project.edits),
-        'maxMixdownVocals': MAX_VOCALS,
         'guide': project.guide, 'selected': selected_id, 'take': track_row_fn(selected) if selected else {},
         'reference': track_row_fn(reference) if reference else {}, 'shiftMs': shift * 1000,
         'phrase': {'id': phrase.id if phrase else '', 'ref': phrase.reference if phrase else '',

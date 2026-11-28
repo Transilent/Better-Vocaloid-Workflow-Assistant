@@ -97,3 +97,74 @@ class PreLimiterOverloads:
             "pre_limiter_overload_frames": self._frames,
             "pre_limiter_overload_ms": list(self._markers),
         }
+
+
+class StreamingMeter:
+    """Stereo BS.1770-4 K-weighting, 400 ms gating, and 4x peak estimation."""
+
+    def __init__(self, sample_rate):
+        import numpy as np
+        from collections import deque
+        from scipy.signal import firwin
+
+        self.np = np
+        self._hop = max(1, round(sample_rate * .1))
+        self._power_history = deque(maxlen=4)
+        self._windows = []
+        self._frames = 0
+        self._power = 0.
+        self._peak = 0.
+        self._fir = firwin(49, .25, window=('kaiser', 8.0)) * 4
+        self._peak_state = np.zeros((len(self._fir) - 1, 2))
+        self._k_sos = self._k_weighting(sample_rate, np)
+        self._k_state = np.zeros((len(self._k_sos), 2, 2))
+
+    @staticmethod
+    def _k_weighting(rate, np):
+        k = math.tan(math.pi * 1681.974450955533 / rate)
+        q = .7071752369554196
+        hi = 10. ** (3.999843853973347 / 20.)
+        band = hi ** .4996667741545416
+        a = 1. + k / q + k * k
+        shelf = [(hi + band * k / q + k * k) / a, 2. * (k * k - hi) / a,
+                 (hi - band * k / q + k * k) / a, 1., 2. * (k * k - 1.) / a,
+                 (1. - k / q + k * k) / a]
+        k = math.tan(math.pi * 38.13547087602444 / rate)
+        q = .5003270373238773
+        a = 1. + k / q + k * k
+        highpass = [1., -2., 1., 1., 2. * (k * k - 1.) / a, (1. - k / q + k * k) / a]
+        return np.asarray([shelf, highpass])
+
+    def observe(self, block):
+        from scipy.signal import lfilter, sosfilt
+
+        np = self.np
+        filtered, self._k_state = sosfilt(self._k_sos, block, axis=0, zi=self._k_state)
+        powers = np.sum(filtered * filtered, axis=1)
+        start = 0
+        while start < len(block):
+            count = min(self._hop - self._frames, len(block) - start)
+            self._power += float(np.sum(powers[start:start + count]))
+            self._frames += count
+            start += count
+            if self._frames == self._hop:
+                self._power_history.append(self._power / self._hop)
+                if len(self._power_history) == 4:
+                    self._windows.append(sum(self._power_history) / 4.)
+                self._frames = 0
+                self._power = 0.
+        upsampled = np.zeros((len(block) * 4, 2))
+        upsampled[::4] = block
+        interpolated, self._peak_state = lfilter(self._fir, [1.], upsampled, axis=0, zi=self._peak_state)
+        self._peak = max(self._peak, float(np.max(np.abs(interpolated), initial=0.)),
+                         float(np.max(np.abs(block), initial=0.)))
+
+    def report(self):
+        np = self.np
+        energies = np.asarray(self._windows)
+        first = energies[energies >= 10. ** ((-70. + .691) / 10.)]
+        final = first[first >= .1 * first.mean()] if len(first) else first
+        return {'status': 'measured' if len(final) else 'below_gate' if len(energies) else 'too_short',
+                'method': 'bs1770_4',
+                'integrated_lufs': float(-.691 + 10. * np.log10(final.mean())) if len(final) else None,
+                'true_peak_dbtp': 20. * math.log10(self._peak) if self._peak > 0. else None}

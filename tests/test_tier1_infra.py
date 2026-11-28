@@ -137,7 +137,6 @@ assert presets_path.is_file(), "CMakePresets.json missing"
 cmake_text = cmake_path.read_text(encoding="utf-8")
 for target_name in (
     "vwa_native_output",
-    "vwa_limiter",
     "vwa_chorus_pitch",
     "vwa_native_output_test",
     "6B376C7FBB1352BA1E0E432AB66069B335EA9405E45CB6C30B97EF0F3C9C3E0E",

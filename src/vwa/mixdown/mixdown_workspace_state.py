@@ -29,7 +29,6 @@ from vwa.mixdown.mixdown_contract import (
     EQ_MIN_FREQUENCY_HZ,
     EQ_MIN_GAIN_DB,
     EQ_MIN_Q,
-    MAX_VOCALS,
     REVERB_PROFILES,
     eq_frequency_limit_hz,
     finite_number,
@@ -37,7 +36,7 @@ from vwa.mixdown.mixdown_contract import (
     project_eq_band,
     valid_sample_rate,
 )
-from vwa.mixdown.mixdown_eq_math import (
+from vwa.mixdown.mixdown_nodes import (
     DEFAULT_BANDS,
     RESPONSE_POINTS,
     default_bands as _shared_default_bands,
@@ -45,7 +44,7 @@ from vwa.mixdown.mixdown_eq_math import (
     normalize_band,
     response_curve,
 )
-from vwa.mixdown.mixdown_limiter_spec import PEAK_CEILING_DBFS
+from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
 from vwa.mixdown.mixdown_request import build_mixdown_request, build_processing_state
 
 
@@ -586,10 +585,8 @@ class MixdownWorkspaceState:
 
     def add_vocal(self) -> str:
         vocals = [row for row in self._tracks if row['id'] != 'instrumental']
-        if len(vocals) >= MAX_VOCALS:
-            raise ValueError(f'最多只能混入 {MAX_VOCALS} 路歌声。')
         used = {row['id'] for row in vocals}
-        number = next(index for index in range(1, MAX_VOCALS + 1) if f'vocal-{index}' not in used)
+        number = next(index for index in range(1, len(used) + 2) if f'vocal-{index}' not in used)
         identifier = f'vocal-{number}'
         self._tracks.insert(len(vocals), {
             'id': identifier, 'label': f'歌声 {number}', 'path': '', 'name': '',
@@ -689,8 +686,8 @@ class MixdownWorkspaceState:
             })
         vocals = [row for row in rows if row['id'] != 'instrumental']
         backing = [row for row in rows if row['id'] == 'instrumental']
-        if not 1 <= len(vocals) <= MAX_VOCALS or len(backing) != 1:
-            raise ValueError(f'任务分轨必须包含一路伴奏和 1 至 {MAX_VOCALS} 路歌声。')
+        if not vocals or len(backing) != 1:
+            raise ValueError('请选择一路伴奏和至少一路人声。')
         replacement = type(self)()
         replacement.job = str(job_path)
         replacement._tracks = vocals + backing
@@ -709,8 +706,6 @@ class MixdownWorkspaceState:
         """Replace the mix with vocal stems (and optional backing) handed off from the Pitch & Timing workbench."""
         if not vocals:
             raise ValueError('至少需要一路人声 WAV 才能送入简易混音。')
-        if len(vocals) > MAX_VOCALS:
-            raise ValueError(f'最多只能混入 {MAX_VOCALS} 路歌声；可改为“合轨人声”送入混音。')
         seen: set[str] = set()
         rows: list[dict[str, Any]] = []
         for index, source in enumerate(vocals, 1):
@@ -1053,8 +1048,6 @@ class MixdownWorkspaceState:
         backing = self.instrumental()
         if not vocals:
             raise ValueError('请至少选择一路歌声干声 WAV。')
-        if len(vocals) > MAX_VOCALS:
-            raise ValueError(f'最多只能混入 {MAX_VOCALS} 路歌声。')
         if not backing['path']:
             raise ValueError('请选择伴奏文件。')
         for number, row in enumerate(vocals, 1):
@@ -1102,6 +1095,7 @@ class MixdownWorkspaceState:
             sample_rate=DEFAULT_SAMPLE_RATE,
             bypass_processing=bool(bypass_processing),
         )
+        request['instrumental_offset_seconds'] = float(backing.get('offset', 0.))
         return request
 
     def source_rows(self) -> list[dict[str, Any]]:
@@ -1150,7 +1144,6 @@ class MixdownWorkspaceState:
             'duration': int(self.duration),
             'playing': bool(self.playing),
             'hasMedia': self.has_media(),
-            'maxVocalTracks': MAX_VOCALS,
             'loading': bool(self.loading),
             'busy': bool(self.busy),
             'state': str(self.state),

@@ -2032,7 +2032,6 @@ class QuickChorus(QObject):
 
         def work(stop, send):
             from vwa.chorus.chorus_audio import export_delivery, prepare_mixdown_handoff
-            from vwa.mixdown.mixdown_contract import MAX_VOCALS
 
             check = lambda: _check(stop)
             destination, receipt = export_delivery(
@@ -2041,10 +2040,8 @@ class QuickChorus(QObject):
                 include_mix=include_mix, balance_vocals=bool(balance_vocals))
             handoff = None
             if send_to_mixdown:
-                vocal_count = len(receipt.get('tracks', ()))
-                merged = vocal_count > MAX_VOCALS and bool(include_mix)
                 handoff = prepare_mixdown_handoff(project, destination, receipt, selection, check,
-                                                  merged_vocals=merged)
+                                                  merged_vocals=bool(include_mix))
             return destination, receipt, handoff
 
         def done(result):

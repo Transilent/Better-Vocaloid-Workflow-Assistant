@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any
 
-from vwa.mixdown.audio_mixdown import PEAK_CEILING
+from vwa.mixdown.mixdown_nodes import PEAK_CEILING
 from vwa.mixdown.mixdown_sources import AUDITION_SPECTRUM_INTERVAL_MS
 
 
@@ -491,7 +491,7 @@ class RealtimeAuditionSession:
                                 int(self._renderer.duration_frames) - int(self._renderer.position_frame))
                     pending_start = int(self._renderer.position_frame)
                     before = time.perf_counter()
-                    pending = self._np.ascontiguousarray(self._renderer.render(count), dtype='float32')
+                    pending = self._np.ascontiguousarray(self._renderer.render_block(count), dtype='float32')
                     render_times.append((time.perf_counter() - before) * 1000.0)
                     get_telemetry = getattr(self._renderer, 'telemetry_for_range', None)
                     if callable(get_telemetry):

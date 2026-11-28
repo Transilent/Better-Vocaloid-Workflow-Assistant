@@ -12,7 +12,6 @@ from typing import Any
 
 
 EQ_BAND_TYPES = ("highpass", "lowshelf", "bell", "highshelf")
-MAX_VOCALS = 16
 DEFAULT_DEESS_STRENGTH = 0.45
 MAX_OFFSET_SECONDS = 6.0 * 60.0 * 60.0
 MAX_EQ_BANDS = 4
@@ -171,7 +170,7 @@ def gain_reduction_db(before_rms: Any, after_rms: Any, *,
 
 
 __all__ = [
-    "MAX_VOCALS", "MAX_OFFSET_SECONDS", "MAX_EQ_BANDS", "REVERB_PROFILES",
+    "MAX_OFFSET_SECONDS", "MAX_EQ_BANDS", "REVERB_PROFILES",
     "MIN_PAN", "MAX_PAN", "MIN_REVERB_SEND", "MAX_REVERB_SEND",
     "MIN_WIDTH", "MAX_WIDTH", "MIN_REVERB_PREDELAY_MS", "MAX_REVERB_PREDELAY_MS",
     "normalize_eq_bands",

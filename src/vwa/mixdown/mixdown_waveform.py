@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from vwa.mixdown import audio_mixdown as audio
+from vwa.mixdown import mixdown_sources as audio
 
 
 @dataclass(frozen=True)

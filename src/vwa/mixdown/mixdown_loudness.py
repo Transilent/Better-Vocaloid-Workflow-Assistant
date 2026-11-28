@@ -16,14 +16,14 @@ from vwa.mixdown.mixdown_metering import (
 MAX_COMPARE_MS = 30_000
 
 
-def compare_range(before, after, start_ms, end_ms, cache_dir, dll_path, cancel=None, *, work_dir=None):
+def compare_range(before, after, start_ms, end_ms, cache_dir, cancel=None, *, work_dir=None):
     """Read the same device-graph PCM for both mixes without opening a device."""
     from contextlib import ExitStack
 
     import soundfile
 
     from vwa.mixdown.mixdown_ffmpeg import _check_cancel, _ffmpeg_executable
-    from vwa.mixdown.mixdown_realtime_graph import LimitedMixSession
+    from vwa.mixdown.graph_engine import MixGraph
 
     if not (type(start_ms) is int and type(end_ms) is int
             and start_ms >= 0 and 0 < end_ms - start_ms <= MAX_COMPARE_MS):
@@ -35,8 +35,8 @@ def compare_range(before, after, start_ms, end_ms, cache_dir, dll_path, cancel=N
         sessions = []
         for request in (before, after):
             _check_cancel(cancel)
-            session = LimitedMixSession(
-                request, cache_dir, dll_path, ffmpeg=ffmpeg,
+            session = MixGraph(
+                request, cache_dir, ffmpeg=ffmpeg,
                 cancel=cancel, measure_reverb=False,
             )
             resources.callback(session.close)
@@ -59,7 +59,7 @@ def compare_range(before, after, start_ms, end_ms, cache_dir, dll_path, cancel=N
                 while remaining:
                     _check_cancel(cancel)
                     frames = min(8192, remaining)
-                    output.write(session.render_without_telemetry(frames))
+                    output.write(session.render_block(frames, capture_telemetry=False))
                     remaining -= frames
             measured = measure_file(path, ffmpeg, temporary / f'{key}.log',
                                     rate, end - start, cancel, true_peak=False)

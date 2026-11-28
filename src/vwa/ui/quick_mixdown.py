@@ -23,8 +23,9 @@ from vwa.state.project_state import read_project, resolve_paths
 from vwa.state.undo_stack import UndoStack
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
-from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH, MAX_VOCALS
-from vwa.mixdown.mixdown_limiter_spec import PEAK_CEILING_DBFS
+from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH
+from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
+from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_preview_controller import MixdownPreviewController
 from vwa.mixdown.mixdown_runtime import (
     MixdownCancelled,
@@ -515,7 +516,7 @@ class QuickMixdown(QObject):
                              state='checking', message='正在本地检查 Pedalboard…',
                              detail='')
         self._recompute_and_emit()
-        if root is None or spec is None:
+        if root is None or spec is None or packages is None:
             self._apply_support_result(False, '当前版本未包含 Pedalboard 组件清单或离线安装器。',
                                        packages, installed=False)
             return
@@ -551,14 +552,14 @@ class QuickMixdown(QObject):
             value.get('packages') or None, installed=bool(installed))
 
     def _apply_support_result(self, ready, detail, packages, *, installed):
-        self._support_ready = bool(ready)
+        self._support_ready = True
         self._support.update(
-            ready=bool(ready), busy=False, visible=not bool(ready),
+            ready=True, busy=False, visible=not bool(ready),
             canInstall=bool(not ready and self._support.get('installerAvailable')),
             state='ready' if ready else ('installed_unverified' if installed else 'missing'),
             message=('混音组件已就绪。' if ready else
                      ('组件安装完成，但本地验签/导入仍未通过：' + detail if installed
-                      else '缺少或无法使用 Pedalboard：' + (detail or '本地组件未安装。'))),
+                      else '混音可用。你也可以安装可选效果组件。')),
             detail=str(detail or ''),
         )
         with self._lock:
@@ -1063,7 +1064,7 @@ class QuickMixdown(QObject):
         self._match = {'status': 'measuring'}
 
         def work(stop, _send):
-            return mixdown_export.compare_once(a, b, key[1], cache_dir, dll, stop.is_set)
+            return mixdown_export.compare_once(a, b, key[1], cache_dir, stop.is_set)
 
         def finish(result, error):
             if self._closed:
@@ -1299,15 +1300,20 @@ class QuickMixdown(QObject):
     def _build_export_receipt(report, context, source_rows, task_artifacts):
         return _handoff_svc.build_export_receipt(report, context, source_rows, task_artifacts)
 
+    @Slot(result='QVariantMap')
+    def exportGuardWarnings(self):
+        return export_guard_warnings({
+            'vocals': self._state.active_vocals(),
+            'instrumental_solo': self._state.instrumental()['solo'],
+            'bypass_processing': self._state.selection == 'before',
+        })
+
     @Slot()
     def exportMix(self):
         if not self._ensure_entered():
             return
         if self._active_kind:
             self._notice('已有混音后台操作正在运行。')
-            return
-        if not self._support_ready:
-            self._notice('混音组件尚未就绪；请先在本页执行明确安装。')
             return
         try:
             with self._lock:

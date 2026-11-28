@@ -13,7 +13,7 @@ import tempfile
 import time
 from typing import Any, Callable, Iterable
 
-from vwa.mixdown.audio_mixdown import MixdownCancelled
+from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled
 from vwa.app.i18n import tr as _tr
 
 
@@ -96,8 +96,11 @@ def child_python() -> Path:
 
 def worker_environment(packages: str | os.PathLike[str] | None = None) -> dict[str, str]:
     """Build the isolated worker import path, reusing the last successful package."""
-    selected = (optional_packages(None, None, packages) if packages
-                else cached_optional_packages())
+    selected = optional_packages(None, None, packages or cached_optional_packages()
+                                 or os.environ.get('VWA_MIXDOWN_COMPONENT_PACKAGES'))
+    if selected is None:
+        root, spec, _ = component_manifest()
+        selected = optional_packages(root, spec)
     env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
     paths = []
     if selected:
@@ -118,7 +121,34 @@ def worker_environment(packages: str | os.PathLike[str] | None = None) -> dict[s
     # Child bootstraps explicitly insert this custom list before imports.
     env['VWA_MIXDOWN_EXTRA_PATHS'] = os.pathsep.join(ordered)
     env['PYTHONPATH'] = os.pathsep.join(ordered)
+    if selected:
+        env['VWA_MIXDOWN_COMPONENT_PACKAGES'] = str(selected)
+    else:
+        env.pop('VWA_MIXDOWN_COMPONENT_PACKAGES', None)
     return env
+
+
+def load_pedalboard():
+    """Import only the isolated optional component from its selected directory."""
+    from importlib import import_module
+    from importlib.util import find_spec
+
+    root, manifest, _ = component_manifest()
+    packages = optional_packages(root, manifest, os.environ.get('VWA_MIXDOWN_COMPONENT_PACKAGES'))
+    if packages is None:
+        return None
+    try:
+        spec = find_spec('pedalboard')
+        if spec is None or not spec.origin or not Path(spec.origin).resolve().is_relative_to(packages):
+            return None
+        module = import_module('pedalboard')
+        if (getattr(module, '__version__', None) == _PEDALBOARD_VERSION
+                and all(hasattr(module, node) for node in (
+                    'Pedalboard', 'Compressor', 'Reverb', 'HighpassFilter', 'LowpassFilter', 'PeakFilter'))):
+            return module
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    return None
 
 
 def _terminate_process(process: subprocess.Popen[Any]) -> None:

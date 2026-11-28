@@ -2,7 +2,7 @@
 
 Covers W4-BUG-01..03 and full Audio Mixdown user journeys:
 1. Pure-Python hermetic tier (always executed, including minimal GitHub CI):
-   - W4-01: MixdownWorkspaceState 16-vocal cap & EQ/option state machine,
+   - W4-01: MixdownWorkspaceState unbounded vocals & EQ/option state machine,
      clean_local_path \\\\?\\ stripping, DeviceReconnectGuard 1-shot helper,
      and MixdownRealtimeService._default_output_factory_factory WASAPI device_index
      forwarding (locks W4-BUG-01).
@@ -41,9 +41,8 @@ os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
 import numpy as np
-from vwa.mixdown.mixdown_contract import MAX_VOCALS
 from vwa.mixdown import mixdown_handoff_service as handoff_svc
-from vwa.mixdown import mixdown_limiter as limiter
+from vwa.mixdown import mixdown_nodes as limiter
 from vwa.mixdown import mixdown_realtime_service as rt_svc
 from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 from vwa.app import vwa_io
@@ -95,15 +94,13 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
         self.work = Path(self._tmp_ctx.__enter__())
         self.addCleanup(self._tmp_ctx.__exit__, None, None, None)
 
-    def test_w4_01_state_cap_wasapi_device_routing_and_helpers(self):
-        """W4-01 (locks W4-BUG-01): 16-vocal cap, EQ edits, clean_local_path, reconnect guard, WASAPI device_index."""
-        # 1) MixdownWorkspaceState 16-vocal cap + EQ/option mutations
+    def test_w4_01_state_wasapi_device_routing_and_helpers(self):
+        """W4-01 (locks W4-BUG-01): unbounded vocals, EQ edits, clean_local_path, reconnect guard, WASAPI device_index."""
+        # 1) MixdownWorkspaceState unbounded vocals + EQ/option mutations
         st = MixdownWorkspaceState(output=self.work / 'mix.wav')
-        for _ in range(MAX_VOCALS - 1):
+        for _ in range(23):
             st.add_vocal()
-        self.assertEqual(len([t for t in st.tracks if t['id'].startswith('vocal-')]), MAX_VOCALS)
-        with self.assertRaises(ValueError):
-            st.add_vocal()
+        self.assertEqual(len([t for t in st.tracks if t['id'].startswith('vocal-')]), 24)
         bell_idx = next(i for i, b in enumerate(st.bands) if b.get('type') not in ('highpass', 'lowpass'))
         st.move_band(bell_idx, 180.0, -3.5)
         self.assertAlmostEqual(st.bands[bell_idx]['gain_db'], -3.5, places=2)
@@ -166,26 +163,15 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
     def test_w4_02a_limiter_contract_and_native_streaming_ceiling(self):
         """W4-02a: Limiter ceiling contract + native StreamingLimiter on 0.1s silence & +12 dB hot stereo signal."""
         self.assertLessEqual(limiter.PEAK_CEILING_DBFS, -0.95)
-        self.assertIn('alimiter', limiter.ffmpeg_filter())
-        dll = None
-        for cand in (
-            APP / 'runtime/native/vwa_limiter.dll',
-            Path('C:/vwa/workspace/preview/vwa/runtime/native/vwa_limiter.dll'),
-        ):
-            if cand.is_file():
-                dll = cand
-                break
-        if dll is None:
-            return
         sr = 44100
         # 0.1s pure silence
-        with limiter.StreamingLimiter(dll, sample_rate=sr, channels=2) as lim_sil:
+        if (lim_sil := limiter.PeakGuard(sr)):
             sil = np.zeros((4410, 2), dtype=np.float32)
             out_sil = lim_sil.process(sil)
             self.assertTrue(np.isfinite(out_sil).all())
             self.assertEqual(float(np.max(np.abs(out_sil))), 0.0)
         # Extreme +12 dB hot stereo signal
-        with limiter.StreamingLimiter(dll, sample_rate=sr, channels=2) as lim_hot:
+        if (lim_hot := limiter.PeakGuard(sr)):
             t = np.arange(sr, dtype=np.float64) / sr
             hot = np.column_stack([
                 (4.0 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32),
@@ -201,7 +187,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
     def test_w4_02b_full_fx_chain_render_silence_and_hot_signal(self):
         """W4-02b: Full audio_mixdown.render() FX chain on 0.1s silence and +12 dB hot vocal+backing."""
         import soundfile as sf
-        from vwa.mixdown import audio_mixdown as am
+        from vwa.mixdown import mixdown_export as am
 
         ffmpeg_path = None
         for cand in (
@@ -239,7 +225,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
             st_sil.set_option('eq_enabled', True)
             st_sil.set_option('compression_enabled', True)
             st_sil.set_option('reverb_enabled', True)
-            rep_sil = am.render(st_sil.request(out_sil))
+            rep_sil = am.render_wav(st_sil.request(out_sil))
             self.assertIsInstance(rep_sil, dict)
             self.assertTrue(out_sil.is_file())
             data_sil, _ = sf.read(out_sil)
@@ -256,7 +242,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
             st_hot.set_option('eq_enabled', True)
             st_hot.set_option('compression_enabled', True)
             st_hot.set_option('reverb_enabled', True)
-            rep_hot = am.render(st_hot.request(out_hot))
+            rep_hot = am.render_wav(st_hot.request(out_hot))
             self.assertIsInstance(rep_hot, dict)
             self.assertTrue(out_hot.is_file())
             data_hot, _ = sf.read(out_hot)

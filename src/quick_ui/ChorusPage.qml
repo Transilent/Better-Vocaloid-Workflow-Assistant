@@ -1907,7 +1907,7 @@ FocusScope {
                 theme: page.theme
                 fieldLabel: page.t("送入方式")
                 model: [
-                    {label: page.t("每条人声独立分轨") + " (" + page.view.vocals + "/" + (page.view.maxMixdownVocals || 16) + ")",
+                    {label: page.t("每条人声独立分轨") + " (" + page.view.vocals + ")",
                      value: "stems"},
                     {label: page.t("合并为单轨人声合轨"), value: "merged"}
                 ]
@@ -1934,18 +1934,10 @@ FocusScope {
                 text: page.t("自动平衡各轨干声响度 (-18 dBFS)")
                 checked: true
             }
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: page.theme.attention
-                visible: handoffLayout.currentValue === "stems"
-                    && page.view.vocals > (page.view.maxMixdownVocals || 16)
-                text: page.t("当前人声轨数超过简易混音单次分轨上限，请改选“合并为单轨人声合轨”。")
-            }
+
         }
         onAboutToShow: {
-            const over = page.view.vocals > (page.view.maxMixdownVocals || 16)
-            handoffLayout.currentIndex = over ? 1 : 0
+            handoffLayout.currentIndex = 0
             const preferred = page.view.hasEdits ? "processed" : page.view.variant
             handoffVariant.currentIndex = Math.max(0, handoffVariant.indexOfValue(preferred))
             handoffScope.currentIndex = 0

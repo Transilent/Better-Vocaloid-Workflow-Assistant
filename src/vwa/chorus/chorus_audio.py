@@ -815,7 +815,6 @@ def export_stems(project, folder, variant, selection, check, progress, *,
 
 def prepare_mixdown_handoff(project, destination, receipt, selection, check, *, merged_vocals=False):
     """Build a same-origin handoff payload from exported chorus stems into Simple Mixdown."""
-    from vwa.mixdown.mixdown_contract import MAX_VOCALS
     from vwa.mixdown.mixdown_workspace_state import AUDIO_SUFFIXES
 
     destination = Path(destination).expanduser().resolve(strict=True)
@@ -840,8 +839,6 @@ def prepare_mixdown_handoff(project, destination, receipt, selection, check, *, 
                 'path': str((destination / entry['file']).resolve()),
                 'muted': bool(track.muted) if track is not None else False,
             })
-        if len(vocal_rows) > MAX_VOCALS:
-            raise ValueError(f'分轨数量（{len(vocal_rows)} 路）超过简易混音上限（{MAX_VOCALS} 路），请改用“合轨人声”模式送入。')
     if not vocal_rows:
         raise ValueError('没有可送入简易混音的人声分轨。')
 
@@ -880,13 +877,10 @@ def prepare_mixdown_handoff(project, destination, receipt, selection, check, *, 
 def export_mixdown_handoff(project, folder, variant, selection, cache, check, progress, *,
                            merged_vocals=False, balance_vocals=True):
     """Render chorus stems and build a ready-to-load payload for Simple Mixdown."""
-    from vwa.mixdown.mixdown_contract import MAX_VOCALS
 
     vocal_count = sum(track.role == 'vocal' for track in project.tracks)
     if vocal_count <= 0:
         raise ValueError('至少需要一条待处理人声音轨。')
-    if not merged_vocals and vocal_count > MAX_VOCALS:
-        raise ValueError(f'当前共有 {vocal_count} 路人声，超过简易混音分轨上限（{MAX_VOCALS} 路），请选择“合轨人声”模式送入。')
     folder = Path(folder).expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
     destination, receipt = export_delivery(

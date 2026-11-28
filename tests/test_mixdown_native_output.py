@@ -33,7 +33,7 @@ BUILD_DIR = Path(os.environ.get(
     str(APP / 'work' / 'native-audio' / 'build'),
 )).expanduser().resolve()
 DLL_PATH = BUILD_DIR / 'vwa_native_output.dll'
-BUILD_SCRIPT = APP / 'tools' / 'Build-MixdownNative.ps1'
+BUILD_SCRIPT = APP / 'tools' / 'Build-WasapiOutput.ps1'
 GCC_PATH = Path('D:/mingw64/bin/gcc.exe')
 HEADER_CANDIDATES = (
     Path(os.environ.get('VWA_MINIaudio_HEADER', '')) if os.environ.get('VWA_MINIaudio_HEADER') else None,

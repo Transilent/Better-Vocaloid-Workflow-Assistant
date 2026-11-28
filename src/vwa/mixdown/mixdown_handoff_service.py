@@ -10,7 +10,7 @@ from typing import Any, Callable
 import uuid
 
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard
-from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH, MAX_VOCALS
+from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH
 from vwa.mixdown.mixdown_runtime import file_sha256, normal_path_key
 from vwa.formats.project_convert_compat import strip_extended_prefix
 
@@ -351,8 +351,6 @@ def resolve_task_sources(job: Any, artifacts: Any) -> tuple[Path, list[dict[str,
         vocal_names = (('audio/vocals.wav', '人声分轨'),)
     else:
         raise ValueError('任务缺少已核验的真实歌声分轨。')
-    if len(vocal_names) > MAX_VOCALS:
-        raise ValueError('任务歌声分轨数量超过混音上限。')
     sources = []
     for index, (name, label) in enumerate(vocal_names):
         item = by_relative[name]
