@@ -2,6 +2,18 @@
   "format": 1,
   "entries": [
     {
+      "file": "src/vwa/state/ui_state.py",
+      "source": "src/vwa/state/ui_state.py"
+    },
+    {
+      "file": "src/vwa/state/legacy_reader.py",
+      "source": "src/vwa/state/legacy_reader.py"
+    },
+    {
+      "file": "src/vwa/state/project_state.py",
+      "source": "src/vwa/state/project_state.py"
+    },
+    {
       "file": "packaging/migration-rules.json",
       "source": "packaging/migration-rules.json"
     },
@@ -398,10 +410,6 @@
       "source": "src/quick_ui/TuningViewportStrip.qml"
     },
     {
-      "file": "src/vwa/state/appearance_state.py",
-      "source": "src/vwa/state/appearance_state.py"
-    },
-    {
       "file": "src/vwa/app/component_operations.py",
       "source": "src/vwa/app/component_operations.py"
     },
@@ -424,10 +432,6 @@
     {
       "file": "src/vwa/ui/quick_recovery.py",
       "source": "src/vwa/ui/quick_recovery.py"
-    },
-    {
-      "file": "src/vwa/state/recent_items.py",
-      "source": "src/vwa/state/recent_items.py"
     },
     {
       "file": "src/vwa/ui/quick_ux_hub.py",
@@ -706,14 +710,6 @@
       "source": "src/vwa/formats/midi_bridge.py"
     },
     {
-      "file": "src/vwa/formats/midi_checks.py",
-      "source": "src/vwa/formats/midi_checks.py"
-    },
-    {
-      "file": "src/vwa/formats/midi_merge.py",
-      "source": "src/vwa/formats/midi_merge.py"
-    },
-    {
       "file": "models/来源说明.md",
       "source": "models/来源说明.md"
     },
@@ -768,10 +764,6 @@
     {
       "file": "src/vwa/state/storage.py",
       "source": "src/vwa/state/storage.py"
-    },
-    {
-      "file": "src/vwa/formats/subtitles.py",
-      "source": "src/vwa/formats/subtitles.py"
     },
     {
       "file": "src/vwa/state/task_store.py",
@@ -898,10 +890,6 @@
       "source": "src/vwa/tuning/style_pitch.py"
     },
     {
-      "file": "src/vwa/formats/svp_tuning.py",
-      "source": "src/vwa/formats/svp_tuning.py"
-    },
-    {
       "file": "src/vwa/tuning/tuning_engine.py",
       "source": "src/vwa/tuning/tuning_engine.py"
     },
@@ -920,18 +908,6 @@
     {
       "file": "src/vwa/formats/vocaloid_pitch.py",
       "source": "src/vwa/formats/vocaloid_pitch.py"
-    },
-    {
-      "file": "src/vwa/formats/vpr_tuning.py",
-      "source": "src/vwa/formats/vpr_tuning.py"
-    },
-    {
-      "file": "src/vwa/formats/vsqx_tuning.py",
-      "source": "src/vwa/formats/vsqx_tuning.py"
-    },
-    {
-      "file": "src/vwa/formats/ace_tuning.py",
-      "source": "src/vwa/formats/ace_tuning.py"
     },
     {
       "file": "assets/headphone-character.png",
@@ -1238,10 +1214,6 @@
       "source": "src/vwa/app/support_info.py"
     },
     {
-      "file": "src/vwa/state/startup_preferences.py",
-      "source": "src/vwa/state/startup_preferences.py"
-    },
-    {
       "file": "docs/StartupExperience.zh-CN.md",
       "source": "docs/StartupExperience.zh-CN.md"
     },
@@ -1312,10 +1284,6 @@
     {
       "file": "src/vwa/ui/tutorial_catalog.py",
       "source": "src/vwa/ui/tutorial_catalog.py"
-    },
-    {
-      "file": "src/vwa/state/workspace_ui_state.py",
-      "source": "src/vwa/state/workspace_ui_state.py"
     },
     {
       "file": "src/quick_ui/ShortcutSheetDialog.qml",

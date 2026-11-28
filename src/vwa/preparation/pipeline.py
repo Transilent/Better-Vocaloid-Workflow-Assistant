@@ -26,6 +26,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from vwa.app.common import ROOT, BV_PATTERN, atomic_json, cancelled, clean_lyrics, extract_bv, load_config, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job
+from vwa.state.project_state import read_preparation_status, save_preparation_status, update_project
 from vwa.app.common import direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app.common import cancellation_requested
@@ -221,6 +222,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'lyric_reference':lyric_reference} if lyric_reference else {}),
         **({'roformer_device': roformer_device} if voice_mode in ('roformer', 'roformer_onnx') else {}),
     })
+    update_project(job, {})
     if remember:
         remember_job(job)
     return job.resolve()
@@ -232,7 +234,7 @@ def verified_download_reuse(previous, bv):
     previous = Path(previous)
     try:
         request = json.loads((previous / 'request.json').read_text(encoding='utf-8-sig'))
-        status = json.loads((previous / 'status.json').read_text(encoding='utf-8-sig'))
+        status = read_preparation_status(previous)
         if request.get('source_kind') != 'bilibili' or request.get('bv') != bv:
             return False
         for stage in ('metadata', 'download'):
@@ -261,7 +263,7 @@ def _reuse_download_locked(previous, **options):
     import shutil
     old = json.loads((previous / "request.json").read_text(encoding="utf-8"))
     from vwa.state.task_store import read_json
-    prior_steps = read_json(previous / "status.json").get("steps")
+    prior_steps = read_preparation_status(previous).get("steps")
     prior_steps = prior_steps if isinstance(prior_steps, dict) else {}
     local = old.get("source_kind") == "local"
     copied_input_sha = None
@@ -339,7 +341,7 @@ def _reuse_download_locked(previous, **options):
         reuse_cached_cover(previous, job)
     from vwa.tuning.tuning_expression_helpers import inherit_expression
     inherit_expression(previous,job,new_request)
-    atomic_json(job / "status.json", copied)
+    save_preparation_status(job, copied)
     remember_job(job)
     return job
 
@@ -1016,7 +1018,9 @@ def discard_obsolete_cancel_request(job):
     """
     job = Path(native_path(Path(job)))
     flag = job / 'cancel.flag'
-    status_file = job / 'status.json'
+    status_file = job / 'project.vwa.json'
+    if not status_file.is_file():
+        status_file = job / 'status.json'
     claim = job / f'cancel.claim-{uuid.uuid4().hex}.flag'
     try:
         flag.rename(claim)
@@ -1030,7 +1034,7 @@ def discard_obsolete_cancel_request(job):
         try:
             flag_time = claim.stat().st_mtime_ns
             status_time = status_file.stat().st_mtime_ns
-            status = json.loads(status_file.read_text(encoding='utf-8'))
+            status = read_preparation_status(job)
         except (OSError, ValueError, TypeError):
             flag_time = status_time = None
             status = {}
@@ -1072,7 +1076,7 @@ def ensure_source_video(job):
     source=job/'video/source.mp4'
     from vwa.preparation.artifact_cache import valid_receipt
     try:
-        state=json.loads((job/'status.json').read_text(encoding='utf-8'))
+        state=read_preparation_status(job)
         step=state.get('steps',{}).get('download',{})
         if (step.get('state')=='done' and source.is_file() and source.stat().st_size>=1024
                 and valid_receipt(job,request,'download',requirements('download',request),step.get('receipt'))):
@@ -1118,8 +1122,7 @@ def _run(job, until):
     keys = (['python', 'ffmpeg'] if enabled - {'metadata'} else []) + (['vocal2midi'] if 'midi' in enabled else [])
     if 'separation' in enabled and request.get("voice_mode") != "import":
         keys += ["mdx_model", "mdx_metadata"]
-    status_file = job / "status.json"
-    status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.exists() else {"steps": {}}
+    status = read_preparation_status(job) or {"steps": {}}
     status["state"] = "running"
     status['schema'] = 1
     status.pop('current_step', None)
@@ -1128,7 +1131,7 @@ def _run(job, until):
     status.pop("error", None)
     status.pop('error_details', None)
     status.pop('artifact_error', None)
-    atomic_json(status_file, status)
+    save_preparation_status(job, status)
     try:
         from vwa.app.dependency_profiles import task_features
         validate_dependencies(task_features(request, enabled))
@@ -1201,7 +1204,7 @@ def _run(job, until):
                     later = later or next_key == key
                 status["current_step"] = key
                 status["steps"][key] = {"state": "running", 'started': time.time()}
-                atomic_json(status_file, status)
+                save_preparation_status(job, status)
                 begin_stage(job, key)
                 publish(job, key, title)
                 print(f"\n正在{title}……", flush=True)
@@ -1211,14 +1214,14 @@ def _run(job, until):
                 if key in cached_stages:
                     status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request))
                 index_stage(job, key, requirements(key, request), receipt=status['steps'][key].get('receipt'), replace=True)
-                atomic_json(status_file, status)
+                save_preparation_status(job, status)
             if key == until:
                 break
         status["state"] = "done" if until == target else "partial"
         status.pop("error", None)
         status.pop("error_details", None)
         status.pop("current_step", None)
-        atomic_json(status_file, status)
+        save_preparation_status(job, status)
         reconcile(job)
         print(f"\n本轮处理完成：{job}", flush=True)
     except BaseException as exc:
@@ -1232,17 +1235,17 @@ def _run(job, until):
             status['steps'][current].update(state=status['state'], error=str(exc))
             if 'error_details' in status:
                 status['steps'][current]['error_details'] = status['error_details']
-        atomic_json(status_file, status)
+        save_preparation_status(job, status)
         if current:
             try:
                 fail_stage(job, current, status['state'], exc)
             except Exception as record_error:
                 status['artifact_error'] = str(record_error)
-                atomic_json(status_file, status)
+                save_preparation_status(job, status)
         raise
     finally:
         status['elapsed_seconds'] = status.get('elapsed_seconds', 0) + max(0, time.time() - status.pop('run_started', time.time()))
-        atomic_json(status_file, status)
+        save_preparation_status(job, status)
 
 
 def main():

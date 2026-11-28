@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QUrl
 from PySide6.QtGui import QGuiApplication
 
+from vwa.state.project_state import read_preparation_status
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config
 from vwa.preparation import pipeline
 from vwa.delivery import publication
@@ -75,7 +76,7 @@ try:
             wait('BV lookup makes a metadata-only source', lambda: not pub.view['busy'] and bool(pub.view['job']))
             assert fetch.call_count == 1
         job = Path(pub.view['job'])
-        status = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+        status = read_preparation_status(job)
         assert status['planned_steps'] == ['metadata'] and not (job / 'video/source.mp4').exists()
         video, original = root / 'finished.mp4', job / 'video/source.mp4'
         make_clip(video, 'red')

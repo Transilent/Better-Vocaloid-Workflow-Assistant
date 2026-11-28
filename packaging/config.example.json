@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "python": "dependencies/vocal2midi/python/python.exe",
   "vocal2midi": "dependencies/vocal2midi",
   "ffmpeg": "dependencies/ffmpeg/ffmpeg.exe",
@@ -14,10 +14,31 @@
   "mdx_overlap": 0.5,
   "mdx_denoise": true,
   "publish_browser_executable": "dependencies/browser/chrome/chrome.exe",
-  "download_source": "auto",
-  "network_proxy_mode": "direct",
-  "check_for_updates": true,
   "auto_restart_updates": true,
-  "theme": "dark",
-  "download_workers": 4
+  "general": {
+    "language": "zh_CN",
+    "theme": "system",
+    "material": "auto",
+    "ui_scale": 1.0,
+    "reduced_motion": false
+  },
+  "hardware": {
+    "audio_device_id": "auto",
+    "gpu_backend": "auto",
+    "cpu_threads": 0,
+    "qt_graphics_api": "auto",
+    "chorus_pitch_engine": "signalsmith_8khz",
+    "alignment_engine": "auto"
+  },
+  "network_storage": {
+    "proxy_mode": "system",
+    "proxy_url": "",
+    "preferred_mirror": "auto",
+    "max_parallel_downloads": 2,
+    "default_jobs_dir": ""
+  },
+  "updates": {
+    "auto_check": true,
+    "channel": "stable"
+  }
 }

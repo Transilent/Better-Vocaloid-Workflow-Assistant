@@ -3,7 +3,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QtMsg
 from PySide6.QtGui import QGuiApplication
 from time import monotonic, sleep
 from vwa.ui.quick_app import create_workspace
-from vwa.state.appearance_state import save_appearance
+from vwa.app.vwa_config import save_appearance
 from vwa.app.i18n import current_language, tr
 
 

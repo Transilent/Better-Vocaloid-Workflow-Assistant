@@ -55,17 +55,14 @@ def direct_urlopen(request, timeout=30, *, allow_system_proxy=False):
 
 
 def workspace_state():
-    try:
-        data = json.loads((ROOT / 'cache/workspace.json').read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    from vwa.state.ui_state import load_ui_state
+    return load_ui_state(ROOT)
 
 
 def output_directory(value=None):
     """Resolve the chosen output parent; an empty field uses the bundled jobs folder."""
     if value is None:
-        value = workspace_state().get('output_directory', '')
+        value = load_config(False).get('output_directory', '')
         if not isinstance(value, str):
             value = ''
     text = str(value).strip().strip('"')
@@ -78,23 +75,25 @@ def output_directory(value=None):
 
 
 def save_output_directory(value):
+    from vwa.app.vwa_config import save_config_changes
+    from vwa.state.ui_state import save_ui_state
+
     directory = output_directory(value)
-    state = workspace_state()
-    state['output_directory'] = saved_path(directory)
-    roots = state.get('job_roots', [])
+    old = saved_path(output_directory())
+    save_config_changes({'output_directory': saved_path(directory)}, ROOT)
+    roots = workspace_state().get('job_roots', [])
     roots = [r for r in roots if isinstance(r, str)] if isinstance(roots, list) else []
-    state['job_roots'] = list(dict.fromkeys(roots + [saved_path(directory)]))
-    atomic_json(ROOT / 'cache/workspace.json', state)
+    save_ui_state({'job_roots': list(dict.fromkeys([*roots, old, saved_path(directory)]))}, ROOT)
 
 
 def remember_job(job):
+    from vwa.state.ui_state import save_ui_state
+
     job = app_path(job)
-    state = workspace_state()
-    roots = state.get('job_roots', [])
+    roots = workspace_state().get('job_roots', [])
     roots = [r for r in roots if isinstance(r, str)] if isinstance(roots, list) else []
-    state['job_roots'] = list(dict.fromkeys(roots + [saved_path(job.parent)]))
-    atomic_json(ROOT / 'cache/workspace.json', state)
-    (ROOT / 'last_job.txt').write_text(saved_path(job), encoding='utf-8')
+    save_ui_state({'job_roots': list(dict.fromkeys([*roots, saved_path(job.parent)])),
+                   'last_song_id': job.name, 'last_song_path': saved_path(job)}, ROOT)
 
 
 def job_directories():
@@ -109,7 +108,9 @@ def job_directories():
             except (OSError, ValueError):
                 continue
     try:
-        last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
+        last = state.get('last_song_path')
+        if last is None:
+            last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
         if last:
             roots.add(app_path(last).parent)
     except (OSError, ValueError):
@@ -122,7 +123,7 @@ def job_directories():
                 for entry in entries:
                     if (entry.is_dir(follow_symlinks=False) and not entry.is_symlink()
                             and not getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0) & 1024
-                            and (Path(entry.path) / 'request.json').is_file()):
+                            and any((Path(entry.path) / name).is_file() for name in ('request.json', 'project.vwa.json'))):
                         jobs.add(Path(entry.path).absolute())
         except OSError:
             continue
@@ -130,7 +131,9 @@ def job_directories():
 
 
 def load_config(resolve_paths=True):
-    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    from vwa.app.vwa_config import load_validated_config
+
+    config, _ = load_validated_config(ROOT)
     return resolve_tools(config) if resolve_paths else config
 
 
@@ -140,7 +143,7 @@ def resolve_tools(tools):
     Requests keep their original values, so migration does not change completed
     MIDI signatures. An explicitly selected custom or missing tool stays selected.
     """
-    current = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    current = load_config(False)
     legacy = legacy_tool_paths()
     result = dict(tools)
     for key in TOOL_PATHS:

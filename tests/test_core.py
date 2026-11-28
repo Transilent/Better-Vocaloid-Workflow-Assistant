@@ -12,8 +12,8 @@ from tests.support import ensure_fixture
 import mido
 import numpy as np
 from vwa.preparation.mdx import Transform
-from vwa.formats.midi_merge import merge_voices
-from vwa.formats.midi_checks import inspect_midi
+from vwa.formats.midi_io import merge_voices
+from vwa.formats.midi_io import inspect_midi
 
 cfg = load_config()
 assert all(Path(cfg[key]).is_relative_to(APP) for key in ('python', 'vocal2midi', 'ffmpeg', 'mdx_model', 'chorus_model', 'publish_browser_executable'))

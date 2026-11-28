@@ -16,7 +16,7 @@ from vwa.app.v2m_runtime import configure
 configure(load_config()['vocal2midi'])
 from inference.API.lfa_api import _select_matched_display_tokens
 from inference.io.note_io import NoteInfo, _save_midi
-from vwa.formats.midi_merge import merge_voices
+from vwa.formats.midi_io import merge_voices
 
 seen = []
 

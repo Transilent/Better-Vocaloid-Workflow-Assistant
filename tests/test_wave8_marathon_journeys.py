@@ -399,7 +399,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
 
     def test_w8_03_global_13_pages_3_languages_2_themes_3_viewports_zero_overflow(self):
         """234 live UI combos: 13 pages x 3 real languages (zh-CN/en/ja) x 2 themes x 3 viewports."""
-        from vwa.state import appearance_state
+        from vwa.app import vwa_config as appearance_state
         from vwa.ui.quick_app import create_workspace
 
         expected_workshop = {
@@ -413,7 +413,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         prev_lang = i18n.current_language()
         try:
             for lang in ('zh-CN', 'en', 'ja'):
-                fake_appearance = dict(appearance_state.DEFAULTS, ui_language=lang)
+                fake_appearance = dict(appearance_state.APPEARANCE_DEFAULTS, ui_language=lang)
                 with mock.patch.object(appearance_state, 'load_appearance', return_value=fake_appearance), \
                      mock.patch.object(appearance_state, 'save_appearance', lambda _v: None):
                     for vw, vh, sc in ((1280, 720, 100), (1050, 620, 130), (960, 640, 130)):
@@ -454,10 +454,10 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
 
     def test_w8_04_long_session_stability_rapid_navigation_and_theme_stress(self):
         """Long-session stress: 65 rapid route flips + 12 theme toggles + 6 tutorial cycles -> 0 warnings."""
-        from vwa.state import appearance_state
+        from vwa.app import vwa_config as appearance_state
         from vwa.ui.quick_app import create_workspace
 
-        fake_appearance = dict(appearance_state.DEFAULTS, ui_language='zh-CN')
+        fake_appearance = dict(appearance_state.APPEARANCE_DEFAULTS, ui_language='zh-CN')
         before_w = len(self.qt_warnings)
         with mock.patch.object(appearance_state, 'load_appearance', return_value=fake_appearance), \
              mock.patch.object(appearance_state, 'save_appearance', lambda _v: None):

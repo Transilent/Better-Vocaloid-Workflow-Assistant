@@ -15,6 +15,7 @@ import threading
 import time
 
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
+from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
 
 SCHEMA = 1
@@ -443,7 +444,7 @@ def reconcile(job):
     """Migrate known producer receipts, including successfully committed partial outputs."""
     job = Path(job).resolve()
     read(job)  # Refuse an unsupported/corrupt index before writing anything.
-    status = _json(job / 'status.json')
+    status = read_preparation_status(job)
     request = _json(job / 'request.json')
     for stage in STAGES:
         if stage == 'midi':
@@ -772,7 +773,7 @@ def _midi_artifacts_complete(job, request, rows):
 
 
 def handoff(job, *, verify=False, rows=None):
-    status = _json(Path(job) / 'status.json')
+    status = read_preparation_status(job)
     state = status.get('state', 'ready')
     if state == 'running':
         return 'processing' if locked(job) else 'retry'

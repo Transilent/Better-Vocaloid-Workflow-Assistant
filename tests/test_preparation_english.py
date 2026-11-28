@@ -33,7 +33,7 @@ from vwa.preparation.preparation_commands import (
     PreparationDraft, create_from_draft, make_preset_document, progress_view, selected_component_issues,
 )
 from vwa.formats.project_exports import export_projects, read_ustx
-from vwa.formats.subtitles import midi_cues
+from vwa.formats.lyrics_io import midi_cues
 from vwa.tuning.tuning_timeline import ProjectNotes, split_batch_lyrics
 from vwa.tuning.tuning_workflow import read_project
 import yaml

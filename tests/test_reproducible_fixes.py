@@ -12,6 +12,7 @@ sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
 import mido
+from vwa.state.project_state import read_preparation_status
 from vwa.preparation import check_dependencies
 from vwa.app import common
 from vwa.delivery import cover_art
@@ -21,7 +22,7 @@ from vwa.delivery import publication
 from vwa.preparation import workflow
 from vwa.preparation.artifact_cache import receipt
 from vwa.formats.project_exports import export_job, outputs_intact
-from vwa.formats.subtitles import midi_cues
+from vwa.formats.lyrics_io import midi_cues
 
 
 def write_solid_png(path, width=1920, height=1080, rgb=(77, 155, 130)):
@@ -75,7 +76,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
         for stage in ('metadata', 'download', 'audio')}})
     with patch.object(pipeline, 'remember_job'), patch('vwa.delivery.cover_art.direct_urlopen', side_effect=AssertionError('Offline cache connected')):
         reused = pipeline.reuse_download(old, parent=root/'cover-tasks', voice_mode='single')
-        reused_state = json.loads((reused/'status.json').read_text(encoding='utf-8'))
+        reused_state = read_preparation_status(reused)
         assert set(reused_state['steps']) == {'metadata', 'download', 'audio'}
         cached, _ = cover_art.job_cover(reused)
         assert cached.read_bytes() == image.read_bytes()
@@ -96,7 +97,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
         # A missing optional cover does not invalidate otherwise reusable stages.
         again = pipeline.reuse_download(old, parent=root/'cover-tasks', voice_mode='single')
         assert not (again/'original-cover.json').exists()
-        assert len(json.loads((again/'status.json').read_text())['steps']) == 3
+        assert len(read_preparation_status(again)['steps']) == 3
 
     # Required internal pitch checks are independent of the continuous-pitch export switch.
     missing = 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'

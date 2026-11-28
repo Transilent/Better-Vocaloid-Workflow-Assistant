@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from vwa.mixdown import audio_device_recovery as _audio_rec
 from vwa.app.i18n import tr
 from vwa.preparation.preparation_queue import PrepQueueStore
-from vwa.state import recent_items
+from vwa.state import ui_state as recent_items
 from vwa.app import vwa_config
 from vwa.app.vwa_paths import ROOT
 

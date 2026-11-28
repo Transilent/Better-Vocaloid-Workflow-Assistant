@@ -9,12 +9,13 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
+from vwa.state.project_state import read_preparation_status
 from vwa.preparation import pipeline
 from vwa.app.common import file_hash, load_config
 from tests.support import ensure_fixture
 from vwa.delivery.publication import load_bundle, prepare
 
-state_files = (APP / 'last_job.txt', APP / 'cache/workspace.json')
+state_files = (APP / 'cache/ui-state.json',)
 saved_state = {path: path.read_bytes() if path.is_file() else None for path in state_files}
 def restore_state():
     for path, data in saved_state.items():
@@ -77,7 +78,7 @@ except RuntimeError:
     pass
 else:
     raise AssertionError('Invalid media accepted')
-assert json.loads((job / 'status.json').read_text(encoding='utf-8'))['state'] == 'failed'
+assert read_preparation_status(job)['state'] == 'failed'
 
 # A local music source can prepare a finished video with a chosen image.
 fixture = ensure_fixture(APP)

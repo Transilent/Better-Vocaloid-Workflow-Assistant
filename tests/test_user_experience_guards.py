@@ -12,7 +12,7 @@ import soundfile as sf
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QtMsgType, qInstallMessageHandler
 from PySide6.QtGui import QColor, QGuiApplication
 
-from vwa.state.appearance_state import save_appearance
+from vwa.app.vwa_config import save_appearance
 from vwa.chorus.chorus_analysis import Features, Suggestion, _timing_match
 from vwa.chorus.chorus_project import ChorusProject, Phrase, Recording
 from vwa.ui.quick_app import create_workspace

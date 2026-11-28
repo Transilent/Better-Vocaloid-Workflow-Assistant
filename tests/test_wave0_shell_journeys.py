@@ -21,7 +21,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vwa.state import draft_recovery
-from vwa.state import recent_items
+from vwa.state import ui_state as recent_items
 from vwa.state import task_actions_service
 from vwa.app import vwa_io
 
@@ -109,7 +109,7 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
                 files.append(f)
                 recent_items.record_recent(f, 'tuning', title=f'Song {idx}', root=base)
             rows = recent_items.list_recent(root=base, prune_missing=True)
-            self.assertEqual(len(rows), 12)
+            self.assertEqual(len(rows), recent_items.MAX_RECENT_ITEMS)
             self.assertEqual(rows[0]['title'], 'Song 14')
 
             # Delete newest file -> auto-pruned on next read

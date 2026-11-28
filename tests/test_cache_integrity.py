@@ -13,6 +13,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
+from vwa.state.project_state import read_preparation_status, save_preparation_status
 from vwa.app import common
 from vwa.preparation import pipeline
 from vwa.state import task_store
@@ -35,7 +36,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         imported_stems=stems, workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'])
     pipeline.run(job)
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
-    state = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+    state = read_preparation_status(job)
     assert all(step.get('receipt') for step in state['steps'].values())
     files = pipeline.requirements('separation', request)
     saved = state['steps']['separation']['receipt']
@@ -74,9 +75,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
     assert '正在分离' in log.getvalue()
     assert sf.info(job / 'audio/backing.wav').frames == len(wave)
     # Adding receipt metadata is compatible with historical immutable jobs.
-    state = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+    state = read_preparation_status(job)
     for step in state['steps'].values(): step.pop('receipt', None)
-    common.atomic_json(job / 'status.json', state)
+    save_preparation_status(job, state)
     with contextlib.redirect_stdout(io.StringIO()) as log:
         pipeline.run(job)
     assert log.getvalue().count('已完成，跳过') == 4
@@ -85,7 +86,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
     sf.write(job/'audio/source.wav',wave*2,44100,subtype='FLOAT')
     newer=pipeline.reuse_download(job,parent=root/'reprocessed',voice_mode='import',imported_stems=stems,
         workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'],lyrics='新的歌词')
-    assert set(json.loads((newer/'status.json').read_text(encoding='utf-8'))['steps'])=={'metadata','download'}
+    assert set(read_preparation_status(newer)['steps'])=={'metadata','download'}
     assert (newer/'参考歌词.txt').read_text(encoding='utf-8')=='新的歌词'
     with contextlib.redirect_stdout(io.StringIO()):pipeline.run(newer)
     assert np.array_equal(sf.read(newer/'audio/source.wav',dtype='float32')[0],wave)
@@ -148,7 +149,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         result = pipeline.reuse_download(declared, parent=root/'declared-reuse', voice_mode='single', **options)
         request2 = json.loads((result/'request.json').read_text(encoding='utf-8'))
         info2 = json.loads((result/'source-info.json').read_text(encoding='utf-8'))
-        steps2 = json.loads((result/'status.json').read_text(encoding='utf-8'))['steps']
+        steps2 = read_preparation_status(result)['steps']
         assert steps2['download']['reused_from'] == steps2['audio']['reused_from'] == str(declared)
         assert ('reused_from' in steps2['metadata']) == (wanted == claim)
         for evidence in (request2, info2):

@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 from vwa.app.common import atomic_json
+from vwa.state.project_state import PROJECT_FILE, read_preparation_status
 
 TITLES = {'metadata': '准备资料', 'download': '下载 / 导入', 'audio': '解码音频',
           'separation': '分离声部', 'midi': '生成 MIDI', 'subtitles': '导出字幕', 'exports':'导出文件'}
@@ -66,7 +67,7 @@ def from_log(job, text, voice):
 def snapshot(job):
     job = Path(job)
     try:
-        status = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+        status = read_preparation_status(job)
         if not isinstance(status, dict): status = {}
     except (OSError, ValueError):
         status = {}
@@ -92,7 +93,7 @@ def snapshot(job):
             status['state'] = 'interrupted'
             started, now = status.get('run_started', time.time()), time.time()
             observed = [started]
-            for name in ('status.json', 'progress.json'):
+            for name in (PROJECT_FILE, 'status.json', 'progress.json'):
                 try:
                     stamp = (job / name).stat().st_mtime
                 except OSError:

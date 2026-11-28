@@ -19,7 +19,7 @@ sys.path[:0] = [str(APP), str(APP / 'src')]
 
 from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan
 from vwa.tuning import tuning_workflow as workflow
-from vwa.formats.vpr_tuning import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
+from vwa.formats.vpr_adapter import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
 
 
 AUDIO = 'Project/Audio/demo.wav'

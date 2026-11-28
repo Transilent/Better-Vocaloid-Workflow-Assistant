@@ -14,6 +14,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
+from vwa.state.ui_state import load_ui_state
 from vwa.preparation import preparation_commands as preparation
 from vwa.tuning.preset_documents import PREPARATION_KEYS, PresetError
 from vwa.tuning.preset_library import PresetLibrary
@@ -140,16 +141,15 @@ class PreparationPresetTests(unittest.TestCase):
 
     def test_restart_settings_persist_choices_but_not_song_or_lyrics(self):
         root = self.root
-        state = {}
         configured = self.draft()
         configured = configured.edit('input_mode', 'bilibili')
         configured = configured.edit('dml_adapter', 2)
         configured = configured.edit('cpu_threads', 8)
         configured = configured.edit('advanced_expanded', True)
         with (patch.object(preparation, 'ROOT', root),
-              patch.object(preparation, 'workspace_state', return_value=state)):
+              patch.object(preparation, 'workspace_state', side_effect=lambda: load_ui_state(root))):
             preparation.save_draft_settings(configured)
-            saved = json.loads((root / 'cache/workspace.json').read_text(encoding='utf-8'))
+            saved = json.loads((root / 'cache/ui-state.json').read_text(encoding='utf-8'))
             self.assertEqual(saved['quick_preparation']['options']['dml_adapter'], 2)
             self.assertEqual(saved['quick_preparation']['options']['cpu_threads'], 8)
             serialized = json.dumps(saved, ensure_ascii=False)
@@ -172,14 +172,12 @@ class PreparationPresetTests(unittest.TestCase):
 
     def test_intermediate_bpm_keeps_last_valid_settings(self):
         root = self.root
-        state = {}
         valid = preparation.PreparationDraft().edit('cpu_threads', 4)
-        with (patch.object(preparation, 'ROOT', root),
-              patch.object(preparation, 'workspace_state', return_value=state)):
+        with patch.object(preparation, 'ROOT', root):
             preparation.save_draft_settings(valid)
-            previous = json.loads(json.dumps(state))
+            previous = load_ui_state(root)
             preparation.save_draft_settings(valid.edit('bpm', '12e'))
-        self.assertEqual(state, previous)
+        self.assertEqual(load_ui_state(root), previous)
 
     def test_inference_choices_are_bounded(self):
         value = preparation.PreparationDraft().edit('dml_adapter', 3).edit('cpu_threads', 16)

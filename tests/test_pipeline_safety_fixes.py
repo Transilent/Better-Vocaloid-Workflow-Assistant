@@ -12,6 +12,7 @@ import soundfile as sf
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
+from vwa.state.project_state import save_preparation_status, PROJECT_FILE
 from vwa.app import common
 # Focus this script on the canonical source tree before generated root copies
 # are refreshed by the main workspace prepare step.
@@ -75,9 +76,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # that status is a current stop request even if the child runner has not yet
     # entered its first stage.
     job = pipeline.create_job('BV1000000000', parent=root / 'cancel', remember=False)
-    common.atomic_json(job / 'status.json', {'state': 'cancelled', 'steps': {}})
+    save_preparation_status(job, {'state': 'cancelled', 'steps': {}})
     flag = job / 'cancel.flag'
-    status_ns = (job / 'status.json').stat().st_mtime_ns
+    status_ns = (job / PROJECT_FILE).stat().st_mtime_ns
     flag.touch()
     os.utime(flag, ns=(status_ns - 2_000_000_000, status_ns - 2_000_000_000))
     seen = []

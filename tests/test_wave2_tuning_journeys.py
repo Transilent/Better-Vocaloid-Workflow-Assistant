@@ -53,7 +53,7 @@ from vwa.tuning import tuning_session_store as session_store
 from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats import ustx_tuning
-from vwa.formats import vpr_tuning
+from vwa.formats import vpr_adapter as vpr_tuning
 from vwa.app import vwa_io
 
 

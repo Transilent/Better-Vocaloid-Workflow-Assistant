@@ -40,7 +40,7 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-from vwa.state import appearance_state
+from vwa.app import vwa_config as appearance_state
 from vwa.app import common
 from vwa.app import mirror_probe
 from vwa.tuning import preset_library

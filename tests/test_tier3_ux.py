@@ -15,7 +15,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 assert os.environ.get("BVWA_TESTING") == "1"
 
-from vwa.state import startup_preferences as sp
+from vwa.app import vwa_config as sp
 from vwa.ui import tutorial_catalog as tc
 
 # --- T3-M1: Tutorial catalog & What's New preferences ---
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
     assert sp.page_tip_seen(sp.load_preferences(root), "chorus") is False
 
 # --- T3-M2: Multi-monitor-safe window geometry & route persistence + WorkspaceStage LRU ---
-from vwa.state import workspace_ui_state as ui_state
+from vwa.state import ui_state as ui_state
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-") as tmp:
     root = Path(tmp)
@@ -140,7 +140,7 @@ banner_qml = (APP / "src/quick_ui/RecoveryBanner.qml").read_text(encoding="utf-8
 assert 'objectName: "recoveryBanner"' in banner_qml and "restoreChorusDraft" in banner_qml and "restoreMixdownDraft" in banner_qml
 
 # --- T3-M4: Global MRU, window-level smart drop & full Ctrl+K palette ---
-from vwa.state import recent_items as ri
+from vwa.state import ui_state as ri
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m4-") as tmp:
     root = Path(tmp)

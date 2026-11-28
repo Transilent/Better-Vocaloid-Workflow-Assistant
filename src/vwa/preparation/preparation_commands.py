@@ -10,6 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from vwa.preparation import workflow
+from vwa.state.ui_state import save_ui_state
 from vwa.app.common import ROOT, app_path, atomic_json, load_config, native_path, workspace_state
 from vwa.preparation.preparation_languages import (
     LANGUAGES, PROFILES, QWEN_FEATURE, effective_preparation_options,
@@ -313,15 +314,15 @@ def save_draft_settings(draft):
         return
     options = {key: deepcopy(values[key]) for key in _PERSIST_OPTION_KEYS}
     options['target'] = draft.view['target']
-    state = workspace_state()
-    state['quick_preparation'] = {
+    record = {
         'version': 1,
         'options': options,
         'input_mode': draft.view['input_mode'],
         'output_directory': str(draft.view['output_directory'])[:4096],
         'advanced_expanded': bool(draft.view['advanced_expanded']),
     }
-    atomic_json(ROOT / 'cache/workspace.json', state)
+    save_ui_state({'quick_preparation': record,
+                   'preparation_formats': options.get('project_formats', [])}, ROOT)
 
 
 def restore_draft_settings(draft):

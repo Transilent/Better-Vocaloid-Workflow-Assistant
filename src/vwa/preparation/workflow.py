@@ -2,6 +2,7 @@
 import copy
 import math
 from vwa.app.common import ROOT, atomic_json, workspace_state, load_config
+from vwa.state.ui_state import save_ui_state
 from vwa.preparation.preparation_languages import LANGUAGES, effective_preparation_options
 from vwa.tuning import style_catalog
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
@@ -146,7 +147,6 @@ def read_state():
 
 def save_state(graph, options, presets, name='自定义'):
     validate_graph(graph)
-    state = workspace_state()
-    state['workflow'] = {'graph': copy.deepcopy(graph), 'options': validate_options(options),
+    workflow = {'graph': copy.deepcopy(graph), 'options': validate_options(options),
                          'presets': copy.deepcopy(presets), 'preset': name}
-    atomic_json(ROOT / 'cache/workspace.json', state)
+    save_ui_state({'workflow': workflow}, ROOT)

@@ -16,7 +16,7 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from vwa.formats.ace_tuning import ACEP, UFDATA
+from vwa.formats.acep_adapter import ACEP, UFDATA
 from vwa.app.common import atomic_json, file_hash
 from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow

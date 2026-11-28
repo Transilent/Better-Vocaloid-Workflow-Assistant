@@ -20,7 +20,7 @@ sys.path.insert(1, str(APP))
 from vwa.app import component_operations as operations
 from vwa.app import gpu_backend
 from vwa.app import optional_components as components
-from vwa.formats import svp_tuning
+from vwa.formats import svp_adapter as svp_tuning
 from vwa.state.workspace_controller import WorkspaceController
 
 

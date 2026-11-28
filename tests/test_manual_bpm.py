@@ -14,10 +14,10 @@ from vwa.formats.music_timing import validate_bpm,effective_bpm
 from vwa.preparation.pipeline import create_job
 from vwa.preparation.workflow import validate_options
 from vwa.formats.midi_bridge import run
-from vwa.formats.midi_merge import merge_voices
+from vwa.formats.midi_io import merge_voices
 from vwa.formats.project_exports import export_job,library
 from note_benchmark import read_midi
-from vwa.formats.subtitles import midi_cues
+from vwa.formats.lyrics_io import midi_cues
 from vwa.app.v2m_runtime import configure
 configure(APP/'dependencies/vocal2midi2')
 

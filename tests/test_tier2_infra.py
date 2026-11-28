@@ -1,7 +1,7 @@
 """Tier 2 Milestone 2 (M2) infrastructure regression suite (L0).
 
 Verifies:
-  1. vwa_config: schema v1 -> v2 migration with backup, unknown-key preservation,
+  1. vwa_config: schema v1 -> v4 migration with backup, unknown-key preservation,
      self-healing of corrupt enum/range/type fields, and redacted snapshot.
   2. task_index: SQLite3 WAL read-cache index creation, incremental sync, and
      transparent self-healing rebuild after database corruption.
@@ -40,27 +40,27 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
     (root / "config.json").write_text(json.dumps(legacy_cfg, indent=2), encoding="utf-8")
     clean, warnings = vwa_config.load_validated_config(root, persist_migration=True)
     assert clean["schema_version"] == vwa_config.CONFIG_SCHEMA_VERSION
-    assert clean["theme"] == "dark"
+    assert clean["theme"] == "system"
     assert clean["download_workers"] == 4
     assert clean["mdx_overlap"] == 0.5
     assert clean["check_for_updates"] is True
-    assert clean["network_proxy_mode"] == "direct"
+    assert clean["network_proxy_mode"] == "system"
     assert clean["custom_user_flag"] == "keep-me-on-downgrade", "Unknown user key lost during migration"
     assert len(warnings) >= 4
     assert (root / "config.json.v1.bak").is_file(), "v1 backup must be written before persisting migration"
     persisted = json.loads((root / "config.json").read_text(encoding="utf-8"))
-    assert persisted["schema_version"] == 2 and persisted["custom_user_flag"] == "keep-me-on-downgrade"
+    assert persisted["schema_version"] == 4 and persisted["custom_user_flag"] == "keep-me-on-downgrade"
 
     # Corrupt JSON config heals cleanly instead of crashing startup
     corrupt_root = root / "corrupt-cfg"
     corrupt_root.mkdir()
     (corrupt_root / "config.json").write_text("{not valid json", encoding="utf-8")
     healed, heal_warnings = vwa_config.load_validated_config(corrupt_root, persist_migration=False)
-    assert healed["schema_version"] == 2 and healed["theme"] == "dark"
+    assert healed["schema_version"] == 4 and healed["theme"] == "system"
     assert any("config_parse_error" in w for w in heal_warnings)
 
     snap = vwa_config.unified_config_snapshot(root)
-    assert snap["config"]["schema_version"] == 2
+    assert snap["config"]["schema_version"] == 4
     assert "python" not in snap["config"], "Local executable paths must not leak into snapshot"
 
     # --- 2. task_index SQLite3 sync + corruption self-heal ---
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
         tb_redacted = zf.read("crash-traceback.txt").decode("utf-8")
         assert "<VWA_ROOT>" in tb_redacted and str(root) not in tb_redacted
         cfg_json = json.loads(zf.read("config-snapshot.json").decode("utf-8"))
-        assert cfg_json["config"]["schema_version"] == 2
+        assert cfg_json["config"]["schema_version"] == 4
         dumps_json = json.loads(zf.read("crash-dumps.json").decode("utf-8"))
         assert len(dumps_json["dumps"]) >= 1
 

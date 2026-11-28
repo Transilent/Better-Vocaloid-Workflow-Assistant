@@ -12,6 +12,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
+from vwa.state.project_state import read_preparation_status
 from vwa.app import common
 from vwa.preparation import pipeline
 from vwa.state import storage
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     rows = contract.inspect(job)
     assert rows and all(row['state'] == 'verified' for row in rows), [(r['role'],r['state']) for r in rows]
     assert contract.handoff(job) == 'audio_ready'
-    assert load(job/'status.json')['planned_steps'] == ['metadata','download','audio','separation']
+    assert read_preparation_status(job)['planned_steps'] == ['metadata','download','audio','separation']
     index_hash = {r['id']: r['sha256'] for r in rows}
     # A cache hit must not rehash all audio for indexing or rewrite request options.
     with patch.object(contract, 'file_hash', side_effect=AssertionError('Known files rehashed during migration')):
@@ -147,7 +148,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
         try: pipeline.run(job)
         except RuntimeError as error: assert str(error)=='reproducible stage failure'
         else: raise AssertionError('Injected failure ignored')
-    state = load(job/'status.json')
+    state = read_preparation_status(job)
     assert state['state']=='failed' and state['steps']['separation']['state']=='failed'
     assert 'run_started' not in state
     cancelled_job = pipeline.create_job(local_music=source, parent=root/'jobs', remember=False)
@@ -157,7 +158,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
         try: pipeline.run(cancelled_job,until='metadata')
         except InterruptedError as error: assert str(error)=='user stopped'
         else: raise AssertionError('Cancellation swallowed')
-    cancelled_state=load(cancelled_job/'status.json')
+    cancelled_state=read_preparation_status(cancelled_job)
     assert cancelled_state['state']=='cancelled' and cancelled_state['steps']['metadata']['state']=='cancelled'
     assert cancelled_state['artifact_error']=='index temporarily unavailable'
     # New source bytes invalidate descendants even before a new output is written.

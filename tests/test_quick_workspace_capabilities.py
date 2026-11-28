@@ -15,6 +15,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, Qt, Q
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
+from vwa.state.project_state import read_preparation_status
 from vwa.preparation import artifact_cache
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config, native_path
 from vwa.preparation import lyrics_sources
@@ -24,7 +25,7 @@ from vwa.tuning.preset_library import PresetLibrary
 from vwa.ui.quick_app import create_workspace
 from vwa.ui import quick_support
 from vwa.state import storage
-from vwa.formats.subtitles import Cue
+from vwa.formats.lyrics_io import Cue
 from vwa.state import task_contract
 
 
@@ -213,7 +214,7 @@ try:
         reused = preparation_commands.create_from_draft(bridge.state.draft, reuse_job=sources.reusable_job())
         check('new task receives byte-identical original video with no network',
               file_hash(reused / 'video/source.mp4') == file_hash(source)
-              and json.loads((reused / 'status.json').read_text(encoding='utf-8'))['steps']['download']['state'] == 'done')
+              and read_preparation_status(reused)['steps']['download']['state'] == 'done')
         QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'close')
 
         bridge.navigate('video_mixdown')

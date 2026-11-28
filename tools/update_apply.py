@@ -1460,21 +1460,33 @@ def installation_busy(root):
     for name in ('bilibili','xiaohongshu'):
         if locked(root/'cache/publish-browser'/name): return '请先关闭上传和登录窗口。'
     roots = {root/'jobs'}
-    try:
-        state = json.loads((root/'cache/workspace.json').read_text(encoding='utf-8'))
-        saved = state.get('job_roots',[]) if isinstance(state,dict) else []
-        for value in saved if isinstance(saved,list) else []:
-            if not isinstance(value,str): continue
-            path = (root/value[2:]).resolve() if value.startswith('@/') else Path(value)
-            if value.startswith('@/') and not path.is_relative_to(root): continue
-            if path.is_absolute(): roots.add(path)
-    except (OSError,ValueError): pass
+    candidates = []
+    for name in ('cache/workspace.json', 'cache/ui-state.json', 'config.json'):
+        try:
+            state = json.loads((root/name).read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict):
+            continue
+        saved = state.get('job_roots')
+        if isinstance(saved, list):
+            candidates.extend(saved)
+        storage = state.get('network_storage')
+        candidates.append(storage.get('default_jobs_dir') if isinstance(storage, dict) else state.get('output_directory'))
+    for value in candidates:
+        if not isinstance(value, str) or not value:
+            continue
+        path = (root/value[2:]).resolve() if value.startswith('@/') else Path(value)
+        if value.startswith('@/') and not path.is_relative_to(root):
+            continue
+        if path.is_absolute():
+            roots.add(path)
     for parent in roots:
         try:
             with os.scandir(parent) as entries:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False) and not getattr(entry.stat(follow_symlinks=False),'st_file_attributes',0)&1024:
-                        if (Path(entry.path)/'request.json').is_file() and locked(entry.path):
+                        if any((Path(entry.path)/name).is_file() for name in ('request.json', 'project.vwa.json')) and locked(entry.path):
                             return '仍有音乐任务在运行，请完成或停止后再安装更新。'
         except FileNotFoundError: pass
     downloads = root/'cache/feature-downloads'

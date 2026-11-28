@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
-from vwa.formats.subtitles import Cue, lrc, timed_csv, midi_cues, render, load
+from vwa.formats.lyrics_io import Cue, lrc, timed_csv, midi_cues, render, load
 import mido
 
 cues = lrc('[ar:作者]\n[offset:-500]\n[00:01.00]你好\n[00:02.00][00:04.00]世界\n[00:03.00]\n[00:06.000]終わり')

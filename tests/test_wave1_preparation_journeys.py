@@ -50,7 +50,7 @@ from vwa.preparation import preparation_commands as prep
 from vwa.preparation.preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
 from vwa.tuning import preset_library
 from vwa.formats import project_exports as pe
-from vwa.formats import subtitles
+from vwa.formats import lyrics_io as subtitles
 from vwa.app import vwa_io
 
 

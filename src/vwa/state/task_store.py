@@ -5,6 +5,8 @@ import os
 import shutil
 from pathlib import Path
 from vwa.app.common import ROOT, atomic_json, job_directories, app_path, workspace_state, exclusive_sidecar
+from vwa.state.project_state import PROJECT_FILE, read_preparation_status, read_project, update_project
+from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_io import rmtree_checked
 
 INDEX_MAX_ENTRIES = 256
@@ -37,10 +39,11 @@ from vwa.app.common import checked_tree, locked
 
 def _metadata_row(path, modified):
     request = read_json(path / 'request.json')
-    if not request:
+    project = read_project(path)
+    if not request and not (path / PROJECT_FILE).exists():
         return None
-    status, info = read_json(path / 'status.json'), read_json(path / 'source-info.json')
-    title = read_json(path / 'task.json').get('name') or info.get('title') or request.get('source_title')
+    status = read_preparation_status(path)
+    title = project['title']
     return {'title': str(title or request.get('bv') or path.name), 'request': request, 'status': status,
             'created': request.get('created_at') or path.name.split('_')[-1], 'modified': modified}
 
@@ -56,7 +59,8 @@ def record(job):
     if path not in job_directories():
         raise ValueError('任务不存在或已移出任务列表。')
     try:
-        modified = (path / 'status.json').stat().st_mtime
+        metadata = path / PROJECT_FILE
+        modified = (metadata if metadata.is_file() else path / 'status.json').stat().st_mtime
     except FileNotFoundError:
         modified = path.stat().st_mtime
     row = _metadata_row(path, modified)
@@ -84,7 +88,7 @@ def records(check=None):
             return []
         try:
             stamps = {}
-            for name in ('request.json', 'status.json', 'source-info.json', 'task.json', 'artifacts.json'):
+            for name in (PROJECT_FILE, 'request.json', 'status.json', 'source-info.json', 'task.json', 'artifacts.json'):
                 try:
                     info = (path / name).stat()
                     stamps[name] = [info.st_size, info.st_mtime_ns]
@@ -100,12 +104,13 @@ def records(check=None):
                     and math.isfinite(cached['modified'])):
                 row = dict(saved['row'])
             else:
-                row = _metadata_row(path, stamps['status.json'][1] / 1e9 if stamps['status.json'] else path.stat().st_mtime)
+                stamp = stamps[PROJECT_FILE] or stamps['status.json']
+                row = _metadata_row(path, stamp[1] / 1e9 if stamp else path.stat().st_mtime)
                 if row is None:
                     continue
             entries[str(path)] = {'stamps': stamps, 'row': row}
-        except OSError:
-            continue  # A deleted/moved task must not fail the entire library.
+        except (OSError, ValueError):
+            continue  # A deleted/moved or unreadable task must not fail the entire library.
         status = _task_state(path, row['status'])
         from vwa.state.task_contract import handoff
         try:
@@ -147,7 +152,7 @@ def size(path):
 
 def known_job(job):
     job = Path(job).resolve()
-    if job not in job_directories() or not (job/'request.json').is_file():
+    if job not in job_directories() or not any((job / name).is_file() for name in ('request.json', PROJECT_FILE)):
         raise ValueError('只能管理任务列表中已登记的任务。')
     if locked(job):
         raise ValueError('任务正在运行，请停止后再操作。')
@@ -160,6 +165,7 @@ def rename(job, name):
         raise ValueError('任务名应为 1 到 120 个字符。')
     from vwa.state.task_contract import update_metadata
     update_metadata(job, name=name.strip())
+    update_project(job, {"title": name.strip()})
 
 
 def delete(job):
@@ -171,9 +177,14 @@ def delete(job):
         raise ValueError('其他任务仍引用此目录中的文件，请先更换引用：' + str(uses[0][1]))
     checked_tree(job, job.parent)
     rmtree_checked(job)
-    last = ROOT/'last_job.txt'
-    if last.exists() and app_path(last.read_text(encoding='utf-8').strip()) == job:
-        last.unlink()
+    last = workspace_state().get('last_song_path')
+    if last is None:
+        try:
+            last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
+        except OSError:
+            pass
+    if last and app_path(last) == job:
+        save_ui_state({'last_song_id': '', 'last_song_path': ''}, ROOT)
 
 
 def format_size(value):

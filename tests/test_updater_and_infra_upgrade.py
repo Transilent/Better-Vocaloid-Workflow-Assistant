@@ -17,7 +17,7 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
-from vwa.state import appearance_state
+from vwa.app import vwa_config as appearance_state
 from vwa.app import operation_diagnostics
 from vwa.state import storage
 from vwa.app import updater
@@ -332,8 +332,8 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
                 self.assertIn('<VWA_ROOT>', tail)
 
     def test_06_appearance_render_backend_and_launcher_exit_code_2(self):
-        self.assertEqual(appearance_state.normalize({'render_backend': 'software'})['render_backend'], 'software')
-        self.assertEqual(appearance_state.normalize({'render_backend': 'invalid'})['render_backend'], 'auto')
+        self.assertEqual(appearance_state.normalize_appearance({'render_backend': 'software'})['render_backend'], 'software')
+        self.assertEqual(appearance_state.normalize_appearance({'render_backend': 'invalid'})['render_backend'], 'auto')
         launcher_cs = (APP / 'tools/windows/Launcher.cs').read_text(encoding='utf-8')
         self.assertIn('ExitCode != 2', launcher_cs)
 

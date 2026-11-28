@@ -5,11 +5,11 @@ from pathlib import Path
 
 from vwa import installation_file
 
-from vwa.state import appearance_state
+from vwa.app import vwa_config as appearance_state
 from vwa.app.common import ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
 from vwa.app.support_info import QQ_GROUP
-from vwa.state import startup_preferences
+
 from vwa.app import updater
 
 
@@ -42,9 +42,7 @@ def component_source_preferences(config):
 
 
 def save_component_source_preferences(preferences):
-    config = load_config(False)
-    config[_COMPONENT_DOWNLOAD_KEY] = preferences
-    atomic_json(ROOT / 'config.json', config)
+    appearance_state.save_config_changes({_COMPONENT_DOWNLOAD_KEY: preferences}, ROOT)
 
 
 def _bounded_json(path, *, limit):
@@ -117,7 +115,7 @@ def load_update_recovery(root=ROOT):
 class SettingsState:
     def __init__(self, sources):
         from vwa.app.vwa_config import load_validated_config
-        config, _cfg_warnings = load_validated_config(ROOT, persist_migration=True)
+        config, _cfg_warnings = load_validated_config(ROOT, persist_migration=False)
         self.sources = tuple(value for _, value in sources)
         self.values = appearance_state.load_appearance()
         theme = config.get('theme')
@@ -131,7 +129,7 @@ class SettingsState:
         for key in ('check_for_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
         self.values['output_directory'] = str(output_directory())
-        self.preferences = startup_preferences.load_preferences(ROOT)
+        self.preferences = appearance_state.load_preferences(ROOT)
         self.release = {}
         self.update_plan = None
         self.pending_version = ''
@@ -242,7 +240,7 @@ class SettingsState:
     def open_recovered_pending(self):
         if not self.restart_pending or not self.pending_version:
             return False
-        if not startup_preferences.reminder_due(self.pending_version, self.preferences):
+        if not appearance_state.reminder_due(self.pending_version, self.preferences):
             return False
         self.update['update_open'] = True
         return True
@@ -267,7 +265,10 @@ class SettingsState:
                 config[_COMPONENT_DOWNLOAD_KEY] = component_source_preferences(config)
             config[name] = value
             config.pop('startup_auto_update', None)
-            atomic_json(ROOT / 'config.json', config)
+            changes = {name: value}
+            if name == 'download_source':
+                changes[_COMPONENT_DOWNLOAD_KEY] = config[_COMPONENT_DOWNLOAD_KEY]
+            appearance_state.save_config_changes(changes, ROOT)
         else:
             appearance_state.save_appearance({name: value})
         self.values[name] = value
@@ -285,14 +286,14 @@ class SettingsState:
         self.tour_open = True
 
     def finish_tour(self, result):
-        self.preferences = startup_preferences.finish_tour(ROOT, result)
+        self.preferences = appearance_state.finish_tour(ROOT, result)
         self.tour_open = False
 
     def show_whats_new(self):
         self.whats_new_open = True
 
     def dismiss_whats_new(self, version):
-        self.preferences = startup_preferences.dismiss_whats_new(ROOT, version)
+        self.preferences = appearance_state.dismiss_whats_new(ROOT, version)
         self.whats_new_open = False
 
     def set_release(self, release, *, startup):
@@ -311,7 +312,7 @@ class SettingsState:
             }
             self.update.update(
                 update_state='downloaded',
-                update_open=(not startup or startup_preferences.reminder_due(self.pending_version, self.preferences)),
+                update_open=(not startup or appearance_state.reminder_due(self.pending_version, self.preferences)),
                 message=f'更新 {self.pending_version} 已下载并通过校验；确认后会重启安装。',
                 done=0,
                 total=0,
@@ -341,7 +342,7 @@ class SettingsState:
             msg = '暂无可用更新。'
         self.update.update(
             update_state='available' if available else 'current',
-            update_open=available and (not startup or startup_preferences.reminder_due(version, self.preferences)),
+            update_open=available and (not startup or appearance_state.reminder_due(version, self.preferences)),
             message=msg,
             done=0, total=0,
         )
@@ -415,5 +416,5 @@ class SettingsState:
 
     def defer(self, seconds):
         if self.release.get('version'):
-            self.preferences = startup_preferences.defer_reminder(ROOT, self.release['version'], seconds)
+            self.preferences = appearance_state.defer_reminder(ROOT, self.release['version'], seconds)
         self.update['update_open'] = False

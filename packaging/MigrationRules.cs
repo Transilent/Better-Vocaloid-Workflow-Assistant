@@ -52,7 +52,7 @@ namespace VwaMigration
         internal const string TargetVersion = "4.0.0";
         internal const string ProjectFile = "jobs/{song}/project.vwa.json";
         internal const string UiStateFile = "cache/ui-state.json";
-        internal static readonly string[] LegacyProjectFiles = { "jobs/{song}/task.json", "jobs/{song}/request.json" };
+        internal static readonly string[] LegacyProjectFiles = { "jobs/{song}/status.json", "jobs/{song}/task.json", "jobs/{song}/request.json" };
         internal static readonly string[] LegacyUiStateFiles =
         {
             "cache/workspace.json", "cache/appearance.json", "cache/recent-items.json"

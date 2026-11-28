@@ -16,8 +16,8 @@ from vwa.app.common import atomic_json, file_hash
 from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats.vocaloid_pitch import step_values
-from vwa.formats.vpr_tuning import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
-from vwa.formats.vsqx_tuning import Layout, read
+from vwa.formats.vpr_adapter import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
+from vwa.formats.vsqx_adapter import Layout, read
 
 
 def write_fixture(path, version, *, with_audio=False):

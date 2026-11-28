@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot, qVersion
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from vwa.state import startup_preferences
+from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
 from vwa.ui import tutorial_catalog
 from vwa.app import updater

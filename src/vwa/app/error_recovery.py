@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 from vwa.app.common import atomic_json
+from vwa.state.project_state import read_preparation_status
 
 
 def explain(error, stage='', cancelled=False):
@@ -78,7 +79,7 @@ def _log_cause(text):
 def failure(job):
     job = Path(job)
     try:
-        state = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+        state = read_preparation_status(job)
     except (OSError, ValueError):
         state = {}
     raw = state.get('error', '处理进程提前结束，请查看 pipeline.log。')

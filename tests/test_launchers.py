@@ -10,7 +10,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 config = APP / 'config.json'
 before = config.read_bytes()
-workspace = APP/'cache/workspace.json'
+workspace = APP/'cache/ui-state.json'
 before_workspace = workspace.read_bytes() if workspace.exists() else None
 log = APP / 'launcher.log'
 before_log = log.read_bytes() if log.exists() else None

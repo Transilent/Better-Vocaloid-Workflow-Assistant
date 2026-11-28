@@ -77,7 +77,7 @@ def _startup_probe_path(root=ROOT) -> Path:
 
 def _begin_graphics_probe(root=ROOT, *, requested_software: bool = False, check_mode: bool = False):
     """Detect prior pre-first-frame crashes and auto-fallback to software Qt Quick rendering."""
-    from vwa.state.appearance_state import load_appearance
+    from vwa.app.vwa_config import load_appearance
     appearance = load_appearance()
     if requested_software or appearance.get('render_backend') == 'software':
         os.environ.pop('VWA_RENDER_FALLBACK', None)
@@ -133,7 +133,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuickControls2 import QQuickStyle
 
-    from vwa.state.appearance_state import load_appearance
+    from vwa.app.vwa_config import load_appearance
     from vwa.app.i18n import set_language
     from vwa.ui.quick_bridge import QuickBridge
     from vwa.ui.quick_window_modes import WindowModes
@@ -157,7 +157,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
                                max(1, min(900, display.height() - 54)))
         restored_geo = None
         if show and viewport is None and os.environ.get('VWA_TESTING') != '1':
-            from vwa.state.workspace_ui_state import clamp_window_geometry, load_ui_state
+            from vwa.state.ui_state import clamp_window_geometry, load_ui_state
             ui_state = load_ui_state(root)
             screens = [
                 (s.availableGeometry().x(), s.availableGeometry().y(),
@@ -308,8 +308,8 @@ def main(argv=None):
             QTimer.singleShot(150, complete_smoke)
         else:
             if os.environ.get('VWA_TESTING') != '1':
-                from vwa.state.workspace_ui_state import load_last_route
-                from vwa.state import startup_preferences
+                from vwa.state.ui_state import load_last_route
+                from vwa.app import vwa_config as startup_preferences
                 if not startup_preferences.tour_due(controller.support.state.preferences):
                     saved_route = load_last_route(ROOT, default='processing')
                     if saved_route != controller.route:
@@ -321,7 +321,7 @@ def main(argv=None):
         if not check_mode and window is not None and os.environ.get('VWA_TESTING') != '1':
             try:
                 from PySide6.QtGui import QWindow
-                from vwa.state.workspace_ui_state import save_ui_state
+                from vwa.state.ui_state import save_ui_state
                 maximized = window.visibility() == QWindow.Visibility.Maximized
                 save_ui_state(
                     {
@@ -332,7 +332,7 @@ def main(argv=None):
                             'height': int(window.height()),
                             'maximized': bool(maximized),
                         },
-                        'last_route': str(controller.route) if controller is not None else 'processing',
+                        'last_page': str(controller.route) if controller is not None else 'processing',
                     },
                     root=ROOT,
                 )

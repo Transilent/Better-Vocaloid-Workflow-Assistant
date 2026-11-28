@@ -1,22 +1,118 @@
-"""Global MRU (Most Recently Used) project/file store and smart drop classifier.
-
-Pure-Python domain module (zero Qt imports). Persists up to 12 deduplicated
-recent items under ``cache/recent-items.json`` and automatically prunes files
-that no longer exist on disk.
-"""
+"""Multi-monitor-safe window geometry & last-workspace persistence (zero Qt)."""
 from __future__ import annotations
 
-import json
 import os
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 import time
+from pathlib import Path
 from typing import Any, Sequence
 
+from vwa.app.vwa_io import atomic_json, exclusive_sidecar
 from vwa.app.vwa_paths import ROOT
+from vwa.state import legacy_reader
+
+UI_STATE_REL = Path("cache/ui-state.json")
+VALID_RESTORE_ROUTES = frozenset(
+    (
+        "processing",
+        "results",
+        "tuning",
+        "tuning_workshop",
+        "chorus",
+        "project_convert",
+        "audio_mixdown",
+        "video_mixdown",
+        "publishing",
+        "components",
+        "updates",
+    )
+)
+
+
+def load_ui_state(root=ROOT) -> dict[str, Any]:
+    path = Path(root).resolve() / UI_STATE_REL
+    data = {key: val for key, val in legacy_reader.read_workspace(root).items()
+            if key not in ('appearance', 'output_directory')}
+    data.update(legacy_reader.read_object(path))
+    if 'last_page' not in data and 'last_route' in data:
+        data['last_page'] = data.pop('last_route')
+    return data
+
+
+def save_ui_state(changes: dict[str, Any], root=ROOT) -> dict[str, Any]:
+    root_path = Path(root).resolve()
+    changes = dict(changes)
+    if "last_route" in changes:
+        changes["last_page"] = changes.pop("last_route")
+    target = root_path / UI_STATE_REL
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_sidecar(target.with_suffix('.lock'), blocking=True):
+            state = {**load_ui_state(root_path), **changes}
+            atomic_json(target, state)
+            return state
+    except OSError:
+        return {**load_ui_state(root_path), **changes}
+
+
+def save_last_route(route: str, root=ROOT) -> None:
+    key = str(route or "").strip()
+    if key in VALID_RESTORE_ROUTES:
+        save_ui_state({"last_route": key}, root=root)
+
+
+def load_last_route(root=ROOT, *, default: str = "processing") -> str:
+    route = load_ui_state(root).get("last_page")
+    return route if isinstance(route, str) and route in VALID_RESTORE_ROUTES else default
+
+
+def clamp_window_geometry(
+    saved: dict[str, Any] | None,
+    screens: Sequence[tuple[int, int, int, int]],
+    *,
+    min_width: int = 960,
+    min_height: int = 640,
+) -> dict[str, Any] | None:
+    """Validate saved window bounds against currently connected monitor work areas.
+
+    Returns a safe ``{x, y, width, height, maximized}`` dict if the window is
+    visible on at least one connected screen; returns ``None`` if no saved state
+    or if the previous monitor was unplugged (caller falls back to primary screen).
+    """
+    if not isinstance(saved, dict) or not screens:
+        return None
+    try:
+        x = int(saved["x"])
+        y = int(saved["y"])
+        w = int(saved["width"])
+        h = int(saved["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if w < min_width or h < min_height or w > 16384 or h > 16384:
+        return None
+
+    # Ensure at least 160x80 of the top window area intersects a live screen
+    for sx, sy, sw, sh in screens:
+        ix1 = max(x, sx)
+        iy1 = max(y, sy)
+        ix2 = min(x + w, sx + sw)
+        iy2 = min(y + min(h, 120), sy + sh)
+        if (ix2 - ix1) >= 160 and (iy2 - iy1) >= 48:
+            clamped_w = min(w, sw)
+            clamped_h = min(h, sh)
+            clamped_x = max(sx, min(x, sx + sw - 160))
+            clamped_y = max(sy, min(y, sy + sh - 80))
+            return {
+                "x": clamped_x,
+                "y": clamped_y,
+                "width": clamped_w,
+                "height": clamped_h,
+                "maximized": bool(saved.get("maximized", False)),
+            }
+    return None
+
 
 RECENT_SCHEMA = 'vwa-recent-items/1'
-MAX_RECENT_ITEMS = 12
+MAX_RECENT_ITEMS = 8
 
 CHORUS_EXTS = frozenset({'.vwachorus'})
 VOCAL_PROJECT_EXTS = frozenset({'.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.ufdata'})
@@ -46,41 +142,11 @@ KIND_LABELS = {
 }
 
 
-def recent_items_path(root: Path = ROOT) -> Path:
-    return Path(root).resolve() / 'cache' / 'recent-items.json'
-
-
-def _atomic_write(path: Path, doc: dict[str, Any]) -> None:
-    path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=path.parent,
-            prefix='.recent-', suffix='.tmp', delete=False,
-        ) as stream:
-            tmp = Path(stream.name)
-            json.dump(doc, stream, ensure_ascii=False, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
-
-
 def _read_raw(root: Path = ROOT) -> list[dict[str, Any]]:
-    path = recent_items_path(root)
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError, TypeError):
-        return []
-    if not isinstance(data, dict) or data.get('schema') != RECENT_SCHEMA:
-        return []
-    items = data.get('items')
+    items = load_ui_state(root).get('recent_songs')
+    if items is None:
+        legacy = legacy_reader.read_object(Path(root) / 'cache/recent-items.json')
+        items = legacy.get('items') if legacy.get('schema') == RECENT_SCHEMA else []
     if not isinstance(items, list):
         return []
     out: list[dict[str, Any]] = []
@@ -99,7 +165,7 @@ def _read_raw(root: Path = ROOT) -> list[dict[str, Any]]:
             'title': str(row.get('title') or Path(raw_path).stem),
             'fileName': Path(raw_path).name,
             'fmt': str(row.get('fmt') or Path(raw_path).suffix.lstrip('.').upper()),
-            'opened_at': float(row.get('opened_at', 0.0) or 0.0),
+            'opened_at': row.get('opened_at', 0.0),
         })
     return out
 
@@ -114,10 +180,7 @@ def list_recent(
     if prune_missing:
         existing = [row for row in items if Path(row['path']).is_file()]
         if len(existing) != len(items):
-            try:
-                _atomic_write(recent_items_path(root), {'schema': RECENT_SCHEMA, 'items': existing})
-            except OSError:
-                pass
+            save_ui_state({'recent_songs': existing}, root)
         items = existing
     if kind:
         items = [row for row in items if row['kind'] == kind]
@@ -153,15 +216,12 @@ def record_recent(
         'opened_at': time.time(),
     }
     updated = [entry, *filtered][:MAX_RECENT_ITEMS]
-    _atomic_write(recent_items_path(root), {'schema': RECENT_SCHEMA, 'items': updated})
+    save_ui_state({'recent_songs': updated}, root)
     return updated
 
 
 def clear_recent(root: Path = ROOT) -> None:
-    try:
-        recent_items_path(root).unlink(missing_ok=True)
-    except OSError:
-        pass
+    save_ui_state({'recent_songs': []}, root)
 
 
 def classify_dropped_files(paths: Sequence[str | Path]) -> dict[str, Any]:

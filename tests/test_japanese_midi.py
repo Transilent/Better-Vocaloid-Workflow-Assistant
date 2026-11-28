@@ -16,8 +16,8 @@ from inference.API.hfa_api import _repair_short_word_boundaries, run_hubert_fa
 from inference.API.game_api import extract_vowel_boundaries
 from inference.HubertFA.tools.align_word import Word, WordList
 from inference.HubertFA.tools.infer_base import InferenceBase
-from vwa.formats.midi_merge import merge_voices
-from vwa.formats.midi_checks import inspect_midi
+from vwa.formats.midi_io import merge_voices
+from vwa.formats.midi_io import inspect_midi
 import mido
 import numpy as np
 

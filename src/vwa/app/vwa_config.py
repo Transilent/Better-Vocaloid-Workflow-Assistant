@@ -8,13 +8,17 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
+import time
 from pathlib import Path
 from typing import Any
 
-from vwa.app.vwa_io import atomic_json
+from vwa.app.vwa_io import atomic_json, exclusive_sidecar
+from vwa.app.i18n import normalize_language
+from vwa.state import legacy_reader
 from vwa.app.vwa_paths import ROOT
 
-CONFIG_SCHEMA_VERSION = 2
+CONFIG_SCHEMA_VERSION = 4
 
 CONFIG_DEFAULTS: dict[str, Any] = {
     "schema_version": CONFIG_SCHEMA_VERSION,
@@ -33,11 +37,11 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "mdx_denoise": True,
     "publish_browser_executable": "dependencies/browser/chrome/chrome.exe",
     "download_source": "auto",
-    "network_proxy_mode": "direct",
+    "network_proxy_mode": "system",
     "check_for_updates": True,
     "auto_restart_updates": True,
-    "theme": "dark",
-    "download_workers": 4,
+    "theme": "system",
+    "download_workers": 2,
     "audio_output_device": "",
 }
 
@@ -64,6 +68,93 @@ _STRING_KEYS = (
     "audio_output_device",
 )
 
+_SECTIONS = {
+    'general': {'language': 'zh_CN', 'theme': 'system', 'material': 'auto',
+                'ui_scale': 1.0, 'reduced_motion': False},
+    'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
+                 'qt_graphics_api': 'auto', 'chorus_pitch_engine': 'signalsmith_8khz',
+                 'alignment_engine': 'auto'},
+    'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
+                        'max_parallel_downloads': 2, 'default_jobs_dir': ''},
+    'updates': {'auto_check': True, 'channel': 'stable'},
+}
+_ALIASES = {
+    'ui_language': ('general', 'language'), 'theme': ('general', 'theme'),
+    'material': ('general', 'material'), 'ui_scale': ('general', 'ui_scale'),
+    'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
+    'audio_output_device': ('hardware', 'audio_device_id'), 'network_proxy_mode': ('network_storage', 'proxy_mode'),
+    'download_source': ('network_storage', 'preferred_mirror'),
+    'download_workers': ('network_storage', 'max_parallel_downloads'),
+    'output_directory': ('network_storage', 'default_jobs_dir'),
+    'check_for_updates': ('updates', 'auto_check'),
+}
+
+
+def _canonical(raw, *, override_flat=False):
+    raw = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+    result = {key: value for key, value in raw.items() if key not in _ALIASES and key not in _SECTIONS}
+    result.setdefault('schema_version', CONFIG_SCHEMA_VERSION)
+    for section, defaults in _SECTIONS.items():
+        values = raw.get(section)
+        values = values if isinstance(values, dict) else {}
+        result[section] = {**defaults, **values}
+        for old, (group, key) in _ALIASES.items():
+            if group != section or old not in raw or (key in values and not override_flat):
+                continue
+            value = raw[old]
+            if old == 'ui_language' and value == 'zh-CN':
+                value = 'zh_CN'
+            if old == 'ui_scale' and type(value) is int:
+                value = value / 100
+            if old == 'audio_output_device' and value == '':
+                value = 'auto'
+            result[section][key] = value
+    return result
+
+
+def _compat_view(config):
+    result = dict(config)
+    for old, (section, key) in _ALIASES.items():
+        value = config[section][key]
+        if old == 'ui_language' and value == 'zh_CN':
+            value = 'zh-CN'
+        if old == 'ui_scale' and type(value) in (int, float) and math.isfinite(value):
+            value = round(value * 100)
+        if old == 'audio_output_device' and value == 'auto':
+            value = ''
+        result[old] = value
+    return result
+
+
+def save_config_changes(changes, root=None):
+    root = Path(ROOT if root is None else root)
+    target = root / 'config.json'
+    with exclusive_sidecar(root / 'config.json.lock', blocking=True):
+        current, _ = load_validated_config(root)
+        stored = _canonical({**_canonical(current), **changes}, override_flat=True)
+        if target.is_file() and current.get('schema_version') == CONFIG_SCHEMA_VERSION:
+            raw = legacy_reader.read_object(target)
+            version = raw.get('schema_version', 1)
+            if type(version) is not int:
+                version = 1
+            if version < CONFIG_SCHEMA_VERSION:
+                backup = root / f'config.json.v{version}.bak'
+                if not backup.exists():
+                    backup.write_bytes(target.read_bytes())
+        atomic_json(target, stored)
+
+
+def load_appearance(root=None):
+    config, _ = load_validated_config(ROOT if root is None else root)
+    return normalize_appearance(config)
+
+
+def save_appearance(values):
+    config, _ = load_validated_config(ROOT)
+    prior = normalize_appearance(config)
+    prepared = normalize_appearance({**prior, **values})
+    save_config_changes({key: prepared[key] for key in values if key in prepared})
+
 
 def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     """Validate and migrate a raw config dict to CONFIG_SCHEMA_VERSION.
@@ -74,9 +165,9 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     warnings: list[str] = []
     if not isinstance(raw, dict):
         warnings.append("config_root_invalid: reset to defaults")
-        return copy.deepcopy(CONFIG_DEFAULTS), warnings, True
+        return _compat_view(_canonical({})), warnings, True
 
-    result = copy.deepcopy(raw)
+    result = _compat_view(_canonical(raw))
     migrated = False
 
     raw_ver = result.get("schema_version")
@@ -126,7 +217,7 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     else:
         result["mdx_overlap"] = float(overlap)
 
-    return result, warnings, migrated
+    return _compat_view(_canonical(result, override_flat=True)), warnings, migrated
 
 
 def load_validated_config(
@@ -134,7 +225,7 @@ def load_validated_config(
     *,
     persist_migration: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Read config.json safely, migrate v1 -> v2 with backup when requested, and heal bad fields."""
+    """Read config.json safely, read and upgrade older configuration with backup when requested, and heal bad fields."""
     root = Path(root).resolve()
     cfg_path = root / "config.json"
     raw: Any = None
@@ -143,6 +234,8 @@ def load_validated_config(
     if cfg_path.is_file():
         try:
             raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict):
+                raw = legacy_reader.read_config(root)
         except (OSError, UnicodeError, ValueError) as exc:
             warnings.append(f"config_parse_error: {type(exc).__name__}")
             raw = None
@@ -156,15 +249,17 @@ def load_validated_config(
             except (OSError, UnicodeError, ValueError):
                 raw = None
 
-    clean, val_warnings, migrated = validate_and_migrate(raw)
+    prior_version = raw.get("schema_version", 1) if isinstance(raw, dict) else 1
+    clean, val_warnings, _ = validate_and_migrate(raw)
     warnings.extend(val_warnings)
 
-    if persist_migration and migrated and cfg_path.is_file():
-        backup = root / "config.json.v1.bak"
+    if persist_migration and (type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION) and cfg_path.is_file():
+        version = prior_version if type(prior_version) is int else 1
+        backup = root / f"config.json.v{version}.bak"
         try:
             if not backup.exists():
                 backup.write_bytes(cfg_path.read_bytes())
-            atomic_json(cfg_path, clean)
+            atomic_json(cfg_path, _canonical(clean))
         except OSError as exc:
             warnings.append(f"config_migration_persist_failed: {type(exc).__name__}")
 
@@ -191,16 +286,127 @@ def unified_config_snapshot(root=ROOT) -> dict[str, Any]:
         "config": {k: cfg.get(k) for k in safe_keys},
         "warnings": warnings[:20],
     }
-    appearance_path = root / "cache/appearance.json"
-    if appearance_path.is_file():
-        try:
-            app_data = json.loads(appearance_path.read_text(encoding="utf-8-sig"))
-            if isinstance(app_data, dict):
-                snapshot["appearance"] = {
-                    k: app_data.get(k)
-                    for k in ("material", "ui_scale", "ui_language", "reduce_motion", "render_backend")
-                    if k in app_data
-                }
-        except (OSError, UnicodeError, ValueError):
-            pass
+    snapshot["appearance"] = load_appearance(root)
     return snapshot
+
+
+APPEARANCE_DEFAULTS = {
+    'ui_scale': 100,
+    'material': 'glass',
+    'reduce_motion': False,
+    'ui_language': 'zh-CN',
+    'render_backend': 'auto',
+}
+
+
+def normalize_appearance(values):
+    values = values if isinstance(values, dict) else {}
+    result = dict(APPEARANCE_DEFAULTS)
+    result['ui_language'] = normalize_language(values.get('ui_language'))
+    if type(values.get('ui_scale')) is int and values['ui_scale'] in (100, 115, 130):
+        result['ui_scale'] = values['ui_scale']
+    if values.get('material') in ('glass', 'solid'):
+        result['material'] = values['material']
+    if type(values.get('reduce_motion')) is bool:
+        result['reduce_motion'] = values['reduce_motion']
+    if values.get('render_backend') in ('auto', 'software'):
+        result['render_backend'] = values['render_backend']
+    return result
+
+
+TOUR_VERSION = 1
+_VERSION = re.compile(r'v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z')
+
+
+def _config(root):
+    path=Path(root)/'config.json'
+    try:value=json.loads(path.read_text(encoding='utf-8-sig'))
+    except FileNotFoundError:return {}
+    if not isinstance(value,dict):raise ValueError('程序设置格式无效。')
+    return value
+
+
+def load_preferences(root):
+    try:value=_config(root).get('startup_experience',{})
+    except (OSError,ValueError):return {}
+    return dict(value) if isinstance(value,dict) else {}
+
+
+def tour_due(preferences):
+    value=preferences.get('tour_version')
+    return type(value) is not int or value<TOUR_VERSION
+
+
+def _save(root,changes):
+    config=_config(root)
+    previous=config.get('startup_experience',{})
+    value=dict(previous) if isinstance(previous,dict) else {}
+    value.update(changes)
+    save_config_changes({'startup_experience': value}, root)
+    return value
+
+
+def finish_tour(root,outcome):
+    if outcome not in ('completed','skipped'):return load_preferences(root)
+    return _save(root,{'tour_version':TOUR_VERSION,'tour_outcome':outcome})
+
+
+def _version(value):
+    if not isinstance(value,str) or len(value)>80 or _VERSION.fullmatch(value) is None:
+        raise ValueError('更新提醒缺少有效版本号。')
+    return value.removeprefix('v')
+
+
+def reminder_due(version,preferences,*,now=None):
+    version=_version(version)
+    reminder=preferences.get('update_reminder')
+    if not isinstance(reminder,dict) or reminder.get('version')!=version:return True
+    if reminder.get('ignored') is True:return False
+    until=reminder.get('until',0)
+    if type(until) not in (int,float) or not math.isfinite(until):return True
+    return until<=(time.time() if now is None else now)
+
+
+def defer_reminder(root,version,seconds,*,now=None):
+    version=_version(version)
+    if type(seconds) is not int or seconds < -1 or seconds>366*86400:
+        raise ValueError('更新提醒的延后时间无效。')
+    instant=time.time() if now is None else now
+    if type(instant) not in (int,float) or not math.isfinite(instant):raise ValueError('更新时间无效。')
+    reminder={'version':version,'ignored':seconds==-1,'until':instant+seconds if seconds>0 else 0}
+    return _save(root,{'update_reminder':reminder})
+
+
+def reset_reminder(root):
+    return _save(root,{'update_reminder':{}})
+
+
+def whats_new_due(version, preferences):
+    """Return True for existing users who finished the tour but haven't seen *version*'s highlights."""
+    if tour_due(preferences):
+        return False
+    seen = preferences.get('whats_new_seen_version')
+    return not isinstance(seen, str) or seen != str(version)
+
+
+def dismiss_whats_new(root, version):
+    return _save(root, {'whats_new_seen_version': str(version)})
+
+
+def page_tip_seen(preferences, page_id):
+    seen = preferences.get('seen_page_tips')
+    return isinstance(seen, list) and str(page_id) in seen
+
+
+def mark_page_tip_seen(root, page_id):
+    prefs = load_preferences(root)
+    seen = prefs.get('seen_page_tips')
+    items = [str(x) for x in seen if isinstance(x, str)] if isinstance(seen, list) else []
+    key = str(page_id)
+    if key not in items:
+        items.append(key)
+    return _save(root, {'seen_page_tips': items})
+
+
+def reset_page_tips(root):
+    return _save(root, {'seen_page_tips': []})

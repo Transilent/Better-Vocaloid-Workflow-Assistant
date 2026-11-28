@@ -37,7 +37,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
             "import json, sys, time\n"
             f"sys.path.insert(0, {str(SRC)!r})\n"
             "t0 = time.perf_counter()\n"
-            "mods = ['common', 'appearance_state', 'workspace_routes', 'workspace_settings', "
+            "mods = ['common', 'vwa_config', 'workspace_routes', 'workspace_settings', "
             "'workspace_controller', 'quick_results', 'chorus_project', 'chorus_review_service', "
             "'publication_browser_service', 'publication_draft_service', "
             "'mixdown_handoff_service', 'tuning_session_store', 'task_actions_service', "
