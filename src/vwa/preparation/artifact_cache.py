@@ -55,7 +55,7 @@ def stage_signature(job, request, key):
         voices = ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
         data['midi'] = {voice: file_hash(job / 'midi' / ('' if voice == 'vocals' else voice) / (voice + '.mid'))
                         for voice in voices}
-        data['adapter'] = file_hash(CODE_ROOT / 'src/vwa/formats/subtitles.py')
+        data['adapter'] = file_hash(CODE_ROOT / 'src/vwa/formats/lyrics_io.py')
     return fingerprint(data)
 
 

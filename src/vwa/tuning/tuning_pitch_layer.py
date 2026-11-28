@@ -164,7 +164,7 @@ class Anchor:
 def _native_group(format, data, part, score_target):
     """Find a native group and its per-note protections once per placement."""
     if format in VOCALOID_FORMATS:
-        from vwa.formats.vpr_tuning import PBS, PIT, _curve as controller
+        from vwa.formats.vpr_adapter import PBS, PIT, _curve as controller
         path = native_group_path(format, part.track_index, part.index)
         raw = _get(data, path)
         writable = all(controller(raw, name)[1] is not None for name in (PIT, PBS))
@@ -249,7 +249,7 @@ class PitchLayer:
     def curve_sources(self, data, *, cancel=lambda: None):
         """Read the candidate's pitch on the same placements as the editor."""
         if self.format == 'vsqx':
-            from vwa.formats.vsqx_tuning import Layout
+            from vwa.formats.vsqx_adapter import Layout
             data = Layout(data).sequence
         paths = {note.placement for note in self.notes.values()}
         return self.preview.curves(data, paths, cancel=cancel)
@@ -426,7 +426,7 @@ def apply_layer(base, output, format, spans, *, cancel):
     if format != 'vsqx':
         return _apply_native_layer(base, output, format, spans, cancel=cancel)
     from copy import deepcopy
-    from vwa.formats.vsqx_tuning import Layout, merge_sequence, verify_sequence
+    from vwa.formats.vsqx_adapter import Layout, merge_sequence, verify_sequence
 
     original, styled = Layout(base).sequence, Layout(output).sequence
     edited = deepcopy(styled)
@@ -452,9 +452,9 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
         batch.sort(key=lambda span: span.points[0][0])
         if format in TICK_FORMATS:
             if format in VOCALOID_FORMATS:
-                from vwa.formats.vpr_tuning import apply_manual_pitch
+                from vwa.formats.vpr_adapter import apply_manual_pitch
             else:
-                from vwa.formats.ace_tuning import apply_manual_pitch
+                from vwa.formats.acep_adapter import apply_manual_pitch
             changed, parameter = apply_manual_pitch(original, dest, format, batch, cancel=cancel)
             if not changed:
                 continue

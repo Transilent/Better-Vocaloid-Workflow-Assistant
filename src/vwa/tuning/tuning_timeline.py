@@ -76,7 +76,7 @@ def batch_lyric_row(project, note, proposed):
         return {**row, 'reason': '请填写歌词或保留原词。', 'blocked': True}
     target = project.score_editor.targets.get(note['id'])
     if len(text) == 1 and _is_han(text) and (not target or target.language in (None, 4)):
-        from vwa.formats.vpr_tuning import chinese_score_readings
+        from vwa.formats.vpr_adapter import chinese_score_readings
         try:
             row['readings'] = list(chinese_score_readings(text))
         except (ImportError, OSError, RuntimeError, ValueError):

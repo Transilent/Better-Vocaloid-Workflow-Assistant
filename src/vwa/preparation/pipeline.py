@@ -942,7 +942,7 @@ def midi(job, request):
         publish(job, 'midi', ('主唱' if voice == 'lead' else '和声')+' · 准备模型')
         run_process([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), voice],
                     job, "midi_" + voice, cooperative=True)
-    from vwa.formats.midi_merge import merge_voices
+    from vwa.formats.midi_io import merge_voices
     try:
         previous_merge = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))
     except (OSError,ValueError):
@@ -966,7 +966,7 @@ def midi(job, request):
 
 
 def subtitles(job, request):
-    from vwa.formats.subtitles import export_job
+    from vwa.formats.lyrics_io import export_job
     export_job(job, request)
 
 

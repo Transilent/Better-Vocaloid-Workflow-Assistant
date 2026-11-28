@@ -27,10 +27,10 @@ from vwa.app.vwa_io import json_digest as _json_digest
 
 STYLE_ADAPTERS = {
     'ustx': 'vwa.formats.ustx_tuning',
-    'vpr': 'vwa.formats.vpr_tuning',
-    'vsqx': 'vwa.formats.vsqx_tuning',
-    'acep': 'vwa.formats.ace_tuning:ACEP',
-    'ufdata': 'vwa.formats.ace_tuning:UFDATA',
+    'vpr': 'vwa.formats.vpr_adapter',
+    'vsqx': 'vwa.formats.vsqx_adapter',
+    'acep': 'vwa.formats.acep_adapter:ACEP',
+    'ufdata': 'vwa.formats.acep_adapter:UFDATA',
 }
 TUNING_SUFFIXES = frozenset('.' + fmt for fmt in ('svp', *STYLE_ADAPTERS))
 
@@ -64,19 +64,18 @@ def library():
     import os
     import sys
     from vwa.app.common import ROOT
-    runtime = ROOT / 'dependencies/export'
-    if not (runtime / 'libresvip/__init__.py').is_file():
-        raise FileNotFoundError('工程转换运行库缺失，请恢复 dependencies/export 目录。')
+    from vwa.formats.conversion_registry import converter_class, export_runtime
+
+    runtime = export_runtime(ROOT)
+    if runtime is None:
+        raise FileNotFoundError('找不到工程转换运行库，请在组件管理中检查安装。')
     settings = ROOT / 'cache/export-app'
     settings.mkdir(parents=True, exist_ok=True)
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
-    from libresvip.plugins.ustx.ustx_converter import OpenUtauConverter
-    from libresvip.plugins.vsqx.vsqx_converter import VsqxConverter
-    from libresvip.plugins.svp.synthv_studio_converter import SynthVStudioConverter
     from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
-    return {'ustx': OpenUtauConverter, 'vsqx': VsqxConverter, 'svp': SynthVStudioConverter}, Project, SingingTrack, InstrumentalTrack
+    return {name: converter_class(name) for name in PROJECT_FORMATS}, Project, SingingTrack, InstrumentalTrack
 
 
 def voices_for(request):

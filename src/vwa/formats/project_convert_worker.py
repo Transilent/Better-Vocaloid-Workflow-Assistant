@@ -22,6 +22,7 @@ from typing import Any
 
 
 from vwa.app.common import ROOT, file_hash
+from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class, export_runtime
 from vwa.formats.project_convert_compat import (
     detect_tracks_language as _detect_language,
     detect_ust_encoding,
@@ -33,37 +34,12 @@ from vwa.formats.project_convert_compat import (
 )
 
 
-CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
-    'svp': ('libresvip.plugins.svp.synthv_studio_converter', 'SynthVStudioConverter'),
-    'ustx': ('libresvip.plugins.ustx.ustx_converter', 'OpenUtauConverter'),
-    'vpr': ('libresvip.plugins.vpr.vpr_converter', 'VocaloidConverter'),
-    'vsqx': ('libresvip.plugins.vsqx.vsqx_converter', 'VsqxConverter'),
-    'acep': ('libresvip.plugins.acep.ace_studio_converter', 'ACEStudioConverter'),
-    'ufdata': ('libresvip.plugins.ufdata.ufdata_converter', 'UFDataConverter'),
-    'mid': ('libresvip.plugins.mid.midi_converter', 'MidiConverter'),
-    'ust': ('libresvip.plugins.ust.ust_converter', 'USTConverter'),
-    'svip': ('libresvip.plugins.svip.binsvip_converter', 'SvipConverter'),
-    'ccs': ('libresvip.plugins.ccs.cevio_converter', 'CeVIOConverter'),
-    'ds': ('libresvip.plugins.ds.diffsinger_converter', 'DiffSingerConverter'),
-    'dspx': ('libresvip.plugins.dspx.dspx_converter', 'DspxConverter'),
-    'musicxml': ('libresvip.plugins.musicxml.musicxml_converter', 'MusicXMLConverter'),
-    'lrc': ('libresvip.plugins.lrc.lrc_converter', 'LrcConverter'),
-    'srt': ('libresvip.plugins.srt.srt_converter', 'SrtConverter'),
-}
-
 _SV_QUARTER = 705_600_000
 _TICK_FACTOR = _SV_QUARTER // 480
 
 
 def _bootstrap_libresvip():
-    explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
-    candidates = (
-        *([Path(explicit)] if explicit else ()),
-        ROOT / 'dependencies/export',
-        ROOT.parent / 'dependencies/export',
-        ROOT / 'dependencies/export',
-    )
-    runtime = next((p for p in candidates if (p / 'libresvip/__init__.py').is_file()), None)
+    runtime = export_runtime(ROOT)
     if runtime is None:
         raise FileNotFoundError('工程互转运行库缺失（dependencies/export/libresvip）。')
     settings = ROOT / 'cache/export-app'
@@ -112,14 +88,95 @@ def _bootstrap_libresvip():
         pass
 
 
-def _get_converter(fmt: str):
-    from importlib import import_module
+class _MidiConverter:
+    """Translate between mido events and the worker's LibreSVIP project model."""
 
+    @staticmethod
+    def load(path, _options):
+        from libresvip.model.base import Note, Project, SingingTrack, SongTempo, TimeSignature
+        from vwa.formats.project_score_reader import _midi_score, _parse_midi
+
+        parsed = _parse_midi(path.read_bytes(), str(path))
+        score = _midi_score(parsed)
+        factor = 480 / parsed.midi.ticks_per_beat
+        tempos = [SongTempo(position=round(event['tick'] * factor), bpm=event['bpm'])
+                  for event in score['timing']['tempo_events']]
+        if not tempos or tempos[0].position != 0:
+            tempos.insert(0, SongTempo(position=0, bpm=120))
+        meters = []
+        bar, last_tick, bar_ticks = 0, 0, parsed.midi.ticks_per_beat * 4
+        for event in parsed.tracks[0].events:
+            message = event.message
+            if message.type == 'time_signature':
+                bar += math.ceil((event.tick - last_tick) / bar_ticks)
+                meters.append(TimeSignature(bar_index=bar, numerator=message.numerator,
+                                            denominator=message.denominator))
+                bar_ticks = parsed.midi.ticks_per_beat * 4 * message.numerator / message.denominator
+                last_tick = event.tick
+        if not meters or meters[0].bar_index != 0:
+            meters.insert(0, TimeSignature())
+        tracks = {}
+        for note in score['notes']:
+            if note['end_tick'] is None:
+                continue
+            start = round(note['onset_tick'] * factor)
+            end = round(note['end_tick'] * factor)
+            key = note['track_index'], note['channel']
+            tracks.setdefault(key, []).append(Note(start_pos=start, length=max(1, end - start),
+                                                   key_number=note['pitch'], lyric=note['lyric'] or 'a'))
+        voices = [SingingTrack(title=parsed.tracks[index].name or f'轨道 {index + 1}', note_list=notes)
+                  for (index, _channel), notes in sorted(tracks.items())]
+        return Project(song_tempo_list=tempos, time_signature_list=meters, track_list=voices)
+
+    @staticmethod
+    def dump(path, project, _options):
+        from libresvip.model.base import SingingTrack
+        import mido
+
+        from vwa.formats.midi_io import new_midi, write_midi
+
+        def make_track(events):
+            track = mido.MidiTrack()
+            last = 0
+            for tick, _priority, message in sorted(events, key=lambda event: event[:2]):
+                track.append(message.copy(time=tick - last))
+                last = tick
+            return track
+
+        midi = new_midi(type=1, ticks_per_beat=480)
+        master = [(max(0, tempo.position), 0, mido.MetaMessage('set_tempo', tempo=mido.bpm2tempo(tempo.bpm)))
+                  for tempo in project.song_tempo_list]
+        previous_bar, tick, bar_ticks = 0, 0, 1920
+        for meter in sorted(project.time_signature_list, key=lambda row: row.bar_index):
+            bar = max(0, meter.bar_index)
+            tick += (bar - previous_bar) * bar_ticks
+            master.append((round(tick), 1, mido.MetaMessage('time_signature', numerator=meter.numerator,
+                                                           denominator=meter.denominator)))
+            bar_ticks = 1920 * meter.numerator / meter.denominator
+            previous_bar = bar
+        midi.tracks.append(make_track(master))
+        for row in project.track_list:
+            if not isinstance(row, SingingTrack):
+                continue
+            events = [(0, 0, mido.MetaMessage('track_name', name=row.title or ''))]
+            for note in row.note_list:
+                start = max(0, note.start_pos)
+                end = max(start + 1, note.start_pos + note.length)
+                if note.lyric:
+                    events.append((start, 2, mido.MetaMessage('lyrics', text=note.lyric)))
+                events.append((start, 3, mido.Message('note_on', note=note.key_number, velocity=127)))
+                events.append((end, 1, mido.Message('note_off', note=note.key_number)))
+            midi.tracks.append(make_track(events))
+        write_midi(midi, path)
+
+
+def _get_converter(fmt: str):
+
+    if fmt == "mid":
+        return _MidiConverter
     if fmt not in CONVERTER_REGISTRY:
         raise ValueError(f'未知格式插件：{fmt}')
-    mod_name, cls_name = CONVERTER_REGISTRY[fmt]
-    return getattr(import_module(mod_name), cls_name)
-
+    return converter_class(fmt)
 
 def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = True):
     """Build a standard LibreSVIP Project directly from VWA's verified SV2 / ACEP2 readers."""
@@ -128,12 +185,12 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
         InstrumentalTrack, Note, ParamCurve, Params, Point, Points,
         Project, SingingTrack, SongTempo, TimeSignature,
     )
-    from vwa.formats.project_io import read_source, score_layout
+    from vwa.formats.project_io import read_source
     from vwa.tuning.tuning_native import at_path
     from vwa.tuning.tuning_native_pitch import _collect, sample_authored_pitch
 
     snapshot = read_source(path)
-    score, layout = score_layout(snapshot.data, fmt)
+    score, layout = snapshot.score.geometry
     curve_data = layout.sequence if fmt == 'vsqx' else snapshot.data
 
     tempos = [
@@ -419,7 +476,6 @@ def _dump_and_verify_one(
     expected_source_notes: int | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     from libresvip.model.base import InstrumentalTrack, SingingTrack
-    from vwa.formats.project_convert_service import SPECS_BY_ID
     from vwa.formats.project_exports import (
         english_svp_project,
         remove_pitch_data,
@@ -428,7 +484,7 @@ def _dump_and_verify_one(
     )
 
     spec = SPECS_BY_ID[target_format]
-    converter = _get_converter(target_format)
+    converter = None if spec.group == 'lyrics' else _get_converter(target_format)
     vocal_tracks = [t for t in sub_project.track_list if isinstance(t, SingingTrack)]
     loaded_notes = sum(len(t.note_list) for t in vocal_tracks)
     source_notes = expected_source_notes if (expected_source_notes is not None and expected_source_notes > loaded_notes) else loaded_notes
@@ -463,7 +519,22 @@ def _dump_and_verify_one(
     pending = target_path.with_name(f'.pending-{os.getpid()}-{target_path.name}')
     try:
         try:
-            converter.dump(pending, draft, out_opts)
+            if converter is None:
+                from vwa.formats.lyrics_io import render, score_cues
+                from vwa.tuning.tuning_clock import TempoMap
+
+                tempos = [{'position': tempo.position * _TICK_FACTOR, 'bpm': tempo.bpm}
+                          for tempo in draft.song_tempo_list]
+                if not tempos or min(tempo['position'] for tempo in tempos) > 0:
+                    tempos.insert(0, {'position': 0, 'bpm': 120.0})
+                clock = TempoMap(tempos)
+                notes = vocal_tracks[0].note_list if vocal_tracks else ()
+                cues = score_cues(((n.start_pos * _TICK_FACTOR, (n.start_pos + n.length) * _TICK_FACTOR, n.lyric)
+                                   for n in notes),
+                                  clock.to_seconds, ignore_slurs=(options['lyric_mode'] == 'adapt'))
+                pending.write_text(render(cues, target_format), encoding='utf-8', newline='\n')
+            else:
+                converter.dump(pending, draft, out_opts)
         except Exception as exc:
             if target_format == 'ds' and 'dictionary' in str(exc).lower():
                 raise ValueError(
@@ -501,9 +572,9 @@ def _dump_and_verify_one(
         elif target_format in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata'):
             # Use VWA's own lossless native layout reader so breath notes (`br`) are not
             # dropped by LibreSVIP's default SVP import filter during verification.
-            from vwa.formats.project_io import read_source, score_layout
+            from vwa.formats.project_io import read_source
             snap_out = read_source(pending)
-            _, lay_out = score_layout(snap_out.data, target_format)
+            _, lay_out = snap_out.score.geometry
             output_notes = sum(t.note_count for t in lay_out.tracks if not t.instrumental)
             verified = (output_notes == source_notes)
         elif spec.can_read:
@@ -542,7 +613,6 @@ def _dump_and_verify_one(
 def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
     _bootstrap_libresvip()
     from libresvip.model.base import InstrumentalTrack, SingingTrack
-    from vwa.formats.project_convert_service import SPECS_BY_ID
 
     source_path = Path(payload['source_path']).resolve()
     source_format = payload['source_format']

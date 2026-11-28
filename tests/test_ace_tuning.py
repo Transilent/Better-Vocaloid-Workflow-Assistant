@@ -3,6 +3,7 @@ from base64 import b64decode, b64encode
 from bisect import bisect_right
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -22,7 +23,7 @@ from vwa.tuning import tuning_workflow as workflow
 
 
 def codecs():
-    path = str(APP / 'dependencies/export')
+    path = os.environ.get('VWA_EXPORT_RUNTIME') or str(APP / 'dependencies/export')
     sys.path.insert(0, path)
     try:
         from backports import zstd

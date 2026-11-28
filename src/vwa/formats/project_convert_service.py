@@ -5,7 +5,6 @@ process-wide YAML behavior stays isolated in the converter worker subprocess.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -21,140 +20,10 @@ from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.worker_runner import run_worker_process
 
 
-@dataclass(frozen=True)
-class FormatSpec:
-    id: str
-    label: str
-    short_label: str
-    extensions: tuple[str, ...]
-    group: str  # 'core' | 'extended' | 'lyrics'
-    can_read: bool
-    can_write: bool
-    supports_pitch: bool
-    supports_instrumental: bool
-    supports_multitrack: bool
-    high_fidelity_reader: bool = False
-    note: str = ''
-
-
-FORMAT_SPECS: tuple[FormatSpec, ...] = (
-    # Core bidirectional + high-fidelity formats
-    FormatSpec(
-        id='svp', label='Synthesizer V (.svp)', short_label='SVP',
-        extensions=('.svp',), group='core',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='支持读取 SV1 与 SV2（v182–196）；导出为通用 SVP，SV1/SV2 均可打开。',
-    ),
-    FormatSpec(
-        id='ustx', label='OpenUtau (.ustx)', short_label='USTX',
-        extensions=('.ustx',), group='core',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='支持多轨、音高曲线与中/日/英续唱符自动适配。',
-    ),
-    FormatSpec(
-        id='vpr', label='VOCALOID 5/6 (.vpr)', short_label='VPR',
-        extensions=('.vpr',), group='core',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='支持 VOCALOID 5/6 工程读写与多轨结构。',
-    ),
-    FormatSpec(
-        id='vsqx', label='VOCALOID 3/4 (.vsqx)', short_label='VSQX',
-        extensions=('.vsqx',), group='core',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='支持 VSQX3/4，英文工程自动补写标准发音音素。',
-    ),
-    FormatSpec(
-        id='ufdata', label='UtaFormatix / ACE 交换 (.ufdata)', short_label='UFData',
-        extensions=('.ufdata',), group='core',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=False,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='ACE Studio 官方推荐的通用交换格式（不含伴奏轨与歌手配置）。',
-    ),
-    FormatSpec(
-        id='mid', label='标准 MIDI (.mid)', short_label='MIDI',
-        extensions=('.mid', '.midi'), group='core',
-        can_read=True, can_write=True, supports_pitch=False, supports_instrumental=False,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='通用乐谱与歌词 MIDI，适合 DAW、扒谱或参考谱轨。',
-    ),
-    FormatSpec(
-        id='acep', label='ACE Studio (.acep)', short_label='ACEP',
-        extensions=('.acep',), group='core',
-        can_read=True, can_write=False, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True, high_fidelity_reader=True,
-        note='支持高保真读取老版 JSON 与新版 ACEP2（CBOR）；若需导回 ACE Studio 请选择 UFData。',
-    ),
-    # Lyrics export formats (output-only)
-    FormatSpec(
-        id='lrc', label='LRC 滚动歌词 (.lrc)', short_label='LRC',
-        extensions=('.lrc',), group='lyrics',
-        can_read=False, can_write=True, supports_pitch=False, supports_instrumental=False,
-        supports_multitrack=False,
-        note='按工程音符时间轴自动生成 UTF-8 LRC 时间戳歌词。',
-    ),
-    FormatSpec(
-        id='srt', label='SRT 视频字幕 (.srt)', short_label='SRT',
-        extensions=('.srt',), group='lyrics',
-        can_read=False, can_write=True, supports_pitch=False, supports_instrumental=False,
-        supports_multitrack=False,
-        note='按工程音符时间轴自动生成 UTF-8 SRT 字幕文件。',
-    ),
-    # Extended formats (powered by bundled LibreSVIP plugins)
-    FormatSpec(
-        id='ust', label='UTAU (.ust)', short_label='UST',
-        extensions=('.ust',), group='extended',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=False,
-        supports_multitrack=False,
-        note='经典 UTAU 单轨格式；多轨导出时建议开启「按人声轨拆分」。',
-    ),
-    FormatSpec(
-        id='svip', label='X Studio (.svip)', short_label='SVIP',
-        extensions=('.svip',), group='extended',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True,
-        note='支持 X Studio 二进制工程互转。',
-    ),
-    FormatSpec(
-        id='ccs', label='CeVIO (.ccs)', short_label='CCS',
-        extensions=('.ccs',), group='extended',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True,
-        note='支持 CeVIO Creative Studio / AI 工程互转。',
-    ),
-    FormatSpec(
-        id='ds', label='DiffSinger (.ds)', short_label='DS',
-        extensions=('.ds',), group='extended',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=False,
-        supports_multitrack=False,
-        note='DiffSinger 推理脚本格式；多轨建议勾选单轨或拆分导出。',
-    ),
-    FormatSpec(
-        id='dspx', label='OpenVPI DSPX (.dspx)', short_label='DSPX',
-        extensions=('.dspx',), group='extended',
-        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
-        supports_multitrack=True,
-        note='OpenVPI / DiffScope 工程格式。',
-    ),
-    FormatSpec(
-        id='musicxml', label='MusicXML (.musicxml)', short_label='MusicXML',
-        extensions=('.musicxml', '.xml'), group='extended',
-        can_read=True, can_write=True, supports_pitch=False, supports_instrumental=False,
-        supports_multitrack=True,
-        note='通用五线谱交换格式，适合 MuseScore / Sibelius / Dorico。',
-    ),
+from vwa.formats.conversion_registry import (
+    EXTENSION_TO_FORMAT, FORMAT_SPECS, NATIVE_INSPECT_FORMATS, READABLE_FORMATS,
+    SPECS_BY_ID, WRITABLE_FORMATS, FormatSpec, export_runtime,
 )
-
-SPECS_BY_ID: dict[str, FormatSpec] = {spec.id: spec for spec in FORMAT_SPECS}
-EXTENSION_TO_FORMAT: dict[str, str] = {
-    ext: spec.id for spec in FORMAT_SPECS for ext in spec.extensions
-}
-READABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_read)
-WRITABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_write)
-NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vsqx', 'acep', 'ufdata'))
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _CONVERTER_OPTIONS_DEFAULTS = {
@@ -207,15 +76,7 @@ def detect_format(path: str | Path) -> str:
 
 
 def export_runtime_available(root: Path | None = None) -> bool:
-    explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
-    if explicit and (Path(explicit) / 'libresvip/__init__.py').is_file():
-        return True
-    base = Path(root) if root is not None else ROOT
-    for candidate in (base / 'dependencies/export/libresvip/__init__.py',
-                      base.parent / 'dependencies/export/libresvip/__init__.py'):
-        if candidate.is_file():
-            return True
-    return False
+    return export_runtime(ROOT if root is None else root) is not None
 
 
 def _sanitize_filename_part(text: str, fallback: str = 'track') -> str:

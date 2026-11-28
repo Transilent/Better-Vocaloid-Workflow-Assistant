@@ -190,7 +190,7 @@ def _native_gain(snapshot, layout, note, times, cache):
         return np.interp(local, xs, ys) if xs else _UNAUTHORED
     if fmt in ('vpr', 'vsqx'):
         from vwa.formats.vocaloid_pitch import step_values
-        from vwa.formats.vpr_tuning import CONTROLLERS, DYN
+        from vwa.formats.vpr_adapter import CONTROLLERS, DYN
 
         if not source['events']:
             return _UNAUTHORED

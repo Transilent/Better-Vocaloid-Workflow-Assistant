@@ -5,19 +5,18 @@ import bisect
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 import hashlib
-import io
 from pathlib import Path
 from typing import Any
 
 from vwa.tuning.tuning_clock import SV_QUARTER as _SV_QUARTER
 from vwa.app.vwa_paths import native_path
 from vwa.formats import svp_adapter, ustx_adapter
+from vwa.formats.midi_io import read_midi
 from vwa.formats.score_ir import ScoreProject
 
 
 _SCORE_SCHEMA_VERSION = 1
 _DEFAULT_TEMPO = 500_000
-_MAX_TICK = 0x0FFFFFFF
 
 
 @dataclass
@@ -110,31 +109,11 @@ def _read_input(path: Any) -> tuple[Path, bytes, str]:
     return resolved, raw, _sha256(raw)
 
 
-def _load_midi(raw: bytes) -> Any:
-    import mido
-
+def _load_midi(raw: bytes):
     try:
-        midi = mido.MidiFile(file=io.BytesIO(raw), charset="utf8", clip=False)
-    except (OSError, EOFError, ValueError, UnicodeError, IndexError) as exc:
-        raise ValueError(f"无法解析 MIDI 文件：{exc}") from exc
-    if midi.type not in (0, 1):
-        if midi.type == 2:
-            raise ValueError("不支持 MIDI format 2：各轨道使用独立时间线，无法安全计算跨轨秒数。")
-        raise ValueError(f"不支持的 MIDI format：{midi.type}。")
-    if type(midi.ticks_per_beat) is not int or not 0 < midi.ticks_per_beat < 32768:
-        raise ValueError("MIDI ticks-per-quarter-note 超出支持范围。")
-    if not midi.tracks or (midi.type == 0 and len(midi.tracks) != 1):
-        raise ValueError("MIDI 轨道布局无效。")
-    for track_index, track in enumerate(midi.tracks):
-        if not track:
-            raise ValueError(f"MIDI 轨道 {track_index} 为空。")
-        eot_positions = [i for i, message in enumerate(track) if message.type == "end_of_track"]
-        if eot_positions != [len(track) - 1]:
-            raise ValueError(f"MIDI 轨道 {track_index} 必须以唯一 end_of_track 事件结束。")
-        for message in track:
-            if type(message.time) is not int or not 0 <= message.time <= _MAX_TICK:
-                raise ValueError(f"MIDI 轨道 {track_index} 含无效 delta tick。")
-    return midi
+        return read_midi(raw, strict=True)
+    except (OSError, EOFError, ValueError, UnicodeError, IndexError) as error:
+        raise ValueError(f'无法读取 MIDI 乐谱：{error}') from error
 
 
 def _tempo_timeline(tempo_events: list[dict[str, Any]], ticks_per_beat: int) -> tuple[list[int], list[tuple[float, int]]]:

@@ -1911,7 +1911,7 @@ class QuickTuning(QObject):
     def openCandidate(self):
         if self.project and self.project.project['format'] == 'acep':
             if not self._saved_copy:
-                from vwa.formats.ace_tuning import ACE_HOME
+                from vwa.formats.acep_adapter import ACE_HOME
                 self._error(ValueError(ACE_HOME))
                 return
         elif self.project and self.project.project['format'] == 'ufdata':

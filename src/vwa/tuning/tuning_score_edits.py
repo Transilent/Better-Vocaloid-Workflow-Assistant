@@ -127,7 +127,7 @@ def _adapted_group(data, format, place):
     offset = place.offset // step
     lower = max(0, -offset)
     if format in VOCALOID_FORMATS:
-        from vwa.formats.vpr_tuning import score_automation_changes_in_part
+        from vwa.formats.vpr_adapter import score_automation_changes_in_part
         upper = place.length
         if upper is None:
             upper = max((note.end - place.offset) // step for note in place.notes)
@@ -182,7 +182,7 @@ def _adapted_target(format, group, index, old):
             timed = True
     lyric_reason, minimum_duration, lang, slots = '', 1, None, 0
     if format in VOCALOID_FORMATS:
-        from vwa.formats.vpr_tuning import _authored_vibrato, score_language
+        from vwa.formats.vpr_adapter import _authored_vibrato, score_language
         phones = _trim_phones(note.get('phoneme'))
         positions = _vpr_phone_positions(note, phones)
         lock = note.get('isProtected')
@@ -219,7 +219,7 @@ def _adapted_target(format, group, index, old):
 
 def _english_linked_notes(part, index):
     """Find the original contiguous continuation notes for one word."""
-    from vwa.formats.vpr_tuning import score_language
+    from vwa.formats.vpr_adapter import score_language
 
     head = part['notes'][index]
     end = head['pos'] + head['duration']
@@ -403,7 +403,7 @@ class ScoreEdits:
         return track, language, text.strip().casefold()
 
     def _pronunciations(self, target, lyric):
-        from vwa.formats.vpr_tuning import score_phoneme
+        from vwa.formats.vpr_adapter import score_phoneme
 
         phones = []
         if target.linked_notes:
@@ -634,7 +634,7 @@ class ScoreEdits:
                 details.append({'note_id': edit['note_id'], 'track_index': target.track, 'fields': changed,
                                 **({'native_fields': derived} if derived else {})})
         if self.vsqx_sequence is not None:
-            from vwa.formats.vsqx_tuning import merge_sequence, verify_sequence
+            from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
             edited = output
             output = merge_sequence(data, self.vsqx_sequence, output)
             verify_sequence(output, edited)

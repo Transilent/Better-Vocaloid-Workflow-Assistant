@@ -213,7 +213,7 @@ def _note_key(note):
 
 def _vsqx_export_rows(root, project):
     """Match native note identities before restoring or verifying lyric data."""
-    from vwa.formats.vsqx_tuning import _NAMES
+    from vwa.formats.vsqx_adapter import _NAMES
 
     version = 3 if root.tag.endswith('}vsq3') else 4
     names = _NAMES[version]

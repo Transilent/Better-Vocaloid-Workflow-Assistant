@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import urllib.request
 
 from vwa.app.common import clean_lyrics, direct_urlopen
-from vwa.formats.subtitles import Cue
+from vwa.formats.lyrics_io import Cue
 
 
 

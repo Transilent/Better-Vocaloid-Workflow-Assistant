@@ -74,7 +74,7 @@ def _collect(data, format, part):
         _, points, _ = _native_curve(data, part, 'pitd')
         return (_curve('ustx', points['xs'], points['ys']),) if points and points['xs'] else ()
     if format in ('vpr', 'vsqx'):
-        from vwa.formats.vpr_tuning import PBS, PIT, _curve as controller
+        from vwa.formats.vpr_adapter import PBS, PIT, _curve as controller
         from vwa.formats.vocaloid_pitch import PBS_SPEC, PIT_SPEC, step_values
         _, bend = controller(part, PIT)
         _, sensitivity = controller(part, PBS)
@@ -84,7 +84,7 @@ def _collect(data, format, part):
         values = step_values(ticks, bend['events'], PIT_SPEC[0]) * step_values(ticks, sensitivity['events'], PBS_SPEC[0])
         return (_curve('held', ticks, values * (100. / 8192.)),)
     if format == 'acep':
-        from vwa.formats.ace_tuning import _ace_curve, PITCH_CHANNEL
+        from vwa.formats.acep_adapter import _ace_curve, PITCH_CHANNEL
         params = part.get('parameters')
         if not isinstance(params, dict):
             return ()
@@ -108,7 +108,7 @@ def _collect(data, format, part):
                         values[a - start:b - start][silent[a - origin:b - origin]] = np.nan
                 result.append(_curve('sampled', np.arange(start, end), values))
         return tuple(result)
-    from vwa.formats.ace_tuning import _uf_curve
+    from vwa.formats.acep_adapter import _uf_curve
     raw = _uf_curve(part, for_display=True)
     if raw and raw['ticks']:
         values = np.asarray(raw['values'], dtype=float) * 100.

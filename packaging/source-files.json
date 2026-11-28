@@ -1,6 +1,12 @@
 {
   "format": 1,
   "files": [
+    "src/vwa/formats/acep_adapter.py",
+    "src/vwa/formats/vpr_adapter.py",
+    "src/vwa/formats/vsqx_adapter.py",
+    "src/vwa/formats/midi_io.py",
+    "src/vwa/formats/lyrics_io.py",
+    "src/vwa/formats/conversion_registry.py",
     "src/vwa/formats/score_ir.py",
     "src/vwa/formats/svp_adapter.py",
     "src/vwa/formats/ustx_adapter.py",

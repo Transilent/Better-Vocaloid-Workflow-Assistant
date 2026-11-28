@@ -59,7 +59,7 @@ CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.
  'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/tuning_preset_documents.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
- 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_tuning.py','src/vwa/formats/vocaloid_pitch.py')
+ 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_adapter.py','src/vwa/formats/vocaloid_pitch.py')
 
 
 def _read(path):
@@ -303,9 +303,9 @@ def _check_source(root,spec):
 
 
 def _dependencies(options,format):
-    contributors=CONTRIBUTORS+('src/vwa/formats/ace_tuning.py',) if format in ('acep','ufdata') else CONTRIBUTORS
+    contributors=CONTRIBUTORS+('src/vwa/formats/acep_adapter.py',) if format in ('acep','ufdata') else CONTRIBUTORS
     if format=='vsqx':
-        contributors+=('src/vwa/formats/vsqx_tuning.py',)
+        contributors+=('src/vwa/formats/vsqx_adapter.py',)
     if EDITOR_OPTION_KEYS.intersection(options):
         contributors+=('src/vwa/tuning/tuning_score_edits.py','src/vwa/formats/project_io.py','src/vwa/app/vwa_io.py')
         if format in ('vpr','vsqx'):
@@ -643,7 +643,7 @@ def export_verified_copy(result, destination, *, cancel=lambda:None):
     if result.get('receipt_verified') is not True:
         raise ValueError('请先核验调音候选和回执，再另存。')
     if format=='acep':
-        from vwa.formats.ace_tuning import ACE_HOME
+        from vwa.formats.acep_adapter import ACE_HOME
         spec=read_session(result['session'])
         original=Path(spec['source'])
         # A native project can contain paths in opaque plug-in fields. Keep

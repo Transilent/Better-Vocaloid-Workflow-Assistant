@@ -13,7 +13,7 @@ sys.path.insert(0,str(APP))
 from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR']=native_path(APP/'work/test-numba-cache')
 from vwa.app.v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+configure(Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2')), pitch_only=True)
 import numpy as np
 import soundfile as sf
 from inference.API.ustx_api import save_ustx

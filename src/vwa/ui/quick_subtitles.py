@@ -24,7 +24,8 @@ from vwa.app.common import file_hash, native_path
 from vwa.app.i18n import tr
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.ui.quick_media_handoff import verify_task_artifact
-from vwa.formats import subtitles
+from vwa.formats import lyrics_io as subtitles
+from vwa.formats.midi_io import read_midi
 from vwa.app.vwa_io import publish_without_overwrite
 
 
@@ -98,9 +99,8 @@ def _read_lrc(path: Path) -> str:
 def _midi_tracks(path: Path) -> list[dict[str, Any]]:
     if path.stat().st_size > _MAX_MIDI_BYTES:
         raise SubtitleEditError('MIDI 文件超过 64 MiB。')
-    import mido
     try:
-        midi = mido.MidiFile(str(path), charset='utf8')
+        midi = read_midi(path)
     except Exception as exc:
         raise SubtitleEditError('无法读取 MIDI：' + (str(exc) or exc.__class__.__name__)) from exc
     if midi.type == 2:

@@ -80,17 +80,17 @@ def _part_data(data, format, part):
 def _curve(data, format, part, name):
     raw = _part_data(data, format, part)
     if format in ('vpr', 'vsqx'):
-        from vwa.formats.vpr_tuning import _curve as controller
+        from vwa.formats.vpr_adapter import _curve as controller
         index, value = controller(raw, name)
         return index, value, 'vpr_invalid_controller_preserved' if value is None else ''
     if format == 'ustx':
         from vwa.formats.ustx_adapter import _native_curve
         return _native_curve(data, raw, name)
     if format == 'acep':
-        from vwa.formats.ace_tuning import _ace_curve
+        from vwa.formats.acep_adapter import _ace_curve
         value = _ace_curve(raw, name)
         return None, value, 'ace_expression_curve_preserved' if value is None else ''
-    from vwa.formats.ace_tuning import _uf_curve
+    from vwa.formats.acep_adapter import _uf_curve
     value = _uf_curve(raw, for_display=True)
     return None, value, 'ufdata_pitch_controls' if value is None else ''
 
@@ -140,13 +140,13 @@ def _reference_automation(points, intervals, clock, offset):
 
 def _audio_delta(data, format, part, clock, parameter, original, rendered):
     if format in ('vpr', 'vsqx'):
-        from vwa.formats.vpr_tuning import _add_delta
+        from vwa.formats.vpr_adapter import _add_delta
         return _add_delta(part, _part_data(data, format, part), parameter, original, rendered, saturate=True)
     if format == 'ustx':
         from vwa.formats.ustx_adapter import _add_native_delta
         replacement, reason = _add_native_delta(original, rendered, parameter, saturate=True)
         return replacement, reason, []
-    from vwa.formats.ace_tuning import _delta, _native_pitch
+    from vwa.formats.acep_adapter import _delta, _native_pitch
     sample = _delta(part, rendered, clock, ())
     if sample is None:
         return None, 'ace_expression_curve_capacity', []
@@ -259,7 +259,7 @@ def _populated(format, raw):
 
 def _retained_curve(format, name, current, prior):
     if format in ('vpr', 'vsqx'):
-        from vwa.formats.vpr_tuning import CONTROLLERS, MAX_EVENTS
+        from vwa.formats.vpr_adapter import CONTROLLERS, MAX_EVENTS
         from vwa.formats.vocaloid_pitch import step_values
         # Preserve destination XML/controller anchors and their metadata. Old
         # anchors become redundant steps with the exact source value.
@@ -345,7 +345,7 @@ def apply_native_source(data, format, layout, indices, options, *, cancel, progr
         changes, skipped, report = _retained(original, assembled, format, layout, indices, options,
                                              cancel=cancel, progress=progress)
     if format == 'vsqx':
-        from vwa.formats.vsqx_tuning import merge_sequence, verify_sequence
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
         output = merge_sequence(data, original, assembled)
         verify_sequence(output, assembled)
     else:

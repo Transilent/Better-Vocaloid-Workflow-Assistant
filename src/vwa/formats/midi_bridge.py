@@ -16,7 +16,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature, file_hash, resolve_tools, app_path, preserve_changed_file
 from vwa.app.common import cancellation_requested
-from vwa.formats.midi_checks import inspect_midi
+from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
 from vwa.preparation.preparation_languages import (
     HUBERTFA_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, ROMAJI_MODEL, lyric_output_mode,
 )
@@ -258,9 +258,9 @@ def run(job, voice="vocals", asr_session=None):
     listener=AlignmentMessages()
     silent = silent_audio(cfg.audio_path)
     if silent:
-        empty = mido.MidiFile(charset="utf8")
+        empty = new_midi()
         empty.tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(tempo))]))
-        empty.save(str(pending / (voice+'.mid')))
+        write_midi(empty, pending / (voice+'.mid'))
         for suffix in ("csv", "txt"):
             (pending / (voice+'.'+suffix)).write_text("", encoding="utf-8")
         if 'ustx' in formats:

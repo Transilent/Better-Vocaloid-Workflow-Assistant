@@ -2,6 +2,30 @@
   "format": 1,
   "entries": [
     {
+      "file": "src/vwa/formats/acep_adapter.py",
+      "source": "src/vwa/formats/acep_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/vpr_adapter.py",
+      "source": "src/vwa/formats/vpr_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/vsqx_adapter.py",
+      "source": "src/vwa/formats/vsqx_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/midi_io.py",
+      "source": "src/vwa/formats/midi_io.py"
+    },
+    {
+      "file": "src/vwa/formats/lyrics_io.py",
+      "source": "src/vwa/formats/lyrics_io.py"
+    },
+    {
+      "file": "src/vwa/formats/conversion_registry.py",
+      "source": "src/vwa/formats/conversion_registry.py"
+    },
+    {
       "file": "src/vwa/formats/score_ir.py",
       "source": "src/vwa/formats/score_ir.py"
     },
