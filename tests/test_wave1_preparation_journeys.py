@@ -48,7 +48,7 @@ from vwa.app import common
 import mido
 from vwa.preparation import preparation_commands as prep
 from vwa.preparation.preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
-from vwa.tuning import preset_library
+from vwa.state import preset_store
 from vwa.formats import project_exports as pe
 from vwa.formats import lyrics_io as subtitles
 from vwa.app import vwa_io
@@ -224,7 +224,7 @@ class Wave1PurePythonTests(unittest.TestCase):
             bad_bpm.preferences()
 
         # Custom preset append, apply, remove & built-in name guard
-        lib = preset_library.PresetLibrary(self._tmp / 'presets')
+        lib = preset_store.PresetStore(self._tmp / 'presets')
         with self.assertRaises(ValueError):
             prep.append_preset(lib, draft, '内置-非法')
         doc = prep.append_preset(lib, draft, '日文快捷准备')

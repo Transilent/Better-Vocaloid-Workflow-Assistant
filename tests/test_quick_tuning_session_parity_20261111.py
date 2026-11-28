@@ -158,15 +158,15 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     chosen.mkdir()
     location_tune.setSessionLocation(QUrl.fromLocalFile(str(chosen)))
     assert Path(location_tune.session).is_relative_to(chosen)
-    before_draft = location_tune._drafts.read(location_tune.project.sha256)
+    before_draft = location_tune._drafts.read(location_tune.project)
     location_tune.saveDraftRevision()
     wait('explicit shared draft revision saves', lambda: location_tune._draft_revision is not None and finished(location_tune))
-    first_revision = location_tune._drafts.read(location_tune.project.sha256)['revision']
+    first_revision = location_tune._drafts.read(location_tune.project)['revision']
     location_tune.setStyleStrength(.55)
     wait('changed draft content autosaves', lambda: not location_tune._dirty and finished(location_tune))
     location_tune.saveDraftRevision()
     wait('a second explicit shared draft revision saves', lambda: finished(location_tune)
-         and location_tune._drafts.read(location_tune.project.sha256)['revision'] != first_revision)
+         and location_tune._drafts.read(location_tune.project)['revision'] != first_revision)
     assert before_draft['revision'] != first_revision
     location_tune.reloadLatestDraft()
     wait('latest shared draft reloads', lambda: location_tune.state == 'ready' and finished(location_tune))

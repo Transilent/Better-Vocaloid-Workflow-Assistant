@@ -9,7 +9,7 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 from vwa.tuning.preset_documents import PresetError, encode_document
-from vwa.tuning.tuning_preset_documents import (
+from vwa.tuning.tuning_execution import (
     PLAN_SCHEMA,
     SUPPORTED_CAPABILITIES,
     make_document,

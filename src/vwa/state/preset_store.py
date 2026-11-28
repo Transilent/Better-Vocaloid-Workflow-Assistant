@@ -21,6 +21,7 @@ from typing import Any, Iterator
 
 from vwa.app.common import SidecarBusy, exclusive_sidecar, native_path
 from vwa.tuning.preset_documents import (
+    CONTRACTS, PREPARATION_KEYS,
     ID_PATTERN,
     MAX_DOCUMENT_BYTES,
     PresetError,
@@ -52,7 +53,7 @@ PRESET_TYPES = frozenset(TYPES)
 _REPARSE_ATTRIBUTE = 0x400
 _ID_PATTERN = re.compile(ID_PATTERN)
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_BLOB_NAME_PATTERN = re.compile(r"^[0-9a-f]{64}\.json$")
+_BLOB_NAME_PATTERN = re.compile(r"^[0-9a-f]{64}\.(?:json|vwastyle)$")
 _SEMVER_PATTERN = re.compile(VERSION_PATTERN)
 
 
@@ -622,18 +623,20 @@ def _document_name(document: dict[str, Any], identifier: str) -> str:
     return identifier
 
 
-def _document_path(root: Path, identifier: str, version: str, digest: str) -> Path:
+def _document_path(root: Path, identifier: str, version: str, digest: str, *, kind='', style=False) -> Path:
     identifier_key = _sha256(identifier.encode("ascii"))
     version_key = _sha256(version.encode("ascii"))
+    category = 'style' if kind in ('tuning', 'style_recipe') else kind
     return (
         root
         / DOCUMENTS_DIRECTORY
+        / category
         / identifier_key
         / version_key
-        / (digest + ".json")
+        / (digest + (".vwastyle" if style else ".json"))
     )
 
-class PresetLibrary:
+class PresetStore:
     """A bounded local library over immutable preset documents."""
 
     def __init__(self, root: Path | str | None = None):
@@ -787,7 +790,10 @@ class PresetLibrary:
         identifier = row["id"]
         version = row["version"]
         digest = row["sha256"]
-        path = _document_path(self.root, identifier, version, digest)
+        canonical = _document_path(self.root, identifier, version, digest, kind=row['type'])
+        legacy = _document_path(self.root, identifier, version, digest)
+        path = next((file for file in (canonical.with_suffix('.vwastyle'), canonical, legacy)
+                     if _lstat(file) is not None), canonical)
         try:
             _guard_path(path)
             raw = read_regular_bytes(path, limit=MAX_DOCUMENT_BYTES)
@@ -846,7 +852,6 @@ class PresetLibrary:
 
     def _builtin_records(self) -> list[_Record]:
         try:
-            from vwa.tuning.preset_builtin_documents import builtin_documents
 
             values = builtin_documents()
         except (ImportError, OSError, ValueError, TypeError) as error:
@@ -965,14 +970,17 @@ class PresetLibrary:
         raw: bytes,
         digest: str,
     ) -> None:
-        directory = _document_path(self.root, identifier, version, digest).parent
-        if _lstat(directory) is None:
-            return
-        _guard_path(directory)
+        kind = decode_document(raw)['type']
+        paths = [_document_path(self.root, identifier, version, digest, kind=value).parent for value in ('', kind)]
         count = 0
         try:
-            with os.scandir(native_path(directory)) as entries:
-                for entry in entries:
+            for directory in paths:
+                if _lstat(directory) is None:
+                    continue
+                _guard_path(directory)
+                with os.scandir(native_path(directory)) as entries:
+                    names = [entry.name for entry in entries]
+                for name in names:
                     count += 1
                     if count > MAX_VERSION_BLOBS:
                         raise _failure(
@@ -982,7 +990,6 @@ class PresetLibrary:
                             version=version,
                             limit=MAX_VERSION_BLOBS,
                         )
-                    name = entry.name
                     item = directory / name
                     info = _lstat(item)
                     if info is None:
@@ -1008,7 +1015,7 @@ class PresetLibrary:
                             id=identifier,
                             version=version,
                         )
-                    historical_digest = name[:-5]
+                    historical_digest = Path(name).stem
                     if historical_digest != digest:
                         raise _version_conflict(
                             identifier,
@@ -1041,7 +1048,9 @@ class PresetLibrary:
     def _ensure_document(
         self, raw: bytes, identifier: str, version: str, digest: str
     ) -> Path:
-        path = _document_path(self.root, identifier, version, digest)
+        document = decode_document(raw)
+        style = document['type'] in ('style_recipe', 'tuning') and json.loads(raw.decode('utf-8-sig')).get('format') == 'vwa.style'
+        path = _document_path(self.root, identifier, version, digest, kind=document["type"], style=style)
         identifier_directory = path.parent.parent
         version_directory = path.parent
         try:
@@ -1234,7 +1243,7 @@ class PresetLibrary:
                 id=document["id"],
                 version=document.get("version"),
             )
-        raw = encode_document(document, allow_builtin=False)
+        raw = encode_document(document, allow_builtin=False, style_patch=True)
         validated = decode_document(raw, allow_builtin=False)
         return self._put_raw(raw, validated, expected_revision=expected_revision)
 
@@ -1259,7 +1268,7 @@ class PresetLibrary:
                 metadata["name"] = name.strip()
                 copied["metadata"] = metadata
             try:
-                raw = encode_document(copied, allow_builtin=False)
+                raw = encode_document(copied, allow_builtin=False, style_patch=True)
                 document = decode_document(raw, allow_builtin=False)
             except PresetError as error:
                 raise _failure(
@@ -1588,10 +1597,92 @@ class PresetLibrary:
             return self._snapshot_from(previous)
 
 
+
+BUILTIN_VERSION = '1.0.0'
+
+
+def _document(identifier, kind, name, payload, capabilities, slots=()):
+    value = {
+        'format': 'vwa.preset', 'format_version': 1,
+        'id': identifier, 'type': kind, 'version': BUILTIN_VERSION,
+        'metadata': {'name': name, 'author': 'VWA', 'license': 'See application LICENSE',
+                     'description': '内置参数的本机库副本；试听后按素材调整。'},
+        'requires': {'preset_api': 1, 'engine_contract': CONTRACTS[kind],
+                     'capabilities': list(capabilities)},
+        'binding_slots': list(slots), 'payload': payload,
+    }
+    return validate_document(value, allow_builtin=True)
+
+
+def builtin_documents():
+    """Return detached built-ins with no filesystem, network or GUI effects."""
+    from vwa.mixdown.mixdown_presets import catalog
+    from vwa.preparation.workflow import builtins
+    result = []
+    for recipe in catalog():
+        payload = {
+            'apply_scope': 'vocal_processing_and_output_width',
+            'eq_enabled': True, 'eq_bands': copy.deepcopy(recipe['eq_bands']),
+            'compression_enabled': recipe['compression_strength'] > 0,
+            'compression_strength': recipe['compression_strength'],
+            'reverb_enabled': recipe['reverb_mix'] > 0,
+            'reverb_profile': recipe['reverb_profile'], 'reverb_mix': recipe['reverb_mix'],
+            'reverb_predelay_ms': recipe['reverb_predelay_ms'], 'width': recipe['width'],
+            'track_template': {key: recipe[key] for key in ('pan_mode', 'pan', 'harmony_pan', 'reverb_send')},
+        }
+        result.append(_document('builtin.mixdown.' + recipe['key'], 'mixdown', recipe['label'], payload,
+                                ('mix.eq4', 'mix.compression', 'mix.reverb', 'mix.width')))
+    names = ('zh_dual', 'ja_dual', 'separation_only', 'midi_subtitles')
+    for name, (label, recipe) in zip(names, builtins().items(), strict=True):
+        options = {key: copy.deepcopy(recipe['options'][key]) for key in PREPARATION_KEYS}
+        result.append(_document('builtin.preparation.' + name, 'preparation', label,
+                                {'graph': copy.deepcopy(recipe['graph']), 'options': options},
+                                ('preparation.parameters',)))
+    return result
+
+
+def example_documents():
+    """Four valid examples for docs, CLI templates and integration fixtures."""
+    mixing = builtin_documents()[0]
+    mixing['id'] = 'user.example.clear_vocal'
+    mixing['version'] = '0.1.0'
+    mixing['metadata'] = {'name': '人声混音示例', 'author': 'Example', 'license': 'CC0-1.0',
+                          'description': '文档示例，未完成声学试听。'}
+    preparation = builtin_documents()[6]
+    preparation['id'] = 'user.example.zh_preparation'
+    preparation['version'] = '0.1.0'
+    preparation['metadata'] = {'name': '中文准备流程示例'}
+    tuning = {
+        'format': 'vwa.preset', 'format_version': 1, 'id': 'user.example.gentle_tuning',
+        'type': 'tuning', 'version': '0.1.0', 'metadata': {'name': '保留原表现与柔和组合'},
+        'requires': {'preset_api': 1, 'engine_contract': CONTRACTS['tuning'],
+                     'capabilities': ['tuning.svp-main-group', 'style.builtin.gentle']},
+        'binding_slots': [{'id': 'target_vocals', 'kind': 'vocal_tracks', 'required': True}],
+        'payload': {
+            'expression_mode': 'preserve', 'expression_density': 'original',
+            'style': {'ref': 'builtin:gentle', 'strength': .5, 'pitch_enabled': False,
+                      'detail': dict.fromkeys(('onset', 'sustain', 'connection', 'release'), 1.)},
+            'technique': {'ref': 'builtin:none', 'strength': .6, 'pitch_enabled': False},
+        },
+    }
+    style = {
+        'format': 'vwa.preset', 'format_version': 1, 'id': 'user.example.soft_ending',
+        'type': 'style_recipe', 'version': '0.1.0', 'metadata': {'name': '柔和收尾配方示例', 'color': '#438C9B'},
+        'requires': {'preset_api': 1, 'engine_contract': CONTRACTS['style_recipe'],
+                     'capabilities': ['style.note-envelope']},
+        'binding_slots': [],
+        'payload': {'role': 'style', 'coordinate_system': 'normalized_note_phase',
+                    'default_strength': .5, 'pitch': {'enabled': False, 'gestures': []},
+                    'controls': [{'channel': 'tension', 'operation': 'add',
+                                  'points': [[0, 0], [.2, -.03], [.7, -.03], [1, 0]]}]},
+    }
+    return [validate_document(x) for x in (preparation, mixing, tuning, style)]
+
+
 __all__ = [
     "MAX_ALIAS_CHARACTERS",
     "MAX_INDEX_BYTES",
     "MAX_LIBRARY_BYTES",
     "MAX_LIBRARY_ENTRIES",
-    "PresetLibrary",
+    "PresetStore",
 ]

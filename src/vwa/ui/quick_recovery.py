@@ -8,11 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 
 from vwa.state import draft_recovery
+from vwa.state.project_state import song_directory, update_project
+from vwa.state.undo_stack import AutoSave
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import ROOT
 
 _LOG = logging.getLogger(__name__)
-AUTOSAVE_DEBOUNCE_MS = 15_000
 
 
 class QuickRecoveryBridge(QObject):
@@ -32,15 +33,8 @@ class QuickRecoveryBridge(QObject):
         if should_check:
             self._refresh_existing()
 
-        self._chorus_timer = QTimer(self)
-        self._chorus_timer.setSingleShot(True)
-        self._chorus_timer.setInterval(AUTOSAVE_DEBOUNCE_MS)
-        self._chorus_timer.timeout.connect(self._flush_chorus_draft)
-
-        self._mixdown_timer = QTimer(self)
-        self._mixdown_timer.setSingleShot(True)
-        self._mixdown_timer.setInterval(AUTOSAVE_DEBOUNCE_MS)
-        self._mixdown_timer.timeout.connect(self._flush_mixdown_draft)
+        self._chorus_timer = AutoSave(QTimer(self), self._flush_chorus_draft)
+        self._mixdown_timer = AutoSave(QTimer(self), self._flush_mixdown_draft)
 
         if self._chorus is not None:
             self._chorus.changed.connect(self._on_chorus_changed)
@@ -72,18 +66,16 @@ class QuickRecoveryBridge(QObject):
         if self._closed or self._chorus is None:
             return
         if self._chorus.dirty and len(getattr(self._chorus.project, 'tracks', ())) > 0:
-            self._chorus_timer.start()
+            self._chorus_timer.schedule()
         elif not self._chorus.dirty:
-            self._chorus_timer.stop()
-            if self._chorus_meta is None:
-                draft_recovery.clear_draft('chorus', self._root)
+            self._chorus_timer.cancel()
 
     def _on_mixdown_changed(self):
         if self._closed or self._mixdown is None:
             return
         state = getattr(self._mixdown, '_state', None)
         if state is not None and state.has_media():
-            self._mixdown_timer.start()
+            self._mixdown_timer.schedule()
 
     def _flush_chorus_draft(self):
         if self._closed or self._chorus is None:
@@ -91,13 +83,17 @@ class QuickRecoveryBridge(QObject):
         if not self._chorus.dirty or not getattr(self._chorus.project, 'tracks', ()):
             return
         try:
-            draft_recovery.write_chorus_draft(
-                self._chorus.project,
-                source_path=str(getattr(self._chorus, '_path', '') or ''),
-                root=self._root,
-            )
-        except OSError as exc:
-            _LOG.debug('Chorus autosave skipped: %s', exc)
+            project = self._chorus.project
+            jobs = self._root / 'jobs'
+            source = getattr(self._chorus, '_path', None) or project.tracks[0].path
+            job = song_directory(source, jobs)
+            document = project.to_document()
+            update_project(job, {'chorus': {'tracks': document['tracks'],
+                                           'midi_ref_path': project.score.path if project.score else '',
+                                           'source_path': str(source), 'editor': document}})
+        except (OSError, ValueError) as exc:
+            _LOG.debug('Chorus autosave failed: %s', exc)
+            return False
 
     def _flush_mixdown_draft(self):
         if self._closed or self._mixdown is None:
@@ -107,11 +103,12 @@ class QuickRecoveryBridge(QObject):
             return
         try:
             payload = draft_recovery.mixdown_state_to_draft(state)
-            tracks = [t for t in payload.get('tracks', ()) if t.get('path')]
-            first_name = Path(tracks[0]['path']).stem if tracks else '混音草稿'
-            draft_recovery.save_draft('mixdown', payload, label=first_name, root=self._root)
-        except OSError as exc:
-            _LOG.debug('Mixdown autosave skipped: %s', exc)
+            source = next(track['path'] for track in payload['tracks'] if track.get('path'))
+            job = song_directory(source, self._root / 'jobs', job=state.job)
+            update_project(job, {'mixdown': {**payload, 'last_export_path': state.result or ''}})
+        except (OSError, ValueError, StopIteration) as exc:
+            _LOG.debug('Mixdown autosave failed: %s', exc)
+            return False
 
     @Slot()
     def restoreChorusDraft(self):
@@ -179,12 +176,8 @@ class QuickRecoveryBridge(QObject):
     def close(self):
         if self._closed:
             return
+        self._chorus_timer.flush()
+        self._mixdown_timer.flush()
+        self._chorus_timer.cancel()
+        self._mixdown_timer.cancel()
         self._closed = True
-        self._chorus_timer.stop()
-        self._mixdown_timer.stop()
-        # Clean graceful shutdown clears live autosave snapshots so the next
-        # normal startup does not mistakenly offer crash recovery.
-        if self._chorus_meta is None:
-            draft_recovery.clear_draft('chorus', self._root)
-        if self._mixdown_meta is None:
-            draft_recovery.clear_draft('mixdown', self._root)

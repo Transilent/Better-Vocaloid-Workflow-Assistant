@@ -18,6 +18,9 @@ _LOG = logging.getLogger(__name__)
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from vwa.state.draft_recovery import apply_mixdown_draft
+from vwa.state.project_state import read_project, resolve_paths
+from vwa.state.undo_stack import UndoStack
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH, MAX_VOCALS
@@ -47,7 +50,7 @@ from vwa.mixdown.mixdown_workspace_state import (
     telemetry_identity,
     update_gr_history,
 )
-from vwa.tuning.preset_library import PresetLibrary
+from vwa.state.preset_store import PresetStore
 from vwa.app.common import ROOT
 from vwa.ui.quick_work import WorkerLane
 
@@ -109,11 +112,11 @@ class QuickMixdown(QObject):
         self._match_key = None
         self._match_cache = None
         self._listen_reduction = ''
-        self._library = PresetLibrary()
+        self._library = PresetStore()
         self._presets = []
         self._preset_meta = {}
         self._preset_plan = None
-        self._preset_undo = None
+        self._preset_history = UndoStack(1)
         self._view = {}
         self._pending_seek_id = 0
         self._tracks = self._state.tracks
@@ -616,7 +619,7 @@ class QuickMixdown(QObject):
             export_receipt=self._export_receipt,
             registered_mix_id=self._registered_mix_id,
             preset_plan=self._preset_plan,
-            preset_undo=self._preset_undo,
+            preset_undo=self._preset_history.can_undo,
         )
 
     def _recompute_and_emit(self):
@@ -666,7 +669,7 @@ class QuickMixdown(QObject):
 
     def _after_render_change(self, *, preset_name=None, keep_preset_undo=False, during_drag=False):
         if not keep_preset_undo:
-            self._preset_undo = None
+            self._preset_history.clear()
         if self._preview is not None:
             self._preview.dirty = True
         with self._lock:
@@ -1557,7 +1560,7 @@ class QuickMixdown(QObject):
                 label = pending['view']['name']
                 candidate.message = '已应用预设“{0}”。'.format(label)
                 self._state = candidate
-                self._preset_undo = (self._preset_stamp(), previous, old_name)
+                self._preset_history.record((self._preset_stamp(), previous, old_name))
                 self._preset_plan = None
             self._after_render_change(preset_name=label, keep_preset_undo=True)
             return True
@@ -1568,23 +1571,24 @@ class QuickMixdown(QObject):
 
     @Slot(result=bool)
     def undoPreset(self):
-        if self._active_kind or self._preset_undo is None:
+        if self._active_kind or not self._preset_history.can_undo:
             return False
+        def restore(entry):
+            stamp, previous, old_name = entry
+            if self._preset_stamp() != stamp:
+                raise ValueError('混音设置或音轨已变化。')
+            candidate = self._state.copy()
+            candidate.write_preset_state(previous)
+            candidate.message = '已撤销最近一次混音预设。'
+            self._state = candidate
+            self._after_render_change(preset_name=old_name, keep_preset_undo=True)
+
         try:
             with self._lock:
-                stamp, previous, old_name = self._preset_undo
-                if self._preset_stamp() != stamp:
-                    raise ValueError('混音设置或源文件已变化，不能覆盖后续编辑。')
-                candidate = self._state.copy()
-                candidate.write_preset_state(previous)
-                candidate.message = '已撤销最近一次预设应用。'
-                self._state = candidate
-                self._preset_undo = None
-            self._after_render_change(preset_name=old_name)
-            return True
-        except Exception as error:
-            self._preset_undo = None
-            self._notice('不能撤销预设：' + str(error))
+                return self._preset_history.undo(None, restore)
+        except ValueError as error:
+            self._preset_history.clear()
+            self._notice(error)
             return False
 
     @Slot(str, bool, result=bool)
@@ -1720,11 +1724,14 @@ class QuickMixdown(QObject):
             with self._lock:
                 old_has_media = self._state.has_media()
                 self._state.load_task_sources(job_path, sources)
+                saved = resolve_paths(job_path, read_project(job_path)['mixdown'])
+                if saved['tracks']:
+                    apply_mixdown_draft(self._state, saved)
                 self._clear_match()
                 self._listen_reduction = ''
                 self._state.preset_name = '自定义'
                 self._preset_plan = None
-                self._preset_undo = None
+                self._preset_history.clear()
                 self._result_fingerprint = ''
                 self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
                 self._registered_mix_id = ''
@@ -1756,7 +1763,7 @@ class QuickMixdown(QObject):
                 self._listen_reduction = ''
                 self._state.preset_name = '自定义'
                 self._preset_plan = None
-                self._preset_undo = None
+                self._preset_history.clear()
                 self._result_fingerprint = ''
                 self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
                 self._registered_mix_id = ''

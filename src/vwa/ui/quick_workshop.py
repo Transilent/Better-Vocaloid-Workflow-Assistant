@@ -12,9 +12,10 @@ from vwa.app.i18n import tr
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES
 from vwa.tuning.preset_documents import (STYLE_ACTION_BOUNDS, STYLE_STRUCTURE_CONTRACT, STYLE_TIMING_BOUNDS,
                               encode_document, read_regular_bytes)
-from vwa.tuning.preset_library import PresetLibrary
+from vwa.state.preset_store import PresetStore
 from vwa.ui.quick_media_handoff import verify_preparation_vocal
-from vwa.tuning.style_presets import freeze_recipe, recipe_reference
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.style_patch import recipe_reference
 
 
 _STYLE_DEFAULTS = {'mode': 'project', 'track': -1, 'start': '', 'end': '', 'audio': '', 'offset': '0',
@@ -35,7 +36,7 @@ class QuickWorkshop(QObject):
     def __init__(self, parent, tuning, support, worker, *, root=ROOT):
         super().__init__(parent)
         self.tuning, self.support, self.worker = tuning, support, worker
-        self.library = PresetLibrary(Path(root) / 'user-presets')
+        self.library = PresetStore(Path(root) / 'user-presets')
         self._pane = 'style'
         self._fields = dict(_STYLE_DEFAULTS)
         self._reference = self._result = self._analysis_key = self._trial = self._recipe = None

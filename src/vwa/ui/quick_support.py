@@ -39,9 +39,9 @@ def _existing_directory(value):
 
 def _new_preset_library():
     """Construct the shared library lazily; construction alone writes nothing."""
-    from vwa.tuning.preset_library import PresetLibrary
+    from vwa.state.preset_store import PresetStore
 
-    return PresetLibrary()
+    return PresetStore()
 
 
 def _preset_preview(path):

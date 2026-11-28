@@ -26,6 +26,8 @@ import sys
 # importing the adjacent pure expression boundary.
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
 from vwa.tuning import style_catalog as style_registry
+from vwa.tuning.preset_documents import recipe_settings
+from vwa.tuning.style_patch import recipe_reference
 from vwa.tuning.style_helpers import (
     DETAIL_DEFAULTS, PHRASE_GAP, _curve, _note_spans, _phrases, _range_gate,
     detail_settings, time_range_settings,
@@ -110,54 +112,6 @@ PRESET_MERGES = style_registry.STYLE_MERGES
 MAX_POINTS = 2_000_000
 LONG_NOTE_SECONDS = .65
 STYLE_GRID = .02
-RECIPE_CAPABILITY = 'style.note-envelope'
-
-
-def _recipe_document(document):
-    from vwa.tuning.preset_documents import PresetError, STYLE_PITCH_CAPABILITY, STYLE_STRUCTURE_CAPABILITY
-
-    if (document['type'] != 'style_recipe' or document['payload']['role'] != 'style'
-            or set(document['requires']['capabilities']) - {
-                RECIPE_CAPABILITY, STYLE_PITCH_CAPABILITY, STYLE_STRUCTURE_CAPABILITY}):
-        raise PresetError('unsupported_style_recipe', '请选择当前版本支持的演唱风格配方。')
-    return document
-
-
-def freeze_recipe(raw, *, reference=None):
-    """Check the exact published bytes and keep a compact local recipe snapshot."""
-    from vwa.tuning.preset_documents import PresetError, decode_document, document_digest
-
-    document = _recipe_document(decode_document(raw))
-    recipe = {'document': document, 'sha256': document_digest(raw)}
-    if reference is not None and recipe_reference(recipe) != reference:
-        raise PresetError('dependency_mismatch', '风格配方的 ID、版本或内容摘要与依赖不符。')
-    return recipe
-
-
-def recipe_reference(recipe):
-    document = recipe['document']
-    return {'id': document['id'], 'version': document['version'], 'sha256': recipe['sha256']}
-
-
-def recipe_has_pitch(recipe):
-    return bool(recipe and recipe['document']['payload']['pitch']['enabled'])
-
-
-def recipe_settings(recipe, preset, pitch):
-    from vwa.tuning.preset_documents import PresetError, validate_document
-
-    if (not isinstance(recipe, dict) or set(recipe) != {'document', 'sha256'}
-            or not isinstance(recipe['sha256'], str) or len(recipe['sha256']) != 64
-            or any(c not in '0123456789abcdef' for c in recipe['sha256'])):
-        raise PresetError('invalid_style_recipe', '风格配方快照无效。')
-    document = _recipe_document(validate_document(recipe['document']))
-    if preset != style_registry.DEFAULT_STYLE_ID:
-        raise PresetError('invalid_style_recipe', '请选择一种风格。')
-    if pitch and not document['payload']['pitch']['enabled']:
-        raise PresetError('invalid_style_recipe', '此风格配方没有音高动作。')
-    return {'document': document, 'sha256': recipe['sha256']}
-
-
 def visible_presets():
     return style_registry.VISIBLE_STYLES
 

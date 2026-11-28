@@ -17,7 +17,7 @@ sys.path.insert(0, str(APP / 'src'))
 from vwa.state.ui_state import load_ui_state
 from vwa.preparation import preparation_commands as preparation
 from vwa.tuning.preset_documents import PREPARATION_KEYS, PresetError
-from vwa.tuning.preset_library import PresetLibrary
+from vwa.state.preset_store import PresetStore
 from vwa.preparation.workflow import DEFAULT_OPTIONS, default_graph
 
 
@@ -27,7 +27,7 @@ class PreparationPresetTests(unittest.TestCase):
         work.mkdir(exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix='preparation-presets-', dir=work))
         self.addCleanup(self._cleanup_root)
-        self.library = PresetLibrary(self.root / 'library')
+        self.library = PresetStore(self.root / 'library')
         self.legacy = {
             '旧版 · 日语字幕': {
                 'graph': default_graph(True),

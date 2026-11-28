@@ -2,6 +2,18 @@
   "format": 1,
   "entries": [
     {
+      "file": "src/vwa/state/preset_store.py",
+      "source": "src/vwa/state/preset_store.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_patch.py",
+      "source": "src/vwa/tuning/style_patch.py"
+    },
+    {
+      "file": "src/vwa/state/undo_stack.py",
+      "source": "src/vwa/state/undo_stack.py"
+    },
+    {
       "file": "src/vwa/state/ui_state.py",
       "source": "src/vwa/state/ui_state.py"
     },
@@ -268,10 +280,6 @@
     {
       "file": "src/vwa/ui/quick_tuning.py",
       "source": "src/vwa/ui/quick_tuning.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_session_store.py",
-      "source": "src/vwa/tuning/tuning_session_store.py"
     },
     {
       "file": "src/vwa/ui/quick_media_handoff.py",
@@ -970,10 +978,6 @@
       "source": "packaging/requirements-mcp.lock.txt"
     },
     {
-      "file": "src/vwa/tuning/style_drafts.py",
-      "source": "src/vwa/tuning/style_drafts.py"
-    },
-    {
       "file": "src/vwa/mixdown/audio_mixdown.py",
       "source": "src/vwa/mixdown/audio_mixdown.py"
     },
@@ -1016,14 +1020,6 @@
     {
       "file": "src/vwa/tuning/preset_documents.py",
       "source": "src/vwa/tuning/preset_documents.py"
-    },
-    {
-      "file": "src/vwa/tuning/preset_builtin_documents.py",
-      "source": "src/vwa/tuning/preset_builtin_documents.py"
-    },
-    {
-      "file": "src/vwa/tuning/preset_library.py",
-      "source": "src/vwa/tuning/preset_library.py"
     },
     {
       "file": "src/vwa/tuning/preset_cli.py",
@@ -1196,10 +1192,6 @@
     {
       "file": "src/vwa/tuning/tuning_execution.py",
       "source": "src/vwa/tuning/tuning_execution.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_preset_documents.py",
-      "source": "src/vwa/tuning/tuning_preset_documents.py"
     },
     {
       "file": "src/vwa/tuning/tuning_project_identity.py",

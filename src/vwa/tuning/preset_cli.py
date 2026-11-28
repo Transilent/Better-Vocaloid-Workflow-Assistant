@@ -52,7 +52,7 @@ def main(argv=None):
         if args.action == 'schema':
             result = schema_document()
         elif args.action == 'example':
-            from vwa.tuning.preset_builtin_documents import example_documents
+            from vwa.state.preset_store import example_documents
             result = next(doc for doc in example_documents() if doc['type'] == args.type)
         elif args.action == 'validate':
             raw = read_regular_bytes(args.file)
@@ -61,8 +61,8 @@ def main(argv=None):
                       'sha256': document_digest(raw), 'valid': True, 'applied': False,
                       'will_copy': doc['id'].startswith('builtin.')}
         else:
-            from vwa.tuning.preset_library import PresetLibrary
-            library = PresetLibrary(args.root)
+            from vwa.state.preset_store import PresetStore
+            library = PresetStore(args.root)
             if args.action == 'list':
                 result = library.snapshot()
             elif args.action == 'show':

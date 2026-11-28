@@ -16,9 +16,9 @@ sys.path.insert(0, str(APP / 'src'))
 from vwa.tuning import tuning_workflow
 from vwa.app.common import file_hash,native_path
 from vwa.tuning.preset_documents import PresetError, encode_document
-from vwa.tuning.preset_library import PresetLibrary
-from vwa.tuning.style_presets import freeze_recipe
-from vwa.tuning.tuning_preset_documents import make_document, plan_application, validate_plan
+from vwa.state.preset_store import PresetStore
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.tuning_execution import make_document, plan_application, validate_plan
 from vwa.tuning.tuning_workflow import create_session, inspect_project, register_result, run_session
 
 
@@ -143,7 +143,7 @@ def freeze_plan(root, document, project, bindings, *, raw=None, tag='preset'):
     imports.mkdir(parents=True, exist_ok=True)
     source = imports / (tag + '.json')
     source.write_bytes(raw)
-    library = PresetLibrary(Path(root) / (tag + '-library'))
+    library = PresetStore(Path(root) / (tag + '-library'))
     imported = library.import_file(source, expected_revision=None)
     snapshot = library.get_snapshot(document['id'], document['version'])
     plan = plan_application(snapshot['document'], project, bindings, raw_document=snapshot['raw'])
@@ -336,7 +336,7 @@ class TuningPresetWorkflowTests(unittest.TestCase):
             }
             recipe_file = root / 'recipe.vwa-preset.json'
             recipe_file.write_bytes(exact_raw(recipe))
-            library = PresetLibrary(root / 'library')
+            library = PresetStore(root / 'library')
             imported = library.import_file(recipe_file, expected_revision=None)
             saved = library.get_snapshot(recipe['id'], recipe['version'])
             options = {**preserve_options(), 'style_recipe': freeze_recipe(saved['raw']),

@@ -212,8 +212,8 @@ class QuickBridge(QObject):
         saved_workflow = workflow.read_state()
         self._legacy_workflow = saved_workflow
         self._legacy_workflow_presets = dict(saved_workflow['presets'])
-        from vwa.tuning.preset_library import PresetLibrary
-        self._preparation_preset_library = PresetLibrary(ROOT / 'user-presets')
+        from vwa.state.preset_store import PresetStore
+        self._preparation_preset_library = PresetStore(ROOT / 'user-presets')
         self._preparation_presets = []
         self._preparation_preset_rows = {}
         self._preparation_preset_failure = ''

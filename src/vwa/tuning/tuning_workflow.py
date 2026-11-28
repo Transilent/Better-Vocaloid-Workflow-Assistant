@@ -57,7 +57,7 @@ _LOCKS={};_LOCK_GUARD=threading.Lock()
 CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
  'src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
  'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
- 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/tuning_preset_documents.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
+ 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/style_patch.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
  'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_adapter.py','src/vwa/formats/vocaloid_pitch.py')
 
@@ -340,7 +340,7 @@ def read_preset_binding(session):
         raise ValueError('调音预设绑定记录无效或过大。')
     value=_read(binding_path)
     if value is None:return None
-    from vwa.tuning.tuning_preset_documents import validate_plan
+    from vwa.tuning.tuning_execution import validate_plan
     binding=validate_plan(value,project=project_context(spec))
     if _normalize(binding['options'])!=_normalize(_read(root/'last-options.json')):
         raise ValueError('预设绑定与恢复的调音参数不一致，请重新选择预设。')

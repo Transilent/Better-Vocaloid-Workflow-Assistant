@@ -368,12 +368,16 @@ class ChorusProject:
     def note_edits_for(self, track):
         return tuple(edit for edit in self.note_edits if edit.track == track)
 
-    def save(self, path):
-        path = Path(path).expanduser().resolve()
+    def to_document(self):
         document = asdict(self)
         if self.score:
             document['score'].pop('lanes')
         document['schema'] = 'vwa-chorus/1'
+        return document
+
+    def save(self, path):
+        path = Path(path).expanduser().resolve()
+        document = self.to_document()
         temporary = None
         try:
             with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
@@ -391,7 +395,10 @@ class ChorusProject:
 
     @classmethod
     def open(cls, path, check=lambda: None, progress=lambda _: None):
-        data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        return cls.from_document(json.loads(Path(path).read_text(encoding='utf-8-sig')), check, progress)
+
+    @classmethod
+    def from_document(cls, data, check=lambda: None, progress=lambda _: None):
         if data.get('schema') != 'vwa-chorus/1':
             raise ValueError('请选择新版 VWA 修音工程。')
         records = []

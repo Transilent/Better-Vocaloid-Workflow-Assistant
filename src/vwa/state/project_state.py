@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+import hashlib
 from pathlib import Path, PureWindowsPath
 
 from vwa.app.vwa_io import atomic_json, exclusive_sidecar
@@ -24,8 +25,9 @@ STAGES = {
                  'platform': 'bilibili', 'title': '', 'description': '', 'tags': [],
                  'ai_declaration': True, 'last_mp4_path': '', 'last_pack_dir': ''},
 }
-_PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path',
-                'last_pack_dir', 'last_export_paths', 'projects', 'stems', 'imported_stems'}
+_PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
+                'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
+                'last_export_paths', 'projects', 'stems', 'imported_stems'}
 
 
 def _merge(base, changes):
@@ -42,21 +44,38 @@ def resolve_path(job, value):
     return path if path.is_absolute() or PureWindowsPath(value).is_absolute() else Path(job) / path
 
 
-def _portable(value, job, key='', path_group=False):
+def song_directory(source, jobs, *, job=None):
+    if job:
+        return Path(job).resolve()
+    source = Path(source).resolve()
+    for directory in source.parents:
+        if (directory / PROJECT_FILE).is_file() or (directory / 'request.json').is_file():
+            return directory
+    digest = hashlib.sha256(str(source).casefold().encode()).hexdigest()[:12]
+    return Path(jobs) / (source.stem[:60].strip(' .') + '-' + digest)
+
+
+def _paths(value, job, *, absolute=False, key='', path_group=False):
     if isinstance(value, dict):
-        return {name: _portable(item, job, name, key in ('stems', 'imported_stems'))
+        return {name: _paths(item, job, absolute=absolute, key=name, path_group=key in ('stems', 'imported_stems'))
                 for name, item in value.items()}
     if isinstance(value, list):
-        return [_portable(item, job, key) for item in value]
+        return [_paths(item, job, absolute=absolute, key=key) for item in value]
     if not isinstance(value, str) or not value or not (path_group or key in _PATH_FIELDS or key.endswith('_path')):
         return value
     path = resolve_path(job, value)
+    if absolute:
+        return str(path)
     if path.is_absolute():
         try:
             return path.resolve().relative_to(job).as_posix()
         except ValueError:
             pass
     return value
+
+
+def resolve_paths(job, document):
+    return _paths(document, Path(job).resolve(), absolute=True)
 
 
 def _preparation(legacy, mode):
@@ -101,16 +120,19 @@ def read_project(job):
     data = legacy_reader.read_object(path) if path.exists() else _upgrade(job, legacy_reader.read_job(job))
     if path.exists() and data.get('schema_version') != SCHEMA_VERSION:
         raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
-    return _portable(_merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data), job)
+    return _paths(_merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data), job)
 
 
-def update_project(job, changes):
+def update_project(job, changes, *, replace=()):
     job = Path(job).resolve()
+    job.mkdir(parents=True, exist_ok=True)
     with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
         data = _merge(read_project(job), changes)
+        for key in replace:
+            data[key] = deepcopy(changes[key])
         now = datetime.now().astimezone().isoformat(timespec='seconds')
         data.update(schema_version=SCHEMA_VERSION, created_at=data.get('created_at') or now, updated_at=now)
-        data = _portable(data, job)
+        data = _paths(data, job)
         atomic_json(job / PROJECT_FILE, data)
     return data
 
@@ -140,4 +162,4 @@ def save_preparation_status(job, status):
             data['title'] = discovered['title']
         data['created_at'] = data['created_at'] or datetime.now().astimezone().isoformat(timespec='seconds')
         data['updated_at'] = datetime.now().astimezone().isoformat(timespec='seconds')
-        atomic_json(job / PROJECT_FILE, _portable(data, job))
+        atomic_json(job / PROJECT_FILE, _paths(data, job))

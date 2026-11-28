@@ -325,23 +325,25 @@ print('PASS: canonical cards, bold phrase/note dynamics, strength/off/range guar
 
 # Exportable templates use the same envelope execution as their built-in seeds.
 from vwa.tuning.preset_documents import PresetError, encode_document
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.style_patch import recipe_reference
 from vwa.tuning.style_authoring import make_structure_recipe, structure_draft, structure_preview
 
 for template in ('gentle', 'sad', 'bold', 'chinese_opera'):
     draft = structure_draft(template)
     document = make_structure_recipe(template, draft, identifier='user.fixture')
-    recipe = styles.freeze_recipe(encode_document(document))
+    recipe = freeze_recipe(encode_document(document))
     ordinary, _ = styles.apply_style(original, template, track_indices=[0], pitch_enabled=False)
     exported, exported_report = styles.apply_style(original, 'none', track_indices=[0], pitch_enabled=False, recipe=recipe)
     assert exported == ordinary, template
-    assert exported_report['style_recipe'] == styles.recipe_reference(recipe)
+    assert exported_report['style_recipe'] == recipe_reference(recipe)
     assert make_structure_recipe(template, structure_draft(document=document), identifier='user.fixture') == document
 
 joy = structure_draft('bold')
 example = structure_preview(joy, 'loudness')
 assert max(example['note']) > max(example['phrase']) > 0
 joy['controls']['loudness']['phrase']['closing'] = -2
-edited_recipe = styles.freeze_recipe(encode_document(make_structure_recipe('Edited phrase', joy)))
+edited_recipe = freeze_recipe(encode_document(make_structure_recipe('Edited phrase', joy)))
 edited, _ = styles.apply_style(original, 'none', track_indices=[0], pitch_enabled=False, recipe=edited_recipe)
 unmodified_template, _ = styles.apply_style(original, 'bold', track_indices=[0], pitch_enabled=False)
 assert edited != unmodified_template

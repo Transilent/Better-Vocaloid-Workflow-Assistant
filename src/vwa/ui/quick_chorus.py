@@ -9,6 +9,8 @@ import os
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from vwa.state.project_state import read_project, resolve_paths, song_directory
+from vwa.state.undo_stack import UndoStack
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
 from vwa.chorus.chorus_model_worker import safe_rmtree
 from vwa.chorus.chorus_pitch_dsp import signalsmith_available
@@ -59,7 +61,7 @@ class QuickChorus(QObject):
         self._speech = OrderedDict()
         self._suggestions, self._syllables, self._syllable_route, self._gain_audition = (), (), '', ''
         self._resolved, self._issue = set(), -1
-        self._undo, self._redo = [], []
+        self._history = UndoStack()
         self._selected, self._view_first, self._view_span, self._selection = '', 0., 1., (0., 0.)
         self._mode, self._inspector_open, self._inspector_section = 'all', True, 'batch'
         self._batch_strength, self._timing_ref_mode = {'timing': 100., 'pitch': 88.}, ''
@@ -150,8 +152,8 @@ class QuickChorus(QObject):
             busy=bool(self.worker.kind),
             notice=self._notice,
             error=self._error,
-            has_undo=bool(self._undo),
-            has_redo=bool(self._redo),
+            has_undo=self._history.can_undo,
+            has_redo=self._history.can_redo,
             export_str=str(self._export or ''),
             prep_scores=self._prep_scores,
             focus_revision=getattr(self, '_focus_revision', 0),
@@ -232,8 +234,7 @@ class QuickChorus(QObject):
             return
         if variant in VARIANTS:
             self._variant, self._gain_audition = variant, ''
-        self._undo.append(self._revision())
-        self._redo.clear()
+        self._history.record(self._revision())
         self._restore(next_project, keep_suggestions)
 
     def _revision(self):
@@ -289,8 +290,7 @@ class QuickChorus(QObject):
         self._features = features
         self._path = path
         self._saved = project
-        self._undo.clear()
-        self._redo.clear()
+        self._history.clear()
         self._mode, self._variant, self._solo = 'all', 'original', ''
         self._inspector_section, self._pitch_draw = 'batch', False
         self._timing_ref_mode = ''
@@ -348,7 +348,13 @@ class QuickChorus(QObject):
         def work(stop, send):
             from vwa.chorus.chorus_analysis import feature_track
             check = lambda: _check(stop)
-            job = ChorusProject.open(path, check, lambda name: send(f'核对素材 · {name}'))
+            progress = lambda name: send(f'核对素材 · {name}')
+            song = song_directory(path, ROOT / 'jobs')
+            saved = resolve_paths(song, read_project(song)['chorus']) if not mark_dirty else {}
+            if saved.get('source_path') == str(path) and saved.get('editor'):
+                job = ChorusProject.from_document(saved['editor'], check, progress)
+            else:
+                job = ChorusProject.open(path, check, progress)
             features = {}
             for index, track in enumerate(job.tracks):
                 _meter(send, 'analyze', index, len(job.tracks), f'读取波形 · {track.name}')
@@ -651,9 +657,8 @@ class QuickChorus(QObject):
         if self.worker.kind:
             self._say('请等待当前合唱操作完成，或先取消。')
             return
-        if self._undo:
-            self._redo.append(self._revision())
-            self._load_revision(self._undo.pop())
+        if self._history.undo(self._revision(), self._load_revision):
+            self.changed.emit()
             self._say('已撤销')
 
     @Slot()
@@ -661,9 +666,8 @@ class QuickChorus(QObject):
         if self.worker.kind:
             self._say('请等待当前合唱操作完成，或先取消。')
             return
-        if self._redo:
-            self._undo.append(self._revision())
-            self._load_revision(self._redo.pop())
+        if self._history.redo(self._revision(), self._load_revision):
+            self.changed.emit()
             self._say('已重做')
 
     @Slot(str)

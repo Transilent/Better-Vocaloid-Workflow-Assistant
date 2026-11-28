@@ -13,7 +13,6 @@ import re
 import stat as _stat
 import threading
 import time
-
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
 from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH

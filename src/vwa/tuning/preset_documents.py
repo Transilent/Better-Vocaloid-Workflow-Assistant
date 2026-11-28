@@ -16,6 +16,7 @@ import re
 import stat
 
 from vwa.app.common import native_path
+from vwa.tuning.style_patch import FORMAT as STYLE_FORMAT, RECIPE_CAPABILITY, StylePatch, recipe_reference
 from vwa.preparation.preparation_languages import LANGUAGES, validate_english_midi_options
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
 
@@ -529,11 +530,18 @@ def decode_document(raw, *, allow_builtin=False):
         if isinstance(error, PresetError):
             raise
         raise PresetError('invalid_json', '预设不是有效的 UTF-8 JSON。') from error
+    if isinstance(value, dict) and value.get('format') == STYLE_FORMAT:
+        try:
+            value = StylePatch.from_dict(value).to_document()
+        except ValueError as error:
+            raise PresetError('invalid_style_recipe', str(error)) from error
     return validate_document(value, allow_builtin=allow_builtin)
 
 
-def encode_document(value, *, allow_builtin=False):
+def encode_document(value, *, allow_builtin=False, style_patch=False):
     value = validate_document(value, allow_builtin=allow_builtin)
+    if style_patch and value['type'] in ('style_recipe', 'tuning'):
+        value = StylePatch.from_document(value).to_dict()
     raw = (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise PresetError('too_large', '编码后的预设超过 256 KiB。')
@@ -600,3 +608,34 @@ def read_regular_bytes(path, *, limit=MAX_DOCUMENT_BYTES):
 
 def read_document(path, *, allow_builtin=False):
     return decode_document(read_regular_bytes(path), allow_builtin=allow_builtin)
+
+
+def _recipe_document(document):
+    if (document['type'] != 'style_recipe' or document['payload']['role'] != 'style'
+            or set(document['requires']['capabilities']) - {
+                RECIPE_CAPABILITY, STYLE_PITCH_CAPABILITY, STYLE_STRUCTURE_CAPABILITY}):
+        raise PresetError('unsupported_style_recipe', '请选择当前版本支持的演唱风格。')
+    return document
+
+
+def freeze_recipe(raw, *, reference=None):
+    document = _recipe_document(decode_document(raw))
+    recipe = {'document': document, 'sha256': document_digest(raw)}
+    if reference is not None and recipe_reference(recipe) != reference:
+        raise PresetError('dependency_mismatch', '唱腔风格与所选版本不一致，请重新选择。')
+    return recipe
+
+
+def recipe_settings(recipe, preset, pitch):
+    from vwa.tuning.style_catalog import DEFAULT_STYLE_ID
+
+    if (not isinstance(recipe, dict) or set(recipe) != {'document', 'sha256'}
+            or not isinstance(recipe['sha256'], str) or len(recipe['sha256']) != 64
+            or any(c not in '0123456789abcdef' for c in recipe['sha256'])):
+        raise PresetError('invalid_style_recipe', '无法读取唱腔风格，请重新选择。')
+    document = _recipe_document(validate_document(recipe['document']))
+    if preset != DEFAULT_STYLE_ID:
+        raise PresetError('invalid_style_recipe', '请选择一种风格。')
+    if pitch and not document['payload']['pitch']['enabled']:
+        raise PresetError('invalid_style_recipe', '此风格没有音高动作。')
+    return {'document': document, 'sha256': recipe['sha256']}

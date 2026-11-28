@@ -17,7 +17,7 @@ os.environ.setdefault('BVWA_TESTING', '1')
 
 from vwa.tuning import tuning_expression_helpers
 from vwa.tuning import style_catalog
-from vwa.tuning import style_drafts
+from vwa.tuning import tuning_timeline as style_drafts
 from vwa.tuning import style_presets
 from vwa.preparation import workflow
 

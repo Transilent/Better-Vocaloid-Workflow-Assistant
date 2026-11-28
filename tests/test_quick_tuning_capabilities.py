@@ -13,7 +13,7 @@ from vwa.app.common import ROOT, atomic_json
 from vwa.ui.quick_app import create_workspace
 from vwa.ui.quick_tuning import QuickTuning
 from vwa.ui.quick_work import WorkerLane
-from vwa.tuning.style_drafts import DraftError
+from vwa.state.project_state import PROJECT_FILE, song_directory
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use an isolated test application'
@@ -97,61 +97,16 @@ try:
         bridge.navigate('tuning')
         tune.chooseProject(url(source))
         other.chooseProject(url(source))
-        wait('two Quick editors load the same source revision', lambda: tune.project and other.project
-             and not (bridge.workBusy or lane.kind))
-
-        other.setStyle('gentle')
-        other.setStyleStrength(.41)
-        wait('first editor autosaves', lambda: not other._dirty)
+        wait('two editors open the song', lambda: tune.project and other.project and not (bridge.workBusy or lane.kind))
         tune.setStyle('gentle')
         tune.setStyleStrength(.76)
-        wait('second editor keeps its work as a conflict copy', lambda: tune.view['draftConflict'])
-        backup = Path(tune.view['draftConflict'])
-        expect('shared and local strengths differ without data loss',
-               tune._drafts.read(source_hash)['data']['options']['style_strength'] == .41
-               and tune._drafts.read_recovery(source_hash, backup)['options']['style_strength'] == .76)
-        tune.setStyleStrength(.9)
-        expect('conflict prevents unsaved edits from bypassing recovery', tune.view['styleStrength'] == .76)
-        click('reviewDraftConflict')
-        wait('Quick compares both real draft versions', lambda: tune.view['draftReview'].get('path'))
-        other.setStyleStrength(.53)
-        wait('other editor advances after the review', lambda: not other._dirty)
-        click('restoreLocalTuningDraft')
-        wait('stale confirmation refreshes the comparison without writing',
-             lambda: not bridge.workBusy and '53%' in tune.view['draftReview'].get('shared', ''))
-        expect('third revision remains current', tune._drafts.read(source_hash)['data']['options']['style_strength'] == .53)
-        click('restoreLocalTuningDraft')
-        wait('explicit reconfirmation restores the local edit', lambda: not bridge.workBusy and not tune.view['draftConflict'])
-        expect('outgoing shared revision was archived',
-               any(tune._drafts.read_recovery(source_hash, p)['options']['style_strength'] == .53
-                   for p in backup.parent.glob(f'{source_hash}.conflict-*.json')))
-        QMetaObject.invokeMethod(find('tuningDraftRecoveryDialog'), 'close')
-        tick()
-
-        current = tune._drafts.read(source_hash)
-        newer = deepcopy(current['data'])
-        newer['options']['style_strength'] = .43
-        tune._drafts.write(source_hash, current['revision'], newer, writer='fixture')
-        tune.setStyleStrength(.68)
-        wait('later local edits can also conflict', lambda: bool(tune.view['draftConflict']))
-        second_backup = Path(tune.view['draftConflict'])
-        click('reviewDraftConflict')
-        wait('second conflict opens comparison', lambda: tune.view['draftReview'].get('path'))
-        click('loadSharedTuningDraft')
-        wait('load latest preserves local backup', lambda: not bridge.workBusy and tune.view['styleStrength'] == .43)
-        expect('local recovery remains available', second_backup.is_file())
-        QMetaObject.invokeMethod(find('tuningDraftRecoveryDialog'), 'close')
-        tick()
+        wait('the latest edit is saved', lambda: not tune._dirty)
+        snapshot = tune._drafts.read(tune.project)
+        expect('autosave writes the project manifest', Path(snapshot['path']).name == PROJECT_FILE)
+        expect('the original score is untouched', file_hash(source) == source_hash)
         other.chooseProject(url(source))
-        wait('reopened editor reads latest', lambda: not lane.kind and other.view['styleStrength'] == .43)
-        other.reviewDraftRecovery(url(second_backup))
-        wait('closed conflict copy can be reviewed again', lambda: '68%' in other.view['draftReview'].get('local', ''))
-        try:
-            tune._drafts.read_recovery('f' * 64, second_backup)
-            raise AssertionError('wrong source accepted')
-        except DraftError:
-            pass
-        print('PASS recovery copy is bound to source identity', flush=True)
+        wait('reopened editor reads saved style', lambda: not lane.kind and other.view['styleStrength'] == .76)
+        expect('editing continues without a conflict dialog', not tune.view['draftConflict'])
 
         bridge.setPreparationField('voice_mode', 'dual')
         bridge.setPreparationField('separator_model', 'roformer')

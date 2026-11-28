@@ -5,19 +5,27 @@ from copy import copy, deepcopy
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import unicodedata
 from uuid import uuid4
+from typing import Any, Callable
+
+from vwa.app.common import atomic_json, file_hash, native_path
+from vwa.app.i18n import tr
+from vwa.formats.project_convert_compat import strip_extended_prefix
+from vwa.tuning import tuning_engine as engine, tuning_workflow as workflow
+from vwa.tuning.style_patch import recipe_has_pitch
+from vwa.tuning.tuning_pitch_layer import EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS
 
 from vwa.preparation.preparation_languages import normalize_english_punctuation
 from vwa.formats.project_io import context_for_snapshot, note_components
-from vwa.tuning.style_drafts import DraftStore
+from vwa.state.project_state import PROJECT_FILE, read_project, resolve_paths, song_directory, update_project
 from vwa.tuning.style_presets import region_settings, time_range_settings
 from vwa.formats.svp_adapter import GROUPS_PARTLY_PROTECTED
 from vwa.tuning.tuning_engine import DEFAULTS, digest
-from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options
+from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options, validate_plan
 from vwa.tuning.tuning_pitch_layer import PitchLayer
-from vwa.tuning.tuning_preset_documents import validate_plan
 from vwa.tuning.tuning_score_edits import PHONEMES, ScoreEdits, _special_lyric
 from vwa.tuning.tuning_sources import all_standard_vpr, reference_controls, source_reason, validate_source
 from vwa.tuning.tuning_workflow import inspect_project, read_source, score_layout
@@ -519,10 +527,46 @@ def normalize_timeline_draft(input_sha256, data):
             'options': options, 'preset': preset, 'confirmed': data.get('confirmed', False)}
 
 
-class TimelineDraftStore(DraftStore):
-    """v2 is stored beside v1; neither editor overwrites the other's format."""
+class TuningState:
+    """Save the current tuning edit directly in its song document."""
 
-    normalize = staticmethod(normalize_timeline_draft)
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def read(self, project, job='', *, source=None):
+        identity = project.sha256
+        song = song_directory(source or project.project['path'], self.root / 'jobs', job=job)
+        path = song / PROJECT_FILE
+        if path.is_file():
+            tuning = resolve_paths(song, read_project(song)['tuning'])
+            data = tuning.get('editor')
+            if data and data.get('input_sha256') == identity:
+                return {'exists': True, 'data': normalize_timeline_draft(identity, data),
+                        'revision': digest(data), 'path': str(path)}
+        return read_tuning_edits(self.root / 'cache/style-region-drafts/v2', identity,
+                                 normalize=normalize_timeline_draft)
+
+    def legacy(self, identity):
+        return read_tuning_edits(self.root / 'cache/style-region-drafts', identity)
+
+    def write(self, project, data, job='', *, source=None):
+        source = source or project.project['path']
+        song = song_directory(source, self.root / 'jobs', job=job)
+        data = normalize_timeline_draft(project.sha256, data)
+        options = data['options']
+        refs = options.get('reference_sources', [])
+        reference = refs[0].get('path', '') if refs else ''
+        tuning = {'active_project_path': source, 'reference_vocal_path': reference,
+                  'mode': 'reference' if options['expression_mode'] == 'reference' else 'style',
+                  'style_id': options['performance_style'],
+                  'params': {'strength': options['style_strength'], 'dynamics': options['dynamics_strength'],
+                             'tension': options.get('reference_tension'), 'breathiness': options.get('reference_breathiness')},
+                  'segments': data['regions'],
+                  'manual_overrides': {key: options[key] for key in EDITOR_OPTION_KEYS if key in options},
+                  'editor': data}
+        update_project(song, {'tuning': tuning}, replace=('tuning',))
+        return {'revision': digest(data)}
+
 
 
 def freeze_plan(project, regions, options, preset):
@@ -539,3 +583,534 @@ def freeze_plan(project, regions, options, preset):
     data = {'schema': 'vwa.track-tuning-plan/v2', 'input_sha256': project.sha256,
             'options': normalized, 'regions': deepcopy(regions), 'preset': preset}
     return digest(data), json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False).encode('utf-8')
+
+
+_REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
+_SOURCES = ('preserve', 'reference', 'calibrated', 'retained')
+_SETTING_KEYS = _REFERENCE_FLAGS + ('dynamics_strength', 'expression_density', 'style_technique',
+                                    'technique_strength', 'technique_pitch')
+_REGION_BRUSH_FIELDS = {
+    'preset': 'performance_style', 'strength': 'style_strength', 'pitch': 'style_pitch',
+    'detail': 'style_detail', 'technique': 'style_technique', 'technique_strength': 'technique_strength',
+    'technique_pitch': 'technique_pitch', 'style_recipe': 'style_recipe',
+}
+
+
+class SourceChanged(ValueError):
+    """The loaded source or its task revision is no longer current."""
+
+
+def local_file_path(value) -> str:
+    """Return a clean local path suitable for QUrl.fromLocalFile on Windows."""
+    return strip_extended_prefix(str(value or ''))
+
+
+def initial_viewport(project, active_track: str, default_span: float = 18.0) -> tuple[float, float]:
+    """Start at project.minimum, or advance to the first vocal note on long-intro tracks."""
+    span = min(default_span, max(1.0, project.maximum - project.minimum))
+    left = project.minimum
+    windows = getattr(project, '_windows', None) or {}
+    notes = (windows.get(active_track) or ((), ()))[0]
+    if not notes:
+        for track_notes, _ in windows.values():
+            if track_notes:
+                notes = track_notes
+                break
+    if notes:
+        first = float(notes[0]['start'])
+        if first >= left + span * 0.85:
+            upper = max(project.minimum, project.maximum - span)
+            left = max(project.minimum, min(upper, first - 1.0))
+    return left, span
+
+
+def read_json_file(path, *, limit: int = 2 * 1024 * 1024):
+    """Read a small workflow sidecar without trusting its size or schema."""
+    path = Path(path)
+    try:
+        if not path.is_file() or not 0 < path.stat().st_size <= limit:
+            return None
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def session_candidate(session, reason: str = ''):
+    """Return the reverified result, or preserve a safe historical output."""
+    try:
+        return workflow.verified_result(session), ''
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        reason = str(error)
+    root = Path(session).resolve().parent
+    state = read_json_file(root / 'status.json')
+    if not state or not isinstance(state.get('output'), str):
+        return None, reason
+    try:
+        declared = Path(state['output'])
+        output = workflow._owned(root, declared if declared.is_absolute() else root / declared)
+        if not output.is_file():
+            return None, reason
+        output_sha256 = file_hash(output)
+        output_bytes = output.stat().st_size
+        workflow.project_format(output)
+        receipt_path = workflow._owned(root, workflow.receipt_path_for(output))
+    except (OSError, ValueError):
+        return None, reason
+    receipt = read_json_file(receipt_path)
+    if receipt and (receipt.get('session') not in (None, str(Path(session).resolve()))
+                    or receipt.get('output') not in (None, str(output))):
+        return None, reason
+    report = receipt.get('report', {}) if receipt else {}
+    return {
+        'output': str(output), 'output_sha256': output_sha256, 'output_bytes': output_bytes,
+        'receipt': str(receipt_path) if receipt_path.is_file() else '',
+        'report': report if isinstance(report, dict) else {}, 'status': state.get('state', 'historical'),
+        'receipt_verified': False, 'historical': True, 'historical_reason': reason,
+    }, reason
+
+
+def draft_projection(project, payload):
+    options = payload['options'] if payload else {}
+    result = project.with_edits(options.get('note_edits', []), options.get('pitch_strokes', []))
+    if payload:
+        result.verify_regions(payload['regions'])
+    return result
+
+
+def session_intent(session, project, *, default_options_fn: Callable[[], dict[str, Any]]):
+    """Recover the last execution options and note identity where they are representable."""
+    root = Path(session).resolve().parent
+    warning = ''
+    options = default_options_fn()
+    raw_options = read_json_file(root / 'last-options.json')
+    if raw_options is not None:
+        try:
+            options = draft_options(raw_options)
+            project = draft_projection(project, {'options': options, 'regions': []})
+        except (TypeError, ValueError) as error:
+            warning = str(error)
+            options = default_options_fn()
+    recipes = options.get('style_regions', []) if isinstance(options, dict) else []
+    by_index = {row['index']: key for key, row in project.tracks.items() if key in project.editable}
+    regions = []
+    for recipe in recipes if isinstance(recipes, list) else []:
+        try:
+            track = by_index[recipe['track_index']]
+            brush = {key: deepcopy(recipe.get(key, engine.DEFAULTS[value]))
+                     for key, value in _REGION_BRUSH_FIELDS.items()}
+            region = project.region(track, recipe['start'], recipe['end'], brush)
+            if region is not None:
+                regions.append(region)
+        except (KeyError, TypeError, ValueError) as error:
+            warning = warning or str(error)
+    options = draft_options({**options, 'style_regions': []})
+    preset = None
+    if not regions:
+        try:
+            preset = workflow.read_preset_binding(session)
+        except (OSError, TypeError, ValueError) as error:
+            warning = warning or str(error)
+    payload = normalize_timeline_draft(project.sha256, {
+        'schema_version': 2, 'input_sha256': project.sha256, 'regions': regions,
+        'options': options, 'preset': preset, 'confirmed': False,
+    })
+    return payload, warning
+
+
+def stop_check(stop) -> None:
+    if stop.is_set():
+        raise InterruptedError('调音操作已取消。')
+
+
+def verify_input(project, job: str, artifact, stop) -> None:
+    stop_check(stop)
+    path = Path(project.project['path'])
+    if not path.is_file() or file_hash(path, check=stop.is_set) != project.sha256:
+        raise SourceChanged('源工程已改变，请重新载入；现有候选文件会保留。')
+    if artifact:
+        from vwa.ui.quick_results import detail
+
+        inspected = detail(job, stop.is_set)
+        identity = ('id', 'revision', 'sha256', 'path')
+        if not any(row['available'] and all(row.get(key) == artifact.get(key) for key in identity)
+                   for row in inspected['artifacts']):
+            raise SourceChanged('任务中的源工程或上游版本已改变，请从任务与结果重新交接。')
+
+
+def load_project(path, job: str, artifact, edits, sessions: Path, stop):
+    stop_check(stop)
+    project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None)
+    verify_input(project, job, artifact, stop)
+    restored = edits.read(project, job)
+    previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
+    key = engine.digest([project.project['path'], project.sha256, job])[:24]
+    root = sessions / key
+    session = root / 'session.json'
+    if Path(native_path(session)).is_file():
+        data = workflow.read_session(session)
+        if (data['input_sha256'], data['source'], data['job']) != (project.sha256, project.project['path'], job or None):
+            raise ValueError('已有调音会话的源文件或任务不匹配。')
+        result, warning = session_candidate(session)
+    else:
+        if Path(native_path(root)).exists():
+            session = root.with_name(key + '-' + uuid4().hex[:8]) / 'session.json'
+        result, warning = None, ''
+    return project, restored, previous, session, result, warning
+
+
+def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dict[str, Any]]):
+    """Load any existing session from its immutable input snapshot."""
+    path = Path(session).resolve()
+    path = path / 'session.json' if path.is_dir() else path
+    spec = workflow.read_session(path)
+    source_warning = ''
+    try:
+        workflow.inspect_session_project(path)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        source_warning = str(error)
+    snapshot = path.parent / spec['input_file']
+    project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'])
+    project.project['candidate_origin'] = deepcopy(spec.get('input_origin'))
+    verify_input(project, '', None, stop)
+    restored = edits.read(project, spec.get('job') or '', source=spec['source'])
+    previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
+    if restored['exists']:
+        intent, warning = restored, ''
+    else:
+        payload, warning = session_intent(path, project, default_options_fn=default_options_fn)
+        intent = {'data': payload, 'revision': None, 'recoveries': []}
+    result, result_warning = session_candidate(path)
+    warning = ' '.join(value for value in (source_warning, warning, result_warning if result else '') if value)
+    return project, intent, previous, path, result, warning, spec['source'], spec.get('job') or ''
+
+
+def preview_project(project, options, stop, send, *, inspect_report=None):
+    """Compute parameter differences and the actual pitch layer before manual edits."""
+    snapshot = workflow.read_source(project.project['path'])
+    if snapshot.sha256 != project.sha256:
+        raise SourceChanged('预览期间源工程已改变，请重新载入。')
+    format, data = snapshot.format, snapshot.data
+    if options['expression_mode'] != 'preserve':
+        indices = workflow.check_targets(data, options, format)
+        if options['expression_mode'] in ('reference', 'calibrated'):
+            engine.sources_for(options, indices)
+        else:
+            for binding in engine.retained_rows(options, indices):
+                path = Path(binding['project'])
+                if not path.is_file() or workflow.project_format(path) != format:
+                    raise ValueError('沿用原参数需要选择与当前工程同格式的文件。')
+        return tr('已核对轨道和参数来源。参考音频、校准或沿用参数将在生成时处理。'), {}
+    style = {}
+    cancel = lambda: stop_check(stop)
+
+    def capture(data):
+        style.update(project.pitch_layer.curve_sources(data, cancel=cancel))
+
+    _, report = workflow.apply_snapshot(snapshot, options, cancel=cancel, progress=send, observe_style=capture)
+    if inspect_report is not None:
+        inspect_report(report)
+    indices = report['track_indices']
+    curves = len(report['curve_changes'])
+    if options.get('note_edits'):
+        label = tr('预览：{tracks} 轨 · {notes} 个音符已修改 · {regions} 个风格片段 · {curves} 条曲线有变化。')
+    else:
+        label = tr('预览：{tracks} 轨 · {regions} 个逐轨片段 · {curves} 条曲线有变化。音符和时值保留。')
+    label = label.format(tracks=len(indices), regions=len(options['style_regions']), curves=curves,
+                         notes=len(report.get('note_changes', [])))
+    if options.get('style_recipe') or any(region.get('style_recipe') for region in options['style_regions']):
+        applied = report.get('style', {}).get('applied_controls', 0)
+        skipped = report.get('style', {}).get('skipped_controls', 0)
+        label += ' ' + tr('风格通道应用 {applied} 项，跳过 {skipped} 项。').format(applied=applied, skipped=skipped)
+    if options.get('pitch_strokes'):
+        label += ' ' + tr('手绘 {count} 段；覆盖风格音高偏移。').format(count=report['hand_pitch']['spans'])
+    if format in workflow.STYLE_ADAPTERS and (not EDITOR_OPTION_KEYS.intersection(options) or options['style_regions']):
+        adapter_note = {'vpr': ' VPR 只写 DYN 和 PIT；其他配方参数保留原样。',
+                        'ustx': ' USTX 只写 DYN 和 PITD；其他配方参数保留原样。'}.get(format)
+        label += tr(adapter_note) if adapter_note else ' ' + tr(workflow.style_adapter(format).STYLE_ONLY)
+        if report.get('native_curve_skips'):
+            label += tr(' 有原生曲线未能安全叠加，请核对回执。')
+    elif report['status'] == 'partial':
+        label += tr(' 有局部参数无法安全应用，生成后请核对结果。')
+    return label, style
+
+
+def execute_frozen_run(
+    *,
+    expected: str,
+    raw: str,
+    project,
+    job: str,
+    artifact,
+    session: Path,
+    resumed: bool,
+    baseline: Path,
+    original_source: str,
+    stop,
+    send,
+):
+    data = json.loads(raw)
+    if engine.digest(data) != expected or data['input_sha256'] != project.sha256:
+        raise ValueError('冻结计划已变化，请重新预览。')
+    verify_input(project, job, artifact, stop)
+    if not resumed and not Path(native_path(session)).is_file():
+        workflow.create_session(baseline, session.parent, job=job or None)
+    spec = workflow.read_session(session)
+    identity = spec['input_sha256'], spec['source_sha256'], spec['source'], spec['job']
+    if (identity != (project.sha256, project.sha256, original_source, job or None)
+            or resumed and workflow._owned(session.parent, session.parent / spec['input_file']) != baseline):
+        raise ValueError('会话输入不再对应冻结计划。')
+    plan_path = workflow._owned(session.parent, session.parent / ('quick-plan-' + expected + '.json'))
+    if not plan_path.is_file():
+        atomic_json(plan_path, {'digest': expected, 'plan': data})
+    else:
+        stored = json.loads(plan_path.read_text(encoding='utf-8'))
+        if stored.get('digest') != expected or engine.digest(stored.get('plan')) != expected:
+            raise ValueError('已有逐轨计划的校验失败，未修改原工程或候选。')
+    receipt = workflow.run_session(session, data['options'], cancel=lambda: stop_check(stop),
+                                   progress=send, preset_binding=data['preset'])
+    try:
+        verify_input(project, job, artifact, stop)
+        return receipt, ''
+    except (OSError, ValueError) as stale:
+        # Preserve a completed file even if the upstream job changed during rendering.
+        return receipt, str(stale)
+
+
+def classify_run_result(receipt: dict[str, Any], stale: str, project_format: str) -> tuple[str, str]:
+    if stale:
+        return 'partial', tr('已保留候选，但当前不可登记。') + ' ' + tr(stale)
+    if not receipt.get('receipt_verified'):
+        return 'partial', tr('工程已保存，回执待补全；可用同一计划重试。')
+    partial = receipt['status'] == 'partial'
+    state = 'partial' if partial else 'done'
+    if partial:
+        msg = tr('候选已生成，部分参数保留原样；请打开工程核对。')
+    elif receipt['status'] == 'unchanged' and receipt['report'].get('mode') in ('reference', 'retained'):
+        msg = tr('候选已生成，参数与原工程相同。')
+    elif receipt['status'] == 'unchanged' and project_format in ('acep', 'ufdata'):
+        msg = tr('本次没有可写入的音高变化，请检查所选音符和风格。')
+    else:
+        msg = tr('候选已生成。请在编辑器中核对并合成歌声。')
+    return state, msg
+
+
+def filter_task_projects(detail: dict[str, Any] | None) -> list[dict[str, str]]:
+    rows = []
+    for row in (detail or {}).get('artifacts', []):
+        if (row.get('role') in ('editor_project', 'tuned_project') and row.get('available')
+                and row.get('openable') and Path(row.get('path', '')).suffix.casefold() in workflow.TUNING_SUFFIXES):
+            rows.append({
+                'artifactId': str(row.get('id') or ''),
+                'label': str(row.get('displayPath') or Path(row['path']).name),
+                'path': str(row.get('path') or ''), 'sha256': str(row.get('sha256') or ''),
+                'role': str(row.get('role') or ''),
+            })
+    return rows
+
+
+def format_task_rows(rows) -> list[dict[str, str]]:
+    return [
+        {'jobId': str(row.get('jobId') or ''), 'title': str(row.get('title') or row.get('jobId') or ''),
+         'statusText': str(row.get('statusText') or '')}
+        for row in rows if isinstance(row, dict) and row.get('jobId')
+    ]
+
+
+MAX_DRAFT_REGIONS = 128
+_SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
+_ALLOWED_FIELDS = frozenset({
+    'schema_version', 'input_sha256', 'style_regions', 'mode', 'selection',
+    'selected_index', 'track_indices', 'tool', 'editor_intent', 'next_tool',
+    '_sync',
+})
+_TOOL_FIELDS = frozenset({
+    'performance_style', 'style_strength', 'style_detail', 'style_pitch',
+    'style_technique', 'technique_strength', 'technique_pitch',
+})
+
+class DraftError(ValueError):
+    """A stable, machine-readable draft storage error."""
+
+    def __init__(self, code, message, details=None):
+        if details is not None and not isinstance(details, dict):
+            raise TypeError('details must be a dict or None')
+        self.code = str(code)
+        self.message = str(message)
+        self.details = dict(details or {})
+        super().__init__(self.message)
+
+
+def _invalid(message, **details):
+    raise DraftError('invalid_draft', message, details)
+
+
+def _require_sha256(value, *, field='input_sha256'):
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+        raise DraftError(
+            'invalid_' + field,
+            '草稿的 ' + field + ' 必须是 64 位小写十六进制 SHA-256。',
+            {'field': field},
+        )
+    return value
+
+
+def _finite_number(value):
+    return (type(value) in (int, float) and math.isfinite(value))
+
+
+def _normalise_selection(value):
+    # A cleared or not-yet-completed timeline selection is represented by null.
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        _invalid('草稿选区必须为 null 或两个有限数值。', field='selection')
+    if not all(_finite_number(part) for part in value):
+        _invalid('草稿选区端点必须是有限数值。', field='selection')
+    first, second = sorted((float(value[0]), float(value[1])))
+    return [first, second]
+
+
+def _normalise_tracks(value):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        _invalid('草稿轨道列表必须为数组。', field='track_indices')
+    tracks = []
+    seen = set()
+    for item in value:
+        if type(item) is not int or item < 0:
+            _invalid('草稿轨道索引必须为非负整数。', field='track_indices')
+        if item in seen:
+            _invalid('草稿轨道索引不能重复。', field='track_indices')
+        seen.add(item)
+        tracks.append(item)
+    return tracks
+
+
+def _normalise_tool(value):
+    from vwa.tuning import style_catalog
+    from vwa.tuning.style_presets import detail_settings, pitch_default, technique_settings
+
+    if value is None:
+        value = {}
+    if not isinstance(value, dict):
+        _invalid('草稿工具设置必须为对象。', field='tool')
+    unknown = set(value) - _TOOL_FIELDS
+    if unknown:
+        _invalid('草稿工具设置包含未知字段。', field='tool', unknown=sorted(unknown))
+
+    preset = value.get('performance_style', style_catalog.DEFAULT_STYLE_ID)
+    if not style_catalog.is_visible_style(preset):
+        _invalid('草稿工具的风格预设无效。', field='tool.performance_style')
+    strength = value.get('style_strength', .6)
+    if not _finite_number(strength) or not 0 <= strength <= 1:
+        _invalid('草稿工具的风格强度应为 0–100%。', field='tool.style_strength')
+    pitch = value.get('style_pitch', pitch_default(preset))
+    if type(pitch) is not bool:
+        _invalid('草稿工具的音高开关必须为布尔值。', field='tool.style_pitch')
+    try:
+        detail = detail_settings(value.get('style_detail'))
+        technique = technique_settings(value)
+    except (TypeError, ValueError) as error:
+        _invalid(str(error), field='tool')
+
+    return {
+        'performance_style': preset,
+        'style_strength': float(strength),
+        'style_pitch': pitch,
+        'style_detail': detail,
+        'style_technique': technique['style_technique'],
+        'technique_strength': technique['technique_strength'],
+        'technique_pitch': technique['technique_pitch'],
+    }
+
+
+def normalize_draft(input_sha256, data):
+    """Return the canonical flat schema-1 draft payload.
+
+    Any supplied ``_sync`` object is deliberately ignored.  Sync sequence and
+    writer fields are storage metadata and are assigned only by ``write``.
+    """
+    from vwa.tuning.style_presets import region_settings
+
+    input_sha256 = _require_sha256(input_sha256)
+    if not isinstance(data, dict):
+        _invalid('草稿必须为 JSON 对象。')
+    unknown = set(data) - _ALLOWED_FIELDS
+    if unknown:
+        _invalid('草稿包含未知字段。', unknown=sorted(unknown))
+
+    schema_version = data.get('schema_version', 1)
+    if type(schema_version) is not int or schema_version != 1:
+        _invalid('草稿 schema_version 必须为 1。', field='schema_version')
+    stored_input = data.get('input_sha256')
+    if stored_input != input_sha256:
+        _invalid('草稿 input_sha256 与目标文件不一致。', field='input_sha256')
+
+    raw_regions = data.get('style_regions', [])
+    if not isinstance(raw_regions, list) or len(raw_regions) > MAX_DRAFT_REGIONS:
+        _invalid('草稿风格片段数量必须在 0–128 之间。', field='style_regions')
+    if any(isinstance(row, dict) and 'track_index' in row for row in raw_regions):
+        _invalid('逐轨片段必须保存在新版草稿中。', field='style_regions')
+    selected_index = data.get('selected_index', -1)
+    if type(selected_index) is not int or selected_index < -1 or selected_index >= len(raw_regions):
+        _invalid('草稿所选片段索引越界。', field='selected_index')
+    try:
+        regions = region_settings(deepcopy(raw_regions))
+    except (TypeError, ValueError) as error:
+        _invalid(str(error), field='style_regions')
+
+    # region_settings sorts by time.  Preserve the semantic selected region
+    # instead of accidentally selecting whichever row moved into that position.
+    if selected_index >= 0:
+        chosen = raw_regions[selected_index]
+        try:
+            chosen_start = float(chosen['start'])
+            chosen_end = float(chosen['end'])
+        except (KeyError, TypeError, ValueError):
+            _invalid('草稿所选片段没有有效时间范围。', field='selected_index')
+        selected_index = next((index for index, row in enumerate(regions)
+                               if row['start'] == chosen_start and row['end'] == chosen_end), -1)
+        if selected_index < 0:
+            _invalid('草稿所选片段无法在规范化后定位。', field='selected_index')
+
+    mode = data.get('mode', 'whole')
+    if mode not in ('whole', 'regions'):
+        _invalid('草稿模式必须为 whole 或 regions。', field='mode')
+    selection = _normalise_selection(data.get('selection'))
+    tracks = _normalise_tracks(data.get('track_indices', []))
+    tool = _normalise_tool(data.get('tool'))
+    editor_intent = data.get('editor_intent', 'new')
+    if editor_intent not in ('new', 'edit'):
+        _invalid('草稿编辑意图必须为 new 或 edit。', field='editor_intent')
+    if selected_index < 0:
+        editor_intent = 'new'
+    next_tool = _normalise_tool(data['next_tool']) if 'next_tool' in data else deepcopy(tool)
+
+    return {
+        'schema_version': 1,
+        'input_sha256': input_sha256,
+        'style_regions': regions,
+        'mode': mode,
+        'selection': selection,
+        'selected_index': selected_index,
+        'track_indices': tracks,
+        'tool': tool,
+        'editor_intent': editor_intent,
+        'next_tool': next_tool,
+    }
+
+
+def read_tuning_edits(root, input_sha256, *, normalize=normalize_draft):
+    from vwa.tuning.preset_documents import read_regular_bytes
+
+    identity = _require_sha256(input_sha256)
+    path = Path(root) / (identity + '.json')
+    try:
+        raw = read_regular_bytes(path, limit=1024**2)
+    except FileNotFoundError:
+        return {'exists': False, 'data': None, 'revision': None, 'path': str(path)}
+    document = json.loads(raw.decode('utf-8-sig'))
+    data = normalize(identity, document)
+    return {'exists': True, 'data': data, 'revision': hashlib.sha256(raw).hexdigest(), 'path': str(path)}

@@ -15,7 +15,7 @@ from vwa.app.common import native_path
 sys.path.insert(0, str(APP / 'src'))
 from vwa.tuning import preset_documents as documents
 from vwa.tuning.preset_documents import PresetError
-from vwa.tuning.preset_builtin_documents import builtin_documents, example_documents
+from vwa.state.preset_store import builtin_documents, example_documents
 
 
 class DocumentTests(unittest.TestCase):

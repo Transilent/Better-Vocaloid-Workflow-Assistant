@@ -21,7 +21,7 @@ from vwa.app.common import ROOT, atomic_json, file_hash, load_config, native_pat
 from vwa.preparation import lyrics_sources
 from vwa.preparation import pipeline
 from vwa.preparation import preparation_commands
-from vwa.tuning.preset_library import PresetLibrary
+from vwa.state.preset_store import PresetStore
 from vwa.ui.quick_app import create_workspace
 from vwa.ui import quick_support
 from vwa.state import storage
@@ -256,7 +256,7 @@ try:
             wait('cleanup removes only the requested cache', lambda: not support.storage['busy'] and not cache.exists())
             check('protected account file remains untouched', protected.is_file() and support.storage['freed'] > 0)
 
-        support._preset_library = PresetLibrary(private / 'presets')
+        support._preset_library = PresetStore(private / 'presets')
         click('settingsCategory_presets')
         click('refreshPresetLibrary')
         wait('settings loads the shared built-in library', lambda: support.presetLibrary['loaded']
@@ -284,7 +284,7 @@ try:
         wait('different same-version content triggers conflict without overwriting', lambda: support.presetLibrary['conflict'])
         check('default append leaves two existing entries untouched',
               sum(not row['builtin'] for row in support.presetLibrary['entries']) == 2)
-        from vwa.tuning.preset_builtin_documents import example_documents
+        from vwa.state.preset_store import example_documents
         from vwa.tuning.preset_documents import encode_document
         for example in example_documents():
             example_path = private / (example['type'] + '.json')

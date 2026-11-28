@@ -43,7 +43,7 @@ os.environ.setdefault('BVWA_TESTING', '1')
 from vwa.app import vwa_config as appearance_state
 from vwa.app import common
 from vwa.app import mirror_probe
-from vwa.tuning import preset_library
+from vwa.state import preset_store
 from vwa.ui import quick_results
 from vwa.state import storage
 from vwa.state import task_contract
@@ -478,7 +478,7 @@ class Wave7PurePythonTests(unittest.TestCase, _SandboxMixin):
                 storage.clean([])
 
     def test_w7_08_preset_library_crud_builtin_guard_import_and_recover(self):
-        lib = preset_library.PresetLibrary(root=self._tmp / 'presets')
+        lib = preset_store.PresetStore(root=self._tmp / 'presets')
         snap = lib.snapshot()
         builtins = [e for e in snap['entries'] if e.get('builtin')]
         self.assertGreater(len(builtins), 0)

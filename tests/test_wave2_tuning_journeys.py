@@ -8,7 +8,7 @@ Covers Codex M2-02 / M2-03 / M2-04 gaps and locks W2-BUG-01..04:
    - W2-02: VPR/VSQX phoneme table lookup via VWA_EXPORT_RUNTIME fallback (W2-BUG-02).
    - W2-03: Style region execution + .tuning.json receipt hash chain + unselected-region
      exact note/lyric/parameter zero-tamper guarantee + session resume (Codex M2-03).
-   - W2-05: PresetLibrary full lifecycle: save, export, import preview, import commit,
+   - W2-05: PresetStore full lifecycle: save, export, import preview, import commit,
      conflict copy handling, user delete, built-in delete protection (Codex M2-04).
 2. Qt6 Offscreen interactive tier (executed whenever PySide6 is available):
    - W2-02b: QuickTuning 5-format edit (SVP/USTX/VPR/VSQX/UFData) lyric edit, batch lyric,
@@ -45,11 +45,12 @@ os.environ.setdefault('BVWA_TESTING', '1')
 
 from vwa.app import common
 from vwa.app.common import atomic_json, file_hash
-from vwa.tuning import preset_library
+from vwa.state import preset_store
 from vwa.tuning.preset_documents import PresetError
-from vwa.tuning.preset_builtin_documents import example_documents
+from vwa.state.preset_store import example_documents
 from vwa.tuning import tuning_engine as engine
-from vwa.tuning import tuning_session_store as session_store
+from vwa.tuning import tuning_timeline as session_store
+from vwa.ui.quick_tuning import build_view
 from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats import ustx_tuning
@@ -275,7 +276,7 @@ class Wave2PurePythonJourneysTests(unittest.TestCase):
         left, span = session_store.initial_viewport(project_obj, active)
         opts = copy.deepcopy(engine.DEFAULTS)
         opts['style_detail'] = {}
-        return session_store.build_view(
+        return build_view(
             busy=False, project_obj=project_obj, candidate=None, preset=None, regions=[],
             targets=(), legacy=None, draft_conflict=None, draft_review=None, session=None,
             job='', session_parent=self.work, lyric_match_scope=[], lyric_match_index=-1,
@@ -291,7 +292,7 @@ class Wave2PurePythonJourneysTests(unittest.TestCase):
             region_undo=[], region_redo=[],
             view_preferences={'snap': True, 'auto_apply_selection': False, 'parameter_open': False, 'beat_division': 4},
             origin=None, confirmed=False, plan=None, candidate_stale=False, saved_copy='',
-            summary='', drafts_root=self.work, draft_description_fn=lambda d: '',
+            summary='', drafts_root=self.work,
             preset_review=None, file_url_fn=lambda p: p,
         )
 
@@ -442,13 +443,11 @@ class Wave2PurePythonJourneysTests(unittest.TestCase):
         self.assertFalse(unselected_nonzero, f'Unselected region was unexpectedly modified: {unselected_nonzero[:5]}')
 
         # Resume session from immutable input snapshot
-        from vwa.tuning.tuning_timeline import TimelineDraftStore
-        from vwa.tuning.style_drafts import DraftStore
+        from vwa.tuning.tuning_timeline import TuningState
         import threading
         resumed = session_store.resume_project(
             session,
-            TimelineDraftStore(self.work / 'drafts-v2'),
-            DraftStore(self.work / 'drafts-v1'),
+            TuningState(self.work),
             threading.Event(),
             default_options_fn=lambda: copy.deepcopy(engine.DEFAULTS),
         )
@@ -458,8 +457,8 @@ class Wave2PurePythonJourneysTests(unittest.TestCase):
 
     def test_w2_05_preset_library_export_import_commit_conflict_and_builtin_guard(self):
         """W2-05 (Codex M2-04 presets): Save -> Export -> Inspect -> Commit Import -> Copy Conflict -> Built-in Guard."""
-        lib_a = preset_library.PresetLibrary(self.work / 'lib-a')
-        lib_b = preset_library.PresetLibrary(self.work / 'lib-b')
+        lib_a = preset_store.PresetStore(self.work / 'lib-a')
+        lib_b = preset_store.PresetStore(self.work / 'lib-b')
 
         snap_a = lib_a.snapshot()
         builtins = [row for row in snap_a['entries'] if row['builtin']]

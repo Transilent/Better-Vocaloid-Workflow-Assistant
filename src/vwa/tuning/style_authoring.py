@@ -22,9 +22,11 @@ from vwa.tuning.preset_documents import (CONTRACTS, STYLE_PITCH_CAPABILITY, STYL
 from vwa.tuning.style_catalog import VISIBLE_STYLES, style_color, style_description, style_label, technique_color
 from vwa.tuning.style_pitch import (CONNECTION_FRACTION, CONNECTION_GAP, CONNECTION_PEAK, EXTERNAL_EDGE_SECONDS,
                          EXTERNAL_MIN_NOTE_SECONDS, EXTERNAL_PEAKS, connection_position, pitch_structure_seed)
-from vwa.tuning.style_presets import (DETAIL_DEFAULTS, LONG_NOTE_SECONDS, PHRASE_GAP, PRESETS, RECIPE_CAPABILITY,
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.style_patch import RECIPE_CAPABILITY, recipe_has_pitch
+from vwa.tuning.style_presets import (DETAIL_DEFAULTS, LONG_NOTE_SECONDS, PHRASE_GAP, PRESETS,
                            _curve, _note_weights, _phrase_weights,
-                           freeze_recipe, recipe_has_pitch, structure_definition, time_range_settings)
+                           structure_definition, time_range_settings)
 
 
 PHASES = np.linspace(0, 1, 9)
@@ -710,7 +712,7 @@ def main():
             else:
                 raise ValueError('整体包络暂无可用变化。可用 --position 选取按位置提取的结果。')
             with open(native_path(args.output), 'xb') as stream:
-                stream.write(encode_document(document))
+                stream.write(encode_document(document, style_patch=True))
             payload = {**value['report'], 'positions': value['positions']}
         else:
             recipe = freeze_recipe(read_regular_bytes(args.recipe))

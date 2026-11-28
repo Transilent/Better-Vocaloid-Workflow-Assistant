@@ -7,7 +7,7 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 from vwa.mixdown.mixdown_preset_documents import make_document, plan_application
-from vwa.tuning.preset_builtin_documents import builtin_documents, example_documents
+from vwa.state.preset_store import builtin_documents, example_documents
 from vwa.tuning.preset_documents import PresetError
 
 
