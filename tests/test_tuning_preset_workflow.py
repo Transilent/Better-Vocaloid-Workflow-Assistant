@@ -15,7 +15,6 @@ sys.path.insert(0, str(APP / 'src'))
 
 import tuning_workflow
 from common import file_hash,native_path
-from expression_calibration import score_identity
 from preset_documents import PresetError, encode_document
 from preset_library import PresetLibrary
 from style_presets import freeze_recipe
@@ -149,30 +148,6 @@ def freeze_plan(root, document, project, bindings, *, raw=None, tag='preset'):
     snapshot = library.get_snapshot(document['id'], document['version'])
     plan = plan_application(snapshot['document'], project, bindings, raw_document=snapshot['raw'])
     return library, imported, snapshot, plan
-
-
-def write_profile(directory, project, *, score_sha256=None, database=None, voice=None):
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    write_wav(directory / 'neutral.wav')
-    write_wav(directory / 'loudness.wav')
-    track = project['tracks'][0]
-    row = {
-        'score_sha256': score_sha256 or score_identity(track, project),
-        'database': copy.deepcopy(database if database is not None
-                                 else track['mainRef']['database']),
-        'voice': copy.deepcopy(voice if voice is not None
-                               else track['mainRef']['voice']),
-        'baseline': 'neutral.wav',
-        'probes': [{'parameter': 'loudness', 'step': 0.3, 'audio': 'loudness.wav'}],
-    }
-    path = directory / 'calibration.json'
-    path.write_text(json.dumps({
-        'schema': 1,
-        'fit_strategy': 'match',
-        'tracks': {'lead': row},
-    }, ensure_ascii=False, indent=2), encoding='utf-8')
-    return path
 
 
 def write_style_sidecar(candidate, *, source_sha='1' * 64):
@@ -619,82 +594,6 @@ class TuningPresetWorkflowTests(unittest.TestCase):
             self.assertIs(result['preset_binding']['bindings']['confirm_candidate_baseline'], True)
             receipt = json.loads(Path(result['receipt']).read_text(encoding='utf-8'))
             self.assertIs(receipt['preset_binding']['bindings']['confirm_candidate_baseline'], True)
-
-    def test_calibrated_zero_strength_rejects_wrong_score_bank_and_voice_profile(self):
-        with LongPathTemporaryDirectory(prefix='preset-calibration-', dir=TEST_TEMP) as temp:
-            root = Path(temp)
-            media = write_wav(root / 'media' / 'song.wav')
-            target = mini_project(media=media, marker='calibration')
-            source = write_svp(root / 'source.svp', target)
-            info = inspect_project(source)
-            session = create_session(source, root / 'session')
-            reference = write_wav(root / 'reference' / 'lead.wav')
-            correct_profile = write_profile(root / 'profiles' / 'correct', target)
-            bad_score_profile = write_profile(
-                root / 'profiles' / 'bad-score', target, score_sha256='0' * 64)
-            wrong_bank = copy.deepcopy(target['tracks'][0]['mainRef']['database'])
-            wrong_bank['name'] = 'Wrong Bank'
-            bad_bank_profile = write_profile(
-                root / 'profiles' / 'bad-bank', target, database=wrong_bank)
-            wrong_voice = copy.deepcopy(target['tracks'][0]['mainRef']['voice'])
-            wrong_voice['vocalModePreset'] = 'Dark'
-            bad_voice_profile = write_profile(
-                root / 'profiles' / 'bad-voice', target, voice=wrong_voice)
-            reference_rows = [{
-                'track_index': 0,
-                'voice': 'lead',
-                'path': str(reference),
-            }]
-            options = {
-                'expression_mode': 'calibrated',
-                'track_indices': [0],
-                'reference_sources': reference_rows,
-                'reference_calibration': str(correct_profile),
-                'dynamics_strength': 0.0,
-                'expression_density': 'original',
-                'performance_style': 'none',
-                'style_strength': 0.0,
-                'style_technique': 'none',
-                'technique_strength': 0.0,
-            }
-            document = make_document(
-                options, 'calibrated fixture', identifier='user.test.calibrated')
-
-            correct_bindings = {
-                'vocal_tracks': [0],
-                'reference_audio': reference_rows,
-                'calibration_profile': str(correct_profile),
-            }
-            correct_plan = plan_application(document, info, correct_bindings)
-            result = run_session(
-                session, correct_plan['options'], preset_binding=correct_plan)
-            self.assertEqual(result['report']['mode'], 'calibrated')
-            self.assertEqual(result['report']['primary']['reason'], 'zero_strength')
-            output_count = len(list((root / 'session' / 'outputs').glob('tuned-*.svp')))
-            self.assertEqual(output_count, 1)
-
-            cases = [
-                (bad_score_profile, '音符或速度表'),
-                (bad_bank_profile, '声库配置'),
-                (bad_voice_profile, '非表现参数'),
-            ]
-            for profile, message in cases:
-                with self.subTest(profile=profile.parent.name):
-                    bindings = {
-                        'vocal_tracks': [0],
-                        'reference_audio': reference_rows,
-                        'calibration_profile': str(profile),
-                    }
-                    bad_plan = plan_application(document, info, bindings)
-                    with patch.object(
-                            tuning_workflow, 'process_project',
-                            side_effect=AssertionError('invalid calibration must not be analyzed')) as engine:
-                        with self.assertRaisesRegex(ValueError, message):
-                            run_session(session, bad_plan['options'], preset_binding=bad_plan)
-                    self.assertFalse(engine.called)
-                    self.assertEqual(
-                        len(list((root / 'session' / 'outputs').glob('tuned-*.svp'))),
-                        output_count)
 
     def test_receipt_failure_and_intent_recovery_preserve_and_verify_binding(self):
         with LongPathTemporaryDirectory(prefix='preset-recovery-', dir=TEST_TEMP) as temp:

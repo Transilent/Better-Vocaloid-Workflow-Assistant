@@ -10,7 +10,7 @@ from tuning_native import at_path, native_group_path
 REFERENCE_CONTROLS = ('dynamics', 'tension', 'breathiness', 'voicing')
 NATIVE_REFERENCE_FORMATS = frozenset(('vpr', 'vsqx', 'ustx', 'acep'))
 RETAINED_FORMATS = NATIVE_REFERENCE_FORMATS | {'ufdata', 'svp'}
-NO_CALIBRATION = '声库校准使用 SVP 专用的实测试音配置。'
+NO_CALIBRATION = '旧试音设置已停用。请选择保留原表现，或重新选择参考音频。'
 NO_REFERENCE = 'UFData 仅保存音高曲线，无法写入参考力度或音色。'
 NO_REFERENCE_CONTROLS = '所选工程格式无法写入此参考参数。请选择可用的参考通道。'
 NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
@@ -40,7 +40,7 @@ def source_reason(format, mode, *, grouped=False):
         return ''
     if format == 'svp' and grouped:
         return GROUP_STYLE_ONLY
-    if mode == 'calibrated' and format != 'svp':
+    if mode == 'calibrated':
         return NO_CALIBRATION
     if mode == 'reference' and not reference_controls(format, grouped=grouped):
         return NO_REFERENCE

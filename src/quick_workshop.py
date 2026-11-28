@@ -1,4 +1,4 @@
-"""Application-owned workbench drafts, trials and calibration preset binding."""
+"""Application-owned workbench drafts, trials and style presets."""
 
 import json
 import math
@@ -7,7 +7,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 
-from calibration_presets import TYPE as CALIBRATION_TYPE, LocalCalibrationBindings, resolve_trials
 from common import ROOT, atomic_json
 from i18n import tr
 from tuning_expression_helpers import STYLE_CONTROL_NAMES
@@ -20,7 +19,7 @@ from style_presets import freeze_recipe, recipe_reference
 
 _STYLE_DEFAULTS = {'mode': 'project', 'track': -1, 'start': '', 'end': '', 'audio': '', 'offset': '0',
                    'measurePitch': False, 'useGain': True, 'usePitch': True, 'name': '', 'strength': .6}
-_PANES = ('style', 'calibration', 'presets')
+_PANES = ('style', 'presets')
 _CONNECTION_ACTIONS = ('connection', 'repeated', 'rising', 'falling')
 
 
@@ -37,7 +36,6 @@ class QuickWorkshop(QObject):
         super().__init__(parent)
         self.tuning, self.support, self.worker = tuning, support, worker
         self.library = PresetLibrary(Path(root) / 'user-presets')
-        self.bindings = LocalCalibrationBindings(self.library.root)
         self._pane = 'style'
         self._fields = dict(_STYLE_DEFAULTS)
         self._reference = self._result = self._analysis_key = self._trial = self._recipe = None
@@ -62,7 +60,6 @@ class QuickWorkshop(QObject):
         self._edited_preset_sha = ''
         self._message = ''
         self._selection = {}
-        self._associated = ''
         tuning.changed.connect(self.changed)
         worker.changed.connect(self.changed)
         support.presetLibraryChanged.connect(self.changed)
@@ -156,8 +153,7 @@ class QuickWorkshop(QObject):
                                    and (fields['mode'] != 'compare' or self._comparison)),
                 'validRecipe': bool(valid_recipe), 'trial': trial.get('summary', ''),
                 'canApplyTrial': bool(trial.get('hasEffect')),
-                'target': self.tuning.style_trial_target(), 'selectedPreset': self._selection,
-                'associatedFolder': self._associated}
+                'target': self.tuning.style_trial_target(), 'selectedPreset': self._selection}
 
     def _design_view(self):
         from style_authoring import structure_contents, structure_preview
@@ -718,8 +714,6 @@ class QuickWorkshop(QObject):
 
     def _select(self, entry):
         self._selection = dict(entry)
-        self._associated = (self.bindings.get(entry['sha256']).get('folder', '')
-                            if entry['type'] == CALIBRATION_TYPE else '')
         self.changed.emit()
 
     @Slot(str, str)
@@ -732,10 +726,6 @@ class QuickWorkshop(QObject):
                 self.support.inspectPreset(identifier, version)
             except (OSError, ValueError) as error:
                 self._notice(error)
-
-    def calibrationSaved(self, entry):
-        self._select(entry)
-        self.refreshLibrary()
 
     def _selected_document(self, row):
         snapshot = self.library.get_snapshot(row['id'], row['version'])
@@ -769,61 +759,22 @@ class QuickWorkshop(QObject):
 
         self._command('open-recipe', '正在读取风格配方…', work, finish)
 
-    @Slot(QUrl)
-    def attachTrialFolder(self, url):
-        row = self._selection
-        if not url.isLocalFile() or not row or row['type'] != CALIBRATION_TYPE:
-            return
-        folder = url.toLocalFile()
-
-        def work(stop, send):
-            snapshot = self._selected_document(row)
-            resolve_trials(snapshot['document'], folder, cancel=lambda: _cancel(stop), progress=send)
-            _cancel(stop)
-            previous = self.bindings.get(row['sha256'])
-            return self.bindings.put(row['sha256'], folder, previous.get('reference', ''))
-
-        def finish(value):
-            if self._selection.get('sha256') == row['sha256']:
-                self._associated = value['folder']
-            self._notice('已核对并关联七份试音。')
-
-        self._command('associate', '正在核对声库试音…', work, finish)
-
     @Slot()
     def useSelectedPreset(self):
         row = self._selection
-        if self.worker.kind or not row:
+        if self.worker.kind or row.get('type') != 'style_recipe':
             return
-        try:
-            if row['type'] == CALIBRATION_TYPE:
-                context = self.tuning.calibration_preset_context()
-            elif not self.tuning.project or not self.tuning._can_edit_regions():
-                raise ValueError('请先载入可编辑的调音工程。')
-            else:
-                context = None
-        except ValueError as error:
-            self._notice(error)
+        if not self.tuning.project or not self.tuning._can_edit_regions():
+            self._notice(ValueError('请先打开可以编辑的工程。'))
             return
 
-        def work(stop, send):
+        def work(stop, _send):
             snapshot = self._selected_document(row)
-            if context is None:
-                return freeze_recipe(snapshot['raw'])
-            source = self.tuning.calibration_project_snapshot(context, stop)
-            seed = context[-1]
-            document = snapshot['document']
-            profile, local_reference = self.bindings.profile(
-                document, row['sha256'], source.data, seed['index'], cancel=lambda: _cancel(stop), progress=send)
-            payload = document['payload']
-            return (seed['index'], payload['voice'], profile, payload['strength'],
-                    seed['reference'] or local_reference)
+            _cancel(stop)
+            return freeze_recipe(snapshot['raw'])
 
-        def finish(value):
-            if context is None:
-                self.tuning.use_workshop_style(value)
-            else:
-                self.tuning.use_calibration_profile(*value)
+        def finish(recipe):
+            self.tuning.use_workshop_style(recipe)
             self.parent().navigate('tuning')
 
-        self._command('bind', '正在核验并应用预设…', work, finish)
+        self._command('bind', '正在应用唱腔风格…', work, finish)

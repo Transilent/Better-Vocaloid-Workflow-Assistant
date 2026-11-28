@@ -88,12 +88,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     if separation_flow not in ('cascade', 'independent') or separation_flow == 'independent' and voice_mode not in ('roformer', 'roformer_onnx'):
         raise ValueError('原曲独立提取目前需要选择 BS-RoFormer 分离组件。')
     if reference_calibration:
-        if 'svp' not in projects: raise ValueError('声库校准拟合需要启用 SVP 工程导出。')
-        from tuning_expression_helpers import read_profile
-        read_profile(app_path(reference_calibration))
-        from expression_component import status as calibration_component_status
-        if not calibration_component_status()['ready']:
-            raise FileNotFoundError('声库校准拟合需要 WORLD 组件，请在“模型与组件”中下载。')
+        from tuning_sources import NO_CALIBRATION
+        raise ValueError(NO_CALIBRATION)
     from vocal_expression import expression_settings
     expression = {'reference_dynamics':reference_dynamics, 'dynamics_strength':dynamics_strength,
                   'reference_tension':reference_tension, 'reference_breathiness':reference_breathiness,

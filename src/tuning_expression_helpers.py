@@ -652,3 +652,60 @@ def retained_signature(job, request):
         if not path.is_relative_to(job) or file_hash(path) != row['sha256']:
             raise ValueError('待保留的参数工程缺失或已改变，已停止导出。')
     return {'spec': spec, 'adapter': file_hash(Path(__file__))}
+
+
+def retain_parameters(target, source, *, track_index=0, source_track_index=0,
+                      match_policy='legacy'):
+    """Keep an existing performance on a compatible score revision.
+
+    This compatibility wrapper explicitly uses the one-to-one ``legacy``
+    tolerance by default for old note-regeneration tasks. Callers that know the
+    score has exact note identity can request ``match_policy='exact'``. The
+    tuning engine's pure retained route calls :func:`retain_project` directly
+    and therefore defaults to exact matching.
+    """
+    from project_io import project_data
+    target,source=Path(target).resolve(),Path(source).resolve()
+    if target==source:raise ValueError('请选择两个不同的工程文件。')
+    before={str(p):file_hash(p) for p in (target,source)}
+    data,prior=project_data(target),project_data(source)
+    output,report=retain_project(data,prior,track_index=track_index,
+        source_track_index=source_track_index,match_policy=match_policy)
+    if any(file_hash(Path(p))!=h for p,h in before.items()):
+        raise ValueError('工程发生了变化，请重新打开后再试。')
+    atomic_json(target,output)
+    written=project_data(target)['tracks'][report['target_track_index']]['mainGroup']['parameters']
+    expected=output['tracks'][report['target_track_index']]['mainGroup']['parameters']
+    if any(written.get(name)!=value for name,value in expected.items() if name in report['controls']):
+        raise ValueError('演唱参数未能正确保存，请重新打开工程后再试。')
+    report['source_sha256']=before[str(source)]
+    report['wrapper']={'name':'retain_parameters','match_policy':match_policy}
+    return report
+
+
+def finalize_svp(path, *, step=.005, mode='dense', cancel=lambda:None):
+    """Validate actual serialized output and commit expression changes atomically."""
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    from common import native_path
+    path=Path(path);raw=path.read_bytes()
+    data=json.loads(raw.removesuffix(b'\x00').decode('utf-8-sig'))
+    report=finalize_expression(data,step=step,mode=mode,cancel=cancel)
+    changed=any(c['added_points'] for row in report['tracks'] for c in row['controls'].values())
+    report['changed']=changed
+    if not changed:return report
+    payload=json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
+    if json.loads(payload)!=data:raise ValueError('曲线未能正确保存，请重新打开工程后再试。')
+    if raw.endswith(b'\x00'):payload+=b'\x00'
+    temporary=None
+    try:
+        with tempfile.NamedTemporaryFile(dir=native_path(path.parent),prefix=path.name+'.',suffix='.pending',delete=False) as stream:
+            temporary=stream.name;stream.write(payload);stream.flush();os.fsync(stream.fileno())
+        cancel()
+        if path.read_bytes()!=raw:raise ValueError('保存曲线前工程发生了变化，请重新打开后再试。')
+        os.replace(temporary,native_path(path));temporary=None
+    finally:
+        if temporary:Path(temporary).unlink(missing_ok=True)
+    return report

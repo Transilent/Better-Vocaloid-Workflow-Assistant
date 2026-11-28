@@ -58,15 +58,7 @@ def project_signatures(job, request):
             [file_hash(ROOT / name) for name in ('vocal_timbre.py', 'expression_component.py')] if timbre else [],
             {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},
         ])
-    if request.get('reference_calibration') and 'svp' in signatures:
-        from expression_calibration import signature
-        from common import app_path
-        signatures['svp'] = fingerprint([
-            signatures['svp'], signature(app_path(request['reference_calibration'])), strength,
-            {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},
-            [file_hash(ROOT / name) for name in ('vocal_timbre.py', 'expression_component.py')],
-        ])
-    if request.get('retained_expression') and not request.get('reference_calibration') and 'svp' in signatures:
+    if request.get('retained_expression') and 'svp' in signatures:
         signatures['svp'] = fingerprint([signatures['svp'], retained_signature(job, request)])
     if 'svp' in signatures:
         signatures['svp'] = fingerprint([

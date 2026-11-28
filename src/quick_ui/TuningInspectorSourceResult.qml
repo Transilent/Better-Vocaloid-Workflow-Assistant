@@ -42,16 +42,6 @@ ColumnLayout {
                 onClicked: page.controller.setExpressionMode("reference")
             }
             TuningControls.EditorButton {
-                objectName: "expressionCalibrated"
-                Layout.fillWidth: true
-                theme: page.theme
-                text: page.vwaTr("校准 + 参考")
-                selected: page.textOf(page.view.expressionMode) === "calibrated"
-                enabled: !page.busy && page.hasSource && !page.view.formatReadOnly
-                    && !page.expressionSourceReason("calibrated")
-                onClicked: page.controller.setExpressionMode("calibrated")
-            }
-            TuningControls.EditorButton {
                 objectName: "expressionRetained"
                 Layout.fillWidth: true
                 theme: page.theme
@@ -72,8 +62,7 @@ ColumnLayout {
                     ? page.vwaTr("选择与工程时间对齐的分轨干声，每条目标轨对应一份。")
                     : currentMode === "retained"
                         ? page.vwaTr("选择同格式、同音符时间的工程。源轨索引从首条演唱轨的 0 开始。")
-                        : page.expressionSourceReason("reference")
-                            || page.expressionSourceReason("calibrated"))
+                        : page.expressionSourceReason("reference"))
             visible: page.hasSource && text.length > 0
         }
 
@@ -104,11 +93,11 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignVCenter
                 theme: page.theme
                 text: page.vwaTr("参考音频")
-                visible: page.expressionSourceAllows(["reference", "calibrated"])
+                visible: page.expressionSourceAllows(["reference"])
             }
             TuningControls.EditorButton {
                 objectName: "bindReferenceAudio"
-                visible: page.expressionSourceAllows(["reference", "calibrated"])
+                visible: page.expressionSourceAllows(["reference"])
                 Layout.fillWidth: true
                 theme: page.theme
                 text: page.textOf(page.bindingField("reference", "")).length > 0
@@ -116,7 +105,7 @@ ColumnLayout {
                 enabled: !page.busy && page.activeId.length > 0
                     && page.activeTrackData !== null
                     && page.activeTrackData.editable !== false
-                    && page.expressionSourceAllows(["reference", "calibrated"])
+                    && page.expressionSourceAllows(["reference"])
                 onClicked: {
                     page.referenceDialog.trackId = page.activeId
                     page.referenceDialog.open()
@@ -146,43 +135,6 @@ ColumnLayout {
                 currentIndex: indexOfValue(page.bindingField("referenceVoice", ""))
                 enabled: !page.busy
                 onActivated: page.controller.setReferenceVoice(page.activeId, currentValue)
-            }
-
-            TuningControls.HelperText {
-                Layout.alignment: Qt.AlignVCenter
-                theme: page.theme
-                text: page.vwaTr("校准配置")
-                visible: page.view.expressionMode === "calibrated"
-            }
-            TuningControls.EditorButton {
-                objectName: "bindCalibrationProfile"
-                visible: page.view.expressionMode === "calibrated"
-                Layout.fillWidth: true
-                theme: page.theme
-                text: page.vwaTr("选择 JSON…")
-                enabled: !page.busy && page.hasSource
-                    && page.textOf(page.view.expressionMode) === "calibrated"
-                onClicked: page.calibrationDialog.open()
-            }
-            TuningControls.EditorButton {
-                objectName: "tuningChooseWorkshopCalibration"
-                visible: page.view.expressionMode === "calibrated"
-                Layout.fillWidth: true
-                Layout.columnSpan: page.compact ? 1 : 2
-                theme: page.theme
-                text: page.vwaTr("从工坊预设库选用")
-                enabled: !page.busy
-                onClicked: page.workshopRequested("presets")
-            }
-            Text {
-                Layout.fillWidth: true
-                Layout.columnSpan: page.compact ? 1 : 2
-                visible: page.textOf(page.view.calibration).length > 0
-                text: page.controller.calibrationLabel(page.textOf(page.view.calibration))
-                color: page.theme.muted
-                font.pixelSize: Math.round(10 * page.scale)
-                elide: Text.ElideMiddle
-                textFormat: Text.PlainText
             }
 
             TuningControls.HelperText {
@@ -288,7 +240,7 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
-            visible: page.expressionSourceAllows(["reference", "calibrated"])
+            visible: page.expressionSourceAllows(["reference"])
             spacing: Math.round(5 * page.scale)
             TuningControls.HelperText {
                 Layout.alignment: Qt.AlignVCenter

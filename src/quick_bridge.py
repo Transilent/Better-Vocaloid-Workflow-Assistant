@@ -20,7 +20,6 @@ from quick_media_handoff import (artifact_identity, verify_preparation_vocal, ve
 from quick_publication import QuickPublication
 from quick_subtitles import QuickSubtitles, read_task_midi
 from quick_support import QuickSupport
-from quick_calibration import QuickCalibration
 from quick_preparation_sources import QuickPreparationSources
 from quick_tuning import QuickTuning
 from quick_workshop import QuickWorkshop
@@ -178,9 +177,6 @@ class QuickBridge(QObject):
         self._tuning = QuickTuning(self, self._work)
         self._workshop = QuickWorkshop(self, self._tuning, self._support, self._work)
         self._workshop_vocal_pick = False
-        self._calibration = QuickCalibration(self, self._tuning)
-        self._calibration.presetSaved.connect(self._workshop.calibrationSaved)
-        self._calibration.worker.changed.connect(self._work_changed)
         self._mixdown = QuickMixdown(self, self._work)
         self._chorus = QuickChorus(self)
         self._chorus.worker.changed.connect(self._work_changed)
@@ -201,13 +197,13 @@ class QuickBridge(QObject):
         self._video.publishRequested.connect(self._open_verified_video)
         self._tuning.presetLibraryChanged.connect(self._mixdown.refresh_presets)
         for signal in (self._mixdown.viewChanged, self._mixdown.tracksChanged, self._tuning.changed,
-                       self._video.changed, self._publication.viewChanged, self._calibration.changed,
+                       self._video.changed, self._publication.viewChanged,
                        self._subtitles.changed, self.preparationTaskChanged, self._chorus.tracksChanged):
             signal.connect(self._schedule_task_safety)
         # Settings observes the actual cross-page operation owners used by the
         # deferred update restart, not just the preparation/component lane.
         for signal in (self._tuning.changed, self._video.changed,
-                       self._publication.viewChanged, self._calibration.changed,
+                       self._publication.viewChanged,
                        self._mixdown.viewChanged, self._chorus.worker.changed,
                        self._converter.worker.changed,
                        self._catalog.changed, self._read.changed, self._details.changed,
@@ -246,7 +242,7 @@ class QuickBridge(QObject):
         self._task_safety_timer.timeout.connect(self._refresh_task_safety)
         self._task_safety_cache = {'job': '', 'groups': (), 'blockers': [], 'signature': ()}
         self._dismissed_issue = ''
-        self._activities = (self._work, self._task_work, self._calibration.worker, self._catalog,
+        self._activities = (self._work, self._task_work, self._catalog,
                             self._read, self._details, self._support.storage_lane,
                             self._support.preset_lane, self._support.inspect_lane, self._support.discovery,
                             self._mixdown.support_lane, self._chorus.worker, self._converter.worker)
@@ -260,7 +256,7 @@ class QuickBridge(QObject):
     def hasActiveOperations(self):
         # Quiet catalog reads and the automatic startup check may finish while
         # closing. Only operations initiated by the user need the exit choice.
-        return any(lane.kind for lane in (self._work, self._task_work, self._calibration.worker,
+        return any(lane.kind for lane in (self._work, self._task_work,
                                           self._support.storage_lane, self._support.preset_lane,
                                           self._chorus.worker, self._converter.worker))
 
@@ -295,8 +291,6 @@ class QuickBridge(QObject):
                 self._support.cancelUpdate()
             elif kind.startswith('video-'):
                 self._video.cancel()
-            elif kind.startswith('calibration-'):
-                self._calibration.cancel()
             elif kind.startswith('workshop-'):
                 self._workshop.cancel()
             elif kind.startswith('chorus-'):
@@ -386,7 +380,7 @@ class QuickBridge(QObject):
         drafts = self._subtitles._drafts
         return _task_reference_groups(
             mixdown=self._mixdown, mixdown_tracks=tracks, tuning=self._tuning, video=self._video,
-            publication=self._publication, calibration=self._calibration, subtitles=self._subtitles,
+            publication=self._publication, subtitles=self._subtitles,
             subtitle_drafts=drafts, preparation=preparation, operations=operations,
             chorus_paths=self._chorus.source_paths,
         )
@@ -496,7 +490,6 @@ class QuickBridge(QObject):
     @Property(QObject, constant=True)
     def tuning(self): return self._tuning
     @Property(QObject, constant=True)
-    def calibration(self): return self._calibration
     @Property(QObject, constant=True)
     def workshop(self): return self._workshop
     @Property(QObject, constant=True)
@@ -1819,7 +1812,6 @@ class QuickBridge(QObject):
         self._converter.cancel()
         self._video.cancel()
         self._publication.cancel()
-        self._calibration.cancel()
         for lane in self._activities:
             lane.cancel()
         if not self.hasActiveOperations:
@@ -1834,7 +1826,6 @@ class QuickBridge(QObject):
         self._support.close()
         self._video.cancel()
         self._publication.cancel()
-        self._calibration.close()
         for lane in (self._work, self._task_work, self._catalog, self._read, self._details):
             lane.close()
         self._tuning.close()

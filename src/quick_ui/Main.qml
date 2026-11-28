@@ -719,9 +719,7 @@ ApplicationWindow {
                         UiButton {
                             objectName: "openOperationWorkspace"
                             visible: window.operations.length
-                                ? (window.primaryOperation.route !== window.controller.route
-                                    || (String(window.primaryOperation.kind).indexOf("calibration-") === 0
-                                        && window.controller.workshop.pane !== "calibration"))
+                                ? window.primaryOperation.route !== window.controller.route
                                 : window.previewLoading ? window.controller.route !== "audio_mixdown"
                                 : !!window.issue.route && window.issue.route !== window.controller.route
                             theme: window.tokens
@@ -732,10 +730,7 @@ ApplicationWindow {
                                 const entry = window.operations.length ? window.primaryOperation
                                     : window.previewLoading ? {kind: "mixdown-preview", route: "audio_mixdown"}
                                     : window.issue
-                                if (String(entry.kind).indexOf("calibration-") === 0)
-                                    window.controller.openTuningWorkshop("calibration")
-                                else
-                                    window.controller.navigate(entry.route)
+                                window.controller.navigate(entry.route)
                             }
                         }
                         UiButton {

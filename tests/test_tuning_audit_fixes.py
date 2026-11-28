@@ -5,8 +5,6 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import numpy as np
 import soundfile as sf
@@ -15,10 +13,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from common import atomic_json
-from calibration_session import project_data
-from calibration_workflow import prepare_copy
 from pitch_accuracy import clear_explicit_pitch_scaffolding
-from project_exports import library, remove_pitch_data
+from project_exports import remove_pitch_data
 from vocal_expression import SV_QUARTER as Q
 from workflow import request_options
 
@@ -111,46 +107,6 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='tuning-audit-fixes-')
         ],
     }
     atomic_json(source_path, source_data)
-
-    # The ordinary preparation path is not a rebuild: its authored envelope
-    # and pitch curve must remain exactly as supplied.
-    ordinary = prepare_copy(source_path, reference, root / 'ordinary')
-    ordinary_group = project_data(ordinary['project'])['tracks'][0]['mainGroup']
-    assert ordinary_group['parameters']['vibratoEnv'] == source_group['parameters']['vibratoEnv']
-    assert ordinary_group['parameters']['pitchDelta'] == source_group['parameters']['pitchDelta']
-
-    measured = SimpleNamespace(
-        midi_pitch=(57 + .25 * np.sin(np.arange(400) * .01 * 2 * np.pi * 5.5)).astype('float32'),
-        voiced_mask=np.ones(400, dtype=bool),
-        time_step_seconds=.01,
-    )
-    measured.voiced_mask[100:150] = False
-    measured.voiced_mask[300:] = False
-    with patch('calibration_workflow._infer_pitch', return_value=measured):
-        rebuilt = prepare_copy(source_path, reference, root / 'rebuilt', repair_pitch=True)
-
-    rebuilt_data = project_data(rebuilt['project'])
-    rebuilt_group = rebuilt_data['tracks'][0]['mainGroup']
-    rebuilt_parameters = rebuilt_group['parameters']
-    assert 'vibratoEnv' not in rebuilt_parameters
-    assert 'pitchControls' not in rebuilt_group
-    assert rebuilt_parameters['pitchDelta'] != source_group['parameters']['pitchDelta']
-    assert rebuilt_parameters['loudness'] == source_group['parameters']['loudness']
-    assert rebuilt_parameters['tension'] == source_group['parameters']['tension']
-
-    # Read the prepared file through the installed LibreSVIP converter.  This
-    # exercises the same data path that exposed the envelope scaling defect.
-    from agent_pitch import compare_pitch_samples, load_pitch_project
-    converters, _, _, _ = library()
-    loaded = load_pitch_project(rebuilt['project'], 'svp', converters)
-    samples = [
-        {'seconds': seconds, 'midi_pitch': float(np.interp(
-            round(seconds / .01), np.arange(400), measured.midi_pitch))}
-        for seconds in (.25, .5, .75, 1.5, 1.75, 2., 2.5)
-    ]
-    comparison = compare_pitch_samples(loaded, samples, tolerance_cents=10.)
-    assert comparison['status'] == 'match', comparison
-    assert comparison['summary']['missing_or_outside'] == 0, comparison
 
     # The no-pitch export branch uses the same shared cleanup helper and keeps
     # non-pitch expression while removing all explicit pitch layers.

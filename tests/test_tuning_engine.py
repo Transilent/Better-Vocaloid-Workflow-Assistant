@@ -27,7 +27,6 @@ from tuning_expression_helpers import retain_project
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
 TEST_TEMP.mkdir(parents=True, exist_ok=True)
-ALL_CONTROLS = ('loudness', 'tension', 'breathiness', 'voicing', 'gender', 'toneShift')
 
 
 def note(onset=0, duration=Q, pitch=60, lyric='a', attributes=None):
@@ -92,33 +91,6 @@ def write_dummy(path, payload=b'not-real-audio'):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(payload)
-    return path
-
-
-def profile_row(bank='Test Bank', probe_names=ALL_CONTROLS, *, voice=None, database=None):
-    probes = []
-    steps = {'loudness': .3, 'tension': .1, 'breathiness': .1,
-             'voicing': -.1, 'gender': .1, 'toneShift': 10.}
-    for name in probe_names:
-        probes.append({'parameter': name, 'step': steps[name], 'audio': name + '.wav'})
-    return {
-        'score_sha256': '0' * 64,
-        'database': copy.deepcopy(database) if database is not None else {
-            'name': bank, 'language': 'mandarin'
-        },
-        'voice': copy.deepcopy(voice) if voice is not None else {'preset': 'Lead Vocal'},
-        'baseline': 'neutral.wav',
-        'probes': probes,
-        'render_channel_mode': 'standard',
-    }
-
-
-def write_profile(root, row):
-    root = Path(root)
-    for name in ('neutral.wav', *(p['audio'] for p in row['probes'])):
-        write_dummy(root / name)
-    path = root / 'calibration.json'
-    path.write_text(json.dumps({'schema': 1, 'fit_strategy': 'match', 'tracks': {'lead': row}}), encoding='utf-8')
     return path
 
 
@@ -237,11 +209,11 @@ class TuningEngineTests(unittest.TestCase):
                      'reference_sources':[{'track_index':0,'voice':'lead','path':str(reference)}],
                      'expression_density':'original'}
             with patch('vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
-                with self.assertRaisesRegex(ValueError,'不能静默叠加'):
+                with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
                     process_project(data,options)
             data['tracks'][0]['mainRef']['voice'].pop('paramLoudness')
             with patch('vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
-                with self.assertRaisesRegex(ValueError,'不能静默叠加'):
+                with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
                     process_project(data,options)
         self.assertEqual(frozen['tracks'][0]['mainRef']['voice']['paramLoudness'],.25)
         self.assertEqual(data['tracks'][0]['mainGroup'],frozen['tracks'][0]['mainGroup'])
@@ -451,114 +423,23 @@ class TuningEngineTests(unittest.TestCase):
                 self.assertNotEqual(output['tracks'][0]['mainGroup']['parameters']['loudness'],frozen['tracks'][0]['mainGroup']['parameters']['loudness'])
                 self.assertFalse(settings({**options,'style_pitch':False})['style_pitch'])
 
-    def test_calibration_partial_profile_rejects_unmeasured_authored_bias(self):
-        data = base_project()
-        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP) as temp:
-            root = Path(temp)
-            partial = write_profile(root / 'partial', profile_row(probe_names=('loudness',)))
-            reference = write_dummy(root / 'reference.wav')
-            options = {
-                'expression_mode': 'calibrated', 'track_indices': [0],
-                'reference_calibration': str(partial), 'dynamics_strength': .6,
-                'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
-            }
-            with self.assertRaisesRegex(ValueError, 'tension'):
-                process_project(data, options)
-
-            biased = copy.deepcopy(data)
-            biased['tracks'][0]['mainGroup']['parameters'].pop('tension')
-            biased['tracks'][0]['mainRef']['voice']['paramTension'] = .2
-            profile = write_profile(root / 'partial-bias', profile_row(
-                probe_names=('loudness', 'breathiness', 'voicing', 'gender', 'toneShift')))
-            options['reference_calibration'] = str(profile)
-            with self.assertRaisesRegex(ValueError, 'paramTension'):
-                process_project(biased, options)
-
-    def test_calibration_preflight_rejects_voice_and_database_config_drift(self):
-        data = base_project()
-        with tempfile.TemporaryDirectory(prefix='cal-preflight-', dir=TEST_TEMP) as temp:
-            root = Path(temp)
-            reference = write_dummy(root / 'reference.wav')
-            variants = [
-                (profile_row(voice={'preset': 'Lead Vocal', 'unknownVoice': 1}),
-                 '非表现参数的声库设置已改变'),
-                (profile_row(database={'name': 'Test Bank', 'language': 'japanese'}),
-                 '声库配置与试音配置不同'),
-                (profile_row(database={'name': 'Test Bank', 'language': 'mandarin', 'formant': 2}),
-                 '声库配置与试音配置不同'),
-            ]
-            for index, (row, message) in enumerate(variants):
-                profile = write_profile(root / ('profile-' + str(index)), row)
-                options = {
-                    'expression_mode': 'calibrated', 'track_indices': [0],
-                    'reference_calibration': str(profile), 'dynamics_strength': .6,
-                    'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
-                    'expression_density': 'original',
-                }
-                with patch('expression_calibration.apply_project',
-                           side_effect=AssertionError('adapter must not run after preflight rejection')):
-                    with self.assertRaisesRegex(ValueError, message):
-                        process_project(data, options)
-
-    def test_complete_calibration_profile_is_allowed_and_unselected_track_is_protected(self):
-        data = base_project()
-        frozen = copy.deepcopy(data)
-        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP) as temp:
-            root = Path(temp)
-            profile = write_profile(root / 'complete', profile_row())
-            reference = write_dummy(root / 'reference.wav')
-
-            def fake_apply(view, sources, profile_path, strength, cancel, **kwargs):
-                output = copy.deepcopy(view)
-                output['tracks'][0]['mainGroup']['parameters']['toneShift'] = {
-                    'mode': 'linear', 'points': [0, 0., Q, 12.]
-                }
-                return output, {'status': 'applied', 'schema': 1, 'tracks': [{'voice': 'lead', 'status': 'applied'}],
-                                'strategy': 'match', 'expression_density': {'status': 'deferred'},
-                                'deferred': ['expression_density'], 'voicebank_calibrated': True,
-                                'perceptual_improvement_verified': False}
-
-            options = {
-                'expression_mode': 'calibrated', 'track_indices': [0],
-                'reference_calibration': str(profile), 'dynamics_strength': .6,
-                'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
-                'expression_density': 'original',
-            }
-            with patch('expression_calibration.apply_project', side_effect=fake_apply) as adapter:
-                output, report = process_project(data, options)
-        self.assertEqual(adapter.call_count, 1)
-        self.assertFalse(adapter.call_args.kwargs['finalize'])
-        self.assertEqual(output['tracks'][1:], frozen['tracks'][1:])
-        self.assertEqual(output['tracks'][0]['mainGroup']['parameters']['toneShift']['points'], [0, 0., Q, 12.])
-        self.assertIn('primary', report['stages'])
-        self.assertEqual(report['calibration_metrics_scope'], 'primary_stage_before_style')
-        self.assertEqual(report['expression_density']['status'], 'preserved_original')
-
     def test_zero_strength_primary_does_not_analyze_or_change_input(self):
         data = base_project()
         frozen = copy.deepcopy(data)
         with tempfile.TemporaryDirectory(prefix='zero-', dir=TEST_TEMP) as temp:
-            root = Path(temp)
-            reference = write_dummy(root / 'reference.wav')
-            profile = write_dummy(root / 'profile.json', b'{}')
-            options = [
-                {'expression_mode': 'reference', 'track_indices': [0], 'reference_dynamics': True,
-                 'dynamics_strength': 0, 'expression_density': 'original',
-                 'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}]},
-                {'expression_mode': 'calibrated', 'track_indices': [0],
-                 'reference_calibration': str(profile), 'dynamics_strength': 0,
-                 'expression_density': 'original',
-                 'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}]},
-            ]
-            with (patch('vocal_expression.apply_project', side_effect=AssertionError('reference analysis ran')),
-                  patch('expression_calibration.apply_project', side_effect=AssertionError('calibration analysis ran'))):
-                for option in options:
-                    output, report = process_project(data, option)
-                    self.assertEqual(output, frozen)
-                    self.assertEqual(report['primary']['status'], 'not_selected')
-                    self.assertEqual(report['primary']['reason'], 'zero_strength')
-                    self.assertEqual(report['primary']['tracks'], [])
-                    self.assertFalse(report['primary']['voicebank_calibrated'])
+            reference = write_dummy(Path(temp) / 'reference.wav')
+            options = {
+                'expression_mode': 'reference', 'track_indices': [0], 'reference_dynamics': True,
+                'dynamics_strength': 0, 'expression_density': 'original',
+                'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
+            }
+            with patch('vocal_expression.apply_project', side_effect=AssertionError('reference analysis ran')):
+                output, report = process_project(data, options)
+            self.assertEqual(output, frozen)
+            self.assertEqual(report['primary']['status'], 'not_selected')
+            self.assertEqual(report['primary']['reason'], 'zero_strength')
+            self.assertEqual(report['primary']['tracks'], [])
+            self.assertFalse(report['primary']['voicebank_calibrated'])
         self.assertEqual(data, frozen)
 
     def test_nonlinear_and_fractional_authoring_fail_closed_without_truncation(self):
@@ -652,45 +533,14 @@ class TuningEngineTests(unittest.TestCase):
         self.assertFalse(report['new_fit'])
         self.assertGreaterEqual(report['bias_cleanup']['removed_count'], 1)
 
-    def test_legacy_adapter_prefers_calibration_and_finalizes_once(self):
+    def test_retired_profile_leaves_existing_project_unchanged(self):
         data = base_project()
-        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP) as temp:
-            job = Path(temp)
-            calls = {}
-            def fake_process(project, options, **kwargs):
-                calls['options'] = copy.deepcopy(options)
-                calls['finalize'] = kwargs.get('finalize')
-                return copy.deepcopy(project), {
-                    'schema': 1, 'mode': options['expression_mode'], 'track_indices': options['track_indices'],
-                    'stages': ['primary'], 'status': 'applied', 'primary': {'status': 'applied', 'mode': options['expression_mode']},
-                    'style': {'status': 'not_selected'}, 'expression_density': {'status': 'deferred', 'deferred': True},
-                    'deferred': ['expression_density'], 'changed': False,
-                }
-            def fake_finalize(output, indices, mode, cancel):
-                calls['finalize_calls'] = calls.get('finalize_calls', 0) + 1
-                calls['density_indices'] = list(indices)
-                return {'status': 'preserved_original', 'mode': mode, 'added_points': 0,
-                        'unsupported_nonlinear_controls': 0, 'tracks': []}
-            request = {
-                'language': 'zh', 'reference_calibration': 'profile.json', 'prepare_only': False,
-                'reference_dynamics': True, 'reference_tension': True, 'dynamics_strength': .6,
-                'expression_density': 'original',
-                'retained_expression': {'tracks': {'lead': {'file': 'old.svp', 'track_index': 0}}},
-            }
-            tracks = [{'voice': 'lead'}, {'voice': 'backing'}]
-            with patch.object(tuning_engine, 'process_project', side_effect=fake_process), \
-                 patch.object(tuning_engine, 'finalize_project', side_effect=fake_finalize), \
-                 patch('tuning_expression_helpers.retained_signature', side_effect=AssertionError('retained must not override profile')):
-                output, details = tuning_engine.legacy_export(data, job, request, tracks)
-        self.assertEqual(calls['options']['expression_mode'], 'calibrated')
-        self.assertFalse(calls['finalize'])
-        self.assertEqual(calls['finalize_calls'], 1)
-        self.assertEqual(calls['density_indices'], [0, 1])
-        self.assertEqual(details['parameter_source_policy'], 'calibrated_then_retained_then_reference_exclusive')
-        self.assertIn('calibration_fit', details)
-        self.assertNotIn('retained_expression', details)
-        self.assertNotIn('reference_dynamics', details)
-        self.assertEqual(details['expression_density']['status'], 'preserved_original')
+        frozen = copy.deepcopy(data)
+        with self.assertRaisesRegex(ValueError, '旧试音设置已停用'):
+            process_project(data, {
+                'expression_mode': 'calibrated', 'reference_calibration': 'legacy.json',
+            })
+        self.assertEqual(data, frozen)
 
     @unittest.skipUnless(os.environ.get('BVWA_RUN_BASELINE_ACCEPTANCE') == '1',
                          'set BVWA_RUN_BASELINE_ACCEPTANCE=1 for real two-song baseline check')

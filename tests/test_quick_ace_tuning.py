@@ -193,7 +193,6 @@ try:
         assert all(f'*{suffix}' in filters[0] for suffix in ('.acep', '.ufdata', '.vsqx'))
         open_file(source,native)
         assert 'JSON / 9' in tune.view['projectFormat']
-        assert not owner.calibration.view['canUseTrack']
         target=root/'原始工程-VWA.acep'
         assert Path(tune.suggestedCandidatePath().toLocalFile())==target
         assert 'Samples' in tune.view['formatNotice']
@@ -215,7 +214,6 @@ try:
         tap('expressionReference')
         wait('VPR reference mode selected', lambda: tune.view['expressionMode'] == 'reference')
         assert set(tune.view['referenceControls']) == {'dynamics', 'breathiness'}
-        assert not lookup('expressionCalibrated').property('enabled')
         rate = 16000
         timeline = np.arange(7 * rate) / rate
         reference = root / '参考人声.wav'

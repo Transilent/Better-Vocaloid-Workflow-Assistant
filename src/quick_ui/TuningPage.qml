@@ -380,7 +380,7 @@ Item {
         if (typeof value === "boolean")
             return value ? "开启" : "关闭"
         if (field === "expression_mode")
-            return {preserve:"保留原表现", reference:"参考音频", calibrated:"校准 + 参考", retained:"沿用原参数"}[value] || value
+            return {preserve:"保留原表现", reference:"参考音频", retained:"沿用原参数"}[value] || value
         if (field === "expression_density")
             return value === "dense" ? "加密采样" : "原始采样"
         return value === null || value === undefined ? "—" : String(value)
@@ -678,7 +678,6 @@ Item {
     property alias sessionLocationDialog: tuningDialogs.sessionLocationDialog
     property alias taskPickerDialog: tuningDialogs.taskPickerDialog
     property alias referenceDialog: tuningDialogs.referenceDialog
-    property alias calibrationDialog: tuningDialogs.calibrationDialog
     property alias retainedDialog: tuningDialogs.retainedDialog
     property alias presetImportDialog: tuningDialogs.presetImportDialog
     property alias presetExportDialog: tuningDialogs.presetExportDialog

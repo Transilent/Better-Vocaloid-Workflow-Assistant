@@ -17,7 +17,7 @@ Covers Codex M2-02 / M2-03 / M2-04 gaps and locks W2-BUG-01..04:
      non-destructive trialStyle -> applyStyle onto loaded project (Codex M2-04).
    - W2-06: QuickCalibration preflight/error recovery/cancel + \\\\?\\ extended path safety
      on QDesktopServices.openUrl for QuickTuning & QuickCalibration (W2-BUG-04).
-   - W2-07: TuningPage & TuningWorkshopPage (style/expression, style/pitch, calibration,
+   - W2-07: TuningPage & TuningWorkshopPage (style/expression, style/pitch,
      presets) multi-DPI (100/125/130% + narrow 784px) x Dark/Light zero-overflow gate (W2-BUG-01).
 """
 from __future__ import annotations
@@ -549,7 +549,7 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
             time.sleep(0.015)
         self.fail(f'Timeout waiting for {label}; qt_warnings={self.warnings[-5:]}')
 
-    def test_w2_02b_04_06_quick_tuning_workshop_and_calibration_journeys(self):
+    def test_w2_02b_04_06_quick_tuning_and_workshop_journeys(self):
         """W2-02b + W2-04 + W2-06: 5-format edits, Workshop style authoring->apply, Calibration & \\\\?\\ URL safety."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
@@ -559,7 +559,6 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         try:
             tune = bridge.tuning
             workshop = bridge.workshop
-            cal = bridge.calibration
             bridge.navigate('tuning')
             self.app.processEvents()
 
@@ -686,25 +685,8 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
             workshop.applyStyle()
             self._wait('apply style to tuning region', lambda: not workshop.view['busy'] and len(tune.regions) == 1)
 
-            # 3) W2-06: Calibration preflight/error recovery + \\?\ openUrl safety (W2-BUG-04)
-            workshop.setPane('calibration')
-            self.app.processEvents()
-            bad_svp = self.work / 'bad.svp'
-            bad_svp.write_text('{not json', encoding='utf-8')
-            cal.chooseProject(QUrl.fromLocalFile(str(bad_svp)))
-            self._wait('calibration invalid project error', lambda: not cal.worker.kind and bool(cal.view['message']))
-            cal.chooseProject(QUrl.fromLocalFile(str(svp_path)))
-            self._wait('calibration valid project recovery', lambda: not cal.worker.kind and len(cal.view['tracks']) == 1)
-            cal.cancel()  # Safe no-op when idle
-
             opened_urls: list[QUrl] = []
             with mock.patch.object(QDesktopServices, 'openUrl', side_effect=lambda u: (opened_urls.append(u), True)[1]):
-                cal.project = r'\\?\\'[:-1] + str(svp_path)
-                cal.openFile('source')
-                self.assertEqual(len(opened_urls), 1)
-                self.assertNotIn('%3F', opened_urls[0].toString())
-                self.assertEqual(Path(opened_urls[0].toLocalFile()), svp_path)
-
                 # Verify QuickTuning.openCandidate also strips \\?\ prefix
                 cand_file = self.work / 'candidate.ustx'
                 cand_file.write_bytes(ustx_path.read_bytes())
@@ -781,7 +763,6 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
                     ('tuning', None, None),
                     ('tuning_workshop', 'style', 'expression'),
                     ('tuning_workshop', 'style', 'pitch'),
-                    ('tuning_workshop', 'calibration', None),
                     ('tuning_workshop', 'presets', None),
                 ]
                 for target, pane, sub in views:

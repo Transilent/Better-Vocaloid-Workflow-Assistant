@@ -154,20 +154,8 @@
       "source": "src/quick_mixdown_player.py"
     },
     {
-      "file": "quick_calibration.py",
-      "source": "src/quick_calibration.py"
-    },
-    {
-      "file": "calibration_presets.py",
-      "source": "src/calibration_presets.py"
-    },
-    {
       "file": "quick_workshop.py",
       "source": "src/quick_workshop.py"
-    },
-    {
-      "file": "calibration_preparation.py",
-      "source": "src/calibration_preparation.py"
     },
     {
       "file": "quick_preparation_sources.py",
@@ -304,10 +292,6 @@
     {
       "file": "quick_ui/WorkshopRecipeEditor.qml",
       "source": "src/quick_ui/WorkshopRecipeEditor.qml"
-    },
-    {
-      "file": "quick_ui/WorkshopCalibrationPane.qml",
-      "source": "src/quick_ui/WorkshopCalibrationPane.qml"
     },
     {
       "file": "quick_ui/WorkshopPresetPane.qml",
@@ -836,22 +820,6 @@
     {
       "file": "video_mixdown.py",
       "source": "src/video_mixdown.py"
-    },
-    {
-      "file": "calibration_workflow.py",
-      "source": "src/calibration_workflow.py"
-    },
-    {
-      "file": "calibration_refinement.py",
-      "source": "src/calibration_refinement.py"
-    },
-    {
-      "file": "expression_calibration.py",
-      "source": "src/expression_calibration.py"
-    },
-    {
-      "file": "calibration_session.py",
-      "source": "src/calibration_session.py"
     },
     {
       "file": "vocal_partition.py",

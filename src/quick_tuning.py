@@ -40,7 +40,7 @@ import tuning_workflow as workflow
 
 
 _REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
-_SOURCES = ('preserve', 'reference', 'calibrated', 'retained')
+_SOURCES = ('preserve', 'reference', 'retained')
 _PORTABLE_PREFERENCE_KEYS = frozenset(('performance_style', 'style_strength', 'style_pitch', 'style_detail',
                                        'style_technique', 'technique_strength', 'technique_pitch',
                                        'dynamics_strength', 'expression_density'))
@@ -1258,7 +1258,7 @@ class QuickTuning(QObject):
     @Slot(str, QUrl)
     def bindReference(self, track, url):
         if (self.project and track in self.project.editable and (url.isLocalFile() or url.isEmpty())
-                and self._options['expression_mode'] in ('reference', 'calibrated')):
+                and self._options['expression_mode'] == 'reference'):
             index = self.project.tracks[track]['index']
             voice = 'vocals' if len(self.project.editable) == 1 else 'lead' if track == self.project.editable[0] else 'backing'
             old = next((row for row in self._options['reference_sources'] if row['track_index'] == index), None)
@@ -1272,59 +1272,11 @@ class QuickTuning(QObject):
     @Slot(str, str)
     def setReferenceVoice(self, track, voice):
         if (self.project and track in self.project.editable and voice in ('lead', 'backing', 'vocals')
-                and self._options['expression_mode'] in ('reference', 'calibrated')):
+                and self._options['expression_mode'] == 'reference'):
             index = self.project.tracks[track]['index']
             rows = [{**row, 'voice': voice} if row['track_index'] == index else row
                     for row in self._options['reference_sources']]
             self._set_options({'reference_sources': rows}, detach=False)
-
-    @Slot(QUrl)
-    def bindCalibration(self, url):
-        if self._options['expression_mode'] == 'calibrated' and (url.isLocalFile() or url.isEmpty()):
-            self._set_options({'reference_calibration': url.toLocalFile() or None}, detach=False)
-
-    def calibration_seed(self):
-        if (not self.project or self.project.project['format'] != 'svp'
-                or self._active not in self.project.editable):
-            return None
-        index = self.project.tracks[self._active]['index']
-        source = next((row for row in self._options['reference_sources'] if row['track_index'] == index), {})
-        voice = 'vocals' if len(self.project.editable) == 1 else 'lead' if self._active == self.project.editable[0] else 'backing'
-        return {'path': self.project.project['path'], 'sha256': self.project.sha256, 'index': index, 'job': self.job,
-                'reference': source.get('path', ''), 'voice': source.get('voice', voice)}
-
-    def can_bind_calibration(self, spec):
-        seed = self.calibration_seed()
-        return bool(spec and seed and not self._editing_blocked and not self._legacy and not self._preset
-                    and self._mode == 'single' and self._indices(segments=True) == [seed['index']]
-                    and (seed['path'], seed['sha256'], seed['index']) ==
-                        (spec['project'], spec['project_sha256'], spec['track_index']))
-
-    def bind_calibration_result(self, session, spec, shown):
-        if not self.can_bind_calibration(spec) or not self._flush_draft():
-            return
-        project, job, artifact = self.project, self.job, self.artifact
-        name = Path(shown['output']).name
-
-        def work(stop, _send):
-            import calibration_session as calibration
-
-            _verify_input(project, job, artifact, stop)
-            current = calibration.read_session(session)
-            keys = ('project', 'project_sha256', 'track_index', 'reference', 'reference_sha256', 'voice')
-            if any(current[key] != spec[key] for key in keys):
-                raise ValueError('校准会话已改变，请重新打开并核对。')
-            result = calibration.verified_fit_result(session, output_name=name, cancel=lambda: _stop_check(stop))
-            if (not result or not result['calibration_fit'].get('voicebank_calibrated')
-                    or any(result[key] != shown[key] for key in ('sha256', 'profile_sha256'))):
-                raise ValueError('校准结果或试音已改变，请重新核对。')
-            return result
-
-        def finish(result):
-            self.use_calibration_profile(spec['track_index'], spec['voice'], result['profile'],
-                                         result['calibration_fit']['strength'], spec['reference'])
-
-        self._command('checking-calibration', '正在核验校准与当前调音轨…', work, finish)
 
     @Slot(str, QUrl, int)
     def bindRetained(self, track, url, source_index):
@@ -1907,7 +1859,7 @@ class QuickTuning(QObject):
 
     @Slot()
     def cancel(self):
-        if self.worker.kind in ('tuning-loading', 'tuning-freezing', 'tuning-running', 'tuning-checking-calibration',
+        if self.worker.kind in ('tuning-loading', 'tuning-freezing', 'tuning-running',
                                 'tuning-exporting'):
             self.worker.cancel()
             self.message = tr('正在取消…')
@@ -2114,37 +2066,6 @@ class QuickTuning(QObject):
         self.state = 'ready'
         self.message = tr('已选用本机默认风格。可以调节强度，或应用到时间选区。' if default_template
                           else '已选用外部风格。可以调节强度，或应用到时间选区。')
-        self.changed.emit()
-
-    def calibration_preset_context(self):
-        seed = self.calibration_seed()
-        if (not seed or self._mode != 'single' or self._editing_blocked or self._legacy
-                or self._preset or self._indices(segments=True) != [seed['index']]):
-            raise ValueError('请在调音工作流选中一条可校准的 SVP 演唱轨。')
-        if reason := self._source_mode_reason('calibrated', [seed['index']]):
-            raise ValueError(reason)
-        return self.project, self.job, self.artifact, seed
-
-    @Slot(str, result=str)
-    def calibrationLabel(self, path):
-        from calibration_presets import profile_label
-        return profile_label(path)
-
-    def calibration_project_snapshot(self, context, stop):
-        project, job, artifact, _ = context
-        _verify_input(project, job, artifact, stop)
-        return workflow.read_source(project.project['path'])
-
-    def use_calibration_profile(self, index, voice, profile, strength, reference):
-        rows = [row for row in self._options['reference_sources'] if row['track_index'] != index]
-        if reference:
-            rows.append({'track_index': index, 'voice': voice, 'path': reference})
-        self._set_options({'expression_mode': 'calibrated', 'reference_calibration': profile,
-                           'reference_sources': rows, 'dynamics_strength': strength,
-                           'retained_project': None, 'retained_sources': []})
-        if self._flush_draft():
-            self.state, self.message = 'ready', tr('已把校准和参考演唱绑定到当前调音轨。请重新预览。'
-                                                 if reference else '已选用校准预设。请在来源中选择参考演唱和声部。')
         self.changed.emit()
 
     def _check_preset_source(self, document):

@@ -23,7 +23,7 @@ from tuning_plan_core import (
     selected_indices,
     settings,
 )
-from tuning_sources import retained_rows, sources_for
+from tuning_sources import NO_CALIBRATION, retained_rows, sources_for
 
 
 def _protected(data,indices,controls,pitch=False,calibrated=False,*,layout=None):
@@ -98,35 +98,6 @@ def _curve_changes(before,after,layout,indices):
     return result
 
 
-def _review_calibration_channels(view,sources,profile):
-    """A partial measured profile must not silently erase unmeasured authorship."""
-    from tuning_expression_helpers import read_profile
-    spec=read_profile(profile)
-    for track,source in zip(view['tracks'],sources):
-        row=spec['tracks'].get(source['voice'])
-        if row is None:continue
-        ref=track.get('mainRef',{});database=ref.get('database',{})
-        if database.get('name') and database!=row['database']:
-            raise ValueError('声库配置与试音配置不同，请为当前设置重新校准；未替换原声库设置。')
-        keys={'param'+name[0].upper()+name[1:] for name in EXPRESSION}
-        current_voice={key:value for key,value in ref.get('voice',{}).items() if key not in keys}
-        measured_voice={key:value for key,value in row.get('voice',{}).items() if key not in keys}
-        if current_voice!=measured_voice:
-            raise ValueError('非表现参数的声库设置已改变，请重新试音校准；未清除原设置。')
-        measured={p['parameter'] for p in row['probes']}
-        missing=set(EXPRESSION)-measured
-        parameters=track.get('mainGroup',{}).get('parameters',{})
-        authored=[name for name in missing if parameters.get(name,{}).get('points')]
-        keys={'param'+name[0].upper()+name[1:] for name in missing}
-        voice=track.get('mainRef',{}).get('voice',{})
-        offsets=[key for key in keys if voice.get(key,0)!=0]
-        for note in track.get('mainGroup',{}).get('notes',[]):
-            offsets.extend(key for key in keys if note.get('attributes',{}).get(key,0)!=0)
-        if authored or offsets:
-            raise ValueError('当前校准缺少部分原调音通道的试音，不能安全清除旧参数：'+
-                             '、'.join(sorted(set(authored+offsets)))+'。请补齐试音或选择保留原表现。')
-
-
 def _review_reference_offsets(data,indices,options):
     """Relative reference mapping cannot infer an authored bias's baseline."""
     names=[('loudness' if name=='dynamics' else name) for name in REFERENCE if options['reference_'+name]]
@@ -142,8 +113,7 @@ def _review_reference_offsets(data,indices,options):
                     conflicts.append({'track_index':index,'parameter':name,'location':'note','note_index':note_index})
     if conflicts:
         first=conflicts[0]
-        raise ValueError('参考映射的所选通道已含原声部或音符偏置（轨'+str(first['track_index'])+' / '+first['parameter']+
-                         '），不能静默叠加新曲线。请选择保留原表现，或为当前设置重新实测校准。')
+        raise ValueError(f'第 {first["track_index"] + 1} 轨的所选项目已经调过。请选择保留原表现，或改选其他参考项目。')
 
 
 def finalize_project(output,indices,mode,cancel,*,before=None):
@@ -166,6 +136,8 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     if not isinstance(data,dict) or not isinstance(data.get('tracks'),list) or not isinstance(data.get('time'),dict):
         raise ValueError('请选择有效的SVP工程。')
     options=settings(options);layout=Layout(data)
+    if options['expression_mode']=='calibrated':
+        raise ValueError(NO_CALIBRATION)
     indices=selected_indices(data,options,layout=layout);source_sha=digest(data)
     regions=options['style_regions']
     if any('track_index' in region and region['track_index'] not in indices for region in regions):
@@ -175,23 +147,17 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             'source_content_sha256':source_sha,'semantic_model_used':False,'synthesized':False,'listened':False,
             'acoustic_improvement_verified':False,'expression_source_exclusive':True}
     primary={'status':'preserved','mode':mode};strength=options['dynamics_strength']
-    if mode in ('reference','calibrated'):
+    if mode=='reference':
         sources=sources_for(options,indices)
         if strength>0:
             progress('处理参数来源：'+mode)
             view={'time':copy.deepcopy(output['time']),'tracks':[copy.deepcopy(output['tracks'][i]) for i in indices]}
-            if mode=='reference':
-                from vocal_expression import apply_project
-                _review_reference_offsets(output,indices,options)
-                transformed,primary=apply_project(view,sources,strength,cancel,
-                    dynamics=options['reference_dynamics'],
-                    timbre=tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name]),
-                    feature_cache=cache,density_mode='original',finalize=False)
-            else:
-                from expression_calibration import apply_project
-                _review_calibration_channels(view,sources,options['reference_calibration'])
-                transformed,primary=apply_project(view,sources,options['reference_calibration'],strength,cancel,
-                    cache=cache,progress=progress,density_mode='original',finalize=False)
+            from vocal_expression import apply_project
+            _review_reference_offsets(output,indices,options)
+            transformed,primary=apply_project(view,sources,strength,cancel,
+                dynamics=options['reference_dynamics'],
+                timbre=tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name]),
+                feature_cache=cache,density_mode='original',finalize=False)
             for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
         else:primary={'status':'not_selected','reason':'zero_strength','mode':mode,'strength':strength,
                       'tracks':[],'voicebank_calibrated':False}
@@ -209,9 +175,9 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
                 source_track_index=row.get('source_track_index',0),**policy)
             tracks.append({'track_index':index,'voice':row.get('voice'),'result':result})
         primary={'status':'applied','mode':mode,'tracks':tracks,'new_fit':False}
-    primary_controls=EXPRESSION if mode in ('calibrated','retained') else tuple(
+    primary_controls=EXPRESSION if mode=='retained' else tuple(
         ('loudness' if name=='dynamics' else name) for name in REFERENCE if options['reference_'+name])
-    if mode!='preserve' and _protected(data,indices,primary_controls,False,mode in ('calibrated','retained'))!=_protected(output,indices,primary_controls,False,mode in ('calibrated','retained')):
+    if mode!='preserve' and _protected(data,indices,primary_controls,False,mode=='retained')!=_protected(output,indices,primary_controls,False,mode=='retained'):
         raise ValueError('参数来源处理改变了未选择的通道或工程对象，未提交。')
     replacements=[]
     for index in indices if primary_controls else ():
@@ -248,12 +214,12 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             density['status']='preserved_native_groups'
     report['expression_density']=density
     if finalized:report['stages'].append('density')
-    # Primary calibration/retention can legitimately install the selected bank's
+    # Primary retention can legitimately install the selected bank's
     # expression offsets; all score/pitch/retake/unknown objects still compare.
     pitch_allowed=any(r['pitch'] or (r.get('technique')=='chinese_opera' and r.get('technique_pitch',True))
         for r in regions) if regions else options['style_pitch'] or (
             options['style_technique']!='none' and options['technique_pitch'])
-    if _protected(data,indices,EXPRESSION,pitch_allowed,mode in ('calibrated','retained'),layout=layout)!=_protected(output,indices,EXPRESSION,pitch_allowed,mode in ('calibrated','retained'),layout=layout):
+    if _protected(data,indices,EXPRESSION,pitch_allowed,mode=='retained',layout=layout)!=_protected(output,indices,EXPRESSION,pitch_allowed,mode=='retained',layout=layout):
         raise ValueError('调音处理改变了保护范围之外的工程内容，未提交。')
     if digest(data)!=source_sha:raise ValueError('调音处理意外修改了输入对象，未提交。')
     cancel();changed=digest(output)!=source_sha
@@ -262,10 +228,9 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
                   output_content_sha256=digest(output),changed=changed,
                   protected_content_unchanged=True,original_input_unchanged=True,
                   notes_and_timing_unchanged=True,pitch_changed=bool(style.get('pitch_changed')),
-                  note_expression_offsets_may_change=mode in ('calibrated','retained'),
+                  note_expression_offsets_may_change=mode=='retained',
                   project_writes=0,final_density_passes=int(finalized),
-                  curve_changes=_curve_changes(data,output,layout,indices),
-                  calibration_metrics_scope='primary_stage_before_style' if mode=='calibrated' else None)
+                  curve_changes=_curve_changes(data,output,layout,indices))
     return output,report
 
 
@@ -282,16 +247,13 @@ def primary_report(output,report):
                 state.update(stats)
                 measured=row if name=='loudness' else row.get('timbre',{}).get('parameters',{}).get(name,{})
                 if measured.get('status')=='applied':measured['written_points']=stats['point_count']
-        elif report['mode']=='calibrated' and row.get('status')=='applied':
-            row['written_points']={name:len(parameters.get(name,{}).get('points',[]))//2 for name in row.get('written_points',{})}
     return compatible
 
 
 def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     """Adapt old requests deterministically, without sequential source overwrites.
 
-    Old explicit profiles take precedence over retained automation, then reference
-    mapping. New preparation requests defer tuning but still retain authored
+    Retained automation takes precedence over reference mapping. New preparation requests defer tuning but still retain authored
     automation when regenerating compatible notes.
     """
     from vocal_expression import expression_settings
@@ -303,10 +265,9 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     options={'track_indices':indices,'expression_density':request.get('expression_density','dense')}
     profile=request.get('reference_calibration') if not request.get('prepare_only') and strength>0 else None
     retained=request.get('retained_expression')
-    if profile:
-        from common import app_path
-        options.update(expression_mode='calibrated',reference_calibration=str(app_path(profile)),dynamics_strength=strength)
-    elif retained:
+    if profile and not retained:
+        raise ValueError(NO_CALIBRATION)
+    if retained:
         from tuning_expression_helpers import retained_signature
         retained_signature(Path(job),request)
         voices={}
@@ -321,7 +282,7 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
         options.update(expression_mode='reference',reference_dynamics=dynamics,dynamics_strength=strength,
                        **{'reference_'+name:name in timbre for name in ('tension','breathiness','voicing')})
     mode=options.get('expression_mode','preserve')
-    if mode in ('reference','calibrated'):
+    if mode=='reference':
         options['reference_sources']=[{'track_index':i,'voice':row['voice'],
             'path':str(Path(job)/'audio'/(row['voice']+'.wav'))} for i,row in generated if i in indices]
     if options['track_indices']:
@@ -342,8 +303,8 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     if density['unsupported_nonlinear_controls']:report['status']='partial'
     elif report['status']!='partial':report['status']='applied' if digest(output)!=digest(data) else 'unchanged'
     details={'expression_density':density,'tuning_transaction':report}
-    if mode in ('reference','calibrated'):
-        details['reference_dynamics' if mode=='reference' else 'calibration_fit']=primary_report(output,report)
+    if mode=='reference':
+        details['reference_dynamics']=primary_report(output,report)
     elif mode=='retained':details['retained_expression']={row['voice']:row['result'] for row in report['primary']['tracks']}
-    details['parameter_source_policy']='calibrated_then_retained_then_reference_exclusive'
+    details['parameter_source_policy']='retained_then_reference_exclusive'
     return output,details

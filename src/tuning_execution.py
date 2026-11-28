@@ -73,12 +73,9 @@ def preset_context(binding,spec,options,data):
     mode=options['expression_mode']
     local={'vocal_tracks':indices}
     if checked['bindings'].get('confirm_candidate_baseline') is True:local['confirm_candidate_baseline']=True
-    if mode in ('reference','calibrated'):
+    if mode=='reference':
         sources=sources_for(options,indices)
         local['reference_audio']=copy.deepcopy(options['reference_sources'])
-        if mode=='calibrated':
-            local['calibration_profile']=options['reference_calibration']
-            _check_calibrated_project(data,indices,sources,options['reference_calibration'])
     elif mode=='retained':
         local['retained_project']=copy.deepcopy(options['retained_sources'])
         if not local['retained_project'] and options['retained_project']:
@@ -91,19 +88,6 @@ def preset_context(binding,spec,options,data):
     context['changes']=[]
     if normalize_options(context['options'])!=options:raise ValueError('工程绑定投影与执行参数不一致。')
     return context
-
-
-def _check_calibrated_project(data,indices,sources,profile):
-    from tuning_expression_helpers import read_profile, score_identity
-    from tuning_engine import _review_calibration_channels
-    spec=read_profile(profile)
-    for index,source in zip(indices,sources):
-        row=spec['tracks'].get(source['voice'])
-        if row is None:raise ValueError('校准配置没有绑定声部的试音，请补齐后再应用。')
-        if row['score_sha256']!=score_identity(data['tracks'][index],data):
-            raise ValueError('校准试音对应的音符或速度表已改变，请为当前工程重新校准。')
-    view={'time':data['time'],'tracks':[data['tracks'][i] for i in indices]}
-    _review_calibration_channels(view,sources,profile)
 
 
 def preset_dependency(binding):

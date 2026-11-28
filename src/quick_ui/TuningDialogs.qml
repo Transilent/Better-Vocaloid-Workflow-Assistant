@@ -18,7 +18,6 @@ Item {
     property alias sessionLocationDialog: sessionLocationDialog
     property alias taskPickerDialog: taskPickerDialog
     property alias referenceDialog: referenceDialog
-    property alias calibrationDialog: calibrationDialog
     property alias retainedDialog: retainedDialog
     property alias presetImportDialog: presetImportDialog
     property alias presetExportDialog: presetExportDialog
@@ -337,17 +336,6 @@ Item {
         onAccepted: page.controller.bindReference(trackId, selectedFile)
     }
 
-    FileDialog {
-        id: calibrationDialog
-        objectName: "tuningCalibrationDialog"
-        title: page.vwaTr("绑定校准配置")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [
-            page.vwaTr("校准配置 (*.json)"),
-            page.vwaTr("所有文件 (*)")
-        ]
-        onAccepted: page.controller.bindCalibration(selectedFile)
-    }
 
     FileDialog {
         id: retainedDialog

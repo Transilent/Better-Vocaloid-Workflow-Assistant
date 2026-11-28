@@ -13,9 +13,8 @@ Item {
     readonly property real unit: theme.scale
     readonly property var catalog: support ? support.presetLibrary : ({})
     readonly property var dataView: controller ? controller.view : ({})
-    readonly property var entries: (catalog.entries || []).filter(row => row.type === "style_recipe" || row.type === "voicebank_calibration")
+    readonly property var entries: (catalog.entries || []).filter(row => row.type === "style_recipe")
     readonly property var selected: entries.find(row => key(row) === key(dataView.selectedPreset || {})) || ({})
-    readonly property bool calibration: selected.type === "voicebank_calibration"
     readonly property var preview: catalog.import_preview || ({})
     property var actionEntry: ({})
     readonly property var payload: {
@@ -91,8 +90,7 @@ Item {
                 theme: pane.theme
                 Layout.preferredWidth: Math.round(153 * pane.unit)
                 model: [{value: "all", label: pane.label("全部")},
-                        {value: "style_recipe", label: pane.label("风格配方")},
-                        {value: "voicebank_calibration", label: pane.label("声库校准")}]
+                        {value: "style_recipe", label: pane.label("唱腔风格")}]
             }
             UiButton {
                 objectName: "workshopPresetImport"
@@ -210,40 +208,6 @@ Item {
                     }
                     Caption {
                         Layout.fillWidth: true
-                        color: pane.theme.text
-                        visible: pane.calibration && !!pane.payload.voicebank
-                        text: pane.label("声库") + "  " + (pane.payload.voicebank || "")
-                    }
-                    Caption {
-                        Layout.fillWidth: true
-                        visible: pane.calibration
-                        text: pane.label("校准要求乐谱和声库设置匹配。导入后可关联原来的七份试音 WAV，参考演唱可在调音来源中指定。")
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: pane.calibration
-                        Caption {
-                            id: association
-                            readonly property string fullPath: pane.dataView.associatedFolder || ""
-                            Layout.fillWidth: true
-                            color: fullPath ? pane.theme.success : pane.theme.attention
-                            text: fullPath ? fullPath.split(/[\\/]/).pop() || fullPath : pane.label("试音目录待关联")
-                            wrapMode: Text.NoWrap
-                            elide: Text.ElideMiddle
-                            HoverHandler { id: folderHover }
-                            ToolTip.visible: folderHover.hovered && !!fullPath
-                            ToolTip.text: fullPath
-                        }
-                        UiButton {
-                            objectName: "workshopAssociateTrialFolder"
-                            theme: pane.theme
-                            text: pane.label("关联试音目录…")
-                            enabled: !pane.dataView.busy && !pane.catalog.busy
-                            onClicked: trialFolder.open()
-                        }
-                    }
-                    Caption {
-                        Layout.fillWidth: true
                         visible: pane.selected.type === "style_recipe" && !!pane.payload.controls
                         text: (pane.payload.controls || []).map(control =>
                             pane.label({loudness:"力度", tension:"张力", breathiness:"气声", voicing:"发声"}[control.channel])
@@ -330,9 +294,9 @@ Item {
                 objectName: "workshopUsePreset"
                 theme: pane.theme
                 primary: true
-                text: pane.label(pane.calibration ? "选用校准预设" : "选用风格")
+                text: pane.label("选用风格")
                 enabled: !!pane.selected.id && !!(pane.dataView.target || {}).title && !pane.catalog.busy
-                    && !pane.dataView.busy && (!pane.calibration || !!pane.dataView.associatedFolder)
+                    && !pane.dataView.busy
                 onClicked: pane.controller.useSelectedPreset()
             }
         }
@@ -356,11 +320,6 @@ Item {
         defaultSuffix: "vwa-preset.json"
         nameFilters: ["VWA (*.vwa-preset.json)"]
         onAccepted: pane.support.exportPreset(pane.actionEntry.id, pane.actionEntry.version, selectedFile)
-    }
-    FolderDialog {
-        id: trialFolder
-        title: pane.label("关联试音目录…")
-        onAccepted: pane.controller.attachTrialFolder(selectedFolder)
     }
     UiDialog {
         id: importPreview

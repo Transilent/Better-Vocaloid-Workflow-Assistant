@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from calibration_refinement import finalize_expression,finalize_svp,density_settings
+from tuning_expression_helpers import finalize_expression,finalize_svp,density_settings
 from vocal_expression import TempoMap,SV_QUARTER
 from workflow import validate_options,export_preferences,request_options
 

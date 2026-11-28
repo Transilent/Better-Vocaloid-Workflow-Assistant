@@ -255,12 +255,6 @@ class QuickSupport(QObject):
         if self.discovery.kind:
             add('更新检查')
         try:
-            calibration = self.owner.calibration
-            if _view_busy(calibration):
-                add('校准')
-        except (AttributeError, RuntimeError, TypeError):
-            pass
-        try:
             if _view_busy(self.owner.tuning):
                 add('调音')
         except (AttributeError, RuntimeError, TypeError):
@@ -472,8 +466,7 @@ class QuickSupport(QObject):
     def cleanStorage(self, paths):
         if self.storage_lane.kind:
             return
-        calibration = getattr(self.owner, 'calibration', None)
-        if self.worker.kind or (calibration is not None and calibration.view['busy']):
+        if self.worker.kind:
             self._storage_failed(ValueError('请等待当前工作区任务完成。'), '清理未开始：')
             return
         selected = []

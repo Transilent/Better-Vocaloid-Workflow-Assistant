@@ -269,20 +269,27 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert all((job/name).stat().st_mtime_ns==stamp for name,stamp in encoded_stamps.items())
     # A same-song redo must retain the fitted controls while keeping revised
     # notes and measured pitch. Losing the source fails before replacing output.
-    from calibration_session import project_data
-    from calibration_workflow import register_expression,inherit_expression
-    from expression_calibration import CONTROLS
+    from project_io import project_data
+    from tuning_expression_helpers import inherit_expression, score_identity
+    from expression_controls import calibration_controls
+    controls = calibration_controls()
     from common import atomic_json,file_hash
     import copy
     sf.write(job/'audio/source.wav',wave,44100,subtype='FLOAT')
     atomic_json(job/'request.json',request)
     tuned=project_data(job/'exports/voices.svp')
-    for name,(lo,hi,neutral,step) in CONTROLS.items():
+    for name,(lo,hi,neutral,step) in controls.items():
         tuned['tracks'][0]['mainGroup'].setdefault('parameters',{})[name]={
             'mode':'linear','points':[0,neutral,705600000,neutral+step*.3,1411200000,neutral]}
     tuned['tracks'][0]['mainRef']['database']={'name':'Retained Test Voice'}
     original_tuning=job/'exports/fitted.svp';atomic_json(original_tuning,tuned)
-    assert register_expression(job,original_tuning)
+    # Older jobs recorded their last expressive project here.
+    atomic_json(job/'expression-result.json', {
+        'schema': 1, 'source_audio_sha256': file_hash(job/'audio/source.wav'),
+        'tracks': {'lead': {'project': str(original_tuning), 'sha256': file_hash(original_tuning),
+                            'track_index': 0, 'score_sha256': score_identity(tuned['tracks'][0], tuned),
+                            'database': tuned['tracks'][0]['mainRef']['database']}},
+    })
     # A user can save or refine the same score in SV before using redo.
     tuned['tracks'][0]['mainGroup']['parameters']['tension']['points'][3]=.11
     atomic_json(original_tuning,tuned)
@@ -301,7 +308,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         musical_notes=lambda t:[{k:v for k,v in n.items() if k!='uuid'} for n in t.get('mainGroup',{}).get('notes',[])]
         assert musical_notes(current)==musical_notes(baseline)
         assert current.get('mainGroup',{}).get('parameters',{}).get('pitchDelta')==baseline.get('mainGroup',{}).get('parameters',{}).get('pitchDelta')
-    for name in CONTROLS:
+    for name in controls:
         curve=saved['tracks'][0]['mainGroup']['parameters'][name]
         prior=tuned['tracks'][0]['mainGroup']['parameters'][name]
         lookup=dict(zip(curve['points'][::2],curve['points'][1::2]))
@@ -315,7 +322,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     raw_request={**new_request,'expression_density':'original'}
     raw_export=export_job(child,raw_request)
     raw_saved=project_data(child/'exports/voices.svp')
-    for name in CONTROLS:
+    for name in controls:
         assert raw_saved['tracks'][0]['mainGroup']['parameters'][name]==tuned['tracks'][0]['mainGroup']['parameters'][name]
     assert raw_export['projects']['outputs'][0]['expression_density']['status']=='preserved_original'
     assert outputs_intact(child,raw_request) and not outputs_intact(child,new_request)

@@ -35,7 +35,7 @@ qt6_tests = (
     'test_quick_video.py', 'test_quick_publication.py', 'test_quick_mixdown_state.py',
     'test_quick_tuning_capabilities.py', 'test_quick_workspace_capabilities.py',
     'test_quick_publication_platform_handoffs_20261111.py', 'test_quick_publication_controls.py',
-    'test_quick_calibration_subtitle_recovery.py', 'test_quick_support_parity.py',
+    'test_quick_support_parity.py',
     'test_quick_task_safety.py', 'test_quick_tuning_session_parity_20261111.py',
     'test_quick_tuning_score_edit.py', 'test_quick_tuning_style_authoring.py',
     'test_quick_preparation_formats.py',
@@ -58,7 +58,6 @@ qt6_tests = (
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
 shared_tests = (
-    'test_calibration_channels.py', 'test_calibration_session.py', 'test_calibration_workflow.py',
     'test_optional_flows.py',
     'test_startup_preferences.py', 'test_tuning_preset_documents.py', 'test_tuning_preset_workflow.py',
     'test_tuning_project_identity.py', 'test_mixdown_eq_math.py', 'test_mixdown_preset_documents.py',
@@ -91,7 +90,6 @@ shared_tests = (
     'test_gesture_catalog.py', 'test_context_semantics.py', 'test_context_planner.py',
     'test_context_proposal.py', 'test_context_evidence.py', 'test_context_plan.py',
     'test_context_workflow.py', 'test_task_contract.py', 'test_expression_density.py',
-    'test_calibration_detail.py', 'test_calibration_refinement.py', 'test_expression_calibration.py',
     'test_video_mixdown.py', 'test_bilibili_login.py', 'test_mixdown_native_output.py',
     'test_mixdown_realtime_renderer.py', 'test_mixdown_realtime_session.py', 'test_mixdown_limiter.py',
     'test_mixdown_realtime_graph.py', 'test_mixdown_realtime_service.py', 'test_project_memory.py',
@@ -130,7 +128,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_reproducible_fixes.py': ('ffmpeg',),
     'test_quick_publication_controls.py': ('ffmpeg',),
     'test_quick_priority_layout_20261112.py': ('ffmpeg',),
-    'test_quick_calibration_subtitle_recovery.py': ('ffmpeg',),
     'test_quick_component_video_workspace.py': ('ffmpeg',),
     'test_quick_workspace_capabilities.py': ('ffmpeg',),
     'test_quick_workflow_layout.py': ('ffmpeg', 'full_runtime'),
@@ -155,8 +152,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_japanese_midi.py': ('vocal2midi2',),
     'test_note_benchmark.py': ('vocal2midi2',),
     # LibreSVIP / wanakana / pypinyin export runtime
-    'test_calibration_workflow.py': ('export_runtime',),
-    'test_calibration_session.py': ('export_runtime',),
     'test_tuning_audit_fixes.py': ('export_runtime',),
     'test_preparation_vsqx_pitch.py': ('export_runtime',),
     'test_vocal_timbre.py': ('export_runtime',),
@@ -165,8 +160,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_ustx_tuning.py': ('export_runtime',),
     'test_project_convert_e2e.py': ('export_runtime',),
     # Optional WORLD acoustic analyzer component
-    'test_calibration_channels.py': ('world',),
-    'test_expression_calibration.py': ('world',),
     'test_quick_tuning_capabilities.py': ('world',),
     # Playwright browser automation
     'test_publish_browser.py': ('playwright',),

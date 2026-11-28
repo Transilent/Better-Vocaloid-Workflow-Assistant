@@ -235,7 +235,8 @@ def densify_linear(project, *, step=.005):
     copies require unchanged continuous values outside intentional gestures.
     """
     import numpy as np
-    from expression_calibration import CONTROLS
+    from tuning_expression_helpers import control_limits
+    limits = control_limits()
     if type(step) not in (int, float) or not math.isfinite(step) or not .001 <= step <= .02:
         raise ValueError('Invalid context density step.')
     clock = TempoMap(project['time']['tempo'])
@@ -246,7 +247,7 @@ def densify_linear(project, *, step=.005):
         offset = track.get('mainRef', {}).get('blickOffset', 0)
         controls = {}
         for name, curve in track.get('mainGroup', {}).get('parameters', {}).items():
-            if name not in CONTROLS or curve.get('mode', 'cubic') != 'linear':
+            if name not in limits or curve.get('mode', 'cubic') != 'linear':
                 continue
             points = curve.get('points', [])
             if not points:
@@ -304,7 +305,7 @@ def apply_bundle(bundle, application, profile, destination):
     if application.get('track_bindings') != manifest['track_bindings']:
         raise ValueError('Application track binding differs from prepared analysis.')
     adapter_hash = digest(canonical({name: digest(Path(__file__).with_name(name).read_bytes())
-        for name in ('context_adapter.py','calibration_refinement.py','expression_calibration.py','vocal_expression.py')}))
+        for name in ('context_adapter.py','tuning_expression_helpers.py','vocal_expression.py')}))
     request_id = digest(canonical({'analysis': digest((root/'manifest.json').read_bytes()),
         'application': application, 'profile': profile, 'adapter_code_sha256': adapter_hash}))
     destination = Path(destination).resolve()

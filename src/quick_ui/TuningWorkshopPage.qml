@@ -63,7 +63,6 @@ Item {
                     spacing: 4
                     Repeater {
                         model: [{key: "style", text: "风格制作", icon: "nav_workshop"},
-                                {key: "calibration", text: "声库拟合", icon: "target"},
                                 {key: "presets", text: "预设库", icon: "layers"}]
                         UiButton {
                             required property var modelData
@@ -88,8 +87,7 @@ Item {
             id: paneLoader
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: page.workshop.pane === "calibration" ? calibration
-                : page.workshop.pane === "presets" ? presets : author
+            sourceComponent: page.workshop.pane === "presets" ? presets : author
             onLoaded: {
                 if (!page.theme.reduceMotion && page.visible)
                     reveal.restart()
@@ -105,16 +103,6 @@ Item {
                 onTargetRequested: page.controller.navigate("tuning")
                 onPreparationRequested: page.controller.openWorkshopSeparation()
                 onPreparedVocalRequested: page.controller.chooseWorkshopVocal(false)
-            }
-        }
-        Component {
-            id: calibration
-            WorkshopCalibrationPane {
-                theme: page.theme
-                controller: page.controller.calibration
-                onBindingRequested: page.controller.navigate("tuning")
-                onPresetsRequested: page.workshop.setPane("presets")
-                onComponentsRequested: page.controller.navigate("components")
             }
         }
         Component {

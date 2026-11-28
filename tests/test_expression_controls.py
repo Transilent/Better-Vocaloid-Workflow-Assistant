@@ -23,7 +23,6 @@ import vocal_timbre
 class ExpressionBoundaryTests(unittest.TestCase):
     def test_consumers_keep_existing_units_neutrals_and_distinct_step_policies(self):
         import context_adapter
-        import expression_calibration
         import style_presets
         import vocal_expression
         legacy = {
@@ -35,15 +34,16 @@ class ExpressionBoundaryTests(unittest.TestCase):
         self.assertEqual(style_presets.CONTROLS, {name: legacy[name] for name in STYLE_CONTROL_NAMES})
         self.assertEqual(tuple(vocal_expression.CONTROL_NAMES), STYLE_CONTROL_NAMES)
         self.assertEqual(vocal_timbre.NEUTRAL, {'tension': 0., 'breathiness': 0., 'voicing': 1.})
+        trial_controls = calibration_controls()
         for name, spec in CONTROL_SPECS.items():
-            self.assertEqual(expression_calibration.CONTROLS[name][:3], legacy[name])
+            self.assertEqual(trial_controls[name][:3], legacy[name])
             self.assertLessEqual(spec.minimum, spec.neutral)
             self.assertLessEqual(spec.neutral, spec.maximum)
             self.assertGreaterEqual(spec.neutral + spec.calibration_step, spec.minimum)
             self.assertLessEqual(spec.neutral + spec.calibration_step, spec.maximum)
-        self.assertEqual(expression_calibration.CONTROLS['voicing'][3], -.2)
+        self.assertEqual(trial_controls['voicing'][3], -.2)
         self.assertEqual(context_adapter.CONTROLS['voicing']['step'], .04)
-        self.assertEqual(expression_calibration.CONTROLS['tension'][3], .3)
+        self.assertEqual(trial_controls['tension'][3], .3)
         self.assertEqual(context_adapter.CONTROLS['tension']['step'], .08)
         self.assertEqual(set(context_adapter.CONTROLS), set(STYLE_CONTROL_NAMES))
 

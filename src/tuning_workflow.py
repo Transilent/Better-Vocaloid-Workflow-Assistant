@@ -305,8 +305,6 @@ def _dependencies(options,format):
     contributors=CONTRIBUTORS+('ace_tuning.py',) if format in ('acep','ufdata') else CONTRIBUTORS
     if format=='vsqx':
         contributors+=('vsqx_tuning.py',)
-    if options.get('reference_calibration'):
-        contributors+=('expression_calibration.py','calibration_refinement.py','calibration_session.py')
     if EDITOR_OPTION_KEYS.intersection(options):
         contributors+=('tuning_score_edits.py','project_io.py','vwa_io.py')
         if format in ('vpr','vsqx'):
