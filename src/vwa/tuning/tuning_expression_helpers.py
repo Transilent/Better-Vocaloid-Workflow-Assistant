@@ -604,44 +604,6 @@ def selected_track(data,index):
     return tracks[index]
 
 
-def _infer_pitch(reference,cancel,progress,*,window=None):
-    from vwa.app.common import ROOT
-    import soundfile as sf
-    from vwa.analysis.pitch_accuracy import prepare_audio,supported_pitch
-    from vwa.app.v2m_runtime import configure
-    configure(ROOT/'dependencies/vocal2midi2', pitch_only=True)
-    from vwa.app.runtime_devices import prepare_environment
-    from inference.API.rmvpe_api import RmvpeTranscriber
-    model=ROOT/'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
-    if not model.is_file():raise FileNotFoundError('缺少 RMVPE 音高模型，请检查助手运行库后重试。')
-    cancel();progress('重建连续音高：读取参考演唱…')
-    with sf.SoundFile(str(reference)) as stream:
-        rate = stream.samplerate
-        if window is None:
-            audio = stream.read(dtype='float32', always_2d=True)
-        else:
-            first = max(0, round(window[0] * rate))
-            last = min(stream.frames, round(window[1] * rate))
-            if first >= last:
-                raise ValueError('所选时间不在参考干声内。')
-            stream.seek(first)
-            audio = stream.read(last - first, dtype='float32', always_2d=True)
-    audio=prepare_audio(audio,rate);cancel();runner=None
-    import os
-    old_env={key:os.environ.get(key) for key in ('VWA_CPU_THREADS','VWA_DML_ADAPTER','BVWA_CPU_THREADS','BVWA_DML_ADAPTER')}
-    try:
-        prepare_environment({'midi_device':'cpu','cpu_threads':4,'dml_adapter':'auto'})
-        progress('重建连续音高：正在提取（CPU）…')
-        runner=RmvpeTranscriber(model,device='cpu',batch_size=1)
-        def check():cancel();return False
-        return supported_pitch(runner.infer(audio,16000,cancel_checker=check))
-    finally:
-        if runner:runner.shutdown()
-        for key,value in old_env.items():
-            if value is None:os.environ.pop(key,None)
-            else:os.environ[key]=value
-
-
 def retained_signature(job, request):
     spec = request['retained_expression']
     job = Path(job).resolve()

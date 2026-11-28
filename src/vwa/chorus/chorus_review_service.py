@@ -270,7 +270,7 @@ def run_auto_tune_work(
     send,
 ):
     from vwa.chorus.chorus_analysis import proposals
-    from vwa.chorus.chorus_pitch import estimate_many
+    from vwa.analysis.vocal_analyzer import estimate_many
 
     check = lambda: _check(stop)
     with _analysis_sources(project, all_vocals, cache, cached_features, check, send) as (audio, features, added):
@@ -578,7 +578,7 @@ def run_analysis_work(
     send,
 ):
     from vwa.chorus.chorus_analysis import proposals
-    from vwa.chorus.chorus_pitch import estimate_many
+    from vwa.analysis.vocal_analyzer import estimate_many
 
     check = lambda: _check(stop)
     failure = ''

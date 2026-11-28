@@ -388,8 +388,8 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, revie
     if not pitch:
         return loudness, {}, evidence
 
-    from vwa.tuning.tuning_expression_helpers import _infer_pitch
-    result = _infer_pitch(path, cancel, progress, window=window)
+    from vwa.analysis.vocal_analyzer import infer_pitch
+    result = infer_pitch(path, cancel, progress, window=window)
     grid = offset + window[0] + np.arange(len(result.midi_pitch)) * result.time_step_seconds
     midi = np.where(result.midi_pitch > 0., result.midi_pitch, np.nan)
     edges = {}

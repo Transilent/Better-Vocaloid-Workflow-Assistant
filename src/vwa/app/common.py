@@ -278,7 +278,7 @@ def inference_inputs(job, request, voice):
     return {'schema': 8, 'audio': file_hash(Path(job) / 'audio' / (voice + '.wav')),
             **({'cross_voice': cross_voice} if cross_voice else {}),
             'worker_code': {Path(name).name: file_hash(ROOT / name) for name in ('src/vwa/formats/midi_bridge.py', 'src/vwa/app/v2m_runtime.py', 'src/vwa/formats/music_timing.py')},
-            **({'pitch_adapter': file_hash(ROOT / 'src/vwa/analysis/pitch_accuracy.py')} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
+            **({'pitch_adapter': [file_hash(ROOT / 'src/vwa/analysis' / name) for name in ('pitch_accuracy.py', 'vocal_analyzer.py')]} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
             **({'transcription_adapter': file_hash(ROOT / 'src/vwa/analysis/transcription_quality.py')}
                if (backend / 'backend-version.json').is_file() else {}),
             'voice': voice, 'language': language, 'recognize_lyrics': recognize,

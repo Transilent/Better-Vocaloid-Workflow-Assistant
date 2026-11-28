@@ -1,7 +1,6 @@
 """Measure phrase timing and target stable notes from each independent take."""
 from dataclasses import dataclass, replace
 import numpy as np
-import soxr
 
 from vwa.chorus.chorus_notes import (FRAME, Suggestion, _pitch_runs, _project_slice, _runs, quiet_timing,
                           timing_suggestion, valley_timing)
@@ -9,9 +8,7 @@ from vwa.chorus.chorus_project import Edit, Phrase
 from vwa.chorus.chorus_precision import (analysis_phrases, fit_timing, fit_translation, note_anchors, phone_anchors,
                               phone_requests, phoneme_cache)
 from vwa.app.i18n import tr
-
-
-FEATURE_RATE = 8000
+from vwa.analysis.vocal_analyzer import analyze
 
 
 @dataclass
@@ -22,6 +19,7 @@ class Features:
     peaks: list
     side_mid_db: float = -120.0
     wet_warning: bool = False
+    syllable_bounds: np.ndarray | None = None
 
 
 _NOTE_NAMES = ('C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B')
@@ -32,81 +30,29 @@ def _midi_note_name(midi_val):
     return f'{_NOTE_NAMES[nearest % 12]}{(nearest // 12) - 1}'
 
 
-def _mono(samples):
-    if samples.shape[1] == 1:
-        return samples[:, 0]
-    mean = samples.mean(axis=1)
-    powers = np.mean(samples * samples, axis=0)
-    if np.mean(mean * mean) < max(powers, default=0.) * .2:
-        return samples[:, int(np.argmax(powers))]
-    return mean
-
-
-def _smooth(values, radius):
-    x = np.arange(-radius, radius + 1)
-    kernel = np.exp(-.5 * (x / (radius / 2)) ** 2)
-    return np.convolve(np.pad(values, radius, mode='edge'), kernel / kernel.sum(), mode='valid')
-
-
 def feature_track(track, check):
-    """Decode once, measuring real peaks separately from the normalized cues."""
-    import soundfile as sf
-
+    """Project shared acoustic measurements onto the editing track."""
     check()
     track.check_source()
-    audio, rate = sf.read(track.path, dtype='float32', always_2d=True)
-    if not np.isfinite(audio).all():
-        raise ValueError(f'音频包含非有限采样：{track.name}')
-    bins = min(3000, max(24, round(track.duration * 35)))
-    chunk = (len(audio) + bins - 1) // bins
-    bins = (len(audio) + chunk - 1) // chunk
-    edges = np.arange(bins) * chunk
-    peaks = np.maximum(np.abs(np.maximum.reduceat(audio, edges, axis=0)),
-                       np.abs(np.minimum.reduceat(audio, edges, axis=0))).max(axis=1)
-    mono = _mono(audio)
-    mono = soxr.resample(mono, rate, FEATURE_RATE)
-    check()
-    size, hop = 320, 80
-    windows = np.lib.stride_tricks.sliding_window_view(np.pad(mono, (size // 2, size // 2)), size)[::hop]
-    energy = np.sqrt(np.mean(windows * windows, axis=1))
-    spectrum = np.abs(np.fft.rfft(windows * np.hanning(size), axis=1))
-    bands = np.column_stack((spectrum[:, 3:20].mean(axis=1),
-                             spectrum[:, 20:65].mean(axis=1), spectrum[:, 65:].mean(axis=1)))
-    power = float(np.percentile(energy, 90))
-    # Match phrasing cues on separately normalized tracks, independent of key.
-    level = np.log1p(energy * 5 / max(.0005, power))
-    edge = np.maximum(0., np.diff(_smooth(level, 2), prepend=0.))
-    scaled = np.log1p(bands / np.maximum(np.percentile(bands, 90, axis=0), .001))
-    shape = np.column_stack((_smooth(level, 3), _smooth(edge, 4),
-                             _smooth(scaled[:, 1], 3), _smooth(scaled[:, 2], 3)))
-    active = _smooth(energy, 4) > max(.00035, power * .08)
-    side_mid_db = -120.0
-    wet_warning = False
-    if audio.shape[1] >= 2:
-        mid = .5 * (audio[:, 0].astype(np.float64) + audio[:, 1].astype(np.float64))
-        side = .5 * (audio[:, 0].astype(np.float64) - audio[:, 1].astype(np.float64))
-        # Measure stereo side/mid ratio over active vocal body (ignoring silent floor).
-        stride = max(1, len(audio) // 160000)
-        m_sub, s_sub = mid[::stride], side[::stride]
-        thr = float(np.percentile(np.abs(m_sub), 90)) * .08
-        voiced = np.abs(m_sub) > max(1e-4, thr)
-        if np.count_nonzero(voiced) >= 64:
-            m_rms = float(np.sqrt(np.mean(m_sub[voiced] ** 2)))
-            s_rms = float(np.sqrt(np.mean(s_sub[voiced] ** 2)))
-            side_mid_db = round(20.0 * float(np.log10(max(s_rms, 1e-12) / max(m_rms, 1e-12))), 1)
-            wet_warning = (track.role == 'vocal' and side_mid_db > -32.0)
+    data, _ = analyze(track.path, check)
     track.check_source()
-    return Features(energy, shape, active, peaks.round(4).tolist(), side_mid_db, wet_warning)
+    side_mid_db = float(data['side_mid_db'])
+    return Features(data['energy'], data['shape'], data['active'], data['peaks'].tolist(),
+                    side_mid_db, track.role == 'vocal' and side_mid_db > -32.,
+                    data['syllable_bounds'])
 
 
 def phrases_from_reference(reference, features, first, last, score=None):
     if reference is None or features is None:
         return (Phrase(first, last),) if first < last else ()
     bounds = []
-    for a, b in _runs(features.active):
-        if (b - a) * FRAME < .075:
+    activity = features.syllable_bounds
+    if activity is None:
+        activity = [(a * FRAME, b * FRAME) for a, b in _runs(features.active)]
+    for a, b in activity:
+        if b - a < .075:
             continue
-        start, end = reference.offset + a * FRAME, reference.offset + b * FRAME
+        start, end = reference.offset + a, reference.offset + b
         if bounds and start - bounds[-1][1] < .22:
             bounds[-1] = (bounds[-1][0], end)
         else:

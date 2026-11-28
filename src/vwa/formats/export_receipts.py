@@ -53,6 +53,7 @@ def project_signatures(job, request):
         signatures['svp'] = fingerprint([
             base, 'svp', strength,
             file_hash(ROOT / 'src/vwa/tuning/vocal_expression.py'),
+            file_hash(ROOT / 'src/vwa/analysis/vocal_analyzer.py'),
             enabled, timbre,
             [file_hash(ROOT / name) for name in ('src/vwa/tuning/vocal_timbre.py', 'src/vwa/analysis/expression_component.py')] if timbre else [],
             {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},

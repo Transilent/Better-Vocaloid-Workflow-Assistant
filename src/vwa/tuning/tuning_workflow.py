@@ -55,7 +55,7 @@ SCHEMA=1
 COMMIT_SCHEMA=1
 _LOCKS={};_LOCK_GUARD=threading.Lock()
 CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
- 'src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
+ 'src/vwa/analysis/vocal_analyzer.py','src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
  'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/style_patch.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
  'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',

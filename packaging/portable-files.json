@@ -154,8 +154,8 @@
       "source": "src/vwa/chorus/chorus_ensemble.py"
     },
     {
-      "file": "src/vwa/chorus/chorus_pitch.py",
-      "source": "src/vwa/chorus/chorus_pitch.py"
+      "file": "src/vwa/analysis/vocal_analyzer.py",
+      "source": "src/vwa/analysis/vocal_analyzer.py"
     },
     {
       "file": "src/vwa/chorus/chorus_pitch_dsp.py",

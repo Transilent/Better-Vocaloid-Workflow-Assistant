@@ -162,7 +162,8 @@ def run(job, voice="vocals", asr_session=None):
         from vwa.app.v2m_runtime import validate_backend_contract
         validate_backend_contract()
         from vwa.analysis.pitch_accuracy import install as install_pitch_guards
-        install_pitch_guards(job/'temp/midi-output'/voice/(voice+'.pitch.npz'))
+        install_pitch_guards(job/'temp/midi-output'/voice/(voice+'.pitch.npz'),
+                             source=job/'audio'/(voice+'.wav'))
         from vwa.analysis.transcription_quality import install as install_transcription_guards
         install_transcription_guards(language,job/'audio'/(voice+'.wav'),
             job/'temp/midi-output'/voice/(voice+'.quality.json'),

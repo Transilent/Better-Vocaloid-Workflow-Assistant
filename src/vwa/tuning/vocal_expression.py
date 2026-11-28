@@ -5,12 +5,11 @@ import json
 import math
 from pathlib import Path
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_labels, control_limits
+from vwa.analysis.vocal_analyzer import energy_frames
 from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
 ALGORITHM_VERSION = 3
-HOP_SECONDS = .02
-WINDOW_SECONDS = .06
 CONTROL_NAMES = control_labels()
 _CONTROL_LIMITS = control_limits(STYLE_CONTROL_NAMES)
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
@@ -35,47 +34,6 @@ def expression_settings(options):
 
 
 # TempoMap re-exported from tuning_clock above.
-
-
-def energy_frames(path, cancel=lambda: None, *, window=None):
-    """Centered, DC-removed RMS; bounded reads preserve stereo anti-phase signals."""
-    import numpy as np
-    import soundfile as sf
-    levels = []
-    with sf.SoundFile(str(path)) as audio:
-        rate, length = audio.samplerate, audio.frames
-        if rate <= 0 or length <= 0:
-            raise ValueError('参考人声音频没有有效采样。')
-        hop = max(1, round(rate * HOP_SECONDS))
-        half = max(1, round(rate * WINDOW_SECONDS / 2))
-        first, last = 0, length
-        if window is not None:
-            first = max(0, math.floor(window[0] * rate / hop) * hop)
-            last = min(length, math.ceil(window[1] * rate / hop) * hop + 1)
-            if first >= last:
-                raise ValueError('所选时间不在参考干声内。')
-        centers = np.arange(first, last, hop, dtype=np.int64)
-        # Each read spans at most ten seconds, regardless of song duration.
-        batch = max(1, round(10 * rate / hop))
-        for first in range(0, len(centers), batch):
-            cancel()
-            current = centers[first:first + batch]
-            left, right = max(0, int(current[0]) - half), min(length, int(current[-1]) + half + 1)
-            audio.seek(left)
-            block = audio.read(right - left, dtype='float64', always_2d=True)
-            if len(block) != right - left or not np.isfinite(block).all():
-                raise ValueError('参考人声音频包含无效采样或文件不完整。')
-            sums = np.vstack([np.zeros((1, audio.channels)), np.cumsum(block, axis=0)])
-            squares = np.vstack([np.zeros((1, audio.channels)), np.cumsum(block * block, axis=0)])
-            start = np.maximum(current - half, 0) - left
-            end = np.minimum(current + half + 1, length) - left
-            counts = (end - start)[:, None]
-            means = (sums[end] - sums[start]) / counts
-            power = np.maximum(0, (squares[end] - squares[start]) / counts - means * means).mean(axis=1)
-            levels.append(10 * np.log10(np.maximum(power, 1e-24)))
-        return centers / rate, np.concatenate(levels), {
-            'samplerate': rate, 'channels': audio.channels, 'duration_seconds': length / rate,
-            'hop_seconds': hop / rate, 'window_seconds': (2 * half + 1) / rate}
 
 
 # simplify re-exported from tuning_pitch_math above.

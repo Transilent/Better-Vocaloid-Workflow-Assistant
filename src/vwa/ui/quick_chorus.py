@@ -889,7 +889,7 @@ class QuickChorus(QObject):
         cache = self._cache_dir()
 
         def work(stop, send):
-            from vwa.chorus.chorus_pitch import estimate_many
+            from vwa.analysis.vocal_analyzer import estimate_many
 
             check = lambda: _check(stop)
             with _analysis_sources(project, vocals, cache, self._features.copy(), check, send) as (audio, _, added):
@@ -1671,7 +1671,7 @@ class QuickChorus(QObject):
         cache = self._cache_dir()
 
         def work(stop, send):
-            from vwa.chorus.chorus_pitch import estimate_many
+            from vwa.analysis.vocal_analyzer import estimate_many
 
             check = lambda: _check(stop)
             with _analysis_sources(project, (track,), cache, self._features.copy(), check, send) as (audio, _, _):
@@ -1969,7 +1969,7 @@ class QuickChorus(QObject):
         strength = max(0., min(1., number(strength) / 100.))
 
         def work(stop, send):
-            from vwa.chorus.chorus_pitch import estimate_many
+            from vwa.analysis.vocal_analyzer import estimate_many
 
             check = lambda: _check(stop)
             with _analysis_sources(project, tracks, cache, None, check, send) as (audio, _, _):

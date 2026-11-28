@@ -1,5 +1,6 @@
 """Assistant-side pitch guards; upstream code and model weights stay unchanged."""
 import math
+from vwa.analysis.vocal_analyzer import prepare_audio, prepared_pitch, supported_pitch
 
 ALGORITHM_VERSION = 4
 _destination = None
@@ -1105,64 +1106,6 @@ def absolute_curve(track, project, result):
         'duplicate_frame_collisions': curve['duplicate_frame_collisions'],
     }
 
-def prepare_audio(waveform, sample_rate):
-    """Avoid stereo cancellation and hard clipping before the pitch model."""
-    import numpy as np
-    import librosa
-    if type(sample_rate) not in (int, float) or not math.isfinite(sample_rate) or sample_rate < 8000:
-        raise ValueError('音高提取需要有效的音频采样率。')
-    x = np.asarray(waveform, dtype=np.float32)
-    if x.ndim not in (1, 2) or not np.isfinite(x).all():
-        raise ValueError('音高提取音频包含无效采样或声道。')
-    if not len(x):
-        return np.empty(0, dtype=np.float32)
-    x = x - np.mean(x, axis=0)
-    if x.ndim == 2:
-        powers = np.mean(x * x, axis=0)
-        average = x.mean(axis=1)
-        x = average if np.mean(average * average) >= np.max(powers) * .2 else x[:, np.argmax(powers)]
-    if sample_rate != 16000:
-        x = librosa.resample(x, orig_sr=sample_rate, target_sr=16000)
-    peak = float(np.max(abs(x), initial=0))
-    if peak > .98:
-        x = x * (.98 / peak)
-    return np.ascontiguousarray(x, dtype=np.float32)
-
-
-def supported_pitch(result):
-    """Honor voicing and repair only isolated octave jumps lasting at most 20 ms."""
-    import numpy as np
-    from dataclasses import replace
-    pitch = np.asarray(result.midi_pitch, dtype=np.float32).copy()
-    step = result.time_step_seconds
-    if pitch.ndim != 1 or not math.isfinite(step) or not .001 <= step <= .1:
-        raise ValueError('音高数据或时间步长无效。')
-    valid = np.isfinite(pitch) & (pitch >= 0) & (pitch <= 127)
-    if result.voiced_mask is not None:
-        mask = np.asarray(result.voiced_mask, dtype=bool)
-        if mask.shape != pitch.shape:
-            raise ValueError('音高与有声标记长度不一致。')
-        valid &= mask
-    pitch[~valid] = np.nan
-    original = pitch.copy()
-    for length in range(1, min(2, math.floor(.0200001/step))+1):
-        for left in range(1, len(pitch) - length):
-            right = left + length
-            local = original[left-1:right+1]
-            if not np.isfinite(local).all() or abs(local[-1] - local[0]) > .4:
-                continue
-            reference = np.linspace(local[0], local[-1], length+2)[1:-1]
-            delta = local[1:-1] - reference
-            # A whole sustained shifted note, semitone ornament or vibrato is
-            # not an isolated octave inference error and must remain intact.
-            octaves = np.rint(abs(delta) / 12)
-            if (np.all((octaves >= 1) & (octaves <= 2)) and np.all(octaves == octaves[0])
-                    and np.all(abs(abs(delta) - octaves * 12) < .45)
-                    and np.all(np.sign(delta) == np.sign(delta[0]))):
-                pitch[left:right] = reference
-    return replace(result, midi_pitch=pitch, voiced_mask=valid)
-
-
 def pitd_curve(notes, result, tempo):
     """Keep supported f0 detail and neutralize long unsupported pitch gaps."""
     import numpy as np
@@ -1200,10 +1143,11 @@ def pitd_curve(notes, result, tempo):
     return list(sorted(points)), [points[key] for key in sorted(points)]
 
 
-def install(destination=None):
+def install(destination=None, *, source=None):
     """Patch only the assistant's v2 worker process, once per interpreter."""
-    global _destination, _last_result
+    global _destination, _last_result, _source
     _destination = destination
+    _source = source
     _last_result = None
     from inference.API import rmvpe_api, ustx_api
     cls = rmvpe_api.RmvpeTranscriber
@@ -1215,8 +1159,7 @@ def install(destination=None):
         global _last_result
         if cancel_checker and cancel_checker():
             raise InterruptedError('音高提取已取消。')
-        audio = prepare_audio(waveform, sample_rate)
-        result = supported_pitch(original(self, audio, 16000, cancel_checker=cancel_checker))
+        result = prepared_pitch(_source, waveform, sample_rate, self, original, cancel_checker)
         _last_result = result
         cache_export_pitch(result)
         return result

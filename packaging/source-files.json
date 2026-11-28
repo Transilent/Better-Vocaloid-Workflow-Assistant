@@ -1,6 +1,7 @@
 {
   "format": 1,
   "files": [
+    "tests/test_vocal_analyzer.py",
     "src/vwa/state/preset_store.py",
     "src/vwa/tuning/style_patch.py",
     "src/vwa/state/undo_stack.py",
@@ -72,7 +73,7 @@
     "src/vwa/chorus/chorus_project.py",
     "src/vwa/chorus/chorus_analysis.py",
     "src/vwa/chorus/chorus_ensemble.py",
-    "src/vwa/chorus/chorus_pitch.py",
+    "src/vwa/analysis/vocal_analyzer.py",
     "src/vwa/chorus/chorus_pitch_dsp.py",
     "src/vwa/chorus/chorus_precision.py",
     "src/vwa/chorus/chorus_speech.py",

@@ -2,6 +2,7 @@
 import copy
 import math
 from pathlib import Path
+from vwa.analysis.vocal_analyzer import verify_acoustic_pitch
 
 ALGORITHM_VERSION = 11
 PAUSE_LIMIT = .15
@@ -706,29 +707,6 @@ def confirm_note_boundaries(boundaries,candidates,pitch):
                     and abs(b.pitch-right['median'])<=.45):
                 approved.append(boundary);break
     return approved
-
-
-def verify_acoustic_pitch(path, start, end, expected):
-    """Check large disagreements with an independent, weight-free YIN estimate."""
-    import numpy as np
-    import soundfile as sf
-    import librosa
-    from vwa.analysis.pitch_accuracy import prepare_audio
-    duration = min(1., end-start)
-    if duration < .16:
-        return False
-    center = (start+end)/2
-    with sf.SoundFile(str(path)) as audio:
-        audio.seek(max(0,round((center-duration/2)*audio.samplerate)))
-        samples=audio.read(round(duration*audio.samplerate),dtype='float32',always_2d=True)
-        rate=audio.samplerate
-    x=prepare_audio(samples,rate)
-    if len(x)<2560:
-        return False
-    f0=librosa.yin(x,sr=16000,fmin=65,fmax=1400,frame_length=2048,hop_length=160)
-    values=69+12*np.log2(np.maximum(f0[3:-3],1e-12)/440)
-    return bool(len(values)>=5 and abs(float(np.median(values))-expected)<.45
-                and np.percentile(values,90)-np.percentile(values,10)<1.)
 
 
 def aligned_coverage_gaps(notes, syllables, result, exclusions=()):

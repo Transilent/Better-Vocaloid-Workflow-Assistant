@@ -498,23 +498,11 @@ def check_cas_cache_and_impact_selector(root):
     import importlib.util
 
     cas_dir = root / 'cas-cache'
-    model_stub = root / 'rmvpe-stub.onnx'
-    model_stub.write_bytes(b'fake-rmvpe-v1')
     old_cas = os.environ.get('VWA_CAS_CACHE_DIR')
     os.environ['VWA_CAS_CACHE_DIR'] = str(cas_dir)
     chorus_cache.clear_memory_cache()
     try:
-        # 1. RMVPE curve CAS round-trip & invalidation on model change
-        curve = np.array([60.0, 60.2, np.nan, 62.0], dtype=np.float32)
-        assert chorus_cache.load_rmvpe_curve('sha-track-1', model_stub) is None
-        chorus_cache.save_rmvpe_curve('sha-track-1', model_stub, curve, 0.01)
-        loaded = chorus_cache.load_rmvpe_curve('sha-track-1', model_stub)
-        assert loaded is not None and loaded[1] == 0.01
-        np.testing.assert_array_equal(loaded[0], curve)
-        model_stub.write_bytes(b'fake-rmvpe-v2-changed-size')
-        assert chorus_cache.load_rmvpe_curve('sha-track-1', model_stub) is None
-
-        # 2. Pitch span CAS hit/miss and bit-for-bit parity across memory & disk
+        # Rendered span cache parity across memory and disk.
         rate = 16000
         t = np.arange(int(rate * 1.4)) / rate
         wave = np.zeros((len(t), 1), dtype=np.float32)
