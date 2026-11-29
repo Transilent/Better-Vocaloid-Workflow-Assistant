@@ -17,7 +17,7 @@ from PySide6.QtTest import QTest
 from vwa.app import component_operations as components
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config
 from vwa.ui.quick_app import create_workspace
-from vwa.state import task_contract
+from vwa.state.project_state import read_project, update_project
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use the isolated test runner'
@@ -37,7 +37,7 @@ def qt_message(kind, _context, message):
 app = QGuiApplication([])
 qInstallMessageHandler(qt_message)
 engine, window, owner, modes = create_workspace(app, viewport=viewport, scale=scale)
-video = owner.video
+video = owner.delivery
 
 
 def wait(label, ready, timeout=22):
@@ -46,17 +46,16 @@ def wait(label, ready, timeout=22):
         app.processEvents()
         if ready():
             return
-        QTest.qWait(18)
-    combo = visual('downloadSourceChoice', required=False)
-    source_debug = (owner.selectedId, owner.downloadSource, owner.downloadSources,
-                    [combo.property(key) for key in ('count', 'currentIndex', 'currentValue')] if combo else None)
-    raise AssertionError((label, owner.route, owner.notice, video.view['message'], warnings, source_debug))
+        sleep(.018)
+    raise AssertionError((label, owner.route, owner.notice, video.view, warnings))
 
 
 def visual(name, *, required=True):
     pending = [window.contentItem()]
     while pending:
         node = pending.pop()
+        if not hasattr(node, 'childItems'):
+            continue
         if node.objectName() == name and node.isVisible():
             return node
         pending.extend(reversed(node.childItems()))
@@ -117,70 +116,31 @@ def component_flow(mixdown):
         plan = owner.componentTaskPlan
         assert plan['builtinReady'] and plan['missingIds'] == ['roformer'], plan
         assert 'expression' not in plan['components']
-        assert 'BS-RoFormer' in visual('componentTaskPlan').property('text')
-        owner.selectComponent('builtin')
-        wait('built-in hides download controls', lambda: visual('downloadSourceChoice', required=False) is None)
-        assert not owner.downloadSources
-        assert visual('downloadSourceChoice', required=False) is None
-        tap('component_roformer')
-        wait('RoFormer install plan', lambda: owner.selectedId == 'roformer' and
-             visual('componentPlan', required=False) is not None)
+        tap('componentRow_roformer')
+        wait('RoFormer details', lambda: owner.selectedId == 'roformer')
         volume = owner.selected['health']['volume']
         assert Path(volume['path']) == components.optional_components.COMPONENT
         assert type(volume['free_bytes']) is int and volume['free_bytes'] > 0, volume
-        catalog = visual('componentList')
-        assert 205 <= catalog.width() / (scale / 100) <= 310, catalog.width()
+        catalog, detail = visual('componentList'), visual('componentDetail')
+        assert 315 <= catalog.width() <= 345 and detail.width() > catalog.width()
+        assert_on_screen(catalog, 8, 8)
+        assert_on_screen(detail, 8, 8)
         geometry['componentCatalogPx'] = round(catalog.width())
-        assert_on_screen(visual('componentPlan'), 8, 8)
-        assert_on_screen(visual('installComponent'), 8, 8)
-        options = [row['value'] for row in owner.downloadSources]
-        assert options == ['auto', 'direct', 'modelscope', 'github-release',
-                           'pypi-tuna', 'pypi-ustc', 'pypi-aliyun', 'pytorch-sjtu'], options
-        combo = visual('downloadSourceChoice')
-        assert combo.property('count') == len(options)
-        assert_on_screen(combo, combo.width() / 2, combo.height() / 2)
-        tap('downloadSourceChoice')
-        QTest.keyClick(window, Qt.Key.Key_Home)
-        QTest.keyClick(window, Qt.Key.Key_Down)
-        QTest.keyClick(window, Qt.Key.Key_Down)
-        QTest.keyClick(window, Qt.Key.Key_Return)
-        wait('choose ModelScope using the actual combo', lambda: owner.downloadSource == 'modelscope')
-        config = load_config(False)
-        assert config['component_download_sources']['roformer'] == 'modelscope'
-        assert config['download_source'] == 'auto'
-        owner.selectComponent('chinese')
-        wait('Qwen sources follow selection', lambda: visual('downloadSourceChoice').property('count') == 3)
-        assert [r['value'] for r in owner.downloadSources] == ['auto', 'direct', 'hf-mirror']
-        assert visual('downloadSourceChoice').property('currentValue') == 'auto'
-        assert 'Hugging Face' in visual('componentSourceHint').property('text')
-        owner.selectComponent('expression')
-        wait('WORLD sources follow selection', lambda: visual('downloadSourceChoice').property('count') == 5)
-        assert [r['value'] for r in owner.downloadSources] == ['auto', 'direct', 'pypi-tuna', 'pypi-ustc', 'pypi-aliyun']
-        owner.selectComponent('roformer')
-        wait('return to remembered source', lambda: visual('downloadSourceChoice').property('currentValue') == 'modelscope')
-        capture('components-install-plan')
-        owner.navigate('updates')
-        tap('settingsCategory_storage')
-        wait('settings only lists update sources', lambda: visual('downloadSourceChoice').property('count') == 6)
-        assert [r['value'] for r in owner.support.downloadSources] == [
-            'auto', 'direct', 'mirror', 'gitproxy', 'gh-proxy', 'ghfast']
-        owner.support.setSetting('download_source', 'ghfast')
-        assert load_config(False)['download_source'] == 'ghfast'
+        owner.openSettingsTab('storage')
+        wait('global mirror picker', lambda: visual('downloadSourceChoice', required=False) is not None)
+        owner.support.setSetting('download_source', 'mirror')
+        assert load_config(False)['download_source'] == 'mirror'
         owner.navigate('components')
-        wait('update setting did not change component source',
-             lambda: visual('downloadSourceChoice').property('currentValue') == 'modelscope')
-        owner.navigate('processing')
-        wait('return to untouched draft', lambda: owner.route == 'processing')
+        wait('component detail returns', lambda: not owner.loading and visual('componentDetail', required=False))
         assert owner.state.draft == before
-        owner.navigate('components')
-        tap('useBuiltinComponent')
-        wait('explicit built-in fallback returns to preparation', lambda: owner.route == 'processing')
+        tap('componentBuiltinFallback')
+        wait('explicit fallback returns to preparation', lambda: owner.route == 'processing')
         draft = owner.state.draft_view
         assert draft['separator_model'] == 'dual' and draft['roformer_device'] == 'auto'
         assert owner.state.draft.music_path == str(mixdown) and draft['lyrics'] == '夜色与远方'
 
-        def cancellable_download(component_id, *, progress, check, source, **_options):
-            assert component_id == 'roformer' and source == 'modelscope'
+        def cancellable_download(component_id, *, progress, check, **_options):
+            assert component_id == 'roformer'
             progress(1, 3, '夹具下载中')
             deadline = monotonic() + 8
             while not check() and monotonic() < deadline:
@@ -189,14 +149,15 @@ def component_flow(mixdown):
             raise InterruptedError('夹具下载已取消')
 
         owner.navigate('components')
-        tap('component_roformer')
+        wait('catalog idle', lambda: not owner.loading)
+        tap('componentRow_roformer')
         with patch.object(components, 'install', side_effect=cancellable_download):
-            tap('installComponent')
+            owner.installSelected()
             wait('installer progress appears', lambda: owner.operation.get('done') == 1)
-            tap('componentPlanCancel')
-            wait('cancel returns to an idle catalog', lambda: not owner.workBusy and not owner.loading
-                 and owner.operation['state'] == 'cancelled')
-    print(f'PASS {width}: required model, volume estimate, optional components, draft-preserving fallback and cancel')
+            tap('operationSecondary')
+            wait('cancel stops the owned component operation', lambda: not owner.workBusy and not owner.loading
+                 and owner.operation.get('state') == 'cancelled')
+    print(f'PASS {width}: component plan, storage volume, draft-preserving fallback and cancellation')
 
 
 def generate_inputs(folder, job):
@@ -223,66 +184,34 @@ def generate_inputs(folder, job):
 
 def video_flow(job, source, mixdown, silent):
     owner.navigate('video_mixdown')
-    video.chooseFile('sourceVideo', file_url(silent))
-    tap('videoGeneratePreview')
-    wait('silent original has a decoded frame', lambda: video.view['previewTime'] == 0 and not video.view['busy'])
-    assert QUrl(video.view['preview']).isLocalFile()
-    assert not video.view['mixdownAvailable'] and not video.view['canRender']
+    video.pick('video_path', file_url(silent))
+    wait('silent original was probed', lambda: not video.view['busy'] and video.view['video_info'])
+    assert not visual('deliveryExportMp4').isEnabled()
+    video.frame(.25, False)
+    wait('silent original frame decodes', lambda: not video.view['busy'] and video.view['cover_preview'])
+    assert QUrl(video.view['cover_preview']).isLocalFile()
 
     atomic_json(job / 'request.json', {'source_kind': 'local', 'source_title': '夜色'})
-    atomic_json(job / 'status.json', {'state': 'done'})
-    atomic_json(job / 'task.json', {'name': '练习 · 夜色'})
-    task_contract.bind(job, 'mixdown', mixdown, dependencies=[])
-    task_contract.register(job, [{'path': source, 'role': 'source_video'}], 'download', parents=())
-    owner.navigate('results')
-    wait('verified task handoff ready', lambda: owner.taskPrimaryAction['kind'] == 'video_mixdown')
-    tap('taskPrimaryAction')
-    wait('verified inputs and fresh frame state', lambda: owner.route == 'video_mixdown'
-         and video.view['mixdown'] == str(mixdown) and not video.view['busy'])
-    assert video.view['sourceVideo'] == str(source) and video.view['previewTime'] is None
-    tap('videoFooterPrimary')  # Analyze, from the fixed footer.
-    wait('actual audio correlation', lambda: video.view['canAdoptSuggestion'])
-    assert abs(float(video._alignment['offset_seconds']) - 1) <= .02, video._alignment
-    tap('videoAdoptSuggestion')
-    wait('explicit signed offset accepted', lambda: not video.view['autoAlign'] and not video.view['busy'])
-    assert abs(video.view['offset'] - 1) <= .02
-    tap('videoOffset')
-    QTest.keyClick(window, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
-    for key in (Qt.Key.Key_0, Qt.Key.Key_Period, Qt.Key.Key_7, Qt.Key.Key_5):
-        QTest.keyClick(window, key)
-    QTest.keyClick(window, Qt.Key.Key_Return)
-    wait('keyboard edit updates the adopted value without changing analysis',
-         lambda: video.view['offset'] == .75 and abs(video.view['alignmentOffset'] - 1) <= .02)
-    tap('videoGeneratePreview')
-    wait('static frame from task source', lambda: video.view['previewTime'] == 0 and not video.view['busy'])
-    frame = visual('videoPreview')
-    wait('image displayed by Quick', lambda: frame.property('paintedHeight') > 50)
-    assert frame.height() >= 290 * scale / 100, (frame.width(), frame.height())
-    assert_on_screen(frame, 3, 3)
-    assert_on_screen(frame, frame.width() - 3, frame.height() - 3)
-    for name in ('videoAdoptedOffset', 'videoOffset', 'videoFooterPrimary', 'videoOutputOptionsToggle'):
-        control = visual(name)
-        assert_on_screen(control, 6, control.height() / 2)
-    geometry.update({'previewPx': [round(frame.width()), round(frame.height())],
-                     'paintedFramePx': [round(frame.property('paintedWidth')), round(frame.property('paintedHeight'))]})
-    capture('video-frame-alignment')
-    tap('videoFooterPrimary')  # Render.
-    wait('actual output verified and ready to register', lambda: video.view['canRegister'], timeout=45)
-    result = Path(video.view['result'])
+    update_project(job, {'source': {'media_path': str(source)}, 'mixdown': {'last_export_path': str(mixdown)}})
+    owner.songs._set_job(job, persist=False)
+    wait('current song reuses both inputs', lambda: not video.view['busy'] and video.view['video_path'] == str(source))
+    assert video.view['mix_audio_path'] == str(mixdown)
+    assert visual('deliveryVideoPanel').width() > 400 and visual('deliveryPublicationPanel').width() > 400
+    video.align()
+    wait('actual correlation accepted', lambda: not video.view['busy'] and video.view['offset_ms'] != 0)
+    assert abs(video.view['offset_ms'] - 1000) <= 20, video.view
+    video.edit('offset_ms', 750)
+    assert video.view['offset_ms'] == 750
+    before = file_hash(source), file_hash(mixdown)
+    tap('deliveryExportMp4')
+    wait('actual MP4 written', lambda: not video.view['busy'] and video.view['last_mp4_path'], timeout=45)
+    result = Path(video.view['last_mp4_path'])
     assert result.is_file() and result.stat().st_size > 1000
-    assert file_hash(result) == video.view['resultSha256']
-    assert video.view['receipt']['alignment']['offset_seconds'] == video.view['offset']
-    tap('videoFooterPrimary')  # Register.
-    wait('same output is eligible to hand off to publication', lambda: video.view['canPublish'])
-    assert visual('videoResultState').property('text') == owner.text('已登记')
-    capture('video-registered')
-    tap('videoFooterPrimary')  # Local transfer to the publication workspace.
-    wait('publication handoff', lambda: owner.route == 'publishing')
-    owner.navigate('video_mixdown')
-    video.setOption('offset', .5)
-    assert video.view['resultStale'] and result.is_file()
-    assert not video.view['canPublish'] and not video.view['canRegister']
-    print(f'PASS {width}: silent-frame support, verified handoff, measured alignment, render, register, publish transfer and stale guard')
+    assert (file_hash(source), file_hash(mixdown)) == before
+    saved = read_project(job)['delivery']
+    assert saved['offset_ms'] == 750 and Path(saved['last_mp4_path']).name == result.name
+    assert '已导出' in video.view['message']
+    print(f'PASS {width}: silent-frame decoding, current song inputs, measured offset and real MP4 export')
 
 
 (ROOT / 'jobs').mkdir(exist_ok=True)

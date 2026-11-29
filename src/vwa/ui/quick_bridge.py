@@ -599,7 +599,7 @@ class QuickBridge(QObject):
             view = delivery.view
             operations.append({'label': '交付 · 正在处理' if view['busy'] else '交付 · 已打开的文件',
                                'paths': tuple(view.get(key) for key in (
-                                   'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_path'))})
+                                   'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_dir'))})
         return _task_reference_groups(
             mixdown=mixdown, mixdown_tracks=tracks, tuning=tuning, preparation=preparation,
             operations=operations, chorus_paths=chorus.source_paths if chorus is not None else (),

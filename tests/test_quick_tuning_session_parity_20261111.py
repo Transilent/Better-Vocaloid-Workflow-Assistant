@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
         'style_detail': {'onset': .44}, 'style_pitch': True,
         'dynamics_strength': .74, 'expression_density': 'dense',
         'reference_dynamics': True, 'reference_sources': [{'track_index': 9, 'path': 'private.wav'}],
-        'reference_calibration': 'private/calibration.json', 'retained_project': 'private/old.svp',
+        'retained_project': 'private/old.svp',
         'track_indices': [42], 'style_scope': 'custom', 'unknown_future_key': 'ignored'}}}
     legacy_tune = QuickTuning(None, WorkerLane(None, 'quick-tuning-legacy'), root=root / 'state-legacy')
     with patch.object(quick_tuning_module, 'workspace_state', return_value=legacy_state):
@@ -190,11 +190,11 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     assert legacy_tune.view['expressionMode'] == 'preserve'
     assert legacy_tune._options['reference_sources'] == []
     assert legacy_tune._options['retained_sources'] == []
-    assert legacy_tune._options['reference_calibration'] is None
     assert legacy_tune._options['retained_project'] is None
     assert legacy_tune._options['track_indices'] is None
     assert '可移植调音偏好' in legacy_tune.view['message']
 
+    location_tune._clear_recovery_marker(location_tune._owned_recovery_marker)
     draft_tune = QuickTuning(None, WorkerLane(None, 'quick-tuning-draft-priority'), root=root / 'state-location')
     with patch.object(quick_tuning_module, 'workspace_state', return_value=legacy_state):
         draft_tune.chooseProject(QUrl.fromLocalFile(str(location_source)))
@@ -299,21 +299,16 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
 
     qml_path = APP / 'src/quick_ui/TuningPage.qml'
     qml = qml_path.read_text(encoding='utf-8')
-    for marker in ('tuningResumeSession', 'tuningReloadProject', 'tuningChooseSessionLocation',
-                   'tuningEditorFocus', 'tuningOpenTask', 'reloadLatestTuningDraft',
-                   'saveTuningDraftRevision', 'onUndoRequested', 'onRedoRequested',
-                   'onDeleteRequested', 'onEscapeRequested'):
+    for marker in ('tuningDraftReviewDialog', 'tuningRestoreDraft', 'tuningReviewOriginal',
+                   'tuningViewportStrip', 'chooseProject', 'exportStudioProject'):
         assert marker in qml, marker
-    assert 'sequence: "F11"' not in qml
     assert 'showFullScreen' not in qml
+    assert 'showPlayhead: false' in qml and 'enableAudioTransport: false' in qml
     canvas = (APP / 'src/quick_ui/core/CoreTimelineCanvas.qml').read_text(encoding='utf-8')
     assert all(key in canvas for key in ('Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z'))
-    assert 'focusBlocksEditorShortcut' in qml
-    assert 'page.Window.activeFocusItem' in qml
-    assert 'TextInput' in qml and 'SpinBox' in qml and 'ComboBox' in qml
     main_qml = (APP / 'src/quick_ui/Main.qml').read_text(encoding='utf-8')
     window_modes = (APP / 'src/vwa/ui/quick_window_modes.py').read_text(encoding='utf-8')
-    assert 'Qt.WindowMaximizeButtonHint' in main_qml
+    assert 'Qt.FramelessWindowHint' not in main_qml
     assert 'native maximize, restore and move' in window_modes
     for kind in ('tuning-loading-session', 'tuning-draft-reload', 'tuning-draft-save',
                  'tuning-task-picker-scan', 'tuning-task-picker-detail', 'tuning-task-picker-load'):

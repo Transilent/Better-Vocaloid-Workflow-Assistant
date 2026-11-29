@@ -1,19 +1,19 @@
 """Exercise Quick draft recovery and component verification."""
 from copy import deepcopy
-import json
 import os
 from pathlib import Path
 import tempfile
 import time
+from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 
-from vwa.app.common import ROOT, atomic_json
+from vwa.app.common import ROOT, atomic_json, file_hash
 from vwa.ui.quick_app import create_workspace
 from vwa.ui.quick_tuning import QuickTuning
 from vwa.ui.quick_work import WorkerLane
-from vwa.state.project_state import PROJECT_FILE, song_directory
+from vwa.state.project_state import PROJECT_FILE
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use an isolated test application'
@@ -96,35 +96,37 @@ try:
         source_hash = file_hash(source)
         bridge.navigate('tuning')
         tune.chooseProject(url(source))
-        other.chooseProject(url(source))
-        wait('two editors open the song', lambda: tune.project and other.project and not (bridge.workBusy or lane.kind))
+        wait('current project loaded', lambda: tune.project and not bridge.workBusy)
         tune.setStyle('gentle')
         tune.setStyleStrength(.76)
-        wait('the latest edit is saved', lambda: not tune._dirty)
-        snapshot = tune._drafts.read(tune.project)
+        wait('latest edit autosaves', lambda: not tune._dirty)
+        snapshot = tune._drafts.read(tune.project, source=source)
         expect('autosave writes the project manifest', Path(snapshot['path']).name == PROJECT_FILE)
-        expect('the original score is untouched', file_hash(source) == source_hash)
-        other.chooseProject(url(source))
-        wait('reopened editor reads saved style', lambda: not lane.kind and other.view['styleStrength'] == .76)
-        expect('editing continues without a conflict dialog', not tune.view['draftConflict'])
+        expect('original score bytes unchanged', file_hash(source) == source_hash)
 
-        bridge.setPreparationField('voice_mode', 'dual')
-        bridge.setPreparationField('separator_model', 'roformer')
-        bridge.navigate('components')
-        wait('component catalog loads actual local facts', lambda: not bridge.loading and bridge.componentModel.rowCount())
-        expect('current preparation choices reach component page',
-               'BS-RoFormer' in bridge.componentTaskPlan['summary']
-               and 'BS-RoFormer' in find('componentTaskPlan').property('text'))
-        bridge.selectComponent('expression')
-        tick()
-        expect('component detail shows verified WORLD installation bytes',
-               bridge.selected['status'] == 'ready' and bridge.selected['installed_bytes'] > 0
-               and '0.3.5' in find('componentHealth').property('text'))
-        click('verifyComponent')
-        wait('full WORLD verification feeds its actual receipt to component page',
-             lambda: not bridge.workBusy and bridge.selected.get('last_check', {}).get('verified'))
-        expect('verification result is visible', find('componentLastVerification').property('visible'))
-        assert window.grabWindow().save(str(proof / f'component-verification-{viewport[0]}.png'))
+        # The second editor sees the unclean-shutdown marker left by the first.
+        other.chooseProject(url(source))
+        wait('recovery review offered', lambda: not lane.kind and other.view['draftReview'])
+        other.resolveDraftRecovery(True)
+        wait('review restores saved style', lambda: not lane.kind and other.view['styleStrength'] == .76)
+        expect('resolved review cleared', not other.view['draftReview'])
+
+        from vwa.app import component_operations
+        builtin = component_operations._row('builtin', 'ready', detail='fixture', can_use=True, model='dual')
+        world = component_operations._row('expression', 'ready', detail='fixture', can_verify=True, installed=192)
+        with patch.object(component_operations, 'catalog', return_value=[builtin, world]):
+            bridge.navigate('components')
+            wait('component catalog loads into Master-Detail',
+                 lambda: not bridge.loading and bridge.componentModel.rowCount() == 2)
+            click('componentRow_expression')
+            expect('selected detail reflects installed bytes',
+                   bridge.selectedId == 'expression' and bridge.selected['installed_bytes'] == 192
+                   and find('componentDetail').isVisible())
+            with patch.object(component_operations, 'verify', return_value={'state': 'verified', 'verified': True}) as verify:
+                bridge.verifySelected()
+                wait('verification receipt reaches selected detail',
+                     lambda: not bridge.workBusy and bridge.selected.get('last_check', {}).get('verified'))
+                assert verify.call_args.args[0] == 'expression'
         expect('no Quick runtime warnings', not warnings)
         print('Quick draft and component capabilities passed', viewport, flush=True)
 finally:

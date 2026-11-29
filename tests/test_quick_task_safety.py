@@ -50,17 +50,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-task-safety-') 
         mixdown=SimpleNamespace(view={'job': str(job_a), 'playing': True, 'busy': False}),
         mixdown_tracks=[{'path': str(audio_a)}],
         tuning=SimpleNamespace(view={'job': str(job_a), 'source': str(job_a / 'exports/a.svp')}),
-        video=SimpleNamespace(view={'job': str(job_b), 'mixdown': str(audio_b)}),
-        publication=SimpleNamespace(view={'job': str(job_a / 'external.svp')}),
-        calibration=SimpleNamespace(view={'job': str(job_a), 'project': str(job_a / 'cal.svp')}),
-        subtitles=SimpleNamespace(view={'taskJobId': str(job_b), 'sourcePath': str(audio_b)}),
-        subtitle_drafts={
-            'midi': {'_task_job_id': str(job_a), '_source_path': str(audio_a)},
-            'lrc': {'_source_path': str(job_a / 'subs/lyrics.lrc')},
-            'netease': {'_task_job_id': str(job_b), '_source_path': ''},
-        },
         preparation={'job': str(job_a)},
-        operation={'label': '任务产物 · 正在核验', 'paths': [str(job_a)]},
+        operations=[
+            {'label': '任务产物 · 正在核验', 'paths': [str(job_a)]},
+            {'label': '交付 · 已打开的文件', 'paths': [str(audio_b)]},
+        ],
         chorus_paths=(str(audio_a),),
     )
     signature = QuickBridge._task_safety_signature(job_a, groups, [])
@@ -73,18 +67,23 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-task-safety-') 
     labels_a = {row['label'] for row in blockers_a}
     assert '简易混音 · 正在播放' in labels_a
     assert '调音 · 已载入' in labels_a
-    assert '声库校准 · 已载入' in labels_a
-    assert '字幕工具 · MIDI 草稿' in labels_a
-    assert '字幕工具 · LRC 草稿' in labels_a
     assert '准备任务 · 正在运行' in labels_a
     assert '任务产物 · 正在核验' in labels_a
     assert '修音工作台 · 已载入' in labels_a
     blockers_b = quick_results.task_reference_blockers(job_b, groups)
     labels_b = {row['label'] for row in blockers_b}
-    assert '视频 · 已载入' in labels_b and '字幕工具 · 已载入来源' in labels_b
-    assert '字幕工具 · NETEASE 草稿' in labels_b
-    assert not any('midi' in row['label'].casefold() for row in blockers_b)
+    assert labels_b == {'交付 · 已打开的文件'}
     assert quick_results.task_reference_blockers(job_c, groups) == []
+
+    pack = job_b / 'delivery/pack'
+    delivery = SimpleNamespace(view={'busy': False, 'last_pack_dir': str(pack)})
+    bridge = SimpleNamespace(
+        loaded_panel=lambda name: delivery if name == 'delivery' else None,
+        preparationBusy=False, _work_task_lock=None, _detail_job_id='', _task_mutation_job='',
+    )
+    live = QuickBridge._task_reference_groups(bridge)
+    assert quick_results.task_reference_blockers(job_a, live) == []
+    assert quick_results.task_reference_blockers(job_b, live)[0]['paths'] == [str(pack)]
 
     base = {capability: True for capability in quick_results.TASK_MUTATION_CAPABILITIES}
     base.update(canResume=True, canReprocess=True, canDispatch=True, canRead=True)
@@ -160,8 +159,4 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-task-safety-') 
 
 assert callable(getattr(QuickBridge, '_schedule_task_safety', None))
 assert callable(getattr(QuickBridge, '_hold_tuning_handoff_lock', None))
-# Verify subtitle_drafts safety group behavior directly instead of grepping private field names.
-draft_groups = _task_reference_groups(subtitle_drafts={'srt': {'_task_job_id': str(APP / 'jobs/demo')}})
-assert any('SRT' in g['label'] and g['paths'] for g in draft_groups), draft_groups
-
-print('PASS: task-scoped blockers including chorus, cached edges, dormant drafts and editor handoff guard')
+print('PASS: current task blockers, cache/deletion safety and external editor handoff')

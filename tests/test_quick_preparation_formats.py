@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import tempfile
 import wave
+from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from vwa.app.common import ROOT, atomic_json, workspace_state
+from vwa.app.common import ROOT, workspace_state
+from vwa.state.ui_state import save_ui_state
 from vwa.app.operation_diagnostics import close_journal
 from vwa.preparation.pipeline import planned_steps
 from vwa.preparation.preparation_commands import PreparationDraft, create_from_draft, restore_draft_settings
@@ -22,41 +24,44 @@ app.setQuitOnLastWindowClosed(False)
 work = ROOT / 'work'
 
 
-def check_at(viewport, scale, directory):
+@patch('vwa.app.feature_components.status', return_value={'ready': True})
+def check_at(viewport, scale, directory, _status):
     # A saved installation with project export disabled is a supported choice.
     # The first click must enable the selected format and persist the new choice.
-    atomic_json(ROOT / 'cache/workspace.json', {'quick_preparation': {'version': 1, 'options': {
+    save_ui_state({'quick_preparation': {'version': 1, 'options': {
         'target': 'midi', 'project_export_enabled': False, 'project_formats': [],
         'audio_export_enabled': True, 'audio_formats': ['wav']
-    }}})
+    }}}, ROOT)
     source = directory / '回归音频.wav'
     with wave.open(str(source), 'wb') as stream:
         stream.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
         stream.writeframes(bytes(32000))
     engine, window, bridge, modes = create_workspace(app, viewport=viewport, scale=scale)
 
-    def find(*, name='', label=''):
+    def find(*, name='', label='', field=''):
         queue = [window.contentItem()]
         while queue:
             item = queue.pop()
+            if not hasattr(item, 'childItems'):
+                continue
             if item.isVisible() and ((name and item.objectName() == name) or
+                    (field and item.property('fieldLabel') == field) or
                     (label and item.property('text') == label
-                     and item.metaObject().indexOfProperty('checkState') >= 0)):
+                     and item.metaObject().indexOfProperty('checked') >= 0)):
                 return item
             queue.extend(item.childItems())
         raise AssertionError((name, label, viewport))
 
     try:
-        # A saved target must be shown by the ComboBox before the first user
-        # edit, not left at the model's first item.
+        # The selected target is restored before the first edit.
         QTest.qWait(120)
-        assert find(name='workTarget').property('currentValue') == bridge.preparation['target']
+        assert find(name='preparationTarget').property('currentIndex') == 0
+        assert bridge.preparation['target'] == 'midi'
         bridge.chooseMusic(QUrl.fromLocalFile(str(source)))
         bridge.setPreparationField('output_directory', str(directory / 'tasks'))
         assert bridge.preparation['project_formats'] == []
         QTest.qWait(60)
-        scroll = find(name='preparationContentScroll')
-        flick = scroll.property('contentItem')
+        flick = find(name='preparationForm').parentItem().parentItem()
 
         def click(item):
             center = QPointF(item.width() / 2, item.height() / 2)
@@ -69,9 +74,6 @@ def check_at(viewport, scale, directory):
             assert item.isEnabled() and 0 < local.y() < flick.height(), (point, viewport)
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
             app.processEvents()
-
-        click(find(name='preparationOutputOptions'))
-        QTest.qWait(35)
 
         def toggle(label, field, expected):
             box = find(label=label)
@@ -86,7 +88,8 @@ def check_at(viewport, scale, directory):
         toggle('USTX', 'project_formats', ['ustx'])
         toggle('SVP', 'project_formats', ['ustx', 'svp'])
         toggle('VSQX', 'project_formats', ['ustx', 'vsqx', 'svp'])
-        toggle('FLAC', 'audio_formats', ['wav', 'flac'])
+        bridge.setPreparationExportFormat('audio_formats', 'flac', True)
+        assert bridge.preparation['audio_formats'] == ['wav', 'flac']
 
         task = create_from_draft(bridge.state.draft)
         request = json.loads((task / 'request.json').read_text(encoding='utf-8'))
@@ -96,7 +99,7 @@ def check_at(viewport, scale, directory):
         assert request['audio_formats'] == ['wav', 'flac'] and request['audio_export_enabled']
         assert restore_draft_settings(PreparationDraft()).preferences()['project_formats'] == request['project_formats']
 
-        language = find(name='lyricsLanguage')
+        language = find(field='歌词语言')
         language.forceActiveFocus()
         QTest.keyClick(window, Qt.Key.Key_Down)
         QTest.keyClick(window, Qt.Key.Key_Down)
@@ -109,11 +112,12 @@ def check_at(viewport, scale, directory):
         assert find(label='VSQX').isEnabled() and find(label='VSQX').property('checked')
         assert restore_draft_settings(PreparationDraft()).preferences()['language'] == 'en'
 
-        toggle('FLAC', 'audio_formats', ['wav'])
+        bridge.setPreparationExportFormat('audio_formats', 'flac', False)
+        assert bridge.preparation['audio_formats'] == ['wav']
         toggle('VSQX', 'project_formats', ['ustx', 'svp'])
         toggle('SVP', 'project_formats', ['ustx'])
         toggle('USTX', 'project_formats', [])
-        assert find(name='preparationProjectFormatHint').isVisible()
+        assert not any(find(label=label).property('checked') for label in ('SVP', 'USTX', 'VSQX'))
         task = create_from_draft(bridge.state.draft)
         request = json.loads((task / 'request.json').read_text(encoding='utf-8'))
         steps, _, _ = planned_steps(request)
