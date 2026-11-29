@@ -73,10 +73,31 @@ ApplicationWindow {
         && row.action !== "verify") || ({})
     readonly property bool mixAway: status.mixPlaying && !status.mixLoading && controller.route !== "audio_mixdown"
     readonly property bool chorusAway: status.chorusPlaying && controller.route !== "chorus"
-    readonly property var awayOperation: activities.find(row => row.route
-        && !sameSection(row.route, controller.route)) || ({})
-    readonly property bool previewAway: status.mixLoading && controller.route !== "audio_mixdown"
-    readonly property bool transportPage: ["processing", "chorus", "audio_mixdown"].includes(workPage) && !stageTool
+    readonly property var foregroundOperation: {
+        const cancellable = activities.filter(row => row.canCancel)
+        const candidates = cancellable.length ? cancellable : activities
+        return candidates.find(row => sameSection(row.route, controller.route)) || candidates[0] || ({})
+    }
+    readonly property bool previewLoading: status.mixLoading
+    readonly property bool previewAway: previewLoading && controller.route !== "audio_mixdown"
+    readonly property bool transportPage: ["processing", "chorus", "audio_mixdown", "video_mixdown", "publishing"]
+        .includes(workPage) && !stageTool
+    readonly property string shellNotice: issue.id ? "" : controller.notice
+    readonly property int operationCount: activities.length + (previewLoading ? 1 : 0)
+    property double previewStartedAt: 0
+    property int previewElapsed: 0
+    onPreviewLoadingChanged: {
+        previewStartedAt = previewLoading ? Date.now() : 0
+        previewElapsed = 0
+    }
+    function elapsedText(seconds) {
+        const minutes = Math.floor(seconds / 60)
+        return t("已用时 {0}").replace("{0}", String(minutes).padStart(2, "0")
+            + ":" + String(seconds % 60).padStart(2, "0"))
+    }
+    function diagnosticsLabel() {
+        return operationCount > 1 ? t("{0} 项操作").replace("{0}", operationCount) : t("本机诊断")
+    }
     readonly property bool componentBusy: !!componentDownload.id
     readonly property string componentState: componentBusy ? "running"
         : status.catalogError || (status.missingRequired && status.catalogLoaded) ? "error"
@@ -118,7 +139,6 @@ ApplicationWindow {
     }
     function go(route) {
         songPopover.close()
-        activityPopover.close()
         spotlight.close()
         controller.navigate(route)
     }
@@ -150,12 +170,7 @@ ApplicationWindow {
             hidden.shift().visited = false
     }
     function openProgress(operation) {
-        const step = pipeline.find(item => sameSection(operation.route, item.route))
-        if (step) {
-            if (stageTool) controller.navigate(workPage)
-            focusedStage = step.stage
-            drawerRequested = true
-        } else if (operation.route === "components" || operation.kind === "component") {
+        if (operation.route === "components") {
             if (stageTool !== "components") setTool("components")
         } else if (operation.route) {
             go(operation.route)
@@ -207,7 +222,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !!window.stageTool && !songPopover.visible && !activityPopover.visible
+        enabled: !!window.stageTool && !songPopover.visible
             && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
         onActivated: window.controller.navigate(window.workPage)
     }
@@ -292,7 +307,7 @@ ApplicationWindow {
                 glyph: window.mixAway ? "headphones" : "activity"
                 status: window.mixAway ? "ready" : "running"
                 text: window.mixAway ? window.t("混音正在播放") : window.t("正在下载模型")
-                onClicked: activityPopover.visible ? activityPopover.close() : activityPopover.open()
+                onClicked: window.controller.support.showDiagnostics()
             }
             UiStatusIconAtom {
                 objectName: "shellModelsButton"
@@ -505,67 +520,6 @@ ApplicationWindow {
                         visible: !!text; text: modelData.key || ""
                         theme: window.tokens
                         anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-            }
-        }
-    }
-
-    Popup {
-        id: activityPopover
-        objectName: "shellActivityPopover"
-        parent: Overlay.overlay
-        x: Math.max(0, Math.min(activityButton.mapToItem(parent, 0, 0).x, parent.width - width - 12))
-        y: topBar.height + 4
-        width: 340
-        padding: 12
-        focus: true
-        background: Rectangle { color: theme.bgSurface; radius: theme.radiusLg; border.color: theme.lineSubtle }
-
-        contentItem: ColumnLayout {
-            spacing: 8
-            UiSettingRow {
-                Layout.fillWidth: true
-                visible: window.mixAway
-                theme: window.tokens
-                title: window.t("混音正在播放")
-                action: UiButton {
-                    implicitWidth: 90
-                    theme: window.tokens
-                    leadingGlyph: "pause"
-                    text: window.t("暂停")
-                    onClicked: window.controller.pauseBackgroundMix()
-                }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: window.componentBusy
-                Label {
-                    Layout.fillWidth: true
-                    text: window.modelSummary()
-                    wrapMode: Text.Wrap
-                    font.family: theme.uiFont
-                    font.pixelSize: theme.fontBody
-                }
-                UiProgressBar {
-                    Layout.fillWidth: true
-                    theme: window.tokens
-                    indeterminate: !window.componentDownload.total
-                    value: window.componentDownload.fraction || 0
-                }
-                RowLayout {
-                    UiButton {
-                        theme: window.tokens
-                        quiet: true
-                        enabled: window.componentBusy && !!window.componentDownload.canCancel && !window.componentDownload.cancelling
-                        text: window.t("取消下载")
-                        onClicked: window.controller.cancelActiveOperation(window.componentDownload.id)
-                    }
-                    UiButton {
-                        theme: window.tokens
-                        quiet: true
-                        text: window.t("查看模型")
-                        onClicked: { activityPopover.close(); window.setTool("components") }
                     }
                 }
             }
@@ -854,16 +808,24 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        interval: 1000
+        running: window.previewLoading
+        repeat: true
+        onTriggered: window.previewElapsed = Math.max(0, Math.floor((Date.now() - window.previewStartedAt) / 1000))
+    }
+
     Rectangle {
         id: island
         objectName: "shellActivityIsland"
         z: 40
         anchors.bottom: shellBody.bottom
-        anchors.bottomMargin: window.transportPage ? 52 : 14
+        anchors.bottomMargin: window.transportPage ? 56 : 14
         x: shellBody.x + (stage.width - width) / 2
         width: Math.min(stage.width - 24, islandBody.implicitWidth + 24)
         height: islandBody.implicitHeight + 16
-        visible: window.mixAway || window.chorusAway || !!window.awayOperation.id || window.previewAway || !!window.issue.id
+        visible: window.mixAway || window.chorusAway || window.operationCount > 0
+            || !!window.issue.id || !!window.shellNotice
         radius: 14
         color: theme.bgSurface
         border.color: theme.selectedLine
@@ -876,7 +838,6 @@ ApplicationWindow {
             anchors.fill: parent; anchors.margins: 8; anchors.leftMargin: 12; anchors.rightMargin: 12
             spacing: 5
             IslandRow {
-                id: mixIsland
                 visible: window.mixAway
                 title: window.t("混音正在后台试听")
                 tone: "ready"
@@ -886,7 +847,6 @@ ApplicationWindow {
                 onSecondary: window.controller.pauseBackgroundMix()
             }
             IslandRow {
-                id: chorusIsland
                 visible: window.chorusAway
                 title: window.t("人声修音正在后台试听")
                 tone: "ready"
@@ -896,33 +856,53 @@ ApplicationWindow {
                 onSecondary: window.controller.pauseBackgroundChorus()
             }
             IslandRow {
-                id: taskIsland
                 objectName: "shellBackgroundTask"
-                readonly property var task: window.awayOperation
-                visible: !!task.id || window.previewAway
-                title: task.kind === "preparation" ? window.t("正在准备歌曲")
-                    : task.id ? task.label : window.t("正在准备混音试听")
-                detail: task.timing || ""
+                readonly property var task: window.foregroundOperation
+                visible: !!task.id
+                controlPrefix: "operation"
+                title: [task.label, task.stepCount ? window.t("步骤 {0}").replace("{0}", task.stepCount) : "",
+                        task.cancelling ? task.detail : (task.stepTitle || task.detail) === task.label
+                            ? "" : task.stepTitle || task.detail].filter(Boolean).join(" · ")
+                detail: [task.timing, task.stepCount || (task.unit !== "fraction" ? task.count : ""),
+                         task.total ? Math.round(100 * task.fraction) + "%" : "", task.remaining]
+                    .filter(Boolean).join(" · ")
                 tone: "running"
                 showProgress: true
                 fraction: task.total ? task.fraction : -1
-                primaryLabel: task.id ? window.t("查看进度") : window.t("返回混音")
-                secondaryLabel: !task.id || task.canCancel ? window.t("取消") : ""
+                diagnosticLabel: window.diagnosticsLabel()
+                primaryLabel: task.route && !window.sameSection(task.route, window.controller.route)
+                    ? window.t("查看进度") : ""
+                secondaryLabel: task.canCancel ? window.t("取消") : ""
                 secondaryEnabled: !task.cancelling
-                onPrimary: task.id ? window.openProgress(task) : window.go("audio_mixdown")
-                onSecondary: task.id ? window.controller.cancelActiveOperation(task.id)
-                                       : window.controller.cancelBackgroundMixPreview()
+                onPrimary: window.openProgress(task)
+                onSecondary: window.controller.cancelActiveOperation(task.id)
             }
             IslandRow {
-                id: issueIsland
-                visible: !!window.issue.id
-                title: window.issue.title || ""
+                objectName: "shellMixPreviewActivity"
+                visible: window.previewLoading
+                controlPrefix: "preview"
+                title: window.t("正在准备混音试听")
+                detail: window.elapsedText(window.previewElapsed)
+                tone: "running"
+                showProgress: !window.foregroundOperation.id
+                diagnosticLabel: window.foregroundOperation.id ? "" : window.diagnosticsLabel()
+                primaryLabel: window.previewAway ? window.t("查看进度") : ""
+                secondaryLabel: window.t("取消")
+                onPrimary: window.go("audio_mixdown")
+                onSecondary: window.controller.cancelBackgroundMixPreview()
+            }
+            IslandRow {
+                visible: !!window.issue.id || (!!window.shellNotice && !window.operationCount)
+                controlPrefix: "issue"
+                title: window.issue.title || window.shellNotice
                 detail: window.issue.hint || ""
-                tone: "error"
-                primaryLabel: window.issue.route ? window.t("查看工作区") : ""
+                tone: window.issue.id ? "error" : "ready"
+                diagnosticLabel: window.t("本机诊断")
+                primaryLabel: window.issue.route && !window.sameSection(window.issue.route, window.controller.route)
+                    ? window.t("查看工作区") : ""
                 secondaryLabel: window.t("关闭")
-                onPrimary: window.go(window.issue.route)
-                onSecondary: window.controller.dismissOperationIssue(window.issue.id)
+                onPrimary: window.openProgress(window.issue)
+                onSecondary: window.controller.dismissOperationIssue(window.issue.id || "")
             }
         }
     }
@@ -932,6 +912,8 @@ ApplicationWindow {
         property string title
         property string detail
         property string tone
+        property string controlPrefix: ""
+        property string diagnosticLabel: ""
         property string primaryLabel
         property string secondaryLabel
         property bool secondaryEnabled: true
@@ -947,41 +929,52 @@ ApplicationWindow {
         }
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.preferredWidth: 268
+            Layout.preferredWidth: islandRow.showProgress ? 430 : 285
             Layout.minimumWidth: 110
             spacing: 3
             Label {
                 Layout.fillWidth: true
-                id: activityTitle
+                objectName: islandRow.controlPrefix + "Headline"
                 text: islandRow.title; color: theme.text; font.pixelSize: 13
                 HoverHandler { id: islandTitleHover }
                 ToolTip.visible: islandTitleHover.hovered && truncated
                 ToolTip.delay: 500
                 ToolTip.text: text
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
                 Accessible.description: islandRow.detail
             }
             Label {
                 visible: !!text
                 Layout.fillWidth: true
+                objectName: islandRow.controlPrefix + "Timing"
                 text: islandRow.detail; color: theme.muted; font.pixelSize: 12
+                font.family: islandRow.showProgress ? theme.monoFont : theme.uiFont
                 wrapMode: Text.Wrap
             }
             UiProgressBar {
                 visible: islandRow.showProgress
                 Layout.fillWidth: true
                 theme: window.tokens
+                objectName: islandRow.controlPrefix + "Progress"
                 indeterminate: islandRow.fraction < 0
                 value: Math.max(0, islandRow.fraction)
             }
         }
         UiButton {
+            objectName: islandRow.controlPrefix + "Diagnostics"
+            visible: !!text
+            theme: window.tokens; quiet: true; leadingGlyph: "activity"; text: islandRow.diagnosticLabel
+            onClicked: window.controller.support.showDiagnostics()
+        }
+        UiButton {
+            objectName: islandRow.controlPrefix + "Secondary"
             visible: !!text; enabled: islandRow.secondaryEnabled
             theme: window.tokens; quiet: true; text: islandRow.secondaryLabel
             onClicked: islandRow.secondary()
         }
         UiButton {
-            visible: !!text; theme: window.tokens; primary: true; text: islandRow.primaryLabel
+            objectName: islandRow.controlPrefix + "Primary"
+            visible: !!text; theme: window.tokens; text: islandRow.primaryLabel
             onClicked: islandRow.primary()
         }
     }

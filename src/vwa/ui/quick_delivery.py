@@ -48,7 +48,6 @@ class QuickDelivery(QObject):
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
         worker.changed.connect(self.changed)
-        worker.activityChanged.connect(self.changed)
         self._reload()
 
     @Property('QVariantMap', notify=changed)
@@ -56,13 +55,7 @@ class QuickDelivery(QObject):
         from vwa.state.project_state import STAGES
         draft = {**STAGES['delivery'], **self.draft}
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
-        operation = self.worker.activity
-        progress = {}
-        if operation.get('kind') in ('delivery-align', 'delivery-export'):
-            progress = {'label': tr(operation.get('detail') or operation.get('label', '')),
-                        'done': operation.get('done'), 'total': operation.get('total'),
-                        'action': operation['kind']}
-        return {**draft, 'progress': progress, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
+        return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
                 'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
                 'reference_bv': draft.get('reference_bv') or self.prepared_bv,

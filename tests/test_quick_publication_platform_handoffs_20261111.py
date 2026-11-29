@@ -47,8 +47,6 @@ class QuickDeliveryTests(unittest.TestCase):
 
         class Worker(QObject):
             changed = Signal()
-            activityChanged = Signal()
-            activity = {}
             kind = ''
 
         bridge = QObject()
@@ -66,12 +64,6 @@ class QuickDeliveryTests(unittest.TestCase):
         self.assertTrue(delivery.accept_handoff('publishing', '', [{'path': 'finished.mp4'}]))
         self.assertEqual(delivery.view['last_mp4_path'], 'finished.mp4')
 
-        worker.activity = {'kind': 'delivery-export', 'detail': '正在封装成品 MP4', 'done': .64, 'total': 1}
-        self.assertEqual(delivery.view['progress']['done'], .64)
-        worker.activity = {'kind': 'delivery-align', 'detail': '比较音画偏移', 'done': 3, 'total': 4}
-        self.assertEqual(delivery.view['progress']['total'], 4)
-        worker.activity = {'kind': 'delivery-probe'}
-        self.assertEqual(delivery.view['progress'], {})
         with tempfile.TemporaryDirectory() as directory:
             audio = Path(directory) / 'mix.wav'
             audio.touch()

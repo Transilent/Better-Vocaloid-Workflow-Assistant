@@ -21,6 +21,7 @@ class _Job:
     latest: object = None
     operation: dict = None
     started: float = 0.
+    stage_started: float = 0.
     last_progress: float = 0.
     last_event: float = 0.
     last_signal: float = 0.
@@ -84,7 +85,8 @@ class WorkerLane(QObject):
             return {}
         now = monotonic()
         return {**job.operation, **job.public, **job.measure, 'detail': job.detail, 'phase': job.stage,
-                'elapsed': int(now - job.started), 'quiet': int(now - job.last_progress),
+                'elapsed': int(now - job.started), 'stageElapsed': int(now - job.stage_started),
+                'quiet': int(now - job.last_progress),
                 'cancelling': job.stop.is_set(), 'label': describe(job.operation['kind'])[0]}
 
     def start(self, kind, work, finish, progress=None, *, label='', route='', facts=None, outcome=None):
@@ -95,7 +97,7 @@ class WorkerLane(QObject):
         operation = {'id': uuid4().hex[:12], 'kind': observed_kind,
                      'route': route or describe(observed_kind)[1]}
         job = _Job(kind, Event(), finish, progress, operation=operation, started=stamp,
-                   last_progress=stamp, last_event=stamp, detail=label, measure={}, public=dict(facts or {}),
+                   stage_started=stamp, last_progress=stamp, last_event=stamp, detail=label, measure={}, public=dict(facts or {}),
                    outcome=outcome)
         if self._journal is not None:
             self._journal.event('started', operation=operation, **job.public)
@@ -140,6 +142,8 @@ class WorkerLane(QObject):
             now = monotonic()
             phase_changed = (job.stage, measure.get('unit'), measure.get('total')) != (
                 job.signature[1] if job.signature else '', job.measure.get('unit'), job.measure.get('total'))
+            if phase_changed:
+                job.stage_started = now
             job.last_progress, job.signature, job.measure = now, changed, measure
             if phase_changed or now - job.last_signal >= .25:
                 job.last_signal = now

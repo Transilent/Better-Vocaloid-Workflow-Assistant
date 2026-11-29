@@ -188,7 +188,7 @@ def capture_52u(window, bridge, root, directory):
             island = find(window, 'shellActivityIsland')
             wait_for(island.isVisible, 'background work not shown for screenshot')
             QTest.qWait(70)
-            assert island.y() + island.height() == 848
+            assert island.y() + island.height() == 844
             save(theme, 'activity-island')
             bridge._work.cancel()
             task = find(window, 'shellBackgroundTask')
@@ -399,7 +399,7 @@ def main():
                 island = find(window, 'shellActivityIsland')
                 wait_for(island.isVisible, 'background task was not shown')
                 bridge.navigate('chorus')
-                assert window.height() - (island.y() + island.height()) == 52
+                assert window.height() - (island.y() + island.height()) == 56
                 bridge._work.cancel()
                 wait_for(lambda: not island.isVisible(), 'idle island did not hide')
                 bridge.navigate('processing')

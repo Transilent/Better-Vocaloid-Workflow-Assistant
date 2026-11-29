@@ -32,6 +32,18 @@ def _can_cancel(kind):
     return _task_actions.can_cancel(kind)
 
 
+_PREPARATION_STEP_LABELS = {
+    'metadata': '读取歌曲资料', 'download': '下载或导入素材', 'audio': '读取音频',
+    'separation': '分离人声与伴奏', 'midi': '扒谱与写入歌词',
+    'subtitles': '生成歌词文件', 'exports': '导出文件',
+}
+_ACTIVITY_LABELS = {
+    'preparation': '准备歌曲', 'delivery-align': '计算音画对齐',
+    'delivery-export': '封装导出 MP4', 'project-convert-inspect': '读取歌姬工程',
+    'project-convert-run': '互转歌姬工程', 'component-remove': '卸载组件',
+}
+
+
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'cancelled', 'interrupted'))
@@ -179,6 +191,7 @@ class QuickBridge(QObject):
         self.taskSafetyChanged.connect(self.taskPrimaryActionChanged)
         self.activityChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.taskPrimaryActionChanged)
+        self.preparationTaskChanged.connect(self.operationActivityChanged)
         from vwa.ui.quick_recovery import QuickRecoveryBridge
         self._recovery = QuickRecoveryBridge(self, None, None)
         self._recovery.toastRequested.connect(self.toastRequested)
@@ -206,6 +219,7 @@ class QuickBridge(QObject):
         self._exit_when_idle = False
         self._closed = False
         self._notice = ''
+        self._failure_detail = ''
         self._work_task_lock = None
         self._task_mutation_job = ''
         self._detail_job_id = ''
@@ -474,7 +488,7 @@ class QuickBridge(QObject):
                 self._work.cancel()
             elif kind.startswith('chorus-'):
                 self._chorus.cancel()
-            elif kind.startswith('convert-'):
+            elif kind.startswith(('convert-', 'project-convert-')):
                 self._converter.cancel()
             elif kind.startswith('tuning-'):
                 self._tuning.cancel()
@@ -491,11 +505,26 @@ class QuickBridge(QObject):
             if not row:
                 continue
             detail = row['detail']
-            row['label'] = tr(row['label'])
-            row['detail'] = tr(detail) if detail else row['label']
             kind = row['kind']
+            row['label'] = tr(_ACTIVITY_LABELS.get(kind, row['label']))
+            row['detail'] = tr(detail) if detail else row['label']
+            if kind == 'component':
+                verb = tr('校验模型') if row.get('action') == 'verify' else tr('模型下载')
+                name = next((item.get('title', '') for item in self.state.rows
+                             if item.get('id') == row.get('component')), '')
+                row['label'] = f'{verb} · {tr(name)}' if name else verb
+            elif kind == 'preparation':
+                task = self.state.preparation_task
+                current = task.get('current') or row.get('phase')
+                stages = task.get('stages') or []
+                match = next(((index, step) for index, step in enumerate(stages, 1)
+                              if step['key'] == current), None)
+                if match:
+                    index, step = match
+                    row['stepCount'] = f'{index}/{len(stages)}'
+                    row['stepTitle'] = tr(_PREPARATION_STEP_LABELS.get(current, step.get('label', '')))
             row['canCancel'] = _can_cancel(kind)
-            row['timing'] = tr('已等待 {0}', clock_text(row['elapsed']))
+            row['timing'] = tr('已用时 {0}', clock_text(row['elapsed']))
             if row['cancelling']:
                 row['detail'] = tr('正在取消，等待安全收尾…')
             elif row['quiet'] >= 15 and row['phase'] == 'waiting':
@@ -510,9 +539,10 @@ class QuickBridge(QObject):
                                 else f'{row["fraction"]:.0%}')
             else:
                 row['count'] = ''
-            if row.get('fraction', 0) > 0 and row.get('elapsed', 0) > 3:
-                estimate = row['elapsed'] * (1.0 / row['fraction'] - 1.0)
-                row['remaining'] = tr('预计还需 {0}', clock_text(max(0, estimate)))
+            if 0 < row.get('fraction', 0) < 1 and row['stageElapsed'] > 3 and not row['cancelling']:
+                estimate = row['stageElapsed'] * (1.0 / row['fraction'] - 1.0)
+                row['remaining'] = tr('本步预计还需 {0}' if kind == 'preparation' else '预计还需 {0}',
+                                      clock_text(estimate))
             active.append(row)
         return active
 
@@ -523,7 +553,7 @@ class QuickBridge(QObject):
             return {}
         label, _ = describe(issue.get('kind', ''))
         title, hint = error_text(issue.get('code'))
-        details = self._notice if issue.get('kind') == 'workspace' else ''
+        details = self._failure_detail if issue.get('kind') == 'workspace' else ''
         return {**issue, 'title': f'{tr(label)} · {tr(title)}', 'hint': tr(hint), 'details': details}
 
     @Slot(str)
@@ -535,7 +565,8 @@ class QuickBridge(QObject):
         self.activityChanged.emit()
 
     def _error(self, error):
-        self._notice = str(error)[:1600] or error.__class__.__name__
+        self._failure_detail = str(error)[:1600] or error.__class__.__name__
+        self._notice = '操作未完成，请查看本机诊断。'
         if not any(lane.completing_failure for lane in self._activities):
             self.report_problem('workspace', error, route=self.state.route)
         self.activityChanged.emit()
@@ -870,7 +901,9 @@ class QuickBridge(QObject):
 
     @Property('QVariantMap', notify=preparationTaskChanged)
     def preparationTask(self):
-        return dict(self.state.preparation_task)
+        task = self.state.preparation_task
+        return {**task, 'stages': [{**step, 'label': tr(_PREPARATION_STEP_LABELS.get(step['key'], step['label']))}
+                                   for step in task.get('stages', [])]}
 
     @Property(bool, notify=activityChanged)
     def preparationBusy(self):
@@ -1749,7 +1782,7 @@ class QuickBridge(QObject):
             self._error(ValueError('只能登记本机视频文件。'))
             return
         source = url.toLocalFile()
-        self._notice = '正在核验视频内容并登记到当前任务…'
+        self._notice = '正在检查视频并关联到当前歌曲…'
         self.activityChanged.emit()
 
         def work(stop, _send):
@@ -1768,7 +1801,7 @@ class QuickBridge(QObject):
             self.activityChanged.emit()
             self.refreshTasks()
 
-        self._start_task_mutation('task-video-register', job, '正在核验视频内容并登记到当前任务…', work, finish)
+        self._start_task_mutation('task-video-register', job, '正在检查视频并关联到当前歌曲…', work, finish)
 
     @Slot(str, str, QUrl)
     def registerSelectedTaskFile(self, expected_job, kind, url):
@@ -1789,7 +1822,7 @@ class QuickBridge(QObject):
         expected_revision = str(binding.get('revision') or '')
         source = url.toLocalFile()
         label = '工程' if kind == 'project' else 'Mixdown'
-        self._notice = f'正在核验 {label} 内容并登记到当前任务…'
+        self._notice = f'正在检查 {label} 并关联到当前歌曲…'
         self.activityChanged.emit()
 
         def work(stop, _send):
@@ -1811,7 +1844,7 @@ class QuickBridge(QObject):
             self.activityChanged.emit()
             self.refreshTasks()
 
-        self._start_task_mutation('task-artifact-register', job, f'正在核验 {label} 内容并登记到当前任务…', work, finish)
+        self._start_task_mutation('task-artifact-register', job, f'正在检查 {label} 并关联到当前歌曲…', work, finish)
 
     @Slot(str, str, str, str)
     def unlinkSelectedTaskBinding(self, expected_job, kind, expected_binding_id,
@@ -1834,7 +1867,7 @@ class QuickBridge(QObject):
             self._error(ValueError('任务的人工登记已变化，请重新核对后再取消。'))
             return
         had_publication = bool(detail.get('hasPublication'))
-        self._notice = '正在取消当前任务的人工登记引用…'
+        self._notice = '正在移除文件关联…'
         self.activityChanged.emit()
 
         def work(stop, _send):
@@ -1856,7 +1889,7 @@ class QuickBridge(QObject):
             self.activityChanged.emit()
             self.refreshTasks()
 
-        self._start_task_mutation('task-artifact-unlink', job, '正在取消当前任务的人工登记引用…', work, finish)
+        self._start_task_mutation('task-artifact-unlink', job, '正在移除文件关联…', work, finish)
 
     @Slot(str, str)
     def rebuildSelectedTaskArtifacts(self, expected_job, expected_index_revision):
@@ -1867,7 +1900,7 @@ class QuickBridge(QObject):
         if str(detail.get('artifactIndexRevision') or '') != expected_index_revision:
             self._error(ValueError('任务文件清单已变化，请重新打开确认后再重建。'))
             return
-        self._notice = '正在根据现有处理记录重建文件清单…'
+        self._notice = '正在重新检查工程文件…'
         self.activityChanged.emit()
 
         def work(stop, _send):
@@ -1881,12 +1914,12 @@ class QuickBridge(QObject):
                 self._error(error)
                 return
             suffix = ('；旧清单已备份为 ' + Path(backup).name) if backup else ''
-            self._notice = '已重建文件清单，人工登记已恢复核验' + suffix + '。外部文件未被修改。'
+            self._notice = '已重新检查工程文件' + suffix + '。外部文件未被修改。'
             self.state.handoff = {}
             self.activityChanged.emit()
             self.refreshTasks()
 
-        self._start_task_mutation('task-artifact-rebuild', job, '正在根据现有处理记录重建文件清单…', work, finish)
+        self._start_task_mutation('task-artifact-rebuild', job, '正在重新检查工程文件…', work, finish)
 
     @Slot(str)
     def openArtifact(self, artifact_id):

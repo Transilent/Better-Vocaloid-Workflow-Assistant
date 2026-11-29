@@ -62,10 +62,6 @@ Rectangle {
     }
 
     component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
-    function stepLabel(step) {
-        return t(({metadata:"读取歌曲资料", download:"下载或导入素材", audio:"读取音频", separation:"分离人声与伴奏",
-            midi:"扒谱与写入歌词", subtitles:"生成歌词文件", exports:"导出文件"})[step.key] || step.label)
-    }
     function stepState(step) {
         if (step.state === "done") return "ready"
         if (step.state === "failed") return "error"
@@ -353,7 +349,7 @@ Rectangle {
                             Layout.preferredHeight: 31
                             spacing: 8
                             UiStatusDot { theme: page.theme; state: parent.tone }
-                            Caption { text: page.stepLabel(parent.modelData); color: page.theme.text }
+                            Caption { text: parent.modelData.label; color: page.theme.text }
                             UiBadge {
                                 theme: page.theme
                                 text: page.stepStatus(parent.modelData)
@@ -628,6 +624,8 @@ Rectangle {
             }
         }
         Rectangle {
+            objectName: "preparationActionBar"
+            visible: !page.busy
             Layout.fillWidth: true
             Layout.preferredHeight: 52
             color: page.theme.bgSurface
@@ -635,35 +633,20 @@ Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(820, parent.width - 32)
                 spacing: 7
-                ColumnLayout {
+                Caption {
                     Layout.fillWidth: true
-                    spacing: 2
-                    Caption {
-                        color: page.done ? page.theme.success : page.task.state === "failed" ? page.theme.error : page.theme.text
-                        text: page.busy ? String(page.task.message || page.t("正在准备歌曲…"))
-                            : page.done ? page.t("已完成")
-                            : page.task.state === "failed" ? (page.task.recovery_message
-                                || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
-                            : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
-                                + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
-                    }
-                    UiProgressBar {
-                        Layout.fillWidth: true
-                        visible: page.busy
-                        theme: page.theme
-                        value: page.task.total ? page.task.completed / page.task.total : 0
-                    }
+                    color: page.done ? page.theme.success : page.task.state === "failed" ? page.theme.error : page.theme.text
+                    text: page.done ? page.t("已完成")
+                        : page.task.state === "failed" ? (page.task.recovery_message
+                            || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
+                        : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
+                            + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
                 }
                 Action {
-                    visible: !page.busy && !page.done && !page.canRetryCpu
+                    visible: !page.done && !page.canRetryCpu
                     quiet: true; trailingGlyph: "external"
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
-                }
-                Action {
-                    visible: page.busy
-                    text: page.t("取消")
-                    onClicked: page.controller.cancelPreparation()
                 }
                 Action {
                     visible: page.done && page.projectMode

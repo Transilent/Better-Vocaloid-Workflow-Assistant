@@ -11,7 +11,6 @@ Item {
     required property QtObject controller
     readonly property var draft: controller ? controller.view : ({})
     readonly property bool busy: !!draft.busy
-    readonly property var progress: draft.progress || ({})
     readonly property bool hasVideo: !!draft.video_path
     readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy
     readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
@@ -324,32 +323,6 @@ Item {
                             }
                         }
                     }
-                    ColumnLayout {
-                        objectName: "deliveryProgress"
-                        visible: !!page.progress.action
-                        Layout.fillWidth: true
-                        spacing: 5
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Caption {
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                text: page.progress.label || page.draft.message || ""
-                            }
-                            Caption {
-                                visible: !!page.progress.total
-                                font.family: page.theme.monoFont
-                                text: Math.round(Number(page.progress.done || 0) / (page.progress.total || 1) * 100) + "%"
-                            }
-                        }
-                        UiProgressBar {
-                            objectName: "deliveryProgressValue"
-                            Layout.fillWidth: true
-                            theme: page.theme
-                            indeterminate: !page.progress.total
-                            value: Number(page.progress.done || 0) / (page.progress.total || 1)
-                        }
-                    }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     Flow {
                         Layout.fillWidth: true
@@ -554,7 +527,7 @@ Item {
             Layout.fillWidth: true
             Layout.leftMargin: 20; Layout.rightMargin: 20
             Layout.bottomMargin: 10
-            visible: !!page.draft.message
+            visible: !!page.draft.message && !page.busy
             text: page.draft.message || ""
             wrapMode: Text.Wrap
         }
