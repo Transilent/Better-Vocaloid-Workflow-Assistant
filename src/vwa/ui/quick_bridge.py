@@ -723,6 +723,8 @@ class QuickBridge(QObject):
                                    for row in self.state.rows if isinstance(row, dict)),
             'accelerator': 'NVIDIA CUDA' if self.state.runtime == 'cuda' else 'CPU',
             'mixPlaying': bool(mix.get('playing')),
+            'mixLoading': bool(mix.get('loading')),
+            'chorusDirty': bool(chorus is not None and chorus.dirty),
             'chorusPlaying': bool(chorus is not None and chorus._intent),
             'chorusReviews': pending_reviews,
         }
@@ -731,6 +733,12 @@ class QuickBridge(QObject):
     def pauseBackgroundMix(self):
         panel = self.loaded_panel('mixdown')
         if panel is not None and panel.view.get('playing'):
+            panel.togglePlay()
+
+    @Slot()
+    def pauseBackgroundChorus(self):
+        panel = self.loaded_panel('chorus')
+        if panel is not None and panel._intent:
             panel.togglePlay()
 
     def restore_song_preparation(self, project):

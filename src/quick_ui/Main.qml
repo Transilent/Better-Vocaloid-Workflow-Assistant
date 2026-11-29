@@ -47,13 +47,20 @@ ApplicationWindow {
     property bool drawerRequested: false
     property bool closingAfterTask: false
     property bool discardChorusOnExit: false
-    property string issueSeen: ""
+    property int pageVisit: 0
+    property int backgroundPageLimit: 4
+    property var spotlightHelpActions: []
     property string focusedStage: ""
     readonly property var activities: controller.activeOperations
     readonly property var status: controller.shellStatus
     readonly property var componentDownload: activities.find(row => row.kind === "component"
         && row.action !== "verify") || ({})
     readonly property bool mixAway: status.mixPlaying && controller.route !== "audio_mixdown"
+    readonly property bool chorusAway: status.chorusPlaying && controller.route !== "chorus"
+    readonly property var awayOperation: activities.find(row => row.route
+        && !sameSection(row.route, controller.route)) || ({})
+    readonly property bool previewAway: status.mixLoading && controller.route !== "audio_mixdown"
+    readonly property bool transportPage: ["processing", "chorus", "audio_mixdown"].includes(workPage) && !stageTool
     readonly property bool componentBusy: !!componentDownload.id
     readonly property string componentState: componentBusy ? "running"
         : status.catalogError || (status.missingRequired && status.catalogLoaded) ? "error"
@@ -77,13 +84,6 @@ ApplicationWindow {
     palette.buttonText: theme.text
     palette.highlight: theme.accent
     palette.highlightedText: theme.accentInk
-    onIssueChanged: {
-        if (issue.id && issue.id !== issueSeen) {
-            issueSeen = issue.id
-            controller.pushToast(String(issue.title || "") + " · " + String(issue.hint || ""), "warning")
-        }
-    }
-
     WorkspaceTheme {
         id: theme
         dark: window.preferences.theme === "dark"
@@ -100,6 +100,7 @@ ApplicationWindow {
     function go(route) {
         songPopover.close()
         activityPopover.close()
+        spotlight.close()
         controller.navigate(route)
     }
     function setTool(route) {
@@ -117,6 +118,29 @@ ApplicationWindow {
             if (stage === "mixdown") return route === "audio_mixdown"
             return route === "video_mixdown" || route === "publishing"
         }) || ({})
+    }
+    function pipelineFiles(stage) {
+        const group = controller.songs.files.find(row => row.stage === stage)
+        return group ? group.files.slice(0, 3).map(file => file.name).join("\n") : ""
+    }
+    function prunePages() {
+        const hidden = Array.from(pages.children).filter(loader => loader.visited && !loader.selected
+            && !sameSection(workPage, loader.route) && !loader.inUse)
+        hidden.sort((a,b) => a.lastVisit - b.lastVisit)
+        while (hidden.length > backgroundPageLimit)
+            hidden.shift().visited = false
+    }
+    function openProgress(operation) {
+        const step = pipeline.find(item => sameSection(operation.route, item.route))
+        if (step) {
+            if (stageTool) controller.navigate(workPage)
+            focusedStage = step.stage
+            drawerRequested = true
+        } else if (operation.route === "components" || operation.kind === "component") {
+            if (stageTool !== "components") setTool("components")
+        } else if (operation.route) {
+            go(operation.route)
+        }
     }
     function focusArtifacts(stage) {
         if (stageTool)
@@ -154,7 +178,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+K"
-        onActivated: songPopover.visible ? songPopover.close() : songPopover.open()
+        onActivated: spotlight.visible ? spotlight.close() : spotlight.open()
     }
     Shortcut {
         sequence: "Ctrl+B"
@@ -164,7 +188,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         enabled: !!window.stageTool && !songPopover.visible && !activityPopover.visible
-            && !exitDialog.visible && !chorusExitDialog.visible
+            && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
         onActivated: window.controller.navigate(window.workPage)
     }
     Shortcut { sequence: "Alt+1"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("processing") }
@@ -226,7 +250,7 @@ ApplicationWindow {
                             count: dataRow.count || 0
                             fraction: task.total ? task.fraction : -1
                             summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
-                                : failure || dataRow.summary || window.t("查看这一阶段的文件")
+                                : failure || window.pipelineFiles(step.stage) || window.t("查看这一阶段的文件")
                             onClicked: window.focusArtifacts(step.stage)
                         }
                     }
@@ -334,6 +358,127 @@ ApplicationWindow {
     }
 
     Popup {
+        id: spotlight
+        objectName: "shellSpotlight"
+        parent: Overlay.overlay
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) * .35)
+        width: Math.min(600, parent.width - 48)
+        padding: 12
+        modal: true
+        focus: true
+        enter: Transition {
+            enabled: !theme.reduceMotion
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
+        }
+        background: Rectangle { color: theme.bgSurface; radius: 14; border.color: theme.selectedLine }
+        readonly property var actions: {
+            const nav = []
+            for (const group of window.navGroups) {
+                for (const row of group.pages) {
+                    nav.push({
+                        label: window.t(row.label), hint: window.t("打开工作区"), icon: row.icon,
+                        key: ({processing:"Alt+1", tuning:"Alt+2", chorus:"Alt+3", audio_mixdown:"Alt+4", video_mixdown:"Alt+5"})[row.route] || "",
+                        run: () => window.go(row.route)
+                    })
+                }
+            }
+            return nav.concat([
+                {label: window.t("模型与组件"), icon: "nav_components", run: () => {
+                    if (window.stageTool !== "components") window.setTool("components")
+                }},
+                {label: window.t("切换深色或浅色"), icon: "nav_settings",
+                    run: () => window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")},
+                {label: window.t("切换混音 A/B"), icon: "nav_mixdown",
+                    run: () => { window.go("audio_mixdown"); window.controller.mixdown.toggleStudioBypass() }},
+                {label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: "N",
+                    run: () => {
+                        window.go("chorus")
+                        const item = chorusLoader.item
+                        if (item) item.nextIssue()
+                    }},
+                {label: window.t("查看诊断信息"), icon: "activity",
+                    run: () => window.controller.support.showDiagnostics()}
+            ], window.spotlightHelpActions)
+        }
+        readonly property var matches: {
+            const query = spotlightSearch.text.trim().toLocaleLowerCase()
+            const songs = window.controller.songs.recent.map(song => ({
+                label: song.title, hint: window.t("最近歌曲"), icon: "music_note",
+                run: () => window.controller.songs.switchSong(song.id)
+            }))
+            return songs.concat(actions).filter(row =>
+                (row.label + " " + (row.hint || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
+        }
+        function run(row) {
+            if (!row) return
+            close()
+            row.run()
+        }
+        function move(step) {
+            if (!matches.length) return
+            spotlightList.currentIndex = (spotlightList.currentIndex + step + matches.length) % matches.length
+            spotlightList.positionViewAtIndex(spotlightList.currentIndex, ListView.Contain)
+        }
+        onAboutToShow: window.controller.songs.refreshRecent()
+        onOpened: spotlightSearch.forceActiveFocus()
+        onClosed: spotlightSearch.clear()
+        onMatchesChanged: if (spotlightList) spotlightList.currentIndex = matches.length ? 0 : -1
+        contentItem: ColumnLayout {
+            spacing: 8
+            UiTextField {
+                id: spotlightSearch
+                objectName: "shellSpotlightSearch"
+                theme: window.tokens
+                leadingGlyph: "search"
+                Layout.fillWidth: true
+                placeholderText: window.t("搜索最近歌曲与快捷操作…")
+                Keys.onDownPressed: event => { spotlight.move(1); event.accepted = true }
+                Keys.onUpPressed: event => { spotlight.move(-1); event.accepted = true }
+                Keys.onReturnPressed: event => { spotlight.run(spotlight.matches[spotlightList.currentIndex]); event.accepted = true }
+                Keys.onEnterPressed: event => { spotlight.run(spotlight.matches[spotlightList.currentIndex]); event.accepted = true }
+            }
+            Label {
+                visible: !spotlight.matches.length
+                Layout.fillWidth: true
+                text: window.t("没有找到歌曲或操作")
+                color: theme.muted
+                font.pixelSize: 13
+                padding: 10
+            }
+            ListView {
+                id: spotlightList
+                objectName: "shellSpotlightResults"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(360, count * 42)
+                model: spotlight.matches
+                spacing: 2
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                delegate: UiButton {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width; height: 40
+                    theme: window.tokens; leftAligned: true; quiet: true
+                    selected: ListView.isCurrentItem
+                    leadingGlyph: modelData.icon
+                    text: modelData.label
+                    detail: modelData.hint || ""
+                    rightPadding: modelData.key ? 78 : 12
+                    onHoveredChanged: if (hovered) spotlightList.currentIndex = index
+                    onClicked: spotlight.run(modelData)
+                    UiBadge {
+                        visible: !!text; text: modelData.key || ""
+                        theme: window.tokens
+                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
         id: activityPopover
         objectName: "shellActivityPopover"
         parent: Overlay.overlay
@@ -403,6 +548,28 @@ ApplicationWindow {
         width: window.compact ? 66 : 198
         color: window.useArtwork ? Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .93) : theme.sidebar
 
+        Item {
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+            height: Math.min(310, parent.height * .42)
+            visible: window.useArtwork
+            clip: true
+            Image {
+                anchors.fill: parent
+                source: parent.visible ? String(window.assets) + "moonlight-background.png" : ""
+                fillMode: Image.PreserveAspectCrop
+                verticalAlignment: Image.AlignBottom
+                opacity: theme.dark ? .56 : .30
+                asynchronous: true
+            }
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0; color: theme.sidebar }
+                    GradientStop { position: .25; color: Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .85) }
+                    GradientStop { position: 1; color: Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, 0) }
+                }
+            }
+        }
         UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true }
 
         ColumnLayout {
@@ -563,9 +730,10 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 clip: true
                 readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
+                onDisplayedChanged: Qt.callLater(window.prunePages)
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
-                PageLoader { route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
+                PageLoader { id: chorusLoader; route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
                 PageLoader { route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
                 PageLoader { route: "video_mixdown"; file: "DeliveryPage.qml"; panel: "delivery" }
                 PageLoader { route: "results"; file: "ResultsPage.qml" }
@@ -620,18 +788,34 @@ ApplicationWindow {
         readonly property bool selected: pages.displayed === route
         property bool completed: false
         property bool visited: false
+        property int lastVisit: 0
+        readonly property bool inUse: window.activities.some(row => window.sameSection(row.route, route))
+            || (route === "audio_mixdown" && (window.status.mixPlaying || window.status.mixLoading))
+            || (route === "chorus" && (window.status.chorusPlaying || window.status.chorusDirty))
         active: visited
         visible: selected && status === Loader.Ready
         enabled: visible
         function loadWhenVisible() {
-            if (!completed || !selected || visited)
+            if (!completed || !selected)
                 return
-            setSource(Qt.resolvedUrl(file), {
-                theme: window.tokens,
-                controller: panel ? window.controller[panel] : window.controller
-            })
-            visited = true
+            lastVisit = ++window.pageVisit
+            if (!visited) {
+                if (!source.toString())
+                    setSource(Qt.resolvedUrl(file), {
+                        theme: window.tokens,
+                        controller: panel ? window.controller[panel] : window.controller
+                    })
+                visited = true
+            }
+            if (!theme.reduceMotion)
+                fade.restart()
         }
+        NumberAnimation {
+            id: fade
+            target: pageLoader; property: "opacity"
+            from: .84; to: 1; duration: 90; easing.type: Easing.OutCubic
+        }
+        onInUseChanged: if (!inUse && !selected) Qt.callLater(window.prunePages)
         onSelectedChanged: loadWhenVisible()
         Component.onCompleted: {
             completed = true
@@ -643,6 +827,127 @@ ApplicationWindow {
 
 
             function onTaskVideoRequested() { window.go("results") }
+        }
+    }
+
+    Rectangle {
+        id: island
+        objectName: "shellActivityIsland"
+        z: 40
+        anchors.bottom: shellBody.bottom
+        anchors.bottomMargin: window.transportPage ? 52 : 14
+        x: shellBody.x + (stage.width - width) / 2
+        width: Math.min(stage.width - 24, islandBody.implicitWidth + 24)
+        height: islandBody.implicitHeight + 16
+        visible: window.mixAway || window.chorusAway || !!window.awayOperation.id || window.previewAway || !!window.issue.id
+        radius: 14
+        color: theme.bgSurface
+        border.color: theme.selectedLine
+        Rectangle {
+            x: 14; y: 1; width: Math.max(0, parent.width - 28); height: 1
+            color: theme.highlightTop
+        }
+        ColumnLayout {
+            id: islandBody
+            anchors.fill: parent; anchors.margins: 8; anchors.leftMargin: 12; anchors.rightMargin: 12
+            spacing: 5
+            IslandRow {
+                id: mixIsland
+                visible: window.mixAway
+                title: window.t("混音正在后台试听")
+                tone: "ready"
+                primaryLabel: window.t("返回混音")
+                secondaryLabel: window.t("暂停")
+                onPrimary: window.go("audio_mixdown")
+                onSecondary: window.controller.pauseBackgroundMix()
+            }
+            IslandRow {
+                id: chorusIsland
+                visible: window.chorusAway
+                title: window.t("人声修音正在后台试听")
+                tone: "ready"
+                primaryLabel: window.t("返回人声修音")
+                secondaryLabel: window.t("暂停")
+                onPrimary: window.go("chorus")
+                onSecondary: window.controller.pauseBackgroundChorus()
+            }
+            IslandRow {
+                id: taskIsland
+                readonly property var task: window.awayOperation
+                visible: !!task.id || window.previewAway
+                title: task.id ? task.label : window.t("正在准备混音试听")
+                detail: task.timing || ""
+                tone: "running"
+                showProgress: true
+                fraction: task.total ? task.fraction : -1
+                primaryLabel: task.id ? window.t("查看进度") : window.t("返回混音")
+                secondaryLabel: task.id && task.canCancel ? window.t("取消") : ""
+                secondaryEnabled: !task.cancelling
+                onPrimary: task.id ? window.openProgress(task) : window.go("audio_mixdown")
+                onSecondary: window.controller.cancelActiveOperation(task.id)
+            }
+            IslandRow {
+                id: issueIsland
+                visible: !!window.issue.id
+                title: window.issue.title || ""
+                detail: window.issue.hint || ""
+                tone: "error"
+                primaryLabel: window.issue.route ? window.t("查看工作区") : ""
+                secondaryLabel: window.t("关闭")
+                onPrimary: window.go(window.issue.route)
+                onSecondary: window.controller.dismissOperationIssue(window.issue.id)
+            }
+        }
+    }
+
+    component IslandRow: RowLayout {
+        id: islandRow
+        property string title
+        property string detail
+        property string tone
+        property string primaryLabel
+        property string secondaryLabel
+        property bool secondaryEnabled: true
+        property bool showProgress: false
+        property real fraction: -1
+        signal primary()
+        signal secondary()
+        Layout.fillWidth: true
+        spacing: 9
+        UiStatusDot { theme: window.tokens; state: islandRow.tone }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 268
+            Layout.minimumWidth: 110
+            spacing: 3
+            Label {
+                Layout.fillWidth: true
+                text: islandRow.title; color: theme.text; font.pixelSize: 13
+                elide: Text.ElideRight
+                Accessible.description: islandRow.detail
+            }
+            Label {
+                visible: !!text
+                Layout.fillWidth: true
+                text: islandRow.detail; color: theme.muted; font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            UiProgressBar {
+                visible: islandRow.showProgress
+                Layout.fillWidth: true
+                theme: window.tokens
+                indeterminate: islandRow.fraction < 0
+                value: Math.max(0, islandRow.fraction)
+            }
+        }
+        UiButton {
+            visible: !!text; enabled: islandRow.secondaryEnabled
+            theme: window.tokens; quiet: true; text: islandRow.secondaryLabel
+            onClicked: islandRow.secondary()
+        }
+        UiButton {
+            visible: !!text; theme: window.tokens; primary: true; text: islandRow.primaryLabel
+            onClicked: islandRow.primary()
         }
     }
 
