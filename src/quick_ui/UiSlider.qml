@@ -7,6 +7,15 @@ Slider {
     property bool compact: false
     property string fieldLabel: ""
     property string valueText: ""
+    property string helpText: ""
+    property var hoverFormatter: null
+    readonly property real hoverValue: from + (to - from) * Math.max(0, Math.min(1,
+        (hoverPoint.point.position.x - leftPadding - handle.width / 2) / Math.max(1, availableWidth - handle.width)))
+    HoverHandler { id: hoverPoint }
+    ToolTip.visible: (hoverPoint.hovered || pressed) && !!ToolTip.text
+    ToolTip.delay: hoverFormatter ? 0 : 500
+    ToolTip.text: hoverFormatter ? hoverFormatter(pressed ? value : mirrored ? from + to - hoverValue : hoverValue)
+        : helpText || (fieldLabel && valueText ? fieldLabel + " · " + valueText : "")
     property real resetValue: from
     readonly property real shownPosition: pointer.pressed && !live && isFinite(pointer.pending)
         ? (mirrored ? 1 - pointer.pending : pointer.pending) : visualPosition

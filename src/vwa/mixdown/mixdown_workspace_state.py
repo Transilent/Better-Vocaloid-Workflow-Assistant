@@ -541,6 +541,7 @@ class MixdownWorkspaceState:
         self.result = ''
         self.result_stale = False
         self.master_gain = 0.0
+        self.target_lufs = -14.
         self.sample_rate = float(DEFAULT_SAMPLE_RATE)
         self.eq_enabled = False
         self.compression_enabled = False
@@ -1236,6 +1237,7 @@ class MixdownWorkspaceState:
             'canRegister': bool(can_register),
             'canPlay': bool(can_play),
             'masterGain': float(self.master_gain),
+            'targetLufs': self.target_lufs,
             'compressionEnabled': bool(self.compression_enabled),
             'compressionStrength': float(self.compression_strength),
             'compressionThreshold': round(compression['threshold'], 3),

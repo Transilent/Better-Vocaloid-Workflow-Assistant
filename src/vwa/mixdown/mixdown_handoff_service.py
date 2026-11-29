@@ -128,7 +128,7 @@ def recompute_view(
     view['supportMessage'] = str(support.get('message') or '')
     view['nativeOutputAvailable'] = bool(player is not None and player.available)
     view['presetPreview'] = copy.deepcopy(preset_plan['view']) if preset_plan else {}
-    view['canUndoPreset'] = preset_undo is not None
+    view['canUndoPreset'] = bool(preset_undo)
     return view
 
 

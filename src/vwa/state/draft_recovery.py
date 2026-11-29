@@ -186,6 +186,7 @@ def mixdown_state_to_draft(state: Any) -> dict[str, Any]:
         'output': str(getattr(state, 'output', '') or ''),
         'preset_name': str(getattr(state, 'preset_name', '自定义') or '自定义'),
         'master_gain': _safe_float(getattr(state, 'master_gain', 0.0), 0.0),
+        'master': {'target_lufs': getattr(state, 'target_lufs', -14.)},
         'eq_enabled': bool(getattr(state, 'eq_enabled', False)),
         'bands': list(getattr(state, 'bands', ())),
         'compression_enabled': bool(getattr(state, 'compression_enabled', False)),
@@ -202,6 +203,9 @@ def mixdown_state_to_draft(state: Any) -> dict[str, Any]:
 def apply_mixdown_draft(state: Any, payload: dict[str, Any]) -> int:
     """Restore a saved mixdown draft onto a MixdownWorkspaceState. Returns restored media count."""
     restored_media = 0
+    master = payload.get('master')
+    target = master.get('target_lufs') if isinstance(master, dict) else None
+    state.target_lufs = float(target) if target in (-14., -16.) else -14.
     tracks = payload.get('tracks') if isinstance(payload.get('tracks'), list) else []
     existing_ids = {row['id'] for row in state.tracks}
     for row in tracks:

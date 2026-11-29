@@ -1093,6 +1093,13 @@ class QuickMixdown(QObject):
             self._match = {'status': 'off'}
             self._match_key = None
 
+    @Slot(float)
+    def setTargetLoudness(self, target):
+        if target not in (-14., -16.) or not self._ensure_entered():
+            return
+        self._state.target_lufs = target
+        self._recompute_and_emit()
+
     @Slot(str, 'QVariant')
     def setOption(self, name, value):
         if not self._ensure_entered():

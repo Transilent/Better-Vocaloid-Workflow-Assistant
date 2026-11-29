@@ -80,8 +80,8 @@ ApplicationWindow {
     }
     readonly property bool previewLoading: status.mixLoading
     readonly property bool previewAway: previewLoading && controller.route !== "audio_mixdown"
-    readonly property bool transportPage: ["processing", "chorus", "audio_mixdown", "video_mixdown", "publishing"]
-        .includes(workPage) && !stageTool
+    readonly property bool transportPage: !stageTool && (["chorus", "audio_mixdown"].includes(workPage)
+        || (workPage === "processing" && !controller.preparationBusy))
     readonly property string shellNotice: issue.id ? "" : controller.notice
     readonly property int operationCount: activities.length + (previewLoading ? 1 : 0)
     property double previewStartedAt: 0
@@ -821,7 +821,7 @@ ApplicationWindow {
         objectName: "shellActivityIsland"
         z: 40
         anchors.bottom: shellBody.bottom
-        anchors.bottomMargin: window.transportPage ? 56 : 14
+        anchors.bottomMargin: window.transportPage ? 52 : 14
         x: shellBody.x + (stage.width - width) / 2
         width: Math.min(stage.width - 24, islandBody.implicitWidth + 24)
         height: islandBody.implicitHeight + 16
