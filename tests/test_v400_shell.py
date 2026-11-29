@@ -13,6 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtQml import QQmlComponent
 
 from vwa.app import component_operations
+from vwa.app.i18n import current_language, set_language
 from vwa.state.project_state import update_project
 from vwa.state.ui_state import save_ui_state
 from vwa.ui.quick_app import create_workspace
@@ -39,6 +40,30 @@ def find(window, name):
             pending.extend(candidate.childItems())
     assert item is not None, name
     return item
+
+
+def exercise_live_translations(engine):
+    initial = current_language()
+    try:
+        for locale, expected in (
+            ('en', ('2 songs selected', 'Prepare')),
+            ('ja', ('2 曲を選択中', '準備')),
+            ('zh-CN', ('已选 2 首', '准备')),
+        ):
+            set_language(locale)
+            component = QQmlComponent(engine)
+            component.setData(
+                ('import QtQuick\nQtObject {'
+                 ' property string qtLabel: qsTr("已选 %1 首").arg(2);'
+                 ' property string appLabel: quickTranslation.text("准备")'
+                 ' }').encode('utf-8'), QUrl())
+            item = component.create()
+            assert item is not None, component.errors()
+            actual = item.property('qtLabel'), item.property('appLabel')
+            assert actual == expected, (locale, actual, expected)
+            item.deleteLater()
+    finally:
+        set_language(initial)
 
 
 
@@ -541,6 +566,7 @@ def main():
                 assert not bridge.songs.current
                 if directory and os.environ.get('VWA_52U_SCREENSHOTS'):
                     capture_52u(window, bridge, root, directory)
+                exercise_live_translations(engine)
                 exercise_design_controls(engine)
                 exercise_viewport_strip(engine)
                 print(f'PASS shell navigation and file drawer, {timings["first_frame_seconds"]:.3f}s to first frame')

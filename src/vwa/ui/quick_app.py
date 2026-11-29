@@ -144,6 +144,26 @@ def apply_ui_font(app):
     app.setFont(font)
 
 
+def _install_catalog_translator(app):
+    """Let Qt's qsTr use the same catalog as controller.text."""
+    from PySide6.QtCore import QTranslator
+    from vwa.app.i18n import catalog, current_language
+
+    if hasattr(app, '_vwa_catalog_translator'):
+        return
+
+    class CatalogTranslator(QTranslator):
+        def isEmpty(self):
+            return False
+
+        def translate(self, context, sourceText, disambiguation=None, n=-1):
+            return catalog(current_language()).get(sourceText)
+
+    translator = CatalogTranslator(app)
+    app.installTranslator(translator)
+    app._vwa_catalog_translator = translator
+
+
 def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     """Construct the same window for interactive launch, smoke and native QA."""
     from PySide6.QtCore import QSize, Qt, QUrl
@@ -158,6 +178,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
 
     appearance = load_appearance()
     set_language(appearance['ui_language'])
+    _install_catalog_translator(app)
     if QQuickStyle.name() != 'VwaControls':
         QQuickStyle.setStyle('VwaControls')
     apply_ui_font(app)

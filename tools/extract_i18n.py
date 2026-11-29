@@ -6,8 +6,8 @@ Validates:
   2. Exact key parity between en and ja catalogs (both base and additions).
   3. Placeholder parity ({0}, {1}, %1, %s, ...) between Chinese source keys and
      English/Japanese translations.
-  4. Coverage of tr(...) / vwaTr(...) CJK display strings in src/**/*.py and
-     src/quick_ui/**/*.qml, with optional CI ratchet (--max-missing-en / -ja).
+  4. Coverage of Python tr(...) and QML t(...), qsTr(...) and legacy
+     translation calls, with optional CI limits (--max-missing-en / -ja).
   5. Detection of fragment-concatenation i18n anti-patterns in QML.
 """
 from __future__ import annotations
@@ -26,10 +26,9 @@ _FORMAT_PLACEHOLDER_RE = re.compile(r'\{(\d+)(?::[^}]*|![^}]*)?\}')
 _PRINTF_PLACEHOLDER_RE = re.compile(r'%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?[sdgfr]')
 _QT_ARG_PLACEHOLDER_RE = re.compile(r'%(\d+)')
 
-# Matches vwaTr("..."), page.vwaTr("..."), tr("..."), dialog.tr("..."),
-# quickTranslation.text("..."), controller.text("...") in QML files.
+_QML_TRANSLATION_CALL = r'(?:vwaTr|tr|t|qsTr|quickTranslation\.text|controller\.text)'
 _QML_TR_CALL_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(?:vwaTr|tr|quickTranslation\.text|controller\.text)\s*\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
+    rf"""(?<![\w$]){_QML_TRANSLATION_CALL}\s*\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
     re.DOTALL,
 )
 # Detects fragment concatenation like vwaTr("A") + x + vwaTr("B")
@@ -102,7 +101,7 @@ def extract_python_strings(src_dir: Path) -> dict[str, set[str]]:
 
 
 def extract_qml_strings(src_dir: Path) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
-    """Extract literal string first arguments to tr(...) / vwaTr(...) in src/**/*.qml."""
+    """Extract literal translation arguments from QML."""
     by_file: dict[str, set[str]] = defaultdict(set)
     concat_hits: list[dict[str, Any]] = []
     for qml_path in sorted(src_dir.rglob("*.qml")):

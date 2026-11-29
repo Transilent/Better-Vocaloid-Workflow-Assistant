@@ -23,32 +23,32 @@ Rectangle {
     readonly property var current: cards.find(row => row.id === controller.selected.id) || cards[0] || ({})
     readonly property var facts: descriptions[current.id] || []
     readonly property var descriptions: ({
-        builtin: ["Karaoke 2", "内置的快速主唱分离",
-            "把歌曲拆成干声与伴奏，适合普通编配或需要快速开始的翻唱。",
-            "开箱可用。遇到复杂叠唱或较多伴奏串音时，可试试 BS-RoFormer 对听比较。",
-            "无需另行下载。缺少其他分离组件时可以回到内置方案。"],
-        roformer: ["BS-RoFormer", "高精度人声分离，支持 CUDA 和 CPU",
-            "从伴奏中分离主唱与和声，适合密集乐器、叠唱或需要细听人声细节的工程。",
-            "相比内置方案，它通常耗时更长、占用更多磁盘空间，可与内置方案对听挑选。",
-            "兼容的 NVIDIA 显卡可用 CUDA 加速。没有兼容显卡时可用 CPU，两个版本能同时保留。"],
-        roformer_onnx: ["AMD WebGPU 分离模型", "在 AMD 显卡上加速人声分离",
-            "用 WebGPU 运行 BS-RoFormer 分离主唱与伴奏，适合在 AMD 显卡上使用高精度分离。",
-            "10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。",
-            "无需 CUDA。显存紧张时先选 10 秒，仍吃紧时可改用内置分离。"],
-        chinese: ["Qwen3-ASR 歌词与对齐模型", "识别中英文歌词，可按参考歌词对齐",
-            "识别人声里的中英文歌词。提供参考歌词时可按发声位置逐字对齐，便于校对和写入歌姬工程。",
-            "中英文共用这一份模型。要识别日语，请在准备页选独立的日语识别方案。",
-            "按设置中的本机算力运行。短句或咬字含混时，建议先提供参考歌词。"],
-        expression: ["参考演唱音色", "提取张力、气声和发声强弱",
-            "分析干净参考人声里的张力、气声和发声强弱，供歌姬调音时借用原演唱的唱腔细节。",
-            "用于分析唱法。参考人声混有明显伴奏时，先分离可减少伴奏干扰。",
-            "可用 CPU 分析，安装后仍可按每首歌决定是否使用。"]
+        builtin: ["Karaoke 2", page.t("内置的快速主唱分离"),
+            page.t("把歌曲拆成干声与伴奏，适合普通编配或需要快速开始的翻唱。"),
+            page.t("开箱可用。遇到复杂叠唱或较多伴奏串音时，可试试 BS-RoFormer 对听比较。"),
+            page.t("无需另行下载。缺少其他分离组件时可以回到内置方案。")],
+        roformer: ["BS-RoFormer", page.t("高精度人声分离，支持 CUDA 和 CPU"),
+            page.t("从伴奏中分离主唱与和声，适合密集乐器、叠唱或需要细听人声细节的工程。"),
+            page.t("相比内置方案，它通常耗时更长、占用更多磁盘空间，可与内置方案对听挑选。"),
+            page.t("兼容的 NVIDIA 显卡可用 CUDA 加速。没有兼容显卡时可用 CPU，两个版本能同时保留。")],
+        roformer_onnx: [page.t("AMD WebGPU 分离模型"), page.t("在 AMD 显卡上加速人声分离"),
+            page.t("用 WebGPU 运行 BS-RoFormer 分离主唱与伴奏，适合在 AMD 显卡上使用高精度分离。"),
+            page.t("10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。"),
+            page.t("无需 CUDA。显存紧张时先选 10 秒，仍吃紧时可改用内置分离。")],
+        chinese: [page.t("Qwen3-ASR 歌词与对齐模型"), page.t("识别中英文歌词，可按参考歌词对齐"),
+            page.t("识别人声里的中英文歌词。提供参考歌词时可按发声位置逐字对齐，便于校对和写入歌姬工程。"),
+            page.t("中英文共用这一份模型。要识别日语，请在准备页选独立的日语识别方案。"),
+            page.t("按设置中的本机算力运行。短句或咬字含混时，建议先提供参考歌词。")],
+        expression: [page.t("参考演唱音色"), page.t("提取张力、气声和发声强弱"),
+            page.t("分析干净参考人声里的张力、气声和发声强弱，供歌姬调音时借用原演唱的唱腔细节。"),
+            page.t("用于分析唱法。参考人声混有明显伴奏时，先分离可减少伴奏干扰。"),
+            page.t("可用 CPU 分析，安装后仍可按每首歌决定是否使用。")]
     })
     color: "transparent"
 
     function t(text) { return text ? controller.text(text) : "" }
-    function name(row) { return t((descriptions[row.id] || [])[0] || row.title) }
-    function summary(row) { return t((descriptions[row.id] || [])[1] || row.summary) }
+    function name(row) { return (descriptions[row.id] || [])[0] || t(row.title) }
+    function summary(row) { return (descriptions[row.id] || [])[1] || t(row.summary) }
     function size(bytes) {
         const value = Number(bytes || 0)
         return value >= 1073741824 ? (value / 1073741824).toFixed(2) + " GB"
@@ -323,11 +323,11 @@ Rectangle {
                             title: page.t("用途、效果与区别")
                             UiSettingRow {
                                 theme: page.theme; Layout.fillWidth: true; explainTruncation: true
-                                title: page.t("能做什么"); detail: page.t(page.facts[2])
+                                title: page.t("能做什么"); detail: page.facts[2] || ""
                             }
                             UiSettingRow {
                                 theme: page.theme; Layout.fillWidth: true; explainTruncation: true
-                                title: page.t("什么时候选它"); detail: page.t(page.facts[3])
+                                title: page.t("什么时候选它"); detail: page.facts[3] || ""
                             }
                         }
                         Section {
@@ -335,7 +335,7 @@ Rectangle {
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.margins: 13
                                 spacing: 9
-                                Caption { text: page.t(page.facts[4]) }
+                                Caption { text: page.facts[4] || "" }
                                 Loader {
                                     Layout.fillWidth: true
                                     active: page.current.id === "roformer" || page.current.id === "roformer_onnx"

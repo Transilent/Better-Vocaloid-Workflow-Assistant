@@ -79,7 +79,7 @@ class StaticGuards(unittest.TestCase):
                     errors.append(f'{path.relative_to(UI)}:{line}: {value}')
         main = self.sources[UI / 'Main.qml']
         for route, label in (('tuning', '歌姬调音'), ('chorus', '人声修音')):
-            self.assertRegex(main, rf'route:\s*"{route}"\s*,\s*label:\s*"{label}"')
+            self.assertRegex(main, rf'route:\s*"{route}"\s*,\s*label:\s*window\.t\("{label}"\)')
         self.assertFalse(errors, '\n'.join(errors))
 
     def test_icons_are_assets_and_music_accidentals_are_allowed(self):

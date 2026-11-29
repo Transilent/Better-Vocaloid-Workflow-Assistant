@@ -19,26 +19,26 @@ ApplicationWindow {
     readonly property bool compact: width < 1110
     readonly property bool useArtwork: preferences.material !== "solid"
     readonly property var pipeline: [
-        {stage: "preparation", route: "processing", label: "准备"},
-        {stage: "tuning", route: "tuning", label: "调音"},
-        {stage: "chorus", route: "chorus", label: "修音"},
-        {stage: "mixdown", route: "audio_mixdown", label: "混音"},
-        {stage: "delivery", route: "video_mixdown", label: "交付"}
+        {stage: "preparation", route: "processing", label: window.t("准备")},
+        {stage: "tuning", route: "tuning", label: window.t("调音")},
+        {stage: "chorus", route: "chorus", label: window.t("修音")},
+        {stage: "mixdown", route: "audio_mixdown", label: window.t("混音")},
+        {stage: "delivery", route: "video_mixdown", label: window.t("交付")}
     ]
     readonly property var navGroups: [
-        {label: "前期与人声", pages: [
-            {route: "processing", label: "准备", short: "准备", icon: "nav_processing"},
-            {route: "tuning", label: "歌姬调音", short: "调音", icon: "nav_tuning"},
-            {route: "chorus", label: "人声修音", short: "修音", icon: "nav_chorus"}
+        {label: window.t("前期与人声"), pages: [
+            {route: "processing", label: window.t("准备"), short: window.t("准备"), icon: "nav_processing"},
+            {route: "tuning", label: window.t("歌姬调音"), short: window.t("调音"), icon: "nav_tuning"},
+            {route: "chorus", label: window.t("人声修音"), short: window.t("修音"), icon: "nav_chorus"}
         ]},
-        {label: "后期与交付", pages: [
-            {route: "audio_mixdown", label: "混音", short: "混音", icon: "nav_mixdown"},
-            {route: "video_mixdown", label: "交付", short: "交付", icon: "nav_publishing"}
+        {label: window.t("后期与交付"), pages: [
+            {route: "audio_mixdown", label: window.t("混音"), short: window.t("混音"), icon: "nav_mixdown"},
+            {route: "video_mixdown", label: window.t("交付"), short: window.t("交付"), icon: "nav_publishing"}
         ]},
-        {label: "工具与系统", pages: [
-            {route: "project_convert", label: "格式互转", short: "互转", icon: "nav_convert"},
-            {route: "results", label: "历史工程", short: "历史", icon: "nav_results"},
-            {route: "updates", label: "设置", short: "设置", icon: "nav_settings"}
+        {label: window.t("工具与系统"), pages: [
+            {route: "project_convert", label: window.t("格式互转"), short: window.t("互转"), icon: "nav_convert"},
+            {route: "results", label: window.t("历史工程"), short: window.t("历史"), icon: "nav_results"},
+            {route: "updates", label: window.t("设置"), short: window.t("设置"), icon: "nav_settings"}
         ]}
     ]
     property string workPage: controller.isStageTool(controller.route) ? "processing" : controller.route
@@ -288,7 +288,7 @@ ApplicationWindow {
                             objectName: "pipeline_" + step.stage
                             theme: window.tokens
                             active: window.drawerDocked && window.focusedStage === step.stage
-                            text: window.t(step.label)
+                            text: step.label
                             status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
                             count: dataRow.count || 0
                             fraction: task.total ? task.fraction : -1
@@ -330,7 +330,7 @@ ApplicationWindow {
                 implicitWidth: 32
                 implicitHeight: 32
                 text: window.t("产物栏")
-                helpText: window.withKey(window.t(window.drawerDocked ? "收起产物栏" : "打开产物栏"), "artifacts")
+                helpText: window.withKey(window.drawerDocked ? window.t("收起产物栏") : window.t("打开产物栏"), "artifacts")
                 onClicked: window.toggleArtifacts()
             }
         }
@@ -423,7 +423,7 @@ ApplicationWindow {
             for (const group of window.navGroups) {
                 for (const row of group.pages) {
                     nav.push({
-                        label: window.t(row.label), hint: window.t("打开工作区"), icon: row.icon,
+                        label: row.label, hint: window.t("打开工作区"), icon: row.icon,
                         key: window.keyLabel(({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[row.route] || "nav_" + row.route),
                         run: () => window.go(row.route)
                     })
@@ -607,7 +607,7 @@ ApplicationWindow {
         Text {
             visible: !window.compact
             Layout.leftMargin: 8
-            text: window.t(parent.group.label)
+            text: parent.group.label
             color: theme.muted
             opacity: .78
             font.family: theme.uiFont
@@ -636,8 +636,8 @@ ApplicationWindow {
                 leadingGlyph: modelData.icon
                 leadingIconSize: window.compact ? 19 : 18
                 fixedLeadingSize: true
-                text: window.t(window.compact ? modelData.short : modelData.label)
-                Accessible.name: window.t(modelData.label)
+                text: window.compact ? modelData.short : modelData.label
+                Accessible.name: modelData.label
                 helpText: window.withKey(Accessible.name, ({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[modelData.route]
                                         || "nav_" + modelData.route)
                 selected: window.sameSection(window.workPage, modelData.route)
@@ -729,7 +729,7 @@ ApplicationWindow {
                     controller: window.controller,
                     focusedStage: Qt.binding(() => window.focusedStage),
                     operations: Qt.binding(() => window.pipeline.map(step => ({
-                        stage: step.stage, route: step.route, title: window.t(step.label),
+                        stage: step.stage, route: step.route, title: step.label,
                         operation: window.operationFor(step.stage)
                     })))
                 })
