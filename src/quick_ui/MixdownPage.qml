@@ -145,327 +145,353 @@ Rectangle {
         }
         UiDivider { theme: page.theme; Layout.fillWidth: true }
 
-        ListView {
-            id: trackList
-            objectName: "mixdownTrackDeck"
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(320, Math.max(240, page.height * .37))
-            model: page.tracks.filter(row => row.id === "instrumental").concat(page.tracks.filter(row => row.id !== "instrumental"))
-            orientation: ListView.Horizontal
-            boundsBehavior: Flickable.StopAtBounds
-            leftMargin: 12; rightMargin: 12
-            spacing: 8; clip: true
-            ScrollBar.horizontal: UiScrollBar { theme: page.theme }
-            delegate: Item {
-                id: strip
-                objectName: "mixdownTrack_" + modelData.id
-                required property var modelData
-                property bool renaming: false
-                readonly property var levels: page.lane(modelData.id)
-                readonly property color ink: page.tone(modelData.id)
-                readonly property bool vocal: modelData.id !== "instrumental"
-                readonly property bool active: modelData.id === page.selectedId
-                width: 158; height: trackList.height
-                UiCard {
-                    id: shell
-                    anchors.fill: parent; anchors.topMargin: 10; anchors.bottomMargin: 13
-                    theme: page.theme; highlighted: strip.active
-                    TapHandler { onTapped: page.select(strip.modelData.id) }
-                    Rectangle {
-                        anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
-                        anchors.margins: 6; height: 3; radius: 1.5; color: strip.ink
-                    }
-                    DropArea {
-                        anchors.fill: parent
-                        onDropped: drop => {
-                            if (drop.hasUrls) {
-                                page.select(strip.modelData.id)
-                                page.controller.chooseSource(strip.modelData.id, drop.urls[0])
+        RowLayout {
+            Layout.fillWidth: true; Layout.fillHeight: true
+            spacing: 0
+            ColumnLayout {
+                Layout.preferredWidth: 330; Layout.minimumWidth: 330; Layout.maximumWidth: 330
+                Layout.fillHeight: true; Layout.leftMargin: 12; Layout.rightMargin: 6
+                spacing: 6
+                Small {
+                    Layout.topMargin: 10
+                    text: page.t("轨道列表") + " (" + page.tracks.length + ")"
+                }
+                ListView {
+                    id: trackList
+                    objectName: "mixdownTrackDeck"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    model: page.tracks.filter(row => row.id === "instrumental").concat(page.tracks.filter(row => row.id !== "instrumental"))
+                    orientation: ListView.Vertical
+                    boundsBehavior: Flickable.StopAtBounds
+                    topMargin: 2; bottomMargin: 8
+                    spacing: 8; clip: true
+                    ScrollBar.vertical: UiScrollBar { theme: page.theme }
+                    delegate: Item {
+                        id: strip
+                        objectName: "mixdownTrack_" + modelData.id
+                        required property var modelData
+                        property bool renaming: false
+                        readonly property var levels: page.lane(modelData.id)
+                        readonly property color ink: page.tone(modelData.id)
+                        readonly property bool vocal: modelData.id !== "instrumental"
+                        readonly property bool active: modelData.id === page.selectedId
+                        width: trackList.width - 8; height: 104
+                        UiCard {
+                            id: shell
+                            anchors.fill: parent
+                            theme: page.theme; highlighted: strip.active
+                            TapHandler { onTapped: page.select(strip.modelData.id) }
+                            Rectangle {
+                                anchors.top: parent.top; anchors.left: parent.left; anchors.bottom: parent.bottom
+                                anchors.margins: 4; width: 3; radius: 1.5; color: strip.ink
                             }
-                        }
-                    }
-                    ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 8; anchors.topMargin: 13
-                        spacing: 3
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label {
-                                id: displayName
-                                Layout.fillWidth: true; visible: !strip.renaming
-                                text: page.title(strip.modelData)
-                                textFormat: Text.PlainText
-                                color: page.theme.text
-                                font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
-                                TapHandler {
-                                    onDoubleTapped: {
-                                        strip.renaming = true
-                                        rename.text = displayName.text
-                                        rename.forceActiveFocus(); rename.selectAll()
+                            DropArea {
+                                anchors.fill: parent
+                                onDropped: drop => {
+                                    if (drop.hasUrls) {
+                                        page.select(strip.modelData.id)
+                                        page.controller.chooseSource(strip.modelData.id, drop.urls[0])
                                     }
                                 }
                             }
-                            UiTextField {
-                                id: rename
-                                Layout.fillWidth: true; visible: strip.renaming
-                                theme: page.theme
-                                onEditingFinished: {
-                                    if (text.trim()) page.controller.setTrack(strip.modelData.id, "name", text.trim())
-                                    strip.renaming = false
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: 8; anchors.leftMargin: 12
+                                spacing: 3
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        id: displayName
+                                        Layout.fillWidth: true; visible: !strip.renaming
+                                        text: page.title(strip.modelData)
+                                        textFormat: Text.PlainText
+                                        color: page.theme.text
+                                        font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
+                                        TapHandler {
+                                            onDoubleTapped: {
+                                                strip.renaming = true
+                                                rename.text = displayName.text
+                                                rename.forceActiveFocus(); rename.selectAll()
+                                            }
+                                        }
+                                    }
+                                    UiTextField {
+                                        id: rename
+                                        Layout.fillWidth: true; visible: strip.renaming
+                                        theme: page.theme
+                                        onEditingFinished: {
+                                            if (text.trim()) page.controller.setTrack(strip.modelData.id, "name", text.trim())
+                                            strip.renaming = false
+                                        }
+                                        Keys.onEscapePressed: strip.renaming = false
+                                    }
+                                    Button {
+                                        Layout.preferredWidth: 86; Layout.minimumWidth: 58
+                                        implicitHeight: 28; topPadding: 0; bottomPadding: 0
+                                        text: strip.modelData.fileName || page.t("选音频…")
+                                        ToolTip.visible: hovered && !!strip.modelData.path
+                                        ToolTip.text: strip.modelData.path || ""
+                                        enabled: !page.view.busy
+                                        onClicked: { page.select(strip.modelData.id); page.openFile(strip.modelData.id) }
+                                    }
+                                    Tool {
+                                        Layout.preferredWidth: 25; padding: 1
+                                        text: "M"; Accessible.name: page.t("静音")
+                                        selected: strip.modelData.muted; selectedTint: page.theme.muteTone
+                                        onClicked: page.controller.setTrack(strip.modelData.id, "muted", !selected)
+                                    }
+                                    Tool {
+                                        Layout.preferredWidth: 25; padding: 1
+                                        text: "S"; Accessible.name: page.t("独奏")
+                                        selected: strip.modelData.solo; selectedTint: page.theme.soloTone
+                                        onClicked: page.controller.setTrack(strip.modelData.id, "solo", !selected)
+                                    }
+                                    UiStatusDot {
+                                        theme: page.theme
+                                        state: strip.modelData.bypass ? "idle" : "ready"
+                                        Accessible.name: page.t(strip.modelData.bypass ? "效果关" : "效果开")
+                                    }
+                                    Tool {
+                                        text: ""; leadingGlyph: "close"
+                                        visible: strip.vocal && page.tracks.length > 2
+                                        enabled: !page.view.busy
+                                        Accessible.name: page.t("移除人声轨")
+                                        onClicked: page.controller.removeTrack(strip.modelData.id)
+                                    }
                                 }
-                                Keys.onEscapePressed: strip.renaming = false
-                            }
-                            Tool {
-                                text: ""; leadingGlyph: "close"
-                                visible: strip.vocal && page.tracks.length > 2
-                                enabled: !page.view.busy
-                                Accessible.name: page.t("移除人声轨")
-                                onClicked: page.controller.removeTrack(strip.modelData.id)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Small { text: page.t("音量") }
+                                    UiSlider {
+                                        objectName: "mixdownGain_" + strip.modelData.id
+                                        theme: page.theme; Layout.fillWidth: true; compact: true
+                                        from: -60; to: 12; stepSize: .2; resetValue: 0
+                                        value: strip.modelData.gain
+                                        Accessible.name: page.t("音量推子")
+                                        onMoved: page.controller.setTrack(strip.modelData.id, "gain", value)
+                                    }
+                                    Small {
+                                        Layout.preferredWidth: 57
+                                        horizontalAlignment: Text.AlignRight
+                                        font.family: page.theme.monoFont
+                                        text: Number(strip.modelData.gain).toFixed(1) + " dB"
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 7
+                                    Small { text: page.t("电平") }
+                                    MixdownMeter {
+                                        theme: page.theme; Layout.preferredWidth: 78
+                                        peakLeft: strip.levels.left ?? NaN
+                                        peakRight: strip.levels.right ?? NaN
+                                        accentColor: strip.ink
+                                        clipped: !!strip.levels.clipped
+                                        accessibleLabel: page.t("双声道峰值")
+                                        onResetRequested: page.controller.resetStudioClip(strip.modelData.id)
+                                    }
+                                    UiSlider {
+                                        theme: page.theme; Layout.fillWidth: true; compact: true
+                                        fieldLabel: page.t("声像")
+                                        from: -1; to: 1; stepSize: .01; resetValue: 0
+                                        value: strip.modelData.pan
+                                        valueText: Math.abs(value) < .01 ? page.t("中") : (value < 0 ? "L" : "R") + Math.round(Math.abs(value) * 100)
+                                        onMoved: page.controller.setTrack(strip.modelData.id, "pan", value)
+                                    }
+                                }
                             }
                         }
-                        Button {
+                    }
+                }
+                Button {
+                    Layout.fillWidth: true; Layout.rightMargin: 8; Layout.bottomMargin: 8
+                    text: page.t("添加人声轨"); leadingGlyph: "plus"
+                    enabled: !page.view.busy
+                    onClicked: page.add()
+                }
+            }
+            Rectangle { Layout.fillHeight: true; width: 1; color: page.theme.line }
+            ColumnLayout {
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 76
+                    color: page.theme.bgSurface
+                    ColumnLayout {
+                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 7
+                        RowLayout {
                             Layout.fillWidth: true
-                            implicitHeight: 28; topPadding: 0; bottomPadding: 0
-                            text: strip.modelData.fileName || page.t("选音频…")
-                            leadingGlyph: "folder"
-                            ToolTip.visible: hovered && !!strip.modelData.path
-                            ToolTip.text: strip.modelData.path || ""
-                            enabled: !page.view.busy
-                            onClicked: { page.select(strip.modelData.id); page.openFile(strip.modelData.id) }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            Layout.alignment: Qt.AlignHCenter; spacing: 9
-                            Item {
-                                Layout.fillHeight: true; Layout.preferredWidth: 30
-                                UiSlider {
-                                    objectName: "mixdownGain_" + strip.modelData.id
-                                    theme: page.theme
-                                    anchors.centerIn: parent
-                                    width: parent.height; height: parent.width
-                                    rotation: -90
-                                    from: -60; to: 12; stepSize: .2; resetValue: 0
-                                    value: strip.modelData.gain
-                                    Accessible.name: page.t("音量推子")
-                                    onMoved: page.controller.setTrack(strip.modelData.id, "gain", value)
-                                }
-                            }
-                            MixdownMeter {
-                                theme: page.theme; Layout.fillHeight: true
-                                peakLeft: strip.levels.left ?? NaN
-                                peakRight: strip.levels.right ?? NaN
-                                accentColor: strip.ink
-                                clipped: !!strip.levels.clipped
-                                accessibleLabel: page.t("双声道峰值")
-                                onResetRequested: page.controller.resetStudioClip(strip.modelData.id)
-                            }
-                        }
-                        Small {
-                            Layout.alignment: Qt.AlignHCenter
-                            font.family: page.theme.monoFont
-                            text: Number(strip.modelData.gain).toFixed(1) + " dB"
-                        }
-                        UiSlider {
-                            theme: page.theme; Layout.fillWidth: true; compact: true
-                            fieldLabel: page.t("声像")
-                            from: -1; to: 1; stepSize: .01; resetValue: 0
-                            value: strip.modelData.pan
-                            valueText: Math.abs(value) < .01 ? page.t("中") : (value < 0 ? "L" : "R") + Math.round(Math.abs(value) * 100)
-                            onMoved: page.controller.setTrack(strip.modelData.id, "pan", value)
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 3
-                            Tool {
-                                Layout.preferredWidth: 30; padding: 1
-                                text: "M"; Accessible.name: page.t("静音")
-                                selected: strip.modelData.muted; selectedTint: page.theme.muteTone
-                                onClicked: page.controller.setTrack(strip.modelData.id, "muted", !selected)
+                            Small {
+                                Layout.preferredWidth: Math.min(175, implicitWidth)
+                                text: page.t("当前选中轨") + " · " + page.title(page.selected)
                             }
                             Tool {
-                                Layout.preferredWidth: 30; padding: 1
-                                text: "S"; Accessible.name: page.t("独奏")
-                                selected: strip.modelData.solo; selectedTint: page.theme.soloTone
-                                onClicked: page.controller.setTrack(strip.modelData.id, "solo", !selected)
+                                objectName: "mixdownTrackFx"
+                                text: page.t("本轨效果开关")
+                                selected: !!page.selected.id && !page.selected.bypass
+                                onClicked: page.controller.setStudioTrack(page.selectedId, "bypass", selected)
                             }
                             Item { Layout.fillWidth: true }
-                            UiStatusDot { theme: page.theme; state: strip.modelData.bypass ? "idle" : "ready" }
-                            Small { text: page.t(strip.modelData.bypass ? "效果关" : "效果开") }
                         }
-                    }
-                }
-            }
-        }
-        UiDivider { theme: page.theme; Layout.fillWidth: true }
-        Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 43
-            color: page.theme.bgSurface
-            RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 7
-                Small {
-                    Layout.preferredWidth: Math.min(175, implicitWidth)
-                    text: page.t("当前选中轨") + " · " + page.title(page.selected)
-                }
-                Tool {
-                    objectName: "mixdownTrackFx"
-                    text: page.t("本轨效果开关")
-                    selected: !!page.selected.id && !page.selected.bypass
-                    onClicked: page.controller.setStudioTrack(page.selectedId, "bypass", selected)
-                }
-                UiSegmentedControl {
-                    theme: page.theme
-                    labels: ["EQ", page.t("动态与去齿音"), page.t("混响"), page.t("波形对齐")]
-                    currentIndex: page.tab
-                    onActivated: index => page.setTab(index)
-                    Accessible.name: page.t("效果切换 Alt+1 至 Alt+4")
-                }
-                Item { Layout.fillWidth: true }
-                Tool { text: page.t("重置本轨"); onClicked: resetTrack.open() }
-            }
-        }
-        Item {
-            Layout.fillWidth: true; Layout.fillHeight: true
-            clip: true
-            StackLayout {
-                anchors.fill: parent; anchors.margins: 12
-                currentIndex: page.tab
-                ColumnLayout {
-                    spacing: 4
-                    RowLayout {
-                        Small { text: page.t("人声起点") }
-                        Repeater {
-                            model: [page.t("清澈"), page.t("贴耳"), page.t("温暖")]
-                            delegate: Tool {
-                                required property int index; required property string modelData
-                                text: modelData
-                                onClicked: page.controller.startStudioEq(page.selectedId,index)
-                            }
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                    MixdownEq {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        theme: page.theme; controller: page.controller; trackId: page.selectedId
-                        bands: page.fx.bands || []; eqCurve: page.controller.studioEqCurve(bands)
-                        spectrum: ({})
-                        maxHz: page.view.eqMaxHz || 20000
-                        minimumPlotHeight: 120
-                        showPlotHeader: false
-                        showSpectrumStatus: false
-                        showBandDetails: true
-                    }
-                }
-                ScrollView {
-                    id: dynamics
-                    clip: true; contentWidth: availableWidth
-                    RowLayout {
-                        width: dynamics.availableWidth
-                        spacing: 12
-                        UiGroupedSection {
-                            theme: page.theme; Layout.fillWidth: true
-                            title: page.t("压缩")
-                            UiSettingRow {
-                                theme: page.theme
-                                title: page.t("启用压缩")
-                                action: UiCheckBox {
-                                    theme: page.theme; checked: !!page.fx.compression
-                                    onToggled: page.controller.setStudioTrack(page.selectedId,"compression",checked)
-                                }
-                            }
-                            FxSlider { key: "threshold"; fieldLabel: page.t("阈值"); from: -60; to: 0; stepSize: 1; resetValue: -18; suffix: " dB" }
-                            FxSlider { key: "ratio"; fieldLabel: page.t("压缩比"); from: 1; to: 12; stepSize: .1; resetValue: 2; suffix: " : 1" }
-                            FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
-                            FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
-                            Small {
-                                Layout.margins: 8
-                                text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
-                            }
-                        }
-                        UiGroupedSection {
-                            theme: page.theme; Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
-                            title: page.t("去齿音与门限")
-                            UiSettingRow {
-                                theme: page.theme; title: page.t("柔化齿音")
-                                action: UiCheckBox {
-                                    theme: page.theme; checked: !!page.selected.deess_enabled
-                                    enabled: page.selectedId !== "instrumental"
-                                    onToggled: page.controller.setTrack(page.selectedId,"deess_enabled",checked)
-                                }
-                            }
-                            UiSlider {
-                                theme: page.theme; Layout.fillWidth: true
-                                fieldLabel: page.t("去齿音强度")
-                                from: 0; to: 1; stepSize: .01; resetValue: .4
-                                value: page.selected.deess_strength || 0
-                                valueText: Math.round(value * 100) + "%"
-                                enabled: page.selectedId !== "instrumental"
-                                onMoved: page.controller.setTrack(page.selectedId,"deess_strength",value)
-                            }
-                            FxSlider { key: "gate"; fieldLabel: page.t("门限"); from: -80; to: -24; stepSize: 1; resetValue: -80; suffix: " dB" }
-                        }
-                    }
-                }
-
-                ScrollView {
-                    id: ambience
-                    contentWidth: availableWidth; clip: true
-                    ColumnLayout {
-                        width: ambience.availableWidth
-                        spacing: 10
-                        UiGroupedSection {
-                            theme: page.theme; Layout.fillWidth: true
-                            title: page.t("混响空间")
-                            RowLayout {
-                                Layout.fillWidth: true; Layout.margins: 10
-                                UiSegmentedControl {
-                                    theme: page.theme
-                                    labels: [page.t("房间"), page.t("大厅"), page.t("板式")]
-                                    currentIndex: Math.max(0, ["small","wide","plate"].indexOf(page.fx.room))
-                                    onActivated: index => page.controller.setStudioTrack(page.selectedId,"room",["small","wide","plate"][index])
-                                }
-                                Item { Layout.fillWidth: true }
-                                Small { text: page.t("设置当前轨的空间和湿声比例") }
-                            }
-                            FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
-                            FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }
-                            FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
-                            FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
-                            FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
-                        }
-                    }
-                }
-                ScrollView {
-                    id: align
-                    contentWidth: availableWidth; clip: true
-                    ColumnLayout {
-                        width: align.availableWidth
-                        spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
-                            Button {
-                                text: page.t("自动对齐")
-                                enabled: page.selectedId !== "instrumental" && !!page.selected.path
-                                onClicked: page.controller.alignStudioTrack(page.selectedId)
+                            UiSegmentedControl {
+                                theme: page.theme
+                                labels: ["EQ", page.t("动态与去齿音"), page.t("混响"), page.t("波形对齐")]
+                                currentIndex: page.tab
+                                onActivated: index => page.setTab(index)
+                                Accessible.name: page.t("效果切换 Alt+1 至 Alt+4")
                             }
-                            Small {
-                                Layout.fillWidth: true
-                                text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
-                                    : page.t("正值向后移，负值向前移。")
+                            Item { Layout.fillWidth: true }
+                            Tool { text: page.t("重置本轨"); onClicked: resetTrack.open() }
+                        }
+                    }
+                }
+                Item {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    clip: true
+                    StackLayout {
+                        anchors.fill: parent; anchors.margins: 12
+                        currentIndex: page.tab
+                        ColumnLayout {
+                            spacing: 4
+                            RowLayout {
+                                Small { text: page.t("人声起点") }
+                                Repeater {
+                                    model: [page.t("清澈"), page.t("贴耳"), page.t("温暖")]
+                                    delegate: Tool {
+                                        required property int index; required property string modelData
+                                        text: modelData
+                                        onClicked: page.controller.startStudioEq(page.selectedId,index)
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                            MixdownEq {
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                theme: page.theme; controller: page.controller; trackId: page.selectedId
+                                bands: page.fx.bands || []; eqCurve: page.controller.studioEqCurve(bands)
+                                spectrum: ({})
+                                maxHz: page.view.eqMaxHz || 20000
+                                minimumPlotHeight: 120
+                                showPlotHeader: false
+                                showSpectrumStatus: false
+                                showBandDetails: true
                             }
                         }
-                        UiSlider {
-                            theme: page.theme; Layout.fillWidth: true
-                            fieldLabel: page.t("位置微调")
-                            enabled: page.selectedId !== "instrumental"
-                            from: -500; to: 500; stepSize: 1; resetValue: 0
-                            value: 1000 * (page.selected.offset || 0)
-                            valueText: Math.round(value) + " ms"
-                            onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
+                        ScrollView {
+                            id: dynamics
+                            clip: true; contentWidth: availableWidth
+                            RowLayout {
+                                width: dynamics.availableWidth
+                                spacing: 12
+                                UiGroupedSection {
+                                    theme: page.theme; Layout.fillWidth: true
+                                    title: page.t("压缩")
+                                    UiSettingRow {
+                                        theme: page.theme
+                                        title: page.t("启用压缩")
+                                        action: UiCheckBox {
+                                            theme: page.theme; checked: !!page.fx.compression
+                                            onToggled: page.controller.setStudioTrack(page.selectedId,"compression",checked)
+                                        }
+                                    }
+                                    FxSlider { key: "threshold"; fieldLabel: page.t("阈值"); from: -60; to: 0; stepSize: 1; resetValue: -18; suffix: " dB" }
+                                    FxSlider { key: "ratio"; fieldLabel: page.t("压缩比"); from: 1; to: 12; stepSize: .1; resetValue: 2; suffix: " : 1" }
+                                    FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
+                                    FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
+                                    Small {
+                                        Layout.margins: 8
+                                        text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
+                                    }
+                                }
+                                UiGroupedSection {
+                                    theme: page.theme; Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
+                                    title: page.t("去齿音与门限")
+                                    UiSettingRow {
+                                        theme: page.theme; title: page.t("柔化齿音")
+                                        action: UiCheckBox {
+                                            theme: page.theme; checked: !!page.selected.deess_enabled
+                                            enabled: page.selectedId !== "instrumental"
+                                            onToggled: page.controller.setTrack(page.selectedId,"deess_enabled",checked)
+                                        }
+                                    }
+                                    UiSlider {
+                                        theme: page.theme; Layout.fillWidth: true
+                                        fieldLabel: page.t("去齿音强度")
+                                        from: 0; to: 1; stepSize: .01; resetValue: .4
+                                        value: page.selected.deess_strength || 0
+                                        valueText: Math.round(value * 100) + "%"
+                                        enabled: page.selectedId !== "instrumental"
+                                        onMoved: page.controller.setTrack(page.selectedId,"deess_strength",value)
+                                    }
+                                    FxSlider { key: "gate"; fieldLabel: page.t("门限"); from: -80; to: -24; stepSize: 1; resetValue: -80; suffix: " dB" }
+                                }
+                            }
                         }
-                        MixdownAlignment {
-                            theme: page.theme; controller: page.controller
-                            tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
-                            selectedId: page.selectedId
-                            positionMs: page.controller.position; canSeek: page.view.canPlay
-                            canEdit: !page.view.busy
+
+                        ScrollView {
+                            id: ambience
+                            contentWidth: availableWidth; clip: true
+                            ColumnLayout {
+                                width: ambience.availableWidth
+                                spacing: 10
+                                UiGroupedSection {
+                                    theme: page.theme; Layout.fillWidth: true
+                                    title: page.t("混响空间")
+                                    RowLayout {
+                                        Layout.fillWidth: true; Layout.margins: 10
+                                        UiSegmentedControl {
+                                            theme: page.theme
+                                            labels: [page.t("房间"), page.t("大厅"), page.t("板式")]
+                                            currentIndex: Math.max(0, ["small","wide","plate"].indexOf(page.fx.room))
+                                            onActivated: index => page.controller.setStudioTrack(page.selectedId,"room",["small","wide","plate"][index])
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Small { text: page.t("设置当前轨的空间和湿声比例") }
+                                    }
+                                    FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
+                                    FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }
+                                    FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
+                                    FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
+                                    FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
+                                }
+                            }
+                        }
+                        ScrollView {
+                            id: align
+                            contentWidth: availableWidth; clip: true
+                            ColumnLayout {
+                                width: align.availableWidth
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Button {
+                                        text: page.t("自动对齐")
+                                        enabled: page.selectedId !== "instrumental" && !!page.selected.path
+                                        onClicked: page.controller.alignStudioTrack(page.selectedId)
+                                    }
+                                    Small {
+                                        Layout.fillWidth: true
+                                        text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
+                                            : page.t("正值向后移，负值向前移。")
+                                    }
+                                }
+                                UiSlider {
+                                    theme: page.theme; Layout.fillWidth: true
+                                    fieldLabel: page.t("位置微调")
+                                    enabled: page.selectedId !== "instrumental"
+                                    from: -500; to: 500; stepSize: 1; resetValue: 0
+                                    value: 1000 * (page.selected.offset || 0)
+                                    valueText: Math.round(value) + " ms"
+                                    onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
+                                }
+                                MixdownAlignment {
+                                    theme: page.theme; controller: page.controller
+                                    tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
+                                    selectedId: page.selectedId
+                                    positionMs: page.controller.position; canSeek: page.view.canPlay
+                                    canEdit: !page.view.busy
+                                }
+                            }
                         }
                     }
                 }
