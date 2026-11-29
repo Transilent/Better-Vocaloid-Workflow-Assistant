@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
+import os
 from pathlib import Path
+import sys
 from time import perf_counter
 import unittest
 
@@ -18,22 +21,39 @@ from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 
 
 class MixGraphTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.backend = os.environ.get('VWA_TEST_MIXDOWN_BACKEND')
+        if cls.backend == 'pedalboard':
+            packages = Path(os.environ['VWA_MIXDOWN_COMPONENT_PACKAGES']).resolve(strict=True)
+            sys.path.insert(0, str(packages))
+            cls.addClassCleanup(sys.path.remove, str(packages))
+
     def setUp(self):
         self.temp = resilient_tempdir(prefix='graph-')
         self.root = Path(self.temp.__enter__())
         self.addCleanup(self.temp.__exit__, None, None, None)
         self.rate = 48000
+        self.excerpts = {}
+        self.excerpt_starts = {}
 
-    def request(self, count=1, seconds=.65):
+    def request(self, count=1, seconds=.65, *, recordings=None):
         t = np.arange(round(self.rate * seconds)) / self.rate
         backing = self.root / 'backing.wav'
-        sf.write(backing, .14 * np.sin(2 * np.pi * 310 * t), self.rate, subtype='FLOAT')
+        bed, bed_rate = (self.excerpt(recordings[0], seconds) if recordings
+                         else (.14 * np.sin(2 * np.pi * 310 * t), self.rate))
+        self.rate = bed_rate
+        sf.write(backing, bed, bed_rate, subtype='FLOAT')
         vocals = []
         for i in range(count):
             path = self.root / f'voice-{i}.wav'
-            audio = .20 * np.sin(2 * np.pi * (300 + 43 * i) * t)
-            audio += .1 * np.sin(2 * np.pi * (5500 + 43 * i) * t) * ((t > .13) & (t < .25))
-            sf.write(path, audio, self.rate, subtype='FLOAT')
+            if recordings:
+                audio, source_rate = self.excerpt(recordings[(i + 1) % len(recordings)], seconds)
+            else:
+                source_rate = self.rate
+                audio = .20 * np.sin(2 * np.pi * (300 + 43 * i) * t)
+                audio += .1 * np.sin(2 * np.pi * (5500 + 43 * i) * t) * ((t > .13) & (t < .25))
+            sf.write(path, audio, source_rate, subtype='FLOAT')
             vocals.append(dict(path=str(path), gain_db=-4., pan=(-1) ** i * .35,
                                offset_seconds=((-1) ** i) * i * .002,
                                reverb_send=.5, deess_strength=.4, bypass=i % 3 == 2))
@@ -46,10 +66,43 @@ class MixGraphTests(unittest.TestCase):
                     compression_strength=.55, reverb_enabled=True, reverb_mix=.22,
                     reverb_profile='natural', reverb_predelay_ms=16.)
 
+    def real_recordings(self):
+        folder = os.environ.get('VWA_TEST_REAL_DSP_DIR')
+        if not folder:
+            return ()
+        recordings = sorted(path for path in Path(folder).glob('*.wav') if path.name[:2].isdigit())
+        self.assertGreaterEqual(len(recordings), 3, folder)
+        return recordings
+
+    def excerpt(self, path, seconds):
+        key = path, seconds
+        if key in self.excerpts:
+            return self.excerpts[key]
+        with sf.SoundFile(path) as source:
+            rate = source.samplerate
+            preferred = round(float(os.environ.get('VWA_TEST_REAL_DSP_START', '0')) * rate)
+            frames = round(seconds * rate)
+            # The score contains rests in different parts. Each stress track
+            # must actually carry signal, so use another passage when needed.
+            starts = (preferred, *range(0, source.frames - frames + 1, frames))
+            for start in starts:
+                if not 0 <= start <= source.frames - frames:
+                    continue
+                source.seek(start)
+                audio = source.read(frames, dtype='float32')
+                if len(audio) == frames and float(np.max(np.abs(audio))) > .01:
+                    self.excerpts[key] = audio, rate
+                    self.excerpt_starts[path.name] = start / rate
+                    return self.excerpts[key]
+        self.fail(f'No active recording excerpt: {path}')
+
     def render_stream(self, request, pattern=(333, 257, 1024, 91), *, meters=False):
         graph = MixGraph(request, self.root / 'cache', measure_reverb=False)
         chunks = []
         try:
+            self.assertEqual(graph.sample_rate, self.rate)
+            if self.backend:
+                self.assertEqual(graph.effects_backend, self.backend)
             while graph.position_frame < graph.duration_frames:
                 size = min(pattern[len(chunks) % len(pattern)], graph.duration_frames - graph.position_frame)
                 chunks.append(graph.render_block(size, capture_telemetry=meters))
@@ -71,13 +124,16 @@ class MixGraphTests(unittest.TestCase):
         np.testing.assert_allclose(live, exported, atol=1e-5)
 
     def test_callback_and_pcm24_export_match(self):
-        request = self.request(2)
+        recordings = self.real_recordings()
+        request = self.request(2, seconds=8. if recordings else .65, recordings=recordings)
         live, live_meter = self.render_stream(request, meters=True)
         plan = plan_export(request)
         report = execute(plan)
         exported, rate = sf.read(plan.destination, dtype='float32', always_2d=True)
         difference = float(np.max(np.abs(live - exported)))
         self.assertEqual(rate, self.rate)
+        if self.backend:
+            self.assertEqual(report['effects_backend'], self.backend)
         self.assertLess(difference, 1e-5)
         self.assertLess(abs(live_meter['integrated_lufs'] - report['integrated_lufs']), .35)
         self.assertLess(abs(live_meter['true_peak_dbtp'] - report['true_peak_dbtp']), .35)
@@ -85,19 +141,30 @@ class MixGraphTests(unittest.TestCase):
             'has_solo_tracks': False, 'global_bypass_active': False})
         for source in plan.sources:
             self.assertTrue(source.unchanged())
-        print(f"PARITY backend={report['effects_backend']}, max_abs={difference:.9g}, LUFS={report['integrated_lufs']:.2f}, "
-              f"true_peak_dbtp={report['true_peak_dbtp']:.2f}, frames={len(exported)}")
+        print('DSP_PARITY ' + json.dumps({
+            'backend': report['effects_backend'], 'max_abs_error': difference, 'frames': len(exported),
+            'sample_rate': rate, 'export_lufs': report['integrated_lufs'],
+            'export_true_peak_dbtp': report['true_peak_dbtp'],
+            'stream_lufs': live_meter['integrated_lufs'],
+            'stream_true_peak_dbtp': live_meter['true_peak_dbtp'],
+            'recordings': self.excerpt_starts, 'fixture': 'recorded' if recordings else 'synthetic',
+        }))
 
     def test_sixteen_track_pressure_and_track_count_beyond_sixteen(self):
-        request = self.request(15, seconds=1.0)  # 15 vocals + backing
+        recordings = self.real_recordings()
+        request = self.request(15, seconds=3. if recordings else 1., recordings=recordings)
         start = perf_counter()
         live, meter = self.render_stream(request, pattern=(512,))
         elapsed = perf_counter() - start
         self.assertTrue(np.isfinite(live).all())
         self.assertLessEqual(float(np.max(np.abs(live))), PEAK_CEILING + 1e-6)
         self.assertTrue(np.isfinite(meter['integrated_lufs']))
-        print(f"PRESSURE tracks=16, audio_seconds={len(live)/self.rate:.3f}, wall_seconds={elapsed:.3f}, "
-              f"LUFS={meter['integrated_lufs']:.2f}, true_peak_dbtp={meter['true_peak_dbtp']:.2f}")
+        print('DSP_PRESSURE ' + json.dumps({
+            'backend': self.backend, 'tracks': 16, 'audio_seconds': len(live) / self.rate,
+            'wall_seconds': elapsed, 'lufs': meter['integrated_lufs'],
+            'true_peak_dbtp': meter['true_peak_dbtp'], 'max_sample_peak': float(np.max(np.abs(live))),
+            'recordings': self.excerpt_starts, 'fixture': 'recorded' if recordings else 'synthetic',
+        }))
         extended = self.request(19, seconds=.55)
         extended['reverb_enabled'] = False
         result, _ = self.render_stream(extended)

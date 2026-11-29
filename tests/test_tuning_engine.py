@@ -612,7 +612,7 @@ class TuningEngineTests(unittest.TestCase):
                 payload = json.dumps(output, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
                 candidate.write_bytes(payload)
                 self.assertEqual(json.loads(candidate.read_bytes()), output)
-                runtime = APP / 'dependencies/export'
+                runtime = Path(os.environ.get('VWA_EXPORT_RUNTIME', APP / 'dependencies/export'))
                 self.assertTrue((runtime / 'libresvip/__init__.py').is_file())
                 old_appdata, old_localappdata = os.environ.get('APPDATA'), os.environ.get('LOCALAPPDATA')
                 state = APP / 'work/acceptance/libresvip-state'
@@ -658,6 +658,10 @@ class TuningEngineTests(unittest.TestCase):
                     'libresvip_note_count': libresvip_notes,
                 }
         (APP / 'work/acceptance/baseline-semantic-protection.json').write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        results = APP / 'work/test-results'
+        results.mkdir(parents=True, exist_ok=True)
+        (results / 'baseline-semantic-protection.json').write_text(
             json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
