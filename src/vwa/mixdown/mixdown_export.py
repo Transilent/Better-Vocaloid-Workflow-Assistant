@@ -513,7 +513,9 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
         finally:
             graph.close()
         try:
+            peak_time = loudness.get('true_peak_time_ms')
             loudness = measure_file(staged, ffmpeg, work / 'loudness.log', rate, frames, cancel)
+            loudness['true_peak_time_ms'] = peak_time
         except (MixdownError, OSError, ValueError) as error:
             _LOG.debug('FFmpeg loudness unavailable, using streaming measurement: %s', error)
         check_cancel(cancel)

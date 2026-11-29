@@ -351,10 +351,13 @@ def meters_from_telemetry(telemetry: Mapping[str, Any], vocal_ids: Sequence[str]
         row = by_key.get(('vocal', index), {})
         lanes.append({'id': str(identifier), 'rms': _finite_or_none(row.get('rms_dbfs')),
                       'peak': _finite_or_none(row.get('peak_dbfs')),
-                      'deess': _finite_or_none(row.get('deess_gr_db'))})
+                      'left': _finite_or_none(row.get('left_dbfs')), 'right': _finite_or_none(row.get('right_dbfs')),
+                      'gr': _finite_or_none(row.get('gr_db')), 'deess': _finite_or_none(row.get('deess_gr_db'))})
     row = by_key.get(('backing', 0), {})
     lanes.append({'id': str(instrumental_id), 'rms': _finite_or_none(row.get('rms_dbfs')),
-                  'peak': _finite_or_none(row.get('peak_dbfs'))})
+                  'peak': _finite_or_none(row.get('peak_dbfs')),
+                  'left': _finite_or_none(row.get('left_dbfs')), 'right': _finite_or_none(row.get('right_dbfs')),
+                  'gr': _finite_or_none(row.get('gr_db'))})
     bus = telemetry.get('bus') if isinstance(telemetry.get('bus'), Mapping) else {}
     final_output = bus.get('final_output') if isinstance(bus.get('final_output'), Mapping) else {}
     lanes.append({
@@ -505,6 +508,18 @@ def reverb_curve_from_telemetry(telemetry: Mapping[str, Any]) -> list[dict[str, 
         'y': round(max(0.0, min(1.0, 10.0 ** (point[1] / 20.0))), 7),
     } for point in points]
 
+TRACK_FX_DEFAULTS = {
+    'compression': False, 'threshold': -18., 'ratio': 2., 'attack': 20., 'release': 160.,
+    'gate': -80., 'room': 'small', 'wet': 0., 'decay': .58, 'predelay': 0.,
+    'lowCut': 20., 'highCut': 20000.,
+}
+TRACK_FX_BOUNDS = {
+    'threshold': (-60., 0.), 'ratio': (1., 12.), 'attack': (1., 100.), 'release': (30., 600.),
+    'gate': (-80., -24.), 'wet': (0., 1.), 'decay': (0., 1.), 'predelay': (0., 120.),
+    'lowCut': (20., 500.), 'highCut': (1500., 20000.),
+}
+
+
 class MixdownWorkspaceState:
     """Own editable mix state independently of a page, widget or QML object."""
 
@@ -542,7 +557,7 @@ class MixdownWorkspaceState:
         }
         self.preset_name = '自定义'
         self._tracks = [
-            {'id': 'vocal-1', 'label': '歌声 1', 'path': '', 'name': '', 'gain': 0.0,
+            {'id': 'vocal-1', 'label': '主唱', 'path': '', 'name': '', 'gain': 0.0,
              'muted': False, 'solo': False, 'pan': 0.0, 'offset': 0.0, 'send': 1.0,
              'deess_enabled': False, 'deess_strength': DEFAULT_DEESS_STRENGTH, '_artifact': None},
             {'id': 'instrumental', 'label': '伴奏', 'path': '', 'name': '', 'gain': 0.0,
@@ -568,11 +583,64 @@ class MixdownWorkspaceState:
     def tracks(self) -> list[dict[str, Any]]:
         return [self._public_track(row) for row in self._tracks]
 
-    @staticmethod
-    def _public_track(row: Mapping[str, Any]) -> dict[str, Any]:
-        return {key: copy.deepcopy(row.get(key)) for key in
-                ('id', 'label', 'path', 'name', 'gain', 'muted', 'solo', 'pan', 'offset', 'send',
-                 'deess_enabled', 'deess_strength')}
+    def _public_track(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        result = {key: copy.deepcopy(row.get(key)) for key in
+                  ('id', 'label', 'path', 'name', 'gain', 'muted', 'solo', 'pan', 'offset', 'send',
+                   'deess_enabled', 'deess_strength')}
+        result['fileName'] = Path(row['path']).name if row['path'] else ''
+        result['bypass'] = bool(row.get('bypass'))
+        result['fx'] = self.track_effects(row)
+        return result
+
+    def track_effects(self, row):
+        backing = row['id'] == 'instrumental'
+        controls = compression_controls(self.compression_strength)
+        base = {**TRACK_FX_DEFAULTS,
+                'compression': self.compression_enabled and not backing,
+                'threshold': controls['threshold'], 'ratio': controls['ratio'],
+                'attack': controls['attack'], 'release': controls['release'],
+                'bands': self.bands if self.eq_enabled and not backing else classic_default_bands()}
+        return {**base, **copy.deepcopy(row.get('fx', {}))}
+
+    def set_track_effect(self, identifier, key, value):
+        row = self._find_track(identifier)
+        if key == 'bypass':
+            row['bypass'] = _boolean(value, key)
+        elif key == 'compression':
+            row.setdefault('fx', {})[key] = _boolean(value, key)
+        elif key == 'room' and value in ('small', 'wide', 'plate'):
+            row.setdefault('fx', {})[key] = value
+        elif key in TRACK_FX_BOUNDS:
+            row.setdefault('fx', {})[key] = _clamp(value, *TRACK_FX_BOUNDS[key], key)
+        else:
+            raise ValueError('无法调整此轨效果。')
+
+    def reset_track_mix(self, identifier):
+        row = self._find_track(identifier)
+        row.update(gain=0., pan=0., offset=0., bypass=False, muted=False, solo=False,
+                   send=0., deess_enabled=False, deess_strength=DEFAULT_DEESS_STRENGTH,
+                   fx={**TRACK_FX_DEFAULTS, 'bands': classic_default_bands()})
+
+    def set_track_band(self, identifier, index, changes):
+        row = self._find_track(identifier)
+        bands = self.track_effects(row)['bands']
+        if not 0 <= index < len(bands):
+            raise ValueError('找不到这个 EQ 频段。')
+        bands[index] = project_eq_band({**bands[index], **changes}, sample_rate=self.sample_rate)
+        row.setdefault('fx', {})['bands'] = bands
+
+    def track_request_effects(self, row):
+        result = {'bypass': bool(row.get('bypass'))}
+        override = row.get('fx', {})
+        if 'bands' in override:
+            result['eq_bands'] = override['bands']
+        custom = {key: value for key, value in override.items() if key != 'bands'}
+        if custom:
+            fx = self.track_effects(row)
+            result['track_fx'] = {key: fx[key] for key in TRACK_FX_DEFAULTS}
+            if 'wet' not in override:
+                result['track_fx']['wet'] = -1.
+        return result
 
     def set_position(self, value: Any) -> None:
         self.position = max(0, int(round(finite_number(value, 'position'))))
@@ -589,7 +657,7 @@ class MixdownWorkspaceState:
         number = next(index for index in range(1, len(used) + 2) if f'vocal-{index}' not in used)
         identifier = f'vocal-{number}'
         self._tracks.insert(len(vocals), {
-            'id': identifier, 'label': f'歌声 {number}', 'path': '', 'name': '',
+            'id': identifier, 'label': '主唱' if number == 1 else f'和声 {number - 1}', 'path': '', 'name': '',
             'gain': 0.0, 'muted': False, 'solo': False, 'pan': 0.0, 'offset': 0.0,
             'send': 1.0, 'deess_enabled': False,
             'deess_strength': DEFAULT_DEESS_STRENGTH, '_artifact': None,
@@ -1085,6 +1153,7 @@ class MixdownWorkspaceState:
                 'offset_seconds': float(row['offset']), 'mute': bool(row['muted']), 'solo': bool(row['solo']),
                 'pan': float(row['pan']), 'reverb_send': float(row['send']),
                 'deess_strength': float(row['deess_strength']) if row['deess_enabled'] else 0.0,
+                **self.track_request_effects(row),
             } for row in vocals],
             instrumental_path=backing['path'],
             output_path=Path(output_path).resolve(),
@@ -1096,6 +1165,7 @@ class MixdownWorkspaceState:
             bypass_processing=bool(bypass_processing),
         )
         request['instrumental_offset_seconds'] = float(backing.get('offset', 0.))
+        request.update({'instrumental_' + key: value for key, value in self.track_request_effects(backing).items()})
         return request
 
     def source_rows(self) -> list[dict[str, Any]]:

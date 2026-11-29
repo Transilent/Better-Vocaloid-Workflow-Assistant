@@ -119,6 +119,7 @@ class QuickMixdown(QObject):
         self._preset_plan = None
         self._preset_history = UndoStack(1)
         self._view = {}
+        self._studio_clips = set()
         self._pending_seek_id = 0
         self._tracks = self._state.tracks
         self._bands = self._state.bands
@@ -864,6 +865,11 @@ class QuickMixdown(QObject):
             self._last_meter_at = now
             self._last_meter_identity = identity
             self._meters = meters_from_telemetry(data, vocal_ids)
+            self._meters['loudness'] = dict(data.get('loudness') or {})
+            for row in self._meters['lanes']:
+                if isinstance(row['peak'], (int, float)) and row['peak'] > 0:
+                    self._studio_clips.add(row['id'])
+                row['clipped'] = row['id'] in self._studio_clips
             self.metersChanged.emit()
         if previous != identity:
             history = update_gr_history(self._gr_history, data)
@@ -1300,16 +1306,191 @@ class QuickMixdown(QObject):
     def _build_export_receipt(report, context, source_rows, task_artifacts):
         return _handoff_svc.build_export_receipt(report, context, source_rows, task_artifacts)
 
+    @Slot(str)
+    def selectStudioTrack(self, identifier):
+        self._studio_id = identifier
+
+    @Slot(str)
+    def resetStudioClip(self, identifier):
+        self._studio_clips.discard(identifier)
+        for row in self._meters.get('lanes', []):
+            if row['id'] == identifier:
+                row['clipped'] = False
+        self.metersChanged.emit()
+
+    @Slot(str, str, 'QVariant')
+    def setStudioTrack(self, identity, key, value):
+        try:
+            self._state.set_track_effect(identity, key, value)
+            self._after_render_change(during_drag=key not in ('bypass', 'compression', 'room'))
+        except (OSError, ValueError, TypeError):
+            self._notice('无法调整这条音轨的效果。')
+
+    @Slot(str)
+    def resetStudioTrack(self, identity):
+        try:
+            self._state.reset_track_mix(identity)
+            self._after_render_change()
+        except (OSError, ValueError, TypeError):
+            self._notice('未能重置，请重新选择轨道。')
+
+    @Slot('QVariantList', result='QVariantList')
+    def studioEqCurve(self, bands):
+        return eq_curve(bands, self._state.sample_rate) if bands else []
+
+    @Slot(str, int, str, 'QVariant')
+    def setStudioBand(self, identity, index, key, value):
+        self._adjust_studio_band(identity, index, {key: value})
+
+    @Slot(str, int, float, float)
+    def moveStudioBand(self, identity, index, frequency, gain):
+        self._adjust_studio_band(identity, index, {'freq_hz': frequency, 'gain_db': gain})
+
+    @Slot(str, int)
+    def resetStudioBand(self, identity, index):
+        from vwa.mixdown.mixdown_workspace_state import default_bands
+        if 0 <= index < 4:
+            self._adjust_studio_band(identity, index, default_bands()[index])
+
+    def _adjust_studio_band(self, identity, index, fields):
+        try:
+            self._state.set_track_band(identity, index, fields)
+            self._after_render_change(during_drag=True)
+        except (OSError, ValueError, TypeError):
+            self._notice('未能调整此 EQ 频段。')
+
+    @Slot(str, int)
+    def startStudioEq(self, identity, choice):
+        from vwa.mixdown.mixdown_workspace_state import default_bands
+        choices = (
+            [(70., 0.), (260., -2.5), (2800., 1.5), (8500., 2.)],
+            [(70., 0.), (320., -1.), (2250., 2.5), (8500., .5)],
+            [(50., 0.), (230., 1.6), (2200., -.7), (8200., -2.)],
+        )
+        if 0 <= choice < len(choices):
+            try:
+                for index, (hz, gain) in enumerate(choices[choice]):
+                    self._state.set_track_band(identity, index, {**default_bands()[index], 'enabled': True,
+                                                                'freq_hz': hz, 'gain_db': gain})
+                self._after_render_change()
+            except (OSError, ValueError, TypeError):
+                self._notice('请选择一个可编辑的音轨。')
+
+    @Slot()
+    def toggleStudioBypass(self):
+        selection = 'B' if self._state.selection == 'A' else 'A'
+        self._state.set_selection(selection)
+        if self._preview is not None:
+            self._preview.select('before' if selection == 'A' else 'after')
+            self._schedule_preview(0)
+        self._recompute_and_emit()
+
+    @Slot(result=QUrl)
+    def suggestedStudioOutput(self):
+        path = Path(self._state.output)
+        if path.exists():
+            number = 2
+            while path.with_stem(f'{path.stem}-{number}').exists():
+                number += 1
+            path = path.with_stem(f'{path.stem}-{number}')
+        return QUrl.fromLocalFile(str(path))
+
+    @Slot(QUrl, int, bool)
+    def exportStudioMix(self, url, bits, keep):
+        if bits not in (16, 24) or self._active_kind:
+            return
+        try:
+            self._state.set_output(_local_url(url))
+        except (TypeError, ValueError, OSError):
+            self._notice('请选择可以写入的新 WAV 路径。')
+            return
+        if not keep:
+            for row in self._state.tracks:
+                if row['solo']:
+                    self._state.set_track(row['id'], 'solo', False)
+            if self._state.selection == 'A':
+                self.toggleStudioBypass()
+            self._after_render_change()
+        self.exportMix(current=keep, bits=bits)
+
+    @Slot()
+    def openStudioDelivery(self):
+        if self._view.get('canRegister') and not self._view.get('canComposeVideo'):
+            self.registerMix()
+        else:
+            self.composeVideo()
+
+    @Slot(str)
+    def applyStudioPreset(self, key):
+        if key != 'custom' and self.previewPreset(key, True, True):
+            self.confirmPreset()
+
+    @Slot()
+    def openStudioPresetFolder(self):
+        path = self._library.root
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        except OSError:
+            self._notice('无法打开混音预设目录。')
+
+    @Slot(str)
+    def alignStudioTrack(self, identifier):
+        reference, source = (self._waveforms.get(key) for key in ('instrumental', identifier))
+        if identifier == 'instrumental' or reference is None or source is None:
+            self._notice('请先载入伴奏和人声，等波形显示后再对齐。')
+            return
+        initial = self._state.source_key()
+
+        def work(stop, _send):
+            import numpy as np
+            from scipy.signal import correlate, correlation_lags
+
+            def onset(wave):
+                stride = max(1, round(12. / wave.step_ms))
+                data = np.abs(np.asarray(wave.levels[0], dtype=np.float32).reshape(-1, 2)).max(axis=1)
+                levels = data[::stride]
+                motion = np.maximum(0., np.diff(levels, prepend=levels[0]))
+                return motion[:7500], wave.step_ms * stride
+
+            guide, step = onset(reference)
+            track, other_step = onset(source)
+            track = np.interp(np.arange(0, len(track) * other_step, step),
+                              np.arange(len(track)) * other_step, track)
+            if min(len(guide), len(track)) < 10 or stop.is_set():
+                return None
+            count = min(len(guide), len(track))
+            left, right = guide[:count], track[:count]
+            size = float(np.linalg.norm(left) * np.linalg.norm(right))
+            if size <= 1e-7:
+                return None
+            scores = correlate(left, right, method='fft') / size
+            offsets = correlation_lags(count, count) * step
+            valid = np.abs(offsets) <= 500
+            candidates = np.flatnonzero(valid)
+            hit = candidates[np.argmax(scores[valid])]
+            if scores[hit] < .20:
+                return None
+            return float(offsets[hit] / 1000.)
+
+        def finish(value, error):
+            if error is not None or value is None or self._state.source_key() != initial:
+                self._notice('没有找到可靠的对齐位置，可以在波形上微调。')
+            else:
+                self.setTrack(identifier, 'offset', value)
+
+        self._start_owned('mixdown-offset', work, finish)
+
     @Slot(result='QVariantMap')
     def exportGuardWarnings(self):
         return export_guard_warnings({
             'vocals': self._state.active_vocals(),
             'instrumental_solo': self._state.instrumental()['solo'],
-            'bypass_processing': self._state.selection == 'before',
+            'bypass_processing': self._state.selection == 'A',
         })
 
     @Slot()
-    def exportMix(self):
+    def exportMix(self, *, current=False, bits=24):
         if not self._ensure_entered():
             return
         if self._active_kind:
@@ -1318,7 +1499,8 @@ class QuickMixdown(QObject):
         try:
             with self._lock:
                 output = self._state.validate_output()
-                request = self._state.request(output, bypass_processing=False)
+                request = self._state.request(output, bypass_processing=current and self._state.selection == 'A')
+                request['bit_depth'] = bits
                 fingerprint = self._state.render_fingerprint()
                 source_rows = self._state.source_rows()
                 task_artifacts = self._state.task_artifacts()

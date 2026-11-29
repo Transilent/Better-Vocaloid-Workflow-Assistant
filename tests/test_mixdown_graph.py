@@ -115,6 +115,24 @@ class MixGraphTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             render_wav(request)
 
+    def test_individual_track_effects_share_the_export_graph(self):
+        request = self.request(2)
+        request['reverb_enabled'] = False
+        request['vocals'][0]['track_fx'] = {
+            'compression': True, 'threshold': -23., 'ratio': 3., 'attack': 14.,
+            'release': 135., 'gate': -58., 'room': 'plate', 'wet': .22,
+            'decay': .45, 'predelay': 12., 'lowCut': 180., 'highCut': 8600.,
+        }
+        reference, _ = self.render_stream({**request, 'bypass_processing': True}, pattern=(512,))
+        live, live_meter = self.render_stream(request, pattern=(512,), meters=True)
+        report = render_wav(request)
+        pcm, _ = sf.read(report['output_path'], dtype='float32', always_2d=True)
+        self.assertEqual(live.shape, pcm.shape)
+        self.assertGreater(float(np.max(np.abs(live[:len(reference)] - reference))), 1e-3)
+        self.assertLess(float(np.max(np.abs(live - pcm))), 1e-5)
+        self.assertIsNotNone(live_meter['true_peak_time_ms'])
+        self.assertIsNotNone(report['quality']['true_peak_time_ms'])
+
     def test_limiter_is_stereo_linked_and_chunk_invariant(self):
         source = np.column_stack((np.sin(np.arange(8192) / 13.) * 4.,
                                   np.sin(np.arange(8192) / 29.))).astype(np.float32)

@@ -214,6 +214,8 @@ def _vocal_request(row: Mapping[str, Any], index: int, bypass: bool) -> dict[str
             row["reverb_send"], f"vocals[{index}].reverb_send", 0.0, 1.0),
     }
     track["bypass"] = _boolean(row.get("bypass", False), f"vocals[{index}].bypass")
+    if "track_fx" in row:
+        track["track_fx"] = row["track_fx"]
     if "eq_bands" in row:
         track["eq_bands"] = row["eq_bands"]
     if "compression_strength" in row:
@@ -294,6 +296,7 @@ class _VocalTrack:
     bypass: bool = False
     eq_bands: tuple[_EqBand, ...] | None = None
     compression_strength: float | None = None
+    fx: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -484,6 +487,30 @@ def _normal_path(path: Path) -> str:
     return unicodedata.normalize("NFC", value)
 
 
+def _track_fx(value):
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError('请检查单轨效果设置。')
+    room = value.get('room', 'small')
+    if room not in ('small', 'wide', 'plate'):
+        raise ValueError('请选择可用的混响空间。')
+    return (
+        _boolean_value(value, 'compression', False),
+        _optional_number(value, 'threshold', -18., -60., 0.),
+        _optional_number(value, 'ratio', 2., 1., 12.),
+        _optional_number(value, 'attack', 20., 1., 100.),
+        _optional_number(value, 'release', 160., 30., 600.),
+        _optional_number(value, 'gate', -80., -80., -24.),
+        room,
+        _optional_number(value, 'wet', -1., -1., 1.),
+        _optional_number(value, 'decay', .58, 0., 1.),
+        _optional_number(value, 'predelay', 0., 0., 120.),
+        _optional_number(value, 'lowCut', 20., 20., 500.),
+        _optional_number(value, 'highCut', 20000., 1500., 20000.),
+    )
+
+
 def _vocal_tracks(request: Mapping[str, Any]) -> tuple[_VocalTrack, ...]:
     legacy_names = ("vocal_path", "vocal_db", "offset_seconds")
     if "vocals" in request:
@@ -519,6 +546,7 @@ def _vocal_tracks(request: Mapping[str, Any]) -> tuple[_VocalTrack, ...]:
                 ),
                 bypass=_boolean_value(item, "bypass", False),
                 eq_bands=_eq_bands_value(item),
+                fx=_track_fx(item.get("track_fx")),
                 compression_strength=(_optional_number(item, "compression_strength", 0.0, 0.0, 1.0)
                                       if "compression_strength" in item else None),
                 deess_strength=_optional_number(
@@ -601,6 +629,7 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
         reverb_send=_optional_number(request, "instrumental_reverb_send", 0., 0., 1.),
         deess_strength=_optional_number(request, "instrumental_deess_strength", 0., 0., 1.),
         bypass=_boolean_value(request, "instrumental_bypass", False),
+        fx=_track_fx(request.get("instrumental_track_fx")),
         eq_bands=_eq_bands_value({"eq_bands": backing_bands}) if backing_bands is not None else (),
         compression_strength=_optional_number(request, "instrumental_compression_strength", 0., 0., 1.),
     )

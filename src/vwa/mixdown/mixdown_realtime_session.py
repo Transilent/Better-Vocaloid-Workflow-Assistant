@@ -282,6 +282,7 @@ class RealtimeAuditionSession:
                 'role': str(row.get('role', 'vocal')),
                 'index': int(row.get('index', 0)),
                 'peak_dbfs': row.get('peak_dbfs'),
+                'left_dbfs': row.get('left_dbfs'), 'right_dbfs': row.get('right_dbfs'),
                 'rms_dbfs': row.get('rms_dbfs'),
                 'gr_db': row.get('gr_db', 0.0),
                 'deess_gr_db': row.get('deess_gr_db'),
@@ -352,6 +353,7 @@ class RealtimeAuditionSession:
             'spectrum': spectrum,
             'reverb': reverb,
             'dynamics': dict(record.get('dynamics') or {}),
+            'loudness': dict(record.get('loudness') or {}),
         }
 
     def close(self, timeout=5.0):

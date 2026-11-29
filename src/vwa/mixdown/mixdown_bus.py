@@ -355,6 +355,9 @@ def merge_telemetry_blocks(blocks: list[Mapping[str, Any]]) -> dict[str, Any] | 
         first = dict(values[-1][0])
         meter = _merge_meter([(value, frames) for value, frames in values])
         first.update(meter)
+        for name in ("left_dbfs", "right_dbfs"):
+            if any(name in value for value, _ in values):
+                first[name] = max(value.get(name, nodes.SILENCE_DBFS) for value, _ in values)
         first["audible"] = any(bool(value.get("audible", False)) for value, _ in values)
         first["gr_db"] = round(max(float(value.get("gr_db", 0.0)) for value, _ in values), 4)
         if first.get("deess_gr_db") is not None:
@@ -448,6 +451,8 @@ class _BuiltEffects:
     reverb: Any
     reverb_stage: Any
     deessers: tuple
+    track_rooms: tuple
+    gates: tuple
     warnings: list[str]
 
 
@@ -736,10 +741,12 @@ class VocalBus:
     def _duration(self, settings: request_contract._Settings) -> int:
         end = self._source_end(settings)
         # Muting the return must not shrink the transport or reset the room.
+        track_delays = [track.fx[9] for track in (*settings.vocals, settings.backing)
+                        if track.fx and track.fx[7] > 0. and not track.bypass and not settings.bypass_processing]
         if settings.reverb_enabled:
-            end += nodes._reverb_tail_budget_frames(
-                self._options.reverb_predelay_ms, self.sample_rate,
-            )
+            track_delays.append(self._options.reverb_predelay_ms)
+        if track_delays:
+            end += nodes._reverb_tail_budget_frames(max(track_delays), self.sample_rate)
         return int(end)
 
     @staticmethod
@@ -758,7 +765,7 @@ class VocalBus:
             tuple(options.eq_bands)
             if options.eq_bands is not None else None
         )
-        track_effects = tuple((track.bypass, track.eq_bands, track.compression_strength, track.deess_strength)
+        track_effects = tuple((track.bypass, track.eq_bands, track.compression_strength, track.deess_strength, track.fx)
                               for track in (*settings.vocals, settings.backing))
         return (settings.bypass_processing, track_effects,
             eq_identity,
@@ -879,7 +886,7 @@ class VocalBus:
     def _build_effects(self, settings, options) -> _BuiltEffects:
         warnings: list[str] = []
         try:
-            eq_chain, compressor, deessers = [], [], []
+            eq_chain, compressor, deessers, track_rooms, gates = [], [], [], [], []
             for track in (*settings.vocals, settings.backing):
                 bypass = settings.bypass_processing or track.bypass
                 track_settings = replace(settings,
@@ -889,8 +896,30 @@ class VocalBus:
                 eq_chain.append(None if bypass else audition._make_eq_chain(
                     self._pedalboard, track_settings, audition._v3_options(None, track_settings),
                     self.sample_rate, warnings))
-                compressor.append(None if bypass else audition._make_compressor(
-                    self._pedalboard, track_settings, warnings))
+                fx = None if bypass else track.fx
+                if fx is None:
+                    compressor.append(None if bypass else audition._make_compressor(self._pedalboard, track_settings, warnings))
+                    track_rooms.append(None)
+                    gates.append(None)
+                else:
+                    active, threshold, ratio, attack, release, gate, room, wet, decay, delay, low, high = fx
+                    compressor.append(self._pedalboard.Compressor(
+                        threshold_db=threshold, ratio=ratio, attack_ms=attack, release_ms=release,
+                    ) if active else None)
+                    gates.append((10. ** (gate / 20.), nodes._Envelope(self.sample_rate, .012)) if gate > -80. else None)
+                    if wet > 0.:
+                        size, damping = {'small': (.26, .64), 'wide': (.82, .42), 'plate': (.58, .25)}[room]
+                        plugin = self._pedalboard.Pedalboard([
+                            self._pedalboard.HighpassFilter(cutoff_frequency_hz=low),
+                            self._pedalboard.LowpassFilter(cutoff_frequency_hz=min(high, self.sample_rate * .46)),
+                            self._pedalboard.Reverb(room_size=min(.99, size * (.60 + .7 * decay)),
+                                                    damping=damping, wet_level=1., dry_level=0., width=.9),
+                        ])
+                        track_rooms.append(_ExactDelayedProcessor(
+                            plugin, nodes._predelay_frames(delay, self.sample_rate), self.channels, self._numpy,
+                        ))
+                    else:
+                        track_rooms.append(None)
                 deessers.append(nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
                                  if not bypass and track.deess_strength > 0. else None)
             reverb = None if settings.bypass_processing else nodes._make_reverb(self._pedalboard, settings)
@@ -913,6 +942,8 @@ class VocalBus:
             reverb=reverb,
             reverb_stage=reverb_stage,
             deessers=deessers,
+            track_rooms=track_rooms,
+            gates=gates,
             warnings=warnings,
         )
 
@@ -929,6 +960,7 @@ class VocalBus:
         self._reverb = built.reverb
         self._reverb_stage = built.reverb_stage
         self._deessers = built.deessers
+        self._track_rooms, self._track_gates = built.track_rooms, built.gates
         self._warnings = list(built.warnings)
         self._first = True
         self.effect_rebuild_count += 1
@@ -1022,7 +1054,8 @@ class VocalBus:
             source_index = max(0, source_start)
             count = min(frames - destination_start, source_frames - source_index)
             deesser, eq, compressor = self._deessers[index], self._eq_chain[index], self._compressor[index]
-            if count <= 0 and not any((deesser, eq, compressor)):
+            room, gate = self._track_rooms[index], self._track_gates[index]
+            if count <= 0 and not any((deesser, eq, compressor, room, gate)):
                 continue
             track_block = numpy.zeros((frames, channels), dtype=numpy.float32)
             if count > 0:
@@ -1042,6 +1075,8 @@ class VocalBus:
             track_block *= pan
             if meter is not None:
                 meter.update(_meter(track_block, numpy))
+                meter["left_dbfs"] = _peak_dbfs(track_block[:, 0], numpy)
+                meter["right_dbfs"] = _peak_dbfs(track_block[:, 1], numpy)
                 if is_vocal:
                     before_eq += track_block
             if eq is not None:
@@ -1049,18 +1084,28 @@ class VocalBus:
                                              allow_terminal_padding=allow_terminal_padding)
             if capture_telemetry and is_vocal:
                 after_eq += track_block
+            if gate is not None:
+                threshold, envelope = gate
+                target = numpy.max(numpy.abs(track_block), axis=1) >= threshold
+                track_block *= envelope.follow(target.astype(numpy.float64)).astype(numpy.float32)[:, None]
             if compressor is not None:
                 dry = track_block
                 track_block = _process_exact(compressor, dry, self.sample_rate, self._first, numpy,
                                              allow_terminal_padding=allow_terminal_padding)
                 if meter is not None:
                     meter["gr_db"] = _gr_metrics(dry, track_block, numpy)["gr_db"]
+            if room is not None:
+                wet = numpy.float32(track.fx[7])
+                reflected = room.process(track_block, self.sample_rate, self._first, numpy,
+                                         allow_terminal_padding=allow_terminal_padding)
+                track_block = track_block * (1. - wet) + reflected * wet
+            elif (not track.bypass and not settings.bypass_processing and track.reverb_send > 0.
+                  and (not track.fx or track.fx[7] < 0.)):
+                send_block += track_block * numpy.float32(track.reverb_send)
             if is_vocal:
                 vocal_block += track_block
             else:
                 backing_block += track_block
-            if not track.bypass and not settings.bypass_processing and track.reverb_send > 0.:
-                send_block += track_block * numpy.float32(track.reverb_send)
 
         vocal = vocal_block
         compressor_metrics = None
@@ -1218,6 +1263,8 @@ class VocalBus:
                 self._request_settings, self.sample_rate, has_reverb_send,
             ),
         )
+        if any(self._track_rooms):
+            seconds = max(seconds, 1.5)
         if any(deesser is not None for deesser in self._deessers):
             seconds = max(seconds, .45)
         return min(target, max(0, int(math.ceil(seconds * self.sample_rate))))

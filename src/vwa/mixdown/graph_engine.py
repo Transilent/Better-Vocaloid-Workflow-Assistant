@@ -315,7 +315,7 @@ class MixGraph:
             output = self._read(frames, capture_telemetry=capture_telemetry)
             available = min(frames, self.duration_frames - start)
             if available > 0:
-                self._meter.observe(output[:available])
+                self._meter.observe(output[:available], start)
             output = np.ascontiguousarray(output * self._volume, dtype=np.float32)
             if capture_telemetry:
                 telemetry = self._merge_output_telemetry(start, start + frames, output)

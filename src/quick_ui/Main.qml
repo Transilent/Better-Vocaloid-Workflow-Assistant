@@ -177,10 +177,10 @@ ApplicationWindow {
             && !exitDialog.visible && !chorusExitDialog.visible
         onActivated: window.controller.navigate(window.workPage)
     }
-    Shortcut { sequence: "Alt+1"; onActivated: window.go("processing") }
-    Shortcut { sequence: "Alt+2"; onActivated: window.go("tuning") }
-    Shortcut { sequence: "Alt+3"; onActivated: window.go("chorus") }
-    Shortcut { sequence: "Alt+4"; onActivated: window.go("audio_mixdown") }
+    Shortcut { sequence: "Alt+1"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("processing") }
+    Shortcut { sequence: "Alt+2"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("tuning") }
+    Shortcut { sequence: "Alt+3"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("chorus") }
+    Shortcut { sequence: "Alt+4"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("audio_mixdown") }
     Shortcut { sequence: "Alt+5"; onActivated: window.go("video_mixdown") }
 
     Image {

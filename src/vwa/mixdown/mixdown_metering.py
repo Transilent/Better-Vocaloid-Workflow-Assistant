@@ -114,6 +114,8 @@ class StreamingMeter:
         self._frames = 0
         self._power = 0.
         self._peak = 0.
+        self._peak_frame = None
+        self._rate = sample_rate
         self._fir = firwin(49, .25, window=('kaiser', 8.0)) * 4
         self._peak_state = np.zeros((len(self._fir) - 1, 2))
         self._k_sos = self._k_weighting(sample_rate, np)
@@ -135,7 +137,7 @@ class StreamingMeter:
         highpass = [1., -2., 1., 1., 2. * (k * k - 1.) / a, (1. - k / q + k * k) / a]
         return np.asarray([shelf, highpass])
 
-    def observe(self, block):
+    def observe(self, block, start_frame=0):
         from scipy.signal import lfilter, sosfilt
 
         np = self.np
@@ -156,8 +158,14 @@ class StreamingMeter:
         upsampled = np.zeros((len(block) * 4, 2))
         upsampled[::4] = block
         interpolated, self._peak_state = lfilter(self._fir, [1.], upsampled, axis=0, zi=self._peak_state)
-        self._peak = max(self._peak, float(np.max(np.abs(interpolated), initial=0.)),
-                         float(np.max(np.abs(block), initial=0.)))
+        if len(block):
+            for values, oversampling, delay in ((block, 1, 0), (interpolated, 4, (len(self._fir) - 1) / 8)):
+                magnitudes = np.abs(values)
+                index, channel = np.unravel_index(np.argmax(magnitudes), magnitudes.shape)
+                peak = float(magnitudes[index, channel])
+                if peak > self._peak:
+                    self._peak = peak
+                    self._peak_frame = max(0., start_frame + index / oversampling - delay)
 
     def report(self):
         np = self.np
@@ -167,4 +175,5 @@ class StreamingMeter:
         return {'status': 'measured' if len(final) else 'below_gate' if len(energies) else 'too_short',
                 'method': 'bs1770_4',
                 'integrated_lufs': float(-.691 + 10. * np.log10(final.mean())) if len(final) else None,
-                'true_peak_dbtp': 20. * math.log10(self._peak) if self._peak > 0. else None}
+                'true_peak_dbtp': 20. * math.log10(self._peak) if self._peak > 0. else None,
+                'true_peak_time_ms': self._peak_frame * 1000. / self._rate if self._peak_frame is not None else None}
