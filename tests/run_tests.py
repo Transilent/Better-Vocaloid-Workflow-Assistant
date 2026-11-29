@@ -42,7 +42,7 @@ qt6_tests = (
     'test_quick_priority_layout_20261112.py', 'test_quick_component_video_workspace.py',
     'test_quick_workflow_layout.py',
     'test_quick_operation_diagnostics.py',
-    'test_quick_ace_tuning.py', 'test_core_timeline_canvas.py', 'test_v400_shell.py',
+    'test_quick_ace_tuning.py', 'test_core_timeline_canvas.py', 'test_v400_shell.py', 'test_v400_guards.py',
     'test_chorus_user_journeys.py',
     'test_wave0_shell_journeys.py',
     'test_wave7_management_journeys.py',

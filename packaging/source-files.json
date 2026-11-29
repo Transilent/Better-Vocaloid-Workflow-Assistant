@@ -654,6 +654,7 @@
     "tests/test_reproducible_fixes.py",
     "tests/test_slicing_bounds.py",
     "tests/test_source_layout.py",
+    "tests/test_v400_guards.py",
     "tests/test_style_pitch.py",
     "tests/test_style_presets.py",
     "tests/test_subtitles.py",

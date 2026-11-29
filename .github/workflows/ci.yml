@@ -105,6 +105,32 @@ jobs:
             }
           }
 
+  qml-guards:
+    name: QML Source and Mounted UI Guards
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: "1"
+      VWA_TESTING: "1"
+      BVWA_TESTING: "1"
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check QML source rules
+        run: python -B tests/test_v400_guards.py StaticGuards
+      - name: Install locked Qt Quick dependencies
+        run: |
+          python -m pip install -r packaging/requirements-quick.lock.txt
+          python -m pip install numpy pyyaml mido
+      - name: Verify mounted tuning and tooltip rules
+        run: python -B tests/test_v400_guards.py MountedGuards
+
   native-cmake-smoke:
     name: Native C/C++ CMake Build & CTest
     runs-on: windows-latest
