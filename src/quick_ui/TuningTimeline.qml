@@ -738,10 +738,10 @@ CoreTimelineCanvas {
 
     function emptyMessage() {
         if (!hasSource)
-            return "载入调音工程后显示钢琴卷帘"
+            return vwaTr("载入调音工程后显示钢琴卷帘")
         if (!visibleNoteCount)
-            return multi ? "焦点轨在当前时间没有音符；点击泳道切换焦点，或勾选批量目标"
-                : "当前时间没有音符，可搜索歌词或平移"
+            return multi ? vwaTr("焦点轨在当前时间没有音符；点击泳道切换焦点，或勾选批量目标")
+                : vwaTr("当前时间没有音符，可搜索歌词或平移")
         return ""
     }
 

@@ -31,6 +31,9 @@ _QML_TR_CALL_RE = re.compile(
     rf"""(?<![\w$]){_QML_TRANSLATION_CALL}\s*\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
     re.DOTALL,
 )
+_QML_TOKEN_RE = re.compile(
+    r"""//[^\r\n]*|/\*[\s\S]*?\*/|(?P<literal>"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')"""
+)
 # Detects fragment concatenation like vwaTr("A") + x + vwaTr("B")
 _QML_CONCAT_ANTIPATTERN_RE = re.compile(
     r"""(?:vwaTr|tr)\s*\([^)\n]+\)\s*\+\s*[^;\n]+\+\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)?(?:vwaTr|tr)\s*\(""",
@@ -100,7 +103,7 @@ def extract_python_strings(src_dir: Path) -> dict[str, set[str]]:
     return dict(by_file)
 
 
-def extract_qml_strings(src_dir: Path) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
+def extract_qml_strings(src_dir: Path, *, include_literals=False) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
     """Extract literal translation arguments from QML."""
     by_file: dict[str, set[str]] = defaultdict(set)
     concat_hits: list[dict[str, Any]] = []
@@ -110,8 +113,13 @@ def extract_qml_strings(src_dir: Path) -> tuple[dict[str, set[str]], list[dict[s
             content = qml_path.read_text(encoding="utf-8")
         except OSError:
             continue
-        for match in _QML_TR_CALL_RE.finditer(content):
-            text = _unescape_js_string(match.group(1))
+        literals = [match.group(1) for match in _QML_TR_CALL_RE.finditer(content)]
+        if include_literals:
+            # Text stored in a model, or passed through a ternary, helper or
+            # array, can reach the display without a literal call argument.
+            literals.extend(match['literal'] for match in _QML_TOKEN_RE.finditer(content) if match['literal'])
+        for literal in literals:
+            text = _unescape_js_string(literal)
             if _CJK_RE.search(text):
                 by_file[rel].add(text)
         for lineno, line in enumerate(content.splitlines(), start=1):
@@ -188,7 +196,7 @@ def load_catalogs(root: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
 def audit_i18n(root: Path) -> dict[str, Any]:
     src_dir = root / "src"
     py_by_file = extract_python_strings(src_dir)
-    qml_by_file, concat_hits = extract_qml_strings(src_dir)
+    qml_by_file, concat_hits = extract_qml_strings(src_dir, include_literals=True)
     merged, errors = load_catalogs(root)
 
     all_by_file: dict[str, set[str]] = {}

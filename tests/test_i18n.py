@@ -62,9 +62,13 @@ with tempfile.TemporaryDirectory() as temporary:
         ' property string helper: page.t("准备 {0}")\n'
         ' property string qtText: qsTr("选中 %1 首").arg(count)\n'
         ' property string unrelated: helper_t("不要提取")\n'
+        ' property var options: [{label:"备用视图"}]\n'
+        ' // "注释不需要翻译"\n'
         '}\n', encoding='utf-8')
     strings, _ = extract_i18n.extract_qml_strings(root / 'src')
     assert strings == {'src/quick_ui/Sample.qml': {'试听', '准备 {0}', '选中 %1 首'}}, strings
+    dynamic, _ = extract_i18n.extract_qml_strings(root / 'src', include_literals=True)
+    assert dynamic['src/quick_ui/Sample.qml'] == {'试听', '准备 {0}', '选中 %1 首', '不要提取', '备用视图'}, dynamic
 
 audit = extract_i18n.audit_i18n(APP)
 assert not audit['catalog_errors'], audit['catalog_errors']

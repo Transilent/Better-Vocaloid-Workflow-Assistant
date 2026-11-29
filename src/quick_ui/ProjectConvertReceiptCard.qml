@@ -135,7 +135,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: card.receipt.targetGroup === "lyrics"
                                 ? ((modelData.lineCount || 0) + " " + card.vwaTr("行歌词") + " · " + card.formatBytes(modelData.sizeBytes))
-                                : (card.vwaTr("源 ") + (modelData.sourceNotes || 0) + " · " + card.vwaTr("输出 ") + (modelData.outputNotes || 0) + " " + card.vwaTr("音符")
+                                : (qsTr("源 %1 个音符 · 输出 %2 个音符").arg(modelData.sourceNotes || 0).arg(modelData.outputNotes || 0)
                                     + (modelData.verified ? (" · " + card.vwaTr("一致")) : (" · " + card.vwaTr("请复核")))
                                     + " · " + card.formatBytes(modelData.sizeBytes))
                             color: modelData.verified ? card.theme.success : card.theme.attention
