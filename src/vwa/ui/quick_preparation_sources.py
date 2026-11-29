@@ -23,6 +23,7 @@ class QuickPreparationSources(QObject):
         self._lyric_purpose = 'preparation'
         self._checked_bv = self._selected_job = self._selected_bv = ''
         self._message = ''
+        self._source_preview = {}
         self._login = ''
         self._network = {'use_login': False, 'timeout': 30, 'retries': 3}
         self._network_loaded = False
@@ -73,6 +74,7 @@ class QuickPreparationSources(QObject):
                 'canApply': bool(reference and self._reference_revision == self._lyric_revision()
                                  and (self._lyric_purpose != 'subtitles' or reference.cues)),
                 'selectedDownload': Path(self.reusable_job()).name if self.reusable_job() else '',
+                'sourcePreview': self._source_preview,
                 'message': self._message, 'issues': issues, 'network': self._network,
                 'componentCheck': {'state': check_state, 'issues': issues,
                                    'error': self._check_error if current_check else ''},
@@ -242,6 +244,40 @@ class QuickPreparationSources(QObject):
                              '已导入 B 站登录文件。勾选使用登录状态并保存，下载时才会使用。')
 
         self._start('network', '正在导入 B 站登录文件…', work, accept)
+
+    @Slot()
+    def inspectVideo(self):
+        if self.worker.kind:
+            return
+        try:
+            bv = preparation.bilibili_draft_bv(self.draft)
+        except ValueError:
+            return
+        self._source_preview, self._downloads = {}, []
+        def work(stop, _send):
+            from vwa.preparation.pipeline import verified_download_reuse
+            from vwa.state.task_store import records
+            matches = []
+            for row in records(check=stop.is_set):
+                if row.get('request', {}).get('bv') == bv and verified_download_reuse(row['path'], bv):
+                    matches.append({'job': str(row['path']), 'label': str(row['title']), 'bv': bv})
+                    break
+            metadata = {}
+            if not stop.is_set():
+                try:
+                    metadata = bilibili_session.fetch_view(bv, tools={'bilibili_timeout': 5, 'bilibili_retries': 0})
+                except (OSError, ValueError, RuntimeError):
+                    pass
+            return matches, metadata
+        def accept(value):
+            if preparation.bilibili_draft_bv(self.draft) != bv:
+                return
+            self._checked_bv = bv
+            self._downloads, metadata = value
+            preview = self._downloads[0]['label'] if self._downloads else ''
+            self._source_preview = {'bv': bv, 'title': metadata.get('title') or preview,
+                                    'cover': metadata.get('pic', ''), 'seconds': metadata.get('duration', 0)}
+        self._start('preview', '正在读取视频资料…', work, accept)
 
     @Slot()
     def findDownloads(self):

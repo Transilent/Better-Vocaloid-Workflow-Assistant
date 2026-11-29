@@ -318,6 +318,7 @@ def save_draft_settings(draft):
         'version': 1,
         'options': options,
         'input_mode': draft.view['input_mode'],
+        'separator_model': draft.separator_model,
         'output_directory': str(draft.view['output_directory'])[:4096],
         'advanced_expanded': bool(draft.view['advanced_expanded']),
     }
@@ -327,8 +328,11 @@ def save_draft_settings(draft):
 
 def restore_draft_settings(draft):
     """Restore reusable choices without loading song, lyric, path or account data."""
-    record = workspace_state().get('quick_preparation', {})
+    state = workspace_state()
+    record = state.get('quick_preparation', {})
     if not isinstance(record, dict) or record.get('version') != 1:
+        if not state.get('workflow') and not state.get('preparation_formats'):
+            return draft.edit('separator_model', 'roformer').edit('project_formats', ['svp', 'ustx'])
         return draft
     saved = record.get('options', {})
     if not isinstance(saved, dict):
@@ -344,6 +348,9 @@ def restore_draft_settings(draft):
         if input_mode not in ('local', 'bilibili'):
             raise ValueError('保存的来源模式无效。')
         restored = restored.edit('input_mode', input_mode)
+        model = record.get('separator_model')
+        if model in _CHOICES['separator_model']:
+            restored = restored.edit('separator_model', model)
         output = record.get('output_directory', '')
         if isinstance(output, str):
             restored = restored.edit('output_directory', output[:4096])
@@ -356,7 +363,7 @@ def restore_draft_settings(draft):
 
 
 def validate_imported_stems(draft):
-    """Validate the complete external WAV set before any preparation job is written."""
+    """Require a lead WAV and validate each optional stem before creating a job."""
     if draft.voice_mode != 'import':
         return {}
     labels = {'lead': '主唱', 'backing': '和声', 'instrumental': '伴奏'}
@@ -365,7 +372,9 @@ def validate_imported_stems(draft):
     for key in _STEMS:
         raw = values.get(key) if isinstance(values, dict) else None
         if not isinstance(raw, str) or not raw.strip():
-            raise ValueError('请分别选择主唱、和声、伴奏的完整 WAV 文件。')
+            if key == 'lead':
+                raise ValueError('请先选择人声干声 WAV。')
+            continue
         path = app_path(raw)
         if path.suffix.casefold() != '.wav':
             raise ValueError(labels[key] + '分轨须为 WAV 文件。')
@@ -380,8 +389,8 @@ def validate_imported_stems(draft):
                 or info.channels not in (1, 2) or info.samplerate <= 0):
             raise ValueError(labels[key] + '分轨不是可用的单/双声道 WAV 文件。')
         paths[key] = path
-    if len(set(paths.values())) != len(_STEMS):
-        raise ValueError('主唱、和声、伴奏须为三个不同的完整 WAV 文件。')
+    if len(set(paths.values())) != len(paths):
+        raise ValueError('请选择不同的分轨文件。')
     return paths
 
 
@@ -445,7 +454,7 @@ def _job_arguments(draft):
 
 def create_from_draft(draft, *, reuse_job=''):
     """Compile the draft with the shared preparation policy and task writer."""
-    validate_imported_stems(draft)
+    stems = validate_imported_stems(draft)
     from vwa.preparation.pipeline import create_job, reuse_download
     data = draft.view
     arguments = _job_arguments(draft)
@@ -453,7 +462,7 @@ def create_from_draft(draft, *, reuse_job=''):
         from vwa.state.task_store import known_job
         return reuse_download(known_job(reuse_job), expected_bv=bilibili_draft_bv(draft), **arguments)
     return create_job(data['source'] if data['input_mode'] == 'bilibili' else '',
-                      local_music=draft.music_path if data['input_mode'] == 'local' else None,
+                      local_music=(draft.music_path or stems.get('lead')) if data['input_mode'] == 'local' or stems else None,
                       remember=False, **arguments)
 
 

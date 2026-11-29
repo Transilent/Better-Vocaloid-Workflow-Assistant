@@ -40,6 +40,9 @@ def requirements(key, request):
             return [request['input_file'], 'import-report.json']
         if key == 'audio':
             return ['audio/source.wav', 'audio-info.json']
+    if key == 'separation' and request.get('imported_stems'):
+        return ['audio/vocals.wav', 'separation-report.json'] + [
+            f'audio/{name}.wav' for name in ('lead', 'backing', 'instrumental') if name in request['imported_stems']]
     if request.get('voice_mode', 'single') != 'single':
         if key == 'separation':
             return REQUIRED[key] + ['audio/lead.wav', 'audio/backing.wav']

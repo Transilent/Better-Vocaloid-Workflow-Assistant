@@ -112,7 +112,6 @@
     "src/quick_ui/ChorusPage.qml",
     "src/quick_ui/ProjectConvertPage.qml",
     "src/quick_ui/ProjectConvertReceiptCard.qml",
-    "src/quick_ui/PreparationQueueCard.qml",
     "src/quick_ui/ChorusTimeline.qml",
     "src/quick_ui/ChorusPitchLane.qml",
     "src/quick_ui/ChorusPairLane.qml",

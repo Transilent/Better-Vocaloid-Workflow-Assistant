@@ -176,11 +176,12 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
         require_onnx_ready()
     if voice_mode == "import":
-        for key in ("lead", "backing", "instrumental"):
-            path = (imported_stems or {}).get(key)
-            if not path or not app_path(path).is_file():
-                raise ValueError("请分别选择主唱、和声、伴奏的完整 WAV 文件。")
-        imported_stems = {key: saved_path(imported_stems[key]) for key in ("lead", "backing", "instrumental")}
+        imported_stems = {key: saved_path(path) for key, path in (imported_stems or {}).items()
+                          if path and key in ('lead', 'backing', 'instrumental')}
+        if 'lead' not in imported_stems or any(not app_path(path).is_file() for path in imported_stems.values()):
+            raise ValueError('请选择可以读取的人声干声 WAV。')
+        if 'backing' not in imported_stems:
+            voice_mode = 'single'
     timestamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
     destination = output_directory(parent or ROOT / 'jobs')
     if destination.exists() and not destination.is_dir():
@@ -834,14 +835,14 @@ def audio_and_cover(job, request):
 
 def separate(job, request):
     mode = request.get("voice_mode", "single")
-    if mode == "import":
+    if request.get("imported_stems"):
         import numpy as np
         import soundfile as sf
         from scipy.signal import resample_poly
         from math import gcd
         original = check_audio(job / "audio/source.wav")
-        for name in ("lead", "backing", "instrumental"):
-            path = app_path(request["imported_stems"][name])
+        for name, source in request["imported_stems"].items():
+            path = app_path(source)
             info = sf.info(str(path))
             if info.frames <= 0 or info.channels not in (1, 2):
                 raise ValueError(f'导入音频格式无效：{path.name}')
@@ -872,22 +873,25 @@ def separate(job, request):
             finally:
                 pending.unlink(missing_ok=True)
                 if info.samplerate != 44100: del audio, blocks
+        from contextlib import ExitStack
         pending = job / 'audio/vocals.pending.wav'
         try:
-            with sf.SoundFile(str(pending), 'w', samplerate=44100, channels=2, subtype='FLOAT') as output, \
-                 sf.SoundFile(str(job / 'audio/lead.wav')) as lead, sf.SoundFile(str(job / 'audio/backing.wav')) as backing:
-                while True:
-                    a=lead.read(65536,dtype='float32',always_2d=True)
-                    if not len(a): break
-                    b=backing.read(len(a),dtype='float32',always_2d=True)
-                    cancelled(job); output.write(a + b)
+            with ExitStack() as stack:
+                output = stack.enter_context(sf.SoundFile(str(pending), 'w', samplerate=44100, channels=2, subtype='FLOAT'))
+                lead = stack.enter_context(sf.SoundFile(str(job / 'audio/lead.wav')))
+                backing = stack.enter_context(sf.SoundFile(str(job / 'audio/backing.wav'))) if mode != 'single' else None
+                for block in lead.blocks(blocksize=65536, dtype='float32', always_2d=True):
+                    cancelled(job)
+                    if backing:
+                        block += backing.read(len(block), dtype='float32', always_2d=True)
+                    output.write(block)
             pending.replace(job / 'audio/vocals.wav')
         finally:
             pending.unlink(missing_ok=True)
         report = {"method": "imported_stems", "sources": request["imported_stems"],
                   "samples": original.frames, "sample_rate": 44100, "timeline_offset_seconds": 0}
         atomic_json(job / "separation-report.json", report)
-        print("已导入主唱、和声、伴奏；时间长度验证通过。", flush=True)
+        print("已导入分轨，时间长度检查通过。", flush=True)
         return
     from vwa.preparation.mdx import separate as separate_mdx
     config = resolve_tools(request["tools"])
@@ -1120,7 +1124,7 @@ def _run(job, until):
     enabled = {item[0] for item in steps}
     config = resolve_tools(request["tools"])
     keys = (['python', 'ffmpeg'] if enabled - {'metadata'} else []) + (['vocal2midi'] if 'midi' in enabled else [])
-    if 'separation' in enabled and request.get("voice_mode") != "import":
+    if 'separation' in enabled and not request.get('imported_stems'):
         keys += ["mdx_model", "mdx_metadata"]
     status = read_preparation_status(job) or {"steps": {}}
     status["state"] = "running"

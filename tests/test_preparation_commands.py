@@ -12,7 +12,7 @@ sys.path.insert(0, str(APP))
 
 from vwa.app import common
 from vwa.preparation import workflow
-from vwa.preparation.preparation_commands import create_from_draft
+from vwa.preparation.preparation_commands import create_from_draft, restore_draft_settings
 from vwa.state.workspace_controller import WorkspaceController
 
 
@@ -36,9 +36,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     try:
         create_from_draft(controller.draft)
     except ValueError as exc:
-        assert '完整 WAV' in str(exc), exc
+        assert '人声干声 WAV' in str(exc), exc
     else:
-        raise AssertionError('An incomplete external stem set was accepted')
+        raise AssertionError('An import without a lead stem was accepted')
     assert not (root / 'results').exists()
 
     for voice in ('lead', 'backing', 'instrumental'):
@@ -59,6 +59,20 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     assert set(request['imported_stems']) == {'lead', 'backing', 'instrumental'}
     assert request['prepare_only'] and workflow.validate_graph(request['workflow_graph']) == 'separation'
     assert not request['project_formats'] and request['export_preferences']['project_formats'] == ['svp']
+
+    lead_only = WorkspaceController()
+    lead_only.set_preparation_field('output_directory', str(root / 'lead-only'))
+    lead_only.set_preparation_field('voice_mode', 'import')
+    lead_only.set_preparation_field('recognize_lyrics', False)
+    lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
+    lead_job = create_from_draft(lead_only.draft)
+    lead_request = json.loads((lead_job / 'request.json').read_text(encoding='utf-8'))
+    assert set(lead_request['imported_stems']) == {'lead'}
+    assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
+
+    with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
+        defaults = restore_draft_settings(lead_only.draft)
+        assert defaults.separator_model == 'roformer' and defaults.view['project_formats'] == ['ustx', 'svp']
 
     token_a, token_b = 'a' * 32, 'b' * 32
     (job / f'.cancel-{token_a}.flag').touch()

@@ -38,6 +38,7 @@ class QuickUxHub(QObject):
         self._last_recorded: dict[str, str] = {}
         self._prep_queue = PrepQueueStore(self._root)
         self._was_prep_busy = False
+        self._queue_running = False
         self._reconnect_guard = _audio_rec.DeviceReconnectGuard(max_attempts=1, cooldown_seconds=2.0, backoff_ms=300)
         self._reconnect_timer = QTimer(self)
         self._reconnect_timer.setSingleShot(True)
@@ -300,19 +301,8 @@ class QuickUxHub(QObject):
             self.recordRecent(clean[0], 'project_convert')
         elif tid == 'prep_audio':
             self._bridge.navigate('processing')
-            self._bridge.chooseMusic(first_url)
+            self._bridge.acceptPreparationFiles(clean)
             self.recordRecent(clean[0], 'preparation')
-            queued = 0
-            for extra in clean[1:]:
-                try:
-                    self._prep_queue.enqueue(extra)
-                    queued += 1
-                except (OSError, ValueError):
-                    pass
-            if queued:
-                self.prepQueueChanged.emit()
-                self._bridge.pushToast(tr('已载入首曲，其余 {0} 首已加入准备队列', queued), 'success')
-                return
         elif tid == 'mixdown_vocal':
             self._bridge.navigate('audio_mixdown')
             self._bridge._mixdown.chooseSource('vocal-1', first_url)
@@ -417,7 +407,10 @@ class QuickUxHub(QObject):
 
     @Slot(result=bool)
     def startPrepQueue(self):
-        return self._advance_preparation_queue()
+        if self._bridge.workBusy:
+            return False
+        self._queue_running = self._advance_preparation_queue()
+        return self._queue_running
 
     @Slot(str)
     def removeQueuedPreparation(self, item_id: str):
@@ -442,11 +435,14 @@ class QuickUxHub(QObject):
         if not finished or getattr(self._bridge, '_closed', False):
             return
         task_state = str(getattr(self._bridge, 'preparationTask', {}).get('state') or '')
-        if task_state == 'cancelled':
+        if not self._queue_running:
+            return
+        if task_state != 'done':
             if self._prep_queue.list_items():
                 self._bridge.pushToast(tr('已取消当前任务，批量队列已暂停'), 'info')
+            self._queue_running = False
             return
-        self._advance_preparation_queue()
+        self._queue_running = self._advance_preparation_queue()
 
     def _advance_preparation_queue(self) -> bool:
         if getattr(self._bridge, '_closed', False) or getattr(self._bridge, 'preparationBusy', False):

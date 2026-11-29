@@ -197,6 +197,24 @@ def main():
                     bridge.support.settingsChanged.emit()
                     window.setProperty('drawerRequested', False)
                     snapshot(theme + '-default', 1242)
+                    assert find(window, 'preparationForm').width() == 820
+                    assert find(window, 'preparationProjectFormats').isVisible()
+                    assert bridge.state.set_preparation_field('target', 'separation')
+                    bridge.draftChanged.emit()
+                    assert not find(window, 'preparationProjectFormats').isVisible()
+                    assert not find(window, 'preparationLyricSettings').isVisible()
+                    assert not find(window, 'preparationReferenceLyrics').isVisible()
+                    assert bridge.state.set_preparation_field('target', 'midi')
+                    bridge.draftChanged.emit()
+                    if os.environ.get('VWA_BATCH6_SCREENSHOTS'):
+                        snapshot(theme + '-preparation', 1242)
+                    bridge.openSettingsTab('hardware')
+                    wait_for(lambda: find(window, 'settingsHardware').isVisible(), 'hardware settings did not open')
+                    bridge.openSettingsTab('storage')
+                    wait_for(lambda: find(window, 'settingsStorage').isVisible(), 'storage settings did not open')
+                    if os.environ.get('VWA_BATCH6_SCREENSHOTS'):
+                        snapshot(theme + '-settings', 1242)
+                    find(window, 'nav_processing').clicked.emit()
                     find(window, 'pipeline_delivery').clicked.emit()
                     wait_for(lambda: drawer.width() == 300, 'drawer width')
                     assert drawer.x() == 942 and drawer.height() == 860
@@ -209,6 +227,9 @@ def main():
                     wait_for(lambda: not drawer.isVisible(), 'same pipeline point did not close drawer')
                     find(window, 'nav_convert').clicked.emit()
                     assert bridge.route == 'project_convert' and not window.property('stageTool')
+                    assert find(window, 'projectConvertPage').isVisible()
+                    if os.environ.get('VWA_BATCH6_SCREENSHOTS'):
+                        snapshot(theme + '-convert', 1242)
                     find(window, 'nav_processing').clicked.emit()
                     find(window, 'shellModelsButton').clicked.emit()
                     assert window.property('stageTool') == 'components'

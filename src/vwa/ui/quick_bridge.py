@@ -1088,7 +1088,10 @@ class QuickBridge(QObject):
     @Slot(QUrl)
     def chooseMusic(self, url):
         if url.isEmpty() or url.isLocalFile():
-            self._update_draft(lambda: self.state.set_music(url.toLocalFile()))
+            path = url.toLocalFile()
+            if path != self.state.draft.music_path:
+                self.resetPreparationResult()
+            self._update_draft(lambda: self.state.set_music(path))
 
     @Slot()
     def clearMusic(self):
@@ -1223,6 +1226,101 @@ class QuickBridge(QObject):
 
         self._work.start('lyrics', lambda _stop, _send: lookup(), finish)
 
+    @Slot('QVariantList')
+    def acceptPreparationFiles(self, urls):
+        from vwa.ui.quick_ux_hub import _to_local_path
+        allowed = {'.wav', '.mp3', '.flac', '.m4a', '.mp4', '.mkv', '.mov', '.aac', '.ogg', '.webm'}
+        paths = list(dict.fromkeys(path for value in urls if (path := _to_local_path(value))
+                                  and Path(path).suffix.casefold() in allowed and Path(path).is_file()))
+        if not paths or self.workBusy:
+            return
+        self.setPreparationField('input_mode', 'local')
+        if self.state.draft.voice_mode == 'import':
+            self.setPreparationField('voice_mode', 'dual')
+        self.chooseMusic(QUrl.fromLocalFile(paths[0]))
+        if len(paths) > 1:
+            for path in paths:
+                self.ux.enqueuePreparation(path)
+
+    @Slot()
+    def resetPreparationResult(self):
+        if not self.preparationBusy and self.state.preparation_task.get('state') == 'done':
+            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='')
+            self.preparationTaskChanged.emit()
+
+    @Slot()
+    def resetPreparationOptions(self):
+        from vwa.preparation.preparation_commands import PreparationDraft
+        defaults = PreparationDraft().with_options(workflow.DEFAULT_OPTIONS, workflow.default_graph())
+        self._update_draft(lambda: self.state.set_draft(
+            self.state.draft.with_options(defaults.preferences(), workflow.default_graph())
+            .edit('separator_model', 'roformer').edit('project_formats', ['svp', 'ustx'])), persist=True)
+
+    @Property('QVariantMap', notify=componentTaskPlanChanged)
+    def preparationEngine(self):
+        engine = self.state.draft.separator_model
+        key = 'builtin' if self.state.draft.voice_mode == 'single' or engine == 'dual' else engine
+        row = next((row for row in self.state.rows if row['id'] == key), {})
+        return {'id': key, 'installable': bool(row.get('can_install') and row.get('status') != 'ready'),
+                'bytes': int(row.get('download_bytes') or 0)}
+
+    @Slot(str)
+    def installPreparationComponent(self, component):
+        if component not in ('roformer', 'roformer_onnx', 'chinese'):
+            return
+        previous = self.state.query
+        if previous:
+            self.setQuery('')
+        self.selectComponent(component)
+        if self.state.selected_id == component:
+            self.installSelected()
+        if previous:
+            self.setQuery(previous)
+
+    @Slot()
+    def openPreparationFolder(self):
+        job = self.state.preparation_task.get('job', '')
+        if job and Path(job).is_dir():
+            self._open_local(Path(job))
+
+    @Slot(str)
+    def openPreparedIn(self, route):
+        job = self.state.preparation_task.get('job', '')
+        if (route not in ('tuning', 'chorus', 'audio_mixdown') or not job
+                or self.workBusy or self.state.preparation_task.get('state') != 'done'):
+            return
+        if route == 'chorus' and self.chorusHasUnsavedChanges:
+            self.pushToast('请先保存人声修音，再打开新素材。', 'warning')
+            return
+        def work(stop, _send):
+            detail = quick_results.detail(job, stop.is_set)
+            available = {row['id']: row for row in detail['artifacts'] if row['available']}
+            if route == 'chorus':
+                vocal = [row for row in available.values() if row.get('role') == 'audio'
+                         and Path(row['path']).stem.casefold() in ('lead', 'backing', 'vocals')]
+                split = [row for row in vocal if Path(row['path']).stem.casefold() in ('lead', 'backing')]
+                rows = split or vocal
+            else:
+                rows = [available[key] for key in detail['studioTargets'].get(route, ()) if key in available]
+            if not rows:
+                raise ValueError('找不到可打开的文件。')
+            return rows
+        def finish(rows, error):
+            if self._closed or isinstance(error, InterruptedError):
+                return
+            if error is not None:
+                self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
+                return
+            self.navigate(route)
+            if route == 'tuning':
+                self._tuning.accept_task(job, rows[0])
+            elif route == 'chorus':
+                self._chorus.newProject()
+                self._chorus.importAudio('vocal', [QUrl.fromLocalFile(row['path']) for row in rows])
+            else:
+                self._mixdown.accept_task(job, rows)
+        self._work.start('artifact-check', work, finish, route='processing')
+
     @Slot()
     def startPreparation(self):
         self._start_preparation()
@@ -1239,7 +1337,16 @@ class QuickBridge(QObject):
         draft = self.state.draft
         reuse_job = '' if existing or reprocess else self._sources.reusable_job()
         if not draft.view['output_directory'].strip():
-            draft = draft.edit('output_directory', self._support.state.values['output_directory'])
+            draft = draft.edit('output_directory', str(output_directory()))
+        hardware = load_config(False)
+        threads = hardware.get('cpu_threads', 0)
+        if type(threads) is int and 0 <= threads <= 64:
+            draft = draft.edit('cpu_threads', threads)
+        accelerator = hardware.get('gpu_backend', 'auto')
+        if accelerator in ('cpu', 'dml'):
+            draft = draft.edit('separation_device', accelerator).edit('midi_device', accelerator)
+        if accelerator in ('cpu', 'cuda', 'webgpu'):
+            draft = draft.edit('roformer_device', accelerator)
         key = uuid4().hex
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
@@ -1327,6 +1434,7 @@ class QuickBridge(QObject):
     def _update_rows(self):
         self._rows.replace_rows(self.state.component_browser_rows)
         self.selectionChanged.emit()
+        self.componentTaskPlanChanged.emit()
 
     def _component_draft_changed(self):
         if self.state.rows:

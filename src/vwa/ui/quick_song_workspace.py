@@ -250,8 +250,9 @@ class QuickSongWorkspace(QObject):
             return False
 
     def _preparation_changed(self):
-        job = self.bridge.preparationTask.get('job')
-        if job and self.bridge.preparationBusy:
+        task = self.bridge.preparationTask
+        job = task.get('job')
+        if job and (self.bridge.preparationBusy or task.get('state') == 'done'):
             try:
                 self._set_job(job, persist=False)
                 self._applied.add('processing')
