@@ -31,7 +31,7 @@ reports = {}
 selected=set(os.environ.get('BVWA_TEST_SELECTION','').split(','))-{''}
 # Qt 6 tests all enter through the same verified bootstrap module.
 qt6_tests = (
-    'test_quick_desktop.py', 'test_process_recovery.py',
+    'test_quick_desktop.py', 'test_process_recovery.py', 'test_amd_gpu_foundation.py',
     'test_quick_video.py', 'test_quick_publication.py', 'test_quick_mixdown_state.py',
     'test_quick_tuning_capabilities.py', 'test_quick_workspace_capabilities.py',
     'test_quick_publication_platform_handoffs_20261111.py', 'test_quick_publication_controls.py',
@@ -59,6 +59,7 @@ qt6_tests = (
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
 shared_tests = (
     'test_optional_flows.py', 'test_mcp_server.py', 'test_v4_update_tools.py',
+    'test_delivery_integrity.py', 'test_portable_variants.py', 'test_updates.py',
     'test_startup_preferences.py', 'test_project_state.py', 'test_style_patch_state.py', 'test_vocal_analyzer.py', 'test_tuning_preset_documents.py', 'test_tuning_preset_workflow.py',
     'test_tuning_project_identity.py', 'test_mixdown_eq_math.py', 'test_mixdown_preset_documents.py',
     'test_preset_documents.py', 'test_preset_library.py', 'test_preset_cli.py',
@@ -95,7 +96,6 @@ shared_tests = (
     'test_architecture_guards.py', 'test_stability_and_perf_guards.py',
     'test_project_convert.py', 'test_project_convert_e2e.py',
     'test_updater_and_infra_upgrade.py', 'test_tier1_infra.py', 'test_tier2_infra.py', 'test_tier3_ux.py',
-    'test_amd_gpu_foundation.py',
     'test_hotfix_v211_regressions.py',
     'test_roformer_onnx_experimental.py',
     'test_full_package_migrator.py', 'test_migration_rules.py',
@@ -109,16 +109,15 @@ shared_tests = (
 # full-runtime runs execute every one of them.
 L1_RUNTIME_REQUIREMENTS = {
     # External ffmpeg binary
-    'test_core.py': ('ffmpeg',),
     'test_local_music.py': ('ffmpeg',),
+    'test_core.py': ('ffmpeg',),
     'test_video_mixdown.py': ('ffmpeg',),
-    'test_reproducible_fixes.py': ('ffmpeg',),
     'test_quick_publication_controls.py': ('ffmpeg',),
     'test_quick_priority_layout_20261112.py': ('ffmpeg',),
     'test_quick_component_video_workspace.py': ('ffmpeg',),
     'test_quick_workspace_capabilities.py': ('ffmpeg',),
     'test_quick_workflow_layout.py': ('ffmpeg',),
-    'test_launchers.py': ('full_runtime',),
+    'test_launchers.py': ('portable_python',),
     # vocal2midi2 / Qwen3-ASR / ONNX inference runtime
     'test_manual_bpm.py': ('vocal2midi2',),
     'test_dependency_profiles.py': ('vocal2midi2',),
@@ -130,10 +129,7 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_pitch_accuracy.py': ('vocal2midi2',),
     'test_vocal_expression.py': ('vocal2midi2',),
     'test_project_exports.py': ('vocal2midi2', 'export_runtime'),
-    'test_task_contract.py': ('vocal2midi2',),
-    'test_cache_integrity.py': ('vocal2midi2',),
     'test_japanese_midi.py': ('vocal2midi2',),
-    'test_note_benchmark.py': ('vocal2midi2',),
     # LibreSVIP / wanakana / pypinyin export runtime
     'test_tuning_audit_fixes.py': ('export_runtime',),
     'test_preparation_vsqx_pitch.py': ('export_runtime',),
@@ -142,17 +138,16 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_vsqx_tuning.py': ('export_runtime',),
     'test_ustx_tuning.py': ('export_runtime',),
     'test_project_convert_e2e.py': ('export_runtime',),
-    # Playwright browser automation
     # yt-dlp Bilibili downloader
     'test_bilibili_login.py': ('yt_dlp',),
     'test_bilibili_network.py': ('yt_dlp',),
-    'test_output_directory.py': ('yt_dlp',),
+    'test_output_directory.py': ('yt_dlp', 'ffmpeg'),
     # backports.zstd codec for ACEP/UFData
     'test_ace_tuning.py': ('backports_zstd',),
     'test_quick_ace_tuning.py': ('backports_zstd',),
 }
 
-# Quick and journey fixtures can use installed tools in place, without copying the runtime.
+# Reuse immutable runtime inputs in place. Settings, output and caches stay private.
 fixture_ffmpeg = os.environ.get('VWA_TEST_FFMPEG')
 if fixture_ffmpeg:
     fixture_ffmpeg = Path(fixture_ffmpeg).resolve(strict=True)
@@ -162,11 +157,18 @@ fixture_export = os.environ.get('VWA_EXPORT_RUNTIME')
 fixture_resources = set()
 if fixture_ffmpeg:
     fixture_resources.add('ffmpeg')
+if fixture_export and (Path(fixture_export) / 'libresvip').is_dir():
+    fixture_resources.add('export_runtime')
 if fixture_export and (Path(fixture_export) / 'backports' / 'zstd').is_dir():
     fixture_resources.add('backports_zstd')
-
-def uses_fixture_runtime(name):
-    return name.startswith(('test_quick_', 'test_wave')) or name == 'test_chorus_user_journeys.py'
+fixture_vendor = os.environ.get('VWA_TEST_VENDOR')
+if fixture_vendor and (Path(fixture_vendor) / 'yt_dlp' / '__init__.py').is_file():
+    fixture_resources.add('yt_dlp')
+fixture_inference = os.environ.get('VWA_TEST_V2M_ROOT')
+if fixture_inference and (Path(fixture_inference) / 'inference' / 'API' / 'game_api.py').is_file():
+    fixture_resources.add('vocal2midi2')
+if Path(sys.executable).with_name('pythonw.exe').is_file():
+    fixture_resources.add('portable_python')
 
 
 names = qt6_tests + shared_tests
@@ -183,8 +185,7 @@ if light_mode:
     runnable_names = []
     for name in target_names:
         reqs = L1_RUNTIME_REQUIREMENTS.get(name, ())
-        if uses_fixture_runtime(name):
-            reqs = tuple(req for req in reqs if req not in fixture_resources)
+        reqs = tuple(req for req in reqs if req not in fixture_resources)
         if reqs:
             reason = f"L1 requires: {', '.join(reqs)} (run without --light for full runtime)"
             reports[name] = {
@@ -206,17 +207,22 @@ def _run_one(sandbox, name):
     output, code = b'', 1
     try:
         reset_state(sandbox)
-        if fixture_ffmpeg and uses_fixture_runtime(name):
+        if fixture_ffmpeg or fixture_inference:
             config = sandbox / 'config.json'
             settings = json.loads(config.read_text(encoding='utf-8-sig'))
-            settings['ffmpeg'] = str(fixture_ffmpeg)
+            if fixture_ffmpeg:
+                settings['ffmpeg'] = str(fixture_ffmpeg)
+                settings['python'] = sys.executable
+            if fixture_inference and name in L1_RUNTIME_REQUIREMENTS and 'vocal2midi2' in L1_RUNTIME_REQUIREMENTS[name]:
+                settings['vocal2midi'] = str(Path(fixture_inference).resolve())
             config.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
         test_env = dict(env, TEMP=str(sandbox / 'work/temp'), TMP=str(sandbox / 'work/temp'),
                         NUMBA_CACHE_DIR=native_path(sandbox / 'cache/numba'))
         test_file = str(sandbox / 'tests' / name)
-        bootstrap = ('import runpy, sys; from pathlib import Path; '
+        bootstrap = ('import os, runpy, sys; from pathlib import Path; '
                      'test = Path(sys.argv.pop(1)); root = test.parents[1]; '
                      'sys.path[:0] = [str(root / "src"), str(root), str(test.parent)]; '
+                     'sys.path.extend(os.environ[k] for k in ("VWA_TEST_VENDOR", "VWA_EXPORT_RUNTIME") if os.environ.get(k)); '
                      'runpy.run_path(str(test), run_name="__main__")')
         command = [sys.executable, '-B', '-u', '-c', bootstrap, test_file]
         if name in qt6_tests:

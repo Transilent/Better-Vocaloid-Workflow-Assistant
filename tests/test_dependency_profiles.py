@@ -17,12 +17,13 @@ from vwa.app import dependency_profiles as profiles
 from vwa.app.common import atomic_json, native_path
 from vwa.app.runtime_devices import prepare_environment, providers, adapters
 from vwa.app.v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
 from application.config import PipelineConfig
 from application.pipeline import _validate_model_paths
 from inference.qwen3asr_dml import llama
 
-assert (Path(llama.__file__).parent/'bin').resolve()==(APP/'dependencies/vocal2midi/inference/qwen3asr_dml/bin').resolve()
+assert (Path(llama.__file__).parent/'bin').resolve()==(Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', APP / 'dependencies/vocal2midi')) /
+                                                      'inference/qwen3asr_dml/bin').resolve()
 assert profiles.installation_plan('japanese')['omitted_bytes']>4*1024**3
 before=dict(os.environ)
 try:

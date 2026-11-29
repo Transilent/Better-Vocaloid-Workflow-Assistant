@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,7 +14,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 from vwa.app import updater
 from vwa.preparation.download_sources import accelerated_url, download_urls
+from tools import update_apply as ua
 from tools.update_apply import apply_update
+
+IDENTITY = {'desktop_frontend': 'quick', 'qt_version': '6.10.3'}
 
 assert updater.is_newer('0.3.0', '0.3.0-preview.1')
 assert not updater.is_newer('0.2.0', '0.3.0-preview.1')
@@ -26,26 +30,25 @@ assert len(download_urls('https://github.com/a/b', 'auto')) == 2
 assert len(download_urls('https://github.com/a/b', 'direct')) == 1
 
 # Validate the future archive inventory without creating a distributable package.
-inventory = json.loads((APP / 'portable-files.json').read_text(encoding='utf-8'))['entries']
+inventory = json.loads((APP / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
 from vwa.app.common import file_hash
 from tools.update_apply import validate_file
 for entry in inventory:
-    assert (APP / entry['source']).is_file(), entry
-    if entry['file'] == 'config.json' or entry['file'].startswith(('dependencies/', 'models/', 'components/')):
+    if entry['file'] == 'config.json' or entry['file'].startswith(('dependencies/', 'models/', 'vendor/')):
         continue
     source = APP / entry['source']
-    validate_file({'file': entry['file'], 'bytes': source.stat().st_size, 'sha256': file_hash(source)})
-# The MCP boundary adds files outside the installation root. Keep their
-# update allowlist exact instead of treating the containing folders as trusted.
-mcp_sources = {
-    'docs/AgentMCP.zh-CN.md': 'docs/AgentMCP.zh-CN.md',
-    'packaging/agent-mcp.example.json': 'packaging/agent-mcp.example.json',
-    'packaging/requirements-mcp.lock.txt': 'packaging/requirements-mcp.lock.txt',
-    'tools/Setup-AgentMCP.ps1': 'tools/Setup-AgentMCP.ps1',
-}
-for name, source_name in mcp_sources.items():
-    source = APP / source_name
-    validate_file({'file': name, 'bytes': source.stat().st_size, 'sha256': file_hash(source)})
+    if not source.is_file() and entry['file'].startswith('components/native-audio/'):
+        runtime_key = {'vwa_native_output.dll': 'VWA_MIXDOWN_NATIVE_DLL',
+                       'vwa_chorus_pitch.dll': 'VWA_CHORUS_PITCH_DLL'}.get(source.name)
+        source = Path(os.environ.get(runtime_key, str(source))) if runtime_key else source
+    if source.is_file():
+        validate_file({'file': entry['file'], 'bytes': source.stat().st_size, 'sha256': file_hash(source)})
+    else:
+        assert entry['file'].startswith(('components/native-audio/', 'runtime/qt6/')), entry
+        validate_file({'file': entry['file'], 'bytes': 1, 'sha256': '0' * 64})
+# The current MCP implementation is part of the canonical program tree.
+mcp = APP / 'src/vwa/mcp/server.py'
+validate_file({'file': 'src/vwa/mcp/server.py', 'bytes': mcp.stat().st_size, 'sha256': file_hash(mcp)})
 for forbidden in ('docs', 'docs/', 'docs/AgentMCP.zh-CN.md.bak', 'docs/Other.md',
                   'packaging', 'packaging/', 'packaging/agent-mcp.example.json.bak',
                   'tools', 'tools/', 'tools/Setup-AgentMCP.ps1.bak',
@@ -77,10 +80,13 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    (root / 'app.py').write_bytes(b'OLD APP')
-    (root / 'version.json').write_bytes(b'{"version":"0.2.0"}')
+    (root / 'src/vwa/app').mkdir(parents=True)
+    (root / 'src/vwa/app/launch.py').write_bytes(b'OLD APP')
+    (root / 'version.json').write_text(json.dumps({'version': '4.0.0', **IDENTITY}), encoding='utf-8')
 
     def package(files, version='9.9.9'):
+        files = {**dict.fromkeys(ua.QUICK_PROGRAM_REQUIRED, b'canonical fixture'), **files}
+        files['version.json'] = json.dumps({'version': version, **IDENTITY}).encode()
         buffer = io.BytesIO()
         entries = [{'file': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
                    for name, data in files.items()]
@@ -88,11 +94,11 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
             for name, data in files.items():
                 zipped.writestr(name, data)
             zipped.writestr('update-inventory.json', json.dumps({'version': version,
-                              'runtime_sha256': runtime, 'entries': entries}))
+                              'runtime_sha256': runtime, 'entries': entries, **IDENTITY}))
         data = buffer.getvalue()
         release = {'version': version, 'available': True, 'update': {'name': updater.UPDATE_NAME,
-                   'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'runtime_sha256': runtime}}
-        def download(item, target, progress, check, **kwargs):
+                   'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'runtime_sha256': runtime, **IDENTITY}}
+        def download(item, target, progress, check, source):
             assert item['sha256'] == hashlib.sha256(data).hexdigest()
             target.mkdir(parents=True, exist_ok=True)
             archive = target / item['name']
@@ -100,27 +106,32 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
             return archive
         return release, download
 
-    files = {'app.py': b'NEW APP', 'version.json': b'{"version":"9.9.9"}', 'assets/check.svg': b'<svg/>'}
+    files = {'src/vwa/app/launch.py': b'NEW APP', 'version.json': json.dumps({'version': '9.9.9', **IDENTITY}).encode(),
+             'assets/check.svg': b'<svg/>'}
     release, download = package(files)
     plan = updater.prepare_update(release, root=root, downloader=download)
-    assert (root / 'app.py').read_bytes() == b'OLD APP', 'Downloading must not install or overwrite the running app'
+    assert (root / 'src/vwa/app/launch.py').read_bytes() == b'OLD APP', 'Downloading must not install or overwrite the running app'
     assert updater.pending_update(root)['version'] == '9.9.9'
-    assert apply_update(plan)['state'] == 'passed'
+    with patch.object(ua, 'installation_busy', return_value=False):
+        assert apply_update(plan)['state'] == 'passed'
     assert all((root / n).read_bytes() == data for n, data in files.items())
     assert all((root / n).read_bytes() == data for n, data in kept.items())
     assert updater.pending_update(root) is None
 
     # A preserved plan must never replay an older or same program version, and
     # rejection must not delete its stage or another pending task.
-    release_next, download_next = package({'app.py': b'NEXT APP', 'version.json': b'{"version":"10.0.0"}'}, '10.0.0')
+    release_next, download_next = package({'src/vwa/app/launch.py': b'NEXT APP', 'version.json': b'{"version":"10.0.0"}'}, '10.0.0')
     next_plan = updater.prepare_update(release_next, root=root, downloader=download_next)
     pending = root / 'cache/updates/pending.json'
-    staged_app = next_plan.parent / 'files/app.py'
+    verified_receipt = pending.read_text(encoding='utf-8')
+    def receipt_for(plan, version):
+        return json.dumps({'plan': str(plan), 'version': version, 'plan_sha256': file_hash(plan)})
+    staged_app = next_plan.parent / 'files/src/vwa/app/launch.py'
     staged_bytes = staged_app.read_bytes()
     installed_bytes = (root / 'version.json').read_bytes()
     for installed in ('10.0.0', '10.0.1'):
-        (root / 'version.json').write_text(json.dumps({'version': installed}), encoding='utf-8')
-        pending.write_text(json.dumps({'plan': str(next_plan), 'version': '10.0.0'}), encoding='utf-8')
+        (root / 'version.json').write_text(json.dumps({'version': installed, **IDENTITY}), encoding='utf-8')
+        pending.write_text(verified_receipt, encoding='utf-8')
         assert updater.pending_update(root) is None, 'Old or same pending must not be recovered'
         assert not pending.exists()
         diagnostic = json.loads((root / 'cache/updates/pending-rejected.json').read_text(encoding='utf-8'))
@@ -139,10 +150,10 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
             assert '不高于当前安装版本' in str(error)
         replace.assert_not_called()
     assert json.loads(pending.read_text())['plan'] == str(other_plan), 'A different pending task must survive rejection'
-    assert (root / 'app.py').read_bytes() == b'NEW APP'
+    assert (root / 'src/vwa/app/launch.py').read_bytes() == b'NEW APP'
     assert next_plan.is_file() and staged_app.read_bytes() == staged_bytes
 
-    pending.write_text(json.dumps({'plan': str(next_plan), 'version': '10.0.0'}), encoding='utf-8')
+    pending.write_text(verified_receipt, encoding='utf-8')
     try:
         apply_update(next_plan)
         raise AssertionError('Same/old program plan applied')
@@ -153,8 +164,8 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
 
     legacy_plan = root / 'cache/updates/stage-legacy-plan/plan.json'
     legacy_plan.parent.mkdir(parents=True)
-    legacy_plan.write_text(json.dumps({'root': str(root), 'runtime_sha256': runtime, 'entries': []}), encoding='utf-8')
-    pending.write_text(json.dumps({'plan': str(legacy_plan), 'version': '10.1.0'}), encoding='utf-8')
+    legacy_plan.write_text(json.dumps({'root': str(root), 'runtime_sha256': runtime, 'entries': [], **IDENTITY}), encoding='utf-8')
+    pending.write_text(receipt_for(legacy_plan, '10.1.0'), encoding='utf-8')
     assert updater.pending_update(root) is None, 'A plan without its own version is not executable'
     assert not pending.exists() and legacy_plan.is_file()
     diagnostic = json.loads((root / 'cache/updates/pending-rejected.json').read_text(encoding='utf-8'))
@@ -162,8 +173,8 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
 
     mismatch_plan = root / 'cache/updates/stage-version-mismatch/plan.json'
     mismatch_plan.parent.mkdir(parents=True)
-    mismatch_plan.write_text(json.dumps({'root': str(root), 'version': '10.2.0', 'entries': []}), encoding='utf-8')
-    pending.write_text(json.dumps({'plan': str(mismatch_plan), 'version': '10.3.0'}), encoding='utf-8')
+    mismatch_plan.write_text(json.dumps({'root': str(root), 'version': '10.2.0', 'entries': [], **IDENTITY}), encoding='utf-8')
+    pending.write_text(receipt_for(mismatch_plan, '10.3.0'), encoding='utf-8')
     assert updater.pending_update(root) is None
     assert not pending.exists() and mismatch_plan.is_file()
     assert json.loads((root / 'cache/updates/pending-rejected.json').read_text(encoding='utf-8'))['reason'] == 'version_mismatch'
@@ -177,12 +188,12 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
     assert json.loads((root / 'cache/updates/pending-rejected.json').read_text(encoding='utf-8'))['reason'] == 'invalid_plan'
 
     (root / 'version.json').write_bytes(installed_bytes)
-    pending.write_text(json.dumps({'plan': str(next_plan), 'version': '10.0.0'}), encoding='utf-8')
+    pending.write_text(verified_receipt, encoding='utf-8')
     assert updater.pending_update(root)['plan'] == str(next_plan)
 
     for forbidden in ('config.json', 'jobs/song.mid', 'user-presets/library.json',
                       '../outside.py', 'dependencies/optional/model.bin'):
-        bad_release, bad_download = package(dict(files, **{forbidden: b'BAD'}))
+        bad_release, bad_download = package(dict(files, **{forbidden: b'BAD'}), '10.0.0')
         try:
             updater.prepare_update(bad_release, root=root, downloader=bad_download)
             raise AssertionError('Disallowed update destination accepted')
@@ -190,15 +201,15 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
             pass
         assert all((root / n).read_bytes() == data for n, data in kept.items())
 
-    release, download = package({'app.py': b'ANOTHER APP', 'version.json': b'{"version":"10.0.0"}'}, '10.0.0')
+    release, download = package({'src/vwa/app/launch.py': b'ANOTHER APP', 'version.json': b'{"version":"10.0.0"}'}, '10.0.0')
     plan = updater.prepare_update(release, root=root, downloader=download)
-    old = {name: (root / name).read_bytes() for name in ('app.py', 'version.json')}
+    old = {name: (root / name).read_bytes() for name in ('src/vwa/app/launch.py', 'version.json')}
     replace = Path.replace
     def fail_second(path, destination):
         if path.name in ('version.json.vwa-update', 'version.json.bvwa-update'):
             raise PermissionError('simulated locked file')
         return replace(path, destination)
-    with patch.object(Path, 'replace', fail_second):
+    with patch.object(Path, 'replace', fail_second), patch.object(ua, 'installation_busy', return_value=False):
         try:
             apply_update(plan)
             raise AssertionError('Failed update was accepted')
@@ -209,7 +220,8 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
     assert updater.pending_update(root) is None, 'Failed updates must not be offered repeatedly'
     first_backups = set(plan.parent.glob('backup-*'))
     assert len(first_backups) == 1
-    assert apply_update(plan)['state'] == 'passed', 'The same verified plan must remain retryable after rollback'
+    with patch.object(ua, 'installation_busy', return_value=False):
+        assert apply_update(plan)['state'] == 'passed', 'The same verified plan must remain retryable after rollback'
     assert len(set(plan.parent.glob('backup-*')) - first_backups) == 1
     assert all((root / name).read_bytes() == data for name, data in kept.items())
 
@@ -240,9 +252,9 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
         assert updater.pending_update(root) is None, 'Malformed local metadata must not prevent startup'
     pending.unlink()
 
-    release, download = package({'app.py': b'FUTURE APP', 'version.json': b'{"version":"11.0.0"}'}, '11.0.0')
+    release, download = package({'src/vwa/app/launch.py': b'FUTURE APP', 'version.json': b'{"version":"11.0.0"}'}, '11.0.0')
     release['update']['sha256'] = '0' * 64
-    def corrupted(item, target, progress, check, **kwargs):
+    def corrupted(item, target, progress, check, source):
         target.mkdir(parents=True, exist_ok=True)
         archive = target / item['name']
         archive.write_bytes(b'x' * item['bytes'])

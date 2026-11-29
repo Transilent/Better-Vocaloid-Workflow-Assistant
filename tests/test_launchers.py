@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import struct
+import shutil
 import sys
 from pathlib import Path
 
@@ -16,7 +17,7 @@ log = APP / 'launcher.log'
 before_log = log.read_bytes() if log.exists() else None
 diagnostic_log = APP/'diagnostics.log'
 before_diagnostic = diagnostic_log.read_bytes() if diagnostic_log.exists() else None
-env = dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1')
+env = dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1', VWA_TEST_INTERPRETER=sys.executable)
 from tools import build_windows_launcher
 
 release_version = json.loads((APP / 'packaging/version.json').read_text(encoding='utf-8'))['version']
@@ -38,6 +39,39 @@ def run(name, *args):
     assert result.returncode == 0, result.stdout.decode('utf-8', errors='replace')[-2000:]
     return result
 
+# The launchers resolve a relative python.exe. A small test forwarder
+# invokes the installed interpreter without copying its runtime.
+portable = APP / 'dependencies/vocal2midi/python'
+shimmed = not portable.is_dir()
+if shimmed:
+    assert env.get('VWA_TESTING') == '1' and APP.parent.name in ('sb', 'test-sandboxes')
+    portable.mkdir(parents=True)
+    forwarder = APP / 'work/TestPythonForwarder.cs'
+    forwarder.write_text(r"""
+using System;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
+class TestPythonForwarder
+{
+    static int Main()
+    {
+        string args = Regex.Replace(Environment.CommandLine, @"^(""[^""]+""|\S+)\s*", "");
+        var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("VWA_TEST_INTERPRETER"), args);
+        info.UseShellExecute = false;
+        using (var child = Process.Start(info))
+        {
+            child.WaitForExit();
+            return child.ExitCode;
+        }
+    }
+}
+""", encoding='utf-8')
+    compiler = Path(env['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    subprocess.run([str(compiler), '/nologo', '/out:' + str(portable / 'python.exe'), str(forwarder)],
+                   check=True, capture_output=True, timeout=20)
+    shutil.copyfile(portable / 'python.exe', portable / 'pythonw.exe')
+
 try:
     assert not list(APP.glob('*.cmd')), 'The application must have one startup entry.'
     executable = APP / 'VWA.exe'
@@ -57,6 +91,11 @@ try:
     for retired in ('Use-CPU.bat', 'Use-GPU.bat', 'Check-Dependencies.bat'):
         assert not (APP / 'tools' / retired).exists()
 finally:
+    if shimmed:
+        (portable / 'python.exe').unlink()
+        (portable / 'pythonw.exe').unlink()
+        portable.rmdir()
+        forwarder.unlink()
     config.write_bytes(before)
     if before_workspace is None:
         workspace.unlink(missing_ok=True)

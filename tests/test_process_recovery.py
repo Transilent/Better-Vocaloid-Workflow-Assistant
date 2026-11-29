@@ -33,9 +33,9 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
     recovered = application_lock(job)
     assert recovered is not None
     recovered.unlock()
-    child = ('import os,sys;sys.path.insert(0,sys.argv[1]);from vwa.ui.quick_runtime import configure_quick_runtime, acquire_application_lock;configure_quick_runtime(sys.argv[1],os.environ["VWA_TEST_QT6_ROOT"],software=True);guard=acquire_application_lock(sys.argv[2]);assert guard is not None;os._exit(0)')
+    child = ('import os,sys;from pathlib import Path;sys.path.insert(0,str(Path(sys.argv[1])/"src"));from vwa.ui.quick_runtime import configure_quick_runtime, acquire_application_lock;configure_quick_runtime(sys.argv[1],os.environ["VWA_TEST_QT6_ROOT"],software=True);guard=acquire_application_lock(sys.argv[2]);assert guard is not None;os._exit(0)')
     subprocess.run([sys.executable, '-B', '-c', child, str(APP), str(job)], check=True, timeout=20)
-    assert (job/'cache/BVWA.lock').exists(), 'The abrupt-exit fixture must leave a stale owner record'
+    assert (job/'cache/VWA.lock').exists(), 'The abrupt-exit fixture must leave a stale owner record'
     recovered = application_lock(job)
     assert recovered is not None, 'A crashed owner must not permanently block startup'
     recovered.unlock()

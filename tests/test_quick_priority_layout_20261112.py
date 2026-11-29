@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from vwa.app.common import ROOT, atomic_json, load_config
 from vwa.ui.quick_app import create_workspace
 from vwa.state import task_contract
+from vwa.state.project_state import save_preparation_status, update_project
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use the isolated Quick test runner'
@@ -44,7 +45,7 @@ def wait(description, ready, timeout=12):
         if ready():
             return
         sleep(.01)
-    raise AssertionError((description, owner.route, owner.notice, owner.tuning.view.get('message'), warnings))
+    raise AssertionError((description, owner.route, owner.notice, owner.state.task_rows, warnings))
 
 
 def items():
@@ -115,8 +116,8 @@ def write_wave(path, level):
 
 def prepare_job(job, state, title):
     atomic_json(job / 'request.json', {'source_kind': 'local', 'source_title': title})
-    atomic_json(job / 'status.json', {'state': state, 'message': '合成夹具：分离阶段失败' if state == 'failed' else ''})
-    atomic_json(job / 'task.json', {'name': '同名歌曲'})
+    update_project(job, {'title': '同名歌曲'})
+    save_preparation_status(job, {'state': state, 'message': '合成夹具：分离阶段失败' if state == 'failed' else ''})
 
 
 def task_flow(job, failed):
@@ -134,11 +135,13 @@ def task_flow(job, failed):
     subprocess.run([load_config()['ffmpeg'], '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
                     '-i', 'testsrc2=s=160x96:r=12:d=1', '-c:v', 'libx264',
                     '-preset', 'ultrafast', str(source)], timeout=22, check=True, capture_output=True)
+    update_project(job, {'mixdown': {'last_export_path': str(current)}})
     source_id, = task_contract.register(job, [{'path': source, 'role': 'source_video'}], 'download', parents=())
 
     owner.refreshTasks()
-    wait('both same-name task rows',
-         lambda: visual('taskList').property('count') == 2 and not owner.taskLoading)
+    wait('both same-name task rows', lambda: not owner.taskLoading
+         and {row['jobId'] for row in owner.history.rows} >= {str(job), str(failed)})
+    assert visual('taskList').property('count') == len(owner.history.rows), owner.history.rows
     owner.selectTask(str(failed))
     wait('selected failed task and its own action',
          lambda: owner.taskDetail.get('jobId') == str(failed) and owner.taskPrimaryAction['kind'] == 'retry')

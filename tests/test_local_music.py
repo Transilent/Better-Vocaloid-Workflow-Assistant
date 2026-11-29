@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import sys
+from unittest.mock import patch
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
@@ -14,6 +15,11 @@ from vwa.preparation import pipeline
 from vwa.app.common import file_hash, load_config
 from tests.support import ensure_fixture
 from vwa.delivery.publication import load_bundle, prepare
+
+def run_fixture_job(job, **kwargs):
+    with patch.object(pipeline, 'validate_dependencies'):
+        return pipeline.run(job, **kwargs)
+
 
 state_files = (APP / 'cache/ui-state.json',)
 saved_state = {path: path.read_bytes() if path.is_file() else None for path in state_files}
@@ -42,7 +48,7 @@ for extension, codec in [('wav', 'pcm_s16le'), ('mp3', 'libmp3lame'), ('flac', '
                    check=True, timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     original_hash = file_hash(music)
     job = pipeline.create_job(local_music=music, parent=scratch / 'jobs', recognize_lyrics=False, remember=False)
-    pipeline.run(job, until='audio')
+    run_fixture_job(job, until='audio')
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
     assert request['bv'] is None and request['url'] is None and request['source_kind'] == 'local'
     assert file_hash(job / request['input_file']) == original_hash == file_hash(music)
@@ -53,11 +59,11 @@ for extension, codec in [('wav', 'pcm_s16le'), ('mp3', 'libmp3lame'), ('flac', '
     music.unlink()
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        pipeline.run(job, until='audio')
+        run_fixture_job(job, until='audio')
     assert output.getvalue().count('已完成，跳过') == 3
     copied = pipeline.reuse_download(job, parent=scratch / 'jobs', voice_mode='single', recognize_lyrics=False)
     with contextlib.redirect_stdout(io.StringIO()):
-        pipeline.run(copied, until='audio')
+        run_fixture_job(copied, until='audio')
     assert file_hash(copied / 'audio/source.wav') == file_hash(job / 'audio/source.wav')
     reports[extension] = True
 
@@ -73,7 +79,7 @@ bad.write_bytes(b'not audio')
 job = pipeline.create_job(local_music=bad, parent=scratch / 'jobs', remember=False)
 try:
     with contextlib.redirect_stdout(io.StringIO()):
-        pipeline.run(job, until='audio')
+        run_fixture_job(job, until='audio')
 except RuntimeError:
     pass
 else:

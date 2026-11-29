@@ -1,5 +1,6 @@
 """Syllable loss, cross-phrase merging, missing notes and pitch-only noise."""
 from pathlib import Path
+import os
 import json
 import sys
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from vwa.app.v2m_runtime import configure
-configure(ROOT/'dependencies/vocal2midi2')
+configure(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'))
 from inference.API import game_api
 from inference.io.note_io import NoteInfo
 from inference.API.rmvpe_api import RmvpeResult

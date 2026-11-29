@@ -76,12 +76,13 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
     (root/'components').mkdir()
     spec={'files':[record(n,d) for n,d in chinese.items()],'bytes':sum(map(len,chinese.values()))}
     (root/'components/runtime-features.json').write_text(json.dumps({'features':{'chinese':spec}}))
-    (root/'app.py').write_bytes(b'# source')
-    (root/'version.json').write_text(json.dumps({'version':'1.1.0'}),encoding='utf-8')
+    (root/'src').mkdir()
+    (root/'src/launch.py').write_bytes(b'# source')
+    (root/'version.json').write_text(json.dumps({'version':'4.0.0'}),encoding='utf-8')
     (root/'assets').mkdir()
     (root/'assets/日本語.txt').write_bytes('VWA 日本語'.encode('utf-8'))
     (root/'config.example.json').write_bytes(b'{"download_source":"auto"}')
-    sources={'app.py':'app.py','config.json':'config.example.json','assets/日本語.txt':'assets/日本語.txt',
+    sources={'src/launch.py':'src/launch.py','config.json':'config.example.json','assets/日本語.txt':'assets/日本語.txt',
              'dependencies/manifest.json':'dependencies/manifest.json',
              'components/runtime-features.json':'components/runtime-features.json'}
     original={name:(root/name).read_bytes() for name in payloads}
@@ -101,14 +102,16 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
         full_report=builder.build(full,root)
         jpn_report=builder.build(jpn,root,variant='jpn')
         reuse_report=builder.update_from_zip(reused,full,variant='jpn')
-        legacy=root/'legacy.zip'
-        migrated=root/'migrated.zip'
-        reversed_layout=root/'reversed.zip'
-        builder.build(legacy,root,layout_root='BVWA')
-        builder.update_from_zip(migrated,legacy)
-        builder.update_from_zip(reversed_layout,full,layout_root='BVWA')
-        for path in (full,jpn,reused,legacy,migrated,reversed_layout):
-            layout='BVWA' if path in (legacy,reversed_layout) else 'VWA'
+        for rejected in (lambda: builder.build(root/'legacy.zip', root, layout_root='BVWA'),
+                         lambda: builder.update_from_zip(root/'reversed.zip', full, layout_root='BVWA')):
+            try:
+                rejected()
+            except ValueError as exc:
+                assert 'layout root' in str(exc)
+            else:
+                raise AssertionError('Retired BVWA archive layout accepted')
+        layout = 'VWA'
+        for path in (full, jpn, reused):
             with zipfile.ZipFile(path) as archive:
                 assert archive.testzip() is None
                 assert all(name.startswith(layout+'/') for name in archive.namelist())
@@ -171,7 +174,7 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
         assert candidate_marker['build_report']['sha256']==hashlib.sha256(candidate_report_path.read_bytes()).hexdigest()
         assert not (candidate.parent/'release-assets.json').exists()
 
-        formal=root/'releases/v1.1.0/VWA-Windows-x64.zip'
+        formal=root/'releases/v4.0.0/VWA-Windows-x64.zip'
         code,_=invoke_main(['--user-test-confirmed','--output',str(formal)])
         assert code==0 and formal.is_file()
         assert not Path(str(formal)+'.candidate.json').exists()

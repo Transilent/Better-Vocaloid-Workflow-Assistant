@@ -579,7 +579,7 @@ def check_cas_cache_and_impact_selector(root):
     pcm_b = np.ones((200, 2), dtype=np.float32) * .50
     aud = AuditionPCM(16000, pcm_a, position=190)
     aud.set_parameters({'pcm': MonitorBuffer(pcm_b)})
-    tail = aud.render(64)
+    tail = aud.render_block(64)
     assert tail.shape == (10, 2) and np.isfinite(tail).all()
 
     notes_3 = (

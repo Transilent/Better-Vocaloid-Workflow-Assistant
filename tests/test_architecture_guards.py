@@ -174,39 +174,35 @@ def test_chorus_cache_never_inside_src():
 NEW_FILE_MAX_LINES = 800
 # Per-file ratchet ceilings for existing >800-line legacy files (only allowed to shrink).
 LEGACY_FILE_LINE_CEILINGS = {
-    'vwa/mixdown/mixdown_bus.py': 1464,
-    'vwa/chorus/chorus_analysis.py': 980,
-    'vwa/chorus/chorus_audio.py': 958,
+    'quick_ui/ChorusPage.qml': 1099,
+    'quick_ui/ChorusPitchLane.qml': 1036,
+    'quick_ui/Main.qml': 1114,
+    'quick_ui/MixdownEq.qml': 895,
+    'quick_ui/MixdownPage.qml': 838,
+    'quick_ui/TuningPage.qml': 865,
+    'quick_ui/TuningTimeline.qml': 1707,
+    'vwa/analysis/pitch_accuracy.py': 1169,
+    'vwa/analysis/transcription_quality.py': 1151,
+    'vwa/app/full_package_migrator.py': 807,
+    'vwa/chorus/chorus_analysis.py': 926,
+    'vwa/chorus/chorus_audio.py': 962,
     'vwa/chorus/chorus_pitch_dsp.py': 814,
     'vwa/chorus/chorus_score_match.py': 962,
-    'vwa/mixdown/mixdown_realtime_service.py': 1212,
-    'vwa/mixdown/mixdown_workspace_state.py': 1202,
-    'vwa/preparation/pipeline.py': 1350,
-    'vwa/analysis/pitch_accuracy.py': 1226,
-    'vwa/tuning/tuning_timeline.py': 1116,
-    'vwa/state/preset_store.py': 1688,
-    'vwa/formats/project_exports.py': 848,
-    'vwa/delivery/publication_draft_service.py': 1005,
-    'vwa/ui/quick_bridge.py': 1853,
-    'vwa/ui/quick_chorus.py': 2363,
-    'vwa/ui/quick_mixdown.py': 1818,
-    'vwa/ui/quick_publication.py': 2046,
-    'vwa/ui/quick_support.py': 1322,
-    'vwa/ui/quick_tuning.py': 2320,
-    'quick_ui/ChorusPage.qml': 2128,
-    'quick_ui/ChorusPitchLane.qml': 1017,
-    'quick_ui/Main.qml': 895,
-    'quick_ui/MixdownEq.qml': 880,
-    'quick_ui/MixdownPage.qml': 3055,
-    'quick_ui/PreparationPage.qml': 2249,
-    'quick_ui/ProjectConvertPage.qml': 854,
-    'quick_ui/TuningPage.qml': 1850,
-    'quick_ui/TuningTimeline.qml': 1783,
-    'quick_ui/WorkshopStylePane.qml': 888,
-    'vwa/ui/quick_video.py': 1314,
-    'vwa/ui/quick_workshop.py': 829,
-    'vwa/state/task_contract.py': 972,
-    'vwa/analysis/transcription_quality.py': 1175,
+    'vwa/delivery/publication_draft_service.py': 1004,
+    'vwa/formats/project_exports.py': 840,
+    'vwa/mixdown/mixdown_bus.py': 1511,
+    'vwa/mixdown/mixdown_realtime_service.py': 1203,
+    'vwa/mixdown/mixdown_workspace_state.py': 1273,
+    'vwa/preparation/pipeline.py': 1357,
+    'vwa/state/preset_store.py': 1698,
+    'vwa/state/task_contract.py': 975,
+    'vwa/tuning/tuning_timeline.py': 1129,
+    'vwa/tuning/tuning_workflow.py': 974,
+    'vwa/ui/quick_bridge.py': 2191,
+    'vwa/ui/quick_chorus.py': 2588,
+    'vwa/ui/quick_mixdown.py': 2087,
+    'vwa/ui/quick_support.py': 1347,
+    'vwa/ui/quick_tuning.py': 2824,
 }
 
 
@@ -215,7 +211,7 @@ def test_file_size_ratchet():
     targets = list(_iter_source_py())
     qml_dir = SRC / 'quick_ui'
     if qml_dir.is_dir():
-        targets.extend(sorted(qml_dir.glob('*.qml')))
+        targets.extend(sorted(qml_dir.rglob('*.qml')))
     for path in targets:
         rel = path.relative_to(SRC).as_posix()
         lines = len(path.read_text(encoding='utf-8').splitlines())

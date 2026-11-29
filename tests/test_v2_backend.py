@@ -1,10 +1,12 @@
 """V2 import isolation and the Japanese gap safeguard without model inference."""
+import os
 import sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from vwa.app.v2m_runtime import configure
-configure(ROOT/'dependencies/vocal2midi2')
+runtime = str(Path(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2')).resolve())
+configure(runtime)
 from inference.API.hfa_api import _repair_short_word_boundaries
 from inference.HubertFA.tools.align_word import Word
 from inference.io.audio_io import _find_ffmpeg
@@ -29,7 +31,7 @@ assert PipelineConfig.__dataclass_fields__['output_pitch_curve'].default is Fals
 with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as temporary:
     job = Path(temporary)
     request = {'language':'zh', 'midi_backend':'v2', 'recognize_lyrics':True,
-               'tools':{'vocal2midi':str(ROOT/'dependencies/vocal2midi2'), 'midi_device':'cpu'}}
+               'tools':{'vocal2midi':runtime, 'midi_device':'cpu'}}
     atomic_json(job/'request.json', request)
     session = type('Session', (), {'close': lambda self: setattr(self, 'closed', True)})()
     session.closed = False
@@ -108,7 +110,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-') as tempo
     (job/'audio').mkdir()
     sf.write(job/'audio/vocals.wav',np.full(44100,.1,dtype='float32'),44100,subtype='FLOAT')
     tools=load_config(False)
-    tools.update(vocal2midi='dependencies/vocal2midi2',midi_device='cpu',cpu_threads=4)
+    tools.update(vocal2midi=runtime,midi_device='cpu',cpu_threads=4)
     request={'language':'zh','midi_backend':'v2','recognize_lyrics':True,'project_formats':[],
              'tools':tools,'midi_steps':8,'zh_lyric_mode':'hanzi'}
     atomic_json(job/'request.json',request)

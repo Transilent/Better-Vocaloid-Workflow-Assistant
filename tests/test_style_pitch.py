@@ -258,12 +258,12 @@ assert all(emotion_outputs[a]!=emotion_outputs[b] for a in range(len(emotion_out
 print('PASS: canonical sad pitch, exact legacy recipes, four-phase guards, protected authored curves and joint emotion/timbre defaults with explicit opt-out')
 
 
-from vwa.tuning.preset_documents import encode_document
+from vwa.tuning.preset_documents import encode_document, freeze_recipe
 from vwa.tuning.style_authoring import make_structure_recipe, structure_draft
 
 pattern = structure_draft('chinese_opera')
 pattern['pitch']['vibrato'].update(depth=32, rate=5., delay=.27)
-recipe = styles.freeze_recipe(encode_document(make_structure_recipe('Editable opera', pattern)))
+recipe = freeze_recipe(encode_document(make_structure_recipe('Editable opera', pattern)))
 score = copy.deepcopy(opera)
 lead = score['tracks'][0]['mainGroup']
 lead['notes'][-1].update(duration=3 * Q, attributes={'dF0Vbr': 0})

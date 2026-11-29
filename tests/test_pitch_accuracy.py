@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np
 from vwa.app.v2m_runtime import configure
 configure(Path(os.environ.get(
-    'VWA_PITCH_TEST_RUNTIME', ROOT / 'dependencies/vocal2midi2')))
+    'VWA_PITCH_TEST_RUNTIME', os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'))))
 from inference.API.rmvpe_api import RmvpeResult, RmvpeTranscriber
 from inference.API import ustx_api
 from vwa.analysis.pitch_accuracy import (

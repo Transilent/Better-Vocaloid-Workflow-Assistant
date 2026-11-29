@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     assert svp.read_bytes() == original
 
     from vwa.app.v2m_runtime import configure
-    configure(APP / 'dependencies/vocal2midi2')
+    configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
     from inference.API.ustx_api import save_ustx
     from inference.API.rmvpe_api import RmvpeResult
     from vwa.formats.project_exports import export_job, outputs_intact

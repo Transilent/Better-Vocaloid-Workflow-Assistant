@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(APP), str(APP / 'dependencies/vocal2midi')]
+sys.path[:0] = [str(APP), os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', str(APP / 'dependencies/vocal2midi'))]
 from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR'] = native_path(APP / 'work/test-numba-cache')
 from inference.API.hfa_api import _repair_short_word_boundaries, run_hubert_fa
@@ -166,7 +166,7 @@ class JapaneseMidiTests(unittest.TestCase):
             self.assertEqual(inspect_midi(destination)['notes'], 2)
             self.assertFalse(any(m.type == 'sysex' for t in midi.tracks for m in t))
             before = destination.read_bytes()
-            with patch('vwa.formats.midi_checks.inspect_midi', side_effect=ValueError('Invalid MIDI')):
+            with patch('vwa.formats.midi_io.inspect_midi', side_effect=ValueError('Invalid MIDI')):
                 with self.assertRaises(ValueError):
                     merge_voices(paths, destination)
             self.assertEqual(destination.read_bytes(), before)

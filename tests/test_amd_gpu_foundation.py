@@ -226,52 +226,47 @@ class AmdGpuFoundationTests(unittest.TestCase):
                 if expect_reused:
                     self.assertTrue(sessions_opened[0].closed)
 
-    def test_06_preparation_preset_combobox_declares_key_value_role(self):
-        """Guard PreparationPage.qml preset ComboBox fix (valueRole: 'key' + valueAt(index))."""
+    def test_06_preparation_preset_menu_uses_stable_keys(self):
         qml = (APP / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
-        idx = qml.find('objectName: "preparationPreset"')
-        self.assertGreater(idx, 0)
-        snippet = qml[idx:idx + 900]
-        self.assertIn('valueRole: "key"', snippet)
-        self.assertIn('applyPreparationPreset(valueAt(index))', snippet)
+        self.assertRegex(qml, r'model:\s*page\.controller\.preparationPresets')
+        self.assertIn('applyPreparationPreset(modelData.key)', qml)
 
 
-@unittest.skipUnless(_has_qt6(), 'PySide6 required for live PreparationPage preset ComboBox test')
+@unittest.skipUnless(_has_qt6(), 'PySide6 required for live PreparationPage preset menu test')
 class AmdGpuFoundationQt6Tests(unittest.TestCase):
-    def test_07_live_preparation_preset_combobox_passes_key(self):
+    def test_07_live_preparation_preset_menu_passes_key(self):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-        from PySide6.QtCore import QCoreApplication, QEvent, QObject
+        from PySide6.QtCore import QObject, QPointF, Qt
+        from PySide6.QtTest import QTest
         from PySide6.QtGui import QGuiApplication
         from vwa.ui.quick_app import create_workspace
 
         app = QGuiApplication.instance() or QGuiApplication([])
         app.setQuitOnLastWindowClosed(False)
-        engine, window, bridge, _ = create_workspace(app, viewport=(1280, 720), scale=100)
+        engine, window, bridge, modes = create_workspace(app, viewport=(1280, 720), scale=100)
         try:
             bridge.navigate('processing')
-            for _ in range(8):
-                app.processEvents()
-            combo = window.findChild(QObject, 'preparationPreset')
-            self.assertIsNotNone(combo, 'preparationPreset ComboBox not found')
-            self.assertEqual(combo.property('valueRole'), 'key')
-            self.assertEqual(combo.property('textRole'), 'name')
+            QTest.qWait(350)
+            button = window.findChild(QObject, 'preparationPresetButton')
+            self.assertTrue(button.property('visible'))
+            presets = bridge.preparationPresets
+            self.assertTrue(presets)
+            point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+            QTest.qWait(100)
+            menu = window.findChild(QObject, 'preparationPresetsMenu')
+            self.assertTrue(menu.property('visible'))
+            self.assertGreaterEqual(menu.property('count'), len(presets))
+            QTest.keyClick(window, Qt.Key.Key_Down)
+            QTest.keyClick(window, Qt.Key.Key_Return)
+            QTest.qWait(50)
+            self.assertFalse(menu.property('visible'))
         finally:
-            window.close()
-            engine.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            app.processEvents()
+            modes.close()
             bridge.close()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            window.close()
             app.processEvents()
-
-
-def main():
-    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful():
-        raise SystemExit(1)
-    print('PASS test_amd_gpu_foundation')
 
 
 if __name__ == '__main__':
-    main()
+    unittest.main(verbosity=2)

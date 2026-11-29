@@ -399,6 +399,7 @@ class RealtimeServerTests(unittest.TestCase):
     def test_actual_graph_and_session_no_device_baseline(self):
         try:
             import numpy as np
+            import scipy.signal
             from vwa.mixdown import graph_engine as graph_module
             from vwa.mixdown import mixdown_realtime_session as session_module
         except ImportError as error:
@@ -442,9 +443,10 @@ class RealtimeServerTests(unittest.TestCase):
         generation = "actual-graph-generation"
         server.handle_command(self.open_command(generation))
         ready = wait_event(events, lambda item: (
-            item.get("type") == "live_ready"
+            item.get("type") in ("live_ready", "error")
             and item.get("request_id") == generation
         ))
+        self.assertEqual(ready["type"], "live_ready", ready)
         self.assertEqual(
             (ready["sample_rate"], ready["channels"], ready["duration_frames"]),
             (8000, 2, 4000),

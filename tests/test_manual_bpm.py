@@ -1,4 +1,5 @@
 """Exercise fractional tempo through the real bridge, merge and editor exporters."""
+import os
 import json,sys,tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,8 @@ from vwa.formats.project_exports import export_job,library
 from note_benchmark import read_midi
 from vwa.formats.lyrics_io import midi_cues
 from vwa.app.v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+runtime = os.environ.get('VWA_TEST_V2M_ROOT', str(APP / 'dependencies/vocal2midi2'))
+configure(runtime)
 
 assert validate_bpm(None) is None and effective_bpm({})==120.
 for value in (True,False,'120',0,-1,19.99,400.01,float('nan'),float('inf'),[],{}):
@@ -46,6 +48,8 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
             project_formats=['ustx','vsqx','svp'],export_pitch=True)
         request=json.loads((job/'request.json').read_text(encoding='utf-8'))
         assert request['bpm']==chosen
+        request['tools']['vocal2midi'] = runtime
+        atomic_json(job / 'request.json', request)
         tempo=effective_bpm(request)
         (job/'audio').mkdir()
         for voice in ('lead','backing','instrumental'):

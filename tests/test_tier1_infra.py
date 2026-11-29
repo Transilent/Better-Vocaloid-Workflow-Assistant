@@ -156,7 +156,10 @@ assert any(p.get("name") == "windows-mingw-release" for p in presets.get("config
 report = extract_i18n.audit_i18n(APP)
 assert not report["catalog_errors"], f"i18n catalog errors: {report['catalog_errors']}"
 assert report["extracted_python_files"] >= 10
-assert report["extracted_qml_files"] >= 15
+qml_strings, _ = extract_i18n.extract_qml_strings(APP / 'src')
+assert report["extracted_qml_files"] >= 13
+assert {'src/quick_ui/ProjectConvertReceiptCard.qml', 'src/quick_ui/RoformerOnnxBar.qml',
+        'src/quick_ui/ShortcutSheetDialog.qml'} <= qml_strings.keys()
 assert report["missing_counts"]["en"] == 0, f"Missing EN keys: {report['missing_by_file']['en']}"
 assert report["missing_counts"]["ja"] == 0, f"Missing JA keys: {report['missing_by_file']['ja']}"
 

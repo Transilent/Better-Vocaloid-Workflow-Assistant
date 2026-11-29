@@ -12,7 +12,7 @@ sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
 import mido
-from vwa.state.project_state import read_preparation_status
+from vwa.state.project_state import read_preparation_status, save_preparation_status
 from vwa.preparation import check_dependencies
 from vwa.app import common
 from vwa.delivery import cover_art
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
     saved = {'bvid': request['bv'], 'url': info['pic'], 'kind': 'original',
              'file': image.name, 'sha256': common.file_hash(image)}
     common.atomic_json(old/'original-cover.json', saved)
-    common.atomic_json(old/'status.json', {'steps': {stage: {'state': 'done',
+    save_preparation_status(old, {'steps': {stage: {'state': 'done',
         'receipt': receipt(old, request, stage, pipeline.requirements(stage, request))}
         for stage in ('metadata', 'download', 'audio')}})
     with patch.object(pipeline, 'remember_job'), patch('vwa.delivery.cover_art.direct_urlopen', side_effect=AssertionError('Offline cache connected')):
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as 
     implicit_backend = root/'dependencies/vocal2midi2'
     implicit_backend.mkdir(parents=True, exist_ok=True)
     (implicit_backend/'backend-version.json').write_text('{"backend": "v2"}', encoding='utf-8')
-    implicit = {'tools': {'vocal2midi': 'dependencies/vocal2midi2'}, 'language': 'ja', 'project_formats': []}
+    implicit = {'tools': {'vocal2midi': str(implicit_backend)}, 'language': 'ja', 'project_formats': []}
     assert 'pitch' in dependency_profiles.task_features(implicit, {'midi'})
     with patch('os.getcwd', return_value=str(root)):
         assert 'pitch' in dependency_profiles.task_features(implicit, {'midi'})

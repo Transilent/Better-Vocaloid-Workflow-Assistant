@@ -1,5 +1,6 @@
 """Exercise the English preparation and editor-export boundaries with fixed acoustic predictions."""
 
+import os
 import json
 import logging
 from pathlib import Path
@@ -16,10 +17,11 @@ import soundfile as sf
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 from vwa.app.common import atomic_json, clean_lyrics
+from vwa.state.project_state import save_preparation_status
 from vwa.preparation.preparation_languages import HUBERTFA_MODEL
 from vwa.app.v2m_runtime import configure
 
-V2 = APP / 'dependencies/vocal2midi2'
+V2 = Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
 configure(V2)
 from inference.API import asr_api, game_api
 from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
@@ -88,6 +90,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     with patch('vwa.app.feature_components.status', return_value={'ready': True}):
         job = create_from_draft(draft.edit('export_pitch', False))
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+    request['tools']['vocal2midi'] = str(V2)
+    atomic_json(job / 'request.json', request)
     assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'hfa'
     assert request['project_formats'] == ['ustx', 'vsqx', 'svp'] and request['lyrics'] == cleaned
     assert request['lyric_lines'] == ["Don't melody", 'Flimzork']
@@ -135,7 +139,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         # Simulate HFA returning lexical anchors after ignoring an unknown word.
         return {'chunk_0': (None, None, words), 'chunk_1': (None, None, words)}
 
-    model = SimpleNamespace(vocab_folder=APP / 'dependencies/vocal2midi' / HUBERTFA_MODEL)
+    model = SimpleNamespace(vocab_folder=Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT',
+                                                              APP / 'dependencies/vocal2midi')) / HUBERTFA_MODEL)
     with (patch.object(hybrid, '_extract_pitch_curve', return_value=None),
           patch.object(hybrid, '_slice_chunks', return_value=chunks),
           patch.object(lyric_alignment, 'batch_transcribe_asr',
@@ -156,7 +161,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         assert alignment['state'] == 'partial' and alignment['word_events'] == 2, alignment
         assert alignment['fallback'] == [{'chunk': 1, 'start': 1.0, 'end': 2.0,
                                          'reason': 'words_outside_dictionary', 'words': ['flimzork']}]
-        atomic_json(job / 'status.json', {'state': 'done', 'steps': {'midi': {'state': 'done'}}})
+        save_preparation_status(job, {'state': 'done', 'steps': {'midi': {'state': 'done'}}})
         assert progress_view(job)['lyric_notices'] == [{'voice': 'vocals', 'state': 'partial', 'chunks': 1}]
         assert [cue.text for cue in midi_cues(midi, reference_lines=["Don't melody"], language='en')] == ["don't melody"]
         projects = export_projects(job, request)
@@ -218,7 +223,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         reasons = [item['reason'] for item in vsqx_result['english_pronunciation']['reviews']]
         assert 'numbered_continuation' in reasons and 'unknown_word' in reasons
         assert read_ustx(job / 'exports/voices.ustx')['voice_parts'][0]['notes'][3]['lyric'] == '+2'
-        atomic_json(job / 'status.json', {'state': 'done', 'steps': {'midi': {'state': 'done'}, 'exports': {'state': 'done'}}})
+        save_preparation_status(job, {'state': 'done', 'steps': {'midi': {'state': 'done'}, 'exports': {'state': 'done'}}})
         assert progress_view(job)['vsqx_pronunciation_reviews'] == vsqx_result['english_pronunciation']['review_count']
 
         atomic_json(job / 'request.json', {**request, 'recognize_lyrics': False})
