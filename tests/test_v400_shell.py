@@ -295,10 +295,11 @@ def main():
 
                 def snapshot(name, stage_width, viewport=(1440, 900)):
                     QTest.qWait(175)
-                    shot = window.grabWindow()
-                    assert (shot.width(), shot.height()) == viewport
+                    assert (window.width(), window.height()) == viewport
                     assert (stage.x(), stage.width(), stage.height()) == (0, stage_width, viewport[1] - 40)
                     if directory:
+                        shot = window.grabWindow()
+                        assert (shot.width(), shot.height()) == viewport
                         assert shot.save(str(directory / (name + '.png')))
 
                 for theme in ('dark', 'light'):
@@ -345,6 +346,12 @@ def main():
                     assert not drawer.isVisible() and not prep.isVisible()
                     assert find(window, 'shellToolBack').isVisible()
                     wait_for(lambda: bridge.componentModel.rowCount() == 3, 'component list did not load')
+                    catalog, detail = (find(window, name) for name in ('componentList', 'componentDetail'))
+                    assert catalog.isVisible() and detail.isVisible()
+                    assert catalog.mapToScene(QPointF(catalog.width(), 0)).x() <= detail.mapToScene(QPointF()).x()
+                    find(window, 'componentRow_roformer').clicked.emit()
+                    assert bridge.selected['id'] == 'roformer'
+                    assert find(window, 'componentHardwareBanner').isVisible()
                     snapshot(theme + '-models', 1242)
                     QTest.keyClick(window, Qt.Key.Key_Escape)
                     wait_for(lambda: not window.property('stageTool'), 'Escape did not return to the work page')
@@ -393,15 +400,44 @@ def main():
                 wait_for(lambda: results.property('count') == 1, f'Spotlight action did not match: {warnings}')
                 QTest.keyClick(window, Qt.Key.Key_Return)
                 wait_for(lambda: bridge.route == 'project_convert', 'Spotlight did not run the selected action')
-                # Keep a running page loaded while another page owns the viewport.
-                bridge.navigate('updates')
-                assert bridge._work.start('preparation', work, lambda *_: None, route='processing')
+                QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+                wait_for(search.hasActiveFocus, 'Spotlight song search did not get focus')
+                search.setProperty('text', '清晨练习')
+                wait_for(lambda: results.property('count') == 1, 'Spotlight song did not match')
+                QTest.keyClick(window, Qt.Key.Key_Return)
+                wait_for(lambda: bridge.songs.current.get('title') == '清晨练习', 'Spotlight did not switch songs')
+                # Same-page and cross-page positions are checked while an actual lane is alive.
+                def staged_work(stop, send):
+                    send({'stage_progress': {'done': 2, 'total': 5, 'unit': 'items'}})
+                    return stop.wait(15)
+
+                bridge.navigate('processing')
+                bridge.state.preparation_task.update(state='running', current='fixture-align', stages=[
+                    {'key': 'fixture-source', 'label': '读取素材'},
+                    {'key': 'fixture-align', 'label': '对齐歌词'},
+                    {'key': 'fixture-write', 'label': '写出文件'},
+                ])
+                assert bridge._work.start('preparation', staged_work, lambda *_: None, route='processing')
                 island = find(window, 'shellActivityIsland')
-                wait_for(island.isVisible, 'background task was not shown')
-                bridge.navigate('chorus')
-                assert window.height() - (island.y() + island.height()) == 52
-                bridge._work.cancel()
-                wait_for(lambda: not island.isVisible(), 'idle island did not hide')
+                headline = find(window, 'operationHeadline')
+                timing = find(window, 'operationTiming')
+                wait_for(lambda: '2/3' in headline.property('text'), 'running stage count missing')
+                assert '对齐歌词' in headline.property('text')
+                elapsed = timing.property('text')
+                assert '已用时' in elapsed
+                wait_for(lambda: timing.property('text') != elapsed, 'elapsed display did not tick')
+                diagnostics = find(window, 'operationDiagnostics')
+                assert diagnostics.isVisible() and diagnostics.property('text') == '本机诊断'
+                diagnostics.clicked.emit()
+                wait_for(lambda: find(window, 'diagnosticsDialog').property('visible'), 'diagnostics did not open')
+                bridge.support.closeDiagnostics()
+                for route, gap in (('processing', 14), ('chorus', 52), ('audio_mixdown', 52)):
+                    bridge.navigate(route)
+                    wait_for(lambda: island.isVisible() and abs(window.height() - island.y() - island.height() - gap) < .5,
+                             f'activity island must sit {gap}px from bottom on {route}')
+                find(window, 'operationSecondary').clicked.emit()
+                wait_for(lambda: not bridge._work.kind and not find(window, 'shellBackgroundTask').isVisible(),
+                         'cancelled preparation row did not clear')
                 bridge.navigate('processing')
                 for route in ('tuning', 'results', 'project_convert', 'updates', 'audio_mixdown', 'video_mixdown'):
                     bridge.navigate(route)
@@ -437,17 +473,53 @@ def main():
                 reopened = QuickUxHub(bridge, root=root)
                 assert reopened.shortcutKeys['spotlight'] == ['Ctrl+J']
                 reopened.deleteLater()
-                assert bridge.ux.resetShortcuts() == ''
+                def control_in(dialog, predicate):
+                    pending = [dialog.property('contentItem')]
+                    while pending:
+                        item = pending.pop()
+                        if predicate(item):
+                            return item
+                        pending.extend(item.childItems())
+                    raise AssertionError('Missing dialog control: ' + dialog.objectName())
+
+                def binding_in(dialog):
+                    return control_in(dialog, lambda item: item.objectName() == 'shortcutKey_spotlight')
+
+                QTest.keyClick(window, Qt.Key.Key_F1)
+                wait_for(lambda: sheet.property('visible'), 'updated shortcut sheet did not open')
+                assert binding_in(sheet).property('text') == 'Ctrl+J'
+                sheet.close()
+                find(window, 'settingsShortcutButton').clicked.emit()
+                wait_for(lambda: recording.property('visible'), 'recording did not reopen')
+                restore = control_in(recording, lambda item: item.property('text') == bridge.text('恢复默认')
+                                     and item.metaObject().indexOfSignal('clicked()') >= 0)
+                restore.clicked.emit()
+                wait_for(lambda: bridge.ux.shortcutKeys['spotlight'] == ['Ctrl+K'], 'restore defaults did not apply')
+                assert json.loads((root / 'config.json').read_bytes())['keyboard_shortcuts'] == {}
+                recording.close()
+                QTest.keyClick(window, Qt.Key.Key_F1)
+                wait_for(lambda: sheet.property('visible'), 'default shortcut sheet did not reopen')
+                assert binding_in(sheet).property('text') == 'Ctrl+K'
+                sheet.close()
                 find(window, 'settingsPresetLibraryButton').clicked.emit()
                 library = find(window, 'settingsPresetLibrary')
                 wait_for(lambda: bridge.support.presetLibrary['loaded'], 'preset library did not load')
                 assert library.property('visible')
+                entries = find(window, 'settingsPresetEntries')
+                all_count = entries.property('count')
+                library.setProperty('filterIndex', 1)
+                expected = sum(row['type'] == 'preparation' for row in bridge.support.presetLibrary['entries'])
+                assert 0 < expected <= all_count and entries.property('count') == expected
                 library.close()
                 with patch('vwa.ui.quick_bridge.ROOT', root):
                     bridge.showQuickGuide()
                     welcome = find(window, 'quickWelcomeGuide')
                     wait_for(lambda: welcome.property('visible'), 'welcome card did not open')
-                    welcome.close()
+                    scene = control_in(welcome, lambda item: item.property('text') == bridge.text('我要修音')
+                                       and item.metaObject().indexOfSignal('clicked()') >= 0)
+                    scene.clicked.emit()
+                    wait_for(lambda: bridge.route == 'chorus' and not welcome.property('visible'),
+                             'welcome scene did not open chorus')
                     QTest.qWait(40)
                     assert json.loads((root / 'config.json').read_text(encoding='utf-8-sig'))['startup_experience']['tour_version'] >= 2
                 with patch('vwa.state.workspace_settings.ROOT', root):

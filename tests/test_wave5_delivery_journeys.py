@@ -432,7 +432,7 @@ class Wave5QtOffscreenTests(unittest.TestCase):
         self.assertTrue(self._find('deliveryPage').isVisible())
         bv = 'BV1Fixture01'
         info = {'bvid': bv, 'title': '原曲', 'owner': {'name': '原作者'},
-                'desc': '原简介', 'pic': 'https://example.invalid/cover.jpg'}
+                'desc': '原简介', 'pic': 'https://i0.hdslb.com/bfs/archive/wave5.png'}
         delivery.edit('description', '我的署名')
         self._find('deliveryReference').setProperty('text', bv)
         with mock.patch('vwa.preparation.bilibili_session.fetch_view', return_value=info) as fetch:
@@ -440,7 +440,22 @@ class Wave5QtOffscreenTests(unittest.TestCase):
             self._until(lambda: not delivery.view['busy'] and '原作者' in delivery.view['description'], 'original credits')
             fetch.assert_called_once_with(bv, {'use_login': False})
         self.assertTrue(delivery.view['description'].startswith('我的署名'))
-        self.assertTrue(self._find('deliveryOriginalCover').isEnabled())
+        cover_button = self._find('deliveryOriginalCover')
+        self.assertTrue(cover_button.isEnabled())
+        from io import BytesIO
+        cover = _write_png(self._tmp / 'fixture-original.png', 480, 270).read_bytes()
+        with (mock.patch('vwa.preparation.bilibili_session.fetch_view') as fetch,
+              mock.patch('vwa.delivery.cover_art.direct_urlopen', return_value=BytesIO(cover)) as download):
+            self.assertTrue(QMetaObject.invokeMethod(cover_button, 'click'))
+            self._until(lambda: not delivery.view['busy'] and delivery.view['cover_path'], 'original cover')
+            saved_cover = Path(delivery.view['cover_path'])
+            self.assertEqual(saved_cover.read_bytes(), cover)
+            self.assertEqual(download.call_args.args[0].full_url, info['pic'])
+            self.assertTrue(QMetaObject.invokeMethod(cover_button, 'click'))
+            self._until(lambda: not delivery.view['busy'], 'cached original cover')
+            self.assertEqual(Path(delivery.view['cover_path']), saved_cover)
+            self.assertEqual(download.call_count, 1)
+            fetch.assert_not_called()
         self._find('deliveryPlatforms').activated.emit(1)
         delivery.edit('title', '测试曲')
         delivery.edit('tags', ['翻唱'])

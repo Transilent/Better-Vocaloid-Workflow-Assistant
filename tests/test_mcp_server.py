@@ -34,7 +34,16 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(jobs.stop)
 
     def call(self, name, **args):
-        return server.dispatch(self.scope, rpc('tools/call', {'name': name, 'arguments': args}))['result']
+        message = rpc('tools/call', {'name': name, 'arguments': args}, identifier=17)
+        writer = io.StringIO()
+        server.serve(self.scope, io.BytesIO(json.dumps(message).encode('utf-8') + b'\n'), writer)
+        response, = (json.loads(line) for line in writer.getvalue().splitlines())
+        self.assertEqual((response['jsonrpc'], response['id']), ('2.0', 17))
+        result = response['result']
+        self.assertIs(type(result['isError']), bool)
+        self.assertEqual(result['content'][0]['type'], 'text')
+        self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
+        return result
 
     def test_stdio_protocol_and_registration(self):
         messages = [rpc('initialize', {'protocolVersion': '2025-06-18'}), rpc('tools/list', identifier=2)]
@@ -60,6 +69,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call('get_project_summary', project='missing')['structuredContent']['code'], 'invalid_input')
         error = self.call('convert_score_project', source='../outside.svp', target_format='ustx')
         self.assertTrue(error['isError'])
+        self.assertEqual(error['structuredContent']['code'], 'invalid_input')
+        malformed = self.call('analyze_and_correct_chorus', source='score.vwachorus', output='new.vwachorus',
+                              pitch_strength=True)
+        self.assertTrue(malformed['isError'])
+        self.assertEqual(malformed['structuredContent']['code'], 'invalid_input')
+        missing = self.call('apply_tuning_style_and_export', source='a.svp', style='missing.vwastyle', output='result.svp')
+        self.assertTrue(missing['isError'])
+        self.assertEqual(missing['structuredContent']['code'], 'file_error')
+        self.assertFalse((self.exchange / 'result.svp').exists())
         self.assertEqual(self.call('unknown')['structuredContent']['code'], 'unknown_tool')
         writer = io.StringIO()
         server.serve(self.scope, io.BytesIO(b'x\n'), writer)

@@ -1,7 +1,6 @@
 """v3 state is read in place and a v4 song is portable across directories."""
 import json
 from pathlib import Path
-from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -29,7 +28,7 @@ class ProjectStateTests(unittest.TestCase):
             write(status, {'state': 'done', 'steps': {'midi': {'state': 'done'}}, 'extra': [1, 2]})
             write(job / 'request.json', {'source_kind': 'local', 'source_title': '老歌', 'input_file': 'input/source.wav'})
             write(preset, {'name': '原风格', 'payload': {'unrecognized': ['keep']}})
-            old_bytes = {path: path.read_bytes() for path in (config, status, preset)}
+            old_bytes = {path: path.read_bytes() for path in (config, status, preset, job / 'request.json')}
 
             cfg, _ = load_validated_config(root)
             self.assertEqual(cfg['general']['language'], 'ja')
@@ -77,11 +76,23 @@ class ProjectStateTests(unittest.TestCase):
             project_state.save_preparation_status(job, {'state': 'running', 'steps': {}})
             project_state.save_preparation_status(job, {'state': 'done', 'steps': {}})
             copy = root / 'second' / 'working copy'
-            copytree(job, copy)
+            before_move = project_state.read_project(job)
+            copy.parent.mkdir()
+            job.rename(copy)
+            self.assertFalse(job.exists())
             loaded = project_state.read_project(copy)
-            self.assertEqual(loaded, project_state.read_project(job))
+            self.assertEqual(loaded, before_move)
+            resolved = project_state.resolve_paths(copy, loaded)
+            expected = copy / 'audio' / 'dry.wav'
+            for candidate in (resolved['source']['media_path'], resolved['preparation']['stems']['lead'],
+                              resolved['tuning']['reference_vocal_path'], resolved['chorus']['tracks'][0]['audio_path'],
+                              resolved['mixdown']['tracks'][0]['path'], resolved['delivery']['mix_audio_path']):
+                self.assertEqual(Path(candidate), expected)
+            self.assertEqual(Path(resolved['delivery']['last_pack_dir']), expected.parent)
+            self.assertEqual(resolved['tuning']['manual_overrides'], {'note': .5})
+            self.assertEqual(resolved['chorus']['tracks'][0]['offset_ms'], 25)
             self.assertEqual(project_state.resolve_path(copy, loaded['mixdown']['tracks'][0]['path']).read_bytes(),
-                             audio.read_bytes())
+                             b'wave fixture')
             self.assertEqual(loaded['linked_external_files'][0]['path'], str(outside))
             self.assertEqual(project_state.read_preparation_status(copy)['state'], 'done')
 
