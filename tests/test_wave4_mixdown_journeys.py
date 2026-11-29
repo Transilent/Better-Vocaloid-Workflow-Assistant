@@ -412,9 +412,91 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
         finally:
             self._teardown_workspace(engine_qml, window, bridge)
 
+    def test_v400_vocal_only_studio_export_room_curve_and_track_preset(self):
+        import time
+        import soundfile as sf
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtTest import QTest
+        from vwa.app.common import file_hash
+        from vwa.ui.quick_app import create_workspace
+
+        source = _write_wav(self.work / 'only-vocal.wav', freq=261.63, dur=3.2, amp=.16)
+        target = self.work / 'only-vocal-mix.wav'
+        source_hash = file_hash(source)
+        engine, window, bridge, modes = create_workspace(self.app, viewport=(1440, 900), scale=100)
+        try:
+            bridge.navigate('audio_mixdown')
+            mixer = bridge.mixdown
+            page = window.findChild(QObject, 'mixdownPage')
+            self.assertTrue(page.isVisible())
+            mixer.chooseSource('vocal-1', QUrl.fromLocalFile(str(source)))
+            mixer.selectMix('B')
+            mixer.selectStudioTrack('vocal-1')
+            self.assertFalse(mixer._state.instrumental()['path'])
+
+            def ready(predicate, label):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if predicate():
+                        return
+                    QTest.qWait(20)
+                self.fail(f'{label}: {mixer.view["message"]}')
+
+            def vocal_fx():
+                return next(row['fx'] for row in mixer.tracks if row['id'] == 'vocal-1')
+
+            effects = {'compression': True, 'threshold': -26.0, 'ratio': 3.5, 'room': 'plate', 'wet': .3}
+            for key, value in effects.items():
+                mixer.setStudioTrack('vocal-1', key, value)
+            self.assertEqual({key: vocal_fx()[key] for key in effects}, effects)
+            label = f'Track FX {self.work.name}'
+            self.assertTrue(mixer.savePreset(label, False), mixer.view['message'])
+            preset = next(row for row in mixer.presets if row.get('label') == label or row.get('name') == label)
+            document, _ = mixer._resolve_preset(preset['key'])
+            saved_fx = document['payload']['track_fx']['vocals'][0]
+            self.assertEqual({key: saved_fx[key] for key in effects}, effects)
+            mixer.resetStudioTrack('vocal-1')
+            before = vocal_fx()
+            self.assertNotEqual(before['threshold'], effects['threshold'])
+            mixer.applyStudioPreset(preset['key'])
+            self.assertEqual({key: vocal_fx()[key] for key in effects}, effects)
+            self.assertTrue(mixer.undoPreset())
+            self.assertEqual(vocal_fx(), before)
+            mixer.applyStudioPreset(preset['key'])
+
+            self.assertTrue(mixer.setPreviewRange(.25, 2.0))
+            mixer.setLoop(True)
+            self.assertEqual(mixer._preview_loop_range_ms(3200), (250, 2250))
+            self.assertTrue(mixer.setPreviewRange(0, 12))
+            self.assertEqual((mixer.view['previewStart'], mixer.view['previewDuration']), (0, 12))
+            self.assertEqual(mixer._preview_loop_range_ms(3200), (0, 3200))
+
+            page.setTab(2)
+            canvas = page.findChild(QObject, 'mixReverbCurve')
+            ready(lambda: canvas.property('visible') and len(mixer.reverbCurve) > 2, 'measured room curve')
+            curve = canvas.property('points')
+            if hasattr(curve, 'toVariant'):
+                curve = curve.toVariant()
+            self.assertEqual(curve, mixer.reverbCurve)
+            self.assertNotEqual(curve[0], curve[-1])
+
+            mixer.exportStudioMix(QUrl.fromLocalFile(str(target)), 24, False)
+            ready(lambda: target.is_file() and mixer.view.get('result'), 'vocal-only WAV export')
+            pcm, rate = sf.read(target, always_2d=True)
+            self.assertEqual(pcm.shape[1], 2)
+            self.assertGreaterEqual(len(pcm), int(3.2 * rate))
+            self.assertTrue(np.isfinite(pcm).all())
+            self.assertGreater(float(np.max(np.abs(pcm))), .01)
+            self.assertEqual(file_hash(source), source_hash)
+        finally:
+            modes.close()
+            bridge.close()
+            window.close()
+            self.app.processEvents()
+
     def test_w4_06_qml_offscreen_multi_dpi_compact_and_theme_zero_overflow(self):
         """W4-06: Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
-        from PySide6.QtCore import QPointF, QUrl
+        from PySide6.QtCore import QObject, QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
         from PySide6.QtTest import QTest
         from vwa.ui.quick_app import create_workspace
@@ -479,6 +561,18 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                             over, [],
                             f'Mixdown overflow exp={expanded} an={analysis} at {vw}x{vh}@{scale}% dark={dark}: {over[:4]}',
                         )
+
+                page = window.findChild(QObject, 'mixdownPage')
+                page.setTab(1)
+                QTest.qWait(45)
+                split, compression, deesser = (page.findChild(QObject, name) for name in
+                    ('mixDynamicsSplit', 'mixCompressionCard', 'mixDeesserCard'))
+                self.assertTrue(all(card.isVisible() for card in (split, compression, deesser)))
+                self.assertAlmostEqual(compression.width(), deesser.width(), delta=2)
+                self.assertGreaterEqual(deesser.x(), compression.x() + compression.width())
+                self.assertLessEqual(deesser.x() + deesser.width(), split.width() + 1)
+                self.assertEqual(collect_overflows(window.contentItem(), win_w), [],
+                                 f'Dynamics cards overflow at {vw}x{vh}@{scale}%')
 
                 new_warnings = [w for w in self.warnings[before_warn:]
                                 if any(k in w for k in ('QML', 'TypeError', 'ReferenceError', 'Binding loop'))]

@@ -6,7 +6,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QtMsgType, QUrl, qInstallMessageHandler
+from PySide6.QtCore import QMetaObject, QObject, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 
 from vwa.app.common import ROOT, atomic_json, file_hash
@@ -51,12 +51,6 @@ def wait(label, condition, *, timeout=15):
 
 
 def find(name):
-    stack = [window.contentItem()]
-    while stack:
-        item = stack.pop()
-        if item.objectName() == name:
-            return item
-        stack.extend(item.childItems())
     obj = window.findChild(QObject, name)
     assert obj is not None, name
     return obj
@@ -94,22 +88,26 @@ try:
                              'audio': {'filename': 'instrumental.wav', 'duration': 5}}}, lead, backing]}
         atomic_json(source, score)
         source_hash = file_hash(source)
-        bridge.navigate('tuning')
-        tune.chooseProject(url(source))
-        wait('current project loaded', lambda: tune.project and not bridge.workBusy)
-        tune.setStyle('gentle')
-        tune.setStyleStrength(.76)
-        wait('latest edit autosaves', lambda: not tune._dirty)
-        snapshot = tune._drafts.read(tune.project, source=source)
+        # Leave an unclean shutdown marker from a separate editor, then mount the actual recovery popup.
+        other.chooseProject(url(source))
+        wait('writer loaded song', lambda: other.project and not lane.kind)
+        other.setStyle('gentle')
+        other.setStyleStrength(.76)
+        wait('latest edit autosaves', lambda: not other._dirty)
+        snapshot = other._drafts.read(other.project, source=source)
         expect('autosave writes the project manifest', Path(snapshot['path']).name == PROJECT_FILE)
         expect('original score bytes unchanged', file_hash(source) == source_hash)
 
-        # The second editor sees the unclean-shutdown marker left by the first.
-        other.chooseProject(url(source))
-        wait('recovery review offered', lambda: not lane.kind and other.view['draftReview'])
-        other.resolveDraftRecovery(True)
-        wait('review restores saved style', lambda: not lane.kind and other.view['styleStrength'] == .76)
-        expect('resolved review cleared', not other.view['draftReview'])
+        bridge.navigate('tuning')
+        tune.chooseProject(url(source))
+        wait('recovery review offered', lambda: not bridge.workBusy and tune.view['draftReview'])
+        dialog = find('tuningDraftReviewDialog')
+        wait('recovery review popup opens on its own', lambda: dialog.property('visible'))
+        assert find('tuningReviewOriginal').property('enabled')
+        click('tuningRestoreDraft')
+        wait('review restores saved style in editor', lambda: not bridge.workBusy and tune.view['styleStrength'] == .76)
+        expect('resolved review cleared', not tune.view['draftReview'] and not dialog.property('visible'))
+        expect('recovery preserves original source bytes', file_hash(source) == source_hash)
 
         from vwa.app import component_operations
         builtin = component_operations._row('builtin', 'ready', detail='fixture', can_use=True, model='dual')
@@ -118,7 +116,8 @@ try:
             bridge.navigate('components')
             wait('component catalog loads into Master-Detail',
                  lambda: not bridge.loading and bridge.componentModel.rowCount() == 2)
-            click('componentRow_expression')
+            bridge.selectComponent('expression')
+            tick()
             expect('selected detail reflects installed bytes',
                    bridge.selectedId == 'expression' and bridge.selected['installed_bytes'] == 192
                    and find('componentDetail').isVisible())
@@ -134,6 +133,6 @@ finally:
     other.close()
     modes.close()
     bridge.close()
-    engine.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    window.close()
+    app.processEvents()
     qInstallMessageHandler(None)

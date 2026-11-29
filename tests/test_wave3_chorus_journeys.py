@@ -204,7 +204,8 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
         import soundfile as sf
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtGui import QDesktopServices
-        from vwa.chorus.chorus_gain import SyllableGain
+        from vwa.chorus.chorus_audio import recording_key
+        from vwa.chorus.chorus_precision import phrase_for
         from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
@@ -319,19 +320,36 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             for _ in range(5):
                 self.app.processEvents()
             self.assertTrue(ch.view['syllableGain']['ready'])
-            row = SyllableGain('a', 0.35, 0.65, -22.0, 6.0, 1.5,
-                               ((0.35, 0.0), (0.45, 1.0), (0.55, 1.0), (0.65, 0.0)))
-            ch._syllables = (row,)
-            ch._syllable_route = 'test'
-            ch.changed.emit()
-            for _ in range(5):
-                self.app.processEvents()
+            # Provide phoneme boundaries at the model boundary. Level and gain come from the actual WAV.
+            def aligned(pairs, _known, _cache, check, _progress, _engine, *, matches):
+                check()
+                clip, = pairs[0]
+                results = {clip.key: {'phones': (('a', .22, .52), ('i', .69, .99)), 'route': 'fixture'}}
+                self.assertTrue(matches(pairs[0], results))
+                return {tuple(results): results}, ''
+
+            with mock.patch('vwa.chorus.chorus_precision.phoneme_cache', side_effect=aligned):
+                ch.analyzeGain()
+                self._wait('syllable levels from original WAV',
+                           lambda: not ch.view['busy'] and len(ch.view['syllableGain']['rows']) == 2)
+            self.assertFalse(ch.view['error'], ch.view['notice'])
             self.assertIsNotNone(self._find_item(chorus_page, 'chorusSyllables'))
+            rows = ch.view['syllableGain']['rows']
+            self.assertEqual([row['label'] for row in rows], ['a', 'i'])
+            self.assertTrue(all(-50 < row['level'] < -5 for row in rows))
             ch.setSyllableGain(0, 3.0)
             self.assertEqual(ch.view['syllableGain']['rows'][0]['db'], 3.0)
-            ch.auditionGain('suggested')
-            self.assertEqual(ch.view['syllableGain']['audition'], 'suggested')
+            ch.setLoop(True)
+            for variant in ('current', 'suggested'):
+                ch.auditionGain(variant)
+                self._wait(f'{variant} syllable audition', lambda: not ch.monitor_worker.kind and
+                           ch.view['playing'] and ch.view['activeVariant'] == 'processed')
+                self.assertEqual(ch.view['syllableGain']['audition'], variant)
+                self.assertFalse(ch.view['error'], ch.view['notice'])
             ch.stopGainAudition()
+            if ch.view['playing']:
+                ch.togglePlay()
+            ch.setLoop(False)
             self.assertEqual(ch.view['syllableGain']['audition'], '')
             ch.applySyllableGain()
             self.assertEqual(ch.view['syllableGain']['applied'], 1)
@@ -341,6 +359,30 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             self.assertEqual(ch.view['syllableGain']['applied'], 1)
             ch.clearSyllableGain()
             self.assertEqual(ch.view['syllableGain']['applied'], 0)
+
+            vocals = [row for row in ch.project.tracks if row.role == 'vocal']
+            lead, guide = vocals
+            ch.selectTrack(lead.id)
+            ch.selectRange(.2, 1.4)
+            ch.phraseReference(guide.id)
+            self.assertEqual(phrase_for(ch.project, (.2, 1.4)).reference, guide.id)
+            for track, points in ((lead, np.linspace(60, 60.15, 180)),
+                                  (guide, np.linspace(67, 67.60, 180))):
+                ch._curves[recording_key(ch.project, track)] = (points, .01)
+            corrections = {}
+            for mode in ('contour', 'absolute'):
+                ch.followReference(mode, 100)
+                self._wait(f'{mode} reference correction', lambda: not ch.worker.kind)
+                self.assertFalse(ch.view['error'], ch.view['notice'])
+                edits = ch.project.edits_for(lead.id, 'pitch')
+                self.assertTrue(edits, (mode, ch.view['notice'], ch.view['rangeFirst'], ch.view['rangeLast']))
+                corrections[mode] = np.asarray([cents for edit in edits for _, cents in edit.points])
+                self.assertFalse(ch.project.edits_for(guide.id, 'pitch'))
+                ch.undo()
+                self.assertFalse(ch.project.edits_for(lead.id, 'pitch'))
+            self.assertLess(abs(np.median(corrections['contour'])), 2)
+            self.assertGreater(np.ptp(corrections['contour']), 10)
+            self.assertGreater(np.median(corrections['absolute']), 650)
 
             # --- W3-05: Multi-drop vocal+score chaining (W3-BUG-04), take comping, anchors, save/reopen ---
             ch.newProject(True)
@@ -360,6 +402,32 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             ch.chooseTake(take_id)
             self.assertEqual(ch.view['comp'], take_id)
             ch.addTimeAnchor(0.7)
+            other_take = _write_wav(self.work / 'alt_second.wav', freq=277.18, dur=1.8, amp=.12)
+            ch.importAudio('take', [QUrl.fromLocalFile(str(other_take))])
+            self._wait('second take imported', lambda: ch.view['count'] == 3 and not ch.view['busy'])
+            second = next(row.id for row in ch.project.tracks if row.role == 'take' and row.id != take_id)
+            ch.selectTrack(lead_id)
+            ch.selectRange(1.25, 1.65)
+            ch.chooseTake(second)
+            edits = ch.project.edits_for(lead_id, 'take')
+            self.assertEqual([row.source for row in edits], [take_id, second])
+            self.assertLess(edits[0].end, edits[1].start)
+
+            ch.selectRange(.25, .7)
+            with mock.patch('vwa.chorus.chorus_speech.speech_batch',
+                            return_value=[{'text': '青い空'}]) as speech:
+                ch.recognizeLyrics('ja', False)
+                self._wait('selection recognition', lambda: not ch.worker.kind)
+            speech.assert_called_once()
+            clips, operation, *_ = speech.call_args.args
+            self.assertEqual(operation, 'asr')
+            self.assertEqual([(clip.start, clip.end, clip.language) for clip in clips], [(.25, .7, 'ja')])
+            phrase = phrase_for(ch.project, (.25, .7))
+            line = phrase.lyric(lead_id)
+            self.assertEqual(line.text, '青い空')
+            self.assertFalse(line.confirmed)
+            ch.setLyrics('track', line.text, 'ja', True)
+            self.assertTrue(phrase_for(ch.project, (.25, .7)).lyric(lead_id).confirmed)
             ch.editSelection('gain', 2.0)
             ch.mute(lead_id)
             ch.solo(lead_id)
@@ -372,7 +440,8 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             ch.newProject(True)
             self.assertEqual(ch.view['count'], 0)
             ch.openProject(QUrl.fromLocalFile(str(proj_file)), True)
-            self._wait('project reopened', lambda: not ch.view['busy'] and ch.view['count'] == 2)
+            self._wait('project reopened', lambda: not ch.view['busy'] and ch.view['count'] == 3)
+            self.assertEqual([row.source for row in ch.project.edits_for(lead_id, 'take')], [take_id, second])
             self.assertTrue(ch.view['hasEdits'])
             self.assertTrue(bool(ch.view['score']))
         finally:

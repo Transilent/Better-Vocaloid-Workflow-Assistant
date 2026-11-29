@@ -7,8 +7,9 @@ import subprocess
 import sys
 from time import monotonic, sleep
 
-from PySide6.QtCore import QPointF, Qt, QtMsgType, QUrl, qInstallMessageHandler
+from PySide6.QtCore import QObject, QPointF, Qt, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
+from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 
 from vwa.app.common import ROOT, file_hash, native_path
@@ -31,6 +32,8 @@ def score(title):
         'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
         'tempos': [{'position': 0, 'bpm': 120}, {'position': 1440, 'bpm': 90}],
         'tracks': [{'track_name': 'Lead'}, {'track_name': 'Harmony'}],
+        'expressions': {key: {'abbr': key, 'type': 'Curve', 'min': -100, 'max': 100, 'default_value': 0}
+                        for key in ('tenc', 'brec')},
         'voice_parts': [
             {'track_no': 0, 'position': 0, 'duration': 2880, 'notes': [
                 {'position': 0, 'duration': 480, 'tone': 60, 'lyric': '你', 'tuning': 0,
@@ -59,14 +62,26 @@ def exercise(root, viewport, scale):
     left = Qt.MouseButton.LeftButton
 
     def visual(name):
-        queue = [window.contentItem()]
+        node = window.findChild(QQuickItem, name)
+        if node is not None:
+            return node if node.isVisible() else None
+        # ListView delegates are parented visually, unlike static controls.
+        if name == 'tuningIssueRow':
+            container = 'tuningIssuesList'
+        elif name.startswith(('tuningLyricBatchSlot_', 'tuningLyricBatchLocate_')):
+            container = 'tuningLyricBatchRows'
+        else:
+            return None
+        list_view = window.findChild(QQuickItem, container)
+        if list_view is None or not list_view.isVisible():
+            return None
+        queue = [list_view]
         while queue:
             node = queue.pop()
-            if not hasattr(node, 'childItems'):
-                continue
-            if node.objectName() == name and node.isVisible():
-                return node
-            queue.extend(node.childItems())
+            if isinstance(node, QQuickItem) and node.isVisible():
+                if node.objectName() == name:
+                    return node
+                queue.extend(node.childItems())
         return None
 
     def wait(label, until, timeout=20):
@@ -221,6 +236,18 @@ def exercise(root, viewport, scale):
 
     drag(note_point(resized), .58 * scale_x, 0)
     assert tune.project.notes[identity] == resized and '重叠' in tune.view['message']
+    issue = tune.editingIssues()['rows'][0]
+    assert issue['id'] == identity and '重叠' in issue['reason']
+    tap('tuningCheckIssues')
+    wait('invalid note shown in issue list', lambda: visual('tuningIssueRow') is not None)
+    assert '重叠' in visual('tuningIssueRow').property('text')
+    dialog = window.findChild(QObject, 'tuningIssuesDialog')
+    visual('tuningIssueRow').clicked.emit()
+    wait('issue jumps to the affected note', lambda: roll.property('focusedNoteId') == identity
+         and not dialog.property('visible'))
+    QTest.qWait(110)
+    roll.forceActiveFocus()
+    wait('score regains keyboard focus', roll.hasActiveFocus)
     QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert tune.project.notes[identity] == moved and tune.regions[0]['end'] == moved['end']
     QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
@@ -296,6 +323,36 @@ def exercise(root, viewport, scale):
     roll_origin = roll.mapToScene(QPointF(roll.property('plotLeft'), 0)).x()
     assert abs(origin - roll_origin) < 1, (origin, roll_origin, scale)
     assert lane.property('rightInset') - lane.property('leftInset') == roll.property('plotWidth')
+
+    page = visual('tuningPage')
+    assert page.property('canDrawExpression')
+    for index, channel in enumerate(('loudness', 'tension', 'breathiness'), 1):
+        page.setProperty('laneChannel', index)
+        page.tool('draw')
+        wait(channel + ' lane selected', lambda: visual('tuningExpressionLane') is not None)
+        QTest.qWait(40)
+        lane = visual('tuningExpressionLane')
+        assert lane.property('channel') == channel
+        note = tune.project.notes[identity]
+        start, end = note['start'], note['end']
+        def x_at(fraction):
+            time = start + (end - start) * fraction
+            return roll.property('plotLeft') + (time - tune.view['viewportStart']) / tune.view['viewportSpan'] * roll.property('plotWidth')
+        a = pointer(lane, x_at(.16), lane.height() * .43)
+        b = pointer(lane, x_at(.78), lane.height() * .24)
+        QTest.mousePress(window, left, pos=a)
+        QTest.mouseMove(window, b, 30)
+        QTest.mouseRelease(window, left, pos=b)
+        wait(channel + ' stroke visible on its own canvas', lambda: bool(tune.studioExpression.get(channel)))
+    page.setProperty('laneChannel', 0)
+    hand_drawn = directory / 'four-curves.ustx'
+    tune.exportStudioProject(QUrl.fromLocalFile(str(hand_drawn)))
+    wait('four edited channels exported', lambda: hand_drawn.is_file() and not tune.view['busy'])
+    hand_curves = {row['abbr'] for row in read_project(hand_drawn)['voice_parts'][0]['curves']}
+    assert {'pitd', 'dyn', 'tenc', 'brec'} <= hand_curves, hand_curves
+    assert file_hash(source) == original_sha
+    roll.forceActiveFocus()
+    print('PASS', viewport, scale, 'four hand-drawn channels and on-canvas issue focus')
 
     tune.setSnapEnabled(True)
     tune.setBeatDivision(4)
@@ -391,6 +448,13 @@ def exercise(root, viewport, scale):
     wait('long score shown', lambda: tune.view['title'] == sparse_source.stem and not tune.view['busy'])
     tune.setViewport(0., 8.)
     low, high, last = tune.project.visible([tune.view['activeTrack']], 0., 100.)
+    strip = visual('tuningViewportStrip')
+    assert strip and not visual('timelineViewportPlayhead')
+    strip.viewportRequested.emit(10., 12.)
+    wait('shared viewport updates the canvas range',
+         lambda: tune.view['viewportStart'] == 10. and tune.view['viewportSpan'] == 12.)
+    assert strip.property('viewportStart') == roll.property('visibleStart') == 10.
+    strip.viewportRequested.emit(0., 8.)
     wait('first note rendered', lambda: any(box['note']['id'] == low['id']
          for box in roll.property('noteRects').toVariant()))
     QTest.mouseClick(window, left, pos=note_point(low))
