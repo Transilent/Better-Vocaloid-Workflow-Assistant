@@ -58,7 +58,7 @@ qt6_tests = (
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
 shared_tests = (
-    'test_optional_flows.py',
+    'test_optional_flows.py', 'test_mcp_server.py',
     'test_startup_preferences.py', 'test_project_state.py', 'test_style_patch_state.py', 'test_vocal_analyzer.py', 'test_tuning_preset_documents.py', 'test_tuning_preset_workflow.py',
     'test_tuning_project_identity.py', 'test_mixdown_eq_math.py', 'test_mixdown_preset_documents.py',
     'test_preset_documents.py', 'test_preset_library.py', 'test_preset_cli.py',

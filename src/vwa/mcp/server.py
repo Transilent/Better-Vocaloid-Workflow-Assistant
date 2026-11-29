@@ -1,0 +1,338 @@
+"""Local stdio entry point for the workspace's existing project services."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from threading import Event
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from vwa.app import common
+from vwa.state.project_state import read_project, resolve_paths, update_project
+
+
+PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
+SERVER_INFO = {'name': 'VWA', 'version': '4.0.0'}
+MAX_REQUEST_BYTES = 1024 * 1024
+
+
+class Scope:
+    def __init__(self, exchange_root=None):
+        self.exchange_root = Path(exchange_root).resolve(strict=True) if exchange_root else None
+        if self.exchange_root is not None and not self.exchange_root.is_dir():
+            raise ValueError('交换目录须为文件夹。')
+
+    @staticmethod
+    def jobs():
+        return [path.resolve() for path in common.job_directories()
+                if any((path / name).is_file() for name in ('project.vwa.json', 'request.json'))]
+
+    def job(self, project):
+        candidate = Path(project)
+        matches = [path for path in self.jobs() if
+                   (path == candidate.resolve() if candidate.is_absolute() else path.name == project)]
+        if len(matches) != 1:
+            raise ValueError('找不到唯一对应的工程，请使用列表里显示的完整目录。')
+        return matches[0]
+
+    def asset(self, value, job=None):
+        if not value:
+            raise ValueError('请指定文件路径。')
+        path = Path(value)
+        if not path.is_absolute():
+            base = job or self.exchange_root
+            if base is None:
+                raise ValueError('相对路径需要工程目录或交换目录。')
+            path = base / path
+        path = path.resolve()
+        roots = [item for item in (job, self.exchange_root) if item is not None]
+        if not any(path.is_relative_to(root) for root in roots):
+            raise ValueError('请选择工程或交换目录中的文件。')
+        return path
+
+    def new_file(self, value, job=None):
+        path = self.asset(value, job)
+        if path.exists() or path.is_symlink():
+            raise FileExistsError('目标已经存在，请指定新文件名。')
+        return path
+
+
+def get_project_summary(scope, *, project):
+    folder = scope.job(project)
+    data = read_project(folder)
+    return {'project': str(folder), 'title': data.get('title', folder.name),
+            'updated_at': data.get('updated_at', ''), 'source': data['source'],
+            **{name: data[name] for name in ('preparation', 'tuning', 'chorus', 'mixdown', 'delivery')}}
+
+
+def list_projects(scope, *, project=None):
+    if project:
+        return get_project_summary(scope, project=project)
+    rows = []
+    for path in scope.jobs():
+        try:
+            project = read_project(path)
+        except (OSError, ValueError):
+            continue
+        rows.append({'project': str(path), 'title': project.get('title', path.name),
+                     'updated_at': project.get('updated_at', ''),
+                     'status': project['preparation']['status']})
+    return {'projects': rows}
+
+
+def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='', separation_only=False):
+    from vwa.preparation.pipeline import create_job, run
+    from vwa.preparation.preparation_commands import graph_for
+    from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
+    from vwa.state.project_state import read_preparation_status
+
+    if bool(source) == bool(project):
+        raise ValueError('请提供一个新素材，或指定一首已有工程继续处理。')
+    if project:
+        job = scope.job(project)
+    else:
+        reject_unsupported_bilibili_subpage(source)
+        try:
+            bv = common.extract_bv(source)
+        except ValueError:
+            job = create_job(local_music=str(scope.asset(source)), lyrics=lyrics, language=language,
+                             remember=False, workflow_graph=graph_for('separation') if separation_only else None)
+        else:
+            job = create_job(bv, lyrics=lyrics, language=language, remember=False,
+                             workflow_graph=graph_for('separation') if separation_only else None)
+    run(job, until='separation' if separation_only else None)
+    status = read_preparation_status(job)
+    if status.get('state') in ('failed', 'cancelled'):
+        raise RuntimeError('准备未完成，请在历史工程中查看原因。')
+    return {'project': str(job), 'state': status.get('state', ''), 'stage': status.get('current_step', '')}
+
+
+def convert_score_project(scope, *, source, target_format, output_dir=None, project=None):
+    from vwa.formats.project_convert_service import convert_project_file
+
+    job = scope.job(project) if project else None
+    src = scope.asset(source, job)
+    directory = scope.asset(output_dir, job) if output_dir else src.parent
+    return convert_project_file(src, target_format, directory)
+
+
+def apply_tuning_style_and_export(scope, *, source, style, output, project=None, strength=.6):
+    from vwa.formats.project_io import read_source
+    from vwa.tuning.preset_documents import freeze_recipe
+    from vwa.tuning.style_patch import recipe_has_pitch
+    from vwa.tuning.tuning_workflow import export_current_project
+
+    job = scope.job(project) if project else None
+    src = scope.asset(source, job)
+    path = scope.new_file(output, job)
+    recipe = freeze_recipe(scope.asset(style, job).read_bytes())
+    snapshot = read_source(src)
+    file = export_current_project(src, snapshot.sha256,
+                                  {'style_recipe': recipe, 'style_strength': strength,
+                                   'style_pitch': recipe_has_pitch(recipe), 'expression_mode': 'preserve'},
+                                  path, dict.fromkeys(('loudness', 'tension', 'breathiness'), 1.))
+    if job:
+        update_project(job, {'tuning': {'active_project_path': file}})
+    return {'file': file}
+
+
+def analyze_and_correct_chorus(scope, *, source, output, project=None, layer='both',
+                               pitch_strength=.6, timing_strength=.6):
+    from vwa.app.vwa_io import resilient_tempdir
+    from vwa.chorus.chorus_project import ChorusProject
+    from vwa.chorus.chorus_review_service import apply_auto_tune_result, run_auto_tune_work
+
+    if layer not in ('pitch', 'timing', 'both') or not all(0 <= v <= 1 for v in (pitch_strength, timing_strength)):
+        raise ValueError('请选择音高、节奏或两者，强度须在 0 到 1 之间。')
+    job = scope.job(project) if project else None
+    path = scope.new_file(output, job)
+    current = ChorusProject.open(scope.asset(source, job))
+    vocals = tuple(track for track in current.tracks if track.role == 'vocal')
+    if not vocals or not current.score or not current.score.lanes:
+        raise ValueError('请先在修音工程里导入人声和参照乐谱。')
+    with resilient_tempdir(path.parent, '.vwa-chorus-') as work:
+        working, suggestions, _known, _features, aligned = run_auto_tune_work(
+            project=current, all_vocals=vocals, targets=vocals, kind=layer,
+            selection=(current.start, current.end), timing_strength=timing_strength,
+            pitch_strength=pitch_strength, known={}, cached_features={}, cache=work,
+            stop=Event(), send=lambda _value: None,
+        )
+        corrected, resolved, changed, message = apply_auto_tune_result(working, suggestions, aligned, kind=layer)
+        staged = corrected.save(work / 'corrected.vwachorus')
+        # Reserve the new name atomically, preserving an existing file on retry.
+        if os.name == 'nt':
+            staged.rename(path)
+        else:
+            os.link(staged, path)
+    return {'file': str(path), 'changed': bool(changed), 'message': message,
+            'review_remaining': sum(row.review for index, row in enumerate(suggestions) if index not in resolved)}
+
+
+def export_mixdown(scope, *, request, project=None, keep_audition=False):
+    from vwa.mixdown.mixdown_export import render_wav
+    from vwa.mixdown.mixdown_request import export_guard_warnings
+
+    job = scope.job(project) if project else None
+    request = dict(request)
+    request['instrumental_path'] = str(scope.asset(request['instrumental_path'], job))
+    request['output_path'] = str(scope.new_file(request['output_path'], job))
+    request['vocals'] = [{**row, 'path': str(scope.asset(row['path'], job))} for row in request['vocals']]
+    if any(export_guard_warnings(request).values()) and not keep_audition:
+        raise ValueError('混音正在独奏或对比原声。请恢复完整混音，或确认按当前试听导出。')
+    report = render_wav(request)
+    if job:
+        update_project(job, {'mixdown': {'last_export_path': request['output_path']}})
+    return report
+
+
+def package_delivery(scope, *, project):
+    from vwa.app.process_control import job_lock
+    from vwa.delivery.publication import build_pack
+
+    job = scope.job(project)
+    with job_lock(job):
+        draft = resolve_paths(job, read_project(job))['delivery']
+        path = build_pack(job, draft, Event())
+        update_project(job, {'delivery': {'last_pack_dir': str(path)}})
+    return {'directory': str(path)}
+
+
+def get_diagnostics(_scope):
+    from vwa.app.operation_diagnostics import journal_for, support_lines
+    from vwa.app.updater import current_version
+
+    journal = journal_for()
+    return {'version': current_version(), 'operations': list(support_lines(journal.history()))}
+
+
+STRING = {'type': 'string', 'minLength': 1}
+TEXT = {'type': 'string'}
+BOOL = {'type': 'boolean'}
+STRENGTH = {'type': 'number', 'minimum': 0, 'maximum': 1}
+OBJECT = {'type': 'object'}
+PROJECT = {'project': STRING}
+TOOLS = (
+    (list_projects, '列出歌曲工程，或传入 project 查看一首歌的详情。', PROJECT, []),
+    (run_preparation, '准备本地素材或 B 站视频，也可继续已有工程。',
+     {**PROJECT, 'source': STRING, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL}, []),
+    (convert_score_project, '将乐谱或歌姬工程转换到另一种格式。',
+     {**PROJECT, 'source': STRING, 'target_format': STRING, 'output_dir': STRING}, ['source', 'target_format']),
+    (apply_tuning_style_and_export, '应用唱腔风格文件并导出新的歌姬工程。',
+     {**PROJECT, 'source': STRING, 'style': STRING, 'output': STRING, 'strength': STRENGTH}, ['source', 'style', 'output']),
+    (analyze_and_correct_chorus, '按工程内参照乐谱修正音高或节奏，并保存新工程。',
+     {**PROJECT, 'source': STRING, 'output': STRING, 'layer': {'enum': ['pitch', 'timing', 'both']},
+      'pitch_strength': STRENGTH, 'timing_strength': STRENGTH}, ['source', 'output']),
+    (export_mixdown, '用混音工作台的处理链导出 WAV。request 使用原生混音参数。',
+     {**PROJECT, 'request': {**OBJECT, 'required': ['instrumental_path', 'output_path', 'vocals']},
+      'keep_audition': BOOL}, ['request']),
+    (package_delivery, '从工程的交付资料生成本地发布包。', PROJECT, ['project']),
+    (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),
+)
+
+
+def schema(fields, required):
+    return {'type': 'object', 'properties': fields, 'required': required, 'additionalProperties': False}
+
+
+def validate(arguments, fields, required):
+    if not isinstance(arguments, dict) or arguments.keys() - fields.keys() or set(required) - arguments.keys():
+        raise ValueError('请按工具说明填写必填字段。')
+    types = {'string': (str,), 'boolean': (bool,), 'number': (int, float), 'object': (dict,)}
+    for name, value in arguments.items():
+        expected = fields[name]
+        if (('type' in expected and type(value) not in types[expected['type']])
+                or ('enum' in expected and value not in expected['enum'])
+                or ('minLength' in expected and not value.strip())
+                or ('minimum' in expected and not expected['minimum'] <= value <= expected['maximum'])):
+            raise ValueError(f'检查参数 {name} 的值或类型。')
+
+
+def invoke(scope, params):
+    name = params.get('name')
+    if name == 'get_project_summary':
+        tool = (get_project_summary, '', PROJECT, ['project'])
+    else:
+        tool = next((entry for entry in TOOLS if entry[0].__name__ == name), None)
+    if tool is None:
+        return tool_result({'code': 'unknown_tool', 'message': '找不到所请求的工具。'}, failed=True)
+    action, _, fields, required = tool
+    args = params.get('arguments', {})
+    try:
+        validate(args, fields, required)
+        result = action(scope, **args)
+        return tool_result(result)
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
+        code = ('invalid_input' if isinstance(error, (ValueError, TypeError, KeyError))
+                else 'file_error' if isinstance(error, OSError) else 'operation_failed')
+        return tool_result({'code': code, 'message': str(error) or '操作未完成。'}, failed=True)
+    except Exception as error:
+        print(f'{name}: {type(error).__name__}', file=sys.stderr)
+        return tool_result({'code': 'operation_failed', 'message': '操作未完成，请查看诊断摘要。'}, failed=True)
+
+
+def tool_result(value, *, failed=False):
+    return {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, default=str, allow_nan=False)}],
+            'structuredContent': value, 'isError': failed}
+
+
+def rpc_error(request_id, code, message):
+    return {'jsonrpc': '2.0', 'id': request_id, 'error': {'code': code, 'message': message}}
+
+
+def dispatch(scope, request):
+    if not isinstance(request, dict) or request.get('jsonrpc') != '2.0' or not isinstance(request.get('method'), str):
+        return rpc_error(None, -32600, 'Invalid request')
+    method, request_id = request['method'], request.get('id')
+    if 'id' not in request:
+        return None
+    params = request.get('params', {})
+    if not isinstance(params, dict):
+        return rpc_error(request_id, -32602, 'Invalid params')
+    if method == 'initialize':
+        agreed = params.get('protocolVersion')
+        version = agreed if agreed in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+        result = {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': SERVER_INFO}
+    elif method == 'ping':
+        result = {}
+    elif method == 'tools/list':
+        result = {'tools': [
+            {'name': fn.__name__, 'description': description, 'inputSchema': schema(fields, required)}
+            for fn, description, fields, required in TOOLS
+        ]}
+    elif method == 'tools/call':
+        result = invoke(scope, params)
+    else:
+        return rpc_error(request_id, -32601, 'Method not found')
+    return {'jsonrpc': '2.0', 'id': request_id, 'result': result}
+
+
+def serve(scope, reader, writer):
+    while line := reader.readline(MAX_REQUEST_BYTES + 1):
+        if len(line) > MAX_REQUEST_BYTES:
+            return
+        try:
+            response = dispatch(scope, json.loads(line.decode('utf-8')))
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            response = rpc_error(None, -32700, 'Parse error')
+        if response is not None:
+            writer.write(json.dumps(response, ensure_ascii=False, default=str, allow_nan=False) + '\n')
+            writer.flush()
+
+
+def main():
+    cli = argparse.ArgumentParser(description='VWA local MCP service')
+    cli.add_argument('--exchange-root', help='Directory for standalone input and output files')
+    options = cli.parse_args()
+    scope = Scope(options.exchange_root)
+    with os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', newline='\n') as messages:
+        # Existing media services and their child processes may log to descriptor 1.
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        serve(scope, sys.stdin.buffer, messages)
+
+
+if __name__ == '__main__':
+    main()

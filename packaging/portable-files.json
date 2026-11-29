@@ -110,6 +110,10 @@
       "source": "src/vwa/mcp/__init__.py"
     },
     {
+      "file": "src/vwa/mcp/server.py",
+      "source": "src/vwa/mcp/server.py"
+    },
+    {
       "file": "src/vwa/mixdown/__init__.py",
       "source": "src/vwa/mixdown/__init__.py"
     },
@@ -1002,16 +1006,8 @@
       "source": "docs/AgentMCP.zh-CN.md"
     },
     {
-      "file": "docs/AgentMCPStandard.zh-CN.md",
-      "source": "docs/AgentMCPStandard.zh-CN.md"
-    },
-    {
       "file": "packaging/agent-mcp.example.json",
       "source": "packaging/agent-mcp.example.json"
-    },
-    {
-      "file": "packaging/requirements-mcp.lock.txt",
-      "source": "packaging/requirements-mcp.lock.txt"
     },
     {
       "file": "src/vwa/mixdown/mixdown_presets.py",
