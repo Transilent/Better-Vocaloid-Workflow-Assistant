@@ -1865,11 +1865,7 @@
     "src/vwa/chorus/chorus_viewmodel.py",
     "src/vwa/tuning/tuning_viewmodel.py",
     "src/vwa/app/worker_runner.py",
-    "src/quick_ui/ShortcutSheetDialog.qml",
-    "src/quick_ui/TuningControls.qml",
-    "src/quick_ui/TuningDialogs.qml",
-    "src/quick_ui/TuningInspectorNoteStyle.qml",
-    "src/quick_ui/TuningInspectorSourceResult.qml"
+    "src/quick_ui/ShortcutSheetDialog.qml"
   ],
   "retired_generated": [
     "ace_tuning.py",

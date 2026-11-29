@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, workspace_state
@@ -78,6 +78,8 @@ class QuickTuning(QObject):
     catalogChanged = Signal()
     presetLibraryChanged = Signal()
     noteLocated = Signal(int, str, str)
+    studioCurvesChanged = Signal()
+    externalChangeChanged = Signal()
 
     def __init__(self, parent, worker, *, root=ROOT):
         super().__init__(parent)
@@ -129,6 +131,26 @@ class QuickTuning(QObject):
         self._presets = {}
         self._autosave = AutoSave(QTimer(self), self._save_current_tuning)
         self.worker.changed.connect(self.changed)
+        self._studio_active = False
+        self._studio_stamp = 0
+        self._studio_plot = {}
+        self._studio_expression = {}
+        self._studio_reference = ''
+        self._reference_points = []
+        self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
+        self._muted_regions = set()
+        self._studio_notice = ''
+        self._external_changed = False
+        self._editor_watch = QFileSystemWatcher(self)
+        self._editor_watch.fileChanged.connect(self._editor_saved)
+        self._editor_watch.directoryChanged.connect(self._editor_saved)
+        from vwa.ui.quick_work import WorkerLane
+
+        self._curve_worker = WorkerLane(self, 'tuning-curves')
+        self._curve_timer = QTimer(self)
+        self._curve_timer.setSingleShot(True)
+        self._curve_timer.setInterval(60)
+        self._curve_timer.timeout.connect(self._render_studio_curves)
         bridge_task_changed = getattr(parent, 'taskChanged', None)
         if bridge_task_changed is not None:
             bridge_task_changed.connect(self._bridge_tasks_changed)
@@ -165,7 +187,7 @@ class QuickTuning(QObject):
         except (OSError, ValueError):
             values = {}
         values = values if isinstance(values, dict) else {}
-        division = values.get('beat_division', 0)
+        division = values.get('beat_division', 16)
         return {'snap': values.get('snap', True) is not False,
                 'auto_apply_selection': values.get('auto_apply_selection', True) is not False,
                 'parameter_open': values.get('parameter_open') is True,
@@ -191,12 +213,13 @@ class QuickTuning(QObject):
     def _targets(self):
         if not self.project:
             return []
-        if self._mode == 'single':
+        if self._mode == 'single' and not self._studio_active:
             return [self._active] if self._active in self.project.editable else []
         return [key for key in self._selected if key in self.project.editable]
 
     def _indices(self, *, segments=False):
-        keys = ([row['track_id'] for row in self._regions] if segments and self._regions else self._targets)
+        regions = [row for row in self._regions if row['id'] not in self._muted_regions]
+        keys = ([row['track_id'] for row in regions] if segments and regions else self._targets)
         return sorted({self.project.tracks[key]['index'] for key in keys}) if self.project else []
 
     def _source_mode_reason(self, mode, indices):
@@ -281,6 +304,7 @@ class QuickTuning(QObject):
             self._candidate_stale = bool(self.candidate)
             if self.state in ('frozen', 'done', 'partial', 'registered'):
                 self.state, self.message = 'ready', tr('已修改调音设置，请重新预览。原候选文件保留。')
+        self._schedule_studio_curves()
         self.changed.emit()
 
     def _error(self, error):
@@ -375,6 +399,333 @@ class QuickTuning(QObject):
             preset_review=self._preset_review,
             file_url_fn=QUrl.fromLocalFile,
         )
+
+    @Property(QObject, constant=True)
+    def studio(self):
+        return self.parent()
+
+    @Slot()
+    def activateStudio(self):
+        self._studio_active = True
+        self._mode = 'single'
+        if self._studio_reference:
+            self._measure_reference(self._studio_reference)
+        self._schedule_studio_curves()
+
+    @Property(str, notify=changed)
+    def studioReference(self):
+        return self._studio_reference
+
+    @Property(str, notify=changed)
+    def studioNotice(self):
+        return self._studio_notice
+
+    @Property('QVariantMap', notify=notesChanged)
+    def trackOverview(self):
+        if not self.project:
+            return {}
+        span = max(.01, self._span)
+        first, last = self._left, self._left + span
+        overview = {}
+        for key in self.project.tracks:
+            rows = self.project.visible((key,), first, last, limit=400)
+            low = min((row['pitch'] for row in rows), default=0)
+            spread = max(1, max((row['pitch'] for row in rows), default=0) - low)
+            overview[key] = [[(max(first, row['start']) - first) / span,
+                              (min(last, row['end']) - max(first, row['start'])) / span,
+                              (row['pitch'] - low) / spread] for row in rows]
+        return overview
+
+    @Property('QVariantMap', notify=changed)
+    def studioAmounts(self):
+        return {**self._studio_amounts, 'strength': self._options['style_strength']}
+
+    @Property('QVariantList', notify=catalogChanged)
+    def studioStyles(self):
+        return [{'id': key, 'label': row['name']} for key, row in self._presets.items()
+                if row['type'] == 'style_recipe']
+
+    @Property(str, notify=changed)
+    def studioStyle(self):
+        recipe = self._options.get('style_recipe')
+        doc = recipe['document'] if recipe else None
+        return doc['id'] + '@' + doc['version'] if doc else self._options['performance_style']
+
+    @Slot(str, result=bool)
+    def applyStudioStyle(self, identity):
+        if not self.project or self._editing_blocked:
+            return False
+        if identity in style_catalog.VISIBLE_STYLES:
+            self._set_options({'expression_mode': 'preserve', 'performance_style': identity, 'style_pitch': True,
+                               'style_detail': None, 'style_recipe': None})
+            return True
+        try:
+            row = self._presets[identity]
+            saved = self._library.get_snapshot(row['id'], row['version'])
+            recipe = freeze_recipe(saved['raw'])
+            self._set_options({'expression_mode': 'preserve', 'reference_sources': [],
+                               'reference_calibration': None, 'retained_sources': [], 'retained_project': None})
+            self.use_workshop_style(recipe)
+        except (KeyError, OSError, ValueError):
+            self._studio_notice = tr('没有找到这套唱腔风格，请从风格库重新选择。')
+            self.changed.emit()
+            return False
+        return True
+
+    @Slot(str, float)
+    def setStudioAmount(self, channel, amount):
+        if self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1:
+            return
+        if channel == 'strength':
+            self.setStyleStrength(amount)
+        elif channel in self._studio_amounts and self._studio_amounts[channel] != amount:
+            self._studio_amounts[channel] = amount
+            self._dirty_draft()
+
+    @Slot(bool)
+    def setStudioMode(self, reference):
+        if reference:
+            self._bind_studio_reference()
+        else:
+            self.setExpressionMode('preserve')
+        self.changed.emit()
+
+    @Slot(QUrl)
+    def setStudioReference(self, url):
+        if self._editing_blocked or not (url.isLocalFile() or url.isEmpty()):
+            return
+        path = url.toLocalFile()
+        if self._studio_reference == path:
+            return
+        self._studio_reference, self._reference_points = path, []
+        if path:
+            self._bind_studio_reference()
+            self._measure_reference(path)
+        else:
+            self.setExpressionMode('preserve')
+            self._studio_notice = ''
+        self.studioCurvesChanged.emit()
+        self.changed.emit()
+
+    def _bind_studio_reference(self):
+        self.setExpressionMode('reference')
+        if self._options['expression_mode'] == 'reference' and self.project:
+            path = self._studio_reference
+            rows = [{'track_index': self.project.tracks[key]['index'], 'path': path, 'voice': 'vocals'}
+                    for key in self._targets if path]
+            self._set_options({'reference_sources': rows}, detach=False)
+
+    def _measure_reference(self, path):
+        from vwa.ui.quick_work import WorkerLane
+
+        if not getattr(self, '_reference_worker', None):
+            self._reference_worker = WorkerLane(self, 'tuning-reference')
+        if self._reference_worker.kind:
+            self._reference_worker.cancel()
+            return
+        self._studio_notice = tr('正在读取参考原唱的音高…')
+
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import infer_pitch
+
+            result = infer_pitch(path, lambda: _stop_check(stop), send)
+            return result.time_step_seconds, [(i * result.time_step_seconds, float(pitch)) if valid and math.isfinite(pitch) else None
+                    for i, (pitch, valid) in enumerate(zip(result.midi_pitch, result.voiced_mask))]
+
+        def finish(value, error):
+            if self._studio_reference != path:
+                if self._studio_reference:
+                    self._measure_reference(self._studio_reference)
+                return
+            self._reference_step, self._reference_points = value if error is None else (None, [])
+            self._studio_notice = '' if error is None else tr('未能读取参考音高。请选择清晰的人声文件并重试。')
+            self.studioCurvesChanged.emit()
+            self.changed.emit()
+
+        self._reference_worker.start('reference', work, finish)
+
+    @Property('QVariantList', notify=studioCurvesChanged)
+    def studioReferencePitch(self):
+        points = self._reference_points
+        if not points:
+            return []
+        # Paths contain silent markers. Slice by the known regular sample grid.
+        step = getattr(self, '_reference_step', None)
+        if step:
+            start = max(0, int(self._left / step) - 1)
+            end = int((self._left + self._span) / step) + 2
+            return points[start:end]
+        return points
+
+    @Slot(str, bool)
+    def enableRegion(self, identity, enabled):
+        if self._region(identity) is None or self._editing_blocked:
+            return
+        if enabled:
+            self._muted_regions.discard(identity)
+        else:
+            self._muted_regions.add(identity)
+        self.regionsChanged.emit()
+        self._dirty_draft()
+
+    @Slot(str)
+    def restoreNoteCurve(self, identity):
+        if self.project and not self._editing_blocked:
+            strokes = [row for row in self.project.pitch_strokes if row['note_id'] != identity]
+            self._commit_pitch(strokes, '已恢复此音符的原始曲线。')
+
+    @Property(bool, notify=externalChangeChanged)
+    def externalChange(self):
+        return self._external_changed
+
+    def _watch_editor(self):
+        for path in self._editor_watch.files() + self._editor_watch.directories():
+            self._editor_watch.removePath(path)
+        if not self._display_source or not Path(self._display_source).is_file():
+            self._editor_stamp = None
+            return
+        source = Path(self._display_source)
+        stat = source.stat()
+        self._editor_stamp = (stat.st_mtime_ns, stat.st_size)
+        self._editor_watch.addPaths([str(source), str(source.parent)])
+
+    def _editor_saved(self, _path):
+        try:
+            stat = Path(self._display_source).stat()
+        except OSError:
+            return  # Editors may replace files via an atomic rename.
+        if (stat.st_mtime_ns, stat.st_size) != self._editor_stamp:
+            self._external_changed = True
+            self.externalChangeChanged.emit()
+
+    @Slot()
+    def openInEditor(self):
+        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(self._display_source)):
+            self._studio_notice = tr('系统未能打开工程。请先安装对应的歌姬软件。')
+            self.changed.emit()
+
+    @Slot()
+    def syncExternal(self):
+        if self.project and not self.worker.kind and self._flush_draft():
+            self._load(self._display_source, self.job)
+
+    @Slot(result=QUrl)
+    def suggestedProjectExport(self):
+        if not self.project:
+            return QUrl()
+        source = Path(self._display_source)
+        return QUrl.fromLocalFile(str(source.with_stem(source.stem + '_已调音')))
+
+    def _studio_options(self):
+        if not self._targets and not self.project.has_score_changes:
+            return None
+        indices = sorted(set(self._indices()) | self.project.edit_track_indices())
+        options = self._draft_options()
+        options['track_indices'] = indices
+        active_regions = [row for row in self._regions if row['id'] not in self._muted_regions
+                          and row['track_id'] in self._targets]
+        if options['expression_mode'] == 'reference':
+            if not self._studio_reference:
+                options['expression_mode'] = 'preserve'
+            options['reference_sources'] = [{'track_index': index, 'path': self._studio_reference, 'voice': 'vocals'}
+                                            for index in indices if self._studio_reference]
+            options['reference_tension'] = self._studio_amounts['tension'] > 0
+            options['reference_breathiness'] = self._studio_amounts['breathiness'] > 0
+        if options['expression_mode'] == 'preserve' and (active_regions or self.project.has_score_changes):
+            base = [row for key in self._targets
+                    if (row := self.project.region(key, self.project.minimum, self.project.maximum, self._brush()))]
+            active_regions = self.project.overlay_regions(base, active_regions)
+        options['style_regions'] = self.project.verify_regions(active_regions)
+        options['dynamics_strength'] = self._studio_amounts['loudness']
+        return editor_options(options)
+
+    @Slot(QUrl)
+    def exportStudioProject(self, url):
+        if not (self.project and url.isLocalFile() and not self.worker.kind and self._flush_draft()):
+            return
+        try:
+            project, source = self.project, self._display_source
+            options = self._studio_options()
+            destination = url.toLocalFile()
+            if Path(source).resolve() == Path(destination).resolve():
+                raise ValueError('请选择新文件名，原来的工程会保留。')
+        except (OSError, ValueError) as error:
+            self._studio_notice = tr(str(error))
+            self.changed.emit()
+            return
+
+        self._studio_notice = tr('正在导出歌姬工程…')
+        amounts = dict(self._studio_amounts)
+
+        def work(stop, send):
+            return workflow.export_current_project(source, project.sha256, options, destination, amounts,
+                                                   cancel=lambda: _stop_check(stop), progress=send)
+
+        def finish(value, error):
+            if error:
+                _LOG.warning('Project export failed: %s', error)
+                self._studio_notice = tr('未能导出歌姬工程。请确认文件名和保存目录，或重新打开工程。')
+            else:
+                self._studio_notice = tr('已导出歌姬工程') + ' · ' + Path(value).name
+            self.changed.emit()
+
+        self.worker.start('tuning-exporting', work, finish)
+
+    @Property('QVariantMap', notify=studioCurvesChanged)
+    def studioPitch(self):
+        return self._studio_plot
+
+    @Property('QVariantMap', notify=studioCurvesChanged)
+    def studioExpression(self):
+        return self._studio_expression
+
+    def _schedule_studio_curves(self):
+        if self._studio_active and self.project:
+            self._studio_stamp += 1
+            self.studioCurvesChanged.emit()
+            self._curve_timer.start()
+
+    def _render_studio_curves(self):
+        if self._curve_worker.kind or not self.project:
+            return
+        stamp = self._studio_stamp
+        project, key = self.project, self._active
+        focused = [row for row in self._notes if row['trackId'] == key]
+        first, last = self._left, self._left + self._span
+        amounts = dict(self._studio_amounts)
+        try:
+            options = self._studio_options()
+        except (ValueError, OSError):
+            options = None
+
+        def work(stop, send):
+            cancel = lambda: _stop_check(stop)
+            snapshot = workflow.read_source(project.project['path'])
+            if snapshot.sha256 != project.sha256:
+                return {}, {}, {}
+            sty = {}
+            output = snapshot.data
+            if options and options['expression_mode'] == 'preserve':
+                try:
+                    output, _ = workflow.apply_snapshot(snapshot, options, cancel=cancel, progress=send,
+                                                        observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)))
+                except ValueError as error:
+                    _LOG.debug('Curve preview: %s', error)
+            track_index = project.tracks[key]['index'] if key in project.tracks else None
+            output = workflow.blend_studio_expression(snapshot.data, output, snapshot.format, amounts)
+            expression = workflow.studio_expression(output, snapshot.format, track_index)
+            plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches)
+            return plot, sty, expression
+
+        def finish(result, error):
+            if error is None and stamp == self._studio_stamp:
+                self._studio_plot, self._parameter_style, self._studio_expression = result
+                self.studioCurvesChanged.emit()
+                self.changed.emit()
+            elif stamp != self._studio_stamp:
+                self._curve_timer.start()
+
+        self._curve_worker.start('curves', work, finish)
 
     @Property('QVariantList', notify=tracksChanged)
     def tracks(self):
@@ -581,7 +932,8 @@ class QuickTuning(QObject):
                 label += ' · ' + tr(style_catalog.technique_region_label(technique))
             result.append({'id': row['id'], 'trackId': key, 'trackName': self.project.tracks[key]['name'],
                            'start': recipe['start'], 'end': recipe['end'], 'style': style,
-                           'label': label, 'color': color, 'strength': recipe['strength']})
+                           'label': label, 'color': color, 'strength': recipe['strength'],
+                           'enabled': row['id'] not in self._muted_regions})
         return result
 
     @Property('QVariantList', notify=matchesChanged)
@@ -659,6 +1011,7 @@ class QuickTuning(QObject):
         else:
             self._notes = []
         self.notesChanged.emit()
+        self._schedule_studio_curves()
 
     def _selected_note_view(self):
         note = self.project.notes.get(self._selected_notes[-1]) if self._selected_notes else None
@@ -791,6 +1144,16 @@ class QuickTuning(QObject):
         self._session_warning = warning
         self._saved_copy = ''
         self._adopt_draft(stored)
+        self._muted_regions.clear()
+        self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
+        self._studio_notice = ''
+        self._reference_points = []
+        self._studio_plot, self._studio_expression = {}, {}
+        self._external_changed = False
+        self.externalChangeChanged.emit()
+        self._watch_editor()
+        if self._studio_active and self._studio_reference:
+            self._measure_reference(self._studio_reference)
         self._legacy = previous if previous and previous.get('mode') == 'regions' and previous['style_regions'] else None
         self._legacy_revision = old_draft['revision'] if self._legacy else None
         if previous and not self._legacy:
@@ -2145,6 +2508,10 @@ class QuickTuning(QObject):
     def close(self):
         self._flush_draft()
         self._autosave.cancel()
+        self._curve_timer.stop()
+        self._curve_worker.close()
+        if getattr(self, '_reference_worker', None):
+            self._reference_worker.close()
 
 
 def build_view(

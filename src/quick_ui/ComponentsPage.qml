@@ -61,7 +61,7 @@ Rectangle {
                 }
                 UiSegmentedControl {
                     theme: page.theme
-                    Layout.preferredWidth: 302
+                    Layout.preferredWidth: implicitWidth
                     labels: ["全部", "人声分离", "扒谱与歌词", "加速环境"].map(page.t)
                     currentIndex: page.category
                     onActivated: index => page.category = index

@@ -29,11 +29,6 @@ Rectangle {
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
                 spacing: 12
-                UiButton {
-                    theme: page.theme; quiet: true; leadingGlyph: "arrow_left"
-                    text: page.t("返回当前工作区")
-                    onClicked: page.controller.returnToWorkspace()
-                }
                 Label { text: page.t("歌姬工程格式互转"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Label {
                     Layout.fillWidth: true

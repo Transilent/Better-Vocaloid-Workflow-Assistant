@@ -9,8 +9,9 @@ Rectangle {
     required property QtObject controller
     required property Item roll
     required property var view
+    property bool studioMode: false
     readonly property real uiScale: theme.scale || 1
-    readonly property var plot: visible ? controller.parameterPlot : ({})
+    readonly property var plot: visible ? studioMode ? controller.studioPitch : controller.parameterPlot : ({})
     readonly property var manual: visible ? roll.manualCurves : []
     readonly property color originalColor: theme.muted
     readonly property color styleColor: theme.accent
@@ -249,6 +250,17 @@ Rectangle {
     }
 
     onPlotChanged: graph.requestPaint()
+    onStudioModeChanged: if (studioMode) switchTool("inspect")
+    Component.onCompleted: if (studioMode) switchTool("inspect")
+    Connections {
+        target: lane
+        function onViewChanged() {
+            if (lane.studioMode) {
+                const choice = lane.view.pitchTool === "draw" ? "freehand" : lane.view.pitchTool === "erase" ? "erase" : "inspect"
+                if (choice !== lane.tool) lane.switchTool(choice)
+            }
+        }
+    }
     onManualChanged: graph.requestPaint()
     onHasStrokesChanged: if (!hasStrokes && (tool === "nodes" || tool === "erase")) switchTool("line")
     onShowOriginalChanged: graph.requestPaint()
@@ -320,6 +332,7 @@ Rectangle {
         spacing: Math.round(3 * lane.uiScale)
 
         RowLayout {
+            visible: !lane.studioMode
             Layout.fillWidth: true
             spacing: Math.round(4 * lane.uiScale)
 
@@ -397,14 +410,7 @@ Rectangle {
                 tint: lane.manualColor
                 onClicked: lane.showManual = !lane.showManual
             }
-            LaneButton {
-                objectName: "tuningParameterPreview"
-                text: lane.label("预览")
-                enabled: !!lane.view.canFreeze
-                ToolTip.visible: hovered || visualFocus
-                ToolTip.text: lane.label("核对当前参数并更新风格线。")
-                onClicked: lane.controller.freeze()
-            }
+
         }
 
         Item {

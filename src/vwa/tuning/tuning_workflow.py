@@ -634,6 +634,129 @@ def _publish_new_file(pending,destination):
         os.link(pending,native_path(destination))
 
 
+def _expression_parts(data, format):
+    layout = score_layout(data, format)[1]
+    if format == 'svp':
+        for track in layout.tracks:
+            for part in track.placements:
+                if part.protection is None:
+                    yield track.index, part.offset, part.group.get('parameters') or {}, layout.clock
+    elif format == 'ustx':
+        for part in data.get('voice_parts', []):
+            yield part['track_no'], part.get('position', 0), {'loudness': next(
+                (curve for curve in part.get('curves', []) if curve.get('abbr') == 'dyn'), {})}, layout.clock
+    elif format == 'vpr':
+        # Native channel protection and archive media stay with the adapter.
+        for track_index, track in enumerate(data.get('tracks', [])):
+            for part in track.get('parts', ()):
+                dynamics = next((curve for curve in part.get('controllers', []) if curve.get('name') == 'DYN'), {})
+                values = dynamics.get('events', [])
+                if values:
+                    yield track_index, part.get('pos', 0), {'loudness': {'points': [
+                        value for row in values for value in (row['pos'], (row['value'] - 64) / 64)]}}, layout.clock
+
+
+def _expression_points(curve, format, channel):
+    if format == 'ustx':
+        return zip(curve.get('xs', ()), (value / 100. for value in curve.get('ys', ())))
+    points = curve.get('points', ())
+    scale = 12. if channel == 'loudness' and format == 'svp' else 1.
+    return ((x, y / scale) for x, y in zip(points[::2], points[1::2]))
+
+
+def studio_expression(data, format, track_index):
+    result = {name: [] for name in ('loudness', 'tension', 'breathiness')}
+    for index, offset, curves, clock in _expression_parts(data, format):
+        if index != track_index:
+            continue
+        for name, rows in result.items():
+            curve = curves.get(name)
+            if isinstance(curve, dict):
+                rows.append([[clock.to_seconds(offset + clock.step * x), y]
+                             for x, y in _expression_points(curve, format, name)])
+    return result
+
+
+def blend_studio_expression(original, output, format, amounts):
+    """Scale only generated changes. Untouched native and shared groups remain intact."""
+    if format not in ('svp', 'ustx') or original == output:
+        return output
+    from bisect import bisect_right
+    result = copy.deepcopy(output)
+    for before, after in zip(_expression_parts(original, format), _expression_parts(result, format)):
+        if before[:2] != after[:2]:
+            continue
+        for name in ('loudness', 'tension', 'breathiness'):
+            amount = amounts[name]
+            curve = after[2].get(name)
+            base = before[2].get(name, {})
+            if amount == 1 or not isinstance(curve, dict) or curve == base:
+                continue
+            if format == 'ustx':
+                positions, values = curve.get('xs', []), curve.get('ys', [])
+                bx, by = base.get('xs', []), base.get('ys', [])
+            else:
+                points = curve.get('points', [])
+                positions, values = points[::2], points[1::2]
+                original_points = base.get('points', [])
+                bx, by = original_points[::2], original_points[1::2]
+            mix = []
+            default = base.get('default', 0)
+            for x, value in zip(positions, values):
+                pos = bisect_right(bx, x)
+                if not bx:
+                    old = default
+                elif pos == 0 or pos == len(bx):
+                    old = by[0 if pos == 0 else -1]
+                else:
+                    fraction = (x - bx[pos - 1]) / (bx[pos] - bx[pos - 1])
+                    old = by[pos - 1] + (by[pos] - by[pos - 1]) * fraction
+                mix.append(old + (value - old) * amount)
+            if format == 'ustx':
+                curve['ys'] = [round(value) for value in mix]
+            else:
+                curve['points'] = [item for point in zip(positions, mix) for item in point]
+    return result
+
+
+def export_current_project(source, expected_sha, options, destination, amounts, *,
+                           cancel=lambda: None, progress=lambda _text: None):
+    """Write current edits directly to a verified native project copy."""
+    source, destination = Path(source).resolve(), Path(destination).absolute()
+    snapshot = read_source(source)
+    if snapshot.sha256 != expected_sha:
+        raise ValueError('原工程已更改，请刷新同步。')
+    format = snapshot.format
+    if project_format(destination) != format or destination.resolve() == source:
+        raise ValueError('请选择同格式的新工程文件名。')
+    if format in ('acep', 'ufdata') and destination.parent.resolve() != source.parent:
+        raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
+    output, _ = apply_snapshot(snapshot, options, cancel=cancel, progress=progress) if options else (snapshot.data, {})
+    output = blend_studio_expression(snapshot.data, output, format, amounts)
+    if destination.parent.resolve() != source.parent:
+        output = copy.deepcopy(output)
+        _relocate_media(output, source, format)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=native_path(destination.parent),
+                                          prefix='.vwa-project-', suffix='.pending', delete=False) as stream:
+            pending = Path(stream.name)
+            if format == 'vpr':
+                style_adapter(format).write_candidate(source, stream, output, snapshot.data, cancel=cancel)
+            else:
+                stream.write(_candidate_payload(output, snapshot.data, _raw(source), format))
+        if read_project(pending, format) != output:
+            raise ValueError('导出的工程无法完整读回。')
+        cancel()
+        if file_hash(source) != expected_sha:
+            raise ValueError('导出时检测到原工程改动，请刷新后重试。')
+        _publish_new_file(pending, destination)
+        return str(destination)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
 def export_verified_copy(result, destination, *, cancel=lambda:None):
     """Publish an independent project and its portable, hash-bound origin."""
     source=Path(result['output']);destination=Path(destination).absolute()

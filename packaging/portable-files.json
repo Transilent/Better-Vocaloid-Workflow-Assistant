@@ -1296,22 +1296,6 @@
     {
       "file": "src/quick_ui/ShortcutSheetDialog.qml",
       "source": "src/quick_ui/ShortcutSheetDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/TuningControls.qml",
-      "source": "src/quick_ui/TuningControls.qml"
-    },
-    {
-      "file": "src/quick_ui/TuningDialogs.qml",
-      "source": "src/quick_ui/TuningDialogs.qml"
-    },
-    {
-      "file": "src/quick_ui/TuningInspectorNoteStyle.qml",
-      "source": "src/quick_ui/TuningInspectorNoteStyle.qml"
-    },
-    {
-      "file": "src/quick_ui/TuningInspectorSourceResult.qml",
-      "source": "src/quick_ui/TuningInspectorSourceResult.qml"
     }
   ]
 }

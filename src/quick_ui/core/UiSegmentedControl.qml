@@ -8,7 +8,21 @@ Item {
     property var labels: []
     property int currentIndex: 0
     signal activated(int index)
-    implicitWidth: Math.max(120, labels.length * 82 + 6)
+    readonly property int labelPadding: 22
+    readonly property real minimumSegmentWidth: {
+        let widest = 0
+        for (const label of labels) {
+            widest = Math.max(widest, metrics.advanceWidth(label))
+        }
+        return Math.ceil(widest + labelPadding)
+    }
+    implicitWidth: Math.max(120, labels.length * minimumSegmentWidth + 6)
+    FontMetrics {
+        id: metrics
+        font.family: segments.theme.uiFont
+        font.pixelSize: 13
+        font.weight: Font.DemiBold
+    }
     implicitHeight: 34
     property real segmentWidth: Math.max(0, width - 6) / Math.max(1, labels.length)
 
@@ -44,6 +58,8 @@ Item {
                 Layout.fillHeight: true
                 Layout.preferredWidth: segments.segmentWidth
                 topPadding: 0; bottomPadding: 0
+                leftPadding: 11; rightPadding: 11
+                font.pixelSize: 13
                 theme: segments.theme
                 quiet: true
                 text: modelData

@@ -42,6 +42,8 @@ CoreTimelineCanvas {
     readonly property bool noteTool: scoreEditable && !!view.noteTool
     readonly property bool styleTool: !view.busy && !!view.styleTool
     readonly property string pitchTool: !view.busy && !multi ? String(view.pitchTool || "") : ""
+    readonly property var pitchPlot: controller.studioPitch
+    readonly property var referencePitch: controller.studioReferencePitch
     readonly property color handColor: drawnCurveColor
     readonly property var manualCurves: controller.pitchCurves || []
     readonly property var beatMarks: controller.beatMarks || []
@@ -1532,27 +1534,38 @@ CoreTimelineCanvas {
         Connections {
             target: timeline
             function onManualCurvesChanged() { pitchInk.requestPaint() }
+            function onPitchPlotChanged() { pitchInk.requestPaint() }
+            function onReferencePitchChanged() { pitchInk.requestPaint() }
             function onDarkChanged() { pitchInk.requestPaint() }
         }
 
-        function line(ctx, points, pitch, ink) {
+        function line(ctx, points, pitch, ink, dash = [], edge = true) {
             if (points.length < 2)
                 return
             const project = i => {
                 const point = points[i]
+                if (!point) return null
                 return Qt.point(timeline.xForTime(point[0]) - timeline.plotLeft,
                     timeline.yForPitch(pitch === null ? point[1] : pitch + point[1] / 100)
                     - timeline.plotTop + timeline.pitchRowHeight / 2)
             }
-            timeline.paintPitchCurve(ctx, points.length, project,
-                timeline.dark ? "#103333" : "#f5fffc", 4.6 * timeline.scale, [])
-            timeline.paintPitchCurve(ctx, points.length, project, ink, 2.2 * timeline.scale, [])
+            if (edge) timeline.paintPitchCurve(ctx, points.length, project,
+                timeline.dark ? "#103333" : "#f5fffc", 4.6 * timeline.scale, dash)
+            timeline.paintPitchCurve(ctx, points.length, project, ink, (edge ? 2.2 : 1.5) * timeline.scale, dash)
 
         }
 
         onPaint: {
             const ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
+            line(ctx, timeline.referencePitch || [], null, timeline.referenceCurveColor, timeline.referenceCurveDash, false)
+            const pitches = new Map(timeline.visibleNotes.map(note => [note.id, note.pitch]))
+            for (const curve of (timeline.pitchPlot || {}).original || []) {
+                if (pitches.has(curve.noteId)) line(ctx, curve.points, pitches.get(curve.noteId), timeline.originalCurveColor, [], false)
+            }
+            for (const curve of (timeline.pitchPlot || {}).style || []) {
+                if (pitches.has(curve.noteId)) line(ctx, curve.points, pitches.get(curve.noteId), timeline.currentCurveColor, [], false)
+            }
             for (const curve of timeline.manualCurves)
                 line(ctx, curve.points, null, timeline.handColor)
             const gesture = timeline.pitchGesture
