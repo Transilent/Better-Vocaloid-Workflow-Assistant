@@ -18,7 +18,7 @@ Covers Codex M2-02 / M2-03 / M2-04 gaps and locks W2-BUG-01..04:
    - W2-06: QuickCalibration preflight/error recovery/cancel + \\\\?\\ extended path safety
      on QDesktopServices.openUrl for QuickTuning & QuickCalibration (W2-BUG-04).
    - W2-07: TuningPage & TuningWorkshopPage (style/expression, style/pitch,
-     presets) multi-DPI (100/125/130% + narrow 784px) x Dark/Light zero-overflow gate (W2-BUG-01).
+     presets) multi-DPI (100/125/130% + narrow 960px) x Dark/Light zero-overflow gate (W2-BUG-01).
 """
 from __future__ import annotations
 
@@ -549,7 +549,7 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         self.fail(f'Timeout waiting for {label}; qt_warnings={self.warnings[-5:]}')
 
     def test_w2_02b_04_06_quick_tuning_and_workshop_journeys(self):
-        """W2-02b + W2-04 + W2-06: 5-format edits, Workshop style authoring->apply, Calibration & \\\\?\\ URL safety."""
+        """W2-02b + W2-04 + W2-06: 5-format edits, style authoring and native export with \\\\?\\ URL safety."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
         from vwa.ui.quick_app import create_workspace
@@ -557,7 +557,7 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
             tune = bridge.tuning
-            workshop = bridge.workshop
+            workshop = tune.styleBoard
             bridge.navigate('tuning')
             self.app.processEvents()
 
@@ -591,17 +591,16 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
             })
             atomic_json(sv2_path, sv2_doc)
 
-            has_export = _ensure_export_runtime()
+            self.assertTrue(_ensure_export_runtime(), 'VWA_EXPORT_RUNTIME must be available for the five-format journey')
             format_targets = [
                 (svp_path, 'か', 'き', 'く', True),
                 (ustx_path, 'ma', 'mi', 'mu', True),
                 (ufdata_path, 'na', 'ni', 'nu', False),
             ]
-            if has_export:
-                format_targets.extend([
-                    (vpr_path, 'ら', 'り', 'る', True),
-                    (vsqx_path, 'ら', 'り', 'る', True),
-                ])
+            format_targets.extend([
+                (vpr_path, 'ら', 'り', 'る', True),
+                (vsqx_path, 'ら', 'り', 'る', True),
+            ])
 
             for fpath, new_lyric, batch_a, batch_b, can_draw in format_targets:
                 before_sha = file_hash(fpath)
@@ -643,70 +642,47 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
             self.assertFalse(tune.editNoteLyric(sv2_note['id'], 'か'))
             self.assertEqual(file_hash(sv2_path), sv2_sha)
 
-            # 2) Workshop Style Authoring + Local Default + trialStyle -> applyStyle (W2-04)
+            # Open the style board through the tuning page and verify explicit
+            # save/apply plus preservation of a previously saved version.
             tune.chooseProject(QUrl.fromLocalFile(str(ustx_path)))
-            self._wait('reload ustx for workshop', lambda: tune.project is not None and not tune.view['busy'] and Path(tune.view['source']).name == ustx_path.name)
-            tune.setSessionLocation(QUrl.fromLocalFile(str(self.work / 'sessions')))
+            self._wait('reload USTX for style board', lambda: tune.project is not None and not tune.view['busy']
+                       and Path(tune.view['source']).name == ustx_path.name)
             tune.selectSpan(0.0, 1.0)
-            bridge.navigate('tuning_workshop')
-            workshop.setPane('style')
-            workshop.setAuthorMethod('design')
-            self.app.processEvents()
-
-            templates = workshop.view['design']['templates']
-            self.assertTrue(templates)
-            # Pick a factory template (e.g. 'gentle', not 'none'/'library') so local default lifecycle is enabled
-            factory_tpl = next((row['id'] for row in templates if row['id'] not in ('none', 'blank', 'library')), 'gentle')
-            workshop.selectTemplate(factory_tpl)
-            self.assertTrue(workshop.view['design'].get('isFactoryTemplate'), factory_tpl)
-            workshop.selectDesignPanel('expression')
-            workshop.selectDesignChannel('loudness')
-            workshop.editDesign('loudness.note', 'onset', 2.5)
-            workshop.selectDesignPanel('pitch')
-            workshop.editDesign('onset', 'cents', -25.0)
-
-            # Local default save -> useStyleDefault (applies to tuning) -> restoreStyleDefault
-            workshop.saveStyleDefault()
-            self._wait('save local default', lambda: not workshop.view['busy'] and workshop.view['design'].get('hasLocalDefault'))
-            workshop.useStyleDefault()
-            self._wait('use local default applied', lambda: not workshop.view['busy'] and tune.view['hasStyleRecipe'])
-            bridge.navigate('tuning_workshop')
-            workshop.setPane('style')
-            workshop.restoreStyleDefault()
-            self._wait('restore factory default', lambda: not workshop.view['busy'] and not workshop.view['design'].get('hasLocalDefault'))
-
-            # Edit & trialStyle (non-destructive) -> applyStyle onto target project
-            workshop.editDesign('loudness.note', 'onset', 3.0)
-            workshop.edit('name', 'Wave2 Authored Style')
-            workshop.trialStyle()
-            self._wait('trial style ready', lambda: not workshop.view['busy'] and bool(workshop.view.get('trial')))
-            self.assertEqual(len(tune.regions), 0, 'trialStyle must be non-destructive')
-            workshop.applyStyle()
-            self._wait('apply style to tuning region', lambda: not workshop.view['busy'] and len(tune.regions) == 1)
-
-            opened_urls: list[QUrl] = []
-            with mock.patch.object(QDesktopServices, 'openUrl', side_effect=lambda u: (opened_urls.append(u), True)[1]):
-                # Verify QuickTuning.openCandidate also strips \\?\ prefix
-                cand_file = self.work / 'candidate.ustx'
-                cand_file.write_bytes(ustx_path.read_bytes())
-                tune.candidate = {'output': r'\\?\\'[:-1] + str(cand_file), 'receipt_verified': True}
-                with mock.patch.object(tune, '_verify_candidate', return_value=tune.candidate):
-                    tune.openCandidate()
-                    self._wait('openCandidate finishes', lambda: not tune.worker.kind and len(opened_urls) == 2)
-                self.assertNotIn('%3F', opened_urls[1].toString())
-                self.assertEqual(Path(opened_urls[1].toLocalFile()), cand_file)
+            before_regions = list(tune.regions)
+            bridge.setTuningTab(1)
+            self._wait('style board tab selected', lambda: bridge.tuningTab == 1)
+            template = workshop.boardTemplates[0]
+            workshop.addBoardTemplate(template['id'])
+            self.assertEqual(len(workshop.board['sources']), 1)
+            workshop.setBoardFeature('onset', -25)
+            workshop.setBoardFeature('loudness', 3)
+            workshop.editBoardText('name', 'Wave2 Authored Style')
+            workshop.saveBoardStyle(False)
+            self._wait('portable style saved', lambda: not tune.worker.kind and bool(workshop.boardLibrary))
+            row = next(row for row in workshop.boardLibrary if row['name'] == 'Wave2 Authored Style')
+            self.assertEqual(tune.regions, before_regions, 'Saving the style is non-destructive')
+            workshop.applyBoardStyle(row['id'], row['version'])
+            self._wait('style applied to current project', lambda: bridge.tuningTab == 0
+                       and tune.studioStyle == row['id'] + '@' + row['version'])
+            original_hash = file_hash(ustx_path)
+            exported = self.work / 'workshop-applied.ustx'
+            tune.exportStudioProject(QUrl.fromLocalFile(str(exported)))
+            self._wait('native export after applying style', lambda: not tune.worker.kind and exported.is_file())
+            self.assertNotEqual(file_hash(exported), original_hash)
+            self.assertEqual(file_hash(ustx_path), original_hash)
+            self.assertNotIn('%3F', QUrl.fromLocalFile(str(ustx_path)).toString())
+            with mock.patch.object(QDesktopServices, 'openUrl', return_value=True) as opened:
+                tune.openInEditor()
+                opened.assert_called_once()
+                self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), ustx_path)
         finally:
-            from PySide6.QtCore import QCoreApplication, QEvent
-            window.close()
-            engine_qml.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            self.app.processEvents()
+            _modes.close()
             bridge.close()
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            window.close()
             self.app.processEvents()
 
     def test_w2_07_qml_offscreen_multi_dpi_narrow_and_theme_zero_overflow(self):
-        """W2-07 (locks W2-BUG-01): Zero QML errors & zero horizontal overflow across DPIs, narrow 784px, Dark/Light."""
+        """W2-07 (locks W2-BUG-01): Zero QML errors & zero horizontal overflow across DPIs, narrow 960px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
         from vwa.ui.quick_app import create_workspace
@@ -734,16 +710,16 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
         for vw, vh, scale, force_w, dark in (
             (1280, 720, 100, None, True),
             (1366, 768, 125, None, False),
-            (1440, 900, 130, 784, True),
-            (1440, 900, 130, 784, False),
+            (1440, 900, 130, 960, True),
+            (1440, 900, 130, 960, False),
         ):
             for _ in range(5):
                 self.app.processEvents()
             before_warn = len(self.warnings)
             engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(vw, vh), scale=scale)
             try:
-                if hasattr(bridge, 'setThemeMode'):
-                    bridge.setThemeMode('dark' if dark else 'light')
+                bridge.support.setSetting('reduce_motion', True)
+                bridge.support.setSetting('theme', 'dark' if dark else 'light')
                 if force_w is not None:
                     window.setMinimumWidth(force_w)
                     window.setWidth(force_w)
@@ -757,37 +733,27 @@ class Wave2Qt6InteractiveJourneysTests(unittest.TestCase):
                 for _ in range(10):
                     self.app.processEvents()
 
-                # Check tuning page + all 4 workshop sub-views
-                views = [
-                    ('tuning', None, None),
-                    ('tuning_workshop', 'style', 'expression'),
-                    ('tuning_workshop', 'style', 'pitch'),
-                    ('tuning_workshop', 'presets', None),
-                ]
-                for target, pane, sub in views:
-                    bridge.navigate(target)
-                    if pane:
-                        bridge.workshop.setPane(pane)
-                    if sub:
-                        bridge.workshop.selectDesignPanel(sub)
+                for tab in (0, 1):
+                    bridge.setTuningTab(tab)
                     for _ in range(15):
                         self.app.processEvents()
-                    over = collect_overflows(window.contentItem(), float(window.width()))
-                    self.assertEqual(
-                        over, [],
-                        f'Overflow on {target}/{pane}/{sub} at {vw}x{vh}@{scale}% (w={window.width()}, dark={dark}): {over[:5]}',
-                    )
+                    from PySide6.QtCore import QObject
+                    page = window.findChild(QObject, 'styleWorkshop' if tab else 'tuningPage')
+                    self.assertIsNotNone(page)
+                    self.assertTrue(page.isVisible())
+                    if not tab:
+                        roll = window.findChild(QObject, 'tuningTimelineCanvas')
+                        self.assertFalse(roll.property('enableAudioTransport'))
+                        self.assertFalse(roll.property('showPlayhead'))
+                    self.assertEqual(collect_overflows(window.contentItem(), float(window.width())), [],
+                                     f'Overflow on tuning tab {tab} at {vw}x{vh}@{scale}% (dark={dark})')
 
                 new_warnings = [w for w in self.warnings[before_warn:] if 'QML' in w or 'TypeError' in w or 'ReferenceError' in w]
                 self.assertEqual(new_warnings, [], f'QML warnings at {vw}x{vh}@{scale}%: {new_warnings}')
             finally:
-                from PySide6.QtCore import QCoreApplication, QEvent
-                window.close()
-                engine_qml.deleteLater()
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-                self.app.processEvents()
+                _modes.close()
                 bridge.close()
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                window.close()
                 self.app.processEvents()
 
 

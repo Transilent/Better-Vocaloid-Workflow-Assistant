@@ -411,14 +411,16 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         cls.QCoreApplication = QCoreApplication
         cls.QUrl = QUrl
         cls.app = QGuiApplication.instance() or QGuiApplication(sys.argv)
-        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app)
+        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app, viewport=(1440, 900), scale=100)
         cls._tmp = Path(tempfile.mkdtemp(prefix='vwa-w6-ui-')).resolve()
         cls._pump(25)
 
     @classmethod
     def tearDownClass(cls):
         if getattr(cls, 'owner', None) is not None:
+            cls.modes.close()
             cls.owner.close()
+            cls.win.close()
             cls._pump(10)
         vwa_io.safe_rmtree(cls._tmp)
 
@@ -475,7 +477,7 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         self.assertFalse(conv.view['hasSource'])
         self.assertTrue(conv.view['error'])
         self.assertIn('损坏', conv.view['notice'])
-        banner = self._find('convertEmptyNotice')
+        banner = self._find('convertFooterNotice')
         self.assertIsNotNone(banner)
         self.assertTrue(banner.isVisible())
 
@@ -493,7 +495,8 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         self._wait_idle(conv)
         self._pump(15)
         self.assertTrue(conv.view['hasSource'])
-        self.assertFalse(banner.isVisible())
+        self.assertFalse(conv.view['error'])
+        self.assertNotIn('未能处理此工程', banner.property('text'))
         self.assertEqual(Path(conv.view['outputDir']).resolve(), dir_a.resolve())
         self.assertFalse(conv.view['outputDir'].startswith('\\\\?\\'))
 
@@ -527,9 +530,10 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         status_txt = self._find('convertReceiptStatus')
         self.assertIsNotNone(warn_box)
         self.assertTrue(warn_box.isVisible())
-        self.assertIn('复核', str(status_txt.property('text')))
-        self.assertIsNotNone(self._find('convertSendToTuning_0'))
-        self.assertIsNotNone(self._find('convertSendToChorus_0'))
+        self.assertIn('请检查生成的文件', str(status_txt.property('text')))
+        self.assertFalse(self._find('convertReceiptCard').property('allVerified'))
+        self.assertTrue(self._find('convertSendToTuning_0').isVisible())
+        self.assertTrue(self._find('convertSendToChorus_0').isVisible())
 
         # Changing target format / strategy clears stale receipt immediately
         conv.setTargetFormat('ufdata')
@@ -541,32 +545,37 @@ class Wave6QtOffscreenTests(unittest.TestCase):
         self._pump(20)
         conv = self.owner.converter
 
-        if _ensure_export_runtime():
-            out_dir = self._tmp / 'ui_handoff_out'
-            out_dir.mkdir(exist_ok=True)
-            svp = _make_sv1_with_group_refs(self._tmp / 'ui_src.svp')
-            conv.loadSource(self.QUrl.fromLocalFile(str(svp)))
-            self._wait_idle(conv)
-            conv.setOutputDir(self.QUrl.fromLocalFile(str(out_dir)))
-            conv.setTargetFormat('ustx')
-            conv.startConvert()
-            self._wait_idle(conv, timeout_s=60.0)
-            self._pump(20)
-            self.assertTrue(conv.view['hasReceipt'], conv.view['notice'])
-            out_path = conv.view['receipt']['outputs'][0]['path']
-            self.assertTrue(Path(out_path).is_file())
+        self.assertTrue(_ensure_export_runtime(), 'VWA_EXPORT_RUNTIME is required for conversion handoffs')
+        out_dir = self._tmp / 'ui_handoff_out'
+        out_dir.mkdir(exist_ok=True)
+        svp = _make_sv1_with_group_refs(self._tmp / 'ui_src.svp')
+        conv.loadSource(self.QUrl.fromLocalFile(str(svp)))
+        self._wait_idle(conv)
+        conv.setOutputDir(self.QUrl.fromLocalFile(str(out_dir)))
+        conv.setTargetFormat('ustx')
+        conv.startConvert()
+        self._wait_idle(conv, timeout_s=60.0)
+        self._pump(20)
+        self.assertTrue(conv.view['hasReceipt'], conv.view['notice'])
+        out_path = conv.view['receipt']['outputs'][0]['path']
+        self.assertTrue(Path(out_path).is_file())
 
-            # Handoff 1: sendToTuning -> routes to 'tuning'
-            conv.sendToTuning(out_path)
-            self._pump(30)
-            self.assertEqual(self.owner.state.route, 'tuning')
+        # Handoff 1: sendToTuning -> routes to 'tuning'
+        self._find('convertSendToTuning_0').clicked.emit()
+        self._pump(30)
+        self.assertEqual(self.owner.state.route, 'tuning')
+        self._wait_idle(self.owner.tuning)
+        self.assertEqual(Path(self.owner.tuning.view['source']), Path(out_path))
 
-            # Handoff 2: back to project_convert -> sendToChorusScore -> routes to 'chorus'
-            self.owner.navigate('project_convert')
-            self._pump(20)
-            conv.sendToChorusScore(out_path)
-            self._pump(30)
-            self.assertEqual(self.owner.state.route, 'chorus')
+        # Handoff 2: back to project_convert -> sendToChorusScore -> routes to 'chorus'
+        self.owner.navigate('project_convert')
+        self._pump(20)
+        self._find('convertSendToChorus_0').clicked.emit()
+        self._pump(30)
+        self.assertEqual(self.owner.state.route, 'chorus')
+        self._wait_idle(self.owner.chorus)
+        self.assertTrue(self.owner.chorus.view['score'])
+
 
         # Multi-DPI x Dark/Light zero-overflow gate on ProjectConvertPage (loaded + receipt)
         self.owner.navigate('project_convert')

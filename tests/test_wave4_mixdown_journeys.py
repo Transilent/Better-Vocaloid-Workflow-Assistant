@@ -185,37 +185,19 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
 
     @unittest.skipUnless(_has_soundfile(), 'soundfile not available in minimal CI')
     def test_w4_02b_full_fx_chain_render_silence_and_hot_signal(self):
-        """W4-02b: Full audio_mixdown.render() FX chain on 0.1s silence and +12 dB hot vocal+backing."""
+        """W4-02b: Unified graph export with the full FX chain on 0.1s silence and +12 dB hot vocal+backing."""
         import soundfile as sf
         from vwa.mixdown import mixdown_export as am
 
-        ffmpeg_path = None
-        for cand in (
-            APP / 'dependencies/ffmpeg/ffmpeg.exe',
-            Path('C:/vwa/workspace/preview/vwa/dependencies/ffmpeg/ffmpeg.exe'),
-        ):
-            if cand.is_file():
-                ffmpeg_path = cand
-                break
-        if ffmpeg_path is None:
-            self.skipTest('FFmpeg binary not available')
-        for pb_dir in (
-            APP / 'dependencies/optional/pedalboard/current/packages',
-            Path('C:/vwa/workspace/preview/vwa/dependencies/optional/pedalboard/current/packages'),
-        ):
-            if pb_dir.is_dir() and str(pb_dir) not in sys.path:
-                sys.path.insert(0, str(pb_dir))
-        try:
-            import pedalboard  # noqa: F401
-        except ImportError:
-            self.skipTest('Pedalboard optional package not available')
+        ffmpeg_path = Path(os.environ.get('VWA_TEST_FFMPEG') or APP / 'dependencies/ffmpeg/ffmpeg.exe')
+        self.assertTrue(ffmpeg_path.is_file(), 'Provision FFmpeg or set VWA_TEST_FFMPEG')
 
         sil_v = _write_wav(self.work / 'sil_v.wav', freq=0.0, dur=0.1, amp=0.0)
         sil_b = _write_wav(self.work / 'sil_b.wav', freq=0.0, dur=0.1, amp=0.0, stereo=True)
         hot_v = _write_wav(self.work / 'hot_v.wav', freq=440.0, dur=1.2, amp=0.85)
         hot_b = _write_wav(self.work / 'hot_b.wav', freq=220.0, dur=1.2, amp=0.85, stereo=True)
 
-        with mock.patch.object(am, '_ffmpeg_executable', return_value=ffmpeg_path):
+        with mock.patch.dict(os.environ, {'VWA_MIXDOWN_FFMPEG': str(ffmpeg_path)}):
             # 1) 0.1s pure silence through full FX chain
             out_sil = self.work / 'out_sil.wav'
             st_sil = MixdownWorkspaceState(output=out_sil)
@@ -421,6 +403,12 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                 mx.composeVideo()
                 self.app.processEvents()
                 spy_video.assert_called_once_with(str(out_wav), sha)
+                deadline = time.monotonic() + 6
+                while bridge.route != 'video_mixdown' and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(.01)
+                self.assertEqual(bridge.route, 'video_mixdown', bridge.notice)
+                self.assertEqual(bridge.delivery.view['mix_audio_path'], str(out_wav))
         finally:
             self._teardown_workspace(engine_qml, window, bridge)
 
@@ -463,8 +451,8 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
             before_warn = len(self.warnings)
             engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(vw, vh), scale=scale)
             try:
-                if hasattr(bridge, 'setThemeMode'):
-                    bridge.setThemeMode('dark' if dark else 'light')
+                bridge.support.setSetting('reduce_motion', True)
+                bridge.support.setSetting('theme', 'dark' if dark else 'light')
                 bridge.navigate('audio_mixdown')
                 for _ in range(10):
                     self.app.processEvents()

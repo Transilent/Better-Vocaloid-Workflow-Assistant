@@ -152,18 +152,22 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_quick_ace_tuning.py': ('backports_zstd',),
 }
 
-# Quick integration fixtures can use installed tools in place, without copying the runtime.
-quick_ffmpeg = os.environ.get('VWA_TEST_FFMPEG')
-if quick_ffmpeg:
-    quick_ffmpeg = Path(quick_ffmpeg).resolve(strict=True)
-    if not quick_ffmpeg.is_file():
+# Quick and journey fixtures can use installed tools in place, without copying the runtime.
+fixture_ffmpeg = os.environ.get('VWA_TEST_FFMPEG')
+if fixture_ffmpeg:
+    fixture_ffmpeg = Path(fixture_ffmpeg).resolve(strict=True)
+    if not fixture_ffmpeg.is_file():
         raise ValueError('VWA_TEST_FFMPEG must name the installed FFmpeg executable')
-quick_export = os.environ.get('VWA_EXPORT_RUNTIME')
-quick_resources = set()
-if quick_ffmpeg:
-    quick_resources.add('ffmpeg')
-if quick_export and (Path(quick_export) / 'backports' / 'zstd').is_dir():
-    quick_resources.add('backports_zstd')
+fixture_export = os.environ.get('VWA_EXPORT_RUNTIME')
+fixture_resources = set()
+if fixture_ffmpeg:
+    fixture_resources.add('ffmpeg')
+if fixture_export and (Path(fixture_export) / 'backports' / 'zstd').is_dir():
+    fixture_resources.add('backports_zstd')
+
+def uses_fixture_runtime(name):
+    return name.startswith(('test_quick_', 'test_wave')) or name == 'test_chorus_user_journeys.py'
+
 
 names = qt6_tests + shared_tests
 
@@ -179,8 +183,8 @@ if light_mode:
     runnable_names = []
     for name in target_names:
         reqs = L1_RUNTIME_REQUIREMENTS.get(name, ())
-        if name.startswith('test_quick_'):
-            reqs = tuple(req for req in reqs if req not in quick_resources)
+        if uses_fixture_runtime(name):
+            reqs = tuple(req for req in reqs if req not in fixture_resources)
         if reqs:
             reason = f"L1 requires: {', '.join(reqs)} (run without --light for full runtime)"
             reports[name] = {
@@ -202,10 +206,10 @@ def _run_one(sandbox, name):
     output, code = b'', 1
     try:
         reset_state(sandbox)
-        if quick_ffmpeg and name.startswith('test_quick_'):
+        if fixture_ffmpeg and uses_fixture_runtime(name):
             config = sandbox / 'config.json'
             settings = json.loads(config.read_text(encoding='utf-8-sig'))
-            settings['ffmpeg'] = str(quick_ffmpeg)
+            settings['ffmpeg'] = str(fixture_ffmpeg)
             config.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
         test_env = dict(env, TEMP=str(sandbox / 'work/temp'), TMP=str(sandbox / 'work/temp'),
                         NUMBA_CACHE_DIR=native_path(sandbox / 'cache/numba'))

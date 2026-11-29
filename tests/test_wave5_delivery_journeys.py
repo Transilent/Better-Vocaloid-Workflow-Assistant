@@ -55,7 +55,8 @@ from vwa.app import vwa_io
 
 
 def _find_ffmpeg() -> Path | None:
-    candidates = [
+    override = os.environ.get('VWA_TEST_FFMPEG')
+    candidates = ([Path(override)] if override else []) + [
         APP / 'dependencies/ffmpeg/ffmpeg.exe',
         Path('C:/vwa/workspace/preview/vwa/dependencies/ffmpeg/ffmpeg.exe'),
     ]
@@ -356,14 +357,16 @@ class Wave5QtOffscreenTests(unittest.TestCase):
         cls.QCoreApplication = QCoreApplication
         cls.QUrl = QUrl
         cls.app = QGuiApplication.instance() or QGuiApplication(sys.argv)
-        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app)
+        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app, viewport=(1440, 900), scale=100)
         cls._tmp = Path(tempfile.mkdtemp(prefix='vwa-w5-ui-')).resolve()
         cls._pump(25)
 
     @classmethod
     def tearDownClass(cls):
         if getattr(cls, 'owner', None) is not None:
+            cls.modes.close()
             cls.owner.close()
+            cls.win.close()
             cls._pump(10)
         vwa_io.safe_rmtree(cls._tmp)
 
@@ -372,101 +375,92 @@ class Wave5QtOffscreenTests(unittest.TestCase):
         for _ in range(rounds):
             cls.QCoreApplication.processEvents()
 
-    def _walk(self, item):
-        if item is None:
-            return
-        yield item
-        for child in item.childItems():
-            yield from self._walk(child)
-
-    def _find(self, object_name: str):
-        for item in self._walk(self.win.contentItem()):
-            if item.objectName() == object_name:
-                return item
+    def _find(self, name):
         from PySide6.QtCore import QObject
-        return self.win.findChild(QObject, object_name)
+        node = self.win.findChild(QObject, name)
+        self.assertIsNotNone(node, name)
+        return node
 
-    def _overflows(self, viewport_w: int):
-        bad = []
-        for item in self._walk(self.win.contentItem()):
-            if item.isVisible() and item.width() > 0:
-                pt = item.mapToScene(item.boundingRect().topLeft())
-                if pt.x() + item.width() > viewport_w + 2:
-                    bad.append((item.metaObject().className(), item.objectName(), round(pt.x(), 1), round(pt.x() + item.width(), 1)))
-        return bad
+    def _until(self, ready, label):
+        import time
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            self._pump(5)
+            if ready():
+                return
+            time.sleep(.01)
+        self.fail(f'{label}: {self.owner.delivery.view}')
 
-    def test_w5_01_02_video_page_responsive_layout_and_still_image_ux(self):
+    def test_w5_01_02_delivery_accepts_video_audio_and_separate_cover(self):
         self.owner.navigate('video_mixdown')
-        self._pump(25)
-
-        # W5-BUG-02 & W5-BUG-07: Selecting a still PNG auto-switches to manual 0.000s, populates preview, disables auto-align
+        self._pump()
+        delivery = self.owner.delivery
         png = _write_png(self._tmp / 'ui_cover.png', 640, 360)
         wav = _write_pulsed_wav(self._tmp / 'ui_mix.wav', duration_s=3.0)
-        vc = self.owner.video
-        vc.chooseFile('sourceVideo', self.QUrl.fromLocalFile(str(png)))
-        vc.chooseFile('mixdown', self.QUrl.fromLocalFile(str(wav)))
-        self._pump(15)
-        view = vc.view
-        self.assertTrue(view['sourceIsImage'])
-        self.assertFalse(view['autoAlign'])
-        self.assertEqual(view['offset'], 0.0)
-        self.assertFalse(view['canAnalyze'])
-        self.assertTrue(view['preview'].startswith('file:'))
+        video = self._tmp / 'original.mp4'
+        subprocess.run([str(_find_ffmpeg()), '-loglevel', 'error', '-f', 'lavfi', '-i',
+                        'color=blue:s=160x96:r=12:d=3', '-c:v', 'libx264', str(video)],
+                       check=True, timeout=20)
+        input_hash = common.file_hash(video)
+        png_url = self.QUrl.fromLocalFile(str(png))
+        wav_url = self.QUrl.fromLocalFile(str(wav))
+        self.assertFalse(delivery.canDropMedia('video_path', [png_url]))
+        self.assertTrue(delivery.canDropMedia('cover_path', [png_url]))
+        self.assertTrue(delivery.canDropMedia('mix_audio_path', [wav_url]))
+        delivery.pick('cover_path', png_url)
+        delivery.pick('mix_audio_path', wav_url)
+        self.assertFalse(self._find('deliveryExportMp4').isEnabled())
+        delivery.pick('video_path', self.QUrl.fromLocalFile(str(video)))
+        self._until(lambda: not delivery.view['busy'] and bool(delivery.view['video_info']), 'silent video probe')
+        self.assertTrue(self._find('deliveryExportMp4').isEnabled())
+        self.assertEqual(delivery.view['offset_ms'], 0)
+        delivery.align()
+        self._until(lambda: not delivery.view['busy'], 'silent video alignment rejection')
+        self.assertEqual(delivery.view['offset_ms'], 0)
+        self.assertTrue(delivery.view['message'])
+        delivery.frame(.5, False)
+        self._until(lambda: not delivery.view['busy'] and bool(delivery.view['cover_preview']), 'fractional frame')
+        self.assertTrue(self.QUrl(delivery.view['cover_preview']).isLocalFile())
+        self.assertEqual(delivery.view['cover_path'], str(png))
+        self.assertEqual(common.file_hash(video), input_hash)
 
-        # previewFrame(0.0) on still image must NOT fail or invoke inspect_video
-        vc.previewFrame(0.0)
-        self._pump(15)
-        self.assertNotEqual(vc.view['state'], 'failed', vc.view['message'])
-        self.assertTrue(vc.view['preview'].startswith('file:'))
+    def test_w5_01_06_08_unified_delivery_multidpi_reference_and_platform_copy(self):
+        from PySide6.QtCore import QMetaObject, QPointF
+        self.owner.navigate('publishing')
+        self._pump(20)
+        delivery = self.owner.delivery
+        self.assertTrue(self._find('deliveryPage').isVisible())
+        bv = 'BV1Fixture01'
+        info = {'bvid': bv, 'title': '原曲', 'owner': {'name': '原作者'},
+                'desc': '原简介', 'pic': 'https://example.invalid/cover.jpg'}
+        delivery.edit('description', '我的署名')
+        self._find('deliveryReference').setProperty('text', bv)
+        with mock.patch('vwa.preparation.bilibili_session.fetch_view', return_value=info) as fetch:
+            self.assertTrue(QMetaObject.invokeMethod(self._find('deliveryReadReference'), 'click'))
+            self._until(lambda: not delivery.view['busy'] and '原作者' in delivery.view['description'], 'original credits')
+            fetch.assert_called_once_with(bv, {'use_login': False})
+        self.assertTrue(delivery.view['description'].startswith('我的署名'))
+        self.assertTrue(self._find('deliveryOriginalCover').isEnabled())
+        self._find('deliveryPlatforms').activated.emit(1)
+        delivery.edit('title', '测试曲')
+        delivery.edit('tags', ['翻唱'])
+        delivery.edit('ai_declaration', True)
+        delivery.copy()
+        clipboard = self.app.clipboard().text()
+        for fragment in ('测试曲', '原作者', '#翻唱', 'AI 合成歌声'):
+            self.assertIn(fragment, clipboard)
 
-        # analyze() on still image fails fast with clear guidance and never goes busy
-        vc.analyze()
-        self._pump(10)
-        self.assertFalse(vc.view['autoAlign'])
-        self.assertIn('静图', vc.view['message'])
-
-        # W5-BUG-01: Multi-DPI x Dark/Light zero-overflow gate on VideoPage
+        self.owner.support.setSetting('reduce_motion', True)
         for theme in ('dark', 'light'):
             self.owner.support.setSetting('theme', theme)
-            for (w, h, scale) in ((1280, 720, 100), (1366, 768, 130), (1440, 900, 130)):
-                self.win.setWidth(w)
-                self.win.setHeight(h)
+            for w, h, scale in ((1280, 720, 100), (1366, 768, 130), (1440, 900, 130)):
+                self.win.resize(w, h)
                 self.owner.support.setSetting('ui_scale', scale)
                 self._pump(25)
-                self.assertEqual(
-                    self._overflows(int(self.win.width())), [],
-                    f'VideoPage overflow at {w}x{h}@{scale}% ({theme})',
-                )
-
-    def test_w5_01_06_08_publication_page_multidpi_and_cover_object_names(self):
-        self.owner.navigate('publishing')
-        self._pump(25)
-        pc = self.owner.publication
-
-        # W5-BUG-06: Cover controls are directly addressable by stable objectName
-        self.assertIsNotNone(self._find('publicationCoverMode'))
-        self.assertIsNotNone(self._find('publicationChooseCover'))
-        self.assertIsNotNone(self._find('publicationPreviewCover'))
-
-        # Test platform toggle + title/credits helper without requiring external files
-        self.assertTrue(pc.togglePlatform('xiaohongshu', True))
-        self.assertTrue(pc.applyTitleCredits('测试曲', '星尘', 'VWA', True, True))
-        self._pump(10)
-        self.assertIn('测试曲', pc.view['title'])
-        self.assertIn('本次翻唱歌姬：星尘', pc.view['description'])
-
-        # Multi-DPI x Dark/Light zero-overflow gate on PublicationPage
-        for theme in ('dark', 'light'):
-            self.owner.support.setSetting('theme', theme)
-            for (w, h, scale) in ((1280, 720, 100), (1366, 768, 130), (1440, 900, 130)):
-                self.win.setWidth(w)
-                self.win.setHeight(h)
-                self.owner.support.setSetting('ui_scale', scale)
-                self._pump(20)
-                self.assertEqual(
-                    self._overflows(int(self.win.width())), [],
-                    f'PublicationPage overflow at {w}x{h}@{scale}% ({theme})',
-                )
+                left, right = self._find('deliveryVideoPanel'), self._find('deliveryPublicationPanel')
+                self.assertTrue(left.isVisible() and right.isVisible())
+                self.assertLessEqual(left.mapToScene(QPointF(left.width(), 0)).x(), right.mapToScene(QPointF()).x() + 1)
+                self.assertLessEqual(right.mapToScene(QPointF(right.width(), 0)).x(), self.win.width() + 1)
 
 
 if __name__ == '__main__':

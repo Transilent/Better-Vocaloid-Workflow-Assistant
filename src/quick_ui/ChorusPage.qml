@@ -983,6 +983,7 @@ Rectangle {
     }
     UiDialog {
         id: exportOptions
+        objectName: "chorusExportOptions"
         parent: Overlay.overlay; anchors.centerIn: parent
         theme: page.theme; modal: true
         title: page.t("导出修后分轨 WAV")

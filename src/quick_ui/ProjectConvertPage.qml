@@ -300,6 +300,7 @@ Rectangle {
                     color: page.view.error ? page.theme.error : page.theme.muted
                     font.pixelSize: 12; elide: Text.ElideRight
                     textFormat: Text.PlainText
+                    objectName: "convertFooterNotice"
                     text: !page.view.runtimeAvailable ? page.t("完整安装后即可转换工程。")
                         : page.view.busy ? page.t("正在处理工程…")
                         : page.view.error ? page.t("未能处理此工程，请检查文件格式后重试。") : String(page.view.notice || "")
