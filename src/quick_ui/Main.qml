@@ -1011,7 +1011,7 @@ ApplicationWindow {
     }
     GlobalDropOverlay {
         theme: window.tokens; controller: window.controller
-        z: window.sameSection(window.controller.route, "video_mixdown") ? -1 : 0
+        z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
     UiToastStack { theme: window.tokens; controller: window.controller }
 

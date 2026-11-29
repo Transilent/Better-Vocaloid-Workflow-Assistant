@@ -477,9 +477,36 @@ class _ExactDelayedProcessor(audition._DelayedProcessor):
         )
 
 
+def _track_room_plugin(pedalboard, sample_rate, room, decay, low, high):
+    size, damping = {'small': (.26, .64), 'wide': (.82, .42), 'plate': (.58, .25)}[room]
+    return pedalboard.Pedalboard([
+        pedalboard.HighpassFilter(cutoff_frequency_hz=low),
+        pedalboard.LowpassFilter(cutoff_frequency_hz=min(high, sample_rate * .46)),
+        pedalboard.Reverb(room_size=min(.99, size * (.60 + .7 * decay)),
+                          damping=damping, wet_level=1., dry_level=0., width=.9),
+    ])
+
+
+def measure_track_reverb(room, decay, delay, low, high, sample_rate, cache_root):
+    """Measure an independent copy of the selected track's actual effects."""
+    from types import SimpleNamespace
+    import numpy
+
+    pedalboard = load_pedalboard() or nodes.ScientificEffects()
+    kernel = lambda: _track_room_plugin(pedalboard, sample_rate, room, decay, low, high)
+    measured = _measure_reverb_edc_chunked(
+        pedalboard, SimpleNamespace(reverb_profile=room), sample_rate, cache_root, numpy, delay,
+        kernel=kernel, extra_signature={'scope': 'track', 'decay': decay, 'low': low, 'high': high,
+                                        'backend': 'scipy' if isinstance(pedalboard, nodes.ScientificEffects)
+                                        else 'pedalboard'},
+    )
+    return {**measured, 'available': True}
+
+
 def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
                                sample_rate: int, cache_root: Path,
-                               numpy: Any, predelay_ms: float) -> dict[str, Any]:
+                               numpy: Any, predelay_ms: float, *, kernel=None,
+                               extra_signature=None) -> dict[str, Any]:
     """Measure the configured kernel using bounded 4096-frame native calls.
 
     This belongs to the isolated DSP worker's control path, never the GUI or
@@ -489,6 +516,8 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
     signature = audition._edc_signature(
         settings.reverb_profile, predelay_ms, sample_rate
     )
+    if extra_signature:
+        signature.update(extra_signature)
     key = audition._edc_key(signature)
     digest = hashlib.sha256(
         json.dumps(signature, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -504,17 +533,12 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
     if cached is not None:
         cached["cache_hit"] = True
         return cached
-    if not hasattr(pedalboard, "Reverb"):
-        raise MixdownError("当前 Pedalboard 缺少 Reverb，无法测量 EDC。")
-    room_size, damping = {
-        "small": (0.25, 0.65),
-        "natural": (0.58, 0.52),
-        "wide": (0.82, 0.42),
-    }[settings.reverb_profile]
-    reverb = pedalboard.Reverb(
-        room_size=room_size, damping=damping,
-        wet_level=1.0, dry_level=0.0, width=0.9,
-    )
+    if kernel is None:
+        room_size, damping = {"small": (.25, .65), "natural": (.58, .52), "wide": (.82, .42)}[settings.reverb_profile]
+        reverb = pedalboard.Reverb(room_size=room_size, damping=damping,
+                                  wet_level=1., dry_level=0., width=.9)
+    else:
+        reverb = kernel()
     predelay_frames = nodes._predelay_frames(predelay_ms, sample_rate)
     frames = max(
         64, predelay_frames + int(round(
@@ -909,13 +933,7 @@ class VocalBus:
                     ) if active else None)
                     gates.append((10. ** (gate / 20.), nodes._Envelope(self.sample_rate, .012)) if gate > -80. else None)
                     if wet > 0.:
-                        size, damping = {'small': (.26, .64), 'wide': (.82, .42), 'plate': (.58, .25)}[room]
-                        plugin = self._pedalboard.Pedalboard([
-                            self._pedalboard.HighpassFilter(cutoff_frequency_hz=low),
-                            self._pedalboard.LowpassFilter(cutoff_frequency_hz=min(high, self.sample_rate * .46)),
-                            self._pedalboard.Reverb(room_size=min(.99, size * (.60 + .7 * decay)),
-                                                    damping=damping, wet_level=1., dry_level=0., width=.9),
-                        ])
+                        plugin = _track_room_plugin(self._pedalboard, self.sample_rate, room, decay, low, high)
                         track_rooms.append(_ExactDelayedProcessor(
                             plugin, nodes._predelay_frames(delay, self.sample_rate), self.channels, self._numpy,
                         ))

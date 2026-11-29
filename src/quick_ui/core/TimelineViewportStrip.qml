@@ -95,7 +95,11 @@ Item {
         anchors.rightMargin: Math.round(5 * strip.theme.scale)
         anchors.verticalCenter: rail.verticalCenter
         visible: strip.enabled && width > 0
-        text: strip.rangeText
+        text: width >= 116 ? strip.rangeText : strip.rangeStart + "\n" + strip.rangeEnd
+        HoverHandler { id: rangeHover }
+        ToolTip.visible: rangeHover.hovered
+        ToolTip.delay: 500
+        ToolTip.text: strip.rangeText
         color: strip.theme.muted
         font.family: strip.theme.monoFont
         font.pixelSize: Math.max(12, Math.round(12 * strip.theme.scale))

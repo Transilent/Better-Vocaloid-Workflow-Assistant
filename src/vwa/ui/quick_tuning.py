@@ -127,6 +127,7 @@ class QuickTuning(QObject):
         self._dirty = False
         self._draft_conflict = None
         self._draft_review = None
+        self._owned_recovery_marker = None
         self._drafts = TuningState(self.root)
         self._library = PresetStore(self.root / 'user-presets')
         self._presets = {}
@@ -287,6 +288,21 @@ class QuickTuning(QObject):
     def _flush_draft(self):
         return self._autosave.flush()
 
+    def _recovery_marker(self, project, job, source):
+        key = engine.digest([str(Path(source or project.project['path']).resolve()).casefold(),
+                             str(Path(job).resolve()).casefold() if job else '', project.sha256])[:24]
+        return self.root / 'cache/tuning-recovery' / f'{key}.json'
+
+    def _clear_recovery_marker(self, marker):
+        if marker is None:
+            return
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning('Could not clear the tuning recovery marker', exc_info=True)
+        if marker == self._owned_recovery_marker:
+            self._owned_recovery_marker = None
+
     def _save_current_tuning(self):
         if not self._dirty or not self.project:
             return True
@@ -296,6 +312,13 @@ class QuickTuning(QObject):
             _LOG.exception('Could not save tuning edits')
             return False
         self._draft_revision, self._dirty = saved['revision'], False
+        marker = self._recovery_marker(self.project, self.job, self._display_source)
+        if marker != self._owned_recovery_marker:
+            try:
+                atomic_json(marker, {'source': self.project.sha256})
+                self._owned_recovery_marker = marker
+            except OSError:
+                _LOG.warning('Could not mark tuning changes for recovery', exc_info=True)
         return True
 
     def _dirty_draft(self, *, invalidate=True, keep_style=False):
@@ -1120,12 +1143,30 @@ class QuickTuning(QObject):
         self.reloadLatestDraft()
 
     @Slot(bool)
-    def resolveDraftRecovery(self, _use_local):
-        self.reloadLatestDraft()
+    def resolveDraftRecovery(self, use_local):
+        review = self._draft_review
+        if not review or not self.project:
+            return
+        self._draft_review = None
+        self._clear_recovery_marker(review['marker'])
+        if use_local:
+            self._adopt_draft(review['stored'])
+            self._select_saved_tracks()
+            self._left, self._span = _session_store.initial_viewport(self.project, self._active)
+            self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
+            self._reference_points = []
+            if self._studio_active and self._studio_reference:
+                self._measure_reference(self._studio_reference)
+            self._schedule_studio_curves()
+            self._studio_notice = tr('已恢复上次自动保存的调音编辑。')
+            self.tracksChanged.emit()
+            self.regionsChanged.emit()
+            self._update_notes()
+        self.changed.emit()
 
     @Slot()
     def dismissDraftReview(self):
-        pass
+        self.resolveDraftRecovery(False)
 
     @Slot()
     def reloadLatestDraft(self):
@@ -1161,6 +1202,21 @@ class QuickTuning(QObject):
 
     def _install_loaded(self, value, *, job, artifact, display_source, reload_session):
         project, stored, old_draft, session, receipt, warning = value
+        marker = self._recovery_marker(project, job, display_source)
+        was_ours = marker == self._owned_recovery_marker
+        if not was_ours:
+            self._clear_recovery_marker(self._owned_recovery_marker)
+        review = None
+        if stored.get('data') and not was_ours and marker.is_file():
+            draft = stored['data']
+            options = draft['options']
+            review = {'marker': marker, 'stored': stored, 'summary': {
+                'notes': len(options.get('note_edits', [])),
+                'curves': len(options.get('pitch_strokes', []))
+                    + len(draft.get('studio', {}).get('expression_gestures', [])),
+                'phrases': len(draft['regions']),
+            }}
+            stored = {'data': None, 'revision': None}
         previous = old_draft['data']
         payload = stored['data']
         project = _draft_projection(project, payload)
@@ -1171,6 +1227,7 @@ class QuickTuning(QObject):
         self._session_warning = warning
         self._saved_copy = ''
         self._adopt_draft(stored)
+        self._draft_review = review
         self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
         self._studio_notice = ''
         self._reference_points = []
@@ -1227,7 +1284,7 @@ class QuickTuning(QObject):
 
     @property
     def _editing_blocked(self):
-        return bool(self.worker.kind or self._draft_conflict)
+        return bool(self.worker.kind or self._draft_conflict or self._draft_review)
 
     def _resume(self, session):
         if self.worker.kind or not self._flush_draft():
@@ -1288,6 +1345,8 @@ class QuickTuning(QObject):
         if source:
             self._load(source, str(song or ''))
         elif self._flush_draft():
+            self._clear_recovery_marker(self._owned_recovery_marker)
+            self._draft_review = None
             self.project, self.job, self.artifact = None, '', None
             self.session, self.candidate = None, None
             self._display_source = self._saved_copy = ''
@@ -1298,6 +1357,16 @@ class QuickTuning(QObject):
             self._history.clear()
             self.state = 'idle'
             self.changed.emit()
+
+    @Slot('QVariantList', result=bool)
+    def canDropProject(self, urls):
+        if self.worker.kind or len(urls) != 1:
+            return False
+        url = urls[0] if isinstance(urls[0], QUrl) else QUrl(str(urls[0]))
+        if not url.isLocalFile():
+            return False
+        path = Path(url.toLocalFile())
+        return path.suffix.casefold() in workflow.TUNING_SUFFIXES and path.is_file()
 
     @Slot(QUrl)
     def chooseProject(self, url):
@@ -2577,8 +2646,12 @@ class QuickTuning(QObject):
         self._command('preset', '正在处理本机预设库…', work, finish)
 
     def close(self):
-        self._flush_draft()
+        if self._flush_draft():
+            self._clear_recovery_marker(self._owned_recovery_marker)
         self._autosave.cancel()
+        watched = self._editor_watch.files() + self._editor_watch.directories()
+        if watched:
+            self._editor_watch.removePaths(watched)
         self._curve_timer.stop()
         self._curve_worker.close()
         if getattr(self, '_reference_worker', None):
@@ -2736,7 +2809,7 @@ def build_view(
         'previewSummary': summary,
         'draftConflict': draft_conflict or '',
         'draftFolder': file_url_fn(str(drafts_root)),
-        'draftReview': {},
+        'draftReview': draft_review['summary'] if draft_review else {},
         'legacyDraft': ({
             'summary': tr('发现 {count} 个旧版全轨片段。转换后会另存逐轨草稿。')
                 .format(count=len(legacy['style_regions'])),

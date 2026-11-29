@@ -565,7 +565,7 @@ Rectangle {
                                         Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
                                         text: decayGraph.points.length
                                             ? page.t("混响尾音 · 0 至 −60 dB") + " · " + decayGraph.points[decayGraph.points.length - 1].seconds.toFixed(2) + " s"
-                                            : page.t("开启混响并试听后，这里会显示实测的衰减曲线。")
+                                            : page.t("提高干湿比后，这里会显示当前轨混响的实测衰减。")
                                     }
                                     FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
                                     FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }

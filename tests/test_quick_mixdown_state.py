@@ -44,6 +44,23 @@ class MixdownWorkspaceStateTests(unittest.TestCase):
         state.set_source('instrumental', self.backing)
         return state
 
+    def test_track_reverb_measures_selected_room_and_predelay(self):
+        from unittest.mock import patch
+
+        from vwa.mixdown.mixdown_bus import measure_track_reverb
+
+        with patch('vwa.mixdown.mixdown_bus.load_pedalboard', return_value=None):
+            short = measure_track_reverb('small', .35, 0., 20., 11000., 16000, self.root)
+            long = measure_track_reverb('plate', .8, 25., 120., 5000., 16000, self.root)
+            again = measure_track_reverb('plate', .8, 25., 120., 5000., 16000, self.root)
+        curve = reverb_curve_from_telemetry({'reverb': {'kernel_edc': long}})
+        self.assertGreater(len(curve), 20)
+        self.assertEqual(curve[0]['db'], 0.)
+        self.assertLess(curve[-1]['db'], -30.)
+        self.assertNotEqual(short['edc_db'], long['edc_db'])
+        self.assertTrue(again['cache_hit'])
+        self.assertEqual(again['edc_db'], long['edc_db'])
+
     def test_gr_history_keeps_only_measured_peaks_and_resets_at_discontinuity(self):
         packet = {'schema': TELEMETRY_SCHEMA, 'status': 'ready', 'source': 'realtime_dsp',
                   'position_ms': 152, 'history_epoch': 3, 'parameter_revision': 4,

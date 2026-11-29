@@ -103,6 +103,10 @@ class QuickMixdown(QObject):
                                       journal=getattr(parent, 'journal', None))
         self._alignment_lane = WorkerLane(self, 'vwa-mixdown-waveform',
                                           journal=getattr(parent, 'journal', None))
+        self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room')
+        self._studio_id = ''
+        self._studio_reverb_key = None
+        self._studio_reverb_curve = []
         self._waveforms = {}
         self._waveform_errors = {}
         self._alignment = {'status': 'empty', 'durations': {}, 'errors': {}}
@@ -359,7 +363,8 @@ class QuickMixdown(QObject):
 
     @Property('QVariantList', notify=reverbCurveChanged)
     def reverbCurve(self):
-        return copy.deepcopy(self._reverb_curve)
+        curve = self._studio_reverb_curve if self._studio_id else self._reverb_curve
+        return copy.deepcopy(curve)
 
     @Property('QVariantList', notify=presetsChanged)
     def presets(self):
@@ -646,6 +651,38 @@ class QuickMixdown(QObject):
             self._eq_timer.start()
         if changed:
             self.viewChanged.emit()
+        self._refresh_studio_reverb()
+
+    def _studio_reverb_config(self):
+        if self._closed or self._state.analysis != 'reverb' or self._state.selection == 'A':
+            return None
+        track = next((row for row in self._tracks if row['id'] == self._studio_id), {})
+        effect = track.get('fx', {})
+        if not effect or track['bypass'] or effect['wet'] <= 0:
+            return None
+        return (*(effect[key] for key in ('room', 'decay', 'predelay', 'lowCut', 'highCut')),
+                self._state.sample_rate)
+
+    def _refresh_studio_reverb(self):
+        config = self._studio_reverb_config()
+        if config == self._studio_reverb_key or self._reverb_lane.kind:
+            return
+        self._studio_reverb_key = config
+        if self._studio_reverb_curve:
+            self._studio_reverb_curve = []
+            self.reverbCurveChanged.emit()
+        if config is None:
+            return
+        from vwa.mixdown.mixdown_bus import measure_track_reverb
+        cache = self._cache_dir or ROOT / 'cache/mixdown-preview'
+
+        def finish(value, error):
+            if not self._closed and config == self._studio_reverb_config() and error is None:
+                self._studio_reverb_curve = reverb_curve_from_telemetry({'reverb': {'kernel_edc': value}})
+                self.reverbCurveChanged.emit()
+            self._refresh_studio_reverb()
+
+        self._reverb_lane.start('mixdown-room', lambda *_: measure_track_reverb(*config, cache), finish)
 
     def _preview_loop_range_ms(self, duration=None):
         total = (self._player.duration() if duration is None and self._player is not None
@@ -1321,7 +1358,10 @@ class QuickMixdown(QObject):
 
     @Slot(str)
     def selectStudioTrack(self, identifier):
-        self._studio_id = identifier
+        if identifier != self._studio_id:
+            self._studio_id = identifier
+            self._refresh_studio_reverb()
+            self.reverbCurveChanged.emit()
 
     @Slot(str)
     def resetStudioClip(self, identifier):
@@ -2027,6 +2067,7 @@ class QuickMixdown(QObject):
         self._support_lane.close()
         self._match_lane.close()
         self._alignment_lane.close()
+        self._reverb_lane.close()
         if self._preview is not None:
             try:
                 self._preview.release()

@@ -162,9 +162,11 @@ UiDialog {
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                     }
-                    Text {
-                        text: "→"
-                        color: dialog.theme.muted
+                    UiIcon {
+                        glyph: "arrow_right"
+                        tint: dialog.theme.muted
+                        Layout.preferredWidth: 15
+                        Layout.preferredHeight: 15
                         Accessible.ignored: true
                     }
                     TextField {

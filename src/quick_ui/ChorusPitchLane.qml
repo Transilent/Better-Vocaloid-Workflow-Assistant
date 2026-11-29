@@ -628,7 +628,7 @@ CoreTimelineCanvas {
                     if (Math.abs(n.offsetCents) >= 0.5)
                         msg += "  (" + (n.offsetCents > 0 ? "+" : "") + Math.round(n.offsetCents) + "¢)"
                     if (n.scorePitch >= 0)
-                        msg += "  →  " + lane.noteName(n.scorePitch) + (n.scoreLyric ? " " + n.scoreLyric : "")
+                        msg += " · " + lane.t("参考音符") + " " + lane.noteName(n.scorePitch) + (n.scoreLyric ? " " + n.scoreLyric : "")
                     else if (n.matchReason && !n.reviewReason)
                         msg += "  ·  " + lane.t(n.matchReason)
                     return msg
