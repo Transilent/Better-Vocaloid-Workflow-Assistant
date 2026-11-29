@@ -75,7 +75,7 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
                 seed_modules.add('quick_chorus')
                 direct_tests.add('test_chorus_workbench.py')
             elif 'tuning' in name or 'workshop' in name:
-                seed_modules.update({'quick_tuning', 'quick_workshop'})
+                seed_modules.update({'quick_tuning', 'quick_style_board'})
             elif 'mixdown' in name:
                 seed_modules.add('quick_mixdown')
                 direct_tests.add('test_quick_mixdown_state.py')

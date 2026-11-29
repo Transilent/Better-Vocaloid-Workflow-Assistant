@@ -72,7 +72,7 @@ def can_cancel(kind: str) -> bool:
         return False
     return (kind in ('component', 'preparation', 'update-download', 'mixdown-export',
                      'mixdown-install', 'mixdown-support-probe') or kind in _CANCELLABLE_TUNING
-            or kind.startswith(('calibration-', 'workshop-', 'video-', 'publication-', 'chorus-', 'convert-')))
+            or kind.startswith(('delivery-', 'style-board-', 'chorus-', 'convert-')))
 
 
 def component_result(request, stop, send):
@@ -285,13 +285,13 @@ def validate_independent_mix_candidate(path: str, sha256: str, video_view: dict[
     candidate = Path(path).expanduser().resolve()
     expected = str(sha256 or '').strip().lower()
     if not candidate.is_file() or not expected:
-        raise ValueError('独立 Mixdown 文件或摘要无效。')
-    current = str(video_view.get('mixdown') or '')
+        raise ValueError('找不到这份混音文件，请重新导出。')
+    current = str(video_view.get('mix_audio_path', video_view.get('mixdown')) or '')
     current_path = Path(current).expanduser().resolve() if current else None
     if video_view.get('job'):
-        raise ValueError('视频页仍关联任务；请先回到任务与结果切换输入，未覆盖现有 Mixdown。')
+        raise ValueError('交付页正在使用当前歌曲。请在交付页手动选择要使用的混音。')
     if current_path is not None and current_path != candidate:
-        raise ValueError('视频页已选择另一份 Mixdown；为避免覆盖，请先在视频页处理现有输入。')
+        raise ValueError('交付页已有另一份混音。请在交付页手动更换。')
     return candidate, expected
 
 
@@ -299,20 +299,20 @@ def verify_independent_mix_work(candidate: Path, expected: str, stop) -> str:
     from vwa.app.common import file_hash
 
     if not candidate.is_file():
-        raise ValueError('独立 Mixdown 已不存在，请从简易混音重新导出。')
+        raise ValueError('找不到这份混音文件，请从混音页重新导出。')
     if file_hash(candidate, check=stop.is_set) != expected:
-        raise ValueError('独立 Mixdown 在交接前发生变化，请重新导出。')
+        raise ValueError('混音文件已更改，请重新导出。')
     return str(candidate)
 
 
 def validate_independent_mix_commit(verified: str, video_view: dict[str, Any]) -> Path:
-    current = str(video_view.get('mixdown') or '')
+    current = str(video_view.get('mix_audio_path', video_view.get('mixdown')) or '')
     current_path = Path(current).expanduser().resolve() if current else None
     target = Path(verified).resolve()
     if video_view.get('job'):
-        raise ValueError('视频页在交接期间关联了任务；本次未覆盖 Mixdown。')
+        raise ValueError('交付页已切到一首歌曲，原混音已保留。')
     if current_path is not None and current_path != target:
-        raise ValueError('视频页在交接期间选择了另一份 Mixdown；本次未覆盖。')
+        raise ValueError('交付页已选中另一份混音，原混音已保留。')
     return target
 
 

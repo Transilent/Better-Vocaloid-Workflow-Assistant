@@ -102,6 +102,41 @@ def make_profile(root):
 
 
 class TuningWorkflowTests(unittest.TestCase):
+    def test_ustx_expression_and_pronunciation_write_native_fields(self):
+        from vwa.formats.ustx_adapter import encode
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import paint_studio_expression, read_source
+
+        score = {
+            'ustx_version': '0.10', 'resolution': 480,
+            'tempos': [{'position': 0, 'bpm': 120}],
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tracks': [{'track_name': 'Lead', 'singer': 'A'}],
+            'expressions': {key: {'abbr': key, 'type': 'Curve', 'min': -100, 'max': 100, 'default_value': 0}
+                            for key in ('brec', 'tenc')},
+            'voice_parts': [{'track_no': 0, 'position': 480, 'duration': 960, 'notes': [
+                {'position': 0, 'duration': 720, 'tone': 60, 'lyric': '風'},
+                {'position': 720, 'duration': 240, 'tone': 62, 'lyric': '声',
+                 'phoneme_overrides': [{'index': 0, 'phoneme': 'ko', 'offset': 0}]},
+            ]}],
+        }
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP) as folder:
+            source = Path(folder) / 'test.ustx'
+            source.write_bytes(encode(score, b''))
+            parsed = read_source(source).data
+            notes = ProjectNotes.load(source)
+            editable, protected = list(notes.notes)
+            editor = notes.score_editor
+            self.assertNotIn('pronunciation', editor.targets[protected].fields)
+            updated, _ = editor.materialize(parsed, [{'note_id': editable, 'pronunciation': 'k a z e'}])
+            gestures = [{'track': 0, 'channel': channel, 'tool': 'draw', 'points': [[.6, .4], [.8, .8]]}
+                        for channel in ('loudness', 'tension', 'breathiness')]
+            part = paint_studio_expression(updated, 'ustx', gestures)['voice_parts'][0]
+            self.assertEqual(part['notes'][0]['lyric'], '風 [k a z e]')
+            self.assertEqual(part['notes'][1], parsed['voice_parts'][0]['notes'][1])
+            self.assertEqual({curve['abbr'] for curve in part['curves']}, {'dyn', 'brec', 'tenc'})
+            self.assertTrue(all(curve['xs'][0] > 0 for curve in part['curves']))
+
     def test_native_expression_gestures_preserve_unrelated_curves(self):
         from vwa.tuning.tuning_workflow import normalize_expression_gestures, paint_studio_expression
 

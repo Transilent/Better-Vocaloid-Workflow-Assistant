@@ -677,13 +677,13 @@ Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
             visible: page.tab === 1
             active: page.tab === 1
-            sourceComponent: StyleWorkshop { theme: page.theme; controller: page.studio.workshop }
+            sourceComponent: StyleWorkshop { theme: page.theme; controller: page.controller.styleBoard }
         }
     }
 
     function openExtractedStyle() {
         studio.setTuningTab(1)
-        studio.workshop.addBoardSelection()
+        controller.styleBoard.addBoardSelection()
     }
     Shortcut { sequences: ["V", "1"]; enabled: roll.activeFocus; onActivated: page.tool("note") }
     Shortcut { sequences: ["B", "2"]; enabled: roll.activeFocus; onActivated: page.tool("draw") }

@@ -8,12 +8,11 @@ UiDialog {
     function vwaTr(message) {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
     }
-    objectName: lyricPurpose === "subtitles" ? "subtitleSourcesDialog" : "preparationSourcesDialog"
+    objectName: "preparationSourcesDialog"
     required property QtObject controller
     signal componentsRequested()
     signal lyricQuerySubmitted(string query)
     property string pane: "lyrics"
-    property string lyricPurpose: "preparation"
     property string selectedSong: ""
     property string selectedJob: ""
     readonly property var view: controller.view
@@ -25,8 +24,6 @@ UiDialog {
     padding: Math.round(15 * theme.scale)
 
     function openPane(name, initialQuery) {
-        if (name === "lyrics" && !controller.selectLyricPurpose(lyricPurpose))
-            return
         pane = name
         if (name === "lyrics" && initialQuery !== undefined)
             keyword.text = initialQuery.trim()
@@ -238,7 +235,7 @@ UiDialog {
             UiButton {
                 objectName: "applyNeteaseLyrics"
                 theme: dialog.theme
-                text: dialog.lyricPurpose === "subtitles" ? dialog.vwaTr("采用字幕时间轴") : dialog.vwaTr("填入主唱歌词")
+                text: dialog.vwaTr("填入主唱歌词")
                 primary: true
                 visible: dialog.pane === "lyrics"
                 enabled: !dialog.view.busy && dialog.view.canApply

@@ -266,10 +266,6 @@
       "source": "src/vwa/ui/quick_mixdown_player.py"
     },
     {
-      "file": "src/vwa/ui/quick_workshop.py",
-      "source": "src/vwa/ui/quick_workshop.py"
-    },
-    {
       "file": "src/vwa/ui/quick_preparation_sources.py",
       "source": "src/vwa/ui/quick_preparation_sources.py"
     },
@@ -278,24 +274,16 @@
       "source": "src/vwa/ui/quick_tuning.py"
     },
     {
+      "file": "src/vwa/ui/quick_style_board.py",
+      "source": "src/vwa/ui/quick_style_board.py"
+    },
+    {
       "file": "src/vwa/ui/quick_media_handoff.py",
       "source": "src/vwa/ui/quick_media_handoff.py"
     },
     {
-      "file": "src/vwa/ui/quick_publication.py",
-      "source": "src/vwa/ui/quick_publication.py"
-    },
-    {
       "file": "src/vwa/delivery/publication_draft_service.py",
       "source": "src/vwa/delivery/publication_draft_service.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_subtitles.py",
-      "source": "src/vwa/ui/quick_subtitles.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_video.py",
-      "source": "src/vwa/ui/quick_video.py"
     },
     {
       "file": "src/quick_ui/DeliveryPage.qml",

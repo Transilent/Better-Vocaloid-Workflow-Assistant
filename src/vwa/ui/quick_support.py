@@ -276,14 +276,9 @@ class QuickSupport(QObject):
         except (AttributeError, RuntimeError, TypeError):
             pass
         try:
-            if _view_busy(self._loaded_panel('video')):
-                add('视频处理')
-        except (AttributeError, RuntimeError, TypeError):
-            pass
-        try:
-            publication = self._loaded_panel('publication')
-            if _view_busy(publication):
-                add('发布准备')
+            delivery = self._loaded_panel('delivery')
+            if _view_busy(delivery) and str(delivery.worker.kind).startswith('delivery-'):
+                add('交付')
         except (AttributeError, RuntimeError, TypeError):
             pass
         return tuple(names)

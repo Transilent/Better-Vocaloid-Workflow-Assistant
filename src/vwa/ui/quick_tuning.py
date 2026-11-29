@@ -1,6 +1,7 @@
 """Application-owned Quick tuning workflow. QML observes state and sends commands."""
 
 from copy import deepcopy
+from functools import cached_property
 import json
 import logging
 import math
@@ -409,6 +410,15 @@ class QuickTuning(QObject):
     @Property(QObject, constant=True)
     def studio(self):
         return self.parent()
+
+    @cached_property
+    def _style_board(self):
+        from vwa.ui.quick_style_board import QuickStyleBoard
+        return QuickStyleBoard(self)
+
+    @Property(QObject, constant=True)
+    def styleBoard(self):
+        return self._style_board
 
     @Slot()
     def activateStudio(self):

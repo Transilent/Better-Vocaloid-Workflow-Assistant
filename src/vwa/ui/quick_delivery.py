@@ -146,15 +146,20 @@ class QuickDelivery(QObject):
             self.inspect()
 
     def accept_handoff(self, route, job, rows):
+        if self.worker.kind or not rows:
+            return False
         if job and self.job != str(job):
             try:
                 self.bridge.songs._set_job(job, persist=True)
             except (OSError, ValueError):
-                return
+                return False
         if route == 'video_mixdown':
+            self.info = {}
+            self._probed = ''
             self._change(mix_audio_path=rows[0]['path'], **({'video_path': rows[1]['path']} if len(rows) > 1 else {}))
         else:
             self._change(last_mp4_path=rows[0]['path'])
+        return True
 
     @Slot()
     def inspect(self):

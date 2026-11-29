@@ -640,8 +640,8 @@ ApplicationWindow {
         Connections {
             target: pageLoader.item
             ignoreUnknownSignals: true
-            function onSubtitleRequested() { window.openSubtitles() }
-            function onWorkshopRequested(pane) { window.controller.openTuningWorkshop(pane) }
+
+
             function onTaskVideoRequested() { window.go("results") }
         }
     }
