@@ -14,6 +14,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from uuid import uuid4
+
+from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config, app_path
 
 XIAOHONGSHU = 'xiaohongshu'
@@ -93,6 +96,88 @@ def source_draft(job):
         raise SourceInfoError("来源简介无法读取。请重新选择来源任务，或重新读取本家 BV 资料。") from exc
 
 
+def cached_source_info(job):
+    try:
+        return read_source_info(job)
+    except (OSError, ValueError):
+        return {}
+
+
+def get_bilibili_reference(bv, job='', saved=None):
+    info = saved if isinstance(saved, dict) and saved.get('bvid') == bv else {}
+    if not info and job:
+        cached = cached_source_info(job)
+        if cached.get('bvid') == bv:
+            info = cached
+    if not info:
+        from vwa.preparation.bilibili_session import fetch_view
+        info = fetch_view(bv, {'use_login': False})
+    if info.get('bvid') != bv or not isinstance(info.get('title'), str):
+        raise ValueError('本家资料不完整，请核对 BV 号。')
+    owner = info.get('owner')
+    return {'bvid': bv, 'title': info['title'], 'desc': str(info.get('desc') or ''),
+            'owner': {'name': str(owner.get('name') or '')} if isinstance(owner, dict) else {'name': ''},
+            'pic': str(info.get('pic') or '')}
+
+
+def reference_text(info):
+    return '\n'.join(filter(None, (
+        f"本家视频：{info['title']}",
+        f"原 UP：{info['owner']['name']}" if info['owner']['name'] else '',
+        f"https://www.bilibili.com/video/{info['bvid']}/",
+        f"本家简介：\n{info['desc']}" if info['desc'] else '',
+    )))
+
+
+DELIVERY_TITLE_LIMITS = {'bilibili': 80, 'xiaohongshu': 20, 'general': 120}
+
+
+def publication_text(draft):
+    title = draft['title'].strip()
+    description = draft['description'].strip()
+    if draft['ai_declaration']:
+        description = '\n\n'.join(filter(None, (description, '本作品包含 AI 合成歌声。')))
+    tags = draft['tags']
+    tag_line = (' '.join(f'#{tag}' for tag in tags) if draft['platform'] == 'xiaohongshu'
+                else '、'.join(tags))
+    return '\n\n'.join(filter(None, (title, description, tag_line)))
+
+
+def build_pack(job, draft, stop):
+    video = Path(draft['last_mp4_path'])
+    cover = Path(draft['cover_path']) if draft['cover_path'] else None
+    title = draft['title'].strip()
+    if not title or len(title) > DELIVERY_TITLE_LIMITS[draft['platform']]:
+        raise ValueError('请填写长度符合当前平台要求的作品标题。')
+    if not video.is_file():
+        raise ValueError('请先封装导出 MP4。')
+    if cover and not cover.is_file():
+        raise ValueError('封面已移动，请重新选择图片。')
+    if stop.is_set():
+        raise InterruptedError
+    parent = Path(job)
+    bundle = parent / '交付发布包'
+    if bundle.exists():
+        bundle = parent / f'交付发布包-{uuid4().hex[:8]}'
+    with resilient_tempdir(parent, '.delivery-') as staging:
+        contents = staging / 'pack'
+        contents.mkdir()
+        shutil.copy2(video, contents / video.name)
+        if cover:
+            image = contents / ('cover' + cover.suffix.lower())
+            shutil.copy2(cover, image)
+        else:
+            image = contents / 'cover.jpg'
+            extract_cover(video, image, 0)
+        if draft['platform'] == 'bilibili':
+            prepare_bilibili_covers(contents, image=image, named_variants=True)
+        (contents / '发布文案.txt').write_text(publication_text(draft) + '\n', encoding='utf-8-sig')
+        if stop.is_set():
+            raise InterruptedError
+        contents.rename(bundle)
+    return bundle
+
+
 def validate_content(content, platform, *, require_ai=False):
     if platform not in PUBLICATION_LIMITS:
         raise ValueError("未知发布平台。")
@@ -111,10 +196,10 @@ def validate_content(content, platform, *, require_ai=False):
             raise ValueError(AI_REQUIRED)
 
 
-def prepare_bilibili_covers(bundle):
+def prepare_bilibili_covers(bundle, *, image=None, named_variants=False):
     """Keep the source JPEG and fit it into each required ratio without cropping."""
     bundle = Path(bundle)
-    image = bundle / "cover.jpg"
+    image = bundle / "cover.jpg" if image is None else Path(image)
     probe = subprocess.run([load_config()["ffmpeg"], "-hide_banner", "-i", str(image)],
                            capture_output=True, encoding="utf-8", errors="replace", timeout=30,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -125,7 +210,7 @@ def prepare_bilibili_covers(bundle):
     variants = {"policy": "contain"}
     for ratio, w, h, filename in (("4:3", 1440, 1080, "cover-bilibili-4-3.jpg"),
                                   ("16:9", 1920, 1080, "cover-bilibili-16-9.jpg")):
-        if width * h == height * w:
+        if not named_variants and width * h == height * w:
             destination, actual_w, actual_h = image, width, height
         else:
             destination, actual_w, actual_h = bundle / filename, w, h

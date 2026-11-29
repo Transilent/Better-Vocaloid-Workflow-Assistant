@@ -23,6 +23,7 @@ STAGES = {
     'mixdown': {'tracks': [], 'master': {'target_lufs': -14.0}, 'last_export_path': ''},
     'delivery': {'mix_audio_path': '', 'video_path': '', 'offset_ms': 0, 'cover_path': '',
                  'platform': 'bilibili', 'title': '', 'description': '', 'tags': [],
+                 'reference_bv': '', 'reference_info': {},
                  'ai_declaration': True, 'last_mp4_path': '', 'last_pack_dir': ''},
 }
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',

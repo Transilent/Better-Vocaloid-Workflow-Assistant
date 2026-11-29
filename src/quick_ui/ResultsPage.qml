@@ -35,11 +35,14 @@ Item {
     onVisibleChanged: if (!visible) checked = []
     readonly property int railWidth: Math.min(350, Math.max(225, Math.round(width * .29)))
 
-    function sizeGb(bytes) {
-        return bytes === undefined ? qsTr("正在计算")
-            : (bytes / (1024 * 1024 * 1024)).toFixed(bytes < 1073742 ? 8 : 3) + " GB"
+    function sizeText(bytes) {
+        if (bytes === undefined) return qsTr("正在计算")
+        if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB"
+        if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB"
+        const kb = Math.round(bytes / 1024)
+        return bytes > 0 && kb === 0 ? "< 1 KB" : kb + " KB"
     }
-    function saving(bytes) { return "(-" + sizeGb(bytes) + ")" }
+    function saving(bytes) { return "(-" + sizeText(bytes) + ")" }
     function mark(job, enabled) {
         checked = enabled ? checked.concat([job]) : checked.filter(id => id !== job)
     }
@@ -571,7 +574,7 @@ Item {
                     : qsTr("下列目录中的素材、成品和工程设置都将永久删除。")
             }
             Heading {
-                text: qsTr("可释放 %1").arg(page.sizeGb(cleanup.cacheOnly ? cleanup.total.cache : cleanup.total.bytes))
+                text: qsTr("可释放 %1").arg(page.sizeText(cleanup.cacheOnly ? cleanup.total.cache : cleanup.total.bytes))
                 color: cleanup.cacheOnly ? page.theme.text : page.theme.error
             }
             ScrollView {

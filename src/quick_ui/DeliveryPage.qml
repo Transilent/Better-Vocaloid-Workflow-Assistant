@@ -241,6 +241,12 @@ Item {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Action {
+                                        objectName: "deliveryOriginalCover"
+                                        text: qsTr("获取本家原始封面")
+                                        enabled: !!reference.text.trim() && !page.busy
+                                        onClicked: page.controller.fetchOriginalCover(reference.text)
+                                    }
+                                    Action {
                                         text: qsTr("从原视频取帧")
                                         enabled: page.hasVideo && !page.busy
                                         onClicked: {
@@ -301,6 +307,27 @@ Item {
                         ColumnLayout {
                             width: parent.width
                             spacing: 10
+                            Heading { text: qsTr("本家参考") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                UiTextField {
+                                    id: reference
+                                    objectName: "deliveryReference"
+                                    theme: page.theme
+                                    Layout.fillWidth: true
+                                    leadingGlyph: "link"
+                                    placeholderText: qsTr("粘贴本家 BV 号或链接")
+                                    text: page.draft.reference_bv || ""
+                                    onAccepted: readReference.clicked()
+                                }
+                                Action {
+                                    id: readReference
+                                    objectName: "deliveryReadReference"
+                                    text: qsTr("读取本家资料")
+                                    enabled: !!reference.text.trim() && !page.busy
+                                    onClicked: if (enabled) page.controller.readReference(reference.text)
+                                }
+                            }
                             Heading { text: qsTr("目标平台") }
                             UiSegmentedControl {
                                 objectName: "deliveryPlatforms"

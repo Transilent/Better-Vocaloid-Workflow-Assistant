@@ -1,64 +1,19 @@
 """The single-song delivery workflow used by the Quick workspace."""
 from pathlib import Path
-import shutil
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
+from vwa.app.common import ROOT, extract_bv
 from vwa.app.i18n import tr
+from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
 from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.mov'}
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg'}
-TITLE_LIMITS = {'bilibili': 80, 'xiaohongshu': 20, 'general': 120}
-
-
-def publication_text(draft):
-    title = draft['title'].strip()
-    description = draft['description'].strip()
-    if draft['ai_declaration']:
-        description = '\n\n'.join(filter(None, (description, '本作品包含 AI 合成歌声。')))
-    tags = draft['tags']
-    tag_line = (' '.join(f'#{tag}' for tag in tags) if draft['platform'] == 'xiaohongshu'
-                else '、'.join(tags))
-    return '\n\n'.join(filter(None, (title, description, tag_line)))
-
-
-def build_pack(job, draft, stop):
-    video = Path(draft['last_mp4_path'])
-    cover = Path(draft['cover_path']) if draft['cover_path'] else None
-    title = draft['title'].strip()
-    if not title or len(title) > TITLE_LIMITS[draft['platform']]:
-        raise ValueError('请填写长度符合当前平台要求的作品标题。')
-    if not video.is_file():
-        raise ValueError('请先封装导出 MP4。')
-    if cover and not cover.is_file():
-        raise ValueError('封面已移动，请重新选择图片。')
-    if stop.is_set():
-        raise InterruptedError
-    parent = Path(job)
-    bundle = parent / '交付发布包'
-    if bundle.exists():
-        bundle = parent / f'交付发布包-{uuid4().hex[:8]}'
-    with resilient_tempdir(parent, '.delivery-') as staging:
-        contents = staging / 'pack'
-        contents.mkdir()
-        shutil.copy2(video, contents / video.name)
-        if cover:
-            shutil.copy2(cover, contents / ('cover' + cover.suffix.lower()))
-        else:
-            from vwa.delivery.publication import extract_cover
-            extract_cover(video, contents / 'cover.jpg', 0)
-        (contents / '发布文案.txt').write_text(publication_text(draft) + '\n', encoding='utf-8-sig')
-        if stop.is_set():
-            raise InterruptedError
-        contents.rename(bundle)
-    return bundle
-
-
 def _files(project, groups):
     mix = project.get('mixdown', {}).get('last_export_path', '')
     source = project.get('source', {}).get('media_path', '')
@@ -87,6 +42,7 @@ class QuickDelivery(QObject):
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
         self.audio_options = []
+        self.prepared_bv = ""
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._save = QTimer(self, singleShot=True, interval=240)
         self._save.timeout.connect(self.flush)
@@ -102,7 +58,8 @@ class QuickDelivery(QObject):
         return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
                 'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
-                'title_limit': TITLE_LIMITS.get(draft['platform'], 80)}
+                'reference_bv': draft.get('reference_bv') or self.prepared_bv,
+                'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80)}
 
     def _reload(self):
         song = self.bridge.songs.current
@@ -116,6 +73,13 @@ class QuickDelivery(QObject):
             project = resolve_paths(job, read_project(job)) if job else {}
             self.draft = {**self.draft, **project.get('delivery', {}), **self.pending}
             self.default_mix, self.prepared_video, self.audio_options = _files(project, self.bridge.songs.files)
+            self.prepared_bv = ''
+            source = project.get('source', {}).get('origin_ref', '')
+            try:
+                self.prepared_bv = extract_bv(str(source or ''))
+            except ValueError:
+                cached = publication.cached_source_info(job) if job else {}
+                self.prepared_bv = cached.get('bvid') or ''
             if self.prepared_video and not self.draft.get('video_path'):
                 self.draft['video_path'] = self.prepared_video
         except (OSError, ValueError):
@@ -143,7 +107,7 @@ class QuickDelivery(QObject):
 
     @Slot(str, 'QVariant')
     def edit(self, key, value):
-        if key == 'platform' and value in TITLE_LIMITS:
+        if key == 'platform' and value in publication.DELIVERY_TITLE_LIMITS:
             self._change(platform=value)
         elif key in ('title', 'description'):
             self._change(**{key: str(value)})
@@ -226,6 +190,63 @@ class QuickDelivery(QObject):
         self.worker.start('delivery-' + action, work, done, route='video_mixdown', label=tr(label),
                           facts={'job': job} if job else None)
         self.changed.emit()
+
+    def _reference(self, source):
+        try:
+            from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
+            reject_unsupported_bilibili_subpage(source)
+            return extract_bv(source)
+        except ValueError:
+            self.bridge.pushToast('请输入有效的本家 BV 号或 B 站视频链接。', 'warning')
+            return ''
+
+    @Slot(str)
+    def readReference(self, source):
+        bv = self._reference(source)
+        if not bv or self.worker.kind:
+            return
+        job, saved = self.job, self.draft.get('reference_info', {})
+        def work(stop, _send):
+            info = publication.get_bilibili_reference(bv, job, saved)
+            if stop.is_set():
+                raise InterruptedError
+            return info, publication.reference_text(info)
+        def finish(result):
+            info, text = result
+            current = self.draft.get('description', '').rstrip()
+            if text not in current:
+                current = '\n\n'.join(filter(None, (current, text)))
+            self._change(reference_bv=bv, reference_info=info, description=current)
+            self.message = tr('已将本家资料加到简介。')
+        self._start('reference', '读取本家资料', work, finish,
+                    '未能读取本家资料，请核对 BV 号和网络连接后重试。')
+
+    @Slot(str)
+    def fetchOriginalCover(self, source):
+        bv = self._reference(source)
+        if not bv or self.worker.kind:
+            return
+        from vwa.delivery.cover_art import cached_cover, original_cover
+        job, saved = self.job, self.draft.get('reference_info', {})
+        folder = (Path(job) / 'delivery' if job else ROOT / 'cache' / 'delivery') / 'original-covers' / bv
+        def work(stop, _send):
+            info = publication.get_bilibili_reference(bv, job, saved)
+            found = cached_cover(info, folder)
+            if found is None and job:
+                found = cached_cover(info, job)
+            if stop.is_set():
+                raise InterruptedError
+            image, _record = found or original_cover(info, folder)
+            if stop.is_set():
+                raise InterruptedError
+            return info, image
+        def finish(result):
+            info, image = result
+            self.cover_preview = ''
+            self._change(reference_bv=bv, reference_info=info, cover_path=str(image))
+            self.message = tr('已选用本家原始封面。')
+        self._start('original-cover', '获取本家原始封面', work, finish,
+                    '未能取得本家封面，请检查网络，或选择本地图片。')
 
     def _media(self):
         view = self.view
@@ -326,7 +347,7 @@ class QuickDelivery(QObject):
 
     @Slot()
     def copy(self):
-        QGuiApplication.clipboard().setText(publication_text(self.view))
+        QGuiApplication.clipboard().setText(publication.publication_text(self.view))
         self.bridge.pushToast('发布文案已复制。', 'success')
 
     @Slot()
@@ -341,7 +362,7 @@ class QuickDelivery(QObject):
             self.flush()
             self.bridge.songs.refreshFiles()
             self._open(path)
-        self._start('pack', '整理本地发布包', lambda stop, _send: build_pack(job, draft, stop), finish,
+        self._start('pack', '整理本地发布包', lambda stop, _send: publication.build_pack(job, draft, stop), finish,
                     '发布包未能生成，请检查标题、成品视频和封面后再试。')
 
     def _open(self, path):

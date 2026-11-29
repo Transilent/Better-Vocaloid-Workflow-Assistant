@@ -248,7 +248,7 @@ class QuickPublicationPlatformTests(PublicationFixture):
 
 class QuickDeliveryTests(unittest.TestCase):
     def test_package_contains_the_finished_files_and_platform_copy(self):
-        from vwa.ui.quick_delivery import build_pack, publication_text
+        from vwa.delivery.publication import build_pack, publication_text
         with tempfile.TemporaryDirectory() as directory:
             job = Path(directory)
             video, cover = job / 'finished.mp4', job / 'cover.png'
@@ -270,6 +270,33 @@ class QuickDeliveryTests(unittest.TestCase):
             with self.assertRaises(InterruptedError):
                 build_pack(job, draft, stop)
             self.assertEqual(list(job.glob('交付发布包*')), [bundle])
+
+    def test_bilibili_reference_and_both_named_covers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory)
+            bv = 'BV1VWA41EXM5'
+            info = dict(bvid=bv, title='原曲标题', desc='原曲介绍', owner={'name': '原UP'},
+                        pic='https://i0.hdslb.com/source.jpg')
+            (job / 'source-info.json').write_text(json.dumps(info), encoding='utf-8')
+            with patch('vwa.preparation.bilibili_session.fetch_view') as fetch:
+                reference = publication.get_bilibili_reference(bv, job)
+                fetch.assert_not_called()
+            for part in ('原曲标题', '原UP', '原曲介绍', bv):
+                self.assertIn(part, publication.reference_text(reference))
+            with patch('vwa.preparation.bilibili_session.fetch_view', return_value=info) as fetch:
+                self.assertEqual(publication.get_bilibili_reference(bv), reference)
+                fetch.assert_called_once_with(bv, {'use_login': False})
+            video = job / 'finished.mp4'
+            video.write_bytes(b'video')
+            original = job / 'original.png'
+            original.write_bytes(b'original')
+            draft = dict(platform='bilibili', title='翻唱', description='简介', ai_declaration=False,
+                         tags=[], last_mp4_path=str(video), cover_path=str(original))
+            with patch.object(publication, 'prepare_bilibili_covers') as covers:
+                bundle = publication.build_pack(job, draft, Event())
+            self.assertTrue(covers.call_args.kwargs['named_variants'])
+            self.assertEqual(covers.call_args.kwargs['image'].name, 'cover.png')
+            self.assertEqual((bundle / 'cover.png').read_bytes(), b'original')
 
     def test_delivery_qml_replaces_the_old_publish_and_subtitle_pages(self):
         qml = APP / 'src/quick_ui'
