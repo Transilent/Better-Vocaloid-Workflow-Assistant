@@ -57,5 +57,22 @@
         "cache/recent-items.json"
       ]
     }
+  },
+  "portable_variants": {
+    "core": {
+      "metadata": "portable-metadata-core.json",
+      "archive_suffix": "-Core",
+      "include_qwen": false
+    },
+    "jpn": {
+      "metadata": "portable-metadata-jpn.json",
+      "archive_suffix": "-JPN",
+      "include_qwen": false
+    },
+    "full": {
+      "metadata": "portable-metadata-full.json",
+      "archive_suffix": "",
+      "include_qwen": true
+    }
   }
 }

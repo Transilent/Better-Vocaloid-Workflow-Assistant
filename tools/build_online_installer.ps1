@@ -60,6 +60,7 @@ $ArgsList = @(
     '/platform:x64',
     '/optimize+',
     '/warn:4',
+    ('/resource:{0},VwaMigration.Rules.json' -f (Join-Path $RepoRoot 'packaging\migration-rules.json')),
     "/out:$OutputPath",
     "/win32manifest:$ManifestPath"
 )

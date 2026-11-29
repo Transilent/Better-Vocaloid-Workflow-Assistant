@@ -42,6 +42,6 @@ Simple mixing uses a **16-track native continuous PCM audio engine** supporting 
 
 - **Upgrading to 3.0.0**: Existing `v2.0.0`, `v2.1.0`, `v1.0.0`, `v1.1.0`, and `v0.4.0` installs can check for updates in-app to enter the zero-dependency local Web UI full-package auto-migrator, which downloads and verifies 3.0.0 and copies `config.json`, `jobs/`, `user-presets/`, `cache/accounts/`, `publish-packages/`, `dependencies/optional/`, and downloaded Qwen weights into the new folder while leaving the old folder untouched. For `v0.3.x` / `v0.4.1`, run `VWA-Online-Installer-3.0.0-x64.exe` pointed at your existing folder for non-destructive upgrade.
 - **Folder integrity**: Keep `dependencies`, `runtime/qt6`, `models`, `assets`, `components`, and `vendor` beside `VWA.exe`.
-- **Diagnostics**: Check `launcher.log` for startup errors, run `tools/Start-Diagnostics.bat` for startup diagnostics or `tools/Check-Dependencies.bat` to verify runtime files, and use **Settings & support → Local Diagnostics → Copy summary** when reporting issues.
+- **Diagnostics**: Check `launcher.log` for startup errors, run `tools/Start-Diagnostics.bat` for startup diagnostics, and use **Settings & support → Local Diagnostics → Copy summary** when reporting issues.
 
 Project code: [MIT license](LICENSE). Third-party terms: [notices](THIRD_PARTY_NOTICES.md) and [v3.0.0 runtime notices](docs/ThirdPartyRuntime.md). [Project repository](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant).

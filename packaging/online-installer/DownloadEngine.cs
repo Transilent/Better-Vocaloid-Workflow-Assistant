@@ -726,6 +726,12 @@ namespace VwaOnlineInstaller
                 string want = expectedVersion.TrimStart('v', 'V');
                 if (!string.Equals(got, want, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Extracted version mismatch: expected " + want + ", got " + got);
+                int majorVersion;
+                if (int.TryParse(got.Split('.')[0], out majorVersion) && majorVersion >= 4 &&
+                    (!File.Exists(Path.Combine(stagingDir, "VWA.exe")) ||
+                     !File.Exists(Path.Combine(stagingDir, "src", "launch.py")) ||
+                     !File.Exists(Path.Combine(stagingDir, "src", "vwa", "__init__.py"))))
+                    throw new InvalidDataException("Extracted archive is missing the VWA 4 application source tree.");
             }
         }
 

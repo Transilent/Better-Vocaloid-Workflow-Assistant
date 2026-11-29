@@ -115,7 +115,7 @@ def missing_guidance(errors):
     if other:
         parts.append('同时缺少：' + '、'.join(other) + '。运行库与模型可在配套文件中恢复。')
     if not parts and errors and all(error.get('component') != 'dependency_file' for error in errors):
-        parts.append('所需运行库缺失。请检查工具路径，并使用 tools/Check-Dependencies.bat 核对。')
+        parts.append('缺少所需组件，请打开模型与组件页检查并补装。')
     return ' '.join(parts) or '所需运行库或模型缺失。'
 
 

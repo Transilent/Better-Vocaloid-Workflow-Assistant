@@ -42,6 +42,6 @@ GitHub 自动生成的 Source code 源码包与更新桥接 ZIP（`VWA-Program-U
 
 - **旧版本升级至 3.0.0**：`v2.0.0`、`v2.1.0`、`v1.0.0`、`v1.1.0` 与 `v0.4.0` 可在应用内检查更新，经一跳桥接进入零依赖本地 Web UI 全量迁移器，自动下载校验 3.0.0 完整包并无损迁移 `config.json`、`jobs/`、`user-presets/`、`cache/accounts/`、`publish-packages/`、`dependencies/optional/` 与已下载的 Qwen 权重（原旧版目录保持不变）；`v0.3.x` / `v0.4.1` 推荐直接运行 `VWA-Online-Installer-3.0.0-x64.exe` 指向原目录执行无损覆盖升级。
 - **目录完整性**：请保留程序旁的 `dependencies`、`runtime/qt6`、`models`、`assets`、`components` 和 `vendor`。
-- **故障排查**：启动错误见程序目录 `launcher.log`；运行 `tools/Start-Diagnostics.bat` 查看启动诊断，运行 `tools/Check-Dependencies.bat` 核对运行库；反馈问题时可先在应用内点击 **设置与支持 → 本机诊断 → 复制摘要**。
+- **故障排查**：启动错误见程序目录 `launcher.log`；运行 `tools/Start-Diagnostics.bat` 查看启动诊断；反馈问题时可先在应用内点击 **设置与支持 → 本机诊断 → 复制摘要**。
 
 项目代码使用 [MIT 许可](LICENSE)，第三方许可见[授权说明](THIRD_PARTY_NOTICES.zh-CN.md)与[v3.0.0 运行库说明](docs/ThirdPartyRuntime.md)。[项目仓库](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant)。

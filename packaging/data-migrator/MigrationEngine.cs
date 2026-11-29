@@ -119,7 +119,11 @@ namespace VwaDataMigrator
                 }
                 probe.HasAllQwen = (qwenCount == QwenWeightFiles.Length);
                 if (probe.HasLauncher || !string.IsNullOrEmpty(probe.Version))
-                    probe.Variant = probe.HasAllQwen ? "Full" : "JPN";
+                {
+                    probe.Variant = MigrationRules.InstalledVariant(full);
+                    if (string.IsNullOrEmpty(probe.Variant))
+                        probe.Variant = probe.HasAllQwen ? "full" : "jpn";
+                }
             }
             catch (Exception) { }
             return probe;
@@ -552,6 +556,8 @@ namespace VwaDataMigrator
                 { "source_version", string.IsNullOrEmpty(srcInfo.Version) ? "unknown" : srcInfo.Version },
                 { "target_root", newRoot },
                 { "target_version", string.IsNullOrEmpty(dstInfo.Version) ? "unknown" : dstInfo.Version },
+                { "target_variant", dstInfo.Variant },
+                { "migration_policy_target", MigrationRules.TargetVersion },
                 { "summary", new Dictionary<string, object>
                     {
                         { "config_migrated", res.ConfigMerged },

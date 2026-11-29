@@ -52,7 +52,7 @@ def build(output, *, previous_inventory=None):
             name = item.get('file', '')
             if (name and name not in selected_names and name != 'config.json'
                     and not name.startswith(('dependencies/', 'models/', 'vendor/', 'runtime/'))):
-                validate_file(item, allow_legacy_removal=True)
+                validate_file(item)
                 removed.append({'file': name, 'bytes': int(item['bytes']), 'sha256': str(item['sha256'])})
     output.parent.mkdir(parents=True, exist_ok=True)
     inv_doc = {'version': version, 'runtime_sha256': runtime_sha, **identity,
@@ -79,6 +79,5 @@ if __name__ == '__main__':
     try:
         program_name({'name':args.output.name})
     except ValueError:
-        parser.error('Use VWA-App-Update.zip or VWA-Program-Update.zip for the program update asset '
-                     '(BVWA-App-Update.zip and BVWA-Program-Update.zip are accepted for legacy releases).')
+        parser.error('Use VWA-App-Update.zip or VWA-Program-Update.zip for the program update asset.')
     print(json.dumps(build(args.output, previous_inventory=args.previous_inventory), indent=2))

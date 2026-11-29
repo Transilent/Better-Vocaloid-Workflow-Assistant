@@ -2,61 +2,100 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 
+[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyFileVersion("4.0.0.0")]
+[assembly: AssemblyInformationalVersion("4.0.0")]
+
 namespace VwaMigration
 {
-    // This mirror is checked against migration-rules.json by test_migration_rules.py.
     internal static class MigrationRules
     {
-        internal const string VersionFile = "version.json";
-        internal const string VersionKey = "version";
-        internal const string ConfigFile = "config.json";
-        internal const string ConfigExampleFile = "config.example.json";
-        internal const string InternalPathPrefix = "@/";
-        internal static readonly string RewriteMode = "source_rooted_absolute_paths";
+        private const string Resource = "VwaMigration.Rules.json";
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+        private static readonly Dictionary<string, object> Policy = Load();
+        private static readonly Dictionary<string, object> Probe = Section(Policy, "version_probe");
+        private static readonly Dictionary<string, object> Config = Section(Policy, "config");
+        private static readonly Dictionary<string, object> Directories = Section(Policy, "directories");
+        private static readonly Dictionary<string, object> Upgrade = Section(Policy, "v3_to_v4");
+        private static readonly Dictionary<string, object> Variants = Section(Policy, "portable_variants");
 
-        internal const string Jobs = "jobs";
-        internal const string Presets = "user-presets";
-        internal const string Publish = "publish-packages";
-        internal const string Accounts = "cache\\accounts";
-        internal const string Optional = "dependencies\\optional";
+        internal static readonly string VersionFile = Text(Probe, "file");
+        internal static readonly string VersionKey = Text(Probe, "key");
+        internal static readonly string ConfigFile = Text(Config, "file");
+        internal static readonly string ConfigExampleFile = Text(Config, "example_file");
+        internal static readonly string InternalPathPrefix = Text(Config, "relative_prefix");
+        internal static readonly string RewriteMode = Text(Config, "rewrite_mode");
+        internal static readonly string TargetVersion = Text(Upgrade, "target_version");
 
+        internal static readonly string Jobs = Text(Directories, "jobs");
+        internal static readonly string Presets = Text(Directories, "presets");
+        internal static readonly string Publish = Text(Directories, "publish");
+        internal static readonly string Accounts = Text(Directories, "accounts");
+        internal static readonly string Optional = Text(Directories, "optional");
         internal static readonly string[] UserDataDirectories = { Jobs, Presets, Publish, Accounts, Optional };
-        internal static readonly string[] UserStateJsonFiles =
-        {
-            "cache\\workspace.json", "cache\\appearance.json",
-            "cache\\ui-state.json", "cache\\recent-items.json"
-        };
-        internal static readonly string[] QwenWeightFiles =
-        {
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_backend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_encoder_frontend.fp16.onnx",
-            "dependencies\\vocal2midi\\experiments\\Qwen3-ASR-1.7B-dml\\qwen3_asr_llm.f16.gguf"
-        };
+        internal static readonly string[] UserStateJsonFiles = Paths(Policy, "state_json");
+        internal static readonly string[] QwenWeightFiles = Paths(Policy, "qwen_weight_files");
         internal static readonly HashSet<string> ProtectedConfigKeys =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "python",
-            "vocal2midi",
-            "ffmpeg",
-            "mdx_model",
-            "mdx_metadata",
-            "chorus_model",
-            "chorus_metadata",
-            "publish_browser_executable"
-        };
+            new HashSet<string>(Paths(Config, "protected_keys"), StringComparer.OrdinalIgnoreCase);
 
-        internal const string LegacyVersion = "3.0.0";
-        internal const string TargetVersion = "4.0.0";
-        internal const string ProjectFile = "jobs/{song}/project.vwa.json";
-        internal const string UiStateFile = "cache/ui-state.json";
-        internal static readonly string[] LegacyProjectFiles = { "jobs/{song}/status.json", "jobs/{song}/task.json", "jobs/{song}/request.json" };
-        internal static readonly string[] LegacyUiStateFiles =
+        private static Dictionary<string, object> Load()
         {
-            "cache/workspace.json", "cache/appearance.json", "cache/recent-items.json"
-        };
+            var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(Resource);
+            if (stream == null) throw new InvalidDataException("Missing embedded migration rules.");
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                var policy = Json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                if (policy == null || !policy.ContainsKey("schema") || !Equals(policy["schema"], 1))
+                    throw new InvalidDataException("Unsupported migration rules.");
+                return policy;
+            }
+        }
+
+        private static Dictionary<string, object> Section(Dictionary<string, object> value, string key)
+        {
+            return (Dictionary<string, object>)value[key];
+        }
+
+        private static string Text(Dictionary<string, object> value, string key)
+        {
+            return (string)value[key];
+        }
+
+        private static string[] Paths(Dictionary<string, object> value, string key)
+        {
+            return ((IEnumerable)value[key]).Cast<string>().ToArray();
+        }
+
+        internal static bool KnownVariant(string name)
+        {
+            return Variants.ContainsKey(name ?? "");
+        }
+
+        internal static string VariantMetadata(string name)
+        {
+            return Text(Section(Variants, name), "metadata");
+        }
+
+        internal static string InstalledVariant(string root)
+        {
+            try
+            {
+                var path = Path.Combine(root, "release-inventory.json");
+                var inventory = Json.DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                object value;
+                if (inventory != null && inventory.TryGetValue("variant", out value) && KnownVariant(value as string))
+                    return (string)value;
+            }
+            catch (IOException) { }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            return "";
+        }
 
         internal static object RewritePaths(object value, string oldRoot, string newRoot)
         {

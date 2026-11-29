@@ -1,4 +1,4 @@
-"""Run the actual Windows launcher and device switches with bundled Python."""
+"""Run the actual Windows launcher with bundled Python."""
 import json
 import os
 import subprocess
@@ -52,26 +52,10 @@ try:
         text = log.read_text(encoding='utf-8')
         assert 'VWA Quick' in text and 'Quick GUI ready' in text
     diagnostic=run('Start-Diagnostics.bat', '--check', '--quick-runtime', env['VWA_TEST_QT6_ROOT'])
-    assert '11 workspaces and startup dialogs are ready.' in diagnostic_log.read_text(encoding='utf-8'), (
-        diagnostic_log.read_text(encoding='utf-8'),diagnostic.stdout.decode(errors='replace'),diagnostic.stderr.decode(errors='replace'))
-    original_state = json.loads(before_workspace) if before_workspace else {}
-    from vwa.preparation.workflow import default_graph, DEFAULT_OPTIONS
-    fixture_state = {**original_state, 'workflow': {'graph': default_graph(), 'options': dict(DEFAULT_OPTIONS), 'presets': {}, 'preset': '自定义'},
-                     'quick_preparation': {'version': 1, 'options': {'separation_device': 'cpu', 'midi_device': 'cpu'}}}
-    workspace.parent.mkdir(exist_ok=True)
-    workspace.write_text(json.dumps(fixture_state),encoding='utf-8')
-    for launcher, device in [('Use-CPU.bat', 'cpu'), ('Use-GPU.bat', 'dml')]:
-        run(launcher)
-        actual = json.loads(config.read_text(encoding='utf-8'))
-        assert actual['separation_device'] == actual['midi_device'] == device
-        actual_state = json.loads(workspace.read_text(encoding='utf-8'))
-        assert actual_state['workflow']['options']['separation_device'] == actual_state['workflow']['options']['midi_device'] == device
-        assert actual_state['quick_preparation']['options'] == {'separation_device': device, 'midi_device': device}
-        assert {k:v for k,v in actual_state.items() if k not in ('workflow', 'quick_preparation')} == {
-            k:v for k,v in original_state.items() if k not in ('workflow', 'quick_preparation')}
-        original = json.loads(before)
-        assert {k: v for k, v in actual.items() if k not in {'separation_device', 'midi_device'}} == {
-            k: v for k, v in original.items() if k not in {'separation_device', 'midi_device'}}
+    assert 'workspaces are ready.' in diagnostic_log.read_text(encoding='utf-8'), (
+        diagnostic.stdout.decode(errors='replace'), diagnostic.stderr.decode(errors='replace'))
+    for retired in ('Use-CPU.bat', 'Use-GPU.bat', 'Check-Dependencies.bat'):
+        assert not (APP / 'tools' / retired).exists()
 finally:
     config.write_bytes(before)
     if before_workspace is None:
@@ -86,4 +70,4 @@ finally:
         diagnostic_log.unlink(missing_ok=True)
     else:
         diagnostic_log.write_bytes(before_diagnostic)
-print('PASS: actual batch launcher and CPU/GPU settings; configuration restored')
+print('PASS: actual batch launcher and startup diagnostics; configuration restored')

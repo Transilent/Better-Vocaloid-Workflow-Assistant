@@ -2,7 +2,6 @@
 import ast
 import json
 from pathlib import Path
-import re
 import tempfile
 import unittest
 
@@ -14,22 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 RULES = json.loads((PACKAGING / 'migration-rules.json').read_text(encoding='utf-8'))
 CSHARP = (PACKAGING / 'MigrationRules.cs').read_text(encoding='utf-8')
-CS_STRING = r'"(?:\\.|[^"\\])*"'
-
-
-def csharp_strings(source):
-    return [json.loads(token).replace('\\', '/') for token in re.findall(CS_STRING, source)]
-
-
-def csharp_string(name):
-    return csharp_strings(re.search(rf'\b{name}\s*=\s*({CS_STRING})\s*;', CSHARP).group(1))[0]
-
-
-def csharp_array(name):
-    declaration = re.search(rf'\b{name}\s*=.*?\{{(.*?)\}};', CSHARP, re.DOTALL).group(1)
-    return csharp_strings(declaration)
-
-
 class MigrationRulesTests(unittest.TestCase):
     def test_runtime_feature_and_standalone_sources_share_the_rules(self):
         self.assertEqual(migrator.MIGRATION_RULES, RULES)
@@ -37,33 +20,23 @@ class MigrationRulesTests(unittest.TestCase):
         expected_weights = [entry['file'] for entry in runtime['features']['chinese']['files']]
         self.assertEqual(len(expected_weights), 3)
         self.assertEqual(RULES['qwen_weight_files'], expected_weights)
-        self.assertEqual(csharp_array('QwenWeightFiles'), expected_weights)
-
-        self.assertEqual(csharp_string('VersionFile'), RULES['version_probe']['file'])
-        self.assertEqual(csharp_string('VersionKey'), RULES['version_probe']['key'])
-        self.assertEqual([csharp_string(name) for name in ('Jobs', 'Presets', 'Publish', 'Accounts', 'Optional')],
-                         list(RULES['directories'].values()))
-        self.assertEqual(csharp_array('UserStateJsonFiles'), RULES['state_json'])
-        self.assertEqual(csharp_string('ConfigFile'), RULES['config']['file'])
-        self.assertEqual(csharp_string('ConfigExampleFile'), RULES['config']['example_file'])
-        self.assertEqual(csharp_string('InternalPathPrefix'), RULES['config']['relative_prefix'])
-        self.assertEqual(csharp_string('RewriteMode'), RULES['config']['rewrite_mode'])
-        self.assertEqual(csharp_array('ProtectedConfigKeys'), RULES['config']['protected_keys'])
-
-        mapping = RULES['v3_to_v4']
-        self.assertEqual((csharp_string('LegacyVersion'), csharp_string('TargetVersion')),
-                         (mapping['source_version'], mapping['target_version']))
-        self.assertEqual(csharp_string('ProjectFile'), mapping['project']['target'])
-        self.assertEqual(csharp_array('LegacyProjectFiles'), mapping['project']['read_candidates'])
-        self.assertEqual(csharp_string('UiStateFile'), mapping['ui_state']['target'])
-        self.assertEqual(csharp_array('LegacyUiStateFiles'), mapping['ui_state']['read_candidates'])
+        self.assertEqual(set(RULES['portable_variants']), {'core', 'jpn', 'full'})
+        version = json.loads((PACKAGING / 'version.json').read_text(encoding='utf-8'))['version']
+        self.assertEqual(version, RULES['v3_to_v4']['target_version'])
+        self.assertIn('GetManifestResourceStream(Resource)', CSHARP)
+        self.assertIn(f'AssemblyInformationalVersion("{version}")', CSHARP)
+        self.assertIn('Paths(Policy, "qwen_weight_files")', CSHARP)
+        self.assertIn('Paths(Config, "protected_keys")', CSHARP)
         for folder, file in (('online-installer', 'DownloadEngine.cs'), ('data-migrator', 'MigrationEngine.cs')):
             source = (PACKAGING / folder / file).read_text(encoding='utf-8')
             for required in ('VersionFile', 'VersionKey', 'QwenWeightFiles', 'ConfigFile',
                              'ProtectedConfigKeys', 'RewritePaths', 'MigrateStateFiles'):
                 self.assertIn('MigrationRules.' + required, source)
         for program in ('build_online_installer.ps1', 'build_data_migrator.ps1'):
-            self.assertIn('MigrationRules.cs', (ROOT / 'tools' / program).read_text(encoding='utf-8'))
+            script = (ROOT / 'tools' / program).read_text(encoding='utf-8')
+            self.assertIn('MigrationRules.cs', script)
+            self.assertIn('migration-rules.json', script)
+            self.assertIn('VwaMigration.Rules.json', script)
 
     def test_legacy_bridge_embeds_the_same_manifest(self):
         tree = ast.parse(render_embedded_bridge_entry('4.0.0'))

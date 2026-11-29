@@ -22,11 +22,12 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _make_portable_zip(zip_path: Path, version: str = '3.0.0', *, include_qwen: bool = True, pad_bytes: int = 40000) -> bytes:
+def _make_portable_zip(zip_path: Path, version: str = '4.0.0', *, include_qwen: bool = True, pad_bytes: int = 40000) -> bytes:
     with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_STORED) as zf:
         zf.writestr('VWA/version.json', json.dumps({'version': version, 'channel': 'stable', 'desktop_frontend': 'quick'}))
-        zf.writestr('VWA/VWA.exe', b'MZ-vwa-3.0.0-stub')
-        zf.writestr('VWA/launch.py', b'print("vwa 3.0.0")\n')
+        zf.writestr('VWA/VWA.exe', b'MZ-vwa-4.0.0-stub')
+        zf.writestr('VWA/src/launch.py', b'print("vwa 4.0.0")\n')
+        zf.writestr('VWA/src/vwa/__init__.py', b'')
         zf.writestr('VWA/config.example.json', json.dumps({
             'python': '@/dependencies/vocal2midi/python/python.exe',
             'theme': 'dark',
@@ -96,7 +97,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     ps_bin, '-NoProfile', '-ExecutionPolicy', 'Bypass',
                     '-File', str(BUILD_SCRIPT),
                     '-OutputPath', str(cls.exe_path),
-                    '-Version', '3.0.0',
+                    '-Version', '4.0.0',
                 ],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
             )
@@ -129,13 +130,13 @@ class OnlineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
             # Build 2-part Full archive + single-file JPN archive
-            full_raw = _make_portable_zip(base / 'full.zip', version='3.0.0', include_qwen=True, pad_bytes=64000)
+            full_raw = _make_portable_zip(base / 'full.zip', version='4.0.0', include_qwen=True, pad_bytes=64000)
             mid = len(full_raw) // 2
             fp1, fp2 = full_raw[:mid], full_raw[mid:]
-            jpn_raw = _make_portable_zip(base / 'jpn.zip', version='3.0.0', include_qwen=False, pad_bytes=32000)
+            jpn_raw = _make_portable_zip(base / 'jpn.zip', version='4.0.0', include_qwen=False, pad_bytes=32000)
 
             files = {
-                'release-assets.json': json.dumps({'version': '3.0.0', 'release_notes': 'VWA 3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0', 'release_notes': 'VWA 4.0.0'}).encode('utf-8'),
                 'portable-metadata-full.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64.zip', 'bytes': len(full_raw), 'sha256': _sha256(full_raw)},
                     'parts': [
@@ -161,7 +162,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'full',
                         '--target-dir', str(fresh_dir),
                         '--route', 'direct',
@@ -177,7 +178,7 @@ class OnlineInstallerTests(unittest.TestCase):
                 self.assertEqual(r1.returncode, 0, f'Full install failed:\n{r1.stdout}\n{r1.stderr}')
                 self.assertGreaterEqual(stats['range_hits'], 4, 'Expected parallel HTTP Range 206 chunk requests')
                 self.assertTrue((fresh_dir / 'VWA.exe').is_file())
-                self.assertEqual(json.loads((fresh_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((fresh_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 self.assertTrue((fresh_dir / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf').is_file())
                 self.assertEqual(json.loads((fresh_dir / 'cache/appearance.json').read_text(encoding='utf-8'))['ui_language'], 'en')
 
@@ -205,7 +206,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'jpn',
                         '--target-dir', str(upg_dir),
                         '--route', 'direct',
@@ -215,7 +216,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                 )
                 self.assertEqual(r2.returncode, 0, f'Upgrade install failed:\n{r2.stdout}\n{r2.stderr}')
-                self.assertEqual(json.loads((upg_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((upg_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 cfg = json.loads((upg_dir / 'config.json').read_text(encoding='utf-8'))
                 self.assertEqual(cfg['theme'], 'light')
                 self.assertEqual(cfg['user_custom'], 777)
@@ -229,6 +230,31 @@ class OnlineInstallerTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_core_edition_from_standalone_metadata(self):
+        if self.exe_path is None:
+            self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+            root = Path(temp)
+            archive = 'VWA-Windows-x64-Core.zip'
+            data = _make_portable_zip(root / archive, include_qwen=False)
+            files = {'release-assets.json': b'{"version":"4.0.0"}', archive: data,
+                     'portable-metadata-core.json': json.dumps(
+                         {'version': '4.0.0', 'variant': 'core',
+                          'archive': {'name': archive, 'bytes': len(data), 'sha256': _sha256(data)}}).encode()}
+            server, url, _stats = _start_range_server(files)
+            try:
+                destination = root / 'core edition'
+                result = subprocess.run(
+                    [str(self.exe_path), '--headless', '--manifest-base', url, '--version', '4.0.0',
+                     '--variant', 'core', '--target-dir', str(destination), '--no-launch', '--no-shortcuts'],
+                    capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((destination / 'VWA.exe').is_file())
+                self.assertFalse((destination / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml').exists())
+            finally:
+                server.shutdown()
+                server.server_close()
+
     def test_03_tampered_sha256_and_zip_slip_rejected(self):
         if self.exe_path is None:
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
@@ -238,7 +264,7 @@ class OnlineInstallerTests(unittest.TestCase):
             # Case A: Tampered SHA-256
             bad_bytes = b'TAMPERED_CONTENT_123456'
             files_a = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(bad_bytes), 'sha256': '0' * 64},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(bad_bytes), 'sha256': '0' * 64}],
@@ -249,7 +275,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 out_a = base / 'OutTamper'
                 ra = subprocess.run(
-                    [str(self.exe_path), '--headless', '--manifest-base', url_a, '--version', '3.0.0',
+                    [str(self.exe_path), '--headless', '--manifest-base', url_a, '--version', '4.0.0',
                      '--variant', 'jpn', '--target-dir', str(out_a), '--proxy-mode', 'direct',
                      '--no-shortcuts', '--no-launch'],
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
@@ -264,10 +290,10 @@ class OnlineInstallerTests(unittest.TestCase):
             evil_zip_path = base / 'evil.zip'
             with zipfile.ZipFile(evil_zip_path, 'w') as zf:
                 zf.writestr('../escaped.txt', b'pwned')
-                zf.writestr('version.json', '{"version":"3.0.0"}')
+                zf.writestr('version.json', '{"version":"4.0.0"}')
             evil_bytes = evil_zip_path.read_bytes()
             files_b = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(evil_bytes), 'sha256': _sha256(evil_bytes)},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(evil_bytes), 'sha256': _sha256(evil_bytes)}],
@@ -278,7 +304,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 out_b = base / 'OutSlip'
                 rb = subprocess.run(
-                    [str(self.exe_path), '--headless', '--manifest-base', url_b, '--version', '3.0.0',
+                    [str(self.exe_path), '--headless', '--manifest-base', url_b, '--version', '4.0.0',
                      '--variant', 'jpn', '--target-dir', str(out_b), '--proxy-mode', 'direct',
                      '--no-shortcuts', '--no-launch'],
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
@@ -295,13 +321,13 @@ class OnlineInstallerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
-            jpn_raw = _make_portable_zip(base / 'jpn_resume.zip', version='3.0.0', include_qwen=False, pad_bytes=48000)
+            jpn_raw = _make_portable_zip(base / 'jpn_resume.zip', version='4.0.0', include_qwen=False, pad_bytes=48000)
             jpn_sha = _sha256(jpn_raw)
             chunk_bytes = 12000
             total_chunks = (len(jpn_raw) + chunk_bytes - 1) // chunk_bytes
 
             files = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(jpn_raw), 'sha256': jpn_sha},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(jpn_raw), 'sha256': jpn_sha}],
@@ -312,7 +338,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 # Target directory with CJK characters and spaces + pre-populated resume cache on target drive
                 target_dir = base / '测试 目录 3.0' / 'VWA'
-                cache_dir = target_dir.parent / '.vwa-installer-cache' / '3.0.0-jpn'
+                cache_dir = target_dir.parent / '.vwa-installer-cache' / '4.0.0-jpn'
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 part_file = cache_dir / 'VWA-Windows-x64-JPN.zip.part'
                 buf = bytearray(len(jpn_raw))
@@ -326,7 +352,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'jpn',
                         '--target-dir', str(target_dir),
                         '--route', 'direct',
@@ -342,7 +368,7 @@ class OnlineInstallerTests(unittest.TestCase):
                 # 1 probe Range (0-0) + (total_chunks - 1) resumed chunks -> strictly less than total_chunks + 1
                 self.assertEqual(stats['range_hits'], 1 + (total_chunks - 1))
                 self.assertTrue((target_dir / 'VWA.exe').is_file())
-                self.assertEqual(json.loads((target_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((target_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 self.assertFalse((target_dir.parent / '.vwa-installer-cache').exists())
             finally:
                 srv.shutdown()

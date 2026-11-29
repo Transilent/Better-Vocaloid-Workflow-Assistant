@@ -1,3 +1,4 @@
+using VwaMigration;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -37,6 +38,14 @@ namespace VwaOnlineInstaller
         public string Notes;
         public PortableVariantPlan FullPlan;
         public PortableVariantPlan JpnPlan;
+        public PortableVariantPlan CorePlan;
+
+        public PortableVariantPlan Plan(string variant)
+        {
+            if (variant == "core") return CorePlan;
+            if (variant == "jpn") return JpnPlan;
+            return variant == "full" ? FullPlan : null;
+        }
     }
 
     internal static class ReleaseCatalog
@@ -44,7 +53,7 @@ namespace VwaOnlineInstaller
         public const string Repo = "Transilent/Better-Vocaloid-Workflow-Assistant";
         public const string ReleasesBase = "https://github.com/" + Repo + "/releases";
         public const string ApiLatest = "https://api.github.com/repos/" + Repo + "/releases/latest";
-        public const string UserAgent = "VWA-OnlineInstaller/3.0";
+        public static readonly string UserAgent = "VWA-OnlineInstaller/" + MigrationRules.TargetVersion;
 
         private static readonly Regex Sha256Regex = new Regex("^[a-f0-9]{64}$", RegexOptions.Compiled);
 
@@ -157,12 +166,14 @@ namespace VwaOnlineInstaller
 
             Task<PortableVariantPlan> fullTask = TryFetchVariantAsync(client, version, "full", routeSource, manifestBaseOverride, releaseAssets, ct);
             Task<PortableVariantPlan> jpnTask = TryFetchVariantAsync(client, version, "jpn", routeSource, manifestBaseOverride, releaseAssets, ct);
-            await Task.WhenAll(fullTask, jpnTask).ConfigureAwait(false);
+            Task<PortableVariantPlan> coreTask = TryFetchVariantAsync(client, version, "core", routeSource, manifestBaseOverride, releaseAssets, ct);
+            await Task.WhenAll(fullTask, jpnTask, coreTask).ConfigureAwait(false);
             info.FullPlan = fullTask.Result;
             info.JpnPlan = jpnTask.Result;
+            info.CorePlan = coreTask.Result;
 
-            if (info.FullPlan == null && info.JpnPlan == null)
-                throw new InvalidOperationException("No valid Full or JPN portable metadata found for v" + version + ".");
+            if (info.FullPlan == null && info.JpnPlan == null && info.CorePlan == null)
+                throw new InvalidOperationException("No valid Core, JPN or Full portable metadata found for v" + version + ".");
 
             return info;
         }
@@ -172,7 +183,7 @@ namespace VwaOnlineInstaller
             string manifestBaseOverride, Dictionary<string, object> releaseAssets, CancellationToken ct)
         {
             bool local = !string.IsNullOrEmpty(manifestBaseOverride);
-            string metaName = "portable-metadata-" + variant + ".json";
+            string metaName = MigrationRules.VariantMetadata(variant);
             Dictionary<string, object> meta = null;
             try
             {
@@ -206,6 +217,11 @@ namespace VwaOnlineInstaller
         public static PortableVariantPlan ParseVariantPlan(
             Dictionary<string, object> meta, string version, string variant, string manifestBaseOverride)
         {
+            string declared = GetString(meta, "variant");
+            string declaredVersion = GetString(meta, MigrationRules.VersionKey);
+            if (!MigrationRules.KnownVariant(variant) || (!string.IsNullOrEmpty(declared) && declared != variant) ||
+                (!string.IsNullOrEmpty(declaredVersion) && declaredVersion.TrimStart('v', 'V') != version))
+                throw new InvalidDataException("Portable release metadata does not match the selected edition or version.");
             object rawArch;
             if (!meta.TryGetValue("archive", out rawArch) || !(rawArch is Dictionary<string, object>))
                 throw new InvalidDataException("Missing archive metadata.");

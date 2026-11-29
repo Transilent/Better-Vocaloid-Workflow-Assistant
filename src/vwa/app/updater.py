@@ -68,7 +68,7 @@ def legacy_release(inventory):
 
 
 def compatible_update(inventory, *, root=None):
-    from tools.update_apply import desktop_identity, runtime_patch_name
+    from tools.update_apply import desktop_identity, require_inplace_versions, runtime_patch_name
     root = Path(ROOT if root is None else root).resolve()
     version_meta = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig'))
     installed_ver = version_meta.get('version')
@@ -77,39 +77,33 @@ def compatible_update(inventory, *, root=None):
     min_inplace = inventory.get('min_inplace_version')
     if isinstance(min_inplace, str) and min_inplace.strip() and installed_ver:
         try:
-            if version_key(installed_ver) < version_key(min_inplace.strip()):
+            if version_key(installed_ver)[:3] < version_key(min_inplace.strip())[:3]:
                 return None
         except ValueError:
             pass
-    installed = desktop_identity(version_meta)
-    local_runtime_sha = file_hash(root / 'dependencies/manifest.json')
-    if installed:
-        item = inventory.get('program_update')
-        if (isinstance(item, dict) and desktop_identity(item) == installed
-                and item.get('runtime_sha256') == local_runtime_sha):
-            return item
-        patches = inventory.get('runtime_patches')
-        if isinstance(patches, list):
-            for patch in patches:
-                if (isinstance(patch, dict) and desktop_identity(patch) == installed
-                        and patch.get('source_runtime_sha256') == local_runtime_sha):
-                    try:
-                        runtime_patch_name(patch)
-                    except ValueError:
-                        continue
-                    return dict(patch, kind='runtime_patch')
+    try:
+        require_inplace_versions(installed_ver, inventory.get('version'))
+    except ValueError:
         return None
-    if 'updates' in inventory:
-        from tools.update_apply import select_update_route
-        route = select_update_route(inventory, local_runtime_sha)
-        if route is None:
-            return None
-        return dict(route['update'], catalog_route=route,
-                    download_bytes=route['update']['bytes'] + route['runtime_upgrade']['bytes'])
+    installed = desktop_identity(version_meta)
+    if not installed:
+        return None
+    local_runtime_sha = file_hash(root / 'dependencies/manifest.json')
     item = inventory.get('program_update')
-    if item and item.get('runtime_sha256') == local_runtime_sha:
+    if (isinstance(item, dict) and desktop_identity(item) == installed
+            and item.get('runtime_sha256') == local_runtime_sha):
         return item
-    return inventory.get('update')
+    patches = inventory.get('runtime_patches')
+    if isinstance(patches, list):
+        for patch in patches:
+            if (isinstance(patch, dict) and desktop_identity(patch) == installed
+                    and patch.get('source_runtime_sha256') == local_runtime_sha):
+                try:
+                    runtime_patch_name(patch)
+                except ValueError:
+                    continue
+                return dict(patch, kind='runtime_patch')
+    return None
 
 
 def _release_from_inventory(inventory):
@@ -191,7 +185,7 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
     source = normalize_source(source)
     from vwa.app.common import direct_urlopen
     from vwa.app.optional_components import download
-    from tools.update_apply import prepare_program_update, prepare_catalog_update, prepare_runtime_patch
+    from tools.update_apply import prepare_program_update, prepare_runtime_patch
     root = Path(root).resolve()
     version = release['version']
     version_key(version)
@@ -205,10 +199,7 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
             opener=lambda req, timeout=30: direct_urlopen(req, timeout=timeout, allow_system_proxy=True),
             source=selected_source,
         )
-    route = item.get('catalog_route')
-    if route is not None:
-        plan = prepare_catalog_update(version, route, root, progress, check, source, fetch)
-    elif item.get('kind') == 'runtime_patch':
+    if item.get('kind') == 'runtime_patch':
         plan = prepare_runtime_patch(version, item, root, progress, check, source, fetch)
     else:
         plan = prepare_program_update(version, item, root, progress, check, source, fetch)

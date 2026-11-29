@@ -818,20 +818,8 @@
       "source": "src/vwa/state/task_store.py"
     },
     {
-      "file": "tools/Check-Dependencies.bat",
-      "source": "tools/Check-Dependencies.bat"
-    },
-    {
       "file": "tools/Start-Diagnostics.bat",
       "source": "tools/portable/Start-Diagnostics.bat"
-    },
-    {
-      "file": "tools/Use-CPU.bat",
-      "source": "tools/Use-CPU.bat"
-    },
-    {
-      "file": "tools/Use-GPU.bat",
-      "source": "tools/Use-GPU.bat"
     },
     {
       "file": "tools/set_device.py",
