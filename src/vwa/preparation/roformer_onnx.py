@@ -360,22 +360,38 @@ def separate_vocals(source, directory, job, device: str = 'auto', *, input_kind:
         return json.loads(report_file.read_text(encoding='utf-8'))
 
 
-def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any], report: dict[str, Any]) -> None:
-    """Shared pipeline dispatch for both PyTorch ``roformer`` and experimental ``roformer_onnx``."""
-    independent = request.get('separation_flow', 'cascade') == 'independent'
-    target = job / 'temp/direct-lead' if independent else job / 'audio'
+def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
+                            report: dict[str, Any], *, merge=False) -> None:
+    """Run the selected separator and retain only the requested stems."""
+    independent = not merge and request.get('separation_flow', 'cascade') == 'independent'
     source_wav = job / ('audio/source.wav' if independent else 'audio/vocals.wav')
-    if mode == 'roformer_onnx':
-        report['chorus'] = separate_vocals(
-            source_wav, target, job, request.get('roformer_device', 'auto'),
-            input_kind='mix' if independent else 'vocals',
-        )
-    else:
-        from vwa.preparation.roformer import separate_vocals as separate_pytorch
-        report['chorus'] = separate_pytorch(
-            source_wav, target, job, request.get('roformer_device', 'auto'),
-            input_kind='mix' if independent else 'vocals',
-        )
+    separator = separate_vocals
+    if mode != 'roformer_onnx':
+        from vwa.preparation.roformer import separate_vocals as separator
+    device = request.get('roformer_device', 'auto')
+    if merge:
+        import tempfile
+        import soundfile as sf
+        from vwa.app.common import native_path
+
+        with tempfile.TemporaryDirectory(prefix='merged-vocals-', dir=job / 'audio') as scratch:
+            target = Path(scratch)
+            report['chorus'] = separator(source_wav, target, job, device, input_kind='vocals')
+            pending = target / 'vocals.wav'
+            with (sf.SoundFile(str(target / 'lead.wav')) as lead,
+                  sf.SoundFile(str(target / 'backing.wav')) as backing):
+                if (lead.frames, lead.samplerate, lead.channels) != (backing.frames, backing.samplerate, backing.channels):
+                    raise ValueError('主唱和和声的长度或格式不一致，无法合并。')
+                with sf.SoundFile(str(pending), 'w', lead.samplerate, lead.channels, 'FLOAT') as output:
+                    for block in lead.blocks(blocksize=65536, dtype='float32', always_2d=True):
+                        cancelled(job)
+                        output.write(block + backing.read(len(block), dtype='float32', always_2d=True))
+            cancelled(job)
+            pending.replace(native_path(source_wav))
+        report.update(method='merged_vocals', maximum_model_depth=2, model_invocations=2)
+        return
+    target = job / 'temp/direct-lead' if independent else job / 'audio'
+    report['chorus'] = separator(source_wav, target, job, device, input_kind='mix' if independent else 'vocals')
     if independent:
         from vwa.preparation.roformer import combine_independent
         report['combination'] = combine_independent(job / 'audio/vocals.wav', target / 'lead.wav', job / 'audio', job)

@@ -22,7 +22,7 @@ ADAPTED_FIELDS = {
     'ufdata': {'lyric': 'lyric', 'pitch': 'key', 'onset': 'tickOn', 'duration': 'tickOff'},
 }
 FORMATS = DIRECT_FORMATS | frozenset(ADAPTED_FIELDS)
-FIELDS = frozenset(('lyric', 'pitch', 'onset', 'duration')) | DETAILS.keys()
+FIELDS = frozenset(('lyric', 'pitch', 'onset', 'duration', 'pronunciation')) | DETAILS.keys()
 MAX_EDITS = 4096
 MAX_EDIT_BYTES = 640 * 1024  # Leave room in the shared draft for styles and metadata.
 UNSUPPORTED = '此工程格式暂不支持改词或改音符。'
@@ -44,6 +44,13 @@ def _lyric(text):
     return text
 
 
+def _pronunciation(value):
+    if (not isinstance(value, str) or len(value) > 300 or '[' in value or ']' in value
+            or any(unicodedata.category(ch) in ('Cc', 'Cs', 'Zl', 'Zp') for ch in value)):
+        raise ValueError('请输入发音文字，可用空格分隔音素。')
+    return value.strip()
+
+
 def normalize_edits(rows):
     if not isinstance(rows, list) or len(rows) > MAX_EDITS:
         raise ValueError('音符修改清单无效或过长。')
@@ -63,6 +70,8 @@ def normalize_edits(rows):
             value = row[key]
             if key == 'lyric':
                 item[key] = _lyric(value)
+            elif key == 'pronunciation':
+                item[key] = _pronunciation(value)
             elif key in DETAILS:
                 if not valid_value(key, value):
                     raise ValueError('音符参数超出可编辑范围。')
@@ -385,14 +394,22 @@ class ScoreEdits:
                 fields.update(detail_fields)
                 old.update(detail_values)
             phones = note.get('phonemes' if format == 'svp' else 'phoneme')
-            if format == 'ustx' and (hint := re.search(r'\[([^\]]+)\]', old['lyric'])):
+            if format == 'ustx' and (hint := re.search(r'\[([^\]]+)\]\s*$', old['lyric'])):
                 phones = hint[1]
+            if row['singing'] and not _special_lyric(old['lyric'], extended=False):
+                if format == 'svp' and not (place.ref.get('blickAbsoluteBegin', 0)
+                                            or place.ref.get('blickAbsoluteEnd', -1) != -1):
+                    fields['pronunciation'] = ('phonemes',)
+                elif format == 'ustx' and not manual_phones:
+                    fields['pronunciation'] = ('lyric',)
+                if 'pronunciation' in fields:
+                    old['pronunciation'] = phones.strip() if isinstance(phones, str) else ''
             target = Target(
                 track, (*path, 'notes', local_index), place.offset, step, minimum, maximum, old, fields,
                 lyric_reason, TIMING if timed else '', PITCH if pitched else '',
                 phones.strip()[:300] if isinstance(phones, str) else '', floor, language, slots, linked)
             self.targets[row['note_id']] = target
-            if not (lyric_reason and timed and pitched) or DETAILS.keys() & fields.keys():
+            if not (lyric_reason and timed and pitched) or (DETAILS.keys() | {'pronunciation'}) & fields.keys():
                 self.editable_tracks.add(track)
         for rows in self.group_rows.values():
             rows.sort(key=lambda row: row['note_index'])
@@ -460,7 +477,7 @@ class ScoreEdits:
             return [], ''
         pronunciation = (self._pronunciations(target, patch['lyric'])[0]
                          if self.format in VOCALOID_FORMATS and 'lyric' in patch else target.pronunciation)
-        return field_views(target.fields, {**target.old, **patch}), pronunciation
+        return field_views(target.fields, {**target.old, **patch}), patch.get('pronunciation', pronunciation)
 
     def projected(self, rows):
         edits = normalize_edits(rows)
@@ -609,7 +626,15 @@ class ScoreEdits:
             for field, value in sorted(edit.items()):
                 if field == 'note_id' or value == target.old[field]:
                     continue
-                if not (self.format == 'ufdata' and field == 'duration'):
+                if self.format == 'ustx' and (field == 'pronunciation'
+                        or (field == 'lyric' and target.old.get('pronunciation') and 'pronunciation' not in edit)):
+                    if field == 'pronunciation':
+                        lyric, hint = native['lyric'], value
+                    else:
+                        lyric, hint = value, target.old['pronunciation']
+                    lyric = re.sub(r'\s*\[[^\]]+\]\s*$', '', lyric).rstrip()
+                    native['lyric'] = f'{lyric} [{hint}]' if hint else lyric
+                elif not (self.format == 'ufdata' and field == 'duration'):
                     path = target.fields[field]
                     _native(native, path[:-1])[path[-1]] = value
                 changed[field] = {'before': target.old[field], 'after': value}

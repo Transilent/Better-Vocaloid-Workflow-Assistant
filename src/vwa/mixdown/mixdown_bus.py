@@ -713,7 +713,7 @@ class VocalBus:
         try:
             self._handles = [
                 soundfile.SoundFile(str(path), "r")
-                for path in (*prepared.vocal_paths, prepared.backing_path)
+                for path in (*prepared.vocal_paths, prepared.backing_path) if path is not None
             ]
             self._rebuild_effects(measure_ir=True)
         except BaseException:
@@ -735,14 +735,15 @@ class VocalBus:
                 self._prepared.vocal_frames, offsets,
             )
         ]
-        backing_end = self._prepared.backing_frames + round(settings.backing.offset_seconds * self.sample_rate)
+        backing_end = (self._prepared.backing_frames + round(settings.backing.offset_seconds * self.sample_rate)
+                       if settings.instrumental_path is not None else 0)
         return max(0, backing_end, *ends)
 
     def _duration(self, settings: request_contract._Settings) -> int:
         end = self._source_end(settings)
         # Muting the return must not shrink the transport or reset the room.
         track_delays = [track.fx[9] for track in (*settings.vocals, settings.backing)
-                        if track.fx and track.fx[7] > 0. and not track.bypass and not settings.bypass_processing]
+                        if track.path is not None and track.fx and track.fx[7] > 0. and not track.bypass and not settings.bypass_processing]
         if settings.reverb_enabled:
             track_delays.append(self._options.reverb_predelay_ms)
         if track_delays:
@@ -756,7 +757,7 @@ class VocalBus:
             for path in (
                 *(track.path for track in settings.vocals),
                 settings.instrumental_path,
-            )
+            ) if path is not None
         )
 
     def _effect_structure(self, options: Any,

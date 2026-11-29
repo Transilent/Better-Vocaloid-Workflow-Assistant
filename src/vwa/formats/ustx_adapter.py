@@ -263,9 +263,9 @@ def selected_indices(data, options, *, layout=None):
     return list(indices)
 
 
-def _native_curve(data, part, abbr):
+def _native_curve(data, part, abbr, *, limits=None):
     """Return the exact curve and index, or preserve a custom/invalid channel."""
-    _, _, low, high = CHANNELS[abbr]
+    low, high = limits if limits is not None else CHANNELS[abbr][2:]
     expressions = data.get('expressions', {})
     if not isinstance(expressions, dict):
         return None, None, 'ustx_custom_expression_preserved'

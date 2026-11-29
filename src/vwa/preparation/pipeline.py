@@ -64,7 +64,10 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='dense',
                project_export_enabled=None, audio_export_enabled=None, export_preferences=None,
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
-               source_provenance=None, local_audio_sha256=None):
+               source_provenance=None, local_audio_sha256=None, single_separator=None):
+    if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx")):
+        raise ValueError("所选分离引擎无法用于当前人声输出。")
+    separator = single_separator or voice_mode
     if type(prepare_only) is not bool:raise ValueError('准备工作流开关必须为布尔值。')
     if prepare_only:
         reference_dynamics=reference_tension=reference_breathiness=reference_voicing=False
@@ -169,10 +172,10 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         raise ValueError("MIDI 推理步数应为 8、16 或 32。")
     if roformer_device not in ('auto', 'cpu', 'cuda', 'webgpu'):
         raise ValueError('新模型的设备请选择自动、CPU、CUDA 或 WebGPU。')
-    if voice_mode == 'roformer':
+    if separator == 'roformer':
         from vwa.app.optional_components import require_ready
         require_ready()
-    elif voice_mode == 'roformer_onnx':
+    elif separator == 'roformer_onnx':
         from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
         require_onnx_ready()
     if voice_mode == "import":
@@ -221,7 +224,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         'reference_mode':reference_mode,'subtitles_mode':subtitles_mode,
         **({'midi_backend':midi_backend} if midi_backend else {}),
         **({'lyric_reference':lyric_reference} if lyric_reference else {}),
-        **({'roformer_device': roformer_device} if voice_mode in ('roformer', 'roformer_onnx') else {}),
+        **({'roformer_device': roformer_device} if separator in ('roformer', 'roformer_onnx') else {}),
+        **({'single_separator': single_separator} if single_separator else {}),
     })
     update_project(job, {})
     if remember:
@@ -896,7 +900,10 @@ def separate(job, request):
     from vwa.preparation.mdx import separate as separate_mdx
     config = resolve_tools(request["tools"])
     report = separate_mdx(job / "audio/source.wav", job / "audio", config, job)
-    if mode == "dual":
+    if mode == 'single' and request.get('single_separator'):
+        from vwa.preparation.roformer_onnx import run_pipeline_separation
+        run_pipeline_separation(request['single_separator'], job, request, report, merge=True)
+    elif mode == "dual":
         config["mdx_model"] = str(ROOT / config["chorus_model"])
         config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
         print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
@@ -1139,10 +1146,11 @@ def _run(job, until):
     try:
         from vwa.app.dependency_profiles import task_features
         validate_dependencies(task_features(request, enabled))
-        if 'separation' in enabled and request.get('voice_mode') == 'roformer':
+        separator = request.get('single_separator') or request.get('voice_mode')
+        if 'separation' in enabled and separator == 'roformer':
             from vwa.app.optional_components import require_ready
             require_ready()
-        elif 'separation' in enabled and request.get('voice_mode') == 'roformer_onnx':
+        elif 'separation' in enabled and separator == 'roformer_onnx':
             from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
             require_onnx_ready()
         for key in keys:

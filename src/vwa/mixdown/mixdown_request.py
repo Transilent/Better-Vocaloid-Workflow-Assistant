@@ -251,7 +251,7 @@ def build_mixdown_request(
         "vocals": tracks,
         "bypass_processing": bypass,
         "instrumental_path": _path_text(
-            instrumental_path, "instrumental_path"),
+            instrumental_path, "instrumental_path") if instrumental_path not in (None, "") else None,
         "output_path": _path_text(output_path, "output_path"),
         "instrumental_db": _bounded_number(
             instrumental_db, "instrumental_db", -120.0, 24.0),
@@ -285,7 +285,7 @@ class _EqBand:
 
 @dataclass(frozen=True)
 class _VocalTrack:
-    path: Path
+    path: Path | None
     gain_db: float
     offset_seconds: float
     mute: bool = False
@@ -303,7 +303,7 @@ class _VocalTrack:
 class _Settings:
     vocals: tuple[_VocalTrack, ...]
     backing: _VocalTrack
-    instrumental_path: Path
+    instrumental_path: Path | None
     output_path: Path
     instrumental_db: float
     instrumental_mute: bool
@@ -570,7 +570,8 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
         raise TypeError("render 的 request 必须是字典。")
 
     vocals = _vocal_tracks(request)
-    instrumental_path = _path_value(request, "instrumental_path")
+    instrumental_path = (_path_value(request, "instrumental_path")
+                         if request.get("instrumental_path") not in (None, "") else None)
     output_path = _path_value(request, "output_path") if validate_output else Path(request.get("output_path") or ".")
 
     if validate_output and output_path.suffix.lower() != ".wav":
@@ -579,7 +580,8 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
         (track.path, f"歌声轨 {index + 1}")
         for index, track in enumerate(vocals)
     ]
-    sources.append((instrumental_path, "伴奏"))
+    if instrumental_path is not None:
+        sources.append((instrumental_path, "伴奏"))
     for source, label in sources:
         if not source.is_file():
             raise FileNotFoundError(f"找不到{label}文件：{source}")
@@ -660,20 +662,21 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
 
 
 def _audibility(settings: _Settings) -> tuple[list[bool], bool]:
+    backing_present = settings.instrumental_path is not None
     any_solo = (any(track.solo and not track.mute for track in settings.vocals)
-                or (settings.instrumental_solo and not settings.instrumental_mute))
+                or (backing_present and settings.instrumental_solo and not settings.instrumental_mute))
     vocal_audible = [
         not track.mute and (not any_solo or track.solo)
         for track in settings.vocals
     ]
     backing_audible = (
-        not settings.instrumental_mute
+        backing_present and not settings.instrumental_mute
         and (not any_solo or settings.instrumental_solo)
     )
     return vocal_audible, backing_audible
 
 
 def export_guard_warnings(request):
-    return {"has_solo_tracks": bool(request.get("instrumental_solo") or any(
+    return {"has_solo_tracks": bool((request.get("instrumental_path") and request.get("instrumental_solo")) or any(
                 row.get("solo") for row in request.get("vocals", ()))),
             "global_bypass_active": bool(request.get("bypass_processing", False))}

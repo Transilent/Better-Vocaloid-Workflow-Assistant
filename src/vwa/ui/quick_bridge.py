@@ -1289,7 +1289,7 @@ class QuickBridge(QObject):
     @Property('QVariantMap', notify=componentTaskPlanChanged)
     def preparationEngine(self):
         engine = self.state.draft.separator_model
-        key = 'builtin' if self.state.draft.voice_mode == 'single' or engine == 'dual' else engine
+        key = 'builtin' if engine == 'dual' else engine
         row = next((row for row in self.state.rows if row['id'] == key), {})
         return {'id': key, 'installable': bool(row.get('can_install') and row.get('status') != 'ready'),
                 'bytes': int(row.get('download_bytes') or 0)}

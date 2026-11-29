@@ -87,7 +87,7 @@ class ExportPlan:
         vocal_count = len(parameters.get('vocals') or [])
         vocal_entries = [source.receipt_entry()
                          for source in self.sources[:vocal_count]]
-        backing = self.sources[vocal_count].receipt_entry()
+        backing = self.sources[vocal_count].receipt_entry() if len(self.sources) > vocal_count else None
         return {
             'parameters': parameters,
             'source_job': self.source_job,
@@ -130,9 +130,10 @@ def plan_export(parameters: Mapping[str, Any], *,
         item['path'] = str(path)
         vocal_paths.append(path)
         normalized_vocals.append(item)
-    instrumental = _resolved_source(final_request.get('instrumental_path'), '伴奏')
+    raw_instrumental = final_request.get('instrumental_path')
+    instrumental = _resolved_source(raw_instrumental, '伴奏') if raw_instrumental not in (None, '') else None
     final_request['vocals'] = normalized_vocals
-    final_request['instrumental_path'] = str(instrumental)
+    final_request['instrumental_path'] = str(instrumental) if instrumental is not None else None
 
     raw_output = final_request.get('output_path')
     if not isinstance(raw_output, (str, os.PathLike)) or not str(raw_output).strip():
@@ -142,7 +143,7 @@ def plan_export(parameters: Mapping[str, Any], *,
         raise ValueError('导出文件必须使用 .wav 扩展名。')
     if os.path.lexists(destination):
         raise FileExistsError('导出目标已存在；请换一个文件名，现有文件不会被覆盖。')
-    sources = tuple(vocal_paths + [instrumental])
+    sources = (*vocal_paths, *((instrumental,) if instrumental is not None else ()))
     if len({normal_path_key(path) for path in sources}) != len(sources):
         raise ValueError('同一音频文件不能重复作为歌声或伴奏输入。')
     if any(same_path(destination, path) for path in sources):
@@ -474,7 +475,8 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
     check_cancel(cancel)
     settings = _settings(request, validate_output=True)
     destination = settings.output_path
-    paths = tuple(dict.fromkeys([*(track.path for track in settings.vocals), settings.instrumental_path]))
+    paths = tuple(dict.fromkeys(path for path in (*(track.path for track in settings.vocals),
+                                                  settings.instrumental_path) if path is not None))
     source_stamps = {source: _source_fingerprint(source) for source in paths}
     hashes = {str(path): file_sha256(path, cancel) for path in paths}
     destination.parent.mkdir(parents=True, exist_ok=True)

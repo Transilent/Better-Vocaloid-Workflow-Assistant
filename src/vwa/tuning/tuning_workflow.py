@@ -19,6 +19,7 @@ from datetime import datetime,timezone
 import hashlib
 from importlib import import_module
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -634,6 +635,41 @@ def _publish_new_file(pending,destination):
         os.link(pending,native_path(destination))
 
 
+EXPRESSION_CHANNELS = ('loudness', 'tension', 'breathiness')
+_USTX_EXPRESSION = {
+    'loudness': ('dyn', -240, 120), 'tension': ('tenc', -100, 100),
+    'breathiness': ('brec', -100, 100),
+}
+
+
+def normalize_expression_gestures(rows):
+    if not isinstance(rows, list) or len(rows) > 256:
+        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {'track', 'channel', 'tool', 'points'}
+                or type(row['track']) is not int or row['track'] < 0
+                or row['channel'] not in EXPRESSION_CHANNELS or row['tool'] not in ('draw', 'erase')
+                or not isinstance(row['points'], list) or not 1 <= len(row['points']) <= 512):
+            raise ValueError('无法读取手绘曲线。')
+        if any(not isinstance(point, list) or len(point) != 2
+               or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
+               or abs(point[0]) > 86400 or not -1 <= point[1] <= 1 for point in row['points']):
+            raise ValueError('手绘曲线的位置或幅度无效。')
+    if sum(len(row['points']) for row in rows) > 12000:
+        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    return copy.deepcopy(rows)
+
+
+def _ustx_expression(data, part, channel):
+    from vwa.formats.ustx_adapter import _native_curve
+
+    abbr, low, high = _USTX_EXPRESSION[channel]
+    if channel != 'loudness' and abbr not in (data.get('expressions') or {}):
+        return None, None
+    index, curve, reason = _native_curve(data, part, abbr, limits=(low, high))
+    return index, curve if not reason else None
+
+
 def _expression_parts(data, format):
     layout = score_layout(data, format)[1]
     if format == 'svp':
@@ -643,8 +679,9 @@ def _expression_parts(data, format):
                     yield track.index, part.offset, part.group.get('parameters') or {}, layout.clock
     elif format == 'ustx':
         for part in data.get('voice_parts', []):
-            yield part['track_no'], part.get('position', 0), {'loudness': next(
-                (curve for curve in part.get('curves', []) if curve.get('abbr') == 'dyn'), {})}, layout.clock
+            yield part['track_no'], part.get('position', 0) * layout.clock.step, {
+                name: _ustx_expression(data, part, name)[1] for name in EXPRESSION_CHANNELS
+            }, layout.clock
     elif format == 'vpr':
         # Native channel protection and archive media stay with the adapter.
         for track_index, track in enumerate(data.get('tracks', [])):
@@ -665,7 +702,7 @@ def _expression_points(curve, format, channel):
 
 
 def studio_expression(data, format, track_index):
-    result = {name: [] for name in ('loudness', 'tension', 'breathiness')}
+    result = {name: [] for name in EXPRESSION_CHANNELS}
     for index, offset, curves, clock in _expression_parts(data, format):
         if index != track_index:
             continue
@@ -719,7 +756,95 @@ def blend_studio_expression(original, output, format, amounts):
     return result
 
 
-def export_current_project(source, expected_sha, options, destination, amounts, *,
+def _curve_sample(knots, x, default, *, flat):
+    from bisect import bisect_left
+
+    i = bisect_left(knots, (x, -math.inf))
+    if i < len(knots) and knots[i][0] == x:
+        return knots[i][1]
+    if not knots or (not flat and i in (0, len(knots))):
+        return default
+    if i == 0 or i == len(knots):
+        return knots[0 if i == 0 else -1][1]
+    left, right = knots[i - 1], knots[i]
+    return left[1] + (right[1] - left[1]) * (x - left[0]) / (right[0] - left[0])
+
+
+def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, end):
+    points = sorted(_expression_points(curve, format, channel))
+    original = points
+    flat = format == 'svp'
+    default = curve.get('default', 0) / (12 if channel == 'loudness' and flat else 1)
+    for row in gestures:
+        sample = sorted({round((clock.to_position(time) - offset) / clock.step): value
+                         for time, value in row['points']}.items())
+        left, right = max(start, sample[0][0]), min(end, sample[-1][0])
+        if left > right or (row['tool'] == 'erase' and points == original):
+            continue
+        source = original if row['tool'] == 'erase' else sample
+        clip = {x: y for x, y in source if left <= x <= right}
+        for x in (left, right):
+            clip.setdefault(x, _curve_sample(source, x, default, flat=flat or source is sample))
+        result = {x: y for x, y in points if x < left or x > right}
+        for x in (left - 1, right + 1):
+            result.setdefault(x, _curve_sample(points, x, default, flat=flat))
+        result.update(clip)
+        points = sorted(result.items())
+    if points == original:
+        return curve
+    if format == 'ustx':
+        _, low, high = _USTX_EXPRESSION[channel]
+        return {**curve, 'xs': [x for x, _ in points],
+                'ys': [max(low, min(high, round(y * 100))) for _, y in points]}
+    scale = 12 if channel == 'loudness' else 1
+    return {**curve, 'points': [v for x, y in points for v in (x, y * scale)]}
+
+
+def paint_studio_expression(data, format, gestures):
+    """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
+    if not gestures:
+        return data
+    if format not in ('svp', 'ustx'):
+        raise ValueError('这种工程格式的参数曲线只能查看。')
+    result = copy.deepcopy(data)
+    layout = score_layout(result, format)[1]
+    by_track = {}
+    for row in gestures:
+        by_track.setdefault(row['track'], {}).setdefault(row['channel'], []).append(row)
+    if format == 'svp':
+        for track in layout.tracks:
+            for part in track.placements:
+                if (part.protection or not part.notes or part.ref.get('blickAbsoluteBegin', 0) != 0
+                        or part.ref.get('blickAbsoluteEnd', -1) != -1):
+                    continue
+                for channel, rows in by_track.get(track.index, {}).items():
+                    curves = part.group.get('parameters') or {}
+                    curve = curves.get(channel, {'mode': 'linear', 'points': []})
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset, 0,
+                                                  max(note.end - part.offset for note in part.notes))
+                    if painted is not curve:
+                        part.group['parameters'] = {**curves, channel: painted}
+    else:
+        for part in result.get('voice_parts', []):
+            for channel, rows in by_track.get(part['track_no'], {}).items():
+                index, curve = _ustx_expression(result, part, channel)
+                if curve is None:
+                    continue
+                end = max((note['position'] + note['duration'] for note in part.get('notes', ())), default=0)
+                if end <= 0:
+                    continue
+                painted = _paint_native_curve(curve, rows, channel, format, layout.clock,
+                                              part.get('position', 0) * layout.clock.step, 0, end)
+                if painted is not curve:
+                    curves = part.setdefault('curves', [])
+                    if index is None:
+                        curves.append(painted)
+                    else:
+                        curves[index] = painted
+    return result
+
+
+def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(),
                            cancel=lambda: None, progress=lambda _text: None):
     """Write current edits directly to a verified native project copy."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
@@ -733,6 +858,7 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
     output, _ = apply_snapshot(snapshot, options, cancel=cancel, progress=progress) if options else (snapshot.data, {})
     output = blend_studio_expression(snapshot.data, output, format, amounts)
+    output = paint_studio_expression(output, format, expression_gestures)
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)
         _relocate_media(output, source, format)

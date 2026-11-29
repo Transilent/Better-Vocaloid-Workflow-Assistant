@@ -60,6 +60,16 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     assert request['prepare_only'] and workflow.validate_graph(request['workflow_graph']) == 'separation'
     assert not request['project_formats'] and request['export_preferences']['project_formats'] == ['svp']
 
+    from vwa.preparation import preparation_commands as commands
+
+    for engine in ('roformer', 'roformer_onnx'):
+        single = frozen.edit('voice_mode', 'single').edit('separator_model', engine)
+        with patch.object(commands, 'selected_component_issues', return_value=[]):
+            arguments = commands._job_arguments(single)
+        assert arguments['voice_mode'] == 'single'
+        assert arguments['single_separator'] == engine
+        assert arguments['separation_flow'] == 'cascade'
+
     lead_only = WorkspaceController()
     lead_only.set_preparation_field('output_directory', str(root / 'lead-only'))
     lead_only.set_preparation_field('voice_mode', 'import')

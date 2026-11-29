@@ -350,7 +350,7 @@ Rectangle {
                         visible: !page.importing
                         title: page.t("分离引擎")
                         detail: page.draft.voice_mode === "single"
-                            ? page.t("单轨使用内置人声分离。双轨会使用这里选择的引擎。") : ""
+                            ? page.t("分离后将主唱与和声合并为一轨。") : ""
                         action: RowLayout {
                             implicitWidth: 365
                             Choice {

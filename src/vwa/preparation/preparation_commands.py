@@ -294,9 +294,10 @@ class PreparationDraft:
         values = self.view
         values['voice_mode'] = self.separator_model if self.voice_mode == 'dual' else self.voice_mode
         values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx') else 'cascade'
-        if values['voice_mode'] == 'roformer_onnx' and values['roformer_device'] == 'cuda':
+        separator = self.separator_model if self.voice_mode in ('single', 'dual') else values['voice_mode']
+        if separator == 'roformer_onnx' and values['roformer_device'] == 'cuda':
             values['roformer_device'] = 'auto'
-        elif values['voice_mode'] == 'roformer' and values['roformer_device'] == 'webgpu':
+        elif separator == 'roformer' and values['roformer_device'] == 'webgpu':
             values['roformer_device'] = 'auto'
         values['bpm'] = float(values['bpm']) if values['bpm'].strip() else None
         for key in ('project', 'audio'):
@@ -398,11 +399,11 @@ def selected_component_issues(draft):
     """Check only the optional components selected for this preparation."""
     data = draft.view
     issues = []
-    if draft.voice_mode == 'roformer' or (draft.voice_mode == 'dual' and draft.separator_model == 'roformer'):
+    if draft.voice_mode == 'roformer' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'roformer'):
         from vwa.app import optional_components
         if not optional_components.status()['ready']:
             issues.append('BS-RoFormer 尚未就绪。请安装组件，或改用内置分离。')
-    elif draft.voice_mode == 'roformer_onnx' or (draft.voice_mode == 'dual' and draft.separator_model == 'roformer_onnx'):
+    elif draft.voice_mode == 'roformer_onnx' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'roformer_onnx'):
         from vwa.preparation import roformer_onnx_component
         if not roformer_onnx_component.status()['ready']:
             issues.append('BS-RoFormer ONNX（实验性）尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
@@ -445,6 +446,8 @@ def _job_arguments(draft):
     reference = (draft.lyric_reference or {}).get('origin')
     return dict(
         lyrics=data['lyrics'], backing_lyrics=data['backing_lyrics'],
+        **({'single_separator': draft.separator_model}
+           if draft.voice_mode == 'single' and draft.separator_model != 'dual' else {}),
         imported_stems=data['imported_stems'], parent=data['output_directory'] or None,
         workflow_graph=graph, export_preferences=workflow.export_preferences(options),
         lyric_reference={'origin': reference} if reference else None,

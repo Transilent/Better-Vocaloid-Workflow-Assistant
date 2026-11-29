@@ -46,7 +46,7 @@ class _PreparedSources:
     generation: Path
     vocal_paths: tuple[Path, ...]
     vocal_frames: tuple[int, ...]
-    backing_path: Path
+    backing_path: Path | None
     backing_frames: int
     cache_hit: bool
     cache_source: str
@@ -79,7 +79,8 @@ def _source_rows(settings: request_contract._Settings) -> list[dict[str, Any]]:
         ("vocal", index, track.path)
         for index, track in enumerate(settings.vocals)
     ]
-    sources.append(("backing", 0, settings.instrumental_path))
+    if settings.instrumental_path is not None:
+        sources.append(("backing", 0, settings.instrumental_path))
     rows = []
     for role, index, path in sources:
         fingerprint = _source_fingerprint(path)
@@ -130,7 +131,7 @@ def _memory_get(cache_root: Path, token: str) -> _PreparedSources | None:
         cached = _PREPARED_MEMORY.get(key)
         if cached is not None:
             paths = (*cached.vocal_paths, cached.backing_path)
-            if all(path.is_file() for path in paths):
+            if all(path.is_file() for path in paths if path is not None):
                 _PREPARED_MEMORY.move_to_end(key)
                 return replace(cached, cache_hit=True, cache_source="memory")
             _PREPARED_MEMORY.pop(key, None)
@@ -168,25 +169,29 @@ def _valid_cached_sources(cache_root: Path, rows: list[dict[str, Any]],
     try:
         sample_rate = int(manifest["sample_rate"])
         vocal_names = list(manifest["vocals"])
-        backing_name = str(manifest["backing"])
-        if (not vocal_names or len(vocal_names) != len(rows) - 1
+        backing_name = manifest["backing"]
+        has_backing = rows[-1]["role"] == "backing"
+        if (not vocal_names or len(vocal_names) != len(rows) - has_backing
                 or not all(_safe_cached_name(name) for name in vocal_names)
-                or not _safe_cached_name(backing_name)):
+                or (not _safe_cached_name(backing_name) if has_backing else backing_name is not None)):
             return None
         vocal_paths = tuple(generation / str(name) for name in vocal_names)
-        backing_path = generation / backing_name
+        backing_path = generation / backing_name if has_backing else None
         vocal_frames = []
         for path in vocal_paths:
             info = soundfile.info(str(path))
             if int(info.samplerate) != sample_rate or int(info.channels) != channels:
                 return None
             vocal_frames.append(int(info.frames))
-        backing_info = soundfile.info(str(backing_path))
-        if int(backing_info.samplerate) != sample_rate or int(backing_info.channels) != channels:
-            return None
+        backing_frames = 0
+        if backing_path is not None:
+            backing_info = soundfile.info(str(backing_path))
+            if int(backing_info.samplerate) != sample_rate or int(backing_info.channels) != channels:
+                return None
+            backing_frames = int(backing_info.frames)
         if tuple(vocal_frames) != tuple(int(value) for value in manifest["vocal_frames"]):
             return None
-        if int(backing_info.frames) != int(manifest["backing_frames"]):
+        if backing_frames != int(manifest["backing_frames"]):
             return None
         return _PreparedSources(
             token=token,
@@ -196,7 +201,7 @@ def _valid_cached_sources(cache_root: Path, rows: list[dict[str, Any]],
             vocal_paths=vocal_paths,
             vocal_frames=tuple(vocal_frames),
             backing_path=backing_path,
-            backing_frames=int(backing_info.frames),
+            backing_frames=backing_frames,
             cache_hit=True,
             cache_source="disk",
         )
@@ -216,7 +221,8 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
     if source_info is None:
         cache_root.mkdir(parents=True, exist_ok=True)
         infos = []
-        for index, path in enumerate([*(track.path for track in settings.vocals), settings.instrumental_path]):
+        for index, path in enumerate(path for path in (*(track.path for track in settings.vocals),
+                                                     settings.instrumental_path) if path is not None):
             log = cache_root / ('probe-' + uuid.uuid4().hex + '.log')
             try:
                 infos.append(_probe_audio(path, ffmpeg, log, cancel))
@@ -259,22 +265,26 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             )
             vocal_paths.append(target)
             vocal_frames.append(int(info.frames))
-        backing_stage = stage / "b.wav"
-        backing_info = _decode_to_float_wav(
-            settings.instrumental_path, backing_stage, sample_rate, channels, ffmpeg,
-            stage / "decode-backing.log", cancel,
-        )
+        backing_stage = None
+        backing_frames = 0
+        if settings.instrumental_path is not None:
+            backing_stage = stage / "b.wav"
+            info = _decode_to_float_wav(
+                settings.instrumental_path, backing_stage, sample_rate, channels, ffmpeg,
+                stage / "decode-backing.log", cancel,
+            )
+            backing_frames = int(info.frames)
         _check_cancel(cancel)
 
         final_vocals = tuple(
             generation / ("v%d.wav" % (index + 1))
             for index in range(len(vocal_paths))
         )
-        final_backing = generation / "b.wav"
-        for source, destination in zip(
-            (*vocal_paths, backing_stage), (*final_vocals, final_backing),
-        ):
+        final_backing = generation / "b.wav" if backing_stage is not None else None
+        for source, destination in zip(vocal_paths, final_vocals, strict=True):
             os.replace(source, destination)
+        if final_backing is not None:
+            os.replace(backing_stage, final_backing)
         manifest = {
             "schema": AUDITION_CACHE_SCHEMA,
             "sources": rows,
@@ -283,8 +293,8 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             "channels": channels,
             "vocals": [path.name for path in final_vocals],
             "vocal_frames": vocal_frames,
-            "backing": final_backing.name,
-            "backing_frames": int(backing_info.frames),
+            "backing": final_backing.name if final_backing is not None else None,
+            "backing_frames": backing_frames,
         }
         manifest_temp = generation / ("manifest-%s.tmp" % uuid.uuid4().hex)
         manifest_temp.write_text(
@@ -299,7 +309,7 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             vocal_paths=final_vocals,
             vocal_frames=tuple(vocal_frames),
             backing_path=final_backing,
-            backing_frames=int(backing_info.frames),
+            backing_frames=backing_frames,
             cache_hit=False,
             cache_source="none",
         )

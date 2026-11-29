@@ -591,6 +591,242 @@
               ],
               "additionalProperties": false
             },
+            "track_fx": {
+              "type": "object",
+              "properties": {
+                "vocals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bands": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "highpass",
+                                "lowshelf",
+                                "bell",
+                                "highshelf"
+                              ]
+                            },
+                            "freq_hz": {
+                              "type": "number",
+                              "minimum": 10,
+                              "maximum": 20000
+                            },
+                            "gain_db": {
+                              "type": "number",
+                              "minimum": -24,
+                              "maximum": 24
+                            },
+                            "q": {
+                              "type": "number",
+                              "minimum": 0.1,
+                              "maximum": 18
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "freq_hz",
+                            "gain_db",
+                            "q",
+                            "enabled"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "compression": {
+                        "type": "boolean"
+                      },
+                      "threshold": {
+                        "type": "number",
+                        "minimum": -60,
+                        "maximum": 0
+                      },
+                      "ratio": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 12
+                      },
+                      "attack": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "release": {
+                        "type": "number",
+                        "minimum": 30,
+                        "maximum": 600
+                      },
+                      "gate": {
+                        "type": "number",
+                        "minimum": -80,
+                        "maximum": -24
+                      },
+                      "room": {
+                        "enum": [
+                          "small",
+                          "wide",
+                          "plate"
+                        ]
+                      },
+                      "wet": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "decay": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "predelay": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 120
+                      },
+                      "lowCut": {
+                        "type": "number",
+                        "minimum": 20,
+                        "maximum": 500
+                      },
+                      "highCut": {
+                        "type": "number",
+                        "minimum": 1500,
+                        "maximum": 20000
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                },
+                "backing": {
+                  "type": "object",
+                  "properties": {
+                    "bands": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "enum": [
+                              "highpass",
+                              "lowshelf",
+                              "bell",
+                              "highshelf"
+                            ]
+                          },
+                          "freq_hz": {
+                            "type": "number",
+                            "minimum": 10,
+                            "maximum": 20000
+                          },
+                          "gain_db": {
+                            "type": "number",
+                            "minimum": -24,
+                            "maximum": 24
+                          },
+                          "q": {
+                            "type": "number",
+                            "minimum": 0.1,
+                            "maximum": 18
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "freq_hz",
+                          "gain_db",
+                          "q",
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "compression": {
+                      "type": "boolean"
+                    },
+                    "threshold": {
+                      "type": "number",
+                      "minimum": -60,
+                      "maximum": 0
+                    },
+                    "ratio": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 12
+                    },
+                    "attack": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 100
+                    },
+                    "release": {
+                      "type": "number",
+                      "minimum": 30,
+                      "maximum": 600
+                    },
+                    "gate": {
+                      "type": "number",
+                      "minimum": -80,
+                      "maximum": -24
+                    },
+                    "room": {
+                      "enum": [
+                        "small",
+                        "wide",
+                        "plate"
+                      ]
+                    },
+                    "wet": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "decay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "predelay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 120
+                    },
+                    "lowCut": {
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 500
+                    },
+                    "highCut": {
+                      "type": "number",
+                      "minimum": 1500,
+                      "maximum": 20000
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "vocals",
+                "backing"
+              ],
+              "additionalProperties": false
+            },
             "vocal_deess": {
               "type": "array",
               "items": {
@@ -611,8 +847,7 @@
                 ],
                 "additionalProperties": false
               },
-              "minItems": 1,
-              "maxItems": 16
+              "minItems": 1
             }
           },
           "required": [

@@ -25,6 +25,9 @@ def stage_signature(job, request, key):
         mode = request.get('voice_mode', 'single')
         data.update(audio=file_hash(job / 'audio/source.wav'), mode=mode,
                     separation_flow=request.get('separation_flow','cascade'))
+        separator = request.get('single_separator') or mode
+        if separator != mode:
+            data['single_separator'] = separator
         if mode == 'import':
             data['stems'] = {name: file_hash(app_path(path)) for name, path in request['imported_stems'].items()}
         else:
@@ -33,12 +36,12 @@ def stage_signature(job, request, key):
                                   ('separation_device', 'mdx_denoise', 'mdx_overlap', 'dml_adapter')}
             if mode == 'dual':
                 data['chorus'] = {name: model_identity(tools[name]) for name in ('chorus_model', 'chorus_metadata')}
-            elif mode == 'roformer':
+            elif separator == 'roformer':
                 data['roformer'] = request.get('roformer_device', 'auto')
                 from vwa.app.optional_components import manifest
                 data['roformer_model'] = [(e['name'], e['sha256']) for e in manifest()['weights']]
                 data['roformer_adapter'] = file_hash(CODE_ROOT / 'src/vwa/preparation/roformer.py')
-            elif mode == 'roformer_onnx':
+            elif separator == 'roformer_onnx':
                 data['roformer_onnx'] = request.get('roformer_device', 'auto')
                 from vwa.preparation import roformer_onnx_component
                 st = roformer_onnx_component.status()

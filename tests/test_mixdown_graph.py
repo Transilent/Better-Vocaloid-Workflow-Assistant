@@ -57,6 +57,19 @@ class MixGraphTests(unittest.TestCase):
         finally:
             graph.close()
 
+    def test_vocal_only_preview_and_export_ignore_an_empty_backing_slot(self):
+        request = self.request(2)
+        request.pop('instrumental_path')
+        request['instrumental_solo'] = True
+        live, _ = self.render_stream(request)
+        plan = plan_export(request)
+        self.assertEqual(len(plan.source_paths), 2)
+        self.assertIsNone(plan.receipt_context()['inputs']['instrumental_path'])
+        execute(plan)
+        exported, _ = sf.read(plan.destination, dtype='float32', always_2d=True)
+        self.assertGreater(float(np.max(np.abs(live))), .01)
+        np.testing.assert_allclose(live, exported, atol=1e-5)
+
     def test_callback_and_pcm24_export_match(self):
         request = self.request(2)
         live, live_meter = self.render_stream(request, meters=True)

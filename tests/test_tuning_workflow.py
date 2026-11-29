@@ -102,6 +102,23 @@ def make_profile(root):
 
 
 class TuningWorkflowTests(unittest.TestCase):
+    def test_native_expression_gestures_preserve_unrelated_curves(self):
+        from vwa.tuning.tuning_workflow import normalize_expression_gestures, paint_studio_expression
+
+        original = project()
+        base = original['tracks'][0]['mainGroup']['parameters']
+        draw = [{'track': 0, 'channel': name, 'tool': 'draw', 'points': [[.4, .2], [.7, .6]]}
+                for name in ('loudness', 'tension', 'breathiness')]
+        data = paint_studio_expression(original, 'svp', normalize_expression_gestures(draw))
+        curves = data['tracks'][0]['mainGroup']['parameters']
+        for name in ('loudness', 'tension', 'breathiness'):
+            self.assertNotEqual(curves[name], base.get(name))
+        self.assertEqual(curves['unknownVendor'], base['unknownVendor'])
+        erase = {**draw[1], 'tool': 'erase'}
+        cleaned = paint_studio_expression(original, 'svp', [*draw, erase])
+        self.assertNotEqual(cleaned['tracks'][0]['mainGroup']['parameters']['tension'], curves['tension'])
+        self.assertEqual(cleaned['tracks'][0]['mainGroup']['parameters']['breathiness'], curves['breathiness'])
+
     def test_inspect_has_actual_indices_and_rejects_wrong_payload_or_no_vocal(self):
         with tempfile.TemporaryDirectory(prefix='workflow-', dir=TEST_TEMP) as temp:
             root = Path(temp)

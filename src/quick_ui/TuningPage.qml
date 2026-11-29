@@ -27,6 +27,8 @@ Rectangle {
     property bool tracksExpanded: true
     property real trackHeight: 106
     property int laneChannel: 0
+    property string laneTool: "note"
+    readonly property bool canDrawExpression: hasProject && ["svp", "ustx"].includes(String(view.format || "").toLowerCase())
     property bool searchOpen: false
     property var issues: []
     property bool referenceMode: view.expressionMode === "reference"
@@ -37,8 +39,9 @@ Rectangle {
     function t(value) { return controller.text(value) }
     function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function tool(mode) {
+        laneTool = mode
         if (mode === "note") controller.setNoteTool(true)
-        else controller.setPitchTool(mode)
+        else if (laneChannel === 0) controller.setPitchTool(mode)
         roll.forceActiveFocus()
     }
     function search() {
@@ -318,8 +321,8 @@ Rectangle {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 5; anchors.rightMargin: 5; spacing: 1
                         Tool { text: page.t("指针 V"); selected: page.view.noteTool; onClicked: page.tool("note") }
-                        Tool { text: page.t("画笔 B"); selected: page.view.pitchTool === "draw"; enabled: page.hasProject && !page.view.pitchEditReason; onClicked: page.tool("draw") }
-                        Tool { text: page.t("橡皮 E"); selected: page.view.pitchTool === "erase"; enabled: page.hasProject && !page.view.pitchEditReason; onClicked: page.tool("erase") }
+                        Tool { text: page.t("画笔 B"); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                        Tool { text: page.t("橡皮 E"); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
                             text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
@@ -454,7 +457,34 @@ Rectangle {
                         objectName: "tuningExpressionLane"
                         visible: page.laneChannel !== 0
                         Layout.fillWidth: true; Layout.preferredHeight: 106
-                        readonly property var curves: page.controller.studioExpression[["", "loudness", "tension", "breathiness"][page.laneChannel]] || []
+                        readonly property string channel: ["", "loudness", "tension", "breathiness"][page.laneChannel]
+                        readonly property var curves: page.controller.studioExpression[channel] || []
+                        property var samples: []
+                        function capture(x, y) {
+                            const at = roll.timeForPlotX(x)
+                            const value = Math.max(-1, Math.min(1, (.5 - y / height) / .42))
+                            if (samples.length >= 510)
+                                samples = samples.filter((point, index) => index % 2 === 0)
+                            samples = samples.concat([[at, value]])
+                            requestPaint()
+                        }
+                        MouseArea {
+                            x: roll.plotLeft; width: roll.plotWidth; height: parent.height
+                            enabled: page.canDrawExpression && !page.view.busy
+                                     && ["draw", "erase"].includes(page.laneTool)
+                            cursorShape: Qt.CrossCursor
+                            onPressed: mouse => { expressionLane.samples = []; expressionLane.capture(mouse.x, mouse.y) }
+                            onPositionChanged: mouse => {
+                                if (pressed) expressionLane.capture(mouse.x, mouse.y)
+                            }
+                            onReleased: mouse => {
+                                expressionLane.capture(mouse.x, mouse.y)
+                                page.controller.paintExpression(expressionLane.channel, page.laneTool, expressionLane.samples)
+                                expressionLane.samples = []
+                                expressionLane.requestPaint()
+                            }
+                            onCanceled: { expressionLane.samples = []; expressionLane.requestPaint() }
+                        }
                         readonly property real viewportStart: roll.visibleStart
                         readonly property real viewportSpan: roll.visibleSpan
                         onCurvesChanged: requestPaint()
@@ -474,6 +504,9 @@ Rectangle {
                             for (const curve of curves)
                                 roll.paintPitchCurve(ctx, curve.length, i => Qt.point(roll.xForTime(curve[i][0]),
                                     height * (.5 - .42 * curve[i][1])), page.theme.accent, 1.7, [])
+                            if (samples.length && page.laneTool === "draw")
+                                roll.paintPitchCurve(ctx, samples.length, i => Qt.point(roll.xForTime(samples[i][0]),
+                                    height * (.5 - .42 * samples[i][1])), page.theme.manualCurve || page.theme.accent, 2, [])
                             ctx.restore()
                         }
                     }
@@ -513,7 +546,21 @@ Rectangle {
                             text: page.note.lyric || ""
                             onEditingFinished: if (text !== page.note.lyric) page.controller.editNoteLyric(page.note.id, text)
                         }
-                        Caption { Layout.fillWidth: true; visible: !!page.note.pronunciation; text: page.t("发音") + " · " + (page.note.pronunciation || "") }
+                        Field {
+                            objectName: "tuningInspectorPronunciation"
+                            visible: !!page.note.pronunciationEditable
+                            enabled: !page.view.busy
+                            placeholderText: page.t("发音（留空使用默认发音）")
+                            text: page.note.pronunciation || ""
+                            onEditingFinished: {
+                                if (text !== page.note.pronunciation)
+                                    page.controller.editNotePronunciation(page.note.id, text)
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true; visible: !page.note.pronunciationEditable
+                            text: page.t("发音只读") + (page.note.pronunciation ? " · " + page.note.pronunciation : "")
+                        }
                         Repeater {
                             model: page.note.details || []
                             delegate: UiSlider {

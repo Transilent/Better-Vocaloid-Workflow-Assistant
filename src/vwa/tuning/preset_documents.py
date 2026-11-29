@@ -130,6 +130,14 @@ _PREPARATION_OPTIONS = _object({
 _BAND = _object({'type': _enum('highpass', 'lowshelf', 'bell', 'highshelf'),
                  'freq_hz': _number(10, 20000), 'gain_db': _number(-24, 24),
                  'q': _number(.1, 18), 'enabled': _BOOL})
+_TRACK_FX = _object({
+    'bands': _array(_BAND, 4, 4),
+    'compression': _BOOL,
+    'threshold': _number(-60, 0), 'ratio': _number(1, 12), 'attack': _number(1, 100),
+    'release': _number(30, 600), 'gate': _number(-80, -24), 'room': _enum('small', 'wide', 'plate'),
+    'wet': _number(0, 1), 'decay': _number(0, 1), 'predelay': _number(0, 120),
+    'lowCut': _number(20, 500), 'highCut': _number(1500, 20000),
+}, ())
 _MIX = _object({
     'apply_scope': _enum('vocal_processing', 'vocal_processing_and_output_width'),
     'eq_enabled': _BOOL, 'eq_bands': _array(_BAND, 4, 4),
@@ -140,6 +148,7 @@ _MIX = _object({
     'track_template': _object({'pan_mode': _enum('center', 'alternate', 'lead_harmony'),
                                'pan': _number(-1, 1), 'harmony_pan': _number(0, 1),
                                'reverb_send': _number(0, 1)}),
+    'track_fx': _object({'vocals': _array(_TRACK_FX, 1, None), 'backing': _TRACK_FX}),
     'vocal_deess': _array(_object({'enabled': _BOOL, 'strength': _number(0, 1)}), 1, None),
 }, ('apply_scope', 'eq_enabled', 'eq_bands', 'compression_enabled', 'compression_strength',
     'reverb_enabled', 'reverb_profile', 'reverb_mix', 'reverb_predelay_ms'))
@@ -434,6 +443,8 @@ def validate_document(value, *, allow_builtin=False):
             _invalid('$.payload.width', '总输出宽度必须与应用范围一致。')
         if ('vocal_deess' in payload) != ('mix.deess' in value['requires']['capabilities']):
             _invalid('$.payload.vocal_deess', '逐轨去齿音数据须与 mix.deess 能力声明一致。')
+        if ('track_fx' in payload) != ('mix.track_fx' in value['requires']['capabilities']):
+            _invalid('$.payload.track_fx', '音轨效果与预设声明不一致。')
         if slots:
             _invalid('$.binding_slots', '混音预设不保存工程输入槽位。')
     elif kind == 'preparation':

@@ -178,7 +178,8 @@ def export_mixdown(scope, *, request, project=None, keep_audition=False):
 
     job = scope.job(project) if project else None
     request = dict(request)
-    request['instrumental_path'] = str(scope.asset(request['instrumental_path'], job))
+    if request.get('instrumental_path'):
+        request['instrumental_path'] = str(scope.asset(request['instrumental_path'], job))
     request['output_path'] = str(scope.new_file(request['output_path'], job))
     request['vocals'] = [{**row, 'path': str(scope.asset(row['path'], job))} for row in request['vocals']]
     if any(export_guard_warnings(request).values()) and not keep_audition:
@@ -227,7 +228,7 @@ TOOLS = (
      {**PROJECT, 'source': STRING, 'output': STRING, 'layer': {'enum': ['pitch', 'timing', 'both']},
       'pitch_strength': STRENGTH, 'timing_strength': STRENGTH}, ['source', 'output']),
     (export_mixdown, '用混音工作台的处理链导出 WAV。request 使用原生混音参数。',
-     {**PROJECT, 'request': {**OBJECT, 'required': ['instrumental_path', 'output_path', 'vocals']},
+     {**PROJECT, 'request': {**OBJECT, 'required': ['output_path', 'vocals']},
       'keep_audition': BOOL}, ['request']),
     (package_delivery, '从工程的交付资料生成本地发布包。', PROJECT, ['project']),
     (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),

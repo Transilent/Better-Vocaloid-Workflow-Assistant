@@ -150,7 +150,7 @@ def build_export_receipt(report: dict[str, Any], context: dict[str, Any],
 
     saved_inputs = {
         'vocals': [with_hash(entry) for entry in inputs.get('vocals', [])],
-        'instrumental_path': with_hash(inputs['instrumental_path']),
+        'instrumental_path': with_hash(inputs['instrumental_path']) if inputs.get('instrumental_path') else None,
     }
     provenance = [
         {'track_id': row['id'], 'path': row['path'],
@@ -278,7 +278,7 @@ def build_preset_preview(document: dict[str, Any], entry: dict[str, Any], key: s
     return {'stamp': stamp, 'plan': plan, 'view': {
         'key': key, 'name': label, 'changes': plan['changes'], 'adjusted': plan['adjusted'],
         'hasWidth': 'width' in document['payload'],
-        'hasTracks': 'track_template' in document['payload'] or 'vocal_deess' in document['payload'],
+        'hasTracks': any(field in document['payload'] for field in ('track_template', 'vocal_deess', 'track_fx')),
         'hasTrackTemplate': 'track_template' in document['payload'],
         'hasDeess': 'vocal_deess' in document['payload'],
         'includeWidth': include_width, 'includeTracks': include_tracks,
@@ -291,9 +291,12 @@ def build_saved_preset_document(preset_state: dict[str, Any], name: str,
         raise ValueError('预设名称不能为空。')
     from vwa.mixdown.mixdown_preset_documents import make_document
 
-    payload = preset_state['processing']
-    if any(row['deess_enabled'] or row['deess_strength'] != DEFAULT_DEESS_STRENGTH
-           for row in preset_state['tracks']):
+    payload = dict(preset_state['processing'])
+    if 'backing_fx' in preset_state:
+        payload['track_fx'] = {'backing': preset_state['backing_fx'],
+                               'vocals': [row.get('fx', {}) for row in preset_state['tracks']]}
+    if 'track_fx' in payload or any(row['deess_enabled'] or row['deess_strength'] != DEFAULT_DEESS_STRENGTH
+                                    for row in preset_state['tracks']):
         payload['vocal_deess'] = [
             {'enabled': row['deess_enabled'], 'strength': row['deess_strength']}
             for row in preset_state['tracks']

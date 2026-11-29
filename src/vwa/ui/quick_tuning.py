@@ -135,6 +135,7 @@ class QuickTuning(QObject):
         self._studio_stamp = 0
         self._studio_plot = {}
         self._studio_expression = {}
+        self._expression_gestures = []
         self._studio_reference = ''
         self._reference_points = []
         self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
@@ -278,6 +279,8 @@ class QuickTuning(QObject):
                   'options': options, 'preset': self._preset, 'confirmed': self._confirmed}
         if self._studio_active:
             result['studio'] = {'amounts': dict(self._studio_amounts), 'muted_regions': sorted(self._muted_regions)}
+            if self._expression_gestures:
+                result['studio']['expression_gestures'] = self._expression_gestures
         return result
 
     def _flush_draft(self):
@@ -660,9 +663,11 @@ class QuickTuning(QObject):
 
         self._studio_notice = tr('正在导出歌姬工程…')
         amounts = dict(self._studio_amounts)
+        gestures = self._expression_gestures
 
         def work(stop, send):
             return workflow.export_current_project(source, project.sha256, options, destination, amounts,
+                                                   expression_gestures=gestures,
                                                    cancel=lambda: _stop_check(stop), progress=send)
 
         def finish(value, error):
@@ -697,6 +702,7 @@ class QuickTuning(QObject):
         focused = [row for row in self._notes if row['trackId'] == key]
         first, last = self._left, self._left + self._span
         amounts = dict(self._studio_amounts)
+        gestures = self._expression_gestures
         try:
             options = self._studio_options()
         except (ValueError, OSError):
@@ -717,6 +723,7 @@ class QuickTuning(QObject):
                     _LOG.debug('Curve preview: %s', error)
             track_index = project.tracks[key]['index'] if key in project.tracks else None
             output = workflow.blend_studio_expression(snapshot.data, output, snapshot.format, amounts)
+            output = workflow.paint_studio_expression(output, snapshot.format, gestures)
             expression = workflow.studio_expression(output, snapshot.format, track_index)
             plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches)
             return plot, sty, expression
@@ -1030,7 +1037,8 @@ class QuickTuning(QObject):
         details, pronunciation = (editor.note_details(note['id'], self.project.note_patches.get(note['id'], {}))
                                   if editor else ([], ''))
         return {**note, 'timingReason': tr(note.get('timingReason', '')), 'pitchReason': tr(note.get('pitchReason', '')),
-                'timeMin': minimum, 'timeMax': maximum, 'details': details, 'pronunciation': pronunciation}
+                'timeMin': minimum, 'timeMax': maximum, 'details': details, 'pronunciation': pronunciation,
+                'pronunciationEditable': bool(target and 'pronunciation' in target.fields)}
 
     def _lyric_context(self):
         """Project the current search hit or focused-track lyric from visible notes."""
@@ -1075,6 +1083,7 @@ class QuickTuning(QObject):
         self._studio_amounts = {'loudness': self._options['dynamics_strength'], 'tension': 1., 'breathiness': 1.,
                                 **studio.get('amounts', {})}
         self._muted_regions = set(studio.get('muted_regions', ()))
+        self._expression_gestures = deepcopy(studio.get('expression_gestures', []))
         self._preset_review = self._draft_conflict = self._draft_review = None
         self._history.clear()
         self._autosave.cancel()
@@ -1665,6 +1674,31 @@ class QuickTuning(QObject):
             self.changed.emit()
 
     @Slot(str, str, 'QVariantList', result=bool)
+    def paintExpression(self, channel, tool, points):
+        if not self._can_edit_regions() or self._active not in self.project.tracks:
+            return False
+        try:
+            track = self.project.tracks[self._active]['index']
+            snapshot = workflow.read_source(self.project.project['path'])
+            if snapshot.sha256 != self.project.sha256:
+                raise ValueError('原工程已更改，请刷新同步。')
+            gestures = workflow.normalize_expression_gestures([
+                *self._expression_gestures, {'track': track, 'channel': channel, 'tool': tool, 'points': points},
+            ])
+            before = workflow.paint_studio_expression(snapshot.data, snapshot.format, self._expression_gestures)
+            after = workflow.paint_studio_expression(snapshot.data, snapshot.format, gestures)
+            if before == after:
+                raise ValueError('这段没有可编辑的曲线，或没有可擦除的手绘。')
+            self._record_edit()
+            self._expression_gestures = gestures
+            self._dirty_draft(keep_style=True)
+            return True
+        except (OSError, ValueError) as error:
+            self._studio_notice = tr(str(error))
+            self.changed.emit()
+            return False
+
+    @Slot(str, str, 'QVariantList', result=bool)
     def editPitchStroke(self, identity, kind, samples):
         return self._apply_pitch(identity, lambda project, _note: project.pitch_layer.gesture(
             project.pitch_strokes, project.note_patches, identity, kind, samples),
@@ -1755,6 +1789,19 @@ class QuickTuning(QObject):
             return self._commit_note(identity, {field: value}, '音符参数已更新，可撤销。')
         except ValueError as error:
             self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    @Slot(str, str, result=bool)
+    def editNotePronunciation(self, identity, value):
+        try:
+            if not self._editable_note(identity):
+                return False
+            target = self.project.score_editor.targets.get(identity)
+            if not target or 'pronunciation' not in target.fields:
+                raise ValueError('这个音符的发音只能查看。')
+            return self._commit_note(identity, {'pronunciation': value}, '发音已更新，可撤销。')
+        except ValueError as error:
             self._error(error)
             return False
 
@@ -1929,7 +1976,8 @@ class QuickTuning(QObject):
         return True
 
     def _edit_state(self):
-        return self.project.note_edits, self.project.pitch_strokes, self._regions, frozenset(self._muted_regions)
+        return (self.project.note_edits, self.project.pitch_strokes, self._regions,
+                frozenset(self._muted_regions), self._expression_gestures)
 
     def _record_edit(self):
         self._history.record(self._edit_state())
@@ -2045,13 +2093,14 @@ class QuickTuning(QObject):
             return
 
         def restore(state):
-            edits, strokes, rows, muted = state
+            edits, strokes, rows, muted, gestures = state
             if (edits or strokes) and (self._preset or self._options['expression_mode'] != 'preserve'):
                 raise ValueError('请解除预设绑定或改用“保留原表现”，再恢复改谱或手绘。')
             project = self.project.with_edits(edits, strokes)
             if self.project.note_edits != project.note_edits and self._selected_notes:
                 self._start, self._end = self._note_bounds(project, self._selected_notes)
             self._muted_regions = set(muted)
+            self._expression_gestures = gestures
             self._replace_edits(project, rows, notice)
 
         try:
@@ -2607,6 +2656,7 @@ def build_view(
         'source': display_source or project.get('path', ''),
         'title': Path(display_source or project.get('path', '')).stem if project else '',
         'sha256': project.get('sha256', ''), 'job': job,
+        'format': fmt if project else '',
         'projectFormat': (fmt.upper() + ' · ' + str(project['format_version'])) if fmt in workflow.STYLE_ADAPTERS else
                          ('SV2 · ' + str(project['format_version'])) if project.get('synthesizer_v_2') else
                          ('SVP · ' + str(project['format_version'])) if project and project.get('format_version') else

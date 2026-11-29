@@ -733,7 +733,7 @@ class QuickMixdown(QObject):
         try:
             with self._lock:
                 if not self._state.has_media():
-                    raise ValueError('请选择歌声与伴奏。')
+                    raise ValueError('请至少选择一路人声。')
                 bypass = self._state.selection == 'A'
                 request = self._state.request(
                     Path(self._cache_dir) / 'live-unused.wav',
@@ -998,7 +998,7 @@ class QuickMixdown(QObject):
             return None
         vocals = self._state.active_vocals()
         backing = self._state.instrumental()
-        solo = backing['solo'] or any(row['solo'] for row in vocals)
+        solo = (backing['path'] and backing['solo']) or any(row['solo'] for row in vocals)
         return next((index for index, row in enumerate(vocals)
                      if row['id'] == target and row['deess_enabled'] and row['deess_strength'] > 0.0
                      and not row['muted'] and (not solo or row['solo'])), None)
@@ -1422,7 +1422,16 @@ class QuickMixdown(QObject):
 
     @Slot(str)
     def applyStudioPreset(self, key):
-        if key != 'custom' and self.previewPreset(key, True, True):
+        if key == 'custom' or not self._ensure_entered():
+            return
+        try:
+            document, _ = self._resolve_preset(key)
+        except ValueError as error:
+            self._notice(error)
+            return
+        payload = document['payload']
+        tracks = any(field in payload for field in ('track_template', 'vocal_deess', 'track_fx'))
+        if self.previewPreset(key, 'width' in payload, tracks):
             self.confirmPreset()
 
     @Slot()
@@ -1486,6 +1495,7 @@ class QuickMixdown(QObject):
         return export_guard_warnings({
             'vocals': self._state.active_vocals(),
             'instrumental_solo': self._state.instrumental()['solo'],
+            'instrumental_path': self._state.instrumental()['path'],
             'bypass_processing': self._state.selection == 'A',
         })
 

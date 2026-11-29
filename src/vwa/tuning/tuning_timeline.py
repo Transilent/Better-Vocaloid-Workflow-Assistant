@@ -527,7 +527,7 @@ def normalize_timeline_draft(input_sha256, data):
               'options': options, 'preset': preset, 'confirmed': data.get('confirmed', False)}
     if 'studio' in data:
         studio = data['studio']
-        if not isinstance(studio, dict) or set(studio) != {'amounts', 'muted_regions'}:
+        if not isinstance(studio, dict) or set(studio) - {'expression_gestures'} != {'amounts', 'muted_regions'}:
             raise ValueError('无法读取调音设置。')
         amounts, muted = studio['amounts'], studio['muted_regions']
         if (not isinstance(amounts, dict) or set(amounts) != {'loudness', 'tension', 'breathiness'}
@@ -535,6 +535,8 @@ def normalize_timeline_draft(input_sha256, data):
                 or not isinstance(muted, list) or not all(isinstance(key, str) for key in muted)):
             raise ValueError('无法读取调音设置。')
         result['studio'] = {'amounts': dict(amounts), 'muted_regions': sorted(ids.intersection(muted))}
+        if 'expression_gestures' in studio:
+            result['studio']['expression_gestures'] = workflow.normalize_expression_gestures(studio['expression_gestures'])
     return result
 
 

@@ -1066,6 +1066,8 @@ class MixdownWorkspaceState:
         for row, values in zip(vocals, tracks, strict=True):
             row['pan'] = _clamp(values['pan'], -1.0, 1.0, 'pan')
             row['send'] = _clamp(values.get('reverb_send', row['send']), 0.0, 1.0, 'reverb_send')
+            if 'fx' in values:
+                row['fx'] = copy.deepcopy(values['fx'])
             if 'deess_enabled' in values:
                 row['deess_enabled'] = _boolean(values['deess_enabled'], 'deess_enabled')
                 row['deess_strength'] = _clamp(values['deess_strength'], 0.0, 1.0, 'deess_strength')
@@ -1088,7 +1090,9 @@ class MixdownWorkspaceState:
         vocals = [row for row in self._tracks if row['id'] != 'instrumental']
         return {
             'processing': self.processing_state(),
+            'backing_fx': copy.deepcopy(self.instrumental().get('fx', {})),
             'tracks': [{
+                'fx': copy.deepcopy(row.get('fx', {})),
                 'pan': float(row['pan']), 'reverb_send': float(row['send']),
                 'deess_enabled': row['deess_enabled'], 'deess_strength': row['deess_strength'],
             } for row in vocals],
@@ -1101,6 +1105,8 @@ class MixdownWorkspaceState:
             raise ValueError('混音预设状态无效。')
         self.write_processing(processing)
         self.write_track_template(tracks)
+        if 'backing_fx' in value:
+            self.instrumental()['fx'] = copy.deepcopy(value['backing_fx'])
 
     def active_vocals(self) -> list[dict[str, Any]]:
         return [row for row in self._tracks if row['id'] != 'instrumental' and row['path']]
@@ -1109,25 +1115,25 @@ class MixdownWorkspaceState:
         return self._find_track('instrumental')
 
     def has_media(self) -> bool:
-        return bool(self.active_vocals() and self.instrumental()['path'])
+        return bool(self.active_vocals())
 
     def validate_sources(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         vocals = self.active_vocals()
         backing = self.instrumental()
         if not vocals:
             raise ValueError('请至少选择一路歌声干声 WAV。')
-        if not backing['path']:
-            raise ValueError('请选择伴奏文件。')
         for number, row in enumerate(vocals, 1):
             path = Path(row['path'])
             if not path.is_file():
                 raise ValueError(f'第 {number} 路歌声文件不存在或不可读取。')
             if path.suffix.casefold() != '.wav':
                 raise ValueError(f'第 {number} 路歌声必须选择 WAV 文件。')
-        backing_path = Path(backing['path'])
-        if not backing_path.is_file():
-            raise ValueError('伴奏文件不存在或不可读取。')
-        keys = [_normal_path(row['path']) for row in vocals] + [_normal_path(backing_path)]
+        keys = [_normal_path(row['path']) for row in vocals]
+        if backing['path']:
+            backing_path = Path(backing['path'])
+            if not backing_path.is_file():
+                raise ValueError('伴奏文件不存在或不可读取。')
+            keys.append(_normal_path(backing_path))
         if len(keys) != len(set(keys)):
             raise ValueError('同一音频文件不能同时作为歌声或伴奏输入。')
         return vocals, backing

@@ -10,7 +10,7 @@ from vwa.mixdown.mixdown_contract import project_eq_band, valid_sample_rate
 from vwa.tuning.preset_documents import PresetError, validate_document
 
 SUPPORTED_CAPABILITIES = frozenset({
-    'mix.eq4', 'mix.compression', 'mix.reverb', 'mix.width', 'mix.track_template', 'mix.deess',
+    'mix.eq4', 'mix.compression', 'mix.reverb', 'mix.width', 'mix.track_template', 'mix.deess', 'mix.track_fx',
 })
 
 
@@ -32,6 +32,8 @@ def make_document(payload, name, *, include_width=False, identifier=None):
         capabilities.append('mix.track_template')
     if 'vocal_deess' in payload:
         capabilities.append('mix.deess')
+    if 'track_fx' in payload:
+        capabilities.append('mix.track_fx')
     return validate_document({
         'format': 'vwa.preset', 'format_version': 1,
         'id': identifier or 'user.' + str(uuid.uuid4()), 'type': 'mixdown', 'version': '0.1.0',
@@ -43,7 +45,7 @@ def make_document(payload, name, *, include_width=False, identifier=None):
 
 
 def _snapshot(before):
-    if type(before) is not dict or set(before) != {'processing', 'tracks'}:
+    if type(before) is not dict or set(before) not in ({'processing', 'tracks'}, {'processing', 'tracks', 'backing_fx'}):
         raise PresetError('invalid_target', '当前混音快照无效。')
     processing = make_document(before['processing'], 'Snapshot', include_width=True,
                                identifier='user.snapshot.mixdown')['payload']
@@ -52,7 +54,7 @@ def _snapshot(before):
     if type(tracks) is not list or not tracks:
         raise PresetError('invalid_target', '当前演唱轨数量无效。')
     for track in tracks:
-        if type(track) is not dict or set(track) not in (
+        if type(track) is not dict or set(track) - {'fx'} not in (
                 {'pan', 'reverb_send'}, {'pan', 'reverb_send', 'deess_enabled', 'deess_strength'}):
             raise PresetError('invalid_target', '当前演唱轨参数无效。')
         for field, low, high in (('pan', -1, 1), ('reverb_send', 0, 1)):
@@ -64,7 +66,7 @@ def _snapshot(before):
             if (type(track['deess_enabled']) is not bool or type(strength) not in (float, int)
                     or not math.isfinite(strength) or not 0 <= strength <= 1):
                 raise PresetError('invalid_target', '当前演唱轨去齿音参数无效。')
-    return {'processing': processing, 'tracks': copy.deepcopy(tracks)}
+    return {**copy.deepcopy(before), 'processing': processing}
 
 
 def _percentage(value):
@@ -85,14 +87,14 @@ def plan_application(document, before, *, sample_rate=44100,
     if type(include_width) is not bool or type(include_tracks) is not bool:
         raise PresetError('invalid_scope', '附加应用范围必须明确选择。')
     source = document['payload']
-    has_track_settings = 'track_template' in source or 'vocal_deess' in source
+    has_track_settings = any(key in source for key in ('track_template', 'vocal_deess', 'track_fx'))
     if include_width and 'width' not in source or include_tracks and not has_track_settings:
         raise PresetError('invalid_scope', '预设没有声明所选的附加参数。')
     before = _snapshot(before)
     after = copy.deepcopy(before)
     processing = after['processing']
     processing.update(copy.deepcopy({k: v for k, v in source.items()
-                                    if k not in ('width', 'track_template', 'vocal_deess', 'apply_scope')}))
+                                    if k not in ('width', 'track_template', 'vocal_deess', 'track_fx', 'apply_scope')}))
     try:
         rate = valid_sample_rate(sample_rate)
         processing['eq_bands'] = [project_eq_band(band, sample_rate=rate)
@@ -117,11 +119,17 @@ def plan_application(document, before, *, sample_rate=44100,
     if include_tracks and 'vocal_deess' in source:
         for track, deess in zip(after['tracks'], source['vocal_deess']):
             track.update(deess_enabled=deess['enabled'], deess_strength=deess['strength'])
+    if include_tracks and (fx := source.get('track_fx')):
+        after['backing_fx'] = copy.deepcopy(fx['backing'])
+        for track, effects in zip(after['tracks'], fx['vocals']):
+            track['fx'] = copy.deepcopy(effects)
     changes = [{'field': 'processing.' + key, 'before': before['processing'][key],
                 'after': value} for key, value in processing.items()
                if before['processing'][key] != value]
     if before['tracks'] != after['tracks']:
         changes.append({'field': 'tracks', 'before': before['tracks'], 'after': after['tracks']})
+    if before.get('backing_fx', {}) != after.get('backing_fx', {}):
+        changes.append({'field': 'backing_fx', 'before': before.get('backing_fx', {}), 'after': after['backing_fx']})
     adjusted = any(processing[k] != source[k] for k in (
         'eq_bands', 'compression_strength', 'reverb_mix', 'reverb_predelay_ms'))
     if include_width:
