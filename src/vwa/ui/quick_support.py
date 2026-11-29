@@ -920,6 +920,54 @@ class QuickSupport(QObject):
             return False
         return True
 
+    @Property(QObject, constant=True)
+    def workspace(self):
+        return self.owner
+
+    @Slot()
+    def openOutputDirectory(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.state.values['output_directory']))
+
+    @Slot()
+    def testConnection(self):
+        if self.discovery.kind:
+            return
+        from vwa.app.vwa_net import direct_urlopen
+        def work(stop, _send):
+            if not stop.is_set():
+                with direct_urlopen('https://api.github.com/', timeout=5, allow_system_proxy=True) as response:
+                    response.read(1)
+        def finish(_result, error):
+            self.owner.pushToast('连接正常。' if error is None else '连接失败，请检查代理地址或切换下载源。',
+                                 'success' if error is None else 'warning')
+        self.discovery.start('connection-test', work, finish)
+
+    @Slot()
+    def testAudioOutput(self):
+        if self.worker.kind:
+            return
+        def work(stop, _send):
+            from vwa.mixdown.audio_device_recovery import make_wasapi_output
+            dll = ROOT / 'components/native-audio/vwa_native_output.dll'
+            if not dll.is_file():
+                import winsound
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                return
+            import numpy as np
+            time = np.arange(24000, dtype=np.float32) / 48000
+            tone = (np.sin(880 * np.pi * time) * np.sin(2 * np.pi * time) ** 2 * .12).astype('float32')
+            samples = np.column_stack((tone, tone))
+            with make_wasapi_output(dll, 48000, buffer_frames=32768) as output:
+                output.write(samples)
+                output.mark_end(len(samples), epoch=1)
+                output.set_playing()
+                stop.wait(.55)
+                output.raise_if_device_failed()
+        def finish(_result, error):
+            self.owner.pushToast('测试音已播放。' if error is None else '测试音播放失败，请检查输出设备。',
+                                 'success' if error is None else 'warning')
+        self.worker.start('test-audio-output', work, finish)
+
     @Slot(str, 'QVariant')
     def setSetting(self, name, value):
         if name in ('download_source', 'download_workers') and self._active_operation_names():
@@ -981,7 +1029,8 @@ class QuickSupport(QObject):
             self.startupChanged.emit()
 
         self.discovery.start('update-check', lambda stop, _send: updater.check_release(
-            source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set)), complete)
+            source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
+            channel=self.state.values.get('update_channel')), complete)
 
     def close(self):
         self._auto_check = False

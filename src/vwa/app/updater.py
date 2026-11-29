@@ -128,7 +128,7 @@ def _release_from_inventory(inventory):
             'full_package_notice': full_notice}
 
 
-def check_release(source='auto', reader=read_small):
+def check_release(source='auto', reader=read_small, *, channel=None):
     """Read release metadata, preferring static release-assets.json to avoid GitHub API rate limits.
 
     Static ``release-assets.json`` works across direct, system-proxy, and approved
@@ -137,19 +137,32 @@ def check_release(source='auto', reader=read_small):
     unavailable or lacks a release version.
     """
     source = normalize_source(source)
+    allow_pre = (channel or current_channel()) != 'stable'
     inventory_url = RELEASES + '/latest/download/release-assets.json'
+    parsed = {}
     try:
         inventory = json.loads(reader(inventory_url, source))
         parsed = _release_from_inventory(inventory)
-        if parsed.get('version') or parsed.get('legacy'):
+        if not allow_pre and (parsed.get('version') or parsed.get('legacy')):
             return parsed
     except InterruptedError:
         raise
     except (OSError, KeyError, ValueError, json.JSONDecodeError):
         pass
 
-    release = json.loads(reader(API, source))
-    allow_pre = current_channel() != 'stable'
+    if allow_pre:
+        try:
+            choices = json.loads(reader(API.removesuffix('/latest') + '?per_page=12', source))
+            release = max((row for row in choices if isinstance(row, dict) and not row.get('draft')),
+                          key=lambda row: version_key(row['tag_name']))
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            if isinstance(error, InterruptedError):
+                raise
+            if not parsed:
+                raise
+            return parsed
+    else:
+        release = json.loads(reader(API, source))
     if release.get('draft') or (release.get('prerelease') and not allow_pre):
         raise ValueError('没有可用的正式版本。')
     version = release['tag_name'].removeprefix('v')

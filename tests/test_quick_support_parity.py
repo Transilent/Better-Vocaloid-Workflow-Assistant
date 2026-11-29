@@ -100,8 +100,8 @@ def qml_and_source_checks():
     qml_root = APP / 'src/quick_ui'
     settings = '\n'.join(p.read_text(encoding='utf-8-sig') for p in sorted(qml_root.glob('Settings*.qml')))
     assert 'objectName: "updateReleaseNotes"' in settings
-    assert 'objectName: "presetInspectText"' in settings
-    assert 'setMonitorActive(true)' in settings and 'setMonitorActive(false)' in settings
+    assert 'objectName: "settingsTabs"' in settings
+    assert 'setMonitorActive' in settings
 
 
 def dynamic_checks():

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from vwa import installation_file
 
@@ -15,15 +16,21 @@ from vwa.app import updater
 
 _CHOICES = {
     'theme': ('light', 'dark', 'system'),
-    'material': ('solid', 'glass'),
-    'ui_scale': (100, 115, 130),
+    'material': ('auto', 'solid', 'glass'),
+    'ui_scale': (100, 110, 115, 125, 130),
     'ui_language': ('zh-CN', 'en', 'ja'),
-    'render_backend': ('auto', 'software'),
-    'network_proxy_mode': ('direct', 'system'),
+    'render_backend': ('auto', 'd3d11', 'opengl', 'software'),
+    'network_proxy_mode': ('direct', 'system', 'custom'),
+    'gpu_backend': ('auto', 'cuda', 'webgpu', 'dml', 'cpu'),
+    'cpu_threads': (0, 2, 4, 8, 12, 16),
+    'chorus_pitch_engine': ('signalsmith_8khz',),
+    'alignment_engine': ('auto',),
+    'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
 }
 _BOOL = {'reduce_motion', 'check_for_updates', 'auto_restart_updates'}
-_CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates', 'auto_restart_updates'}
+_CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates', 'auto_restart_updates',
+           'proxy_url', 'gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
 _UPDATE_NOTICE_LIMIT = 256 * 1024
 _TEXT_LIMIT = 60000
@@ -126,6 +133,9 @@ class SettingsState:
         self.values['download_source'] = source if source in self.sources else self.sources[0]
         proxy_mode = config.get('network_proxy_mode', 'direct')
         self.values['network_proxy_mode'] = proxy_mode if proxy_mode in _CHOICES['network_proxy_mode'] else 'direct'
+        for key in ('gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'):
+            self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else _CHOICES[key][0]
+        self.values['proxy_url'] = str(config.get('proxy_url') or '')
         for key in ('check_for_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
         self.values['output_directory'] = str(output_directory())
@@ -252,6 +262,15 @@ class SettingsState:
         elif name in _BOOL:
             if type(value) is not bool:
                 raise ValueError('设置开关无效。')
+        elif name == 'proxy_url':
+            value = str(value).strip()
+            parsed = urlsplit(value)
+            if value and (parsed.scheme not in ('http', 'https') or not parsed.hostname
+                          or parsed.username or parsed.password or parsed.query or parsed.fragment
+                          or parsed.path not in ('', '/')):
+                raise ValueError('请输入不含账号密码的 HTTP 或 HTTPS 代理地址。')
+            if value:
+                _ = parsed.port
         elif name == 'download_source':
             if value not in self.sources:
                 raise ValueError('下载来源无效。')
@@ -260,15 +279,7 @@ class SettingsState:
         if self.values.get(name) == value:
             return False
         if name in _CONFIG:
-            config = load_config(False)
-            if name == 'download_source' and not isinstance(config.get(_COMPONENT_DOWNLOAD_KEY), dict):
-                config[_COMPONENT_DOWNLOAD_KEY] = component_source_preferences(config)
-            config[name] = value
-            config.pop('startup_auto_update', None)
-            changes = {name: value}
-            if name == 'download_source':
-                changes[_COMPONENT_DOWNLOAD_KEY] = config[_COMPONENT_DOWNLOAD_KEY]
-            appearance_state.save_config_changes(changes, ROOT)
+            appearance_state.save_config_changes({name: value}, ROOT)
         else:
             appearance_state.save_appearance({name: value})
         self.values[name] = value

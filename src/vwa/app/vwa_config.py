@@ -47,7 +47,7 @@ CONFIG_DEFAULTS: dict[str, Any] = {
 
 CONFIG_CHOICES: dict[str, tuple[Any, ...]] = {
     "theme": ("light", "dark", "system"),
-    "network_proxy_mode": ("direct", "system"),
+    "network_proxy_mode": ("direct", "system", "custom"),
     "separation_device": ("cpu", "dml"),
     "midi_device": ("cpu", "dml"),
     "attribution": ("source_and_upstream", "source_only", "none"),
@@ -86,7 +86,10 @@ _ALIASES = {
     'download_source': ('network_storage', 'preferred_mirror'),
     'download_workers': ('network_storage', 'max_parallel_downloads'),
     'output_directory': ('network_storage', 'default_jobs_dir'),
-    'check_for_updates': ('updates', 'auto_check'),
+    'check_for_updates': ('updates', 'auto_check'), 'update_channel': ('updates', 'channel'),
+    'proxy_url': ('network_storage', 'proxy_url'), 'gpu_backend': ('hardware', 'gpu_backend'),
+    'cpu_threads': ('hardware', 'cpu_threads'), 'chorus_pitch_engine': ('hardware', 'chorus_pitch_engine'),
+    'alignment_engine': ('hardware', 'alignment_engine'),
 }
 
 
@@ -292,7 +295,7 @@ def unified_config_snapshot(root=ROOT) -> dict[str, Any]:
 
 APPEARANCE_DEFAULTS = {
     'ui_scale': 100,
-    'material': 'glass',
+    'material': 'auto',
     'reduce_motion': False,
     'ui_language': 'zh-CN',
     'render_backend': 'auto',
@@ -303,13 +306,13 @@ def normalize_appearance(values):
     values = values if isinstance(values, dict) else {}
     result = dict(APPEARANCE_DEFAULTS)
     result['ui_language'] = normalize_language(values.get('ui_language'))
-    if type(values.get('ui_scale')) is int and values['ui_scale'] in (100, 115, 130):
+    if type(values.get('ui_scale')) is int and values['ui_scale'] in (100, 110, 115, 125, 130):
         result['ui_scale'] = values['ui_scale']
-    if values.get('material') in ('glass', 'solid'):
+    if values.get('material') in ('auto', 'glass', 'solid'):
         result['material'] = values['material']
     if type(values.get('reduce_motion')) is bool:
         result['reduce_motion'] = values['reduce_motion']
-    if values.get('render_backend') in ('auto', 'software'):
+    if values.get('render_backend') in ('auto', 'd3d11', 'opengl', 'software'):
         result['render_backend'] = values['render_backend']
     return result
 

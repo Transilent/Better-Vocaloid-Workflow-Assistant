@@ -1302,38 +1302,6 @@
       "source": "src/quick_ui/ShortcutSheetDialog.qml"
     },
     {
-      "file": "src/quick_ui/SettingsChoiceChip.qml",
-      "source": "src/quick_ui/SettingsChoiceChip.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsMotionChoice.qml",
-      "source": "src/quick_ui/SettingsMotionChoice.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsDialogs.qml",
-      "source": "src/quick_ui/SettingsDialogs.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsAppearanceSection.qml",
-      "source": "src/quick_ui/SettingsAppearanceSection.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsStorageSection.qml",
-      "source": "src/quick_ui/SettingsStorageSection.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsPresetsSection.qml",
-      "source": "src/quick_ui/SettingsPresetsSection.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsUpdateSection.qml",
-      "source": "src/quick_ui/SettingsUpdateSection.qml"
-    },
-    {
-      "file": "src/quick_ui/SettingsSupportAboutSection.qml",
-      "source": "src/quick_ui/SettingsSupportAboutSection.qml"
-    },
-    {
       "file": "src/quick_ui/TuningControls.qml",
       "source": "src/quick_ui/TuningControls.qml"
     },

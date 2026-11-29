@@ -142,6 +142,7 @@ class QuickBridge(QObject):
     shellAppearanceChanged = Signal()
     shellStatusChanged = Signal()
     shellDiagnosticsChanged = Signal()
+    settingsTabChanged = Signal()
 
     def __init__(self, appearance=None):
         super().__init__()
@@ -149,6 +150,7 @@ class QuickBridge(QObject):
             from vwa.app.vwa_config import load_appearance
             appearance = load_appearance()
         self._appearance = appearance
+        self._settings_tab = "general"
         self.journal = journal_for()
         self.state = WorkspaceController(component_source_preferences(load_config(False)), initial_runtime=_task_actions.initial_roformer_runtime(), initial_onnx_precision=_task_actions.initial_roformer_onnx_precision())
         self._runtime_user_selected = False
@@ -636,6 +638,19 @@ class QuickBridge(QObject):
     @Property(str, notify=activityChanged)
     def operationKind(self):
         return self._task_work.kind or self._work.kind
+
+    @Property(str, notify=settingsTabChanged)
+    def settingsTab(self):
+        return self._settings_tab
+
+    @Slot(str)
+    def openSettingsTab(self, tab):
+        if tab not in ('general', 'hardware', 'storage', 'about'):
+            return
+        if tab != self._settings_tab:
+            self._settings_tab = tab
+            self.settingsTabChanged.emit()
+        self.navigate('updates')
 
     @Property(QObject, constant=True)
     def songs(self): return self._songs

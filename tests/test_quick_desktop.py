@@ -51,24 +51,12 @@ try:
             owner.navigate('updates')
             assert (window.width(), window.height()) == viewport
             print(f'PASS {viewport[0]}×{viewport[1]} at {scale}% · {", ".join(loaded)}', flush=True)
-            categories = {
-                'appearance': 'appearanceSection', 'update': 'updateSection',
-                'storage': 'storageSection', 'presets': 'presetLibrarySection',
-                'support': 'supportSection', 'about': 'aboutSection',
-            }
-            for category, active in categories.items():
-                content = named(window, 'settingsContentFlickable')
-                if content.property('contentHeight') > content.height() + 30:
-                    content.setProperty('contentY', 30)
-                click(window, 'settingsCategory_' + category)
-                assert content.property('contentY') == 0
-                for section in categories.values():
-                    assert window.findChild(QObject, section).property('visible') == (section == active), section
-            click(window, 'settingsCategory_support')
-            group = window.findChild(QObject, 'supportSidebarQQGroup')
-            assert group is not None and group.property('visible') and '490619616' in group.property('text')
-            assert window.findChild(QObject, 'supportSidebarOpenFeedback').property('visible')
-            print('PASS all six settings groups and support section at this size', flush=True)
+            for index, tab in enumerate(('general', 'hardware', 'storage', 'about')):
+                owner.openSettingsTab(tab)
+                app.processEvents()
+                assert owner.route == 'updates' and owner.settingsTab == tab
+                assert named(window, 'settingsTabs').property('currentIndex') == index
+            print('PASS four settings tabs and direct route at this size', flush=True)
             if scale == 100:
                 completed = []
                 assert owner._work.start('test-close', lambda stop, _send: stop.wait(3),

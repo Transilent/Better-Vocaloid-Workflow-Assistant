@@ -82,6 +82,8 @@ def _begin_graphics_probe(root=ROOT, *, requested_software: bool = False, check_
     if requested_software or appearance.get('render_backend') == 'software':
         os.environ.pop('VWA_RENDER_FALLBACK', None)
         return True, False
+    if appearance.get('render_backend') in ('d3d11', 'opengl'):
+        os.environ['QSG_RHI_BACKEND'] = appearance['render_backend']
     if check_mode or os.environ.get('VWA_TESTING') == '1':
         os.environ.pop('VWA_RENDER_FALLBACK', None)
         return False, False
