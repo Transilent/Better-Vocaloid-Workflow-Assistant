@@ -81,7 +81,7 @@
 | **Tasks & Results** | SQLite-backed task index with search, filtering, resume/retry, artifact lineage checks, raw logs, and one-click local diagnostic summaries. |
 | **Models & Components** | Manage Qwen3-ASR (Chinese/English), BS-RoFormer (PyTorch CUDA/CPU coexistence + opt-in ONNX WebGPU), and Pedalboard with mirror racing, SHA-256 verification, and clear active-tier badges. |
 | **Settings & Support** | Light/Dark themes, Moonlight glass/solid surfaces, ZH/EN/JA UI languages, scaling, [local preset library](docs/PresetLibrary.en.md), safe cache cleanup, and in-app update checks. |
-| **Agent / MCP (Optional)** | Separate optional technical preview exposing 12 typed top-level tools for compatible hosts without adding an arbitrary command executor. See [MCP tool reference (ZH)](docs/AgentMCPStandard.zh-CN.md). |
+| **Agent / MCP (Optional)** | Separate optional technical preview exposing eight tools for compatible hosts without adding an arbitrary command executor. See [MCP setup](tools/Setup-AgentMCP.ps1). |
 
 > **Productivity Shortcuts**: Press `Ctrl+K` anywhere to open the Command Palette, `Ctrl+/` for the shortcut reference, or drag and drop audio, video, or project files onto the window to route directly to the right workspace.
 
@@ -159,7 +159,7 @@ Extract the verified `VWA-Windows-x64.zip` and run **`VWA.exe`**. Verify any dow
 | **Getting Started** | [User Guide](docs/UserGuide.en.md) · [Portable Guide](docs/Portable.en.md) · [Startup & Tour (ZH)](docs/StartupExperience.zh-CN.md) · [Preset Library](docs/PresetLibrary.en.md) |
 | **Core Workflows** | [Tuning Guide](docs/TuningWorkflow.en.md) · [Chorus Workbench (ZH)](docs/ChorusWorkspace.zh-CN.md) · [Simple Mixing Component](docs/SimpleMixingComponent.en.md) · [Style Presets](docs/StylePresets.en.md) |
 | **Models, Network & Updates** | [Download Sources](docs/DownloadSources.en.md) · [AMD WebGPU Guide (ZH)](docs/AmdGpuAdaptation.zh-CN.md) · [Update Protocol](docs/UpdateProtocol.en.md) · [Interface Languages](docs/InterfaceLanguages.en.md) |
-| **Advanced & Contributing** | [MCP Tool Reference (ZH)](docs/AgentMCPStandard.zh-CN.md) · [Architecture](docs/Architecture.en.md) · [Contributing Guide](CONTRIBUTING.md) · [Security Policy](SECURITY.md) |
+| **Advanced & Contributing** | [MCP Setup](tools/Setup-AgentMCP.ps1) · [Architecture](docs/Architecture.en.md) · [Contributing Guide](CONTRIBUTING.md) · [Security Policy](SECURITY.md) |
 
 ---
 

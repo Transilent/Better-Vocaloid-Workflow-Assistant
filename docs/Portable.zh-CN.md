@@ -31,7 +31,7 @@ GitHub 自动生成的 Source code 源码包与更新桥接 ZIP（`VWA-Program-U
 
 - **外观与语言**：在**设置与支持 → 外观**切换浅色／深色主题、月光玻璃／纯色材质、界面缩放以及简体中文／日本語／English（下次启动生效）。歌词识别语言在准备工作流单独选择。
 - **可选分离模型**：在**模型与组件**可安装原版 PyTorch BS-RoFormer（支持 GPU CUDA 与 CPU 双运行库共存及权重复用）；AMD 等非 NVIDIA 显卡还可按需开启默认关闭的实验性 **BS-RoFormer ONNX（WebGPU，10s / 20s FP16）**，运行于隔离的 `onnxruntime-webgpu 1.27.0` 子进程。
-- **Agent／MCP（可选）**：独立安装的技术预览，向兼容宿主暴露 12 个具名顶层工具，不提供任意命令执行器。详见 [MCP 12 工具说明](docs/AgentMCPStandard.zh-CN.md)。
+- **Agent／MCP（可选）**：独立安装的技术预览，向兼容宿主暴露 8 个创作与诊断工具，不提供任意命令执行器。详见 [MCP 配置脚本](tools/Setup-AgentMCP.ps1)。
 - **下载源与缓存**：在设置或组件页选择自动竞速、GitHub 直连或国内加速镜像，详见[下载来源](docs/DownloadSources.zh-CN.md)。缓存清理默认保护任务结果、模型、预设与账号登录信息。用户 QQ 群：`490619616`。
 
 ## 简易混音与试听
@@ -44,4 +44,4 @@ GitHub 自动生成的 Source code 源码包与更新桥接 ZIP（`VWA-Program-U
 - **目录完整性**：请保留程序旁的 `dependencies`、`runtime/qt6`、`models`、`assets`、`components` 和 `vendor`。
 - **故障排查**：启动错误见程序目录 `launcher.log`；运行 `tools/Start-Diagnostics.bat` 查看启动诊断；反馈问题时可先在应用内点击 **设置与支持 → 本机诊断 → 复制摘要**。
 
-项目代码使用 [MIT 许可](LICENSE)，第三方许可见[授权说明](THIRD_PARTY_NOTICES.zh-CN.md)与[v3.0.0 运行库说明](docs/ThirdPartyRuntime.md)。[项目仓库](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant)。
+项目代码使用 [MIT 许可](LICENSE)，第三方许可见[授权说明](THIRD_PARTY_NOTICES.zh-CN.md)。[项目仓库](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant)。

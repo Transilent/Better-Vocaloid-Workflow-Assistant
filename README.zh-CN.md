@@ -81,7 +81,7 @@
 | **任务与结果** | SQLite 任务索引支持搜索、筛选、断点续跑、参数重做、文件血缘校验、日志与本机诊断摘要导出。 |
 | **模型与组件** | 统一管理中文／英文 Qwen3-ASR、BS-RoFormer（PyTorch CUDA／CPU 双共存 + 实验性 ONNX WebGPU）与 Pedalboard，支持多镜像源竞速、SHA-256 完整校验与实时进度。 |
 | **设置与支持** | 浅色／深色主题、月光玻璃／纯色材质、中／英／日界面语言、界面缩放、[本机预设库](docs/PresetLibrary.zh-CN.md)、缓存扫描清理与在线更新管理。 |
-| **Agent／MCP（可选）** | 独立可选安装的技术预览，向兼容宿主暴露 12 个具名顶层工具，覆盖准备、证据审阅、决策与交付，不提供任意命令执行器。详见[MCP 12 工具说明](docs/AgentMCPStandard.zh-CN.md)。 |
+| **Agent／MCP（可选）** | 独立可选安装的技术预览，向兼容宿主暴露 8 个创作与诊断工具，不提供任意命令执行器。详见[MCP 配置脚本](tools/Setup-AgentMCP.ps1)。 |
 
 > **效率快捷键**：在桌面窗口任意位置按 `Ctrl+K` 唤出全局快捷命令面板，按 `Ctrl+/` 查看完整快捷键速查；直接拖入音频、视频或工程文件即可自动路由至对应工作区。
 
@@ -160,7 +160,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1
 | **新手与日常使用** | [完整使用指南](docs/UserGuide.zh-CN.md) · [便携版与安装说明](docs/Portable.zh-CN.md) · [启动引导与教程](docs/StartupExperience.zh-CN.md) · [本机预设库](docs/PresetLibrary.zh-CN.md) |
 | **核心工作流专题** | [调音工作流与工程边界](docs/TuningWorkflow.zh-CN.md) · [修音与合唱工作台](docs/ChorusWorkspace.zh-CN.md) · [简易混音组件](docs/SimpleMixingComponent.zh-CN.md) · [实时试听说明](docs/RealtimeAudition.zh-CN.md) · [风格预设与戏腔](docs/StylePresets.zh-CN.md) |
 | **模型、网络与更新** | [下载来源与镜像加速](docs/DownloadSources.zh-CN.md) · [AMD 显卡与 WebGPU 适配](docs/AmdGpuAdaptation.zh-CN.md) · [更新协议与兼容性](docs/UpdateProtocol.zh-CN.md) · [界面语言说明](docs/InterfaceLanguages.zh-CN.md) |
-| **进阶与开发** | [Agent / MCP 12 工具规范](docs/AgentMCPStandard.zh-CN.md) · [系统架构](docs/Architecture.zh-CN.md) · [开发者指南](docs/DeveloperGuide.zh-CN.md) · [贡献规范](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.md) |
+| **进阶与开发** | [MCP 配置脚本](tools/Setup-AgentMCP.ps1) · [系统架构](docs/Architecture.zh-CN.md) · [开发者指南](docs/DeveloperGuide.zh-CN.md) · [贡献规范](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.md) |
 
 ---
 

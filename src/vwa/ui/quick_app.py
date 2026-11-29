@@ -294,17 +294,21 @@ def main(argv=None):
                     taskbar = None
         print(f'VWA Quick · Qt {qVersion()} · {runtime}', flush=True)
         if options.check:
-            for spec in controller.state.routes:
-                # Load each view without starting a task scan or a startup check.
-                controller.state.navigate(spec.page_id)
+            # Read the live shell so merged routes and full-stage tools are checked once.
+            stage = window.findChild(QObject, 'shellPages')
+            loaders = [item for item in stage.childItems() if item.objectName().startswith('shellLoader_')]
+            if not loaders:
+                raise RuntimeError('Quick workspace has no page loaders.')
+            for loader in loaders:
+                route = loader.property('route')
+                controller.state.navigate(route)
                 controller.navigationChanged.emit()
                 app.processEvents()
-                loader = window.findChild(QObject, 'shellLoader_' + spec.page_id)
-                if loader is None or loader.property('item') is None:
-                    raise RuntimeError(f'Quick workspace could not load route: {spec.page_id}')
+                if loader.property('item') is None:
+                    raise RuntimeError(f'Quick workspace could not load route: {route}')
             if warnings:
                 raise RuntimeError('Quick runtime or QML check reported warnings:\n' + '\n'.join(warnings[:12]))
-            print(f'Quick runtime, assets, {len(controller.state.routes)} workspaces are ready.', flush=True)
+            print(f'Quick runtime, assets, {len(loaders)} workspaces are ready.', flush=True)
             return 0
         QTimer.singleShot(320, controller.refresh)
         if options.smoke_test:

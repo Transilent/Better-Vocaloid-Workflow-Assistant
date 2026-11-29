@@ -15,7 +15,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature, file_hash, resolve_tools, app_path, preserve_changed_file
-from vwa.app.common import cancellation_requested
+from vwa.app.common import cancellation_requested, inference_model_path
 from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
 from vwa.preparation.preparation_languages import (
     HUBERTFA_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, ROMAJI_MODEL, lyric_output_mode,
@@ -186,11 +186,7 @@ def run(job, voice="vocals", asr_session=None):
         return _qsettings_typed_value(settings, key, default)
 
     def model(key, default):
-        path = Path(value(key, default))
-        candidate=path if path.is_absolute() else root/path
-        if not candidate.exists() and not path.is_absolute() and (root/'backend-version.json').is_file():
-            candidate=ROOT/'dependencies/vocal2midi'/path
-        return str(candidate)
+        return str(inference_model_path(root, value(key, default)))
 
     def is_cancelled():
         return cancellation_requested(job)

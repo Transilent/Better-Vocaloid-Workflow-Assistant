@@ -189,7 +189,7 @@ def acquire_application_lock(root):
     from PySide6.QtCore import QLockFile
 
     module_root = Path(__file__).resolve().parent
-    for candidate in (Path(root).resolve(), module_root, module_root.parent):
+    for candidate in (Path(root).resolve(), module_root.parents[2]):
         if (candidate / "tools/update_apply.py").is_file():
             entry = str(candidate)
             if entry not in sys.path:

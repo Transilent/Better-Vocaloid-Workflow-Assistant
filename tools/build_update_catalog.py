@@ -13,7 +13,7 @@ from vwa.app.common import atomic_json
 from tools.build_portable import digest
 from tools.update_apply import (
     MAX_PROGRAM_BYTES, MAX_QUICK_PROGRAM_FILES, MAX_RUNTIME_PATCH_BYTES,
-    desktop_identity, program_name, require_inplace_versions, runtime_patch_name,
+    QUICK_PROGRAM_REQUIRED, desktop_identity, program_name, require_inplace_versions, runtime_patch_name,
     validate_destination, validate_file, validate_quick_program, validate_runtime_patch_entry,
 )
 
@@ -171,6 +171,18 @@ def _verify_runtime_patch(catalog, folder, asset, runtime_sha):
                 or sum(info.file_size for info in infos) > MAX_RUNTIME_PATCH_BYTES
                 or {info.filename for info in infos} != names | {'runtime-patch.json'}):
             raise ValueError('Runtime patch members and inventory disagree')
+        removed = plan.get('removed', [])
+        if not isinstance(removed, list):
+            raise ValueError('Runtime patch removal inventory must be a list')
+        removed_names = set()
+        for item in removed:
+            if not isinstance(item, dict):
+                raise ValueError('Invalid runtime patch removal entry')
+            validate_runtime_patch_entry(item)
+            name = item['file']
+            if name in names or name in removed_names or name in QUICK_PROGRAM_REQUIRED:
+                raise ValueError('Invalid runtime patch removal: ' + name)
+            removed_names.add(name)
         for entry in entries:
             validate_runtime_patch_entry(entry)
             with archive.open(entry['file']) as stream:

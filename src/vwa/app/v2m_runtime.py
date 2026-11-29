@@ -73,7 +73,9 @@ def configure(root, *, pitch_only=False):
     # instead of creating another 100 MiB copy for every installation.
     source = root / "inference/qwen3asr_dml/bin"
     if not source.is_dir():
-        source=ROOT/'dependencies/vocal2midi/inference/qwen3asr_dml/bin'
+        fallback = Path('vocal2midi/inference/qwen3asr_dml/bin')
+        shared = root.parent / fallback
+        source = shared if shared.is_dir() else ROOT / 'dependencies' / fallback
     binary = source
     os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
     # No installed source is changed. The runtime locates DLLs using its

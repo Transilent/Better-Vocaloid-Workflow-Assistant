@@ -225,6 +225,17 @@ def model_identity(value):
             for p in files if p.is_file()]
 
 
+def inference_model_path(backend, value):
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    candidate = backend / path
+    if candidate.exists() or not (backend / 'backend-version.json').is_file():
+        return candidate
+    adjacent = backend.parent / 'vocal2midi' / path
+    return adjacent if adjacent.exists() else ROOT / 'dependencies/vocal2midi' / path
+
+
 def inference_inputs(job, request, voice):
     import configparser
     tools = resolve_tools(request['tools'])
@@ -258,11 +269,7 @@ def inference_inputs(job, request, voice):
         models['rmvpe_model'] = 'experiments/RMVPE/rmvpe.onnx'
     identities = {}
     for key, default in models.items():
-        path = Path(settings.get(key, default))
-        candidate = path if path.is_absolute() else backend / path
-        if not candidate.exists() and not path.is_absolute() and (backend / 'backend-version.json').is_file():
-            candidate = ROOT / 'dependencies/vocal2midi' / path
-        identities[key] = model_identity(candidate)
+        identities[key] = model_identity(inference_model_path(backend, settings.get(key, default)))
     code = [(str(p.relative_to(backend)), file_hash(p))
             for directory in ('application', 'inference') for p in sorted((backend / directory).rglob('*.py'))]
     cross_voice = {}

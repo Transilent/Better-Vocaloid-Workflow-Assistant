@@ -483,7 +483,7 @@ def read_small(url, source='auto', limit=2 * 1024**2, opener=direct_urlopen, *, 
         try:
             open_call = (
                 (lambda req, timeout: direct_urlopen(req, timeout=timeout, allow_system_proxy=True))
-                if opener is direct_urlopen else opener
+                if opener is direct_urlopen and normalize_source(source) != 'direct' else opener
             )
             with open_call(request, timeout=timeout) as response:
                 declared = response.headers.get('Content-Length')
