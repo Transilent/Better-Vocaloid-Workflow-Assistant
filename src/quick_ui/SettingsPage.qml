@@ -12,6 +12,7 @@ Rectangle {
     readonly property QtObject workspace: controller.workspace
     readonly property var settings: controller.settings
     readonly property var update: controller.startup
+    readonly property bool detailStorage: tab === "storage"
     readonly property var storage: controller.storage
     readonly property var tabs: ["general", "hardware", "storage", "about"]
     readonly property string tab: workspace.settingsTab
@@ -25,7 +26,11 @@ Rectangle {
     }
     function indexOf(rows, value) { return Math.max(0, rows.findIndex(row => row.value === value)) }
 
-    onTabChanged: scroll.contentY = 0
+    onTabChanged: {
+        scroll.contentY = 0
+        if (detailStorage && !storage.scanned && !storage.busy)
+            controller.refreshStorage()
+    }
     onVisibleChanged: if (controller) controller.setMonitorActive(visible && tab === "about")
     Connections {
         target: page.workspace
@@ -133,6 +138,27 @@ Rectangle {
                 Setting {
                     title: page.t("窗口材质")
                     action: Segments { key: "material"; labels: ["自动", "纯色", "半透明"].map(page.t); values: ["auto", "solid", "glass"] }
+                }
+            }
+            Group {
+                title: page.t("创作工具")
+                Setting {
+                    title: page.t("键盘快捷键")
+                    detail: page.t("按工作区查看键位，或录制自己习惯的组合。")
+                    action: Action {
+                        objectName: "settingsShortcutButton"
+                        text: page.t("管理快捷键")
+                        onClicked: shortcutSettings.open()
+                    }
+                }
+                Setting {
+                    title: page.t("全局预设库")
+                    detail: page.t("管理准备方案、唱腔风格和混音预设。")
+                    action: Action {
+                        objectName: "settingsPresetLibraryButton"
+                        text: page.t("打开预设库")
+                        onClicked: presetLibrary.open()
+                    }
                 }
             }
             Group {
@@ -287,6 +313,23 @@ Rectangle {
                     visible: !!page.storage.migrationMessage
                     text: page.storage.migrationMessage || ""
                 }
+                Repeater {
+                    model: page.storage.rows || []
+                    Setting {
+                        id: storageRow
+                        required property var modelData
+                        title: page.t(modelData.title)
+                        detail: modelData.path
+                        HoverHandler { id: storageHover }
+                        ToolTip.visible: storageHover.hovered
+                        ToolTip.delay: 450
+                        ToolTip.text: modelData.path
+                        action: UiBadge {
+                            theme: page.theme
+                            text: modelData.size + (modelData.protected ? " · " + page.t("正在使用") : "")
+                        }
+                    }
+                }
                 Hint { visible: !!page.storage.freed_label; text: page.t("已释放") + " " + String(page.storage.freed_label || "") }
                 Hint { visible: !!page.storage.error; text: page.t("操作未完成。请关闭正在使用文件的任务后再试。") }
             }
@@ -338,6 +381,10 @@ Rectangle {
             }
             Group {
                 title: page.t("关于与交流")
+                Setting {
+                    title: page.t("快速引导")
+                    action: Action { text: page.t("重新查看快速引导"); onClicked: page.workspace.showQuickGuide() }
+                }
                 Setting { title: page.t("官方交流 QQ 群"); detail: page.controller.qqGroup; action: Action { text: page.t("复制群号"); onClicked: page.controller.copyCommunity() } }
                 Setting {
                     title: page.t("项目主页与许可")
@@ -351,6 +398,9 @@ Rectangle {
             }
         }
     }
+    ShortcutSheetDialog { id: shortcutSettings; theme: page.theme; controller: page.workspace.ux; editable: true }
+    SettingsPresetLibrary { id: presetLibrary; theme: page.theme; controller: page.controller }
+
     FolderDialog {
         id: migrationFolder
         title: page.t("选择旧版 VWA 目录")

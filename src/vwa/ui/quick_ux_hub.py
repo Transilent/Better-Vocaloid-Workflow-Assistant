@@ -5,7 +5,8 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QKeySequence
 
 from vwa.mixdown import audio_device_recovery as _audio_rec
 from vwa.app.i18n import tr
@@ -15,6 +16,81 @@ from vwa.app import vwa_config
 from vwa.app.vwa_paths import ROOT
 
 _LOG = logging.getLogger(__name__)
+
+
+_SHORTCUTS = {
+    '全局': {
+        'spotlight': ('搜索歌曲与操作', 'Ctrl+K'),
+        'artifacts': ('显示或收起产物栏', 'Ctrl+B'),
+        'help': ('查看快捷键', 'F1', 'Ctrl+/'),
+        'nav_processing': ('去准备', 'Alt+1'),
+        'nav_tuning': ('去歌姬调音', 'Alt+2'),
+        'nav_chorus': ('去人声修音', 'Alt+3'),
+        'nav_mixdown': ('去混音', 'Alt+4'),
+        'nav_delivery': ('去交付', 'Alt+5'),
+    },
+    '歌姬调音': {
+        'tuning_open': ('打开歌姬工程', 'Ctrl+O'),
+        'tuning_export': ('导出歌姬工程', 'Ctrl+E'),
+        'tuning_lyrics': ('批量贴词', 'Ctrl+L'),
+        'tuning_find': ('搜索歌词', 'Ctrl+F'),
+        'tuning_select': ('指针', 'V', '1'),
+        'tuning_draw': ('画笔', 'B', '2'),
+        'tuning_erase': ('橡皮', 'E', '3'),
+        'tuning_undo': ('撤销', 'Ctrl+Z'),
+        'tuning_redo': ('重做', 'Ctrl+Y', 'Ctrl+Shift+Z'),
+        'tuning_delete': ('删除所选片段', 'Del'),
+        'tuning_parameters': ('显示或隐藏参数轨', 'P'),
+    },
+    '人声修音': {
+        'chorus_pitch': ('音高', 'Alt+Q'),
+        'chorus_timing': ('节奏', 'Alt+W'),
+        'chorus_gain': ('力度', 'Alt+E'),
+        'chorus_export': ('导出修后分轨 WAV', 'Ctrl+E'),
+        'chorus_save': ('保存修音工程', 'Ctrl+S'),
+        'chorus_tool_1': ('选择第一个工具', '1'),
+        'chorus_tool_2': ('选择第二个工具', '2'),
+        'chorus_tool_3': ('选择第三个工具', '3'),
+        'chorus_review': ('跳到下一处待核对', 'N'),
+        'chorus_loop': ('开启或关闭循环试听', 'L'),
+        'chorus_follow': ('跟随播放位置', 'F'),
+        'chorus_play': ('播放或暂停', 'Space'),
+        'chorus_find': ('搜索歌词', 'Ctrl+F'),
+        'chorus_delete': ('删除所选修改', 'Del', 'Backspace'),
+        'chorus_undo': ('撤销', 'Ctrl+Z'),
+        'chorus_redo': ('重做', 'Ctrl+Y'),
+    },
+    '混音': {
+        'mix_eq': ('打开均衡器', 'Alt+1'),
+        'mix_dynamics': ('打开动态与去齿音', 'Alt+2'),
+        'mix_reverb': ('打开混响', 'Alt+3'),
+        'mix_alignment': ('打开波形对齐', 'Alt+4'),
+        'mix_play': ('播放或暂停', 'Space'),
+        'mix_export': ('导出混音 WAV', 'Ctrl+E'),
+    },
+}
+_SHORTCUT_DEFAULTS = {key: list(row[1:]) for entries in _SHORTCUTS.values() for key, row in entries.items()}
+_SHORTCUT_LABELS = {key: row[0] for entries in _SHORTCUTS.values() for key, row in entries.items()}
+_SHORTCUT_GROUP = {key: group for group, entries in _SHORTCUTS.items() for key in entries}
+_NAV_WITH_MIX_TABS = {'nav_processing', 'nav_tuning', 'nav_chorus', 'nav_mixdown'}
+_RESERVED_SHORTCUTS = {'Esc', 'Tab', 'Shift+Tab', 'Backtab', 'Alt+F4'}
+
+
+def _overlap(first, second):
+    a, b = _SHORTCUT_GROUP[first], _SHORTCUT_GROUP[second]
+    if ((a == '混音' and second in _NAV_WITH_MIX_TABS)
+            or (b == '混音' and first in _NAV_WITH_MIX_TABS)):
+        return False
+    return a == b or '全局' in (a, b)
+
+
+def _portable_key(value):
+    if not isinstance(value, str) or not value or len(value) > 48:
+        return ''
+    seq = QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText)
+    if seq.count() != 1 or seq[0].key() == Qt.Key.Key_unknown:
+        return ''
+    return seq.toString(QKeySequence.SequenceFormat.PortableText)
 
 
 def _to_local_path(value) -> str:
@@ -30,11 +106,27 @@ class QuickUxHub(QObject):
     recentChanged = Signal()
     audioDevicesChanged = Signal()
     prepQueueChanged = Signal()
+    shortcutsChanged = Signal()
+    shortcutRecordingChanged = Signal()
 
     def __init__(self, bridge, *, root: Path = ROOT):
         super().__init__(bridge)
         self._bridge = bridge
         self._root = Path(root).resolve()
+        self._shortcut_overrides = {}
+        self._shortcut_recording = False
+        config, _ = vwa_config.load_validated_config(self._root)
+        saved = config.get('keyboard_shortcuts', {})
+        if isinstance(saved, dict):
+            self._shortcut_overrides = {
+                identity: key for identity, value in saved.items()
+                if identity in _SHORTCUT_DEFAULTS and identity != 'help'
+                and (key := _portable_key(value)) and key not in _RESERVED_SHORTCUTS
+            }
+            while invalid := [identity for identity, key in self._shortcut_overrides.items()
+                              if self._shortcut_collision(identity, key)]:
+                for identity in invalid:
+                    self._shortcut_overrides.pop(identity)
         self._last_recorded: dict[str, str] = {}
         self._prep_queue = PrepQueueStore(self._root)
         self._was_prep_busy = False
@@ -50,6 +142,66 @@ class QuickUxHub(QObject):
         for name in ('chorus', 'tuning', 'converter', 'mixdown'):
             if (panel := self._panel(name)) is not None:
                 self.observe_panel(name, panel)
+
+    @Slot(str, result=str)
+    def text(self, label):
+        return tr(label)
+
+    @Property('QVariantMap', notify=shortcutsChanged)
+    def shortcutKeys(self):
+        return {identity: [self._shortcut_overrides[identity]] if identity in self._shortcut_overrides else keys
+                for identity, keys in _SHORTCUT_DEFAULTS.items()}
+
+    @Property('QVariantList', notify=shortcutsChanged)
+    def shortcutGroups(self):
+        keys = self.shortcutKeys
+        return [{'group': tr(group), 'items': [
+            {'id': identity, 'desc': tr(entry[0]), 'keys': ' / '.join(keys[identity]), 'editable': identity != 'help'}
+            for identity, entry in entries.items()]} for group, entries in _SHORTCUTS.items()]
+
+    @Property(bool, notify=shortcutRecordingChanged)
+    def shortcutRecording(self):
+        return self._shortcut_recording
+
+    @Slot(bool)
+    def setShortcutRecording(self, enabled):
+        if enabled != self._shortcut_recording:
+            self._shortcut_recording = enabled
+            self.shortcutRecordingChanged.emit()
+
+    def _shortcut_collision(self, identity, key):
+        return next((other for other, keys in self.shortcutKeys.items()
+                     if other != identity and key in keys and _overlap(identity, other)), '')
+
+    def _save_shortcuts(self, overrides):
+        try:
+            vwa_config.save_config_changes({'keyboard_shortcuts': overrides}, self._root)
+        except (OSError, ValueError):
+            return tr('快捷键未保存。请检查设置目录是否可写。')
+        self._shortcut_overrides = overrides
+        QTimer.singleShot(0, self.shortcutsChanged.emit)
+        return ''
+
+    @Slot(str, int, int, result=str)
+    def recordShortcut(self, identity, key, modifiers):
+        if key in (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Meta, Qt.Key.Key_AltGr):
+            return tr('请再按一个键完成组合。')
+        combo = QKeySequence(key | modifiers).toString(QKeySequence.SequenceFormat.PortableText)
+        combo = _portable_key(combo)
+        if not combo or combo in _RESERVED_SHORTCUTS or identity not in _SHORTCUT_DEFAULTS or identity == 'help':
+            return tr('这个按键组合不能分配，请换一个。')
+        if collision := self._shortcut_collision(identity, combo):
+            return tr('与“{0}”的快捷键冲突。', tr(_SHORTCUT_LABELS[collision]))
+        changed = dict(self._shortcut_overrides)
+        if [combo] == _SHORTCUT_DEFAULTS[identity]:
+            changed.pop(identity, None)
+        else:
+            changed[identity] = combo
+        return self._save_shortcuts(changed)
+
+    @Slot(result=str)
+    def resetShortcuts(self):
+        return self._save_shortcuts({})
 
     def _panel(self, name):
         lookup = getattr(self._bridge, 'loaded_panel', None)

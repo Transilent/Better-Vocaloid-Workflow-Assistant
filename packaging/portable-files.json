@@ -590,6 +590,14 @@
       "source": "src/quick_ui/SettingsPage.qml"
     },
     {
+      "file": "src/quick_ui/SettingsPresetLibrary.qml",
+      "source": "src/quick_ui/SettingsPresetLibrary.qml"
+    },
+    {
+      "file": "src/quick_ui/StartupCards.qml",
+      "source": "src/quick_ui/StartupCards.qml"
+    },
+    {
       "file": "src/quick_ui/UiButton.qml",
       "source": "src/quick_ui/UiButton.qml"
     },

@@ -317,7 +317,7 @@ def normalize_appearance(values):
     return result
 
 
-TOUR_VERSION = 1
+TOUR_VERSION = 2
 _VERSION = re.compile(r'v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z')
 
 

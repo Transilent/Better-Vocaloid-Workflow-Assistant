@@ -42,7 +42,7 @@ def _new_preset_library():
     return PresetStore()
 
 
-def _preset_preview(path):
+def _preset_preview(path, library=None):
     """Validate one selected preset without writing to the user library."""
     from vwa.tuning.preset_documents import decode_document, document_digest, read_regular_bytes
 
@@ -53,7 +53,32 @@ def _preset_preview(path):
     name = metadata.get('name')
     if not isinstance(name, str) or not name.strip():
         name = document['id']
+    copy_required = document['id'].startswith('builtin.')
+    comparison = tr('这是库中没有的版本，导入后会加入现有列表。')
+    importable = True
+    if copy_required:
+        comparison = tr('这是内置预设。可以另存一份，原来的预设会保留。')
+    elif library is not None:
+        existing = next((row for row in library.snapshot()['entries']
+                         if (row['id'], row['version']) == (document['id'], document['version'])), None)
+        if existing is not None:
+            old = library.get_document(document['id'], document['version'])
+            affected = []
+            if old.get('metadata') != document.get('metadata'):
+                affected.append(tr('名称或标签'))
+            if old.get('payload') != document.get('payload'):
+                affected.append(tr('声音或处理设置'))
+            if old.get('binding_slots') != document.get('binding_slots') or old.get('requires') != document.get('requires'):
+                affected.append(tr('适用条件'))
+            if affected:
+                copy_required = True
+                comparison = tr('本机已有同名同版本。差异：{0}。可另存一份，保留原预设。', '、'.join(affected))
+            else:
+                importable = False
+                comparison = tr('本机已有相同内容。')
     return {
+        'comparison': comparison,
+        'importable': importable,
         'path': str(source),
         'source_name': source.name,
         'sha256': document_digest(raw),
@@ -62,7 +87,7 @@ def _preset_preview(path):
         'type': document['type'],
         'name': name,
         'builtin': document['id'].startswith('builtin.'),
-        'copy_required': document['id'].startswith('builtin.'),
+        'copy_required': copy_required,
         'bytes': len(raw),
     }
 
@@ -749,7 +774,7 @@ class QuickSupport(QObject):
             self._set_preset_error(ValueError('请选择本机预设文件。'))
             return False
         try:
-            preview = _preset_preview(url.toLocalFile())
+            preview = _preset_preview(url.toLocalFile(), self._library())
         except Exception as exc:
             self._preset_pending_import = None
             self._preset_view['import_preview'] = {}

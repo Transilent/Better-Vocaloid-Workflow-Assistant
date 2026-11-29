@@ -141,6 +141,8 @@ class QuickBridge(QObject):
     shellDiagnosticsChanged = Signal()
     settingsTabChanged = Signal()
     tuningTabChanged = Signal()
+    quickGuideRequested = Signal()
+    updateReminderRequested = Signal()
 
     def __init__(self, appearance=None):
         super().__init__()
@@ -244,6 +246,7 @@ class QuickBridge(QObject):
         from vwa.ui.quick_support import QuickSupport
         panel = QuickSupport(self, self._work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
+        panel.startupChanged.connect(self._offer_update_reminder)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
@@ -309,9 +312,30 @@ class QuickBridge(QObject):
         # The settings controller is unnecessary until an update check or genuine restore.
         if self._closed:
             return
+        from vwa.app.vwa_config import load_preferences, tour_due
         from vwa.state.workspace_settings import load_update_recovery
+        if tour_due(load_preferences(ROOT)):
+            self.quickGuideRequested.emit()
         if load_config(False).get('check_for_updates', True) or load_update_recovery(ROOT):
             self.support.begin_startup()
+
+    def _offer_update_reminder(self):
+        support = self.loaded_panel('support')
+        if support is not None and support.startup.get('update_open') and support.startup.get('version'):
+            self.updateReminderRequested.emit()
+
+    @Slot()
+    def showQuickGuide(self):
+        self.quickGuideRequested.emit()
+
+    @Slot(bool)
+    def finishQuickGuide(self, chosen):
+        from vwa.app.vwa_config import finish_tour, load_preferences, tour_due
+        try:
+            if tour_due(load_preferences(ROOT)):
+                finish_tour(ROOT, 'completed' if chosen else 'skipped')
+        except (OSError, ValueError):
+            self.pushToast(tr('无法保存引导状态，请检查设置目录。'), 'warning')
 
     @cached_property
     def _ux(self):

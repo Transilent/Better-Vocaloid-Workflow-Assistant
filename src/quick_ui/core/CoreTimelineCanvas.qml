@@ -6,6 +6,11 @@ Item {
 
     required property QtObject timelineTheme
     property bool showPlayhead: false
+    property string transportKey: "Space"
+    property var undoKeys: ["Ctrl+Z"]
+    property var redoKeys: ["Ctrl+Y", "Ctrl+Shift+Z"]
+    property var findKeys: ["Ctrl+F"]
+    property var deleteKeys: ["Del", "Backspace"]
     property bool enableAudioTransport: false
     property real playheadTime: NaN
     property bool renderPlayhead: true
@@ -329,25 +334,25 @@ Item {
 
     Shortcut {
         objectName: "timelineUndoShortcut"
-        sequence: "Ctrl+Z"
+        sequences: timeline.undoKeys
         autoRepeat: false
         enabled: timeline.undoEnabled
         onActivated: timeline.undoRequested()
     }
     Shortcut {
         objectName: "timelineRedoShortcut"
-        sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]
+        sequences: timeline.redoKeys
         autoRepeat: false
         enabled: timeline.redoEnabled
         onActivated: timeline.redoRequested()
     }
     Shortcut {
-        sequence: "Ctrl+F"
+        sequences: timeline.findKeys
         enabled: timeline.findEnabled
         onActivated: timeline.findRequested()
     }
     Shortcut {
-        sequences: ["Delete", "Backspace"]
+        sequences: timeline.deleteKeys
         autoRepeat: false
         enabled: timeline.deleteEnabled
         onActivated: timeline.deleteRequested()
@@ -359,7 +364,7 @@ Item {
         onActivated: timeline.escapeRequested()
     }
     Shortcut {
-        sequence: "Space"
+        sequence: timeline.transportKey
         enabled: timeline.enableAudioTransport && timeline.transportEnabled
         onActivated: timeline.transportRequested()
     }

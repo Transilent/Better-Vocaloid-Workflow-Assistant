@@ -10,6 +10,8 @@ Rectangle {
     objectName: "chorusPage"
     required property QtObject theme
     required property QtObject controller
+    property QtObject keyboard: null
+    function shortcut(action, fallback) { return keyboard ? keyboard.shortcutKeys[action] : fallback }
     readonly property var view: controller.view
     readonly property var studio: controller.studio
     readonly property bool ready: view.count > 0
@@ -87,20 +89,20 @@ Rectangle {
         onMoved: page.controller.setStudioAmount(key, value)
     }
 
-    Shortcut { sequence: "Alt+Q"; enabled: page.shortcutReady; onActivated: page.setLayer(0) }
-    Shortcut { sequence: "Alt+W"; enabled: page.shortcutReady; onActivated: page.setLayer(1) }
-    Shortcut { sequence: "Alt+E"; enabled: page.shortcutReady; onActivated: page.setLayer(2) }
-    Shortcut { sequence: "Ctrl+E"; enabled: page.visible && page.canProcess; onActivated: exportOptions.open() }
-    Shortcut { sequence: "Ctrl+S"; enabled: page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
-    Shortcut { sequence: "1"; enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
-    Shortcut { sequence: "2"; enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
-    Shortcut { sequence: "3"; enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }
-    Shortcut { sequence: "N"; enabled: page.shortcutReady && page.ready; onActivated: page.nextIssue() }
-    Shortcut { sequence: "L"; enabled: page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
-    Shortcut { sequence: "F"; enabled: page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
-    Shortcut { sequence: "Space"; enabled: page.shortcutReady && page.ready && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: page.controller.togglePlay() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
-    Shortcut { sequence: "Ctrl+Y"; enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
+    Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: page.shortcutReady; onActivated: page.setLayer(0) }
+    Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: page.shortcutReady; onActivated: page.setLayer(1) }
+    Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: page.shortcutReady; onActivated: page.setLayer(2) }
+    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: page.visible && page.canProcess; onActivated: exportOptions.open() }
+    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
+    Shortcut { sequences: page.shortcut("chorus_tool_1", ["1"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
+    Shortcut { sequences: page.shortcut("chorus_tool_2", ["2"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
+    Shortcut { sequences: page.shortcut("chorus_tool_3", ["3"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }
+    Shortcut { sequences: page.shortcut("chorus_review", ["N"]); enabled: page.shortcutReady && page.ready; onActivated: page.nextIssue() }
+    Shortcut { sequences: page.shortcut("chorus_loop", ["L"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
+    Shortcut { sequences: page.shortcut("chorus_follow", ["F"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
+    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: page.shortcutReady && page.ready && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: page.controller.togglePlay() }
+    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
+    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -349,13 +351,18 @@ Rectangle {
                     headerWidth: 58
                     showPlayhead: true
                     enableAudioTransport: true
+                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
                     externalSnap: page.snapDivision
-                    transportEnabled: page.shortcutReady && visible
-                    undoEnabled: page.shortcutReady && page.view.undo
-                    redoEnabled: page.shortcutReady && page.view.redo
-                    deleteEnabled: page.view.selectedNoteCount > 0
+                    transportEnabled: page.shortcutReady && activeFocus
+                    undoKeys: page.shortcut("chorus_undo", ["Ctrl+Z"])
+                    redoKeys: page.shortcut("chorus_redo", ["Ctrl+Y"])
+                    findKeys: page.shortcut("chorus_find", ["Ctrl+F"])
+                    deleteKeys: page.shortcut("chorus_delete", ["Del", "Backspace"])
+                    undoEnabled: page.shortcutReady && activeFocus && page.view.undo
+                    redoEnabled: page.shortcutReady && activeFocus && page.view.redo
+                    deleteEnabled: page.shortcutReady && page.view.selectedNoteCount > 0
                     escapeEnabled: deleteEnabled
-                    findEnabled: visible
+                    findEnabled: page.shortcutReady && visible
                     onUndoRequested: page.controller.undo()
                     onRedoRequested: page.controller.redo()
                     onDeleteRequested: page.controller.resetPitchNotes([], false)
@@ -377,6 +384,7 @@ Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     timelineTheme: page.theme
                     showPlayhead: true; enableAudioTransport: true
+                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
                     transportEnabled: page.shortcutReady && activeFocus
                     renderPianoGrid: false
                     timeInset: 58

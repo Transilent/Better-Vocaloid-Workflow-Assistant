@@ -294,6 +294,43 @@ def main():
                     QTest.qWait(25)
                 pages = find(window, 'shellPages').childItems()
                 assert sum(bool(loader.property('visited')) for loader in pages) <= 5
+                QTest.keyClick(window, Qt.Key.Key_F1)
+                sheet = find(window, 'shortcutSheetDialog')
+                wait_for(lambda: sheet.property('visible'), 'shortcut sheet did not open')
+                QTest.keyClick(window, Qt.Key.Key_Escape)
+                bridge.openSettingsTab('general')
+                def settings_button():
+                    try:
+                        return find(window, 'settingsShortcutButton')
+                    except AssertionError:
+                        return None
+                wait_for(settings_button, f'settings management entry missing: {warnings}').clicked.emit()
+                recording = find(window, 'shortcutSettingsDialog')
+                wait_for(lambda: recording.property('visible'), 'shortcut settings did not open')
+                bound = find(window, 'shortcutKey_spotlight')
+                # Persist this test only under the temporary song root, never in an installed profile.
+                bridge.ux._root = root
+                bound.clicked.emit()
+                QTest.keyClick(window, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+                assert '产物栏' in recording.property('feedback')
+                QTest.keyClick(window, Qt.Key.Key_J, Qt.KeyboardModifier.ControlModifier)
+                assert json.loads((root / 'config.json').read_text(encoding='utf-8-sig'))['keyboard_shortcuts']['spotlight'] == 'Ctrl+J'
+                recording.close()
+                QTest.keyClick(window, Qt.Key.Key_J, Qt.KeyboardModifier.ControlModifier)
+                wait_for(lambda: find(window, 'shellSpotlight').property('visible'), 'custom shortcut was not live')
+                QTest.keyClick(window, Qt.Key.Key_Escape)
+                assert bridge.ux.resetShortcuts() == ''
+                find(window, 'settingsPresetLibraryButton').clicked.emit()
+                library = find(window, 'settingsPresetLibrary')
+                wait_for(lambda: bridge.support.presetLibrary['loaded'], 'preset library did not load')
+                assert library.property('visible')
+                library.close()
+                with patch('vwa.ui.quick_bridge.ROOT', root):
+                    bridge.showQuickGuide()
+                    welcome = find(window, 'quickWelcomeGuide')
+                    wait_for(lambda: welcome.property('visible'), 'welcome card did not open')
+                    welcome.close()
+                    QTest.qWait(40)
                 wait_for(lambda: len(bridge.songs.recent) == 2, 'recent songs did not load')
                 assert bridge.songs.switchSong(str(second.resolve())), (bridge._work.kind, bridge._task_work.kind, bridge.songs.recent)
                 assert bridge.songs.current['title'] == '清晨练习'

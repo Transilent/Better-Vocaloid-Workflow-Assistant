@@ -182,6 +182,8 @@
     "src/quick_ui/PreparationPage.qml",
     "src/quick_ui/ResultsPage.qml",
     "src/quick_ui/SettingsPage.qml",
+    "src/quick_ui/SettingsPresetLibrary.qml",
+    "src/quick_ui/StartupCards.qml",
     "src/quick_ui/UiButton.qml",
     "src/quick_ui/UiCard.qml",
     "src/quick_ui/UiCheckBox.qml",

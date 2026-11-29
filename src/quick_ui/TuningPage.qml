@@ -9,6 +9,8 @@ Rectangle {
     objectName: "tuningPage"
     required property QtObject theme
     required property QtObject controller
+    property QtObject keyboard: null
+    function shortcut(action, fallback) { return keyboard ? keyboard.shortcutKeys[action] : fallback }
     readonly property QtObject studio: controller.studio
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
@@ -73,10 +75,10 @@ Rectangle {
     component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
     component Field: UiTextField { theme: page.theme; Layout.fillWidth: true }
 
-    Shortcut { sequence: "Ctrl+O"; enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
-    Shortcut { sequence: "Ctrl+E"; enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequence: "Ctrl+L"; enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: lyrics.open() }
-    Shortcut { sequence: "Ctrl+F"; enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
+    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
+    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: lyrics.open() }
+    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
     Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen; onActivated: page.closeSearch() }
 
     ColumnLayout {
@@ -320,9 +322,9 @@ Rectangle {
                     color: page.theme.bgSurface
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 5; anchors.rightMargin: 5; spacing: 1
-                        Tool { text: page.t("指针 V"); selected: page.view.noteTool; onClicked: page.tool("note") }
-                        Tool { text: page.t("画笔 B"); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
-                        Tool { text: page.t("橡皮 E"); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                        Tool { text: page.t("指针") + " " + page.shortcut("tuning_select", ["V"])[0]; selected: page.view.noteTool; onClicked: page.tool("note") }
+                        Tool { text: page.t("画笔") + " " + page.shortcut("tuning_draw", ["B"])[0]; selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                        Tool { text: page.t("橡皮") + " " + page.shortcut("tuning_erase", ["E"])[0]; selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
                             text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
@@ -685,13 +687,13 @@ Rectangle {
         studio.setTuningTab(1)
         controller.styleBoard.addBoardSelection()
     }
-    Shortcut { sequences: ["V", "1"]; enabled: roll.activeFocus; onActivated: page.tool("note") }
-    Shortcut { sequences: ["B", "2"]; enabled: roll.activeFocus; onActivated: page.tool("draw") }
-    Shortcut { sequences: ["E", "3"]; enabled: roll.activeFocus; onActivated: page.tool("erase") }
-    Shortcut { sequence: "Ctrl+Z"; enabled: roll.activeFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
-    Shortcut { sequence: "Ctrl+Y"; enabled: roll.activeFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
-    Shortcut { sequence: "Delete"; enabled: roll.activeFocus && !!page.view.selectedRegion; onActivated: page.controller.removeSelectedRegion() }
-    Shortcut { sequence: "P"; enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
+    Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: roll.activeFocus; onActivated: page.tool("note") }
+    Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: roll.activeFocus; onActivated: page.tool("draw") }
+    Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: roll.activeFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: roll.activeFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.view.selectedRegion; onActivated: page.controller.removeSelectedRegion() }
+    Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {
         id: projectPicker
         title: page.t("打开歌姬工程")

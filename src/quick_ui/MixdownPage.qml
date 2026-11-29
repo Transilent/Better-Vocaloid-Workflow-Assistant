@@ -9,6 +9,8 @@ Rectangle {
     objectName: "mixdownPage"
     required property QtObject theme
     required property QtObject controller
+    property QtObject keyboard: null
+    function shortcut(action, fallback) { return keyboard ? keyboard.shortcutKeys[action] : fallback }
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
     readonly property var meters: controller.meters
@@ -85,12 +87,12 @@ Rectangle {
         onMoved: page.controller.setStudioTrack(page.selectedId, key, value / factor)
     }
 
-    Shortcut { sequence: "Alt+1"; enabled: page.visible; onActivated: page.setTab(0) }
-    Shortcut { sequence: "Alt+2"; enabled: page.visible; onActivated: page.setTab(1) }
-    Shortcut { sequence: "Alt+3"; enabled: page.visible; onActivated: page.setTab(2) }
-    Shortcut { sequence: "Alt+4"; enabled: page.visible; onActivated: page.setTab(3) }
-    Shortcut { sequence: "Space"; enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
-    Shortcut { sequence: "Ctrl+E"; enabled: page.visible && page.view.canExport; onActivated: page.exportDialog() }
+    Shortcut { sequences: page.shortcut("mix_eq", ["Alt+1"]); enabled: page.visible; onActivated: page.setTab(0) }
+    Shortcut { sequences: page.shortcut("mix_dynamics", ["Alt+2"]); enabled: page.visible; onActivated: page.setTab(1) }
+    Shortcut { sequences: page.shortcut("mix_reverb", ["Alt+3"]); enabled: page.visible; onActivated: page.setTab(2) }
+    Shortcut { sequences: page.shortcut("mix_alignment", ["Alt+4"]); enabled: page.visible; onActivated: page.setTab(3) }
+    Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
+    Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: page.visible && page.view.canExport; onActivated: page.exportDialog() }
 
     ColumnLayout {
         anchors.fill: parent

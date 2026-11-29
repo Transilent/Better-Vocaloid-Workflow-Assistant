@@ -49,7 +49,12 @@ ApplicationWindow {
     property bool discardChorusOnExit: false
     property int pageVisit: 0
     property int backgroundPageLimit: 4
-    property var spotlightHelpActions: []
+    readonly property QtObject keyboard: controller.ux
+    readonly property var spotlightHelpActions: [
+        {label: t("查看快捷键"), icon: "info", key: keyLabel("help"), run: () => shortcutSheet.open()},
+        {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
+    ]
+    function keyLabel(action) { return (keyboard.shortcutKeys[action] || []).join(" / ") }
     property string focusedStage: ""
     readonly property var activities: controller.activeOperations
     readonly property var status: controller.shellStatus
@@ -177,12 +182,13 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequence: "Ctrl+K"
+        sequences: window.keyboard.shortcutKeys.spotlight
+        enabled: !window.keyboard.shortcutRecording
         onActivated: spotlight.visible ? spotlight.close() : spotlight.open()
     }
     Shortcut {
-        sequence: "Ctrl+B"
-        enabled: !window.stageTool
+        sequences: window.keyboard.shortcutKeys.artifacts
+        enabled: !window.stageTool && !window.keyboard.shortcutRecording
         onActivated: window.toggleArtifacts()
     }
     Shortcut {
@@ -191,11 +197,17 @@ ApplicationWindow {
             && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
         onActivated: window.controller.navigate(window.workPage)
     }
-    Shortcut { sequence: "Alt+1"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("processing") }
-    Shortcut { sequence: "Alt+2"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("tuning") }
-    Shortcut { sequence: "Alt+3"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("chorus") }
-    Shortcut { sequence: "Alt+4"; enabled: window.controller.route !== "audio_mixdown"; onActivated: window.go("audio_mixdown") }
-    Shortcut { sequence: "Alt+5"; onActivated: window.go("video_mixdown") }
+    Shortcut { sequences: window.keyboard.shortcutKeys.nav_processing; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("processing") }
+    Shortcut { sequences: window.keyboard.shortcutKeys.nav_tuning; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("tuning") }
+    Shortcut { sequences: window.keyboard.shortcutKeys.nav_chorus; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("chorus") }
+    Shortcut { sequences: window.keyboard.shortcutKeys.nav_mixdown; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("audio_mixdown") }
+    Shortcut { sequences: window.keyboard.shortcutKeys.nav_delivery; enabled: !window.keyboard.shortcutRecording; onActivated: window.go("video_mixdown") }
+
+    Shortcut {
+        sequences: window.keyboard.shortcutKeys.help
+        enabled: !window.keyboard.shortcutRecording
+        onActivated: shortcutSheet.visible ? shortcutSheet.close() : shortcutSheet.open()
+    }
 
     Image {
         anchors.fill: parent
@@ -379,7 +391,7 @@ ApplicationWindow {
                 for (const row of group.pages) {
                     nav.push({
                         label: window.t(row.label), hint: window.t("打开工作区"), icon: row.icon,
-                        key: ({processing:"Alt+1", tuning:"Alt+2", chorus:"Alt+3", audio_mixdown:"Alt+4", video_mixdown:"Alt+5"})[row.route] || "",
+                        key: window.keyLabel(({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[row.route] || "nav_" + row.route),
                         run: () => window.go(row.route)
                     })
                 }
@@ -392,7 +404,7 @@ ApplicationWindow {
                     run: () => window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")},
                 {label: window.t("切换混音 A/B"), icon: "nav_mixdown",
                     run: () => { window.go("audio_mixdown"); window.controller.mixdown.toggleStudioBypass() }},
-                {label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: "N",
+                {label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
                     run: () => {
                         window.go("chorus")
                         const item = chorusLoader.item
@@ -816,6 +828,7 @@ ApplicationWindow {
             from: .84; to: 1; duration: 90; easing.type: Easing.OutCubic
         }
         onInUseChanged: if (!inUse && !selected) Qt.callLater(window.prunePages)
+        onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
         onSelectedChanged: loadWhenVisible()
         Component.onCompleted: {
             completed = true
@@ -951,6 +964,29 @@ ApplicationWindow {
         }
     }
 
+    ShortcutSheetDialog { id: shortcutSheet; theme: window.tokens; controller: window.keyboard }
+    Loader {
+        id: startupCards
+        property bool showingGuide: false
+        property bool showingUpdate: false
+        active: showingGuide || showingUpdate
+        sourceComponent: StartupCards { theme: window.tokens; controller: window.controller }
+        onLoaded: {
+            if (showingGuide) item.openGuide()
+            else if (showingUpdate) item.openUpdate()
+        }
+    }
+    Connections {
+        target: window.controller
+        function onQuickGuideRequested() {
+            startupCards.showingGuide = true
+            if (startupCards.item) startupCards.item.openGuide()
+        }
+        function onUpdateReminderRequested() {
+            startupCards.showingUpdate = true
+            if (startupCards.item) startupCards.item.openUpdate()
+        }
+    }
     GlobalDropOverlay { theme: window.tokens; controller: window.controller }
     UiToastStack { theme: window.tokens; controller: window.controller }
 
