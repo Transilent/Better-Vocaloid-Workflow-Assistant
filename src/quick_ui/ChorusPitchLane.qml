@@ -9,6 +9,7 @@ CoreTimelineCanvas {
     required property QtObject controller
     required property var view
     required property int headerWidth
+    property int externalSnap: -1
     property var curve: ({first: 0, step: .01, midi: [], target: [], notes: [], scoreNotes: [], trackReview: ({})})
     readonly property string tool: view.pitchTool || (view.pitchDraw ? "draw" : "note")
     readonly property bool drawing: tool === "draw" && canDraw
@@ -52,8 +53,8 @@ CoreTimelineCanvas {
     timeLimit: Number(view.last || 0)
     timeInset: headerWidth + 1
     timeRight: width - 1
-    bpm: snapDivision > 0 ? gridTempo.value : 0
-    snapDivision: [0, 4, 8, 16][gridChoice.currentIndex]
+    bpm: externalSnap >= 0 ? controller.studio.tempo : snapDivision > 0 ? gridTempo.value : 0
+    snapDivision: externalSnap >= 0 ? externalSnap : [0, 4, 8, 16][gridChoice.currentIndex]
     timeRulerHeight: Math.round(25 * theme.scale)
     onTimeViewportRequested: (first, span) => controller.viewport(first, span)
     onPitchScrollRequested: delta => scrollPitch(delta > 0 ? 2 : -2)
@@ -73,6 +74,7 @@ CoreTimelineCanvas {
     }
     ComboBox {
         id: gridChoice
+        visible: lane.externalSnap < 0
         z: 4
         width: Math.min(94, lane.headerWidth)
         height: 32
@@ -85,7 +87,7 @@ CoreTimelineCanvas {
         z: 4
         x: lane.timeInset + 4
         y: lane.timeRulerHeight + 3
-        visible: lane.snapDivision > 0
+        visible: lane.externalSnap < 0 && lane.snapDivision > 0
         width: 110
         height: 32
         value: 120
@@ -122,6 +124,25 @@ CoreTimelineCanvas {
     }
 
     function t(text) { return quickTranslation.text(text) }
+
+    UiDialog {
+        id: precise
+        theme: lane.theme
+        parent: Overlay.overlay; anchors.centerIn: parent
+        modal: true; title: lane.t("精确调整音符")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Column {
+            spacing: 6
+            UiTextField { id: cents; width: 236; theme: lane.theme; placeholderText: lane.t("音高偏移（音分）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1200; top: 1200 } }
+            UiTextField { id: startMs; width: 236; theme: lane.theme; placeholderText: lane.t("起点移动（毫秒）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1000; top: 1000 } }
+            UiTextField { id: endMs; width: 236; theme: lane.theme; placeholderText: lane.t("终点移动（毫秒）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1000; top: 1000 } }
+        }
+        onAccepted: if (cents.acceptableInput && startMs.acceptableInput && endMs.acceptableInput && lane.contextNote) {
+            const note = lane.contextNote
+            lane.controller.editStudioNote(note.takeStart, note.takeEnd, note.start, note.end,
+                Number(cents.text), Number(startMs.text), Number(endMs.text))
+        }
+    }
 
     function noteName(midi) {
         const keys = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
@@ -985,6 +1006,14 @@ CoreTimelineCanvas {
                     onTriggered: lane.controller.loopSelectedNotes()
                 }
                 MenuSeparator {}
+                MenuItem {
+                    text: lane.t("精确调整音高与时间…")
+                    enabled: !!lane.contextNote && lane.view.take.role === "vocal"
+                    onTriggered: {
+                        cents.text = "0"; startMs.text = "0"; endMs.text = "0"
+                        precise.open()
+                    }
+                }
                 MenuItem {
                     text: lane.t("还原所选音符 (Del)")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"

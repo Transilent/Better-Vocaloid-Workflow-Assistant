@@ -1,13 +1,30 @@
 import QtQuick
 import "ChorusWaveform.js" as Wave
+import "core"
 
-Rectangle {
+CoreTimelineCanvas {
     id: pair
     objectName: "chorusPairLane"
     required property QtObject theme
     required property QtObject controller
     required property var view
     required property int headerWidth
+    property int studioTool: -1
+    property int studioGrid: 16
+    timelineTheme: theme
+    showPlayhead: true
+    enableAudioTransport: true
+    transportEnabled: false
+    renderPianoGrid: false
+    timeInset: headerWidth + 1
+    timeStart: view.viewFirst
+    timeSpan: Math.max(.01, view.viewSpan)
+    timeOrigin: view.first
+    timeLimit: view.last
+    snapDivision: studioGrid
+    bpm: controller.studio.tempo
+    playheadTime: controller.position
+    onTimeViewportRequested: (first, span) => controller.viewport(first, span)
     property var guidePeaks: []
     property var takePeaks: []
     property var guideAlternates: ({})
@@ -19,9 +36,7 @@ Rectangle {
     readonly property real totalShift: view.shiftMs + movement
     readonly property bool canAlign: !!take.id && take.role === "vocal"
         && view.rangeLast > view.rangeFirst
-    color: theme.base
-    border.color: theme.line
-    radius: Math.round(7 * theme.scale)
+    Rectangle { anchors.fill: parent; color: pair.theme.bgBase; z: -2 }
     clip: true
     implicitHeight: Math.round(108 * theme.scale)
 
@@ -45,9 +60,9 @@ Rectangle {
 
     Rectangle {
         x: 1
-        y: 1
+        y: pair.timeRulerHeight
         width: pair.headerWidth
-        height: Math.max(1, parent.height - 2)
+        height: Math.max(1, parent.height - y - 1)
         color: pair.theme.raised
         Text {
             x: 8
@@ -73,9 +88,9 @@ Rectangle {
     Canvas {
         id: wave
         x: pair.headerWidth + 1
-        y: 1
+        y: pair.timeRulerHeight
         width: Math.max(1, parent.width - x - 1)
-        height: Math.max(1, parent.height - 2)
+        height: Math.max(1, parent.height - y - 1)
         clip: true
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
@@ -163,54 +178,6 @@ Rectangle {
             color: pair.theme.text
             font.pixelSize: Math.round(11 * pair.theme.scale)
         }
-        Item {
-            objectName: "chorusPairPlayhead"
-            readonly property real px: Math.round((pair.controller.position - pair.view.viewFirst)
-                * wave.width / Math.max(.01, pair.view.viewSpan))
-            x: px
-            y: 0
-            width: 1
-            height: parent.height
-            visible: px >= -1 && px <= wave.width + 1
-            Rectangle {
-                x: 0
-                y: 0
-                width: 1
-                height: parent.height
-                color: pair.theme.accent
-            }
-            Rectangle {
-                x: -Math.floor(width / 2)
-                y: 0
-                width: Math.round(7 * pair.theme.scale)
-                height: Math.round(5 * pair.theme.scale)
-                radius: 2
-                color: pair.theme.accent
-            }
-        }
-        WheelHandler {
-            id: pairWheel
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: event => {
-                const dy = event.angleDelta.y
-                const dx = event.angleDelta.x
-                const range = Math.max(.01, pair.view.viewSpan)
-                const atTime = pair.view.viewFirst
-                    + Math.max(0, Math.min(1, pairWheel.point.position.x / Math.max(1, wave.width))) * range
-                if (event.modifiers & Qt.ControlModifier) {
-                    if (dy !== 0) {
-                        pair.controller.zoomViewportAt(dy > 0 ? .8 : 1.25, atTime)
-                        event.accepted = true
-                    }
-                } else {
-                    const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy
-                    if (delta !== 0) {
-                        pair.controller.panViewport((-delta / 120) * range * .14)
-                        event.accepted = true
-                    }
-                }
-            }
-        }
         MouseArea {
             id: guideSeek
             y: 0
@@ -237,12 +204,21 @@ Rectangle {
             width: parent.width
             cursorShape: pair.canAlign ? Qt.SizeHorCursor : Qt.PointingHandCursor
             property real pressX
+            property real middleStart
+            property real middleSpan
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            onWheel: wheel => wheel.accepted = pair.trackWheel(wheel, wheel.x + pair.timeInset)
             function seek(x) {
                 pair.controller.seek(pair.view.viewFirst + Math.max(0, Math.min(1, x / Math.max(1, width))) * pair.view.viewSpan)
             }
             onPressed: mouse => {
                 pair.controller.setFollowHold(true)
                 pressX = mouse.x
+                if (mouse.button === Qt.MiddleButton) {
+                    middleStart = pair.timeStart
+                    middleSpan = pair.timeSpan
+                    return
+                }
                 pair.movement = 0
                 pair.anchorTime = NaN
                 if (!pair.canAlign)
@@ -257,11 +233,19 @@ Rectangle {
                 }
             }
             onPositionChanged: mouse => {
-                if (pressed && pair.canAlign)
+                if (pressed && mouse.buttons & Qt.MiddleButton)
+                    pair.dragTimeViewport(middleStart, mouse.x - pressX, middleSpan)
+                else if (pressed && pair.canAlign)
                     pair.movement = 1000 * (mouse.x - pressX) * pair.view.viewSpan / width
             }
             onReleased: mouse => {
                 pair.controller.setFollowHold(false)
+                if (mouse.button === Qt.MiddleButton) return
+                const exact = pair.snapToGrid(pair.timeAt(mouse.x + pair.timeInset), mouse.modifiers)
+                if (pair.studioTool === 1) {
+                    pair.controller.addTimeAnchor(exact)
+                    return
+                }
                 if (!pair.canAlign) {
                     seek(mouse.x)
                     return
@@ -272,9 +256,12 @@ Rectangle {
                 pair.movement = 0
                 pair.anchorTime = NaN
                 if (drag && isFinite(anchor))
-                    pair.controller.moveTimeAnchor(anchor, anchor + delta / 1000)
-                else if (drag)
-                    pair.controller.slideSelection(delta)
+                    pair.controller.moveTimeAnchor(anchor, pair.snapToGrid(anchor + delta / 1000, mouse.modifiers))
+                else if (drag && pair.studioTool !== 0) {
+                    const start = pair.timeAt(pressX + pair.timeInset)
+                    pair.controller.addTimeAnchor(start)
+                    pair.controller.moveTimeAnchor(start, exact)
+                }
                 else
                     seek(mouse.x)
             }

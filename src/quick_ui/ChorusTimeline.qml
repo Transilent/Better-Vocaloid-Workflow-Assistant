@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 import "ChorusWaveform.js" as Wave
 
 Rectangle {
@@ -22,6 +23,7 @@ Rectangle {
     property real dragLast: 0
     signal takeSelected()
     signal phraseSelected()
+    signal trackSettingsRequested(string id, Item target)
 
     color: theme.surface
     border.color: theme.line
@@ -191,20 +193,19 @@ Rectangle {
                         id: row
                         required property var modelData
                         width: trackStack.width
-                        height: Math.round((editor.view.mode === "all" ? 54 : 38) * editor.theme.scale)
+                        height: Math.round(40 * editor.theme.scale)
                         readonly property bool selected: modelData.id === editor.view.selected
-                        readonly property color ink: modelData.lead ? editor.theme.success
-                            : selected ? editor.theme.accent : editor.theme.muted
+                        readonly property color ink: modelData.role === "backing" ? editor.theme.accompaniment
+                            : modelData.lead ? editor.theme.leadVocal : editor.theme.harmony
 
                         Rectangle {
                             width: editor.headerWidth
                             height: parent.height - 1
                             color: row.selected ? editor.theme.selected : editor.theme.surface
                             Rectangle {
-                                visible: row.selected
-                                width: 2
+                                width: 3
                                 height: parent.height
-                                color: editor.theme.accent
+                                color: row.ink
                             }
                             TapHandler {
                                 onTapped: {
@@ -222,20 +223,17 @@ Rectangle {
                                 Text {
                                     width: parent.width
                                     text: row.modelData.name
-                                    color: row.selected || row.modelData.lead ? row.ink : editor.theme.text
+                                    color: editor.theme.text
                                     font.pixelSize: Math.round(13 * editor.theme.scale)
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                 }
-                                Text {
-                                    width: parent.width
-                                    text: row.modelData.lead ? editor.t("时间参照")
-                                        : row.modelData.part || editor.roleName(row.modelData.role)
-                                    color: editor.theme.muted
-                                    font.pixelSize: Math.round(11 * editor.theme.scale)
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
+                                UiBadge {
+                                    visible: row.modelData.wetWarning
+                                    height: 15
+                                    theme: editor.theme; ink: editor.theme.warning
+                                    text: editor.t("湿声提醒")
                                 }
                             }
                             Row {
@@ -252,6 +250,7 @@ Rectangle {
                                     padding: 1
                                     quiet: true
                                     selected: row.modelData.muted
+                                    selectedTint: editor.theme.muteTone
                                     ToolTip.text: editor.t("静音")
                                     ToolTip.visible: hovered
                                     onClicked: editor.controller.mute(row.modelData.id)
@@ -264,9 +263,19 @@ Rectangle {
                                     padding: 1
                                     quiet: true
                                     selected: editor.view.solo === row.modelData.id
-                                    ToolTip.text: editor.t("独听")
+                                    selectedTint: editor.theme.soloTone
+                                    ToolTip.text: editor.t("独奏")
                                     ToolTip.visible: hovered
                                     onClicked: editor.controller.solo(row.modelData.id)
+                                }
+                                UiButton {
+                                    id: gear
+                                    theme: editor.theme; quiet: true
+                                    leadingGlyph: "nav_settings"; text: ""
+                                    implicitWidth: 28; implicitHeight: 26
+                                    padding: 0
+                                    Accessible.name: editor.t("轨道设置")
+                                    onClicked: editor.trackSettingsRequested(row.modelData.id, gear)
                                 }
                             }
                         }

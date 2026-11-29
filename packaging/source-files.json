@@ -115,8 +115,6 @@
     "src/quick_ui/ChorusTimeline.qml",
     "src/quick_ui/ChorusPitchLane.qml",
     "src/quick_ui/ChorusPairLane.qml",
-    "src/quick_ui/ChorusPrecisionPanel.qml",
-    "src/quick_ui/ChorusGainPanel.qml",
     "src/quick_ui/ChorusWaveform.js",
     "src/quick_ui/PreparationSourcesDialog.qml",
     "src/quick_ui/TuningLyricBatchDialog.qml",

@@ -333,7 +333,7 @@ Item {
                     placeholderText: board.t("搜索风格名或标签…")
                 }
                 UiComboBox {
-                    theme: board.theme; Layout.preferredWidth: 122
+                    theme: board.theme; Layout.preferredWidth: 146
                     model: [board.t("全部标签"), ...board.tags].map(label => ({label: label, value: label}))
                     currentIndex: Math.max(0, board.tags.indexOf(board.chosenTag) + 1)
                     onActivated: index => board.chosenTag = index ? board.tags[index - 1] : ""

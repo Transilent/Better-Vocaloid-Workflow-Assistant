@@ -5,6 +5,7 @@ Button {
     id: control
     required property QtObject theme
     property bool selected: false
+    property color selectedTint: "transparent"
     property bool primary: false
     property bool destructive: false
     property bool quiet: false
@@ -50,6 +51,7 @@ Button {
         color: !control.enabled && control.primary ? (control.theme.disabledBg || control.theme.raised)
             : control.destructive && control.enabled ? Qt.darker(control.theme.error, control.down ? 1.3 : control.hovered ? 1.12 : 1.0)
             : control.primary ? (control.down ? control.theme.accentPressed : control.hovered ? (control.theme.accentHover || control.theme.accent) : control.theme.accent)
+            : control.selected && control.selectedTint.a > 0 ? Qt.rgba(control.selectedTint.r, control.selectedTint.g, control.selectedTint.b, .22)
             : control.selected ? control.theme.selected
             : control.down ? control.theme.pressed
             : control.hovered ? control.theme.hover
@@ -58,6 +60,7 @@ Button {
             : control.primary || control.destructive ? 0
             : (control.selected && !control.borderlessSelected) || (!control.quiet && !control.selected) ? 1 : 0
         border.color: control.visualFocus ? control.theme.accent
+            : control.selected && control.selectedTint.a > 0 ? control.selectedTint
             : control.selected ? control.theme.selectedLine : control.theme.line
         opacity: control.enabled ? 1 : (control.primary ? 0.72 : 0.55)
         Behavior on color {

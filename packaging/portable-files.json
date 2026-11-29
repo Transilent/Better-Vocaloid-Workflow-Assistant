@@ -230,14 +230,6 @@
       "source": "src/quick_ui/ChorusPairLane.qml"
     },
     {
-      "file": "src/quick_ui/ChorusPrecisionPanel.qml",
-      "source": "src/quick_ui/ChorusPrecisionPanel.qml"
-    },
-    {
-      "file": "src/quick_ui/ChorusGainPanel.qml",
-      "source": "src/quick_ui/ChorusGainPanel.qml"
-    },
-    {
       "file": "src/quick_ui/ChorusWaveform.js",
       "source": "src/quick_ui/ChorusWaveform.js"
     },

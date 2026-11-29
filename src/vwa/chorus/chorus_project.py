@@ -209,7 +209,7 @@ class Edit:
         if self.kind == 'take' and (not self.source or self.source == self.track):
             raise ValueError('请选择不同的备选录音。')
         if self.points:
-            if self.kind not in ('timing', 'pitch', SYLLABLE_GAIN):
+            if self.kind not in ('timing', 'pitch', 'gain', SYLLABLE_GAIN):
                 raise ValueError('此编辑类型不支持曲线。')
             if len(self.points) < 2 or not all(math.isfinite(x) and math.isfinite(y) for x, y in self.points):
                 raise ValueError('曲线至少需要两个有效点。')
@@ -218,6 +218,8 @@ class Edit:
             if any(a[0] >= b[0] or self.kind == 'timing' and a[1] >= b[1]
                    for a, b in zip(self.points, self.points[1:])):
                 raise ValueError('时间锚点须保持先后顺序。')
+            if self.kind == 'gain' and any(not -30. <= value <= 18. for _, value in self.points):
+                raise ValueError('力度调整超出可用范围。')
         if self.kind == SYLLABLE_GAIN and (
                 not self.points or not 0. < self.value <= 6.
                 or any(not 0. <= db <= self.value for _, db in self.points)

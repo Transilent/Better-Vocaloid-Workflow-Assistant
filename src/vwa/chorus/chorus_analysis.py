@@ -557,7 +557,7 @@ def _midi_timing_candidates(project, targets, selection, strength, radius, featu
 
 def proposals(project, targets, selection, kind, strength, radius, features, curves, check, progress,
               *, speech=None, audio=None, phone_progress=lambda *_: None, ensemble_language='', pitch_strength=None,
-              use_midi_timing=False):
+              use_midi_timing=False, drift_strength=.55):
     begin, end = selection
     audio = audio or {track.id: track for track in project.tracks}
     if ensemble_language and speech is not None and kind != 'pitch' and not use_midi_timing:
@@ -684,7 +684,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                         base = cents * pitch_strength * .85
                         pts = _build_natural_pitch_curve(
                             midi, step, note, base, pitch_strength * .85,
-                            clip_span=(start - track.offset, finish - track.offset))
+                            drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
                         generated.append(Suggestion(track.id, 'pitch', start, finish,
                                                     0. if pts else base, match.reason, False, True, points=pts))
                     continue
@@ -719,7 +719,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                             base = s_cents * pitch_strength * .85
                             pts = _build_natural_pitch_curve(
                                 midi, step, note, base, pitch_strength * .85,
-                                clip_span=(start - track.offset, finish - track.offset))
+                                drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
                             generated.append(Suggestion(track.id, 'pitch', start, finish,
                                                         0. if pts else base, '旋律变奏保护 · 调内轻修',
                                                         False, True, points=pts))
@@ -754,7 +754,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                     base = cents * pitch_strength
                     pts = _build_natural_pitch_curve(
                         midi, step, note, base, pitch_strength,
-                        clip_span=(start - track.offset, finish - track.offset))
+                        drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
                     detail_txt = match.reason
                     cat, sev, hint = '', '', ''
                     if uncertain:
@@ -798,7 +798,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                     base = cents * pitch_strength
                     pts = _build_natural_pitch_curve(
                         midi, step, note, base, pitch_strength,
-                        clip_span=(start - track.offset, finish - track.offset))
+                        drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
                     uncertain = abs(cents) > 240.
                     generated.append(Suggestion(
                         track.id, 'pitch', start, finish, 0. if pts else base,

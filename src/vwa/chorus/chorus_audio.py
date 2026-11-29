@@ -547,9 +547,16 @@ def render_track(project, track, variant, check=lambda: None):
         for edit in project.edits_for(track.id, 'gain'):
             start = max(0, round(edit.start * rate) - project.first_frame)
             end = min(project.frames, round(edit.end * rate) - project.first_frame)
-            if start < end and edit.value:
+            if start < end and (edit.value or edit.points):
+                check()
                 view = rendered[start:end]
-                _crossfade(view, view * 10 ** (edit.value / 20.), min(round(.018 * rate), (end - start) // 2))
+                if edit.points:
+                    positions, values = zip(*edit.points)
+                    time = (project.first_frame + np.arange(start, end)) / rate
+                    level = np.interp(time, positions, values)[:, None]
+                else:
+                    level = edit.value
+                _crossfade(view, view * 10 ** (level / 20.), min(round(.018 * rate), (end - start) // 2))
     return rendered
 
 
@@ -696,7 +703,8 @@ def _render_process(request):
     if spec.get('export'):
         destination, receipt = export_stems(project, spec['folder'], spec['variant'], spec['selection'],
                                            lambda: None, progress, include_mix=spec['include_mix'],
-                                           balance_vocals=bool(spec.get('balance_vocals', False)))
+                                           balance_vocals=bool(spec.get('balance_vocals', False)),
+                                           vocal_ids=spec.get('vocal_ids'))
         (request.parent / 'export.json').write_text(json.dumps({'folder': destination.name, 'receipt': receipt},
                                                                 ensure_ascii=False), encoding='utf-8')
     else:
@@ -723,23 +731,24 @@ def _publish_stems(stage, folder, title):
 
 
 def export_delivery(project, folder, variant, selection, cache, check, progress, *,
-                    include_mix=False, balance_vocals=False):
+                    include_mix=False, balance_vocals=False, vocal_ids=None):
     """Render delivery in a child process so the desktop stays responsive."""
     from vwa.chorus.chorus_model_worker import model_batch
 
     folder = Path(folder).expanduser().resolve(strict=True)
-    rows = [track.name for track in project.tracks if track.role == 'vocal']
+    rows = [track.name for track in project.tracks if track.role == 'vocal'
+            and (vocal_ids is None or track.id in vocal_ids)]
     if include_mix:
         rows.append('合唱干声')
     if variant == 'original':
         return export_stems(project, folder, variant, selection, check, progress,
-                            include_mix=include_mix, balance_vocals=balance_vocals)
+                            include_mix=include_mix, balance_vocals=balance_vocals, vocal_ids=vocal_ids)
     # The parent owns this directory. Cancellation removes everything here
     # even if the render process was terminated while writing a stem.
     with resilient_tempdir(folder, '.vwa-delivery-') as directory:
         stage = directory.resolve()
         spec = _render_spec(project, variant, export=True, folder=str(stage), selection=selection,
-                            include_mix=include_mix, balance_vocals=bool(balance_vocals))
+                            include_mix=include_mix, balance_vocals=bool(balance_vocals), vocal_ids=vocal_ids)
         with model_batch(__file__, spec, cache, check, lambda i, text: progress(i, len(rows), text), rows,
                          '分轨渲染失败') as worker:
             result = json.loads((worker / 'export.json').read_text(encoding='utf-8'))
@@ -751,12 +760,13 @@ def export_delivery(project, folder, variant, selection, cache, check, progress,
 
 
 def export_stems(project, folder, variant, selection, check, progress, *,
-                 include_mix=False, balance_vocals=False):
+                 include_mix=False, balance_vocals=False, vocal_ids=None):
     """Publish only the completed directory, without replacing an export."""
     folder = Path(folder).expanduser().resolve(strict=True)
     if not folder.is_dir():
         raise ValueError('请选择已有的分轨导出目录。')
-    rows = tuple(track for track in project.tracks if track.role == 'vocal')
+    rows = tuple(track for track in project.tracks if track.role == 'vocal'
+                 and (vocal_ids is None or track.id in vocal_ids))
     if not rows:
         raise ValueError('至少需要一条待处理人声音轨。')
     first = max(project.first_frame, round(selection[0] * project.rate))
@@ -875,7 +885,7 @@ def prepare_mixdown_handoff(project, destination, receipt, selection, check, *, 
 
 
 def export_mixdown_handoff(project, folder, variant, selection, cache, check, progress, *,
-                           merged_vocals=False, balance_vocals=True):
+                           merged_vocals=False, balance_vocals=True, vocal_ids=None):
     """Render chorus stems and build a ready-to-load payload for Simple Mixdown."""
 
     vocal_count = sum(track.role == 'vocal' for track in project.tracks)
@@ -885,7 +895,7 @@ def export_mixdown_handoff(project, folder, variant, selection, cache, check, pr
     folder.mkdir(parents=True, exist_ok=True)
     destination, receipt = export_delivery(
         project, folder, variant, selection, cache, check, progress,
-        include_mix=bool(merged_vocals), balance_vocals=bool(balance_vocals))
+        include_mix=bool(merged_vocals), balance_vocals=bool(balance_vocals), vocal_ids=vocal_ids)
     return prepare_mixdown_handoff(project, destination, receipt, selection, check, merged_vocals=bool(merged_vocals))
 
 

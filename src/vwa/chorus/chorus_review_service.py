@@ -574,6 +574,7 @@ def run_analysis_work(
     cache,
     stop,
     send,
+    pitch_smooth=.5,
 ):
     from vwa.chorus.chorus_analysis import proposals
     from vwa.analysis.vocal_analyzer import estimate_many
@@ -618,6 +619,7 @@ def run_analysis_work(
                            speech=(speech, cache), audio=audio,
                            ensemble_language=language, pitch_strength=pitch_strength,
                            use_midi_timing=use_midi_timing,
+                           drift_strength=.20 + .70 * pitch_smooth,
                            phone_progress=lambda i, n, label: _meter(send, 'align', i, n, label))
     check()
     return (working, *result, curves, speech, added, failure)
