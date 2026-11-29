@@ -26,8 +26,10 @@ UiDialog {
     function formatName(row) { return row.alias || row.name || "" }
 
     contentItem: ColumnLayout {
+        id: body
         spacing: 10
         RowLayout {
+            id: filtering
             Layout.fillWidth: true
             UiSegmentedControl {
                 theme: library.theme
@@ -46,7 +48,12 @@ UiDialog {
         ListView {
             id: entries
             objectName: "settingsPresetEntries"
-            Layout.fillWidth: true; Layout.fillHeight: true
+            readonly property int rowHeight: 50
+            readonly property real room: body.height - filtering.implicitHeight - actionBar.implicitHeight
+                - (status.visible ? status.implicitHeight + body.spacing : 0) - 3 * body.spacing
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(rowHeight, Math.floor((room + spacing) / (rowHeight + spacing))
+                                             * (rowHeight + spacing) - spacing)
             clip: true
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
@@ -59,8 +66,10 @@ UiDialog {
                 required property var modelData
                 readonly property bool builtin: modelData.id.startsWith("builtin.")
                 width: ListView.view.width - 10
+                height: entries.rowHeight
                 theme: library.theme
                 title: library.formatName(modelData)
+                explainTruncation: true
                 detail: library.typeName(modelData.type) + " · " + (builtin ? library.t("内置") : modelData.version)
                 action: RowLayout {
                     UiButton {
@@ -95,7 +104,9 @@ UiDialog {
                 detail: library.t("可以切换分类，或从本机导入文件。")
             }
         }
+        Item { Layout.fillHeight: true }
         Label {
+            id: status
             Layout.fillWidth: true
             visible: !!text
             color: library.view.error ? library.theme.warning : library.theme.muted
@@ -104,6 +115,7 @@ UiDialog {
             wrapMode: Text.Wrap
         }
         RowLayout {
+            id: actionBar
             Layout.fillWidth: true
             UiButton {
                 theme: library.theme

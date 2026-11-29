@@ -51,16 +51,20 @@ ApplicationWindow {
     property int backgroundPageLimit: 4
     readonly property QtObject keyboard: controller.ux
     readonly property var spotlightHelpActions: [
-        {label: t("查看快捷键"), icon: "info", key: keyLabel("help"), run: () => shortcutSheet.open()},
+        {label: t("查看快捷键"), icon: "help_circle", key: keyLabel("help"), run: () => shortcutSheet.open()},
         {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
     ]
     function keyLabel(action) { return (keyboard.shortcutKeys[action] || []).join(" / ") }
+    function withKey(text, action) {
+        const keys = keyLabel(action)
+        return keys ? text + " (" + keys + ")" : text
+    }
     property string focusedStage: ""
     readonly property var activities: controller.activeOperations
     readonly property var status: controller.shellStatus
     readonly property var componentDownload: activities.find(row => row.kind === "component"
         && row.action !== "verify") || ({})
-    readonly property bool mixAway: status.mixPlaying && controller.route !== "audio_mixdown"
+    readonly property bool mixAway: status.mixPlaying && !status.mixLoading && controller.route !== "audio_mixdown"
     readonly property bool chorusAway: status.chorusPlaying && controller.route !== "chorus"
     readonly property var awayOperation: activities.find(row => row.route
         && !sameSection(row.route, controller.route)) || ({})
@@ -100,6 +104,7 @@ ApplicationWindow {
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
         if (a === "publishing") a = "video_mixdown"
+        if (b === "publishing") b = "video_mixdown"
         return a === b
     }
     function go(route) {
@@ -299,6 +304,7 @@ ApplicationWindow {
                 implicitWidth: 32
                 implicitHeight: 32
                 text: window.t("产物栏")
+                helpText: window.withKey(window.t(window.drawerDocked ? "收起产物栏" : "打开产物栏"), "artifacts")
                 onClicked: window.toggleArtifacts()
             }
         }
@@ -341,6 +347,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     selected: modelData.id === window.controller.songs.current.id
                     text: modelData.title
+                    explainTruncation: true
                     onClicked: {
                         if (window.controller.songs.switchSong(modelData.id))
                             songPopover.close()
@@ -463,19 +470,23 @@ ApplicationWindow {
                 id: spotlightList
                 objectName: "shellSpotlightResults"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(360, count * 42)
+                Layout.preferredHeight: Math.max(0, Math.min(8, count) * (rowHeight + spacing) - spacing)
+                readonly property int rowHeight: 40
                 model: spotlight.matches
                 spacing: 2
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
                 delegate: UiButton {
                     required property var modelData
                     required property int index
-                    width: ListView.view.width; height: 40
+                    width: ListView.view.width
+                    height: spotlightList.rowHeight
                     theme: window.tokens; leftAligned: true; quiet: true
                     selected: ListView.isCurrentItem
                     leadingGlyph: modelData.icon
                     text: modelData.label
+                    explainTruncation: true
                     detail: modelData.hint || ""
                     rightPadding: modelData.key ? 78 : 12
                     onHoveredChanged: if (hovered) spotlightList.currentIndex = index
@@ -633,6 +644,7 @@ ApplicationWindow {
                 topPadding: 4
                 bottomPadding: 4
                 text: window.controller.songs.current.title || window.t("选择或新建歌曲")
+                helpText: text + "\n" + window.withKey(window.t("搜索歌曲与操作"), "spotlight")
                 onClicked: songPopover.visible ? songPopover.close() : songPopover.open()
             }
 
@@ -683,6 +695,8 @@ ApplicationWindow {
                 fixedLeadingSize: true
                 text: window.t(window.compact ? modelData.short : modelData.label)
                 Accessible.name: window.t(modelData.label)
+                helpText: window.withKey(Accessible.name, ({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[modelData.route]
+                                        || "nav_" + modelData.route)
                 selected: window.sameSection(window.workPage, modelData.route)
                 Layout.fillWidth: true
                 Layout.preferredHeight: 38
@@ -827,6 +841,15 @@ ApplicationWindow {
             target: pageLoader; property: "opacity"
             from: .84; to: 1; duration: 90; easing.type: Easing.OutCubic
         }
+        Connections {
+            target: theme
+            function onReduceMotionChanged() {
+                if (theme.reduceMotion && fade.running) {
+                    fade.stop()
+                    pageLoader.opacity = 1
+                }
+            }
+        }
         onInUseChanged: if (!inUse && !selected) Qt.callLater(window.prunePages)
         onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
         onSelectedChanged: loadWhenVisible()
@@ -886,18 +909,21 @@ ApplicationWindow {
             }
             IslandRow {
                 id: taskIsland
+                objectName: "shellBackgroundTask"
                 readonly property var task: window.awayOperation
                 visible: !!task.id || window.previewAway
-                title: task.id ? task.label : window.t("正在准备混音试听")
+                title: task.kind === "preparation" ? window.t("正在准备歌曲")
+                    : task.id ? task.label : window.t("正在准备混音试听")
                 detail: task.timing || ""
                 tone: "running"
                 showProgress: true
                 fraction: task.total ? task.fraction : -1
                 primaryLabel: task.id ? window.t("查看进度") : window.t("返回混音")
-                secondaryLabel: task.id && task.canCancel ? window.t("取消") : ""
+                secondaryLabel: !task.id || task.canCancel ? window.t("取消") : ""
                 secondaryEnabled: !task.cancelling
                 onPrimary: task.id ? window.openProgress(task) : window.go("audio_mixdown")
-                onSecondary: window.controller.cancelActiveOperation(task.id)
+                onSecondary: task.id ? window.controller.cancelActiveOperation(task.id)
+                                       : window.controller.cancelBackgroundMixPreview()
             }
             IslandRow {
                 id: issueIsland
@@ -927,7 +953,10 @@ ApplicationWindow {
         signal secondary()
         Layout.fillWidth: true
         spacing: 9
-        UiStatusDot { theme: window.tokens; state: islandRow.tone }
+        UiStatusDot {
+            theme: window.tokens; state: islandRow.tone
+            pulse: state === "ready" || state === "running"
+        }
         ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredWidth: 268
@@ -935,7 +964,12 @@ ApplicationWindow {
             spacing: 3
             Label {
                 Layout.fillWidth: true
+                id: activityTitle
                 text: islandRow.title; color: theme.text; font.pixelSize: 13
+                HoverHandler { id: islandTitleHover }
+                ToolTip.visible: islandTitleHover.hovered && truncated
+                ToolTip.delay: 500
+                ToolTip.text: text
                 elide: Text.ElideRight
                 Accessible.description: islandRow.detail
             }

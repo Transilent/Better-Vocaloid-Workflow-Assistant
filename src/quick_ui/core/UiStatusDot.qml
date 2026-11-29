@@ -4,6 +4,7 @@ Item {
     id: dot
     required property QtObject theme
     property int size: 7
+    property bool pulse: state === "running"
     property color cutout: "transparent"
     readonly property color tone: state === "ready" ? theme.success
         : state === "warning" ? theme.warning
@@ -31,7 +32,7 @@ Item {
         border.color: dot.tone
         color: dot.state === "idle" ? "transparent" : dot.tone
         SequentialAnimation on opacity {
-            running: dot.state === "running" && dot.visible && !dot.theme.reduceMotion
+            running: dot.pulse && dot.visible && !dot.theme.reduceMotion
             loops: Animation.Infinite
             alwaysRunToEnd: false
             NumberAnimation { to: .45; duration: 650; easing.type: Easing.InOutSine }

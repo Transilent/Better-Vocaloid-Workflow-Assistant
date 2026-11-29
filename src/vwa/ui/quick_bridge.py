@@ -760,6 +760,12 @@ class QuickBridge(QObject):
             panel.togglePlay()
 
     @Slot()
+    def cancelBackgroundMixPreview(self):
+        panel = self.loaded_panel('mixdown')
+        if panel is not None and panel.view.get('loading'):
+            panel.cancel_background_preview()
+
+    @Slot()
     def pauseBackgroundChorus(self):
         panel = self.loaded_panel('chorus')
         if panel is not None and panel._intent:

@@ -6,29 +6,32 @@ Item {
     function vwaTr(message) {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
     }
-    objectName: "tuningViewportStrip"
+    objectName: "timelineViewportStrip"
     required property QtObject theme
     required property real timelineStart
     required property real timelineDuration
     required property real viewportStart
     required property real viewportSpan
-    property real leadingInset: 0
+    property real leadingInset: Math.min(width * .30, Math.round(118 * theme.scale))
     property real trailingInset: 0
+    // A caller without playback leaves this unset.
     property real playheadPosition: NaN
     signal viewportRequested(real start, real span)
 
     implicitHeight: Math.round(32 * theme.scale)
     activeFocusOnTab: true
-    enabled: timelineDuration > 0
+    enabled: Number.isFinite(timelineDuration) && timelineDuration > 0
     Accessible.role: Accessible.ScrollBar
     Accessible.name: strip.vwaTr("整曲视野")
     Accessible.description: strip.rangeText + strip.vwaTr("。拖中间平移，拖两端缩放。方向键移动，加减键缩放。")
 
-    readonly property real total: Math.max(0.001, timelineDuration)
+    readonly property real total: enabled ? Math.max(0.001, timelineDuration) : 0.001
     readonly property real minimumSpan: Math.min(.5, total)
-    readonly property real visibleSpan: Math.max(minimumSpan, Math.min(total, viewportSpan))
-    readonly property real visibleStart: bound(viewportStart, timelineStart, timelineStart + total - visibleSpan)
-    readonly property real visualWidth: Math.min(rail.width, Math.max(38 * theme.scale,
+    readonly property real visibleSpan: Number.isFinite(viewportSpan)
+        ? Math.max(minimumSpan, Math.min(total, viewportSpan)) : total
+    readonly property real visibleStart: Number.isFinite(viewportStart)
+        ? bound(viewportStart, timelineStart, timelineStart + total - visibleSpan) : timelineStart
+    readonly property real visualWidth: Math.min(Math.max(0, rail.width), Math.max(38 * theme.scale,
         rail.width * visibleSpan / total))
     readonly property real thumbTravel: Math.max(0, rail.width - visualWidth)
     readonly property real timeTravel: Math.max(0, total - visibleSpan)
@@ -86,16 +89,16 @@ Item {
     }
 
     Text {
-        objectName: "tuningViewportRange"
+        objectName: "timelineViewportRange"
         anchors.left: parent.left
         anchors.right: rail.left
         anchors.rightMargin: Math.round(5 * strip.theme.scale)
         anchors.verticalCenter: rail.verticalCenter
         visible: strip.enabled && width > 0
-        text: width >= Math.round(97 * strip.theme.scale) ? strip.rangeText
-            : strip.rangeStart + "\n– " + strip.rangeEnd
+        text: strip.rangeText
         color: strip.theme.muted
-        font.pixelSize: Math.round(10 * strip.theme.scale)
+        font.family: strip.theme.monoFont
+        font.pixelSize: Math.max(12, Math.round(12 * strip.theme.scale))
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         textFormat: Text.PlainText
@@ -105,11 +108,11 @@ Item {
     Rectangle {
         id: rail
         anchors.fill: parent
-        anchors.leftMargin: strip.leadingInset
-        anchors.rightMargin: strip.trailingInset
+        anchors.leftMargin: Math.min(strip.width, Math.max(0, strip.leadingInset))
+        anchors.rightMargin: Math.min(strip.width - anchors.leftMargin, Math.max(0, strip.trailingInset))
         anchors.topMargin: Math.round(2 * strip.theme.scale)
         anchors.bottomMargin: anchors.topMargin
-        color: strip.theme.base
+        color: strip.theme.bgRaised
         border.width: strip.activeFocus ? 2 : 1
         border.color: strip.activeFocus ? strip.theme.accent : strip.theme.line
         radius: Math.round(4 * strip.theme.scale)
@@ -129,7 +132,7 @@ Item {
 
         Rectangle {
             id: thumb
-            objectName: "tuningViewportThumb"
+            objectName: "timelineViewportThumb"
             x: strip.visualStart
             width: strip.visualWidth
             anchors.top: parent.top
@@ -162,9 +165,10 @@ Item {
         }
 
         Rectangle {
-            objectName: "tuningViewportPlayhead"
+            objectName: "timelineViewportPlayhead"
             visible: strip.enabled && isFinite(strip.playheadPosition)
-            x: Math.round(strip.bound((strip.playheadPosition - strip.timelineStart) / strip.total, 0, 1) * rail.width)
+            x: Math.round(strip.bound((strip.playheadPosition - strip.timelineStart) / strip.total, 0, 1)
+                          * Math.max(0, rail.width - width))
             y: 1
             width: Math.max(1, Math.round(1.5 * strip.theme.scale))
             height: Math.max(0, rail.height - 2)
@@ -174,7 +178,7 @@ Item {
 
         MouseArea {
             id: pointer
-            objectName: "tuningViewportInput"
+            objectName: "timelineViewportInput"
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             hoverEnabled: true

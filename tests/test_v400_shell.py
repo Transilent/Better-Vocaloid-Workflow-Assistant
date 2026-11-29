@@ -106,6 +106,114 @@ Window {
         fixture.deleteLater()
         QTest.qWait(10)
 
+def exercise_viewport_strip(engine):
+    source = Path(__file__).resolve().parents[1] / 'src' / 'quick_ui'
+    component = QQmlComponent(engine)
+    component.setData(b"""
+import QtQuick
+import "core"
+
+Window {
+    width: 640; height: 100; visible: true
+    WorkspaceTheme { id: theme; dark: true; reduceMotion: true }
+    TimelineViewportStrip {
+        id: strip
+        x: 12; y: 28; width: 616; height: implicitHeight
+        theme: theme
+        timelineStart: 0; timelineDuration: 120
+        viewportStart: 24; viewportSpan: 36
+        onViewportRequested: (start, span) => { viewportStart = start; viewportSpan = span }
+    }
+}
+""", QUrl.fromLocalFile(str(source / 'TimelineControlsSmoke.qml')))
+    fixture = component.create()
+    assert fixture is not None, component.errorString()
+    try:
+        QTest.qWait(80)
+        strip = find(fixture, 'timelineViewportStrip')
+        thumb = find(fixture, 'timelineViewportThumb')
+        assert strip.property('rangeStart') == '0:24.0'
+        assert strip.property('rangeEnd') == '1:00.0'
+        assert not find(fixture, 'timelineViewportPlayhead').isVisible()
+        playhead = find(fixture, 'timelineViewportPlayhead')
+        strip.setProperty('playheadPosition', 120.0)
+        assert playhead.isVisible() and playhead.x() + playhead.width() <= playhead.parentItem().width()
+        moved = thumb.mapToScene(QPointF(thumb.width() / 2, thumb.height() / 2)).toPoint()
+        QTest.mousePress(fixture, Qt.MouseButton.LeftButton, pos=moved)
+        QTest.mouseMove(fixture, moved + QPoint(36, 0), delay=25)
+        QTest.mouseRelease(fixture, Qt.MouseButton.LeftButton, pos=moved + QPoint(36, 0))
+        dragged = (strip.property('viewportStart'), strip.property('viewportSpan'))
+        assert dragged[0] > 24 and abs(dragged[1] - 36) < 1e-8, dragged
+        left = thumb.mapToScene(QPointF(4, thumb.height() / 2)).toPoint()
+        QTest.mousePress(fixture, Qt.MouseButton.LeftButton, pos=left)
+        QTest.mouseMove(fixture, left + QPoint(30, 0), delay=25)
+        QTest.mouseRelease(fixture, Qt.MouseButton.LeftButton, pos=left + QPoint(30, 0))
+        narrowed = strip.property('viewportSpan')
+        assert 0 < narrowed < 36
+        QTest.keyClick(fixture, Qt.Key.Key_Minus)
+        assert strip.property('viewportSpan') > narrowed
+        QTest.keyClick(fixture, Qt.Key.Key_Home)
+        assert strip.property('viewportStart') == 0
+    finally:
+        fixture.close()
+        fixture.deleteLater()
+        QTest.qWait(10)
+
+
+def capture_52u(window, bridge, root, directory):
+    def save(theme, name):
+        QTest.qWait(100)
+        image = window.grabWindow()
+        assert (image.width(), image.height()) == (1440, 900)
+        assert image.save(str(directory / f'{theme}-{name}.png'))
+
+    def work(stop, send):
+        send({'stage_progress': {'done': 68, 'total': 100, 'unit': 'items'}})
+        return stop.wait(3)
+
+    def visible(name):
+        return find(window, name).property('visible')
+
+    window.setProperty('drawerRequested', False)
+    with patch('vwa.ui.quick_bridge.ROOT', root):
+        for theme in ('dark', 'light'):
+            if issue := bridge.latestOperationIssue.get('id'):
+                bridge.dismissOperationIssue(issue)
+            bridge.support.state.values.update(theme=theme, reduce_motion=True)
+            bridge.support.settingsChanged.emit()
+            assert window.property('tokens').property('reduceMotion')
+            assert window.property('tokens').property('dark') == (theme == 'dark')
+            bridge.navigate('chorus')
+            assert bridge._work.start('preparation', work, lambda *_: None, route='processing')
+            island = find(window, 'shellActivityIsland')
+            wait_for(island.isVisible, 'background work not shown for screenshot')
+            QTest.qWait(70)
+            assert island.y() + island.height() == 848
+            save(theme, 'activity-island')
+            bridge._work.cancel()
+            task = find(window, 'shellBackgroundTask')
+            wait_for(lambda: not task.isVisible(), 'finished task still occupies the island')
+            spotlight = find(window, 'shellSpotlight')
+            spotlight.open()
+            wait_for(lambda: visible('shellSpotlight'), 'Spotlight not shown for screenshot')
+            save(theme, 'spotlight')
+            spotlight.close()
+            bridge.openSettingsTab('general')
+            find(window, 'settingsShortcutButton').clicked.emit()
+            wait_for(lambda: visible('shortcutSettingsDialog'), 'shortcut settings not shown for screenshot')
+            save(theme, 'settings-shortcuts')
+            find(window, 'shortcutSettingsDialog').close()
+            find(window, 'settingsPresetLibraryButton').clicked.emit()
+            wait_for(lambda: bridge.support.presetLibrary['loaded'] and not bridge.support.presetLibrary['busy'],
+                     'preset list not loaded for screenshot')
+            save(theme, 'settings-presets')
+            find(window, 'settingsPresetLibrary').close()
+            bridge.showQuickGuide()
+            wait_for(lambda: visible('quickWelcomeGuide'), 'welcome guide not shown for screenshot')
+            save(theme, 'welcome')
+            find(window, 'quickWelcomeGuide').close()
+
+
 def main():
     started = float(os.environ.get('VWA_STARTUP_T0', perf_counter()))
     output = os.environ.get('VWA_TEST_SCREENSHOT_DIR')
@@ -274,8 +382,13 @@ def main():
                 assert find(window, 'shellSpotlight').property('visible')
                 search = find(window, 'shellSpotlightSearch')
                 wait_for(search.hasActiveFocus, 'Spotlight focus did not move to search')
-                search.setProperty('text', '格式互转')
                 results = find(window, 'shellSpotlightResults')
+                wait_for(lambda: results.property('count') > 1, 'Spotlight did not list actions')
+                QTest.keyClick(window, Qt.Key.Key_Down)
+                assert results.property('currentIndex') == 1
+                QTest.keyClick(window, Qt.Key.Key_Up)
+                assert results.property('currentIndex') == 0
+                search.setProperty('text', '格式互转')
                 wait_for(lambda: results.property('count') == 1, f'Spotlight action did not match: {warnings}')
                 QTest.keyClick(window, Qt.Key.Key_Return)
                 wait_for(lambda: bridge.route == 'project_convert', 'Spotlight did not run the selected action')
@@ -319,6 +432,10 @@ def main():
                 QTest.keyClick(window, Qt.Key.Key_J, Qt.KeyboardModifier.ControlModifier)
                 wait_for(lambda: find(window, 'shellSpotlight').property('visible'), 'custom shortcut was not live')
                 QTest.keyClick(window, Qt.Key.Key_Escape)
+                from vwa.ui.quick_ux_hub import QuickUxHub
+                reopened = QuickUxHub(bridge, root=root)
+                assert reopened.shortcutKeys['spotlight'] == ['Ctrl+J']
+                reopened.deleteLater()
                 assert bridge.ux.resetShortcuts() == ''
                 find(window, 'settingsPresetLibraryButton').clicked.emit()
                 library = find(window, 'settingsPresetLibrary')
@@ -331,12 +448,28 @@ def main():
                     wait_for(lambda: welcome.property('visible'), 'welcome card did not open')
                     welcome.close()
                     QTest.qWait(40)
+                    assert json.loads((root / 'config.json').read_text(encoding='utf-8-sig'))['startup_experience']['tour_version'] >= 2
+                with patch('vwa.state.workspace_settings.ROOT', root):
+                    support = bridge.support
+                    support.state.release = {'version': '99.0.0', 'available': True}
+                    support.state.update['update_open'] = True
+                    support.startupChanged.emit()
+                    reminder = find(window, 'quickUpdateReminder')
+                    wait_for(lambda: reminder.property('visible'), 'update reminder did not open')
+                    find(window, 'updateRemindTomorrow').clicked.emit()
+                    wait_for(lambda: not reminder.property('visible'), 'update reminder did not close')
+                    config = json.loads((root / 'config.json').read_text(encoding='utf-8-sig'))
+                    assert config['startup_experience']['update_reminder']['version'] == '99.0.0'
+                    support.state.release = {}
                 wait_for(lambda: len(bridge.songs.recent) == 2, 'recent songs did not load')
                 assert bridge.songs.switchSong(str(second.resolve())), (bridge._work.kind, bridge._task_work.kind, bridge.songs.recent)
                 assert bridge.songs.current['title'] == '清晨练习'
                 assert bridge.songs.newSong()
                 assert not bridge.songs.current
+                if directory and os.environ.get('VWA_52U_SCREENSHOTS'):
+                    capture_52u(window, bridge, root, directory)
                 exercise_design_controls(engine)
+                exercise_viewport_strip(engine)
                 print(f'PASS shell navigation and file drawer, {timings["first_frame_seconds"]:.3f}s to first frame')
                 assert not warnings, '\n'.join(warnings)
             finally:

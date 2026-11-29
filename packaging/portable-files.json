@@ -382,8 +382,8 @@
       "source": "src/quick_ui/TuningTimeline.qml"
     },
     {
-      "file": "src/quick_ui/TuningViewportStrip.qml",
-      "source": "src/quick_ui/TuningViewportStrip.qml"
+      "file": "src/quick_ui/core/TimelineViewportStrip.qml",
+      "source": "src/quick_ui/core/TimelineViewportStrip.qml"
     },
     {
       "file": "src/vwa/app/component_operations.py",
@@ -488,10 +488,6 @@
     {
       "file": "src/quick_ui/ComponentsPage.qml",
       "source": "src/quick_ui/ComponentsPage.qml"
-    },
-    {
-      "file": "src/quick_ui/ComponentPlanCard.qml",
-      "source": "src/quick_ui/ComponentPlanCard.qml"
     },
     {
       "file": "src/quick_ui/RoformerOnnxBar.qml",
@@ -620,10 +616,6 @@
     {
       "file": "src/quick_ui/UiDialog.qml",
       "source": "src/quick_ui/UiDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/UiDropStage.qml",
-      "source": "src/quick_ui/UiDropStage.qml"
     },
     {
       "file": "src/quick_ui/UiMenu.qml",

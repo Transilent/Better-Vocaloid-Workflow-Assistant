@@ -84,12 +84,18 @@ Rectangle {
     }
 
     component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
-    component Setting: UiSettingRow { theme: page.theme; Layout.fillWidth: true }
+    component Setting: UiSettingRow {
+        theme: page.theme; Layout.fillWidth: true
+        explainTruncation: true
+    }
     component Choice: UiComboBox {
         property string key
         theme: page.theme
         implicitWidth: 245
         currentIndex: page.indexOf(model, page.settings[key])
+        ToolTip.visible: (hovered || visualFocus) && !!currentText
+        ToolTip.delay: 500
+        ToolTip.text: currentText
         onActivated: page.controller.setSetting(key, currentValue)
     }
     component Segments: UiSegmentedControl {
@@ -106,7 +112,7 @@ Rectangle {
         checked: !!page.settings[key]
         onToggled: page.controller.setSetting(key, checked)
     }
-    component Action: UiButton { theme: page.theme }
+    component Action: UiButton { theme: page.theme; explainTruncation: true }
     component Hint: Label {
         Layout.fillWidth: true
         Layout.leftMargin: 12
@@ -193,9 +199,17 @@ Rectangle {
                             model: page.workspace.ux.audioOutputDevices
                             valueRole: "name"
                             currentIndex: indexOfValue(page.workspace.ux.selectedAudioOutputDevice)
+                            ToolTip.visible: (hovered || visualFocus) && !!currentText
+                            ToolTip.delay: 500
+                            ToolTip.text: currentText
                             onActivated: page.workspace.ux.selectAudioOutputDevice(currentValue)
                         }
-                        Action { text: page.t("测试发声"); leadingGlyph: "play"; enabled: !page.controller.workBusy; onClicked: page.controller.testAudioOutput() }
+                        Action {
+                            text: page.t("测试发声"); leadingGlyph: "play"
+                            helpText: page.t("在当前输出设备上播放测试音。")
+                            enabled: !page.controller.workBusy
+                            onClicked: page.controller.testAudioOutput()
+                        }
                     }
                 }
             }
@@ -257,6 +271,10 @@ Rectangle {
                             Layout.fillWidth: true
                             theme: page.theme
                             placeholderText: "http://127.0.0.1:7890"
+                            hoverEnabled: true
+                            ToolTip.visible: hovered && !!text
+                            ToolTip.delay: 500
+                            ToolTip.text: text
                             text: page.settings.proxy_url || ""
                             onEditingFinished: page.controller.setSetting("proxy_url", text)
                         }
@@ -281,6 +299,7 @@ Rectangle {
                 title: page.t("存储与缓存")
                 Setting {
                     title: page.t("默认工程目录")
+                    helpText: detail
                     detail: String(page.settings.output_directory || "")
                     action: RowLayout {
                         implicitWidth: 220
@@ -320,10 +339,7 @@ Rectangle {
                         required property var modelData
                         title: page.t(modelData.title)
                         detail: modelData.path
-                        HoverHandler { id: storageHover }
-                        ToolTip.visible: storageHover.hovered
-                        ToolTip.delay: 450
-                        ToolTip.text: modelData.path
+                        helpText: modelData.path
                         action: UiBadge {
                             theme: page.theme
                             text: modelData.size + (modelData.protected ? " · " + page.t("正在使用") : "")

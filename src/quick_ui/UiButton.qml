@@ -24,6 +24,8 @@ Button {
     property string detail: ""
     property string trailingGlyph: ""
     property bool navIndicator: false
+    property string helpText: ""
+    property bool explainTruncation: false
 
     font.family: theme.uiFont || "Microsoft YaHei UI"
     font.pixelSize: Math.max(12, Math.round(13 * theme.scale))
@@ -37,9 +39,10 @@ Button {
     hoverEnabled: true
     Accessible.name: text
     Accessible.description: detail
-    ToolTip.visible: glyph.length > 0 && (hovered || visualFocus)
+    ToolTip.visible: (hovered || visualFocus) && !!ToolTip.text
     ToolTip.delay: 500
-    ToolTip.text: text
+    ToolTip.text: helpText || (glyph ? text
+        : explainTruncation && (label.truncated || sublabel.truncated) ? [text, detail].filter(Boolean).join("\n") : "")
     scale: down && !theme.reduceMotion ? 0.985 : 1.0
     Behavior on scale {
         enabled: !control.theme.reduceMotion

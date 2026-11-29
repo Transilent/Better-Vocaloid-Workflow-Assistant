@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
@@ -7,6 +8,13 @@ Item {
     property string title: ""
     property string detail: ""
     property Item action
+    property bool explainTruncation: false
+    property string helpText: ""
+    HoverHandler { id: rowHover; enabled: row.explainTruncation || !!row.helpText }
+    ToolTip.visible: rowHover.hovered && !!ToolTip.text
+    ToolTip.delay: 500
+    ToolTip.text: row.helpText || (row.explainTruncation && (heading.truncated || description.truncated)
+        ? [row.title, row.detail].filter(Boolean).join("\n") : "")
     implicitHeight: Math.max(48, line.implicitHeight + 16)
     implicitWidth: 260
 
@@ -22,6 +30,7 @@ Item {
             Layout.minimumWidth: 45
             spacing: 3
             Text {
+                id: heading
                 Layout.fillWidth: true
                 text: row.title
                 textFormat: Text.PlainText
@@ -32,6 +41,7 @@ Item {
                 wrapMode: Text.Wrap
             }
             Text {
+                id: description
                 Layout.fillWidth: true
                 visible: !!text
                 text: row.detail

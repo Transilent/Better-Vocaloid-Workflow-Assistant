@@ -1225,6 +1225,12 @@ class QuickMixdown(QObject):
         except Exception as error:
             self._notice(error)
 
+    def cancel_background_preview(self):
+        if self._preview is not None:
+            self._preview_timer.stop()
+            self._preview.release()
+            self._recompute_and_emit()
+
     @Slot()
     def beginSeek(self):
         if not self._ensure_entered():

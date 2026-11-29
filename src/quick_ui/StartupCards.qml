@@ -100,6 +100,7 @@ Item {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 UiButton {
+                    objectName: "updateRemindTomorrow"
                     theme: cards.theme
                     text: cards.t("明天提醒")
                     onClicked: { cards.controller.support.deferUpdate(86400); updateCard.close() }
