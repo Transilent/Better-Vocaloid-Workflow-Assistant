@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app.common import ROOT, app_path, job_directories, remember_job
 from vwa.app.i18n import tr
+from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
 from vwa.state.project_state import PROJECT_FILE, read_project, resolve_paths, update_project
 from vwa.state.ui_state import load_ui_state, save_ui_state
@@ -97,9 +98,9 @@ def file_action(action, raw_path):
         try:
             subprocess.Popen(['explorer.exe', '/select,', str(path)])
         except OSError:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path.parent)))
     elif action in ('open', 'reveal'):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if action == 'open' else path.parent)))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path if action == 'open' else path.parent)))
 
 
 class QuickSongWorkspace(QObject):
@@ -273,8 +274,8 @@ class QuickSongWorkspace(QObject):
                 pass
         self.refreshFiles()
 
-    def apply_to_page(self, route):
-        if route in self._applied:
+    def apply_to_page(self, route, *, tuning_source=None):
+        if route in self._applied and tuning_source is None:
             return
         bridge = self.bridge
         project = self._project
@@ -283,7 +284,9 @@ class QuickSongWorkspace(QObject):
         elif route == 'tuning':
             tuning = project.get('tuning', {})
             candidates = [tuning.get('active_project_path', ''), *(project.get('preparation', {}).get('projects') or [])]
-            source = next((path for path in candidates if isinstance(path, str) and path and Path(path).is_file()), '')
+            source = tuning_source or next(
+                (path for path in candidates if isinstance(path, str) and path and Path(path).is_file()), '',
+            )
             bridge.tuning.load_song_project(source, self._job)
         elif route == 'chorus':
             bridge.chorus.load_song_project(project.get('chorus', {}))

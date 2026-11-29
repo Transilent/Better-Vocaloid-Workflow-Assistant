@@ -14,6 +14,7 @@ from PySide6.QtGui import QDesktopServices
 
 from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, workspace_state
 from vwa.app.i18n import tr
+from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning.preset_documents import PresetError
 from vwa.state.preset_store import PresetStore
 from vwa.tuning import style_catalog
@@ -640,7 +641,7 @@ class QuickTuning(QObject):
 
     @Slot()
     def openInEditor(self):
-        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(self._display_source)):
+        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(self._display_source))):
             self._studio_notice = tr('系统未能打开工程。请先安装对应的歌姬软件。')
             self.changed.emit()
 

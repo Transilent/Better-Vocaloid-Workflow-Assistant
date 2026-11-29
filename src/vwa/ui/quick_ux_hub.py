@@ -342,7 +342,7 @@ class QuickUxHub(QObject):
             self._bridge._mixdown.chooseSource('vocal-1', url)
         elif k == 'video':
             self._bridge.navigate('video_mixdown')
-            self._bridge._video.chooseFile('sourceVideo', url)
+            self._bridge.delivery.pick('video_path', url)
         else:
             self._bridge.navigate('processing')
             self._bridge.chooseMusic(url)
@@ -462,7 +462,7 @@ class QuickUxHub(QObject):
             self.recordRecent(clean[0], 'mixdown')
         elif tid == 'video_source':
             self._bridge.navigate('video_mixdown')
-            self._bridge._video.chooseFile('sourceVideo', first_url)
+            self._bridge.delivery.pick('video_path', first_url)
             self.recordRecent(clean[0], 'video')
         else:
             return

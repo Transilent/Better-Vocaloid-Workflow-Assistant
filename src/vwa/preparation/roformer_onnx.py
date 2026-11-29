@@ -370,11 +370,11 @@ def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
         from vwa.preparation.roformer import separate_vocals as separator
     device = request.get('roformer_device', 'auto')
     if merge:
-        import tempfile
         import soundfile as sf
         from vwa.app.common import native_path
+        from vwa.app.vwa_io import resilient_tempdir
 
-        with tempfile.TemporaryDirectory(prefix='merged-vocals-', dir=job / 'audio') as scratch:
+        with resilient_tempdir(job / 'audio', prefix='merged-vocals-') as scratch:
             target = Path(scratch)
             report['chorus'] = separator(source_wav, target, job, device, input_kind='vocals')
             pending = target / 'vocals.wav'

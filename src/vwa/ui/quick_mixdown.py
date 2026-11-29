@@ -53,6 +53,7 @@ from vwa.mixdown.mixdown_workspace_state import (
 )
 from vwa.state.preset_store import PresetStore
 from vwa.app.common import ROOT
+from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.ui.quick_work import WorkerLane
 
 
@@ -1492,7 +1493,7 @@ class QuickMixdown(QObject):
         path = self._library.root
         try:
             path.mkdir(parents=True, exist_ok=True)
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path)))
         except OSError:
             self._notice('无法打开混音预设目录。')
 

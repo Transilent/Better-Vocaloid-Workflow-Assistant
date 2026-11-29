@@ -1,32 +1,7 @@
-"""Wave 8 (final wave) end-to-end user journey tests:
-Full Cross-Page Marathon + ZH/EN/JA x Dark/Light x Multi-DPI Global Visual Gate +
-Long-Session Stability Stress + Global Hygiene Locks.
-
-Covers W8-BUG-01..03 and cross-cutting quality gates:
-1. Pure-Python hermetic tier (always executed, including minimal GitHub CI):
-   - W8-01a: vwa_paths.strip_extended_prefix & vwa_io re-export contract, plus
-     full-repo AST lock guaranteeing 100% of QDesktopServices.openUrl(QUrl.fromLocalFile(...))
-     sites in src/*.py strip Windows \\\\?\\ prefixes (locks W8-BUG-01) and 0 bare
-     TemporaryDirectory() calls exist in src/*.py.
-   - W8-01b: 4-way registration parity across Wave 0..8 (tests/, source-files.json,
-     run_tests.py, .github/workflows/ci.yml) + core ZH/EN/JA i18n completeness.
-2. Qt6 Offscreen + Real Audio interactive tier (when PySide6 + soundfile available):
-   - W8-02: Single live QuickBridge cross-page marathon:
-     Project Convert -> Tuning (.svp load) -> Chorus (2 WAV vocals -> sendToMixdown)
-     -> Audio Mixdown (chorus handoff accepted) -> Video Mixdown (mix handoff)
-     -> Publishing -> Results -> Components -> Settings with zero state bleed/errors.
-   - W8-03: All 13 pages/panes x 3 real languages (zh-CN/en/ja) x 2 themes (dark/light)
-     x 3 viewports (1280x720@100%, 1050x620@130%, 960x640@130%) = 234 live UI
-     combinations with 0 horizontal overflows and 0 QML warnings (locks W8-BUG-02..03).
-   - W8-04: Long-session stability stress (65 rapid cross-page navigations + 12 theme
-     flips + clean bridge/window teardown).
-   - W8-05: Direct \\\\?\\ and \\\\?\\UNC\\ extended-path safety verification across all
-     5 remaining openUrl sites (QuickBridge, QuickPublication, QuickSupport, QuickVideo x2).
-"""
+"""Wave 8: real workspace handoffs, multi-language layout, repeated navigation and path safety."""
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,20 +37,10 @@ WAVE_TEST_FILES = (
     'test_wave8_marathon_journeys.py',
 )
 
-ALL_13_ROUTES = (
-    ('processing', None),
-    ('project_convert', None),
-    ('tuning', None),
-    ('tuning_workshop', 'style'),
-    ('tuning_workshop', 'calibration'),
-    ('tuning_workshop', 'presets'),
-    ('chorus', None),
-    ('audio_mixdown', None),
-    ('video_mixdown', None),
-    ('publishing', None),
-    ('results', None),
-    ('components', None),
-    ('updates', None),
+WORKSPACES = (
+    ('processing', None), ('project_convert', None), ('tuning', 0), ('tuning', 1),
+    ('chorus', None), ('audio_mixdown', None), ('video_mixdown', None),
+    ('results', None), ('components', None), ('updates', None),
 )
 
 
@@ -281,18 +246,11 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         return bool(predicate())
 
     def _teardown_workspace(self, engine, window, bridge, modes=None):
-        import gc
-        from PySide6.QtCore import QCoreApplication, QEvent
-
-        window.close()
         if modes is not None:
             modes.close()
         bridge.close()
-        engine.deleteLater()
-        self.app.processEvents()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        self.app.processEvents()
-        gc.collect()
+        window.close()
+        self._pump()
 
     def _walk_overflows(self, root_item, max_w: float):
         from PySide6.QtCore import QPointF
@@ -321,84 +279,126 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         return overflows
 
     def test_w8_02_cross_page_marathon_end_to_end(self):
-        """Single live QuickBridge marathon across Convert->Tuning->Chorus->Mixdown->Video->Publishing->Results."""
-        from PySide6.QtCore import QUrl
-        from vwa.ui.quick_bridge import QuickBridge
+        """Convert an actual score, edit/export it, correct two takes, then deliver and reopen their files."""
+        import subprocess
+        from PySide6.QtCore import QObject, QUrl
+        from vwa.app.common import atomic_json, file_hash, load_config
+        from vwa.state.project_state import read_project
+        from vwa.ui.quick_app import create_workspace
 
-        bridge = QuickBridge()
-        try:
-            with vwa_io.resilient_tempdir(prefix='vwa-w8-marathon-') as tmp:
-                root = Path(tmp)
-                svp_path = _write_minimal_svp(root / 'marathon_song.svp')
-                lead_wav = _write_wav(root / 'lead.wav', freq=293.66, dur=1.4)
-                harm_wav = _write_wav(root / 'harmony.wav', freq=369.99, dur=1.4)
-                mix_wav = _write_wav(root / 'final_mix.wav', freq=220.0, dur=1.4)
+        engine, window, bridge, modes = create_workspace(self.app, viewport=(1440, 900), scale=100)
+        bridge.support.setSetting('reduce_motion', True)
 
-                # Stage 1: Project Convert -> Tuning handoff
+        def wait(label, ready, snapshot):
+            self.assertTrue(self._wait_until(ready, timeout=25), (label, bridge.route, snapshot()))
+
+        def local(path):
+            return QUrl.fromLocalFile(str(path))
+
+        with vwa_io.resilient_tempdir(APP / 'work', prefix='w8-marathon-') as root:
+            try:
+                song = APP / 'jobs' / 'wave8-marathon'
+                song.mkdir(parents=True)
+                atomic_json(song / 'request.json', {'source_title': 'Wave 8 点亮整曲'})
+                source = _write_minimal_svp(root / 'marathon.svp')
+                old_sha = file_hash(source)
+                lead = _write_wav(root / 'lead.wav', freq=293.66)
+                harmony = _write_wav(root / 'harmony.wav', freq=369.99)
+                bridge.navigate('processing')
+                bridge.chooseMusic(local(lead))
+                bridge.setPreparationField('target', 'midi')
+                self.assertEqual(Path(bridge.preparation['music_path']), lead)
+                self.assertTrue(window.findChild(QObject, 'preparationPage').isVisible())
+
                 bridge.navigate('project_convert')
-                self.assertEqual(bridge.route, 'project_convert')
-                bridge._open_converted_in_tuning(str(svp_path))
-                loaded_tuning = self._wait_until(
-                    lambda: bridge.route == 'tuning'
-                    and not bridge.tuning.view.get('busy', False)
-                    and len(bridge.tuning.notes) >= 2,
-                    timeout=15.0,
-                )
-                self.assertTrue(
-                    loaded_tuning,
-                    f'Tuning did not load SVP: route={bridge.route} notes={len(bridge.tuning.notes)} '
-                    f'msg={bridge.tuning.view.get("message")}',
-                )
+                converter = bridge.converter
+                converter.loadSource(local(source))
+                wait('inspect original score', lambda: not converter.view['busy'] and converter.view['hasSource'], lambda: converter.view)
+                converter.setTargetFormat('ustx')
+                converter.setOutputDir(local(root))
+                converter.startConvert()
+                wait('verified native conversion', lambda: not converter.view['busy'] and converter.view['hasReceipt'], lambda: converter.view)
+                row = converter.view['receipt']['outputs'][0]
+                self.assertTrue(row['verified'])
+                converter.sendToTuning(row['path'])
+                tune = bridge.tuning
+                wait('converted score reached tuning', lambda: bridge.route == 'tuning'
+                     and not tune.view['busy'] and len(tune.notes) >= 2, lambda: tune.view)
+                note = tune.notes[0]
+                tune.selectNote(note['id'])
+                self.assertTrue(tune.editNoteLyric(note['id'], '星'))
+                edited = root / 'edited.ustx'
+                tune.exportStudioProject(local(edited))
+                wait('tuning export', lambda: not tune.worker.kind and edited.is_file(), lambda: tune.studioNotice)
+                self.assertEqual(file_hash(source), old_sha)
 
-                # Stage 2: Chorus import 2 real vocal WAVs -> sendToMixdown handoff
                 bridge.navigate('chorus')
-                self.assertEqual(bridge.route, 'chorus')
-                bridge.chorus.importAudio('vocal', [QUrl.fromLocalFile(str(lead_wav)), QUrl.fromLocalFile(str(harm_wav))])
-                loaded_chorus = self._wait_until(
-                    lambda: not bridge.chorus.view.get('busy', False)
-                    and bridge.chorus.view.get('count', 0) == 2,
-                    timeout=20.0,
-                )
-                self.assertTrue(
-                    loaded_chorus,
-                    f'Chorus did not import 2 vocals: count={bridge.chorus.view.get("count")} '
-                    f'notice={bridge.chorus.view.get("notice")}',
-                )
+                chorus = bridge.chorus
+                chorus.importAudio('vocal', [local(lead), local(harmony)])
+                wait('both singers loaded', lambda: not chorus.view['busy'] and chorus.view['count'] == 2, lambda: chorus.view)
+                chorus.importScore(local(edited))
+                wait('edited score loaded as guide', lambda: not chorus.view['busy'] and bool(chorus.view['score']), lambda: chorus.view)
+                chorus.selectRange(.14, .95)
+                chorus.editSelection('gain', 2.5)
+                self.assertTrue(chorus.view['hasEdits'])
+                window.findChild(QObject, 'chorusSendMixdown').clicked.emit()
+                mix = bridge.mixdown
+                wait('both corrected tracks entered mix', lambda: bridge.route == 'audio_mixdown'
+                     and len([row for row in mix.tracks if row['id'].startswith('vocal-') and row['path']]) == 2, lambda: mix.view)
 
-                bridge.chorus.sendToMixdown(True, 'original', False, True)
-                handed_mixdown = self._wait_until(
-                    lambda: bridge.route == 'audio_mixdown'
-                    and not bridge.chorus.view.get('busy', False)
-                    and len([r for r in bridge.mixdown._state._tracks if r['id'].startswith('vocal-')]) == 2,
-                    timeout=25.0,
-                )
-                self.assertTrue(
-                    handed_mixdown,
-                    f'Chorus->Mixdown handoff failed: route={bridge.route} chorus={bridge.chorus.view.get("notice")} '
-                    f'mix_tracks={len(bridge.mixdown._state._tracks)}',
-                )
+                output = root / 'final_mix.wav'
+                mix.exportStudioMix(local(output), 24, False)
+                wait('real mix WAV exported', lambda: mix.view.get('result') == str(output), lambda: mix.view)
+                mix.openStudioDelivery()
+                delivery = bridge.delivery
+                wait('verified WAV reaches delivery', lambda: bridge.route == 'video_mixdown'
+                     and delivery.view['mix_audio_path'] == str(output), lambda: delivery.view)
 
-                # Stage 3: Audio Mixdown -> Video Mixdown handoff (independent WAV)
-                mix_sha = hashlib.sha256(mix_wav.read_bytes()).hexdigest()
-                bridge.open_independent_mix(str(mix_wav), mix_sha)
-                handed_video = self._wait_until(
-                    lambda: bridge.route == 'video_mixdown'
-                    and str(mix_wav.name) in str(bridge.video.view.get('mixdown', '')),
-                    timeout=10.0,
-                )
-                self.assertTrue(handed_video, f'Mixdown->Video handoff failed: route={bridge.route} video={bridge.video.view}')
+                original = root / 'pv.mp4'
+                subprocess.run([load_config()['ffmpeg'], '-loglevel', 'error', '-f', 'lavfi', '-i',
+                                'color=blue:s=160x96:r=16:d=1.4', '-c:v', 'libx264', str(original)],
+                               check=True, timeout=25)
+                bridge.songs._set_job(song, persist=False)
+                delivery.pick('mix_audio_path', local(output))
+                delivery.pick('video_path', local(original))
+                wait('source video inspected', lambda: not delivery.view['busy'] and delivery.view['video_info'], lambda: delivery.view)
+                window.findChild(QObject, 'deliveryExportMp4').clicked.emit()
+                wait('finished MP4', lambda: not delivery.view['busy'] and delivery.view['last_mp4_path'], lambda: delivery.view)
+                finished = Path(delivery.view['last_mp4_path'])
+                self.assertGreater(finished.stat().st_size, 1000)
+                delivery.edit('platform', 'xiaohongshu')
+                delivery.edit('title', '点亮整曲')
+                delivery.edit('description', '保留制作署名')
+                with mock.patch.object(delivery, '_open') as opened:
+                    button = window.findChild(QObject, 'deliveryBuildPack')
+                    self.assertTrue(button.isEnabled())
+                    button.clicked.emit()
+                    wait('local package finished', lambda: not delivery.view['busy'] and delivery.view['last_pack_dir'], lambda: delivery.view)
+                    package = Path(delivery.view['last_pack_dir'])
+                    opened.assert_called_once_with(package)
+                self.assertEqual(file_hash(package / finished.name), file_hash(finished))
+                self.assertIn('保留制作署名', (package / '发布文案.txt').read_text(encoding='utf-8-sig'))
+                manifest = read_project(song)['delivery']
+                self.assertEqual(Path(manifest['last_mp4_path']).name, finished.name)
+                self.assertTrue(manifest['last_pack_dir'])
 
-                # Stage 4: Delivery & Management routes clean navigation (zero bleed/crash)
-                for route in ('publishing', 'results', 'components', 'updates', 'processing'):
+                bridge.navigate('results')
+                bridge.refreshTasks()
+                wait('song in history', lambda: not bridge.taskLoading and any(row['jobId'] == str(song)
+                     for row in bridge.state.task_rows), lambda: bridge.taskDetail)
+                bridge.selectTask(str(song))
+                wait('reopen delivered song', lambda: not bridge.taskLoading and bridge.taskDetail.get('jobId') == str(song),
+                     lambda: bridge.taskDetail)
+                self.assertEqual(bridge.songs.current['id'], str(song))
+                for route in ('components', 'updates', 'processing'):
                     bridge.navigate(route)
                     self._pump(4)
                     self.assertEqual(bridge.route, route)
-        finally:
-            bridge.close()
-            self._pump(4)
+            finally:
+                self._teardown_workspace(engine, window, bridge, modes)
 
-    def test_w8_03_global_13_pages_3_languages_2_themes_3_viewports_zero_overflow(self):
-        """234 live UI combos: 13 pages x 3 real languages (zh-CN/en/ja) x 2 themes x 3 viewports."""
+    def test_w8_03_workspaces_three_languages_two_themes_three_viewports(self):
+        """180 live views: 10 workspace views x 3 real languages (zh-CN/en/ja) x 2 themes x 3 viewports."""
         from vwa.app import vwa_config as appearance_state
         from vwa.ui.quick_app import create_workspace
 
@@ -413,7 +413,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         prev_lang = i18n.current_language()
         try:
             for lang in ('zh-CN', 'en', 'ja'):
-                fake_appearance = dict(appearance_state.APPEARANCE_DEFAULTS, ui_language=lang)
+                fake_appearance = dict(appearance_state.APPEARANCE_DEFAULTS, ui_language=lang, reduce_motion=True)
                 with mock.patch.object(appearance_state, 'load_appearance', return_value=fake_appearance), \
                      mock.patch.object(appearance_state, 'save_appearance', lambda _v: None):
                     for vw, vh, sc in ((1280, 720, 100), (1050, 620, 130), (960, 640, 130)):
@@ -422,17 +422,23 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
                         try:
                             self.assertEqual(i18n.current_language(), lang)
                             self.assertEqual(i18n.tr('调音工坊'), expected_workshop[lang])
+                            from PySide6.QtCore import QObject
                             win_w = float(window.width())
                             for theme in ('dark', 'light'):
                                 bridge.support.state.values['theme'] = theme
                                 bridge.support.settingsChanged.emit()
                                 self._pump(3)
-                                for route, pane in ALL_13_ROUTES:
+                                for route, pane in WORKSPACES:
                                     bridge.navigate(route)
                                     self.assertEqual(bridge.route, route, f'Failed to navigate to route {route!r}')
-                                    if pane:
-                                        bridge.workshop.setPane(pane)
+                                    if pane is not None:
+                                        bridge.setTuningTab(pane)
                                     self._pump(6)
+                                    loader = window.findChild(QObject, 'shellLoader_' + route)
+                                    self.assertTrue(loader.isVisible() and loader.property('item') is not None, route)
+                                    if route == 'tuning':
+                                        page = window.findChild(QObject, 'tuningPage')
+                                        self.assertEqual(page.property('tab'), pane)
                                     ov = self._walk_overflows(window.contentItem(), win_w)
                                     if ov:
                                         overflow_failures.append(
@@ -453,7 +459,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         self.assertEqual(qml_warning_failures, [], 'QML runtime warnings detected:\n' + '\n'.join(qml_warning_failures[:8]))
 
     def test_w8_04_long_session_stability_rapid_navigation_and_theme_stress(self):
-        """Long-session stress: 65 rapid route flips + 12 theme toggles -> 0 warnings."""
+        """Long-session stress: 70 rapid route flips + 12 theme toggles -> 0 warnings."""
         from vwa.app import vwa_config as appearance_state
         from vwa.ui.quick_app import create_workspace
 
@@ -463,22 +469,17 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
              mock.patch.object(appearance_state, 'save_appearance', lambda _v: None):
             engine, window, bridge, modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
             try:
-                # 5 full rounds across all 13 routes/panes = 65 navigations
-                for round_idx in range(5):
-                    for route, pane in ALL_13_ROUTES:
+                for _ in range(7):
+                    for route, pane in WORKSPACES:
                         bridge.navigate(route)
-                        if pane:
-                            bridge.workshop.setPane(pane)
+                        if pane is not None:
+                            bridge.setTuningTab(pane)
                         self._pump(2)
-                    # Toggle dark/light twice per round + one more pair after loop = 12 flips
+                for _ in range(6):
                     for theme in ('light', 'dark'):
                         bridge.support.state.values['theme'] = theme
                         bridge.support.settingsChanged.emit()
                         self._pump(2)
-                for theme in ('light', 'dark'):
-                    bridge.support.state.values['theme'] = theme
-                    bridge.support.settingsChanged.emit()
-                    self._pump(2)
             finally:
                 self._teardown_workspace(engine, window, bridge, modes)
 
@@ -489,8 +490,7 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
         ]
         self.assertEqual(new_w, [], f'Unexpected QML warnings during stress session: {new_w[:6]}')
 
-    def test_w8_05_remaining_five_open_url_sites_extended_prefix_safety(self):
-        """Verify all 5 Wave-8 guarded openUrl sites strip \\\\?\\ and \\\\?\\UNC\\ prefixes."""
+    def test_w8_05_current_open_url_sites_strip_extended_prefixes(self):
         from PySide6.QtGui import QDesktopServices
         from vwa.ui.quick_bridge import QuickBridge
         from vwa.ui import quick_support
@@ -507,8 +507,6 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
                 root = Path(tmp)
                 sample_mp4 = root / 'demo.mp4'
                 sample_mp4.write_bytes(b'fake-mp4')
-                sample_wav = root / 'mix.wav'
-                sample_wav.write_bytes(b'fake-wav')
                 log_dir = root / 'logs'
                 log_dir.mkdir(parents=True)
 
@@ -520,20 +518,20 @@ class Wave8Qt6MarathonAndVisualTests(unittest.TestCase):
                     bridge._open_local(ext_mp4)
                     bridge._open_local(ext_unc)
 
-                    # 2) QuickPublication._open_local
-                    self.assertTrue(bridge.publication._open_local(Path(ext_mp4)))
+                    # Delivery shared opener, checked result, and History file actions.
+                    bridge.delivery._open(Path(ext_mp4))
+                    bridge.delivery.draft['last_mp4_path'] = ext_mp4
+                    bridge.delivery.openResult(False)
+                    from vwa.ui.quick_song_workspace import file_action
+                    file_action('open', ext_mp4)
 
-                    # 3) QuickSupport.openDiagnosticLogs (with \\?\ extended ROOT)
-                    with mock.patch.object(quick_support, 'ROOT', Path('\\\\?\\' + str(root.resolve()))), \
+                    with mock.patch.object(quick_support, 'ROOT', Path(ext_mp4).parent), \
                          mock.patch.object(quick_support, 'LOG_DIR', 'logs'):
                         bridge.support.openDiagnosticLogs()
+                    bridge.support.state.values['output_directory'] = str(Path(ext_mp4).parent)
+                    bridge.support.openOutputDirectory()
 
-                    # 4 & 5) QuickVideo._open_input + openResult
-                    bridge.video._open_input(ext_mp4, '原视频')
-                    bridge.video._result = ext_mp4
-                    bridge.video.openResult()
-
-                self.assertEqual(len(opened_urls), 6, f'Expected 6 openUrl calls, got {len(opened_urls)}')
+                self.assertEqual(len(opened_urls), 7, f'Expected seven openUrl calls, got {len(opened_urls)}')
                 for idx, url in enumerate(opened_urls):
                     self.assertTrue(url.isLocalFile(), f'Call #{idx} not local file URL: {url.toString()}')
                     self.assertNotIn('%3F', url.toString(), f'Call #{idx} leaked \\\\?\\ into URL: {url.toString()}')

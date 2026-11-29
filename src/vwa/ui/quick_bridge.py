@@ -1044,7 +1044,7 @@ class QuickBridge(QObject):
         return tr(source)
 
     @Slot(str)
-    def navigate(self, destination):
+    def navigate(self, destination, *, tuning_source=None):
         if destination == 'tuning_workshop':
             self.setTuningTab(1)
             destination = 'tuning'
@@ -1053,7 +1053,7 @@ class QuickBridge(QObject):
         if not self.state.navigate(destination):
             return
         self.navigationChanged.emit()
-        self.songs.apply_to_page(self.state.route)
+        self.songs.apply_to_page(self.state.route, tuning_source=tuning_source)
         if self.state.route == 'results':
             self._invalidate_task_safety(emit=False)
             self._schedule_task_safety()

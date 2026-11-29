@@ -946,7 +946,7 @@ class QuickSupport(QObject):
 
     @Slot()
     def openOutputDirectory(self):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(self.state.values['output_directory']))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(self.state.values['output_directory'])))
 
     @Slot()
     def testConnection(self):

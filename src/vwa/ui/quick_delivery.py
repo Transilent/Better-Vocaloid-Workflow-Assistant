@@ -9,6 +9,7 @@ from vwa.app.common import ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
+from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
@@ -409,7 +410,7 @@ class QuickDelivery(QObject):
                     '发布包未能生成，请检查标题、成品视频和封面后再试。')
 
     def _open(self, path):
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path))):
             self.bridge.pushToast('系统无法打开这个文件，请在工程目录中查看。', 'warning')
 
     @Slot(bool)

@@ -261,11 +261,12 @@ class QuickHistory(QObject):
             self._edit_links(job, remove=path)
         elif any(action == item['id'] for item in row['actions']) and self.use(job):
             bridge = self.bridge
+            if action == 'tuning':
+                bridge.navigate(action, tuning_source=path)
+                return
             bridge.navigate(action)
             url = QUrl.fromLocalFile(path)
-            if action == 'tuning':
-                bridge.tuning.load_song_project(path, Path(job))
-            elif action == 'project_convert':
+            if action == 'project_convert':
                 bridge.converter.loadSource(url)
             elif action == 'chorus':
                 bridge.chorus.importAudio('lead', [url])

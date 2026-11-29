@@ -115,7 +115,7 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
             # Delete newest file -> auto-pruned on next read
             files[-1].unlink()
             pruned = recent_items.list_recent(root=base, prune_missing=True)
-            self.assertEqual(len(pruned), 11)
+            self.assertEqual(len(pruned), recent_items.MAX_RECENT_ITEMS - 1)
             self.assertNotEqual(pruned[0]['title'], 'Song 14')
 
             recent_items.clear_recent(base)
@@ -125,7 +125,7 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
         for kind in (
             'component', 'preparation', 'update-download', 'mixdown-export',
             'chorus-analysis', 'chorus-monitor', 'convert-run', 'convert-inspect',
-            'video-mix', 'calibration-prepare', 'workshop-style', 'publication-pack',
+            'delivery-export', 'style-board-style-save', 'delivery-pack',
         ):
             self.assertTrue(task_actions_service.can_cancel(kind), f'{kind} must be cancellable')
         self.assertFalse(task_actions_service.can_cancel('video-register'))
@@ -169,27 +169,18 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         raise AssertionError(f'Timed out waiting for {label} after {timeout}s')
 
     def _find(self, root, object_name: str):
-        content = root.contentItem() if hasattr(root, 'contentItem') and callable(root.contentItem) else None
-        stack = [content] if content is not None else []
-        while stack:
-            item = stack.pop()
-            if item is None:
-                continue
-            if item.objectName() == object_name:
-                return item
-            if hasattr(item, 'childItems'):
-                stack.extend(item.childItems())
-        found = root.findChild(self._QObject, object_name)
-        if found is not None:
-            return found
-        # Search Overlay.overlay for modal Popups/Dialogs
-        if content is not None:
-            for obj in content.findChildren(self._QObject, object_name):
-                return obj
+        item = root.findChild(self._QObject, object_name)
+        if item is not None or not object_name.startswith('nav_'):
+            return item
+        sidebar = root.findChild(self._QQuickItem, 'shellSidebar')
+        for column in sidebar.childItems():
+            for group in column.childItems():
+                for button in group.childItems():
+                    if button.objectName() == object_name:
+                        return button
         return None
 
     def _boot_window(self, tmp_root: Path):
-        from PySide6.QtCore import QEvent
         from vwa.ui import quick_app
 
         warnings: list[str] = []
@@ -210,13 +201,12 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         bridge._ux._prep_queue._path = tmp_root / 'cache' / 'prep-queue.json'
         bridge._recovery._root = tmp_root
 
-        def _cleanup():
+        def _cleanup(engine=engine):
             if modes is not None:
                 modes.close()
             bridge.close()
             window.close()
             engine.deleteLater()
-            self._QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             self._QCoreApplication.processEvents()
 
         self.addCleanup(_cleanup)
@@ -257,18 +247,33 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 toasts: list[tuple[str, str]] = []
                 bridge.toastRequested.connect(lambda m, k: toasts.append((str(m), str(k))))
 
-                # --- W0-02: All 11 routes, aliases, Ctrl+1..9, modal shortcut blocking ---
-                routes = list(bridge.routes)
-                self.assertEqual(len(routes), 11)
-                for row in routes:
-                    pid = row['pageId']
-                    bridge.navigate(pid)
-                    self._pump(lambda p=pid: bridge.route == p, label=f'route {pid}')
+                # The eight sidebar destinations load their own workspaces.
+                routes = ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown',
+                          'project_convert', 'results', 'updates')
+                icons = ('processing', 'tuning', 'chorus', 'mixdown', 'publishing', 'convert', 'results', 'settings')
+                for route, icon in zip(routes, icons):
+                    self._find(window, 'nav_' + icon).clicked.emit()
+                    self._pump(lambda r=route: self._find(window, 'shellLoader_' + r).property('visible'),
+                               label=f'sidebar opens {route}')
                 bridge.navigate('workflow')
                 self.assertEqual(bridge.route, 'processing')
-                bridge.navigate('storage')
-                self.assertEqual(bridge.route, 'updates')
+                bridge.openSettingsTab('storage')
+                self.assertEqual((bridge.route, bridge.settingsTab), ('updates', 'storage'))
                 bridge.support.setSetting('theme', 'dark')
+                bridge.support.setSetting('reduce_motion', True)
+                self._find(window, 'shellModelsButton').clicked.emit()
+                self._pump(lambda: bool(self._find(window, 'shellLoader_components').property('visible')),
+                           label='full-stage components loaded')
+                self.assertFalse(self._find(window, 'shellLoader_updates').property('visible'))
+                self._find(window, 'shellToolBack').clicked.emit()
+                self._pump(lambda: bridge.route == 'updates', label='return to settings')
+                self.assertEqual(bridge.settingsTab, 'storage')
+                self._QTest.keyClick(window, self._Qt.Key.Key_K, self._Qt.KeyboardModifier.ControlModifier)
+                search = self._find(window, 'shellSpotlightSearch')
+                self._pump(search.hasActiveFocus, label='Spotlight keyboard focus')
+                search.setProperty('text', bridge.text('格式互转'))
+                self._QTest.keyClick(window, self._Qt.Key.Key_Return)
+                self._pump(lambda: bridge.route == 'project_convert', label='Spotlight opens converter')
 
                 # --- W0-05: Crash Draft Recovery (Chorus + Mixdown, global banner visibility, dirty/path safety) ---
                 # Write a real Chorus crash draft while user is on 'processing' route!
@@ -344,8 +349,21 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 toasts.clear()
                 bridge.ux.routeDroppedFiles('prep_audio', [str(wav_a), str(wav_b), str(wav_c)])
                 self.assertEqual(bridge.route, 'processing')
-                self.assertEqual(len(bridge.ux.prepQueue), 2, 'Extra dropped audio files must enqueue into prepQueue')
+                self.assertEqual([Path(row['music_path']) for row in bridge.ux.prepQueue], [wav_a, wav_b, wav_c])
+                self.assertEqual(Path(bridge.preparation['music_path']), wav_a)
                 bridge.ux.clearPrepQueue()
+
+                source_video = root / 'pv.mp4'
+                source_video.write_bytes(b'fixture original video')
+                with patch('vwa.formats.project_io.inspect_video', return_value={'duration': 1}):
+                    bridge.ux.routeDroppedFiles('video_source', [str(source_video)])
+                    self._pump(lambda: bridge.route == 'video_mixdown' and not bridge.delivery.view['busy'],
+                               label='dropped original video reaches Delivery')
+                self.assertEqual(bridge.delivery.view['video_path'], str(source_video))
+                bridge.navigate('results')
+                bridge.ux.openRecentItem(str(source_video), 'video')
+                self.assertEqual(bridge.route, 'video_mixdown')
+                self.assertEqual(bridge.delivery.view['video_path'], str(source_video))
 
                 # Audio + MIDI drop -> chorus_audio_and_score imports BOTH vocal and MIDI score!
                 bridge.chorus.newProject(True)
@@ -369,8 +387,16 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 for idx in range(5):
                     bridge.pushToast(f'测试消息 {idx}', 'info')
                 self._QCoreApplication.processEvents()
-                self.assertIsNotNone(self._find(window, 'pauseBackgroundChorus'))
-                self.assertIsNotNone(self._find(window, 'returnBackgroundChorus'))
+                self.assertEqual(self._find(window, 'uiToastModel').property('count'), 3)
+                # Active operation shares the island even on the current page.
+                bridge.navigate('processing')
+                self.assertTrue(bridge._work.start('preparation', lambda stop, _send: stop.wait(5),
+                                                  lambda *_: None, route='processing', label='测试准备'))
+                island = self._find(window, 'shellActivityIsland')
+                self._pump(island.isVisible, label='same-page operation island')
+                self.assertTrue(self._find(window, 'operationSecondary').isVisible())
+                self._find(window, 'operationSecondary').clicked.emit()
+                self._pump(lambda: not bridge._work.kind, label='operation cancelled through island')
 
                 # Verify cancelActiveOperation dispatches to converter.cancel()
                 cancelled_conv = {'called': False}
@@ -406,16 +432,14 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                         window.setProperty('height', h)
                         window.setProperty('initialScale', scale)
                         self._QCoreApplication.processEvents()
-                        trigger = self._find(window, 'sidebarCommandTrigger')
-                        self.assertIsNotNone(trigger)
-                        self.assertGreater(trigger.property('width'), 20)
-                        badge_item = self._find(window, 'sidebarCommandShortcutBadge')
-                        if not bool(window.property('compact')):
-                            self.assertTrue(bool(badge_item.property('visible')))
-                            self.assertGreater(badge_item.property('width'), 24)
+                        sidebar = self._find(window, 'shellSidebar')
+                        song = self._find(window, 'shellSongButton')
                         nav_first = self._find(window, 'nav_processing')
-                        self.assertGreater(nav_first.property('width'), 20)
-                        self.assertGreater(nav_first.property('height'), 20)
+                        for item in (song, nav_first):
+                            self.assertGreater(item.width(), 20)
+                            self.assertGreater(item.height(), 20)
+                            self.assertLessEqual(item.mapToScene(item.boundingRect().topRight()).x(),
+                                                 sidebar.mapToScene(sidebar.boundingRect().topRight()).x() + 1)
 
                 self.assertEqual(qml_warnings, [], f'Unexpected QML warnings: {qml_warnings}')
 

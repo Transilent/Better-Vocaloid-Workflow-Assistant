@@ -20,6 +20,7 @@ Item {
 
     ListModel {
         id: toastModel
+        objectName: "uiToastModel"
     }
 
     property int nextId: 1
