@@ -1125,6 +1125,7 @@ class QuickBridge(QObject):
             self._error(exc)
             return
         self._update_draft(lambda: self.state.set_draft(draft), persist=True)
+        self.pushToast(tr('已应用准备方案：{0}', row['name']), 'success')
 
     @Slot(str, result=bool)
     def savePreparationPreset(self, name):
@@ -1136,8 +1137,7 @@ class QuickBridge(QObject):
         except Exception as exc:
             self._error(exc)
             return False
-        self._notice = '准备预设已追加到本机预设库。'
-        self.activityChanged.emit()
+        self.pushToast(tr('已保存准备方案：{0}', name), 'success')
         return True
 
     @Slot(str, result=bool)

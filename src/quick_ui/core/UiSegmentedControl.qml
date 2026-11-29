@@ -6,6 +6,7 @@ Item {
     id: segments
     required property QtObject theme
     property var labels: []
+    property var tooltips: []
     property int currentIndex: 0
     signal activated(int index)
     readonly property int labelPadding: 22
@@ -63,6 +64,8 @@ Item {
                 theme: segments.theme
                 quiet: true
                 text: modelData
+                helpText: segments.tooltips[index] || ""
+                explainTruncation: segments.tooltips.length > 0
                 font.weight: index === segments.currentIndex ? Font.DemiBold : Font.Normal
                 Accessible.selected: index === segments.currentIndex
                 onClicked: segments.activated(index)

@@ -568,17 +568,17 @@ class QuickUxHub(QObject):
     @Slot(str)
     def removeQueuedPreparation(self, item_id: str):
         if self._prep_queue.remove(str(item_id)):
-            self.prepQueueChanged.emit()
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
 
     @Slot(str, int)
     def moveQueuedPreparation(self, item_id: str, delta: int):
         if self._prep_queue.move(str(item_id), int(delta)):
-            self.prepQueueChanged.emit()
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
 
     @Slot()
     def clearPrepQueue(self):
         if self._prep_queue.clear() > 0:
-            self.prepQueueChanged.emit()
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
             self._bridge.pushToast(tr('已清空准备队列'), 'info')
 
     def _watch_preparation_queue(self):

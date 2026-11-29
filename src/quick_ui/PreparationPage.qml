@@ -20,6 +20,9 @@ Rectangle {
     readonly property bool busy: controller.preparationBusy
     readonly property bool done: !busy && task.state === "done" && !!task.job
     readonly property bool locked: controller.workBusy
+    readonly property bool canRetryCpu: !locked && task.can_retry
+        && ["failed", "interrupted", "partial"].includes(task.state)
+    readonly property var stages: task.stages || []
     readonly property var preview: draft.input_mode === "bilibili" ? source.sourcePreview || ({}) : ({})
     readonly property bool hasInput: importing ? !!(draft.imported_stems || {}).lead
         : draft.input_mode === "bilibili" ? isVideo(draft.source) : !!draft.music_path
@@ -59,16 +62,57 @@ Rectangle {
     }
 
     component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
-    component Setting: UiSettingRow { theme: page.theme; Layout.fillWidth: true }
-    component Action: UiButton { theme: page.theme }
+    function stepLabel(step) {
+        return t(({metadata:"读取歌曲资料", download:"下载或导入素材", audio:"读取音频", separation:"分离人声与伴奏",
+            midi:"扒谱与写入歌词", subtitles:"生成歌词文件", exports:"导出文件"})[step.key] || step.label)
+    }
+    function stepState(step) {
+        if (step.state === "done") return "ready"
+        if (step.state === "failed") return "error"
+        if (step.key === task.current && busy) return "running"
+        if (step.state === "skipped" || step.state === "cancelled") return "warning"
+        return "idle"
+    }
+    function stepStatus(step) {
+        const label = ({ready:"已完成", error:"未完成", running:"正在处理", idle:"等待中",
+            warning: step.state === "skipped" ? "已跳过" : "已停止"})[stepState(step)]
+        return t(label)
+    }
+
+    component Setting: UiSettingRow {
+        theme: page.theme; Layout.fillWidth: true
+        explainTruncation: true
+    }
+    component Action: UiButton {
+        theme: page.theme
+        explainTruncation: true
+        helpText: leadingGlyph || trailingGlyph || disclosure >= 0 ? text : ""
+    }
     component Caption: Label {
+        id: caption
+        property string fullText: ""
         Layout.fillWidth: true
+        HoverHandler { id: captionHover; enabled: caption.truncated || !!caption.fullText }
+        ToolTip.visible: captionHover.hovered && !!ToolTip.text
+        ToolTip.delay: 500
+        ToolTip.text: fullText || text
         color: page.theme.muted
         font.pixelSize: 12
         elide: Text.ElideRight
         textFormat: Text.PlainText
     }
-    component Choice: UiComboBox { theme: page.theme; implicitWidth: 245 }
+    component Choice: UiComboBox {
+        theme: page.theme; implicitWidth: 245
+        ToolTip.visible: (hovered || visualFocus) && !!currentText
+        ToolTip.delay: 500
+        ToolTip.text: fieldLabel ? fieldLabel + " · " + currentText : currentText
+    }
+    component Toggle: UiCheckBox {
+        property string helpText: text || Accessible.name
+        ToolTip.visible: (hovered || visualFocus) && !!helpText
+        ToolTip.delay: 500
+        ToolTip.text: helpText
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -84,10 +128,13 @@ Rectangle {
                 Label { text: page.t("准备素材"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption { text: page.t("分离人声伴奏，或扒谱生成歌姬工程") }
                 Action {
+                    id: presetButton
+                    objectName: "preparationPresetButton"
                     trailingGlyph: "chevron_down"
                     enabled: !page.locked
                     text: page.t("准备方案")
-                    onClicked: presets.popup()
+                    helpText: page.t("切换常用准备方案，或把当前设置保存下来。")
+                    onClicked: presets.open()
                 }
             }
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom }
@@ -131,8 +178,8 @@ Rectangle {
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Label {
-                                        Layout.fillWidth: true
+                                    Caption {
+                                        fullText: page.draft.input_mode === "local" ? page.draft.music_path || "" : ""
                                         font.bold: true; font.pixelSize: 14; color: page.theme.text
                                         elide: Text.ElideRight; textFormat: Text.PlainText
                                         text: page.importing ? page.t("使用已有分轨")
@@ -164,6 +211,10 @@ Rectangle {
                             leadingGlyph: "link"
                             enabled: !page.locked
                             placeholderText: page.t("粘贴 B 站 BV 号或视频链接…")
+                            hoverEnabled: true
+                            ToolTip.visible: hovered && !!text
+                            ToolTip.delay: 500
+                            ToolTip.text: text
                             text: page.draft.input_mode === "bilibili" ? page.draft.source || "" : ""
                             onTextEdited: previewTimer.restart()
                             onAccepted: { previewTimer.stop(); page.submitVideo(text) }
@@ -218,6 +269,7 @@ Rectangle {
                                     required property var modelData
                                     title: page.t(modelData.label)
                                     detail: page.name((page.draft.imported_stems || {})[modelData.key])
+                                    helpText: (page.draft.imported_stems || {})[modelData.key] || ""
                                     action: Action {
                                         enabled: !page.locked
                                         leadingGlyph: "folder"
@@ -233,29 +285,79 @@ Rectangle {
                                 onClicked: page.set("voice_mode", "dual")
                             }
                         }
-                        ColumnLayout {
+                    }
+                }
+                Group {
+                    objectName: "preparationQueue"
+                    visible: page.queue.length > 0
+                    title: page.t("等待处理")
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12; Layout.rightMargin: 12
+                        Caption { text: page.t("{0} 首待处理").replace("{0}", page.queue.length) }
+                        Action {
+                            objectName: "clearPreparationQueue"
+                            quiet: true
+                            text: page.t("清空队列")
+                            helpText: page.t("移除所有等待歌曲，保留正在处理的歌曲。")
+                            onClicked: page.controller.ux.clearPrepQueue()
+                        }
+                    }
+                    Repeater {
+                        model: page.queue.length
+                        delegate: RowLayout {
+                            id: queued
+                            required property int index
+                            readonly property var entry: page.queue[index] || ({})
                             Layout.fillWidth: true
-                            visible: page.queue.length > 1 || (page.busy && page.queue.length > 0)
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Caption { text: page.t("{0} 首待处理").replace("{0}", page.queue.length); font.bold: true }
-                                Action {
-                                    quiet: true; enabled: !page.busy
-                                    text: page.t("清空队列")
-                                    onClicked: page.controller.ux.clearPrepQueue()
-                                }
+                            Layout.leftMargin: 12; Layout.rightMargin: 12
+                            Layout.preferredHeight: 39
+                            spacing: 5
+                            Caption {
+                                fullText: queued.entry.music_path
+                                text: queued.entry.fileName || queued.entry.title
+                                color: page.theme.text
                             }
-                            Repeater {
-                                model: page.queue
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Caption { text: modelData.title || "" }
-                                    Action {
-                                        quiet: true; glyph: "close"; text: page.t("移除")
-                                        onClicked: page.controller.ux.removeQueuedPreparation(modelData.id)
-                                    }
-                                }
+                            Action {
+                                objectName: "preparationQueueUp_" + queued.index
+                                quiet: true; glyph: "chevron_up"; text: page.t("上移")
+                                enabled: queued.index > 0
+                                onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, -1)
+                            }
+                            Action {
+                                objectName: "preparationQueueDown_" + queued.index
+                                quiet: true; glyph: "chevron_down"; text: page.t("下移")
+                                enabled: queued.index + 1 < page.queue.length
+                                onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, 1)
+                            }
+                            Action {
+                                objectName: "preparationQueueRemove_" + queued.index
+                                quiet: true; glyph: "close"; text: page.t("移出队列")
+                                onClicked: page.controller.ux.removeQueuedPreparation(queued.entry.id)
+                            }
+                        }
+                    }
+                }
+                Group {
+                    objectName: "preparationStages"
+                    visible: page.stages.length > 0 && (page.busy || page.task.can_retry)
+                    title: page.t("准备进度")
+                    Repeater {
+                        model: page.stages
+                        delegate: RowLayout {
+                            required property var modelData
+                            readonly property string tone: page.stepState(modelData)
+                            objectName: "preparationStage_" + modelData.key
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12; Layout.rightMargin: 12
+                            Layout.preferredHeight: 31
+                            spacing: 8
+                            UiStatusDot { theme: page.theme; state: parent.tone }
+                            Caption { text: page.stepLabel(parent.modelData); color: page.theme.text }
+                            UiBadge {
+                                theme: page.theme
+                                text: page.stepStatus(parent.modelData)
+                                ink: parent.tone === "error" ? page.theme.error : parent.tone === "ready" ? page.theme.success : page.theme.muted
                             }
                         }
                     }
@@ -270,6 +372,7 @@ Rectangle {
                             implicitWidth: 385
                             enabled: !page.locked
                             labels: ["分离 + 扒谱生成工程", "仅分离干声与伴奏"].map(page.t)
+                            tooltips: ["同时生成可编辑的歌姬工程。", "只生成独立的干声与伴奏文件。"].map(page.t)
                             currentIndex: page.projectMode ? 0 : 1
                             onActivated: index => page.set("target", index === 0 ? "midi" : "separation")
                         }
@@ -290,13 +393,15 @@ Rectangle {
                                     selected: checked
                                     enabled: !page.locked
                                     text: modelData.toUpperCase()
+                                    helpText: page.t(({svp:"Synthesizer V 工程", ustx:"OpenUtau 工程", vsqx:"VOCALOID 工程"})[modelData])
                                     onToggled: page.controller.setPreparationExportFormat("project_formats", modelData, checked)
                                 }
                             }
-                            UiCheckBox {
+                            Toggle {
                                 theme: page.theme
                                 enabled: !page.locked
                                 text: page.t("附带 LRC/SRT 歌词")
+                                helpText: page.t("同时生成可在播放器和剪辑软件中使用的歌词文件。")
                                 checked: page.draft.target === "subtitles"
                                 onToggled: page.set("target", checked ? "subtitles" : "midi")
                             }
@@ -309,8 +414,9 @@ Rectangle {
                         detail: page.t("填写参考歌词时按词对齐，留空则自动识别写入。")
                         action: RowLayout {
                             implicitWidth: 360
-                            UiCheckBox {
+                            Toggle {
                                 theme: page.theme
+                                helpText: page.t("根据参考歌词对齐，留空时自动识别。")
                                 checked: !!page.draft.recognize_lyrics
                                 enabled: !page.locked
                                 text: page.t("写入歌词")
@@ -509,6 +615,7 @@ Rectangle {
                         }
                         Setting {
                             title: page.t("本次单独指定输出目录")
+                            helpText: page.draft.output_directory || ""
                             detail: page.draft.output_directory || page.t("使用设置中的默认工程目录")
                             action: Action {
                                 leadingGlyph: "folder"; enabled: !page.locked
@@ -535,7 +642,8 @@ Rectangle {
                         color: page.done ? page.theme.success : page.task.state === "failed" ? page.theme.error : page.theme.text
                         text: page.busy ? String(page.task.message || page.t("正在准备歌曲…"))
                             : page.done ? page.t("已完成")
-                            : page.task.state === "failed" ? page.t("准备未完成。请检查素材和模型后重试。")
+                            : page.task.state === "failed" ? (page.task.recovery_message
+                                || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
                             : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
                                 + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
                     }
@@ -547,7 +655,7 @@ Rectangle {
                     }
                 }
                 Action {
-                    visible: !page.busy && !page.done
+                    visible: !page.busy && !page.done && !page.canRetryCpu
                     quiet: true; trailingGlyph: "external"
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
@@ -588,13 +696,20 @@ Rectangle {
                     onClicked: page.begin()
                 }
                 Action {
+                    objectName: "retryPreparationCpu"
+                    visible: page.canRetryCpu
+                    text: page.t("改用 CPU 重试")
+                    helpText: page.t("继续原来的歌曲，从未完成的步骤改用 CPU，保留已完成的文件。")
+                    onClicked: page.controller.retryPreparation(true)
+                }
+                Action {
                     objectName: "startPreparation"
                     visible: !page.busy && !page.done
                     primary: true
                     enabled: !page.locked && (page.task.can_retry || page.hasInput || page.queue.length > 0)
                     leadingGlyph: "play"
-                    text: page.queue.length > 1 ? page.t("开始排队处理（{0} 首）").replace("{0}", page.queue.length)
-                        : page.task.can_retry ? page.t("重新准备") : page.t("开始准备")
+                    text: page.task.can_retry ? page.t("重新准备")
+                        : page.queue.length ? page.t("开始排队处理（{0} 首）").replace("{0}", page.queue.length) : page.t("开始准备")
                     onClicked: if (page.task.can_retry) page.controller.retryPreparation(false); else page.begin()
                 }
             }
@@ -640,6 +755,9 @@ Rectangle {
     PreparationSourcesDialog { id: sourceDialog; theme: page.theme; controller: page.sources }
     UiMenu {
         id: presets
+        objectName: "preparationPresetsMenu"
+        parent: presetButton
+        y: presetButton.height + 4
         theme: page.theme
         Repeater {
             model: page.controller.preparationPresets
@@ -658,7 +776,21 @@ Rectangle {
         theme: page.theme
         title: page.t("保存准备方案")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("准备方案名称") }
-        onAccepted: page.controller.savePreparationPreset(presetName.text)
+        onOpened: {
+            presetName.clear()
+            const button = standardButton(Dialog.Ok)
+            if (button) button.enabled = false
+            presetName.forceActiveFocus()
+        }
+        UiTextField {
+            id: presetName
+            theme: page.theme
+            placeholderText: page.t("准备方案名称")
+            onTextChanged: {
+                const button = savePreset.standardButton(Dialog.Ok)
+                if (button) button.enabled = !!text.trim()
+            }
+        }
+        onAccepted: page.controller.savePreparationPreset(presetName.text.trim())
     }
 }

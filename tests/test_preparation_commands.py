@@ -25,6 +25,16 @@ def make_audio(path):
 
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as folder:
     root = Path(folder)
+    from vwa.preparation.preparation_queue import PrepQueueStore
+
+    queue = PrepQueueStore(root)
+    ids = [queue.enqueue(make_audio(root / f'queue-{i}.wav'))['id'] for i in range(3)]
+    assert queue.move(ids[0], 1)
+    assert [row['id'] for row in queue.list_items()] == [ids[1], ids[0], ids[2]]
+    assert queue.move(ids[2], -1)
+    assert [row['id'] for row in queue.list_items()] == [ids[1], ids[2], ids[0]]
+    assert queue.remove(ids[2])
+    assert queue.clear() == 2 and not queue.list_items()
     controller = WorkspaceController()
     controller.set_music(str(make_audio(root / '本地源.wav')))
     for name, value in (
