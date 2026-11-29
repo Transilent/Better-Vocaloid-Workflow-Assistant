@@ -95,7 +95,6 @@ ApplicationWindow {
 
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
-        if (a === "tuning_workshop") a = "tuning"
         if (a === "publishing") a = "video_mixdown"
         return a === b
     }
@@ -114,7 +113,7 @@ ApplicationWindow {
         return activities.find(row => {
             const route = row.route || ""
             if (stage === "preparation") return row.kind === "preparation"
-            if (stage === "tuning") return route === "tuning" || route === "tuning_workshop"
+            if (stage === "tuning") return route === "tuning"
             if (stage === "chorus") return route === "chorus"
             if (stage === "mixdown") return route === "audio_mixdown"
             return route === "video_mixdown" || route === "publishing"
@@ -593,7 +592,6 @@ ApplicationWindow {
                 readonly property string displayed: window.stageTool || window.workPage
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
-                PageLoader { route: "tuning_workshop"; file: "TuningWorkshopPage.qml" }
                 PageLoader { route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
                 PageLoader { route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
                 PageLoader { route: "video_mixdown"; file: "VideoPage.qml"; panel: "video" }

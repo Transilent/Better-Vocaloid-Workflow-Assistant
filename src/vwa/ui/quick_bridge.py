@@ -143,6 +143,7 @@ class QuickBridge(QObject):
     shellStatusChanged = Signal()
     shellDiagnosticsChanged = Signal()
     settingsTabChanged = Signal()
+    tuningTabChanged = Signal()
 
     def __init__(self, appearance=None):
         super().__init__()
@@ -151,6 +152,7 @@ class QuickBridge(QObject):
             appearance = load_appearance()
         self._appearance = appearance
         self._settings_tab = 'general'
+        self._tuning_tab = 0
         self._convert_return = 'processing'
         self.journal = journal_for()
         config = load_config(False)
@@ -776,6 +778,9 @@ class QuickBridge(QObject):
             self._request_detail(job)
 
     def restore_shell(self, route):
+        if route == 'tuning_workshop':
+            self.setTuningTab(1)
+            route = 'tuning'
         if route != self.route:
             self.state.navigate(route)
         self.songs.apply_to_page(self.route)
@@ -980,6 +985,9 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def navigate(self, destination):
+        if destination == 'tuning_workshop':
+            self.setTuningTab(1)
+            destination = 'tuning'
         if destination == 'project_convert' and self.route != destination:
             self._convert_return = self.state.return_route if self.route == 'components' else self.route
         if not self.state.navigate(destination):
@@ -996,8 +1004,6 @@ class QuickBridge(QObject):
             self.refresh()
         elif self.state.route == 'tuning':
             self._tuning.refresh_presets()
-        elif self.state.route == 'tuning_workshop':
-            self._workshop.enter()
         elif self.state.route == 'audio_mixdown':
             self._mixdown.enter()
             self._mixdown.refresh_presets()
@@ -1010,10 +1016,20 @@ class QuickBridge(QObject):
     def returnToPreparation(self):
         self.navigate(self.state.return_route)
 
+    @Property(int, notify=tuningTabChanged)
+    def tuningTab(self):
+        return self._tuning_tab
+
+    @Slot(int)
+    def setTuningTab(self, index):
+        if index in (0, 1) and index != self._tuning_tab:
+            self._tuning_tab = index
+            self.tuningTabChanged.emit()
+
     @Slot(str)
     def openTuningWorkshop(self, pane):
-        self._workshop.setPane(pane)
-        self.navigate('tuning_workshop')
+        self.setTuningTab(1)
+        self.navigate('tuning')
 
     @Property(bool, notify=taskChanged)
     def workshopVocalPick(self):

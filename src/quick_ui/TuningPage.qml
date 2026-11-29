@@ -23,7 +23,7 @@ Rectangle {
     }
     readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vsqx|acep)$/i.test(row.name))
     readonly property var vocal: songFiles.find(row => /^(lead|vocals)\.(wav|flac|mp3)$/i.test(row.name))
-    property int tab: 0
+    readonly property int tab: studio.tuningTab
     property bool tracksExpanded: true
     property real trackHeight: 106
     property int laneChannel: 0
@@ -92,7 +92,7 @@ Rectangle {
                     theme: page.theme
                     labels: [page.t("工程调音"), page.t("风格工坊")]
                     currentIndex: page.tab
-                    onActivated: index => page.tab = index
+                    onActivated: index => page.studio.setTuningTab(index)
                 }
                 Button {
                     objectName: "tuningOpenProject"
@@ -161,6 +161,20 @@ Rectangle {
                     primary: true
                     text: page.t("导出歌姬工程")
                     onClicked: page.exportProject()
+                }
+                Button {
+                    visible: page.tab === 1
+                    enabled: !!workshopLoader.item
+                    text: page.t("导入 .vwastyle")
+                    leadingGlyph: "folder"
+                    onClicked: workshopLoader.item.importStyle()
+                }
+                Button {
+                    visible: page.tab === 1
+                    enabled: !!workshopLoader.item
+                    text: page.t("新建风格")
+                    leadingGlyph: "plus"
+                    onClicked: workshopLoader.item.newStyle()
                 }
             }
             UiDivider { theme: page.theme; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
@@ -366,7 +380,7 @@ Rectangle {
                         }
                         UiBadge {
                             theme: page.theme
-                            readonly property int count: (page.controller.editingIssues().rows || []).length
+                            readonly property int count: page.controller.issueCount
                             visible: count > 0; text: String(count)
                         }
                     }
@@ -551,7 +565,7 @@ Rectangle {
                             Layout.fillWidth: true
                             quiet: true; trailingGlyph: "arrow_right"
                             text: page.t("去风格工坊微调")
-                            onClicked: page.tab = 1
+                            onClicked: page.studio.setTuningTab(1)
                         }
                         Repeater {
                             model: [{key:"strength", label:"总体强度", reset:.6}, {key:"loudness", label:"动态力度", reset:.6},
@@ -612,16 +626,17 @@ Rectangle {
             }
         }
         Loader {
+            id: workshopLoader
             Layout.fillWidth: true; Layout.fillHeight: true
             visible: page.tab === 1
             active: page.tab === 1
-            sourceComponent: TuningWorkshopPage { theme: page.theme; controller: page.studio }
+            sourceComponent: StyleWorkshop { theme: page.theme; controller: page.studio.workshop }
         }
     }
 
     function openExtractedStyle() {
-        tab = 1
-        studio.workshop.useCurrentReference()
+        studio.setTuningTab(1)
+        studio.workshop.addBoardSelection()
     }
     Shortcut { sequences: ["V", "1"]; enabled: roll.activeFocus; onActivated: page.tool("note") }
     Shortcut { sequences: ["B", "2"]; enabled: roll.activeFocus; onActivated: page.tool("draw") }

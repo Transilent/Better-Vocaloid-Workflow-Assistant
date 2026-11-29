@@ -58,10 +58,10 @@ class ReferenceNote:
         return self.start, self.end, self.key, self.lyric
 
 
-def _score(path, track_index=None):
+def _score(path, track_index=None, *, snapshot=None):
     from vwa.tuning.tuning_workflow import read_source, score_layout
 
-    snapshot = read_source(path)
+    snapshot = read_source(path) if snapshot is None else snapshot
     score, layout = score_layout(snapshot.data, snapshot.format)
     tracks = [track for track in layout.tracks if track.instrumental is False and track.note_count]
     if not tracks:
@@ -424,7 +424,36 @@ def _comparison_notes(layout, index, prior_layout, prior_index, span):
     return len(first)
 
 
-def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_zero=0., pitch=False,
+def _align_audio(path, notes, cancel):
+    from scipy.signal import correlate, correlation_lags
+    from vwa.analysis.vocal_analyzer import energy_frames
+
+    times, db, _ = energy_frames(path, cancel)
+    if len(times) < 4:
+        return 0.
+    step = float(np.median(np.diff(times)))
+    first = min(note.start for note in notes)
+    count = int(np.ceil((max(note.end for note in notes) - first) / step)) + 1
+    score = np.zeros(count)
+    for note in notes:
+        score[round((note.start - first) / step):round((note.end - first) / step)] = 1.
+    if not score.any() or score.all():
+        return 0.
+    power = np.clip((db - np.percentile(db, 35)) / 24, 0, 1)
+    values = correlate(power, score - score.mean(), mode='full', method='fft')
+    lags = correlation_lags(len(power), len(score), mode='full')
+    offsets = first - (times[0] + lags * step)
+    valid = (lags >= 0) & (lags + len(score) <= len(power))
+    if not valid.any():
+        return 0.
+    values[~valid] = -np.inf
+    # Break ties in favour of recordings that already share the score's origin.
+    maximum = float(values[valid].max())
+    tied = np.flatnonzero(valid & (values >= maximum - max(.02, abs(maximum) * .01)))
+    return float(offsets[tied[np.argmin(abs(offsets[tied]))]])
+
+
+def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_zero=0., pitch=False, snapshot=None,
                       before=None, before_track=None, expected_sha256=None, expected_before_sha256=None,
                       expected_audio_sha256=None, review_only=False, cancel=lambda: None, progress=lambda _s: None):
     """Read authored automation or measure a dry vocal against its aligned score."""
@@ -447,9 +476,13 @@ def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_ze
         if expected_audio_sha256 is not None and digest != expected_audio_sha256:
             raise ValueError('参考干声已变化，请重新选择并核对。')
         sources[audio] = digest
-        loudness, edges, align = _dry_measurements(audio, notes, audio_zero, pitch, positions, localized,
+        automatic = audio_zero is None
+        offset = _align_audio(audio, notes, cancel) if automatic else audio_zero
+        loudness, edges, align = _dry_measurements(audio, notes, offset, pitch, positions, localized,
                                                    review_only=review_only,
                                                    cancel=cancel, progress=progress)
+        if automatic:
+            align['mode'] = 'automatic_audio_alignment'
         mode = 'aligned_dry_vocal'
     else:
         prior, prior_layout, previous = None, None, {}

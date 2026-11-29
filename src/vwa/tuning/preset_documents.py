@@ -539,10 +539,13 @@ def decode_document(raw, *, allow_builtin=False):
     return validate_document(value, allow_builtin=allow_builtin)
 
 
-def encode_document(value, *, allow_builtin=False, style_patch=False):
+def encode_document(value, *, allow_builtin=False, style_patch=False, style_sources=None):
     value = validate_document(value, allow_builtin=allow_builtin)
     if style_patch and value['type'] in ('style_recipe', 'tuning'):
-        value = StylePatch.from_document(value).to_dict()
+        patch = StylePatch.from_document(value)
+        if style_sources is not None:
+            patch.sources = copy.deepcopy(style_sources)
+        value = patch.to_dict()
     raw = (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise PresetError('too_large', '编码后的预设超过 256 KiB。')

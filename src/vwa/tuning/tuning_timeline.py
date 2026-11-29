@@ -32,7 +32,7 @@ from vwa.tuning.tuning_workflow import inspect_project, read_source, score_layou
 
 
 _REGION_FIELDS = frozenset(('id', 'track_id', 'start_note_id', 'end_note_id', 'recipe'))
-_DRAFT_FIELDS = frozenset(('schema_version', 'input_sha256', 'regions', 'options', 'preset', 'confirmed', '_sync'))
+_DRAFT_FIELDS = frozenset(('schema_version', 'input_sha256', 'regions', 'options', 'preset', 'confirmed', '_sync', 'studio'))
 LYRIC_BATCH_LIMIT = 128
 _SMALL_KANA = frozenset('ぁぃぅぇぉゃゅょゎァィゥェォャュョヮー')
 
@@ -523,8 +523,19 @@ def normalize_timeline_draft(input_sha256, data):
                 or preset.get('input_sha256') != input_sha256):
             raise ValueError('逐轨草稿的预设绑定与当前工程不符。')
         preset = validate_plan(preset, allow_pending=True)
-    return {'schema_version': 2, 'input_sha256': input_sha256, 'regions': cleaned,
-            'options': options, 'preset': preset, 'confirmed': data.get('confirmed', False)}
+    result = {'schema_version': 2, 'input_sha256': input_sha256, 'regions': cleaned,
+              'options': options, 'preset': preset, 'confirmed': data.get('confirmed', False)}
+    if 'studio' in data:
+        studio = data['studio']
+        if not isinstance(studio, dict) or set(studio) != {'amounts', 'muted_regions'}:
+            raise ValueError('无法读取调音设置。')
+        amounts, muted = studio['amounts'], studio['muted_regions']
+        if (not isinstance(amounts, dict) or set(amounts) != {'loudness', 'tension', 'breathiness'}
+                or any(type(value) not in (int, float) or not 0 <= value <= 1 for value in amounts.values())
+                or not isinstance(muted, list) or not all(isinstance(key, str) for key in muted)):
+            raise ValueError('无法读取调音设置。')
+        result['studio'] = {'amounts': dict(amounts), 'muted_regions': sorted(ids.intersection(muted))}
+    return result
 
 
 class TuningState:

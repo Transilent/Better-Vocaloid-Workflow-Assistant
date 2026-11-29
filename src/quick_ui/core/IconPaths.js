@@ -6,6 +6,7 @@ var paths = {
         loop: "M3 11 V8 Q3 6 5 6 H19 M16 3 L19 6 L16 9 M21 13 V16 Q21 18 19 18 H5 M8 15 L5 18 L8 21",
         expand: "M9 4 H4 V9 M15 4 H20 V9 M4 15 V20 H9 M20 15 V20 H15",
         restore: "M4 9 H9 V4 M20 9 H15 V4 M4 15 H9 V20 M20 15 H15 V20",
+        more: "M5.5 12 H6.5 M11.5 12 H12.5 M17.5 12 H18.5",
         lock: "M7 10 V7 A5 5 0 0 1 17 7 V10 M5 10 H19 V21 H5 Z M12 14 V17",
         close: "M6 6 L18 18 M18 6 L6 18",
         folder: "M3 19 V5 H9 L11 8 H21 V19 Z",

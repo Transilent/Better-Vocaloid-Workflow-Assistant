@@ -382,32 +382,16 @@
       "source": "src/quick_ui/TuningLyricBatchDialog.qml"
     },
     {
+      "file": "src/quick_ui/StyleWorkshop.qml",
+      "source": "src/quick_ui/StyleWorkshop.qml"
+    },
+    {
       "file": "src/quick_ui/TuningPage.qml",
       "source": "src/quick_ui/TuningPage.qml"
     },
     {
       "file": "src/quick_ui/TuningParameterLane.qml",
       "source": "src/quick_ui/TuningParameterLane.qml"
-    },
-    {
-      "file": "src/quick_ui/TuningWorkshopPage.qml",
-      "source": "src/quick_ui/TuningWorkshopPage.qml"
-    },
-    {
-      "file": "src/quick_ui/WorkshopStylePane.qml",
-      "source": "src/quick_ui/WorkshopStylePane.qml"
-    },
-    {
-      "file": "src/quick_ui/WorkshopRecipeEditor.qml",
-      "source": "src/quick_ui/WorkshopRecipeEditor.qml"
-    },
-    {
-      "file": "src/quick_ui/WorkshopPresetPane.qml",
-      "source": "src/quick_ui/WorkshopPresetPane.qml"
-    },
-    {
-      "file": "src/quick_ui/WorkshopSlider.qml",
-      "source": "src/quick_ui/WorkshopSlider.qml"
     },
     {
       "file": "src/quick_ui/TuningTimeline.qml",

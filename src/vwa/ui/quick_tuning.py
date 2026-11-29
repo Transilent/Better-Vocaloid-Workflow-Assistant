@@ -274,8 +274,11 @@ class QuickTuning(QObject):
     def _draft(self):
         options = self._draft_options()
         options['track_indices'] = self._indices() or None
-        return {'schema_version': 2, 'input_sha256': self.project.sha256, 'regions': self._regions,
-                'options': options, 'preset': self._preset, 'confirmed': self._confirmed}
+        result = {'schema_version': 2, 'input_sha256': self.project.sha256, 'regions': self._regions,
+                  'options': options, 'preset': self._preset, 'confirmed': self._confirmed}
+        if self._studio_active:
+            result['studio'] = {'amounts': dict(self._studio_amounts), 'muted_regions': sorted(self._muted_regions)}
+        return result
 
     def _flush_draft(self):
         return self._autosave.flush()
@@ -559,8 +562,9 @@ class QuickTuning(QObject):
 
     @Slot(str, bool)
     def enableRegion(self, identity, enabled):
-        if self._region(identity) is None or self._editing_blocked:
+        if self._region(identity) is None or self._editing_blocked or enabled == (identity not in self._muted_regions):
             return
+        self._record_edit()
         if enabled:
             self._muted_regions.discard(identity)
         else:
@@ -1067,6 +1071,10 @@ class QuickTuning(QObject):
         self._preset = deepcopy(payload['preset']) if payload else None
         self._confirmed = bool(payload and payload['confirmed'])
         self._regions = deepcopy(payload['regions']) if payload else []
+        studio = payload.get('studio', {}) if payload else {}
+        self._studio_amounts = {'loudness': self._options['dynamics_strength'], 'tension': 1., 'breathiness': 1.,
+                                **studio.get('amounts', {})}
+        self._muted_regions = set(studio.get('muted_regions', ()))
         self._preset_review = self._draft_conflict = self._draft_review = None
         self._history.clear()
         self._autosave.cancel()
@@ -1144,7 +1152,6 @@ class QuickTuning(QObject):
         self._session_warning = warning
         self._saved_copy = ''
         self._adopt_draft(stored)
-        self._muted_regions.clear()
         self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
         self._studio_notice = ''
         self._reference_points = []
@@ -1844,6 +1851,10 @@ class QuickTuning(QObject):
         if self.project and identity in self.project.notes:
             self._edit_issue = self.project, identity, str(error)
 
+    @Property(int, notify=notesChanged)
+    def issueCount(self):
+        return len(self.editingIssues()['rows'])
+
     @Slot(result='QVariantMap')
     def editingIssues(self):
         if not self.project:
@@ -1918,7 +1929,7 @@ class QuickTuning(QObject):
         return True
 
     def _edit_state(self):
-        return self.project.note_edits, self.project.pitch_strokes, self._regions
+        return self.project.note_edits, self.project.pitch_strokes, self._regions, frozenset(self._muted_regions)
 
     def _record_edit(self):
         self._history.record(self._edit_state())
@@ -2034,12 +2045,13 @@ class QuickTuning(QObject):
             return
 
         def restore(state):
-            edits, strokes, rows = state
+            edits, strokes, rows, muted = state
             if (edits or strokes) and (self._preset or self._options['expression_mode'] != 'preserve'):
                 raise ValueError('请解除预设绑定或改用“保留原表现”，再恢复改谱或手绘。')
             project = self.project.with_edits(edits, strokes)
             if self.project.note_edits != project.note_edits and self._selected_notes:
                 self._start, self._end = self._note_bounds(project, self._selected_notes)
+            self._muted_regions = set(muted)
             self._replace_edits(project, rows, notice)
 
         try:

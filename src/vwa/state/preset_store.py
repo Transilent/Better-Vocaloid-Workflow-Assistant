@@ -848,6 +848,15 @@ class PresetStore:
             "alias": row["alias"],
             "bytes": row["bytes"],
         }
+        if document['type'] == 'style_recipe':
+            pitch = document['payload'].get('pitch', {})
+            entry['tags'] = list(document['metadata'].get('tags', ()))
+            entry['envelope'] = [
+                pitch.get('onset', {}).get('cents', 0) / 240.,
+                pitch.get('connection', {}).get('cents_per_semitone', 0) / 25.,
+                pitch.get('vibrato', {}).get('depth', 0) / 60.,
+                pitch.get('release', {}).get('cents', 0) / 240.,
+            ]
         return _Record(dict(row), raw, document, entry)
 
     def _builtin_records(self) -> list[_Record]:
@@ -1231,6 +1240,7 @@ class PresetStore:
         document: dict[str, Any],
         *,
         expected_revision: str | None,
+        style_sources: list[dict] | None = None,
     ) -> dict[str, Any]:
         if (
             type(document) is dict
@@ -1243,7 +1253,7 @@ class PresetStore:
                 id=document["id"],
                 version=document.get("version"),
             )
-        raw = encode_document(document, allow_builtin=False, style_patch=True)
+        raw = encode_document(document, allow_builtin=False, style_patch=True, style_sources=style_sources)
         validated = decode_document(raw, allow_builtin=False)
         return self._put_raw(raw, validated, expected_revision=expected_revision)
 
