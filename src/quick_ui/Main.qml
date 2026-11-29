@@ -98,6 +98,8 @@ ApplicationWindow {
     palette.base: theme.bgSurface
     palette.button: theme.bgRaised
     palette.buttonText: theme.text
+    palette.toolTipBase: theme.dark ? theme.bgRaised : theme.bgSurface
+    palette.toolTipText: theme.text
     palette.highlight: theme.accent
     palette.highlightedText: theme.accentInk
     WorkspaceTheme {
@@ -222,11 +224,12 @@ ApplicationWindow {
     }
 
     Image {
+        objectName: "shellArtwork"
         anchors.fill: parent
         source: window.useArtwork ? String(window.assets) + "moonlight-background.png" : ""
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        opacity: theme.dark ? .13 : .11
+        opacity: theme.dark ? .07 : .05
     }
 
     Rectangle {
@@ -576,30 +579,8 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         width: window.compact ? 66 : 198
-        color: window.useArtwork ? Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .93) : theme.sidebar
+        color: window.useArtwork ? Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .91) : theme.sidebar
 
-        Item {
-            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-            height: Math.min(310, parent.height * .42)
-            visible: window.useArtwork
-            clip: true
-            Image {
-                anchors.fill: parent
-                source: parent.visible ? String(window.assets) + "moonlight-background.png" : ""
-                fillMode: Image.PreserveAspectCrop
-                verticalAlignment: Image.AlignBottom
-                opacity: theme.dark ? .56 : .30
-                asynchronous: true
-            }
-            Rectangle {
-                anchors.fill: parent
-                gradient: Gradient {
-                    GradientStop { position: 0; color: theme.sidebar }
-                    GradientStop { position: .25; color: Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .85) }
-                    GradientStop { position: 1; color: Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, 0) }
-                }
-            }
-        }
         UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true }
 
         ColumnLayout {

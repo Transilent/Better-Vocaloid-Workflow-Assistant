@@ -502,6 +502,14 @@
       "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
     },
     {
+      "file": "src/quick_ui/VwaControls/qmldir",
+      "source": "src/quick_ui/VwaControls/qmldir"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/ToolTip.qml",
+      "source": "src/quick_ui/VwaControls/ToolTip.qml"
+    },
+    {
       "file": "src/quick_ui/core/WorkspaceTheme.qml",
       "source": "src/quick_ui/core/WorkspaceTheme.qml"
     },

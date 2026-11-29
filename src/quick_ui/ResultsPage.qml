@@ -42,7 +42,7 @@ Item {
         const kb = Math.round(bytes / 1024)
         return bytes > 0 && kb === 0 ? "< 1 KB" : kb + " KB"
     }
-    function saving(bytes) { return "(-" + sizeText(bytes) + ")" }
+    function saving(bytes) { return bytes > 0 ? " (-" + sizeText(bytes) + ")" : "" }
     function mark(job, enabled) {
         checked = enabled ? checked.concat([job]) : checked.filter(id => id !== job)
     }
@@ -162,13 +162,13 @@ Item {
                         }
                         Action {
                             Layout.fillWidth: true
-                            text: qsTr("批量清缓存") + " " + page.saving(page.bulkTotals.cache)
+                            text: qsTr("批量清缓存") + page.saving(page.bulkTotals.cache)
                             enabled: !page.busy && !!page.bulkTotals.ready && page.bulkTotals.cache > 0
                             onClicked: page.confirmCleanup(page.checked, true)
                         }
                         Action {
                             Layout.fillWidth: true
-                            text: qsTr("批量删除") + " " + page.saving(page.bulkTotals.bytes)
+                            text: qsTr("批量删除") + page.saving(page.bulkTotals.bytes)
                             destructive: true
                             enabled: !page.busy && !!page.bulkTotals.ready
                             onClicked: page.confirmCleanup(page.checked, false)
@@ -483,7 +483,7 @@ Item {
                         }
                         Action {
                             objectName: "clearProjectCache"
-                            text: qsTr("仅清中间缓存") + (page.measured.cache === undefined ? "" : " " + page.saving(page.measured.cache))
+                            text: qsTr("仅清中间缓存") + page.saving(page.measured.cache)
                             enabled: !page.busy && page.measured.cache > 0 && !page.isRunning
                             onClicked: page.confirmCleanup([page.selected], true)
                         }

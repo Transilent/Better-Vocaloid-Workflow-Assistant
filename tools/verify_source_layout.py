@@ -20,7 +20,7 @@ def verify(root):
     discovered = {'src/launch.py'} if (source / 'launch.py').is_file() else set()
     discovered.update(path.relative_to(root).as_posix() for path in (source / 'vwa').rglob('*.py'))
     discovered.update(path.relative_to(root).as_posix() for path in (source / 'quick_ui').rglob('*')
-                      if path.is_file() and path.suffix in ('.qml', '.js'))
+                      if path.is_file() and (path.suffix in ('.qml', '.js') or path.name == 'qmldir'))
     if 'src/launch.py' not in discovered or 'src/vwa/__init__.py' not in discovered or 'src/quick_ui/Main.qml' not in discovered:
         raise ValueError('The application entry point, package or main QML file is missing.')
     entries = {row['file']: row['source'] for row in portable['entries']}

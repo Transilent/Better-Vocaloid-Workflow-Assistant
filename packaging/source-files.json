@@ -177,6 +177,8 @@
     "src/quick_ui/core/ArtifactDrawer.qml",
     "src/vwa/ui/quick_song_workspace.py",
     "src/quick_ui/core/WorkspaceTheme.qml",
+    "src/quick_ui/VwaControls/qmldir",
+    "src/quick_ui/VwaControls/ToolTip.qml",
     "src/quick_ui/core/CoreTimelineCanvas.qml",
     "src/quick_ui/PreparationPage.qml",
     "src/quick_ui/ResultsPage.qml",

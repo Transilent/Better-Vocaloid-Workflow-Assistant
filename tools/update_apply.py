@@ -78,6 +78,7 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'components/native-audio/',
 )
 _QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
+_QUICK_STYLE_FILES = frozenset(('src/quick_ui/VwaControls/qmldir', 'src/quick_ui/VwaControls/ToolTip.qml'))
 _PACKAGED_PY_RE = re.compile(
     r'^src/(?:launch\.py|vwa/(?:__init__\.py|'
     r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'
@@ -185,7 +186,7 @@ def require_inplace_versions(installed, target):
 
 def _is_managed_program_path(name: str) -> bool:
     return bool(name in ROOT_FILES | TOOL_FILES or _ASSET_TOP_RE.fullmatch(name)
-                or _ASSET_I18N_RE.fullmatch(name) or _QUICK_UI_RE.fullmatch(name)
+                or _ASSET_I18N_RE.fullmatch(name) or name in _QUICK_STYLE_FILES or _QUICK_UI_RE.fullmatch(name)
                 or _PACKAGED_PY_RE.fullmatch(name))
 
 

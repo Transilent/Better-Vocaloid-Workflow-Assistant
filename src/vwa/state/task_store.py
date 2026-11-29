@@ -196,7 +196,11 @@ def delete(job):
 
 
 def format_size(value):
-    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
-        if value < 1024 or unit == 'TiB':
-            return f'{value:.1f} {unit}'
-        value /= 1024
+    kib = 1024
+    if value >= kib ** 3:
+        return f'{value / kib ** 3:.2f} GB'
+    if value >= kib ** 2:
+        return f'{value / kib ** 2:.1f} MB'
+    if 0 < value < kib:
+        return '< 1 KB'
+    return f'{value / kib:.0f} KB'

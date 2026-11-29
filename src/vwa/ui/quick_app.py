@@ -158,8 +158,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
 
     appearance = load_appearance()
     set_language(appearance['ui_language'])
-    if QQuickStyle.name() != 'Basic':
-        QQuickStyle.setStyle('Basic')
+    if QQuickStyle.name() != 'VwaControls':
+        QQuickStyle.setStyle('VwaControls')
     apply_ui_font(app)
     assets = root / 'assets'
     for name in ('app.ico', 'app.png', 'moonlight-background.png'):
@@ -167,6 +167,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
             raise FileNotFoundError(f'Missing Quick asset: {assets / name}')
     app.setWindowIcon(QIcon(str(assets / 'app.ico')))
     engine = QQmlApplicationEngine()
+    engine.addImportPath(str(root / 'src/quick_ui'))
     controller = QuickBridge(appearance)
     try:
         if os.environ.get('VWA_TESTING') != '1':
