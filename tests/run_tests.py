@@ -117,7 +117,7 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_quick_priority_layout_20261112.py': ('ffmpeg',),
     'test_quick_component_video_workspace.py': ('ffmpeg',),
     'test_quick_workspace_capabilities.py': ('ffmpeg',),
-    'test_quick_workflow_layout.py': ('ffmpeg', 'full_runtime'),
+    'test_quick_workflow_layout.py': ('ffmpeg',),
     'test_launchers.py': ('full_runtime',),
     # vocal2midi2 / Qwen3-ASR / ONNX inference runtime
     'test_manual_bpm.py': ('vocal2midi2',),
@@ -130,7 +130,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_pitch_accuracy.py': ('vocal2midi2',),
     'test_vocal_expression.py': ('vocal2midi2',),
     'test_project_exports.py': ('vocal2midi2', 'export_runtime'),
-    'test_quick_preparation_formats.py': ('vocal2midi2',),
     'test_task_contract.py': ('vocal2midi2',),
     'test_cache_integrity.py': ('vocal2midi2',),
     'test_japanese_midi.py': ('vocal2midi2',),
@@ -143,8 +142,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_vsqx_tuning.py': ('export_runtime',),
     'test_ustx_tuning.py': ('export_runtime',),
     'test_project_convert_e2e.py': ('export_runtime',),
-    # Optional WORLD acoustic analyzer component
-    'test_quick_tuning_capabilities.py': ('world',),
     # Playwright browser automation
     # yt-dlp Bilibili downloader
     'test_bilibili_login.py': ('yt_dlp',),
@@ -154,6 +151,19 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_ace_tuning.py': ('backports_zstd',),
     'test_quick_ace_tuning.py': ('backports_zstd',),
 }
+
+# Quick integration fixtures can use installed tools in place, without copying the runtime.
+quick_ffmpeg = os.environ.get('VWA_TEST_FFMPEG')
+if quick_ffmpeg:
+    quick_ffmpeg = Path(quick_ffmpeg).resolve(strict=True)
+    if not quick_ffmpeg.is_file():
+        raise ValueError('VWA_TEST_FFMPEG must name the installed FFmpeg executable')
+quick_export = os.environ.get('VWA_EXPORT_RUNTIME')
+quick_resources = set()
+if quick_ffmpeg:
+    quick_resources.add('ffmpeg')
+if quick_export and (Path(quick_export) / 'backports' / 'zstd').is_dir():
+    quick_resources.add('backports_zstd')
 
 names = qt6_tests + shared_tests
 
@@ -168,7 +178,9 @@ sandbox_root = Path(os.environ.get('BVWA_TEST_SANDBOX_ROOT', str(APP / 'work/tes
 if light_mode:
     runnable_names = []
     for name in target_names:
-        reqs = L1_RUNTIME_REQUIREMENTS.get(name)
+        reqs = L1_RUNTIME_REQUIREMENTS.get(name, ())
+        if name.startswith('test_quick_'):
+            reqs = tuple(req for req in reqs if req not in quick_resources)
         if reqs:
             reason = f"L1 requires: {', '.join(reqs)} (run without --light for full runtime)"
             reports[name] = {
@@ -190,6 +202,11 @@ def _run_one(sandbox, name):
     output, code = b'', 1
     try:
         reset_state(sandbox)
+        if quick_ffmpeg and name.startswith('test_quick_'):
+            config = sandbox / 'config.json'
+            settings = json.loads(config.read_text(encoding='utf-8-sig'))
+            settings['ffmpeg'] = str(quick_ffmpeg)
+            config.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
         test_env = dict(env, TEMP=str(sandbox / 'work/temp'), TMP=str(sandbox / 'work/temp'),
                         NUMBA_CACHE_DIR=native_path(sandbox / 'cache/numba'))
         test_file = str(sandbox / 'tests' / name)

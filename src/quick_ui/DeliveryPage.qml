@@ -382,7 +382,7 @@ Item {
                                 Action {
                                     id: readReference
                                     objectName: "deliveryReadReference"
-                                    text: qsTr("读取本家资料")
+                                    text: quickTranslation.text("读取本家资料")
                                     enabled: !!reference.text.trim() && !page.busy
                                     onClicked: if (enabled) page.controller.readReference(reference.text)
                                 }
