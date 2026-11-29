@@ -271,7 +271,7 @@ Rectangle {
                                 UiButton {
                                     id: gear
                                     theme: editor.theme; quiet: true
-                                    leadingGlyph: "nav_settings"; text: ""
+                                    glyph: "nav_settings"; text: editor.t("轨道设置")
                                     implicitWidth: 28; implicitHeight: 26
                                     padding: 0
                                     Accessible.name: editor.t("轨道设置")
