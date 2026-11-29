@@ -416,6 +416,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
         """W4-06: Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
+        from PySide6.QtTest import QTest
         from vwa.ui.quick_app import create_workspace
 
         v1 = _write_wav(self.work / 'vis1.wav', freq=261.63, dur=1.2, amp=0.20)
@@ -454,8 +455,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                 bridge.support.setSetting('reduce_motion', True)
                 bridge.support.setSetting('theme', 'dark' if dark else 'light')
                 bridge.navigate('audio_mixdown')
-                for _ in range(10):
-                    self.app.processEvents()
+                QTest.qWait(35)
                 win_w = float(window.width())
                 self.assertEqual(collect_overflows(window.contentItem(), win_w), [],
                                  f'Empty MixdownPage overflow at {vw}x{vh}@{scale}% dark={dark}')
@@ -465,15 +465,15 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                 mx.addTrack()
                 mx.chooseSource('vocal-2', QUrl.fromLocalFile(str(v2)))
                 mx.chooseSource('instrumental', QUrl.fromLocalFile(str(bg)))
-                for _ in range(10):
-                    self.app.processEvents()
+                QTest.qWait(35)
 
                 for expanded in (False, True):
                     mx.setExpanded(expanded)
                     for analysis in ('', 'eq', 'alignment', 'loudness'):
                         mx.setAnalysis(analysis)
-                        for _ in range(6):
-                            self.app.processEvents()
+                        # The visible activity row is measured on a Qt Quick polish pass.
+                        window.update()
+                        QTest.qWait(35)
                         over = collect_overflows(window.contentItem(), win_w)
                         self.assertEqual(
                             over, [],

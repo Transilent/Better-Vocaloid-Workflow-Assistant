@@ -927,7 +927,7 @@ class AuditionPCM:
     def seek(self, frame):
         self.position_frame = frame
 
-    def render(self, frames):
+    def render_block(self, frames):
         start = self.position_frame
         end = start + frames
         data = self.audio[start:end] * self.volume

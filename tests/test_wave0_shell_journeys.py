@@ -398,6 +398,31 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 self._find(window, 'operationSecondary').clicked.emit()
                 self._pump(lambda: not bridge._work.kind, label='operation cancelled through island')
 
+                # Background playback can be paused and resumed from the common island.
+                def chorus_island_button(text):
+                    label = bridge.text(text)
+                    return next(item for item in island.findChildren(self._QObject)
+                                if item.property('text') == label and item.property('visible')
+                                and item.metaObject().indexOfSignal('clicked()') >= 0)
+
+                bridge.navigate('chorus')
+                bridge.chorus.selectRange(0.02, 0.22)
+                bridge.chorus.setLoop(True)
+                bridge.chorus.togglePlay()
+                self._pump(lambda: bridge.chorus.view['playing'] and not bridge.chorus.monitor_worker.kind,
+                           label='chorus audition ready')
+                bridge.navigate('processing')
+                self._pump(lambda: window.property('chorusAway'), label='background chorus in activity island')
+                chorus_island_button('暂停').clicked.emit()
+                self._pump(lambda: not bridge.chorus.view['playing'] and not window.property('chorusAway'),
+                           label='background chorus paused from activity island')
+                bridge.chorus.togglePlay()
+                self._pump(lambda: window.property('chorusAway'), label='background chorus resumed')
+                chorus_island_button('返回人声修音').clicked.emit()
+                self._pump(lambda: bridge.route == 'chorus', label='returned to chorus from activity island')
+                self.assertTrue(bridge.chorus.view['playing'])
+                bridge.chorus.togglePlay()
+
                 # Verify cancelActiveOperation dispatches to converter.cancel()
                 cancelled_conv = {'called': False}
                 fake_lane = type('_Lane', (), {'activity': {'id': 'op-conv-1', 'kind': 'convert-run', 'cancelling': False}})()
