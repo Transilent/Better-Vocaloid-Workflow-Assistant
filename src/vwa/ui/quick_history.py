@@ -251,6 +251,12 @@ class QuickHistory(QObject):
             return
         if action in ('open', 'reveal'):
             file_action(action, row['path'])
+        elif action == 'play':
+            media = Path(row['path'])
+            if media.suffix.casefold() in ('.wav', '.mp4') and media.is_file():
+                file_action('open', row['path'])
+            else:
+                self.bridge.pushToast(tr('找不到这份音频或视频，请检查文件位置。'), 'warning')
         elif action == 'unlink' and row.get('removable'):
             self._edit_links(job, remove=path)
         elif any(action == item['id'] for item in row['actions']) and self.use(job):

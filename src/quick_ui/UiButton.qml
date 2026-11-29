@@ -22,6 +22,7 @@ Button {
     property bool fixedLeadingSize: false
     property real stackedLabelSize: 10.5
     property string detail: ""
+    property bool centerDetail: false
     property string trailingGlyph: ""
     property bool navIndicator: false
     property string helpText: ""
@@ -154,6 +155,8 @@ Button {
             anchors.left: label.left
             anchors.right: label.right
             anchors.bottom: parent.bottom
+            anchors.bottomMargin: control.centerDetail && visible
+                ? Math.max(0, (parent.height - label.implicitHeight - implicitHeight) / 2) : 0
             text: control.detail
             visible: !!text
             font.family: control.font.family

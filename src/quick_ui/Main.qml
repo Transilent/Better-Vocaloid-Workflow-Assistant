@@ -51,9 +51,16 @@ ApplicationWindow {
     property int backgroundPageLimit: 4
     readonly property QtObject keyboard: controller.ux
     readonly property var spotlightHelpActions: [
-        {label: t("查看快捷键"), icon: "help_circle", key: keyLabel("help"), run: () => shortcutSheet.open()},
+        {label: t("查看快捷键"), icon: "help_circle", key: keyLabel("help"), run: () => window.showShortcutSheet(false)},
         {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
     ]
+    function showShortcutSheet(toggle) {
+        if (!shortcutSheet.active) shortcutSheet.active = true
+        else if (shortcutSheet.item) {
+            if (toggle && shortcutSheet.item.visible) shortcutSheet.item.close()
+            else shortcutSheet.item.open()
+        }
+    }
     function keyLabel(action) { return (keyboard.shortcutKeys[action] || []).join(" / ") }
     function withKey(text, action) {
         const keys = keyLabel(action)
@@ -211,7 +218,7 @@ ApplicationWindow {
     Shortcut {
         sequences: window.keyboard.shortcutKeys.help
         enabled: !window.keyboard.shortcutRecording
-        onActivated: shortcutSheet.visible ? shortcutSheet.close() : shortcutSheet.open()
+        onActivated: window.showShortcutSheet(true)
     }
 
     Image {
@@ -998,7 +1005,13 @@ ApplicationWindow {
         }
     }
 
-    ShortcutSheetDialog { id: shortcutSheet; theme: window.tokens; controller: window.keyboard }
+    Loader {
+        id: shortcutSheet
+        objectName: "shellShortcutSheetLoader"
+        active: false
+        sourceComponent: ShortcutSheetDialog { theme: window.tokens; controller: window.keyboard }
+        onLoaded: item.open()
+    }
     Loader {
         id: startupCards
         property bool showingGuide: false
@@ -1021,7 +1034,10 @@ ApplicationWindow {
             if (startupCards.item) startupCards.item.openUpdate()
         }
     }
-    GlobalDropOverlay { theme: window.tokens; controller: window.controller }
+    GlobalDropOverlay {
+        theme: window.tokens; controller: window.controller
+        z: window.sameSection(window.controller.route, "video_mixdown") ? -1 : 0
+    }
     UiToastStack { theme: window.tokens; controller: window.controller }
 
     Loader {

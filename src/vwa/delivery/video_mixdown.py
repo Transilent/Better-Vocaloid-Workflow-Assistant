@@ -214,16 +214,22 @@ def _alignment_error(report):
 
 
 def _analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30,
-                       expected_inputs=None, persist=True):
+                       expected_inputs=None, persist=True, progress=None):
     from vwa.preparation.pipeline import run_process
+
+    def tell(done, message):
+        if progress is not None:
+            progress({'phase': 'audio', 'message': message, 'done': done, 'total': 4, 'unit': 'items'})
     job, video, mixdown, reference = _input_paths(job, video, mixdown, reference)
     limit = _max_shift_value(max_shift)
     roles = (('video', video), ('mixdown', mixdown), ('reference', reference))
+    tell(0, '检查原视频与混音')
     fingerprints, path_hashes = expected_inputs or _snapshot_inputs(roles)
     (job / 'temp').mkdir(parents=True, exist_ok=True)
     with resilient_tempdir(job / 'temp', 'video-alignment-') as folder:
         decoded = []
         for index, (role, path) in enumerate((('reference', reference), ('mixdown', mixdown))):
+            tell(index + 1, '读取原视频声音' if role == 'reference' else '读取成品混音')
             wav = folder / (role + '.wav')
             try:
                 run_process([load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
@@ -235,6 +241,7 @@ def _analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30,
                     '参考音频' if role == 'reference' else 'Mixdown', error)) from error
             decoded.append(wav)
         cancelled(job)
+        tell(3, '比较音画偏移')
         measured = _estimate_offset(*decoded, limit, lambda: cancelled(job), strict=False)
         measured['decoded_audio'] = {
             'sample_rate': DECODE_SAMPLE_RATE,
@@ -249,10 +256,11 @@ def _analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30,
     measured['input_fingerprints'] = fingerprints
     if persist:
         atomic_json(job / 'video-alignment.json', measured)
+    tell(4, '已完成对齐检查')
     return measured
 
 
-def analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30, reset_cancel=True):
+def analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30, reset_cancel=True, progress=None):
     """Analyze audio alignment without creating a video and bind the result to its inputs."""
     from vwa.preparation.pipeline import job_lock
     job = Path(job).resolve()
@@ -260,7 +268,7 @@ def analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30, rese
         if reset_cancel:
             (job / 'cancel.flag').unlink(missing_ok=True)
         cancelled(job)
-        return _analyze_alignment(job, video, mixdown, reference=reference, max_shift=max_shift)
+        return _analyze_alignment(job, video, mixdown, reference=reference, max_shift=max_shift, progress=progress)
 
 
 def _report_state(report, fingerprints, max_shift):

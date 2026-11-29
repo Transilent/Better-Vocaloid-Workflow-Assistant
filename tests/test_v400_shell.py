@@ -282,6 +282,7 @@ def main():
                 assert window.property('font').family() == 'Microsoft YaHei UI'
                 assert QFontInfo(app.font()).family() == 'Microsoft YaHei UI'
                 assert not find(window, 'shellActivityButton').isVisible()
+                assert find(window, 'shellShortcutSheetLoader').property('item') is None
                 settings = find(window, 'nav_settings')
                 assert settings.property('leadingGlyph') == 'nav_settings' and settings.property('text') == '设置'
                 assert bridge.ux.inspectDropUrls([str(mix)])['defaultTarget'] == 'prep_audio'

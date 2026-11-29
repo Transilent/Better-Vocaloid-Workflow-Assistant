@@ -55,6 +55,7 @@ Item {
                         Layout.minimumWidth: 0
                         Layout.preferredHeight: 68
                         leftAligned: true
+                        centerDetail: true
                         leadingGlyph: modelData.icon
                         text: cards.t(modelData.label)
                         detail: cards.t(modelData.detail)

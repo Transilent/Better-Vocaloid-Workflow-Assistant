@@ -58,7 +58,11 @@ Item {
         history.use(job)
     }
 
-    component Action: UiButton { theme: page.theme }
+    component Action: UiButton {
+        theme: page.theme
+        explainTruncation: true
+        helpText: leadingGlyph || trailingGlyph || glyph ? text : ""
+    }
     component TextNote: Label {
         font.pixelSize: 12
         color: page.theme.muted
@@ -104,6 +108,9 @@ Item {
                 UiComboBox {
                     objectName: "taskSort"
                     theme: page.theme
+                    ToolTip.visible: (hovered || visualFocus) && !!currentText
+                    ToolTip.delay: 500
+                    ToolTip.text: currentText
                     Layout.preferredWidth: 170
                     fieldLabel: qsTr("排序")
                     model: [
@@ -401,8 +408,12 @@ Item {
                                                 id: file
                                                 theme: page.theme
                                                 Layout.fillWidth: true
+                                                objectName: "historyFileRow"
                                                 text: fileLine.modelData.name
+                                                fullPath: fileLine.modelData.path
+                                                playExternally: /\.(mp4|wav)$/i.test(fileLine.modelData.name)
                                                 url: fileLine.modelData.url
+                                                onPlayRequested: page.history.fileAction("play", fileLine.modelData.path)
                                                 fileIcon: fileLine.modelData.glyph
                                                 sizeText: fileLine.modelData.sizeText
                                                 onOpenRequested: page.history.fileAction("open", fileLine.modelData.path)
@@ -433,8 +444,9 @@ Item {
                                                     onTriggered: page.history.fileAction("reveal", fileLine.modelData.path)
                                                 }
                                                 MenuItem {
-                                                    text: qsTr("打开文件")
-                                                    onTriggered: page.history.fileAction("open", fileLine.modelData.path)
+                                                    text: file.playExternally ? qsTr("用外部播放器播放") : qsTr("打开文件")
+                                                    onTriggered: page.history.fileAction(file.playExternally ? "play" : "open",
+                                                                                         fileLine.modelData.path)
                                                 }
                                                 MenuItem {
                                                     text: qsTr("移除关联（不删原文件）")

@@ -48,6 +48,7 @@ class QuickDelivery(QObject):
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
         worker.changed.connect(self.changed)
+        worker.activityChanged.connect(self.changed)
         self._reload()
 
     @Property('QVariantMap', notify=changed)
@@ -55,7 +56,13 @@ class QuickDelivery(QObject):
         from vwa.state.project_state import STAGES
         draft = {**STAGES['delivery'], **self.draft}
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
-        return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
+        operation = self.worker.activity
+        progress = {}
+        if operation.get('kind') in ('delivery-align', 'delivery-export'):
+            progress = {'label': tr(operation.get('detail') or operation.get('label', '')),
+                        'done': operation.get('done'), 'total': operation.get('total'),
+                        'action': operation['kind']}
+        return {**draft, 'progress': progress, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
                 'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
                 'reference_bv': draft.get('reference_bv') or self.prepared_bv,
@@ -123,14 +130,27 @@ class QuickDelivery(QObject):
         elif key == 'ai_declaration':
             self._change(ai_declaration=bool(value))
 
-    @Slot(str, QUrl)
-    def pick(self, key, url):
-        if self.worker.kind or not url.isLocalFile():
-            return
-        path = Path(url.toLocalFile())
+    @staticmethod
+    def _media_path(key, url):
         allowed = {'video_path': VIDEO_EXTENSIONS, 'mix_audio_path': AUDIO_EXTENSIONS,
                    'cover_path': {'.png', '.jpg', '.jpeg', '.webp'}}
-        if key not in allowed or path.suffix.lower() not in allowed[key] or not path.is_file():
+        if not isinstance(url, QUrl):
+            url = QUrl(url) if isinstance(url, str) else QUrl()
+        if not url.isLocalFile():
+            return None
+        path = Path(url.toLocalFile())
+        return path if path.suffix.lower() in allowed.get(key, ()) and path.is_file() else None
+
+    @Slot(str, 'QVariantList', result=bool)
+    def canDropMedia(self, key, urls):
+        return not self.worker.kind and len(urls) == 1 and self._media_path(key, urls[0]) is not None
+
+    @Slot(str, QUrl)
+    def pick(self, key, url):
+        if self.worker.kind:
+            return
+        path = self._media_path(key, url)
+        if path is None:
             self.bridge.pushToast('请选用支持的本地文件格式。', 'warning')
             return
         if key == 'cover_path':
@@ -261,9 +281,14 @@ class QuickDelivery(QObject):
     def align(self):
         from vwa.delivery import video_mixdown
         video, audio, _offset = self._media()
-        def work(stop, _send):
+        def work(stop, send):
+            def progress(row):
+                if stop.is_set():
+                    raise InterruptedError
+                send(row)
+
             with resilient_tempdir(prefix='delivery-align-') as job:
-                report = video_mixdown.analyze_alignment(job, video, audio)
+                report = video_mixdown.analyze_alignment(job, video, audio, progress=progress)
                 if stop.is_set():
                     raise InterruptedError
                 return report
@@ -305,11 +330,31 @@ class QuickDelivery(QObject):
                 output = output.with_stem('成品-' + uuid4().hex[:8])
         else:
             return
+        duration = self.info.get('duration', 0)
+
         def work(stop, send):
+            ranges = {'muxing': (.05, .80, '正在封装成品 MP4'),
+                      'validation': (.85, .13, '正在检查成品能否播放')}
+
+            def progress(row):
+                if stop.is_set():
+                    raise InterruptedError
+                phase = row.get('phase')
+                if phase in ranges:
+                    start, width, label = ranges[phase]
+                elif phase == 'hashing':
+                    start, width, label = .98, 0, '正在核对成品文件'
+                else:
+                    start, width, label = 0, 0, '正在检查视频与混音'
+                position = row.get('media_seconds', 0)
+                fraction = start + width * min(1, position / duration) if duration else 0
+                send({'phase': phase, 'message': label, 'done': fraction,
+                      'total': 1 if duration else 0, 'unit': 'fraction'})
+
             with resilient_tempdir(prefix='delivery-mux-') as job:
                 if stop.is_set():
                     raise InterruptedError
-                video_mixdown.render(job, video, audio, output, offset=offset, progress=send)
+                video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
             return str(output)
         def finish(path):
             self._change(last_mp4_path=path)

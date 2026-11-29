@@ -11,6 +11,7 @@ Item {
     required property QtObject controller
     readonly property var draft: controller ? controller.view : ({})
     readonly property bool busy: !!draft.busy
+    readonly property var progress: draft.progress || ({})
     readonly property bool hasVideo: !!draft.video_path
     readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy
     readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
@@ -42,7 +43,13 @@ Item {
     Component.onCompleted: if (visible) controller.inspect()
 
     component Caption: Label {
+        id: caption
+        property string fullPath: ""
         font.pixelSize: 12
+        HoverHandler { id: captionHover; enabled: caption.truncated || !!caption.fullPath }
+        ToolTip.visible: captionHover.hovered && !!ToolTip.text
+        ToolTip.delay: 500
+        ToolTip.text: fullPath || text
         color: page.theme.muted
         textFormat: Text.PlainText
     }
@@ -51,7 +58,23 @@ Item {
         font.weight: Font.DemiBold
         color: page.theme.text
     }
-    component Action: UiButton { theme: page.theme }
+    component Action: UiButton {
+        theme: page.theme
+        explainTruncation: true
+        helpText: leadingGlyph || trailingGlyph || glyph ? text : ""
+    }
+    component MediaDrop: DropArea {
+        required property string purpose
+        keys: ["text/uri-list"]
+        enabled: !page.busy
+        onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropMedia(purpose, drag.urls)
+        onDropped: event => {
+            if (event.hasUrls && page.controller.canDropMedia(purpose, event.urls)) {
+                page.controller.pick(purpose, event.urls[0])
+                event.acceptProposedAction()
+            }
+        }
+    }
     component Panel: UiCard {
         theme: page.theme
         Layout.fillWidth: true
@@ -104,22 +127,39 @@ Item {
                             width: parent.width
                             spacing: 12
                             Heading { text: qsTr("成品混音音频") }
-                            RowLayout {
+                            Rectangle {
                                 Layout.fillWidth: true
-                                UiComboBox {
-                                    objectName: "deliveryMixAudio"
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    model: page.audio
-                                    currentIndex: page.audio.findIndex(row => row.value === page.draft.mix_audio_path)
-                                    displayText: currentIndex < 0 ? qsTr("选择成品混音") : currentText
-                                    enabled: !page.busy && count > 0
-                                    onActivated: page.controller.pick("mix_audio_path", page.fileUrl(currentValue))
+                                Layout.preferredHeight: audioSelector.implicitHeight + 18
+                                color: audioDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                                border.color: audioDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                radius: page.theme.radiusMd
+                                MediaDrop {
+                                    id: audioDrop
+                                    objectName: "deliveryAudioDrop"
+                                    anchors.fill: parent
+                                    purpose: "mix_audio_path"
                                 }
-                                Action {
-                                    text: qsTr("选择本地音频…")
-                                    enabled: !page.busy
-                                    onClicked: audioFile.open()
+                                RowLayout {
+                                    id: audioSelector
+                                    anchors.fill: parent; anchors.margins: 9
+                                    UiComboBox {
+                                        objectName: "deliveryMixAudio"
+                                        theme: page.theme
+                                        Layout.fillWidth: true
+                                        model: page.audio
+                                        currentIndex: page.audio.findIndex(row => row.value === page.draft.mix_audio_path)
+                                        displayText: currentIndex < 0 ? qsTr("拖入或选择成品混音") : currentText
+                                        ToolTip.visible: (hovered || visualFocus) && !!ToolTip.text
+                                        ToolTip.delay: 500
+                                        ToolTip.text: page.draft.mix_audio_path || qsTr("可从桌面或产物栏拖入音频。")
+                                        enabled: !page.busy && count > 0
+                                        onActivated: page.controller.pick("mix_audio_path", page.fileUrl(currentValue))
+                                    }
+                                    Action {
+                                        text: qsTr("选择本地音频…")
+                                        enabled: !page.busy
+                                        onClicked: audioFile.open()
+                                    }
                                 }
                             }
 
@@ -130,16 +170,10 @@ Item {
                                 radius: page.theme.radiusMd
                                 color: videoDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
                                 border.color: videoDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
-                                DropArea {
+                                MediaDrop {
                                     id: videoDrop
                                     anchors.fill: parent
-                                    enabled: !page.busy
-                                    onDropped: event => {
-                                        if (event.hasUrls) {
-                                            page.controller.pick("video_path", event.urls[0])
-                                            event.acceptProposedAction()
-                                        }
-                                    }
+                                    purpose: "video_path"
                                 }
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -149,6 +183,7 @@ Item {
                                         Layout.fillWidth: true
                                         quiet: true; leadingGlyph: "nav_video"
                                         text: page.hasVideo ? page.fileName(page.draft.video_path) : qsTr("拖入原视频，或点此选择")
+                                        helpText: page.draft.video_path || qsTr("可从桌面或产物栏拖入原视频。")
                                         enabled: !page.busy
                                         onClicked: videoFile.open()
                                     }
@@ -183,6 +218,7 @@ Item {
                                 }
                                 Action {
                                     text: "-10 ms"
+                                    helpText: qsTr("让混音提前 10 毫秒。")
                                     enabled: !page.busy
                                     onClicked: page.controller.edit("offset_ms", page.offset - 10)
                                 }
@@ -192,6 +228,10 @@ Item {
                                     text: page.offset.toString()
                                     enabled: !page.busy
                                     Accessible.name: qsTr("音画偏移（毫秒）")
+                                    hoverEnabled: true
+                                    ToolTip.visible: hovered || activeFocus
+                                    ToolTip.delay: 500
+                                    ToolTip.text: qsTr("正值延后混音，负值提前混音。")
                                     horizontalAlignment: TextInput.AlignHCenter
                                     font.family: page.theme.monoFont
                                     validator: IntValidator { bottom: -3600000; top: 3600000 }
@@ -199,6 +239,7 @@ Item {
                                 }
                                 Action {
                                     text: "+10 ms"
+                                    helpText: qsTr("让混音延后 10 毫秒。")
                                     enabled: !page.busy
                                     onClicked: page.controller.edit("offset_ms", page.offset + 10)
                                 }
@@ -222,11 +263,30 @@ Item {
                                 Rectangle {
                                     Layout.preferredWidth: 142; Layout.preferredHeight: 80
                                     radius: page.theme.radiusMd
-                                    color: page.theme.bgRaised
+                                    color: coverDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                                    border.color: coverDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
                                     clip: true
+                                    HoverHandler { id: coverHover }
+                                    ToolTip.visible: coverHover.hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: page.draft.cover_path || qsTr("可从桌面或产物栏拖入封面图片。")
+                                    MediaDrop {
+                                        id: coverDrop
+                                        objectName: "deliveryCoverDrop"
+                                        anchors.fill: parent
+                                        purpose: "cover_path"
+                                    }
                                     UiIcon {
-                                        anchors.centerIn: parent; width: 24; height: 24
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.top: parent.top; anchors.topMargin: 14
+                                        width: 24; height: 24
                                         glyph: "nav_video"; tint: page.theme.muted
+                                        visible: !coverImage.source.toString()
+                                    }
+                                    Caption {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.bottom: parent.bottom; anchors.bottomMargin: 14
+                                        text: qsTr("拖入封面图片")
                                         visible: !coverImage.source.toString()
                                     }
                                     Image {
@@ -262,6 +322,32 @@ Item {
                                     }
                                 }
                             }
+                        }
+                    }
+                    ColumnLayout {
+                        objectName: "deliveryProgress"
+                        visible: !!page.progress.action
+                        Layout.fillWidth: true
+                        spacing: 5
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: page.progress.label || page.draft.message || ""
+                            }
+                            Caption {
+                                visible: !!page.progress.total
+                                font.family: page.theme.monoFont
+                                text: Math.round(Number(page.progress.done || 0) / (page.progress.total || 1) * 100) + "%"
+                            }
+                        }
+                        UiProgressBar {
+                            objectName: "deliveryProgressValue"
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            indeterminate: !page.progress.total
+                            value: Number(page.progress.done || 0) / (page.progress.total || 1)
                         }
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
@@ -494,6 +580,10 @@ Item {
                 theme: page.theme
                 Layout.fillWidth: true
                 fieldLabel: qsTr("取帧时间")
+                hoverEnabled: true
+                ToolTip.visible: hovered || activeFocus
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("拖动选择要用作封面的视频画面。")
                 from: 0
                 to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
                 stepSize: 0.01

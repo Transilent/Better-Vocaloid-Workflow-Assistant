@@ -17,6 +17,25 @@ Rectangle {
     color: theme.bgBase
     function t(text) { return quickTranslation.text(text) }
 
+    component Action: UiButton {
+        theme: page.theme
+        explainTruncation: true
+        helpText: leadingGlyph || trailingGlyph || glyph || disclosure >= 0 ? text : ""
+    }
+    component Setting: UiSettingRow { theme: page.theme; explainTruncation: true }
+    component Toggle: UiCheckBox {
+        property string helpText: text
+        ToolTip.visible: (hovered || visualFocus) && !!helpText
+        ToolTip.delay: 500
+        ToolTip.text: helpText
+    }
+    component Caption: Label {
+        HoverHandler { id: labelHover; enabled: parent.truncated }
+        ToolTip.visible: labelHover.hovered
+        ToolTip.delay: 500
+        ToolTip.text: text
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -30,12 +49,12 @@ Rectangle {
                 anchors.rightMargin: 14
                 spacing: 12
                 Label { text: page.t("歌姬工程格式互转"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
-                Label {
+                Caption {
                     Layout.fillWidth: true
                     text: page.t("支持 SVP、USTX、VPR、VSQX、ACEP、MIDI 等 12 种以上格式")
                     color: page.theme.muted; font.pixelSize: 12; elide: Text.ElideRight
                 }
-                UiButton {
+                Action {
                     visible: !!page.view.hasSource && !page.view.busy
                     theme: page.theme; leadingGlyph: "folder"; quiet: true
                     text: page.t("更换工程")
@@ -92,10 +111,11 @@ Rectangle {
                         Layout.fillWidth: true
                         theme: page.theme
                         title: page.t("工程体检")
-                        UiSettingRow {
+                        Setting {
                             Layout.fillWidth: true
                             theme: page.theme
                             title: String(page.source.fileName || "")
+                            helpText: String(page.source.path || "")
                             detail: [page.source.formatLabel,
                                 page.source.tempoSummary,
                                 page.t("{0} 条轨道").replace("{0}", (page.source.vocalTrackCount || 0) + (page.source.instrumentalTrackCount || 0)),
@@ -123,19 +143,20 @@ Rectangle {
                             Layout.alignment: Qt.AlignTop
                             theme: page.theme
                             title: page.t("转换哪些轨道")
-                            UiSettingRow {
+                            Setting {
                                 Layout.fillWidth: true
                                 theme: page.theme
                                 title: page.t("已选 {0} 条人声轨").replace("{0}", page.view.selectedVocalCount || 0)
                                 action: RowLayout {
-                                    UiButton {
+                                    Action {
                                         objectName: "selectLeadOnly"
                                         theme: page.theme; quiet: true
                                         text: page.t("仅选主唱")
+                                        helpText: page.t("只转换主唱，其他人声轨暂时不选。")
                                         enabled: !page.view.busy && (page.view.tracks || []).some(row => row.kind === "vocal")
                                         onClicked: page.controller.selectLeadOnly()
                                     }
-                                    UiButton {
+                                    Action {
                                         theme: page.theme; quiet: true
                                         text: page.t("全选")
                                         enabled: !page.view.busy
@@ -143,11 +164,11 @@ Rectangle {
                                     }
                                 }
                             }
-                            UiSettingRow {
+                            Setting {
                                 Layout.fillWidth: true
                                 theme: page.theme
                                 title: page.t("更换来源")
-                                action: UiButton {
+                                action: Action {
                                     theme: page.theme; quiet: true
                                     text: page.t("清除当前文件")
                                     enabled: !page.view.busy
@@ -156,18 +177,22 @@ Rectangle {
                             }
                             Repeater {
                                 model: page.view.tracks
-                                delegate: UiSettingRow {
+                                delegate: Setting {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     theme: page.theme
                                     title: String(modelData.name)
                                     detail: page.t("{0} 个音符").replace("{0}", modelData.noteCount || 0)
-                                    action: UiCheckBox {
+                                    action: Toggle {
                                         theme: page.theme
                                         implicitWidth: 40
                                         enabled: !page.view.busy
                                         checked: modelData.kind === "vocal" ? !!modelData.selected : !!page.view.includeInstrumental
                                         Accessible.name: String(modelData.name)
+                                        helpText: String(modelData.name) + " · "
+                                            + page.t(modelData.kind === "vocal"
+                                                ? (checked ? "已选人声轨" : "未选人声轨")
+                                                : (checked ? "保留伴奏轨" : "不保留伴奏轨"))
                                         onToggled: modelData.kind === "vocal" ? page.controller.toggleVocalTrack(modelData.vocalIndex)
                                             : page.controller.setIncludeInstrumental(checked)
                                     }
@@ -186,7 +211,7 @@ Rectangle {
                                     delegate: FormatButton {}
                                 }
                             }
-                            UiButton {
+                            Action {
                                 Layout.leftMargin: 10
                                 theme: page.theme; quiet: true
                                 disclosure: page.moreFormats ? 1 : 0
@@ -202,12 +227,13 @@ Rectangle {
                                     delegate: FormatButton {}
                                 }
                             }
-                            UiCheckBox {
+                            Toggle {
                                 Layout.fillWidth: true; Layout.margins: 10
                                 theme: page.theme
                                 enabled: !page.view.busy
                                 checked: !!page.view.exportLyrics
                                 text: page.t("同时导出 LRC / SRT 歌词文件")
+                                helpText: page.t("为已选人声轨生成带时间的歌词文件。")
                                 onToggled: page.controller.setExportLyrics(checked)
                             }
                             UiInspectorSection {
@@ -215,18 +241,21 @@ Rectangle {
                                 theme: page.theme
                                 title: page.t("音高、歌词与分轨选项")
                                 expanded: false
-                                UiCheckBox {
+                                Toggle {
                                     theme: page.theme; text: page.t("保留原音高曲线")
+                                    helpText: page.t("在目标格式支持时带上原工程的音高变化。")
                                     checked: page.view.pitchMode === "keep"; enabled: !page.view.busy
                                     onToggled: page.controller.setPitchMode(checked ? "keep" : "strip")
                                 }
-                                UiCheckBox {
+                                Toggle {
                                     theme: page.theme; text: page.t("按目标格式调整歌词")
+                                    helpText: page.t("按新工程的规则调整歌词写法。")
                                     checked: page.view.lyricMode === "adapt"; enabled: !page.view.busy
                                     onToggled: page.controller.setLyricMode(checked ? "adapt" : "raw")
                                 }
-                                UiCheckBox {
+                                Toggle {
                                     theme: page.theme; text: page.t("每轨输出一个文件")
+                                    helpText: page.t("让每条已选人声轨各保存为一个文件。")
                                     checked: !!page.view.splitTracks; enabled: !page.view.busy
                                     onToggled: page.controller.setSplitTracks(checked)
                                 }
@@ -237,12 +266,13 @@ Rectangle {
                         Layout.fillWidth: true
                         theme: page.theme
                         title: page.t("输出与转换")
-                        UiSettingRow {
+                        Setting {
                             Layout.fillWidth: true
                             theme: page.theme
                             title: page.t("输出位置")
+                            helpText: page.view.outputDir || ""
                             detail: page.view.outputDir || page.t("与原文件同目录，自动另取文件名")
-                            action: UiButton {
+                            action: Action {
                                 theme: page.theme; leadingGlyph: "folder"
                                 enabled: !page.view.busy
                                 text: page.t("更改输出目录…")
@@ -265,7 +295,7 @@ Rectangle {
             color: page.theme.bgSurface
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 18; anchors.rightMargin: 18
-                Label {
+                Caption {
                     Layout.fillWidth: true
                     color: page.view.error ? page.theme.error : page.theme.muted
                     font.pixelSize: 12; elide: Text.ElideRight
@@ -274,8 +304,8 @@ Rectangle {
                         : page.view.busy ? page.t("正在处理工程…")
                         : page.view.error ? page.t("未能处理此工程，请检查文件格式后重试。") : String(page.view.notice || "")
                 }
-                UiButton { theme: page.theme; visible: page.view.busy; text: page.t("取消"); onClicked: page.controller.cancel() }
-                UiButton {
+                Action { theme: page.theme; visible: page.view.busy; text: page.t("取消"); onClicked: page.controller.cancel() }
+                Action {
                     objectName: "convertStart"
                     theme: page.theme; primary: true
                     visible: !!page.view.hasSource && !page.view.busy
@@ -287,12 +317,13 @@ Rectangle {
             UiDivider { theme: page.theme; anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right }
         }
     }
-    component FormatButton: UiButton {
+    component FormatButton: Action {
         required property var modelData
         theme: page.theme
         selected: page.view.targetFormat === modelData.id
         enabled: !page.view.busy
         text: modelData.shortLabel
+        helpText: modelData.label || modelData.shortLabel
         onClicked: page.controller.setTargetFormat(modelData.id)
     }
     FileDialog {

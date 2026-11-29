@@ -7,6 +7,9 @@ UiButton {
     property string fileIcon: "file"
     property string sizeText: ""
     property string url: ""
+    property string fullPath: ""
+    property bool playExternally: false
+    signal playRequested()
     signal revealRequested()
     signal openRequested()
     signal contextRequested()
@@ -18,9 +21,16 @@ UiButton {
     leadingIconSize: 16
     rightPadding: 61
     implicitHeight: 34
-    ToolTip.visible: (hovered || visualFocus) && truncatedName.truncated
-    ToolTip.text: text
-    onClicked: openRequested()
+    ToolTip.visible: (overRow.hovered || visualFocus) && (!!fullPath || truncatedName.truncated)
+    ToolTip.delay: 500
+    ToolTip.text: fullPath || text
+    onClicked: if (!playExternally) openRequested()
+    onDoubleClicked: if (playExternally) playRequested()
+    Keys.onPressed: event => {
+        if (!playExternally || ![Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)) return
+        event.accepted = true
+        if (!event.isAutoRepeat) playRequested()
+    }
 
     HoverHandler { id: overRow; blocking: false }
     Text {
@@ -61,9 +71,9 @@ UiButton {
             theme: row.theme
             quiet: true
             width: 26; height: 26; padding: 0
-            glyph: "external"
-            text: qsTr("用外部程序打开")
-            onClicked: row.openRequested()
+            glyph: row.playExternally ? "play" : "external"
+            text: row.playExternally ? qsTr("用外部播放器播放") : qsTr("用外部程序打开")
+            onClicked: row.playExternally ? row.playRequested() : row.openRequested()
         }
     }
     Drag.active: dragHandle.active && !!url
