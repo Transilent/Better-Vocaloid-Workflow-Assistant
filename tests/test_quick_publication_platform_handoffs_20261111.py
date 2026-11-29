@@ -14,10 +14,9 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 try:
-    from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
-    from PySide6.QtGui import QColor, QGuiApplication, QImage
+    from PySide6.QtCore import QObject, QUrl, Signal
+    from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlComponent, QQmlEngine
-    from PySide6.QtQuick import QQuickWindow
     from PySide6.QtQuickControls2 import QQuickStyle
 except ModuleNotFoundError as error:
     if error.name not in {'PySide6', 'shiboken6'}:
@@ -247,209 +246,38 @@ class QuickPublicationPlatformTests(PublicationFixture):
             self.assertEqual(self.owner.copied[-1], '小红书独立标题')
 
 
-class UiController(QObject):
-    viewChanged = Signal()
+class QuickDeliveryTests(unittest.TestCase):
+    def test_package_contains_the_finished_files_and_platform_copy(self):
+        from vwa.ui.quick_delivery import build_pack, publication_text
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory)
+            video, cover = job / 'finished.mp4', job / 'cover.png'
+            video.write_bytes(b'video')
+            cover.write_bytes(b'cover')
+            draft = {'platform': 'xiaohongshu', 'title': '月光',
+                     'description': '原唱：月光', 'tags': ['翻唱', '歌姬'],
+                     'ai_declaration': True, 'last_mp4_path': str(video), 'cover_path': str(cover)}
+            bundle = build_pack(job, draft, Event())
+            self.assertEqual(bundle.name, '交付发布包')
+            self.assertEqual((bundle / video.name).read_bytes(), video.read_bytes())
+            self.assertEqual((bundle / cover.name).read_bytes(), cover.read_bytes())
+            text = (bundle / '发布文案.txt').read_text(encoding='utf-8-sig').strip()
+            self.assertEqual(text, publication_text(draft))
+            self.assertIn('#翻唱 #歌姬', text)
+            self.assertIn('AI 合成歌声', text)
+            stop = Event()
+            stop.set()
+            with self.assertRaises(InterruptedError):
+                build_pack(job, draft, stop)
+            self.assertEqual(list(job.glob('交付发布包*')), [bundle])
 
-    def __init__(self, view):
-        super().__init__()
-        self._view = view
-
-    @Property('QVariantMap', notify=viewChanged)
-    def view(self):
-        return self._view
-
-    @Slot(str, result=str)
-    def text(self, source):
-        return str(source)
-
-    @Slot(str, str)
-    def setField(self, name, value):
-        return None
-
-    @Slot(str)
-    def editPlatform(self, platform):
-        return None
-
-    @Slot(str, bool)
-    def togglePlatform(self, platform, selected):
-        return None
-
-    @Slot(str)
-    def setCoverRatio(self, ratio):
-        return None
-
-    @Slot(QUrl)
-    def chooseCover(self, url):
-        return None
-
-    @Slot()
-    def previewCover(self):
-        return None
-
-    @Slot()
-    def nextStep(self):
-        return None
-
-    @Slot()
-    def previousStep(self):
-        return None
-
-    @Slot()
-    def prepareBundle(self):
-        return None
-
-    @Slot()
-    def checkBundle(self):
-        return None
-
-    @Slot(str)
-    def copyField(self, field):
-        return None
-
-    @Slot(str, str)
-    def copyFieldFor(self, platform, field):
-        return None
-
-    @Slot(str)
-    def openMaterial(self, name):
-        return None
-
-    @Slot(str)
-    def openCreatorFor(self, platform):
-        return None
-
-    @Slot()
-    def requestExit(self):
-        return None
-
-
-def make_theme():
-    colors = {
-        'base': '#f5f4f9', 'surface': '#ffffff', 'raised': '#eeebf5',
-        'sidebar': '#eae7f2', 'text': '#242233', 'muted': '#5c576d',
-        'line': '#d8d3e3', 'accent': '#6544a5', 'onAccent': '#ffffff',
-        'accentPressed': '#503289', 'selected': '#e1d8f5', 'selectedLine': '#b6a4d5',
-        'hover': '#e8e3f2', 'pressed': '#dcd4e9', 'success': '#286a53',
-        'error': '#9f3545', 'attention': '#825320',
-    }
-    attributes = {
-        'scale': Property(float, lambda self: 1.0, constant=True),
-        'reduceMotion': Property(bool, lambda self: False, constant=True),
-    }
-    for name, value in colors.items():
-        attributes[name] = Property(QColor, lambda self, value=value: QColor(value), constant=True)
-    theme_type = type('PublicationPageTheme', (QObject,), attributes)
-    return theme_type()
-
-
-class QuickPublicationQmlTests(unittest.TestCase):
-    def test_page_compiles_with_two_manual_handoffs(self):
-        evidence = Path(os.environ.get(
-            'VWA_QUICK_PUBLICATION_EVIDENCE',
-            APP / 'work/quick-capability-migration-20261111-publication-handoffs'))
-        evidence.mkdir(parents=True, exist_ok=True)
-        image = evidence / 'publication-page-1440x900.png'
-        bottom_image = evidence / 'publication-page-lifecycle-1440x900.png'
-        cover_image = evidence / 'publication-page-cover-1440x900.png'
-        cover_43_image = evidence / 'publication-page-cover-4x3-1440x900.png'
-        cover_source = evidence / 'fixture-cover.png'
-        preview = QImage(960, 540, QImage.Format_RGB32)
-        preview.fill(QColor('#d9c9f2'))
-        self.assertTrue(preview.save(str(cover_source)))
-        view = {
-            'step': 2, 'job': 'C:/fixture/job', 'video': 'C:/fixture/final.mp4',
-            'platform': 'bilibili', 'selectedPlatforms': ['bilibili', 'xiaohongshu'],
-            'title': 'B站独立标题', 'description': '本机校对文稿', 'tags': '#翻唱 #测试',
-            'ai': False, 'rights': '原创并已署名', 'coverMode': 'frame', 'coverSeconds': 1,
-            'coverFile': '', 'coverPreview': QUrl.fromLocalFile(str(cover_source)).toString(),
-            'busy': False, 'message': '两个平台已分别核验。', 'state': 'ready',
-            'bundle': 'C:/fixture/bundle', 'bundleStale': False, 'canPrepare': True,
-            'canCheck': True, 'verified': True,
-            'actions': {'video': '打开成品视频', 'cover': '打开封面'},
-            'coverRatio': '16:9',
-            'coverVariants': [
-                {'ratio': '4:3', 'file': 'cover-bilibili-4-3.jpg',
-                 'path': 'C:/fixture/bundle/cover-bilibili-4-3.jpg',
-                 'preview': QUrl.fromLocalFile(str(cover_source)).toString(), 'width': 1440, 'height': 1080},
-                {'ratio': '16:9', 'file': 'cover-bilibili-16-9.jpg',
-                 'path': 'C:/fixture/bundle/cover-bilibili-16-9.jpg',
-                 'preview': QUrl.fromLocalFile(str(cover_source)).toString(), 'width': 1920, 'height': 1080},
-            ],
-            'handoffs': {
-                'bilibili': {'platform': 'bilibili', 'ready': True,
-                             'fields': {'title': 'B站独立标题'}, 'video': 'C:/fixture/final.mp4',
-                             'cover': 'C:/fixture/bundle/cover-bilibili-16-9.jpg'},
-                'xiaohongshu': {'platform': 'xiaohongshu', 'ready': True,
-                                'fields': {'title': '小红书独立标题', 'ai_generated': False},
-                                'video': 'C:/fixture/final.mp4', 'cover': 'C:/fixture/bundle/cover.jpg'},
-            },
-
-        }
-        controller = UiController(view)
-        theme = make_theme()
+    def test_delivery_qml_replaces_the_old_publish_and_subtitle_pages(self):
+        qml = APP / 'src/quick_ui'
         engine = QQmlEngine()
-        component = QQmlComponent(engine, QUrl.fromLocalFile(str(APP / 'src/quick_ui/PublicationPage.qml')))
-        if component.status() != QQmlComponent.Ready:
-            self.fail('; '.join(error.toString() for error in component.errors()))
-        page = component.createWithInitialProperties({
-            'theme': theme, 'controller': controller, 'width': 1440, 'height': 900,
-        })
-        self.assertIsNotNone(page)
-        self.assertEqual(component.status(), QQmlComponent.Ready)
-        self.assertIsNotNone(page.findChild(QObject, 'publicationPlatformBilibili'))
-        self.assertIsNotNone(page.findChild(QObject, 'publicationPlatformXiaohongshu'))
-        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliLogin'))
-        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliContinue'))
-        self.assertIsNone(page.findChild(QObject, 'publicationBilibiliStop'))
-        self.assertIsNotNone(page.findChild(QObject, 'publicationXiaohongshuCreator'))
-        window = QQuickWindow()
-        window.resize(1440, 900)
-        page.setParentItem(window.contentItem())
-        page.setSize(window.size())
-        window.show()
-        APP_INSTANCE.processEvents()
-        self.assertTrue(window.grabWindow().save(str(image)))
-        scroll = page.findChild(QObject, 'publicationContentScroll')
-        self.assertIsNotNone(scroll)
-        content_item = scroll.property('contentItem')
-        self.assertIsNotNone(content_item)
-        for _ in range(4):
-            APP_INSTANCE.processEvents()
-        content_height = float(content_item.property('contentHeight'))
-        viewport_height = float(content_item.property('height'))
-        content_width = float(content_item.property('contentWidth'))
-        viewport_width = float(content_item.property('width'))
-        self.assertLessEqual(content_width, viewport_width + 1.0, (content_width, viewport_width))
-        maximum = max(0.0, content_height - viewport_height)
-        self.assertGreater(maximum, 0.0, (content_height, viewport_height))
-        content_item.setProperty('contentY', maximum)
-        APP_INSTANCE.processEvents()
-        self.assertAlmostEqual(float(content_item.property('contentY')), maximum, places=1)
-        self.assertTrue(window.grabWindow().save(str(bottom_image)))
-        content_item.setProperty('contentY', 0.0)
-        APP_INSTANCE.processEvents()
-        view['step'] = 1
-        controller.viewChanged.emit()
-        APP_INSTANCE.processEvents()
-        ratio_169 = page.findChild(QObject, 'publicationBilibiliCover169')
-        self.assertTrue(ratio_169.isVisible())
-        canvas = page.findChild(QObject, 'publicationCoverCanvas')
-        self.assertIsNotNone(canvas)
-        width_169 = float(canvas.property('width'))
-        height_169 = float(canvas.property('height'))
-        self.assertAlmostEqual(width_169 / height_169, 16 / 9, places=2)
-        self.assertTrue(window.grabWindow().save(str(cover_image)))
-        view['coverRatio'] = '4:3'
-        controller.viewChanged.emit()
-        APP_INSTANCE.processEvents()
-        width_43 = float(canvas.property('width'))
-        height_43 = float(canvas.property('height'))
-        self.assertAlmostEqual(width_43 / height_43, 4 / 3, places=2)
-        self.assertTrue(window.grabWindow().save(str(cover_43_image)))
-        window.close()
-        page.deleteLater()
-        engine.deleteLater()
-        APP_INSTANCE.processEvents()
+        component = QQmlComponent(engine, QUrl.fromLocalFile(str(qml / 'DeliveryPage.qml')))
+        self.assertEqual(component.status(), QQmlComponent.Ready, component.errorString())
+        for name in ('PublicationPage.qml', 'VideoPage.qml', 'SubtitleDialog.qml'):
+            self.assertFalse((qml / name).exists())
 
 
 if __name__ == '__main__':

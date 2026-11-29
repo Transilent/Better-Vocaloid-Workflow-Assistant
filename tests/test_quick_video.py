@@ -99,7 +99,7 @@ class QuickVideoTests(unittest.TestCase):
         self.patches = [
             patch.object(common, 'ROOT', self.app_root),
             patch.object(quick_video, 'ROOT', self.app_root),
-            patch.dict(sys.modules, {'quick_media_handoff': self.handoff}),
+            patch.dict(sys.modules, {'vwa.ui.quick_media_handoff': self.handoff}),
         ]
         for item in self.patches:
             item.start()

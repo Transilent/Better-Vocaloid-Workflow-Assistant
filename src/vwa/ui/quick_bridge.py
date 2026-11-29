@@ -386,6 +386,11 @@ class QuickBridge(QObject):
         return panel
 
     @cached_property
+    def _delivery(self):
+        from vwa.ui.quick_delivery import QuickDelivery
+        return QuickDelivery(self, self._work)
+
+    @cached_property
     def _video(self):
         from vwa.ui.quick_video import QuickVideo
         panel = QuickVideo(self, self._work)
@@ -669,6 +674,8 @@ class QuickBridge(QObject):
     def mixdown(self): return self._mixdown
     @Property(QObject, constant=True)
     def chorus(self): return self._chorus
+    @Property(QObject, constant=True)
+    def delivery(self): return self._delivery
     @Property(QObject, constant=True)
     def video(self): return self._video
     @Property(QObject, constant=True)
@@ -1997,6 +2004,7 @@ class QuickBridge(QObject):
         command = self._video.accept_task if route == 'video_mixdown' else self._publication.accept_task
         if command(job, *rows) is False:
             return False
+        self._delivery.accept_handoff(route, job, rows)
         self.navigate(route)
         return True
 
@@ -2068,6 +2076,7 @@ class QuickBridge(QObject):
             try:
                 target = _task_actions.validate_independent_mix_commit(verified, self._video.view)
                 self._video.chooseFile('mixdown', QUrl.fromLocalFile(str(target)))
+                self._delivery.pick('mix_audio_path', QUrl.fromLocalFile(str(target)))
                 selected = str(self._video.view.get('mixdown') or '')
                 if not selected or Path(selected).expanduser().resolve() != target:
                     raise ValueError('视频页未能接受独立 Mixdown。')
@@ -2213,6 +2222,8 @@ class QuickBridge(QObject):
         self._closed = True
         self._task_safety_timer.stop()
         self._operation_timer.stop()
+        if (delivery := self.loaded_panel('delivery')) is not None:
+            delivery.flush()
         self._songs.close()
         if (support := self.loaded_panel('support')) is not None:
             support.close()

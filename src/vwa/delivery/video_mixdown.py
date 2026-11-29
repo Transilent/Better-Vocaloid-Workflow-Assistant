@@ -297,6 +297,39 @@ def _is_still_image(path: Path) -> bool:
     return path.suffix.lower() in _STILL_IMAGE_SUFFIXES
 
 
+def _offset_filters(offset):
+    filters = [f'atrim=start={-offset:.6f}'] if offset < 0 else []
+    filters.append('asetpts=PTS-STARTPTS')
+    if offset > 0:
+        filters.append(f'adelay={offset*1000:.3f}:all=1')
+    return filters
+
+
+def preview_alignment(video, audio, offset, output, cancelled_check):
+    """Render the first five seconds using the same audio offset as the final MP4."""
+    import subprocess
+
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pending = output.with_suffix('.pending.mp4')
+    command = [load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
+               '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0',
+               '-t', '5', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+               '-af', ','.join(_offset_filters(offset) + ['apad']), '-c:a', 'aac',
+               '-shortest', '-movflags', '+faststart', str(pending)]
+    try:
+        if cancelled_check():
+            raise InterruptedError
+        subprocess.run(command, check=True, capture_output=True, timeout=60,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if cancelled_check():
+            raise InterruptedError
+        pending.rename(output)
+    finally:
+        pending.unlink(missing_ok=True)
+    return output
+
+
 def _render(job, video, mixdown, output, *, offset=None, reference=None, normalize=False,
             max_shift=30, alignment_report=None, progress=None):
     from vwa.preparation.pipeline import run_process
@@ -382,10 +415,7 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
     require_free_space(output.parent, min_space, '合成视频')
     (job / 'temp').mkdir(parents=True, exist_ok=True)
     with resilient_tempdir(job / 'temp', 'video-mix-') as folder:
-        filters = [f'atrim=start={-offset:.6f}'] if offset < 0 else []
-        filters.append('asetpts=PTS-STARTPTS')
-        if offset > 0:
-            filters.append(f'adelay={offset*1000:.3f}:all=1')
+        filters = _offset_filters(offset)
         loudness = None
         if normalize:
             tell('measuring', '正在测量音频响度…')

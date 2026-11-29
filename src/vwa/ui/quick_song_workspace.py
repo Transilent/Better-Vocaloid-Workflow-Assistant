@@ -276,10 +276,6 @@ class QuickSongWorkspace(QObject):
             bridge.chorus.load_song_project(project.get('chorus', {}))
         elif route == 'audio_mixdown':
             bridge.mixdown.load_song_project(self._job, project.get('mixdown', {}))
-        elif route == 'video_mixdown':
-            bridge.video.load_song_project(project.get('delivery', {}))
-        elif route == 'publishing':
-            bridge.publication.load_song_project(self._job)
         elif route == 'results' and self._job:
             bridge.focus_song_task(str(self._job))
         self._applied.add(route)

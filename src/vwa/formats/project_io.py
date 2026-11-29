@@ -100,10 +100,12 @@ def inspect_video(path, ffmpeg=None, *, require_audio=True):
         )
     hours, minutes, seconds = map(float, duration.groups())
     size = re.search(r'Video:.*?\b(\d{2,5})x(\d{2,5})\b', text)
+    fps = re.search(r'Video:[^\n]*?\b(\d+(?:\.\d+)?) fps', text)
     return {
         'path': str(path), 'bytes': path.stat().st_size,
         'duration': hours * 3600 + minutes * 60 + seconds,
         'width': int(size[1]) if size else None, 'height': int(size[2]) if size else None,
+        'fps': float(fps[1]) if fps else None,
     }
 
 

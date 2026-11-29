@@ -294,16 +294,12 @@
       "source": "src/vwa/ui/quick_video.py"
     },
     {
-      "file": "src/quick_ui/VideoPage.qml",
-      "source": "src/quick_ui/VideoPage.qml"
+      "file": "src/quick_ui/DeliveryPage.qml",
+      "source": "src/quick_ui/DeliveryPage.qml"
     },
     {
-      "file": "src/quick_ui/PublicationPage.qml",
-      "source": "src/quick_ui/PublicationPage.qml"
-    },
-    {
-      "file": "src/quick_ui/SubtitleDialog.qml",
-      "source": "src/quick_ui/SubtitleDialog.qml"
+      "file": "src/vwa/ui/quick_delivery.py",
+      "source": "src/vwa/ui/quick_delivery.py"
     },
     {
       "file": "src/vwa/tuning/tuning_timeline.py",

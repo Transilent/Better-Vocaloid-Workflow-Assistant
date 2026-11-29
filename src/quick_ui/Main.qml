@@ -42,7 +42,6 @@ ApplicationWindow {
         ]}
     ]
     property string workPage: controller.isStageTool(controller.route) ? "processing" : controller.route
-    property string deliveryPage: "video_mixdown"
     readonly property string stageTool: controller.isStageTool(controller.route) ? controller.route : ""
     readonly property bool drawerDocked: drawerRequested && !stageTool
     property bool drawerRequested: false
@@ -101,7 +100,7 @@ ApplicationWindow {
     function go(route) {
         songPopover.close()
         activityPopover.close()
-        controller.navigate(route === "video_mixdown" ? deliveryPage : route)
+        controller.navigate(route)
     }
     function setTool(route) {
         if (stageTool === route)
@@ -144,22 +143,13 @@ ApplicationWindow {
         if (componentState === "ready") return t("核心模型已就绪") + " · " + status.accelerator
         return t("查看模型与组件")
     }
-    function openSubtitles() {
-        subtitleLoader.active = true
-        if (subtitleLoader.item)
-            subtitleLoader.item.openLocal()
-    }
-
     Connections {
         target: window.controller
         function onNavigationChanged() {
             const route = window.controller.route
             if (!window.controller.isStageTool(route))
                 window.workPage = route
-            if (route === "video_mixdown" || route === "publishing")
-                window.deliveryPage = route
         }
-        function onSubtitlesRequested() { window.openSubtitles() }
     }
 
     Shortcut {
@@ -567,35 +557,17 @@ ApplicationWindow {
             }
 
             Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 40
-                visible: !window.stageTool && window.sameSection(window.workPage, "video_mixdown")
-                UiSegmentedControl {
-                    id: deliveryTabs
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    theme: window.tokens
-                    visible: !window.stageTool && window.sameSection(window.workPage, "video_mixdown")
-                    labels: [window.t("合成视频"), window.t("发布")]
-                    currentIndex: window.workPage === "publishing" ? 1 : 0
-                    onActivated: index => window.controller.navigate(index === 0 ? "video_mixdown" : "publishing")
-                }
-            }
-
-            Item {
                 id: pages
                 objectName: "shellPages"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                readonly property string displayed: window.stageTool || window.workPage
+                readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
                 PageLoader { route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
                 PageLoader { route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
-                PageLoader { route: "video_mixdown"; file: "VideoPage.qml"; panel: "video" }
-                PageLoader { route: "publishing"; file: "PublicationPage.qml"; panel: "publication" }
+                PageLoader { route: "video_mixdown"; file: "DeliveryPage.qml"; panel: "delivery" }
                 PageLoader { route: "results"; file: "ResultsPage.qml" }
                 PageLoader { route: "updates"; file: "SettingsPage.qml"; panel: "support" }
                 PageLoader { route: "components"; file: "ComponentsPage.qml" }
@@ -677,21 +649,6 @@ ApplicationWindow {
     GlobalDropOverlay { theme: window.tokens; controller: window.controller }
     UiToastStack { theme: window.tokens; controller: window.controller }
 
-    Loader {
-        id: subtitleLoader
-        active: false
-        sourceComponent: SubtitleDialog {
-            theme: window.tokens
-            controller: window.controller.subtitles
-            onNeteaseRequested: subtitleSources.openPane("lyrics")
-            PreparationSourcesDialog {
-                id: subtitleSources
-                theme: window.tokens
-                controller: window.controller.preparationSources
-                lyricPurpose: "subtitles"
-            }
-        }
-    }
     Loader {
         active: window.controller.shellDiagnosticsOpen
         sourceComponent: DiagnosticsDialog { theme: window.tokens; controller: window.controller.support }
