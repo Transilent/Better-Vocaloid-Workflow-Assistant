@@ -41,9 +41,7 @@ _DOWNLOADED_COMPONENTS = ('roformer', 'roformer_onnx', 'chinese', 'expression')
 def component_source_preferences(config):
     saved = config.get(_COMPONENT_DOWNLOAD_KEY)
     if not isinstance(saved, dict):
-        # Preserve applicable choices from the old shared setting once.
-        legacy = config.get('download_source', 'auto')
-        saved = dict.fromkeys(_DOWNLOADED_COMPONENTS, legacy)
+        return {}
     return {component: source for component, source in saved.items()
             if component in _DOWNLOADED_COMPONENTS and source in COMPONENT_SOURCES}
 

@@ -26,13 +26,14 @@ class WorkspaceController:
     available_routes = ('processing', 'tuning', 'tuning_workshop', 'chorus', 'audio_mixdown', 'video_mixdown', 'publishing',
                         'project_convert', 'components', 'results', 'updates')
 
-    def __init__(self, component_sources=None, *, initial_runtime='cpu', initial_onnx_precision='fp16_10s'):
+    def __init__(self, component_sources=None, *, initial_runtime='cpu', initial_onnx_precision='fp16_10s', default_source='auto'):
         self.draft = PreparationDraft()
         self.route = 'processing'
         self.return_route = 'processing'
         self.runtime = initial_runtime if initial_runtime in ('cpu', 'cuda') else 'cpu'
         self.onnx_precision = initial_onnx_precision if initial_onnx_precision in ('fp16_10s', 'fp16') else 'fp16_10s'
         self.component_sources = dict(component_sources or {})
+        self.default_source = default_source
         self.query = ''
         self.selected_id = 'builtin'
         self.rows = ()
@@ -193,7 +194,7 @@ class WorkspaceController:
 
     @property
     def source(self):
-        preferred = self.component_sources.get(self.selected_id, 'auto')
+        preferred = self.component_sources.get(self.selected_id, self.default_source)
         options = self.source_options
         if preferred == 'mirror' and len(options) > 2:
             return options[2][1]  # Old "prefer mirrors" maps to this component's primary station.
@@ -267,8 +268,8 @@ class WorkspaceController:
                    for row in self.visible_rows]
         return sorted(grouped, key=lambda row: groups.index(row['component_group']))
 
-    def use_component(self):
-        return self._use_separation_row(self.selected)
+    def use_component(self, *, navigate=True):
+        return self._use_separation_row(self.selected, navigate=navigate)
 
     def use_builtin_component(self):
         plan = self.component_plan
@@ -276,7 +277,7 @@ class WorkspaceController:
             return False
         return self._use_separation_row(next(row for row in self.rows if row['id'] == 'builtin'))
 
-    def _use_separation_row(self, row):
+    def _use_separation_row(self, row, *, navigate=True):
         if self.active or self.rows_runtime != self.runtime or not row.get('can_use'):
             return False
         model = row.get('model')
@@ -286,7 +287,8 @@ class WorkspaceController:
         if (self.draft.voice_mode, self.draft.separator_model, self.draft.roformer_device) != ('dual', model, device):
             self.draft = replace(self.draft, voice_mode='dual', separator_model=model, roformer_device=device,
                                  revision=self.draft.revision + 1)
-        self.navigate('processing')
+        if navigate:
+            self.navigate('processing')
         return True
 
     def begin(self, action, *, force=False):

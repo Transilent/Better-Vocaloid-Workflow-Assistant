@@ -40,6 +40,7 @@ class QuickConvert(QObject):
         self._lyric_mode: str = 'adapt'
         self._include_instrumental: bool = True
         self._split_tracks: bool = False
+        self._export_lyrics = False
         self._receipt: dict | None = None
         self._notice: str = ''
         self._error: bool = False
@@ -131,6 +132,7 @@ class QuickConvert(QObject):
             'lyricMode': self._lyric_mode,
             'includeInstrumental': self._include_instrumental,
             'splitTracks': self._split_tracks,
+            'exportLyrics': self._export_lyrics,
             'warnings': warnings,
             'plannedOutputs': planned,
             'canConvert': can_convert,
@@ -295,6 +297,16 @@ class QuickConvert(QObject):
             self._receipt = None
             self.changed.emit()
 
+    @Slot(bool)
+    def setExportLyrics(self, enabled):
+        if not self.worker.kind:
+            self._export_lyrics = bool(enabled)
+            self.changed.emit()
+
+    @Slot()
+    def returnToWorkspace(self):
+        self.parent().returnFromConversion()
+
     @Slot()
     def startConvert(self):
         if self._closed or self.worker.kind or not self._inspection:
@@ -306,11 +318,12 @@ class QuickConvert(QObject):
         target = self._target_format
         out_dir = self._output_dir or snapshot.get('defaultOutputDir') or ''
         options = self._current_options()
+        extra_lyrics = self._export_lyrics
         self._receipt = None
 
         def work(stop, send):
-            send(f'正在转换为 {_svc.SPECS_BY_ID[target].short_label} 并执行回读校验…')
-            return _svc.convert_project_file(
+            send(f'正在转换为 {_svc.SPECS_BY_ID[target].short_label}…')
+            result = _svc.convert_project_file(
                 snapshot['path'],
                 target,
                 out_dir,
@@ -318,6 +331,21 @@ class QuickConvert(QObject):
                 inspection=snapshot,
                 cancel=stop.is_set,
             )
+
+            if extra_lyrics:
+                for fmt in ('lrc', 'srt'):
+                    if fmt == target or stop.is_set():
+                        continue
+                    try:
+                        lyrics = _svc.convert_project_file(snapshot['path'], fmt, out_dir, options,
+                                                           inspection=snapshot, cancel=stop.is_set)
+                    except InterruptedError:
+                        break
+                    except (OSError, ValueError, RuntimeError):
+                        result.setdefault('warnings', []).append(f'{fmt.upper()} 歌词没有导出。请检查工程是否含歌词后重试。')
+                    else:
+                        result['outputs'].extend(lyrics.get('outputs', ()))
+            return result
 
         def finish(result, error):
             if error is not None:
@@ -342,6 +370,19 @@ class QuickConvert(QObject):
         folder = p if p.is_dir() else p.parent
         if folder.is_dir():
             QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(folder)))
+
+    @Slot(str)
+    def revealFile(self, path_str):
+        import os
+        import subprocess
+        path = Path(strip_extended_prefix(path_str))
+        if path.is_file() and os.name == 'nt':
+            try:
+                subprocess.Popen(['explorer.exe', '/select,', str(path)])
+                return
+            except OSError:
+                pass
+        self.openFolder(path_str)
 
     @Slot(str)
     def sendToTuning(self, path_str: str):

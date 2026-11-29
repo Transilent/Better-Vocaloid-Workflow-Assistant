@@ -567,6 +567,31 @@ def install(component_id, *, runtime=None, precision=None, source='auto', progre
     raise ValueError('未知的组件标识。')
 
 
+def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
+    """Remove a managed installation tier while holding its existing install lock."""
+    from vwa.app.process_control import job_lock
+    from vwa.app.vwa_io import checked_tree, rmtree_checked
+    if component_id == 'roformer':
+        owner = optional_components.COMPONENT
+        target = owner / ('current-' + _runtime(runtime))
+        lock = optional_components._component_lock(owner, install=True)
+    elif component_id == 'roformer_onnx':
+        owner = roformer_onnx_component.COMPONENT
+        target = roformer_onnx_component.precision_directory(precision, owner)
+        lock = roformer_onnx_component._component_lock(owner, install=True)
+    elif component_id == 'expression':
+        owner = expression_component.COMPONENT
+        target = owner / 'current'
+        lock = job_lock(owner)
+    else:
+        raise ValueError('这个组件不能单独卸载。')
+    checked_tree(owner, ROOT)
+    with lock:
+        if target.exists() or target.is_symlink():
+            checked_tree(target, owner)
+            rmtree_checked(target)
+
+
 def verify(component_id, *, runtime=None, precision=None, progress=None, check=None):
     """Reuse the service-owned verification report or wrap its boolean result."""
     callback = _progress(progress)

@@ -150,9 +150,14 @@ class QuickBridge(QObject):
             from vwa.app.vwa_config import load_appearance
             appearance = load_appearance()
         self._appearance = appearance
-        self._settings_tab = "general"
+        self._settings_tab = 'general'
+        self._convert_return = 'processing'
         self.journal = journal_for()
-        self.state = WorkspaceController(component_source_preferences(load_config(False)), initial_runtime=_task_actions.initial_roformer_runtime(), initial_onnx_precision=_task_actions.initial_roformer_onnx_precision())
+        config = load_config(False)
+        self.state = WorkspaceController(component_source_preferences(config),
+                                         initial_runtime=_task_actions.initial_roformer_runtime(),
+                                         initial_onnx_precision=_task_actions.initial_roformer_onnx_precision(),
+                                         default_source=config.get('download_source', 'auto'))
         self._runtime_user_selected = False
         self.selectionChanged.connect(self.componentSourceChanged)
         self._work = WorkerLane(self, 'vwa-workspace', journal=self.journal)
@@ -241,11 +246,61 @@ class QuickBridge(QObject):
         from vwa.ui.quick_support import QuickSupport
         panel = QuickSupport(self, self._work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
+        panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
             self._observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
         return panel
+
+    def _sync_component_mirror(self):
+        self.state.default_source = self._support.settings.get('download_source', 'auto')
+        self.componentSourceChanged.emit()
+
+    @Property(str, notify=componentSourceChanged)
+    def sharedDownloadSourceLabel(self):
+        labels = {value: label for label, value in update_source_options()}
+        return tr(labels.get(self.state.default_source, '自动选择'))
+
+    @Property('QVariantList', notify=selectionChanged)
+    def componentCards(self):
+        rows = []
+        for row in self.state.component_browser_rows:
+            rows.append({**row, 'detail': '',
+                         'can_remove': row.get('installed_bytes', 0) > 0
+                         and row['id'] in ('roformer', 'roformer_onnx', 'expression')})
+        return rows
+
+    @Slot(str)
+    def retryComponentFrom(self, source):
+        if not self.workBusy and not self.loading and any(value == source for _, value in self.state.source_options):
+            self._start_component('install', force=self.state.selected.get('status') == 'ready', source=source)
+
+    @Slot()
+    def setSelectedDefault(self):
+        if not self.workBusy and self.state.use_component(navigate=False):
+            self._update_draft(lambda: True, persist=True)
+            self._notice = f'已选用 {self.state.selected.get("title", "")}'
+            self.activityChanged.emit()
+
+    @Slot(str)
+    def uninstallComponent(self, component_id):
+        if self.workBusy or self.loading or component_id not in ('roformer', 'roformer_onnx', 'expression'):
+            return
+        runtime, precision = self.state.runtime, self.state.onnx_precision
+        def work(stop, _send):
+            if not stop.is_set():
+                components.uninstall(component_id, runtime=runtime, precision=precision)
+        def finish(_value, error):
+            self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
+                           'success' if error is None else 'warning')
+            self._sources.invalidate_component_check()
+            self.refresh()
+        self._work.start('component-remove', work, finish, route='components')
+
+    @Slot()
+    def returnFromConversion(self):
+        self.navigate(self._convert_return)
 
     def _refresh_support_activity(self):
         panel = self.loaded_panel('support')
@@ -925,6 +980,8 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def navigate(self, destination):
+        if destination == 'project_convert' and self.route != destination:
+            self._convert_return = self.state.return_route if self.route == 'components' else self.route
         if not self.state.navigate(destination):
             return
         if self.state.route != 'results':
@@ -1355,12 +1412,16 @@ class QuickBridge(QObject):
     def verifySelected(self):
         self._start_component('verify')
 
-    def _start_component(self, action, *, force=False):
+    def _start_component(self, action, *, force=False, source=None):
         if self.workBusy or self.loading or self._closed:
             return
         request = self.state.begin(action, force=force)
         if request is None:
             return
+        if source is not None:
+            from dataclasses import replace
+            request = replace(request, source=source)
+            self.state.active = request
         self._notice = ''
 
         def progress(value):

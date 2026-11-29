@@ -49,8 +49,8 @@ Rectangle {
                 objectName: "convertReceiptStatus"
                 Layout.fillWidth: true
                 text: card.allVerified
-                    ? card.vwaTr("转换完成 · 已自动回读校验")
-                    : card.vwaTr("转换完成 · 请复核")
+                    ? card.vwaTr("转换完成，文件可打开")
+                    : card.vwaTr("转换完成，请检查生成的文件")
                 color: card.theme.text
                 font.pixelSize: card.theme.fontBody
                 font.weight: Font.DemiBold
@@ -89,7 +89,7 @@ Rectangle {
                     delegate: Text {
                         required property string modelData
                         Layout.fillWidth: true
-                        text: "• " + modelData
+                        text: modelData
                         color: card.theme.attention
                         font.pixelSize: card.theme.fontXs
                         wrapMode: Text.Wrap
@@ -145,6 +145,13 @@ Rectangle {
                         }
                     }
 
+                    UiButton {
+                        theme: card.theme
+                        quiet: true
+                        leadingGlyph: "folder"
+                        text: card.vwaTr("定位文件")
+                        onClicked: card.controller.revealFile(modelData.path || "")
+                    }
                     UiButton {
                         objectName: "convertSendToTuning_" + index
                         visible: !!card.receipt.canSendToTuning

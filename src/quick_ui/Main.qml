@@ -570,20 +570,7 @@ ApplicationWindow {
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
-                visible: !!window.stageTool || window.sameSection(window.workPage, "video_mixdown")
-                UiButton {
-                    id: toolBack
-                    objectName: "shellToolBack"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    theme: window.tokens
-                    visible: !!window.stageTool
-                    leadingGlyph: "arrow_left"
-                    quiet: true
-                    text: window.t("返回当前工作区")
-                    onClicked: window.controller.navigate(window.workPage)
-                }
+                visible: !window.stageTool && window.sameSection(window.workPage, "video_mixdown")
                 UiSegmentedControl {
                     id: deliveryTabs
                     anchors.left: parent.left
