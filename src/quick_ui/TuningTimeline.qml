@@ -808,6 +808,8 @@ CoreTimelineCanvas {
     Keys.onDownPressed: event => event.accepted = pitchKey(-1, event)
     Keys.onPressed: function(event) {
         if (gestureType) {
+            if (event.key === Qt.Key_Escape)
+                clearGesture()
             event.accepted = true
         } else if (event.key === Qt.Key_F2 && scoreEditable) {
             event.accepted = openLyric(focusedNote)

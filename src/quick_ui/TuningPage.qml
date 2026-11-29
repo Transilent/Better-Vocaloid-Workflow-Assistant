@@ -23,7 +23,7 @@ Rectangle {
             for (const file of group.files || []) files.push(file)
         return files
     }
-    readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vsqx|acep)$/i.test(row.name))
+    readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vsqx|acep|ufdata)$/i.test(row.name))
     readonly property var vocal: songFiles.find(row => /^(lead|vocals)\.(wav|flac|mp3)$/i.test(row.name))
     readonly property int tab: studio.tuningTab
     property bool tracksExpanded: true
@@ -838,8 +838,9 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {
         id: projectPicker
+        objectName: "tuningProjectDialog"
         title: page.t("打开歌姬工程")
-        nameFilters: [page.t("歌姬工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep)"]
+        nameFilters: [page.t("歌姬工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)"]
         onAccepted: page.controller.chooseProject(selectedFile)
     }
     FileDialog {
@@ -850,6 +851,7 @@ Rectangle {
     }
     FileDialog {
         id: destination
+        objectName: "tuningProjectExportDialog"
         fileMode: FileDialog.SaveFile
         title: page.t("导出歌姬工程")
         onAccepted: page.controller.exportStudioProject(selectedFile)
@@ -858,6 +860,6 @@ Rectangle {
         id: lyrics
         theme: page.theme; controller: page.controller
         sourceKey: page.view.sha256 || ""
-        onNoteRequested: row => page.focusNote(row)
+        onNoteRequested: row => roll.locateNote(row, true)
     }
 }

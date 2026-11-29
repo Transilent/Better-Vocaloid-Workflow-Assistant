@@ -147,6 +147,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-results-binding
 qml = (APP / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
 assert 'history.link(selectedFile, job)' in qml
 assert 'fileAction("unlink", fileLine.modelData.path)' in qml
+assert 'visible: !!fileLine.modelData.removable' in qml
+assert 'fullPath: fileLine.modelData.path' in qml
 assert '移除关联（不删原文件）' in qml
 for retired in ('registerSelectedTaskFile(', 'unlinkSelectedTaskBinding(', 'rebuildSelectedTaskArtifacts('):
     assert retired not in qml

@@ -153,5 +153,8 @@ assert 'page.history.rename(job, renameField.text.trim())' in qml
 assert 'history.clear(cleanup.paths, cleanup.cacheOnly)' in qml
 assert 'acknowledge.checked' in qml
 assert 'fileAction("open", fileLine.modelData.path)' in qml
+assert 'onPlayRequested: page.history.fileAction("play", fileLine.modelData.path)' in qml
+assert r"playExternally: /\.(mp4|wav)$/i.test(fileLine.modelData.name)" in qml
+assert 'onDoubleTapped: page.focusCurrent(entry.modelData.jobId)' in qml
 
 print('PASS: stable task IDs, query metadata, artifacts, recovery, locks, rename and delete')

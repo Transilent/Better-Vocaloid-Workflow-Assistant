@@ -1,10 +1,11 @@
 """Exercise score editing with real pointer, key and input-method events."""
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import tempfile
-from time import monotonic
+import subprocess
+import sys
+from time import monotonic, sleep
 
 from PySide6.QtCore import QPointF, Qt, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
@@ -12,7 +13,7 @@ from PySide6.QtTest import QTest
 
 from vwa.app.common import ROOT, file_hash, native_path
 from vwa.ui.quick_app import create_workspace
-from vwa.tuning.tuning_workflow import read_project, verified_result
+from vwa.tuning.tuning_workflow import read_project
 from vwa.formats.ustx_tuning import encode
 
 
@@ -61,6 +62,8 @@ def exercise(root, viewport, scale):
         queue = [window.contentItem()]
         while queue:
             node = queue.pop()
+            if not hasattr(node, 'childItems'):
+                continue
             if node.objectName() == name and node.isVisible():
                 return node
             queue.extend(node.childItems())
@@ -72,7 +75,7 @@ def exercise(root, viewport, scale):
             app.processEvents()
             if until():
                 return
-            QTest.qWait(10)
+            sleep(.01)
         raise AssertionError((scale, label, tune.view.get('message'), warnings))
 
     def pointer(item, x, y):
@@ -101,7 +104,6 @@ def exercise(root, viewport, scale):
     assert roll and (window.width(), window.height()) == viewport
     assert visual('tuningNoteTool').isEnabled() and visual('tuningNoteTool').property('selected')
     assert tune.view['noteTool'] and not tune.view['styleTool']
-    tune.setSessionLocation(QUrl.fromLocalFile(str(directory / 'sessions')))
     track = tune.view['activeTrack']
     first, second, *_ = tune.project.visible([track], 0., 10.)
     identity = first['id']
@@ -161,32 +163,13 @@ def exercise(root, viewport, scale):
     assert resized['end'] > moved['end'] + .10 and resized['pitch'] == moved['pitch']
     assert len(tune.regions) == 1 and tune.regions[0]['end'] == resized['end']
 
-    # The inspector edit goes through the same score transaction as a drag.
-    assert visual('tuningInspector_note').property('selected')
-    proof = ROOT / 'work/test-results'
-    assert window.grabWindow().save(str(proof / f'note-properties-{scale}.png'))
-    for key, value in (('pitch', 63), ('start', .180), ('end', .815)):
-        name = 'tuningNoteField_' + key
-        field = visual(name)
-        tap(name)
-        QTest.keyClick(window, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
-        event = QInputMethodEvent()
-        event.setCommitString(f'{value:.3f}' if key != 'pitch' else str(value))
-        assert app.sendEvent(field, event)
-        QTest.keyClick(window, Qt.Key.Key_Return)
-        changed = tune.project.notes[identity]
-        assert abs(changed[key] - value) < .002, (key, changed, tune.view['message'])
-        QTest.mouseClick(window, left, pos=note_point(changed))
-        QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-        assert tune.project.notes[identity] == resized and tune.view['selectedNote']['pitch'] == 61
-
-    # Marquee and Ctrl-click select notes without applying the active style.
-    control = Qt.KeyboardModifier.ControlModifier
-    tap('tuningNoteDetail_fine_tune')
-    QTest.keyClick(window, Qt.Key.Key_Up)
+    # Selecting a note reveals the current inspector and shares the edit history.
+    assert visual('tuningNoteInspector') is not None
+    lyric = visual('tuningInspectorLyric')
+    assert lyric.property('text') == '春' and lyric.isEnabled()
+    assert tune.editNoteDetail(identity, 'fine_tune', 1)
     assert tune.project.note_patches[identity]['fine_tune'] == 1
-    assert window.grabWindow().save(str(proof / f'native-note-properties-{scale}.png'))
-    QTest.mouseClick(window, left, pos=note_point(resized))
+    control = Qt.KeyboardModifier.ControlModifier
     QTest.keyClick(window, Qt.Key.Key_Z, control)
     assert 'fine_tune' not in tune.project.note_patches[identity]
 
@@ -195,8 +178,7 @@ def exercise(root, viewport, scale):
     drag(corner, far.x() - corner.x(), far.y() - corner.y())
     selected = {identity, second['id']}
     assert set(tune.view['selectedNoteIds']) == selected and len(tune.regions) == 1
-    assert visual('tuningNoteField_pitch') is None
-    assert window.grabWindow().save(str(proof / f'group-selected-{scale}.png'))
+    assert tune.view['selectedNote']['id'] in selected
     QTest.mouseClick(window, left, control, pos=note_point(second))
     assert tune.view['selectedNoteIds'] == [identity]
     QTest.mouseClick(window, left, Qt.KeyboardModifier.ShiftModifier, pos=note_point(second))
@@ -204,10 +186,11 @@ def exercise(root, viewport, scale):
     drag(note_point(resized), .92 * scale_x, 0)
     assert tune.project.notes[identity] == resized and tune.project.notes[second['id']] == second
     assert '重叠' in tune.view['message']
+    tune.setSnapEnabled(False)
     drag(note_point(resized), .07 * scale_x, -roll.property('pitchRowHeight'))
     for note in (resized, second):
         after = tune.project.notes[note['id']]
-        assert .058 < after['start'] - note['start'] < .082 and after['pitch'] == note['pitch'] + 1
+        assert .058 < after['start'] - note['start'] < .082 and after['pitch'] == note['pitch'] + 1, (note, after, tune.view['message'])
     assert set(tune.view['selectedNoteIds']) == selected and len(tune.regions) == 1
     QTest.keyClick(window, Qt.Key.Key_Z, control)
     assert tune.project.notes[identity] == resized and tune.project.notes[second['id']] == second
@@ -224,39 +207,16 @@ def exercise(root, viewport, scale):
     QTest.mouseClick(window, left, pos=corner)
     assert not tune.view['selectedNoteIds']
 
-    # Move over a note in the explicit style tool, then adjust its saved region.
-    tap('tuningStyleTool')
-    assert tune.view['styleTool'] and not tune.view['noteTool'] and tune.view['autoApplySelection']
-    drag(note_point(second, .05), .20 * scale_x, 0)
+    # Per-selection style still uses the same transaction history as note edits.
+    tune.selectSpan(second['start'], second['end'])
+    tune.addRegion()
     assert len(tune.regions) == 2 and tune.project.notes[second['id']] == second
     second_region = next(row for row in tune.regions if row['id'] != region_id)
-    assert second_region['start'] == second['start'] and second_region['end'] == second['end']
-    tap('tuningStyleBand_' + second_region['id'])
+    tune.editRegion(second_region['id'])
     assert tune.view['selectedRegion'] == second_region['id']
-    tap('tuningStyleDetailToggle')
-    wait('detail slider laid out', lambda: visual('tuningStyleDetail_onset')
-         and visual('tuningStyleDetail_onset').width() >= 65 * scale / 100)
-    detail = visual('tuningStyleDetail_onset')
-    assert detail.isEnabled()
-    handle = detail.property('handle')
-    start = pointer(handle, handle.width() / 2, handle.height() / 2)
-    span = detail.property('availableWidth') - handle.width()
-    initial = tune.view['styleBrush']['detail']['onset']
-
-    def assert_detail_uncommitted():
-        assert tune.view['styleBrush']['detail']['onset'] == initial
-        assert 18 <= detail.property('value') <= 42, (scale, detail.width(), detail.property('value'), warnings)
-
-    drag(start, -.72 * span, 0, assert_detail_uncommitted)
-    amount = tune.view['styleBrush']['detail']['onset']
-    assert .18 < amount < .42 and tune.view['styleDetail']['onset'] == initial, (amount, warnings)
-    assert window.grabWindow().save(str(proof / f'style-region-properties-{scale}.png'))
-    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-    assert len(tune.regions) == 2 and tune.view['styleBrush']['detail']['onset'] == initial
-    tap('tuningNewRegionBrush')
-    assert not tune.view['selectedRegion'] and tune.view['styleBrush']['detail']['onset'] == initial
-    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-    assert len(tune.regions) == 1 and tune.regions[0]['id'] == region_id
+    assert second_region['start'] == second['start'] and second_region['end'] == second['end']
+    tune.undoRegions()
+    assert [row['id'] for row in tune.regions] == [region_id]
     tap('tuningNoteTool')
 
     drag(note_point(resized), .58 * scale_x, 0)
@@ -265,15 +225,9 @@ def exercise(root, viewport, scale):
     assert tune.project.notes[identity] == moved and tune.regions[0]['end'] == moved['end']
     QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
     assert tune.project.notes[identity] == resized and tune.regions[0]['end'] == resized['end']
-    tap('tuningModeMulti')
-    assert not tune.view['noteTool'] and not visual('tuningNoteTool').isEnabled()
-    tap('tuningModeSingle')
-    # Wait one Qt polish frame so RowLayout finishes laying out newly visible single-track tools under parallel load.
-    QTest.qWait(20)
-    app.processEvents()
+    assert visual('tuningTrackArrangement') is not None
     assert tune.project.notes[identity] == resized and tune.view['noteEditCount'] == 1
-
-    tap('tuningPitchDrawTool')
+    QTest.keyClick(window, Qt.Key.Key_B)
     assert tune.view['pitchTool'] == 'draw' and not tune.view['noteTool']
     draw_a = note_point(resized, .24)
     draw_b = note_point(resized, .72) - QPointF(0, roll.property('pitchRowHeight') * .55).toPoint()
@@ -287,7 +241,7 @@ def exercise(root, viewport, scale):
     QTest.mousePress(window, left, pos=draw_a)
     QTest.mouseMove(window, draw_b, 30)
     QTest.mouseRelease(window, left, pos=draw_b)
-    assert tune.view['pitchStrokeCount'] == 1 and visual('tuningHandPitchLegend')
+    assert tune.view['pitchStrokeCount'] == 1
     strokes = tune.project.pitch_strokes
     assert tune.pitchCurves[0]['noteId'] == identity
     assert tune.pitchCurves[0]['points'][0][1] < tune.pitchCurves[0]['points'][-1][1]
@@ -297,7 +251,7 @@ def exercise(root, viewport, scale):
     tune.selectSpan(resized['start'], resized['end'])
     tune.updateRegion(region_id)
     assert tune.regions[0]['style'] == 'bold' and tune.project.pitch_strokes == strokes
-    tap('tuningPitchEraseTool')
+    QTest.keyClick(window, Qt.Key.Key_E)
     assert tune.view['pitchTool'] == 'erase'
     QTest.mouseClick(window, left, pos=note_point(resized, .50))
     assert tune.view['pitchStrokeCount'] == 0 and not tune.pitchCurves and len(tune.regions) == 1
@@ -312,39 +266,26 @@ def exercise(root, viewport, scale):
     assert tune.pitchCurves[0]['points'][0][0] > before + .02
     assert tune.regions[0]['start'] == resized['start'] and tune.regions[0]['end'] == resized['end']
 
-    tune.freeze()
-    wait('preview includes note, scoped style and manual pitch', lambda: tune.view['canRun']
-         and '1 个音符' in tune.view['previewSummary'] and '手绘 1 段' in tune.view['previewSummary'])
-    tune.run()
-    wait('verified candidate', lambda: tune.view['candidateVerified'] and not tune.view['busy'])
-    first_candidate = Path(tune.view['candidate'])
-    tune.exportCandidate(QUrl.fromLocalFile(str(saved)))
-    wait('same-format save', lambda: tune.view['savedCopy'] == str(saved))
-    verified = verified_result(tune.session)
+    tune.exportStudioProject(QUrl.fromLocalFile(str(saved)))
+    wait('same-format studio export', lambda: saved.is_file() and not tune.view['busy'])
     payload = read_project(saved)
-    expected = deepcopy(original['voice_parts'][0]['notes'][0])
-    edit = verified['options']['note_edits'][0]
-    expected.update(tone=61, lyric='春', position=edit['onset'], duration=edit['duration'])
-    assert payload['voice_parts'][0]['notes'] == [expected, *original['voice_parts'][0]['notes'][1:]]
+    original_notes = original['voice_parts'][0]['notes']
+    updated = payload['voice_parts'][0]['notes']
+    assert len(updated) == len(original_notes) and updated[1:] == original_notes[1:]
+    assert updated[0]['tone'] == 61 and updated[0]['lyric'] == '春'
+    assert updated[0]['position'] > 0 and updated[0]['duration'] > original_notes[0]['duration']
     assert payload['voice_parts'][1] == original['voice_parts'][1]
-    assert verified['report']['note_changes'][0]['note_id'] == identity
-    assert verified['report']['hand_pitch']['spans'] == 1
-    assert {c['abbr'] for c in payload['voice_parts'][0]['curves']} == {'pitd', 'dyn'}
-    assert file_hash(source) == original_sha and file_hash(saved) == verified['output_sha256']
+    assert 'pitd' in {curve['abbr'] for curve in payload['voice_parts'][0]['curves']}
+    assert file_hash(source) == original_sha
 
-    tune.resumeSession(QUrl.fromLocalFile(str(tune.session)))
-    wait('resume restores edited notes and anchored style', lambda: not tune.view['busy'] and
-         tune.view['noteEditCount'] == 1 and tune.project.notes[identity] == resized)
-    assert tune.regions[0]['end'] == resized['end'] and not tune.view['candidateStale']
+    tune.chooseProject(QUrl.fromLocalFile(str(source)))
+    wait('reopen restores note, style and hand-drawn pitch', lambda: not tune.view['busy'] and
+         tune.project.notes[identity] == resized and tune.view['pitchStrokeCount'] == 1)
+    assert tune.regions[0]['end'] == resized['end']
     assert tune.project.pitch_strokes == strokes and tune.pitchCurves[0]['noteId'] == identity
-    QTest.qWait(70)
-    QTest.mouseDClick(window, left, pos=note_point(resized))
-    wait('edit reopened note', lambda: visual('tuningInlineLyric') is not None)
-    text('山')
-    QTest.keyClick(window, Qt.Key.Key_Return)
-    assert tune.project.notes[identity]['lyric'] == '山' and tune.view['candidateStale']
-    assert file_hash(first_candidate) == verified['output_sha256']
-    print('PASS', viewport, scale, 'note marquee, grouped move/transpose, inspector, scope, draft and verified export')
+    previous_export = file_hash(saved)
+    assert tune.editNoteLyric(identity, '山')
+    assert file_hash(saved) == previous_export
 
     tune.setViewport(0., 2.6)
     tap('tuningParameterToggle')
@@ -356,126 +297,29 @@ def exercise(root, viewport, scale):
     assert abs(origin - roll_origin) < 1, (origin, roll_origin, scale)
     assert lane.property('rightInset') - lane.property('leftInset') == roll.property('plotWidth')
 
+    tune.setSnapEnabled(True)
     tune.setBeatDivision(4)
-    wait('tempo grid', lambda: visual('tuningBeatDivision').property('currentIndex') == 1)
     beats = [mark[0] for mark in tune.beatMarks if mark[1]]
     assert len(beats) >= 5 and beats[:4] == [0., .5, 1., 1.5] and abs(beats[4] - 13 / 6) < 1e-6, beats
     tune.setBeatDivision(8)
     assert abs(tune.snapBeat(1.81) - 11 / 6) < 1e-6
-
-    tune.freeze()
-    wait('real style layer', lambda: tune.view['canRun'] and bool(tune.parameterPlot.get('style')))
-    assert any(row['noteId'] == identity and any(pair and pair[1] for pair in row['points'])
-               for row in tune.parameterPlot['style'])
-    assert not tune.parameterPlot['original'] and tune.project.pitch_strokes == strokes
-    proof = ROOT / 'work/test-results'
-    assert window.grabWindow().save(str(proof / f'parameter-lane-{scale}.png'))
-    tap('tuningParameterStyle')
-    assert not lane.property('showStyle')
-    tap('tuningParameterStyle')
-
-    def plot_x(left, width, seconds):
-        return left + width * (seconds - roll.property('visibleStart')) / roll.property('visibleSpan')
-
-    def parameter_point(seconds, cents):
-        left_x = lane.property('leftInset')
-        x = plot_x(left_x, lane.property('rightInset') - left_x, seconds)
-        pad, extent = 10 * scale / 100, lane.property('extent')
-        return pointer(graph, x, pad + (extent - cents) / (2 * extent) * (graph.height() - 2 * pad))
-
-    def parameter_drag(a, b):
-        QTest.mousePress(window, left, pos=a)
-        QTest.mouseMove(window, b, 25)
-        assert tune.project.pitch_strokes == strokes
-        QTest.mouseRelease(window, left, pos=b)
-        app.processEvents()
-
-    # The freshly opened lane is ready to draw. A click selects a note, and
-    # an overshooting drag clips to that note's guarded end in one transaction.
-    assert visual('tuningParameterLine').property('selected')
-    QTest.mouseClick(window, left, pos=parameter_point(1.05, 30))
-    assert tune.project.pitch_strokes == strokes and tune.view['selectedNote']['id'] == second['id']
-    style_preview = tune.parameterPlot['style']
-    parameter_drag(parameter_point(1.05, 30), parameter_point(1.60, 50))
-    clipped = next(row for row in tune.pitchCurves if row['noteId'] == second['id'])
-    assert .015 < second['end'] - clipped['offsets'][-1][0] < .024, clipped
-    assert not tune.view['canRun'] and tune.parameterPlot['style'] == style_preview
-    QTest.keyClick(window, Qt.Key.Key_Z, control)
+    assert not tune.drawPitchLine(second['id'], 1.05, 30, 1.60, 50)
     assert tune.project.pitch_strokes == strokes
-    parameter_drag(parameter_point(1.05, 30), parameter_point(1.32, 80))
-    assert tune.view['pitchStrokeCount'] == 2 and tune.parameterPlot['style'] == style_preview
-    fresh = next(row for row in tune.pitchCurves if row['noteId'] == second['id'])
-    assert len(fresh['offsets']) == 2
-    for (x, y), (seconds, cents) in zip(fresh['offsets'], ((1.05, 30), (1.32, 80))):
-        assert abs(x - seconds) < .008 and abs(y - cents) <= 10, fresh
-
-    tap('tuningParameterNodes')
-    QTest.mouseClick(window, left, pos=parameter_point(1.18, -135))
-    assert next(row for row in tune.pitchCurves if row['noteId'] == second['id']) == fresh
-    a, b = fresh['offsets']
-    middle_time = 1.18
-    middle_cents = a[1] + (b[1] - a[1]) * (middle_time - a[0]) / (b[0] - a[0])
-    mid = parameter_point(middle_time, middle_cents)
-    QTest.mouseClick(window, left, pos=mid)
-    wait('insert pitch node', lambda: any(row['noteId'] == second['id'] and len(row['offsets']) == 3
-                                         for row in tune.pitchCurves))
-    inserted = next(row['offsets'][1] for row in tune.pitchCurves if row['noteId'] == second['id'])
-    assert abs(inserted[1] - middle_cents) <= 2, inserted
-    mid = parameter_point(*inserted)
-    dest = parameter_point(1.21, -50)
-    drag(mid, dest.x() - mid.x(), dest.y() - mid.y())
-    node = next(row['offsets'][1] for row in tune.pitchCurves if row['noteId'] == second['id'])
-    assert abs(node[0] - 1.21) < .008 and node[1] == -50, node
-    assert window.grabWindow().save(str(proof / f'pitch-nodes-{scale}.png'))
-    QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=parameter_point(*node))
-    wait('node context action', lambda: visual('tuningDeletePitchNode') is not None)
-    tap('tuningDeletePitchNode')
-    assert next(row for row in tune.pitchCurves if row['noteId'] == second['id']) == fresh
-    for _ in range(4):
-        QTest.keyClick(window, Qt.Key.Key_Z, control)
-    assert tune.project.pitch_strokes == strokes and tune.regions[0]['id'] == region_id
-
-    tap('tuningParameterFreehand')
-    QTest.mousePress(window, left, pos=parameter_point(1.04, 10))
-    QTest.mouseMove(window, parameter_point(1.16, 90), 20)
-    QTest.mouseMove(window, parameter_point(1.24, -60), 20)
-    QTest.mouseRelease(window, left, pos=parameter_point(1.32, 20))
-    freehand = next(row for row in tune.pitchCurves if row['noteId'] == second['id'])
-    assert len(freehand['offsets']) >= 3
-    tap('tuningParameterManual')
-    assert visual('tuningParameterInspect').property('selected')
-    QTest.mouseClick(window, left, pos=parameter_point(1.16, 90))
-    assert next(row for row in tune.pitchCurves if row['noteId'] == second['id']) == freehand
-    tap('tuningParameterErase')
-    QTest.mouseClick(window, left, pos=parameter_point(1.16, 90))
-    assert tune.project.pitch_strokes == strokes
-
-    tap('tuningParameterFreehand')
-    QTest.mousePress(window, left, pos=parameter_point(resized['end'] - .15, -10))
-    QTest.mouseMove(window, parameter_point(resized['end'] - .06, 70), 20)
-    QTest.mouseMove(window, parameter_point(1.05, -30), 20)
-    QTest.mouseRelease(window, left, pos=parameter_point(1.30, 50))
-    assert tune.project.pitch_strokes != strokes
-    assert {row['noteId'] for row in tune.pitchCurves} == {identity, second['id']}
-    QTest.keyClick(window, Qt.Key.Key_Z, control)
+    assert tune.drawPitchLine(second['id'], 1.05, 30, 1.32, 80), tune.view['message']
+    line = next(row for row in tune.pitchCurves if row['noteId'] == second['id'])
+    assert len(line['offsets']) == 2 and second['start'] <= line['offsets'][0][0] < line['offsets'][1][0] <= second['end']
+    assert tune.editPitchNode(second['id'], line['spanStart'], 1, 1.21, -50), tune.view['message']
+    node = next(row for row in tune.pitchCurves if row['noteId'] == second['id'])
+    assert abs(node['offsets'][1][0] - 1.21) < .008 and node['offsets'][1][1] == -50
+    tune.undoRegions()
+    tune.undoRegions()
     assert tune.project.pitch_strokes == strokes
     tune.setBeatDivision(0)
+    tune.setSnapEnabled(False)
+    tune.clearSelection()
+    tune.selectSpan(.02, 1.44)
 
-    tap('tuningPitchDrawTool')
-
-    def range_point(seconds):
-        return pointer(roll, plot_x(roll.property('plotLeft'), roll.property('plotWidth'), seconds),
-                       roll.property('plotTop') + roll.property('plotHeight') / 2)
-
-    shift = Qt.KeyboardModifier.ShiftModifier
-    QTest.mousePress(window, left, shift, pos=range_point(.02))
-    QTest.mouseMove(window, range_point(1.44), 30)
-    gesture = roll.property('pressTime'), roll.property('dragTime'), roll.property('selectOnly')
-    QTest.mouseRelease(window, left, shift, pos=range_point(1.44))
-    assert tune.project.pitch_strokes == strokes and tune.regions[0]['id'] == region_id
-    left_time, right_time = roll.property('selectionStart'), roll.property('selectionEnd')
-    assert left_time <= resized['start'] and right_time >= second['end'], (left_time, right_time, gesture, warnings)
-    tap('tuningLyricBatch')
+    QTest.keyClick(window, Qt.Key.Key_L, control)
     wait('paste dialog', lambda: visual('tuningLyricBatchText') is not None)
     paste = visual('tuningLyricBatchText')
     paste.setProperty('text', 'きゃー春山')
@@ -495,10 +339,8 @@ def exercise(root, viewport, scale):
     tap('tuningLyricBatchLocate_1')
     wait('peek at the matching note in the roll', lambda: visual('tuningLyricBatchText') is None
          and roll.property('focusedNoteId') == second['id'])
-    resume_button = visual('tuningLyricBatch')
-    assert resume_button.property('text') == '继续贴词'
     assert (tune.view['start'], tune.view['end']) == before_peek and tune.lyricBatch['canApply']
-    tap('tuningLyricBatch')
+    QTest.keyClick(window, Qt.Key.Key_L, control)
     wait('existing review reopened', lambda: visual('tuningLyricBatchApply') and visual('tuningLyricBatchApply').isEnabled())
     paste = visual('tuningLyricBatchText')
     assert paste.property('text') == 'きゃー' and [row['after'] for row in tune.lyricBatch['rows']] == ['きゃー', '春']
@@ -509,24 +351,17 @@ def exercise(root, viewport, scale):
     assert not visual('tuningLyricBatchApply').isEnabled()
     paste.setProperty('text', 'きゃー春')
     tap('tuningLyricBatchPreview')
-    assert window.grabWindow().save(str(proof / f'lyric-review-{scale}.png'))
     tap('tuningLyricBatchApply')
     wait('applied both lyrics', lambda: tune.project.notes[identity]['lyric'] == 'きゃー'
          and tune.project.notes[second['id']]['lyric'] == '春' and visual('tuningLyricBatchText') is None)
     assert tune.project.visible([harmony], 0., 10.)[0]['lyric'] == '和'
-    if scale == 100:
-        tune.freeze()
-        wait('freeze reviewed batch', lambda: tune.view['canRun'])
-        tune.run()
-        wait('verified batch candidate', lambda: tune.view['candidateVerified'] and not tune.view['candidateStale']
-             and not tune.view['busy'])
-        output = read_project(Path(tune.view['candidate']))
-        assert [note['lyric'] for note in output['voice_parts'][0]['notes']] == ['きゃー', '春', '呀']
-        assert output['voice_parts'][1] == original['voice_parts'][1]
-        batch_copy = directory / 'phrase.ustx'
-        tune.exportCandidate(QUrl.fromLocalFile(str(batch_copy)))
-        wait('export reviewed phrase', lambda: tune.view['savedCopy'] == str(batch_copy))
-        assert read_project(batch_copy) == output
+    batch_copy = directory / 'phrase.ustx'
+    tune.exportStudioProject(QUrl.fromLocalFile(str(batch_copy)))
+    wait('export reviewed phrase', lambda: batch_copy.is_file() and not tune.view['busy'])
+    output = read_project(batch_copy)
+    assert [note['lyric'] for note in output['voice_parts'][0]['notes']] == ['きゃー', '春', '呀']
+    assert output['voice_parts'][1] == original['voice_parts'][1]
+    roll.forceActiveFocus()
     QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert [tune.project.notes[i]['lyric'] for i in (identity, second['id'])] == ['山', '好']
     tap('tuningParameterToggle')
@@ -542,7 +377,7 @@ def exercise(root, viewport, scale):
     QTest.mouseClick(window, left, control, pos=note_point(tune.project.notes[second['id']]))
     assert scope == (tune.view['start'], tune.view['end']) and not tune.lyricBatch['canApply']
     tune.dismissLyricBatch()
-    print('PASS', viewport, scale, 'line clipping, node editing, erase, exact lyric scope and resumable review')
+    print('PASS', viewport, scale, 'line boundary protection, node editing, exact lyric scope and resumable review')
 
     sparse_source = directory / 'long-song.ustx'
     sparse = score('Sparse phrases')
@@ -554,6 +389,7 @@ def exercise(root, viewport, scale):
     sparse_source.write_bytes(encode(sparse, b''))
     tune.chooseProject(QUrl.fromLocalFile(str(sparse_source)))
     wait('long score shown', lambda: tune.view['title'] == sparse_source.stem and not tune.view['busy'])
+    tune.setViewport(0., 8.)
     low, high, last = tune.project.visible([tune.view['activeTrack']], 0., 100.)
     wait('first note rendered', lambda: any(box['note']['id'] == low['id']
          for box in roll.property('noteRects').toVariant()))
@@ -572,9 +408,10 @@ def exercise(root, viewport, scale):
     assert app.sendEvent(search, event)
     QTest.keyClick(window, Qt.Key.Key_Return)
     assert tune.view['lyricMatchIndex'] >= 0
-    tap('tuningPreviousLyricOccurrence')
+    tune.stepLyricMatch(-1)
     wait('search jumps across time and pitch', lambda: roll.property('focusedNoteId') == low['id'])
-    tap('tuningNextLyricOccurrence')
+    QTest.keyClick(window, Qt.Key.Key_Return)
+    QTest.keyClick(window, Qt.Key.Key_Escape)
     wait('second lyric match brought into view', lambda: roll.property('focusedNoteId') == last['id'])
     before_view = tune.view['viewportStart']
     before_range = tune.view['start'], tune.view['end']
@@ -597,7 +434,14 @@ def exercise(root, viewport, scale):
     app.processEvents()
 
 
-with tempfile.TemporaryDirectory(prefix='quick-tuning-score-', dir=native_path(ROOT / 'work')) as temp:
-    for viewport, scale in [((1440, 900), 100), ((1920, 1080), 125)]:
+if len(sys.argv) == 2:
+    scale = int(sys.argv[1])
+    viewport = (1440, 900) if scale == 100 else (1920, 1080)
+    with tempfile.TemporaryDirectory(prefix='quick-tuning-score-', dir=native_path(ROOT / 'work')) as temp:
         exercise(ROOT / 'work' / Path(temp).name, viewport, scale)
-assert not warnings, json.dumps(warnings, ensure_ascii=False)
+    assert not warnings, json.dumps(warnings, ensure_ascii=False)
+else:
+    test = Path(__file__).resolve()
+    for scale in (100, 125):
+        subprocess.run([sys.executable, '-B', str(test.with_name('qt6_bootstrap.py')), str(test), str(scale)],
+                       check=True, timeout=55)

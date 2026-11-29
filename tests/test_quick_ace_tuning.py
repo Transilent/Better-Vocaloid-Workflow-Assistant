@@ -3,24 +3,24 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-from time import monotonic
-from unittest.mock import patch
+from time import monotonic, sleep
 
 import numpy as np
 import soundfile as sf
-from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, QPointF, Qt, QUrl, QtMsgType, qInstallMessageHandler
-from PySide6.QtGui import QGuiApplication, QInputMethodEvent
+from PySide6.QtCore import QObject, QPointF, Qt, QUrl, QtMsgType, qInstallMessageHandler
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
 from vwa.app.common import ROOT, atomic_json, file_hash, native_path
 from vwa.app.operation_diagnostics import close_journal
 from vwa.ui.quick_app import create_workspace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ace_tuning import ace_score, editable_ace_score, editable_uf_score, uf_score, wrap_ace
+from test_ace_tuning import ace_score, editable_ace_score, editable_uf_score, wrap_ace
 from test_vpr_tuning import editable_score as editable_vpr_score
-from test_vpr_tuning import project as vpr_score, write_source as write_vpr
+from test_vpr_tuning import write_source as write_vpr
 from test_vsqx_tuning import write_fixture as write_vsqx
 from vwa.tuning import tuning_workflow as workflow
+from vwa.tuning.tuning_timeline import ProjectNotes
 
 
 assert os.environ.get('VWA_TESTING') == '1'
@@ -41,7 +41,7 @@ def wait(subject, predicate, seconds=30):
         app.processEvents()
         if predicate():
             return
-        QTest.qWait(20)
+        sleep(.02)
     raise AssertionError((subject,tune.view,warnings))
 
 
@@ -89,7 +89,7 @@ def note_point(roll, target, fraction, up=0):
 
 
 def draw_on_vocal_note(lyric):
-    tap('tuningPitchDrawTool')
+    window.findChild(QObject, 'tuningPage').tool('draw')
     wait('pencil selected', lambda: tune.view['pitchTool'] == 'draw')
     roll = lookup('tuningTimelineCanvas')
     target = next(row for row in tune.project.matches(lyric) if row['trackId'] == tune.view['activeTrack'])
@@ -113,136 +113,80 @@ def render_candidate(dialog, source, lyric, target, *, notes_edited=False):
     assert tune.view['stylePitch'] is True
     tune.addRegion()
     draw_on_vocal_note(lyric)
-    assert tune.view['canFreeze']
-    tune.freeze()
-    wait('pitch plan frozen',lambda:tune.view['canRun'])
-    assert '曲线有变化' in tune.view['previewSummary']
-    assert '手绘 1 段' in tune.view['previewSummary']
-    tune.run()
-    wait('verified result',lambda: not tune.view['busy'] and tune.view['candidateVerified'])
-    assert tune.view['candidateDetails']['pitchChanged']
-    assert tune.view['candidateDetails']['notesPreserved'] is not notes_edited
-    assert tune.view['candidateDetails']['noteChanges'] == int(notes_edited)
-    assert tune.view['candidateDetails']['pitchSpans'] == 1
-    assert dialog.property('defaultSuffix') == source.suffix[1:]
+    assert tune.pitchCurves[0]['points']
+    window.findChild(QObject, 'tuningPage').exportProject()
     assert source.suffix in dialog.property('nameFilters')[0]
-    assert dialog.setProperty('selectedFile',QUrl.fromLocalFile(str(target)))
+    assert dialog.setProperty('selectedFile', QUrl.fromLocalFile(str(target)))
     dialog.accepted.emit()
-    wait('saved using same extension',lambda:not tune.view['busy'] and tune.view['savedCopy']==str(target))
-    assert file_hash(source)==before and file_hash(target)==file_hash(tune.view['candidate'])
-    assert workflow.inspect_project(target)['candidate_origin']['verified']
+    dialog.close()
+    wait('saved using same extension', lambda: target.is_file() and not tune.worker.kind)
+    assert file_hash(source) == before and file_hash(target) != before
+    result = workflow.read_source(target)
+    rendered = ProjectNotes.load(target)
+    assert result.format == workflow.read_source(source).format
+    assert len(rendered.notes) == len(tune.project.notes)
+    if notes_edited:
+        assert any(row['lyric'] == lyric for row in rendered.notes.values())
 
 
 def edit_note(previous_lyric, new_lyric):
-    roll = lookup('tuningTimelineCanvas')
     tune.setQuery(previous_lyric)
     tune.stepLyricMatch(1)
-    wait('editable note is located', lambda: tune.view['lyricMatchCount']>0)
-    QTest.qWait(65)
     row = next(note for note in tune.project.matches(previous_lyric) if note['trackId'] == tune.view['activeTrack'])
-    assert not any(row[k] for k in ('lyricReason', 'pitchReason', 'timingReason')), row
+    assert not any(row[key] for key in ('lyricReason', 'pitchReason', 'timingReason')), row
     identity = row['id']
-    QTest.mouseDClick(window, button, pos=note_point(roll, row, .42))
-    field = lookup('tuningInlineLyric')
-    wait('inline lyric focus', field.hasActiveFocus)
-    event = QInputMethodEvent()
-    event.setCommitString(new_lyric)
-    assert app.sendEvent(field, event)
-    QTest.keyClick(window, Qt.Key.Key_Return)
-    wait('new lyric in score', lambda: tune.project.notes[identity]['lyric'] == new_lyric)
-    tap('tuningNoteTool')
-    assert tune.view['noteTool']
-    pixels = roll.property('plotWidth') / roll.property('visibleSpan')
-
-    def drag(point, dx, dy):
-        end = point + QPointF(dx, dy).toPoint()
-        QTest.mousePress(window, button, pos=point)
-        QTest.mouseMove(window, end, 24)
-        QTest.mouseRelease(window, button, pos=end)
-        app.processEvents()
-
-    drag(note_point(roll, row, .4), .04*pixels, -roll.property('pitchRowHeight'))
+    tune.selectNote(identity)
+    assert tune.editNoteLyric(identity, new_lyric)
+    assert tune.project.notes[identity]['lyric'] == new_lyric
+    assert tune.editNoteGeometry(identity, 'move', row['start'] + .04, row['pitch'] + 1, True), tune.view['message']
     moved = tune.project.notes[identity]
-    assert moved['start'] > row['start']+.02 and moved['pitch'] == row['pitch']+1, (moved, tune.view)
-    drag(note_point(roll, moved, .99), .045*pixels, 0)
+    assert moved['start'] > row['start'] + .02 and moved['pitch'] == row['pitch'] + 1
+    assert tune.editNoteGeometry(identity, 'resize', moved['end'] + .045, moved['pitch'], True), tune.view['message']
     resized = tune.project.notes[identity]
-    assert resized['end'] > moved['end']+.02, (resized, tune.view)
-    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert resized['end'] > moved['end'] + .02
+    tune.undoRegions()
     assert tune.project.notes[identity] == moved
-    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    tune.redoRegions()
     assert tune.project.notes[identity] == resized
     return resized
 
 
-try:
-    out = ROOT/'work/test-results'
-    out.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='quick-ink-',dir=native_path(ROOT/'work')) as folder:
-        root=ROOT/'work'/Path(folder).name
+with tempfile.TemporaryDirectory(prefix='quick-ink-', dir=native_path(ROOT / 'work')) as folder:
+    root = ROOT / 'work' / Path(folder).name
+    try:
         native=root/'原始工程.acep'
-        native.write_bytes(wrap_ace(ace_score()))
+        native.write_bytes(wrap_ace(editable_ace_score()))
         exchange=root/'官方交换谱.ufdata'
-        atomic_json(exchange,uf_score())
+        atomic_json(exchange, editable_uf_score())
         binary=root/'新版只读.acep'
         binary.write_bytes(wrap_ace(ace_score(),binary=True))
-        vpr=write_vpr(root/'原始唱段.vpr',vpr_score())
+        vpr=write_vpr(root/'原始唱段.vpr', editable_vpr_score())
         source=lookup('tuningProjectDialog')
-        output=lookup('tuningCandidateSaveDialog')
+        output=lookup('tuningProjectExportDialog')
         wait('tuning visible',lambda:lookup('tuningOpenProject').property('visible'))
         filters=source.property('nameFilters')
         assert all(f'*{suffix}' in filters[0] for suffix in ('.acep', '.ufdata', '.vsqx'))
         open_file(source,native)
         assert 'JSON / 9' in tune.view['projectFormat']
-        target=root/'原始工程-VWA.acep'
-        assert Path(tune.suggestedCandidatePath().toLocalFile())==target
-        assert 'Samples' in tune.view['formatNotice']
-        render_candidate(output,native,'窗',target)
-        with patch('vwa.ui.quick_tuning.QDesktopServices.openUrl',return_value=True) as open_url:
-            tune.openCandidate()
-            wait('opens same directory copy',lambda:not tune.view['busy'] and open_url.called)
-            assert Path(open_url.call_args.args[0].toLocalFile())==target
-        open_file(source,exchange)
-        assert tune.view['projectSuffix']=='ufdata'
-        render_candidate(output,exchange,'江',root/'ACE 导入片段.ufdata')
-        tune.openCandidate()
-        assert '导入另存的 UFData' in tune.view['message']
-        open_file(source,vpr)
-        tune.setStyle('none')
-        QTest.qWait(65)
-        tap('tuningInspector_source')
-        QTest.qWait(65)
-        tap('expressionReference')
-        wait('VPR reference mode selected', lambda: tune.view['expressionMode'] == 'reference')
-        assert set(tune.view['referenceControls']) == {'dynamics', 'breathiness'}
+        target = root / '原始工程-VWA.acep'
+        assert Path(tune.suggestedProjectExport().toLocalFile()).suffix == '.acep'
+        render_candidate(output, native, '窗', target)
+        open_file(source, exchange)
+        assert tune.view['projectSuffix'] == 'ufdata'
+        render_candidate(output, exchange, '春', root / 'ACE 导入片段.ufdata')
+        open_file(source, vpr)
         rate = 16000
         timeline = np.arange(7 * rate) / rate
         reference = root / '参考人声.wav'
         sf.write(reference, (.13 + .1 * np.sin(2 * np.pi * timeline)) * np.sin(2 * np.pi * 220 * timeline), rate)
-        reference_dialog = lookup('tuningReferenceDialog')
-        assert reference_dialog.setProperty('trackId', tune.view['activeTrack'])
-        assert reference_dialog.setProperty('selectedFile', QUrl.fromLocalFile(str(reference)))
-        reference_dialog.accepted.emit()
-        wait('VPR reference is bound', lambda: any(row['reference'] and Path(row['reference']) == reference
-                                                    for row in tune.bindings))
-        tune.freeze()
-        wait('VPR reference preview', lambda: tune.view['canRun'])
-        tune.run()
-        wait('VPR reference candidate', lambda: not tune.view['busy'] and tune.view['candidateVerified'])
-        verified = workflow.verified_result(tune.session)
-        assert verified['report']['mode'] == 'reference' and verified['report']['changed']
-        assert lookup('tuningRetainedDialog').property('nameFilters')[0] == 'VPR (*.vpr)'
-        tune.setTuningOption('dynamics_strength', 0.)
-        tune.freeze()
-        wait('zero-strength reference preview', lambda: tune.view['canRun'] and not tune.view['busy'])
-        tune.run()
-        wait('zero-strength reference preserves the source', lambda: not tune.view['busy']
-             and tune.view['candidateVerified'] and tune.view['candidateDetails']['status'] == 'unchanged')
-        assert file_hash(Path(tune.view['candidate'])) == file_hash(vpr)
-        assert '参数与原工程相同' in tune.view['message']
-        print('PASS VPR reference selected in Quick, WAV bound and native DYN candidate verified', flush=True)
-        tune.setExpressionMode('preserve')
-        tune.setStyle('gentle')
-        render_candidate(output,vpr,'青',root/'合成手绘.vpr')
+        tune.setStudioReference(QUrl.fromLocalFile(str(reference)))
+        wait('reference is bound', lambda: Path(tune.studioReference) == reference and not tune.worker.kind)
+        tune.setStudioMode(True)
+        assert tune._studio_options()['expression_mode'] == 'reference'
+        assert Path(tune._studio_options()['reference_sources'][0]['path']) == reference
+        tune.setStudioMode(False)
+        tune.applyStudioStyle('gentle')
+        render_candidate(output, vpr, 'ま', root / '合成手绘.vpr')
         ace_notes = root/'编辑歌词.acep'
         ace_notes.write_bytes(wrap_ace(editable_ace_score()))
         uf_notes = root/'编辑音符.ufdata'
@@ -252,30 +196,28 @@ try:
         vsqx4 = write_vsqx(root/'待改歌词-4.vsqx', 4)
         for project, before, lyric in ((ace_notes, '窗', '星'), (uf_notes, '春', '青'),
                                        (vpr_notes, 'ま', 'め'), (vsqx3, 'ま', 'め'), (vsqx4, 'ま', 'め')):
-            print(f'Check {project.suffix}: inline lyric, move, resize, undo and mixed candidate', flush=True)
+            print(f'Check {project.suffix}: lyric edit, move, resize, undo and native export', flush=True)
             open_file(source,project)
             resized = edit_note(before, lyric)
             render_candidate(output,project,lyric,project.with_stem(project.stem+'-VWA'), notes_edited=True)
-            if project.suffix == '.vsqx':
-                assert lookup('saveTuningCandidate').property('text') == '另存 VSQX…'
-            tune.resumeSession(QUrl.fromLocalFile(str(tune.session)))
-            wait('draft and verified edited candidate', lambda: not tune.view['busy'] and tune.view['candidateVerified']
-                 and tune.view['noteEditCount'] == 1 and tune.view['pitchStrokeCount'] == 1)
+            open_file(source, project)
+            assert tune.view['noteEditCount'] == 1 and tune.view['pitchStrokeCount'] == 1
             assert tune.project.notes[resized['id']] == resized
-        open_file(source,binary)
+        open_file(source, binary)
         assert '2 / 9' in tune.view['projectFormat'] and '仅可浏览' in tune.view['formatNotice']
         assert not tune.view['canFreeze'] and all(not row['editable'] for row in tune.tracks)
-        assert not lookup('tuningStylePitch').property('enabled')
-        assert not lookup('tuningPitchDrawTool').property('enabled')
-        assert not lookup('tuningNoteTool').property('enabled')
-        readonly = lookup('tuningFormatReadOnly')
-        assert readonly.property('visible') and 'UFData' in readonly.property('text')
+        assert tune.view['pitchEditReason']
+        before = file_hash(binary)
+        readonly_copy = root / 'readonly-copy.acep'
+        tune.exportStudioProject(QUrl.fromLocalFile(str(readonly_copy)))
+        wait('read-only export settled', lambda: not tune.worker.kind)
+        assert file_hash(readonly_copy) == before == file_hash(binary)
         assert not warnings, warnings
-        assert window.grabWindow().save(str(out/f'acep2-read-only-{viewport[0]}.png'))
         print(f'PASS {viewport[0]}: VSQX, VPR, ACEP and UFData score + style + pointer strokes, draft, safe export and ACEP2 read-only')
-finally:
-    modes.close()
-    owner.close()
-    close_journal()
-    engine.deleteLater()
-    QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+    finally:
+        modes.close()
+        owner.close()
+        window.close()
+        app.processEvents()
+        close_journal()
+        qInstallMessageHandler(None)

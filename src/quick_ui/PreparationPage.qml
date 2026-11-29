@@ -502,6 +502,7 @@ Rectangle {
                         Action {
                             quiet: true; leadingGlyph: "search"
                             enabled: !page.locked
+                            objectName: "searchPreparationLyrics"
                             text: page.t("搜网易云歌词")
                             onClicked: {
                                 page.showReference = true

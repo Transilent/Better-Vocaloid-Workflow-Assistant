@@ -15,7 +15,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, Qt, Q
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from vwa.state.project_state import read_preparation_status
+from vwa.state.project_state import read_preparation_status, update_project
 from vwa.preparation import artifact_cache
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config, native_path
 from vwa.preparation import lyrics_sources
@@ -35,7 +35,7 @@ warnings = []
 qInstallMessageHandler(lambda kind, _ctx, message: warnings.append(message)
                        if kind in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg) else None)
 engine, window, bridge, modes = create_workspace(app, viewport=(1440, 900), scale=100)
-sources, video, support = bridge.preparationSources, bridge.video, bridge.support
+sources, video, support = bridge.preparationSources, bridge.delivery, bridge.support
 jobs = ROOT / 'jobs'
 jobs.mkdir(exist_ok=True)
 
@@ -60,12 +60,6 @@ def wait(label, predicate, timeout=16):
 
 
 def item(name):
-    stack = [window.contentItem()]
-    while stack:
-        node = stack.pop()
-        if node.objectName() == name:
-            return node
-        stack.extend(node.childItems())
     node = window.findChild(QObject, name)
     assert node is not None, name
     return node
@@ -130,7 +124,7 @@ try:
         bridge.setPreparationField('backing_lyrics', '和声原文')
         bridge.setPreparationField('lyrics_lookup', '测试曲')
         with patch.object(lyrics_sources, 'search', return_value=song_rows) as search:
-            click('browseNeteaseVersions')
+            click('searchPreparationLyrics')
             wait('the main NetEase field searches a title and shows both versions',
                  lambda: len(sources.view['songs']) == 2)
             search.assert_called_once_with('测试曲')
@@ -158,98 +152,71 @@ try:
               and bridge.state.draft.lyric_reference['origin']['song_id'] == '456'
               and bridge.state.draft.view['backing_lyrics'] == '和声原文')
 
-        main_lookup = item('neteaseSong')
-        bridge.setPreparationField('lyrics_lookup', 'https://music.163.com/#/song?id=123')
-        main_lookup.forceActiveFocus()
+        assert QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'open')
+        settle()
+        lookup = item('neteaseSearchQuery')
+        lookup.setProperty('text', 'https://music.163.com/#/song?id=123')
+        lookup.forceActiveFocus()
         original = lyrics_sources.LyricReference('另一版本', [Cue(1, 2, '另一版本')],
                 {'provider': 'netease', 'song_id': '123', 'format': 'lrc'})
         with patch.object(lyrics_sources, 'fetch', return_value=original) as fetch:
             QTest.keyClick(window, Qt.Key.Key_Return)
-            wait('Enter on a song link previews it without reusing earlier results',
+            wait('a song link previews without reusing earlier results',
                  lambda: not sources.view['busy'] and sources.view['previewId'] == '123'
-                 and not sources.view['songs'] and item('applyNeteaseLyrics').property('enabled'))
+                 and not sources.view['songs'] and sources.view['canApply'])
             fetch.assert_called_once_with('123')
-            check('previewing the link does not replace the applied lyrics', bridge.state.draft.view['lyrics'] == '春风')
+            check('second version is shown independently', item('neteaseLyricsPreview').property('text') == '另一版本')
+            check('previewing does not replace applied lyrics', bridge.state.draft.view['lyrics'] == '春风')
         QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'close')
-        settle()
-
-        bridge.openSubtitleTool()
-        click('importSubtitleNetease')
-        subtitle_sources = item('subtitleSourcesDialog')
-        subtitle_sources.findChild(QObject, 'neteaseSearchQuery').setProperty('text', '456')
-        with patch.object(lyrics_sources, 'fetch', return_value=ref):
-            assert QMetaObject.invokeMethod(subtitle_sources.findChild(QObject, 'searchNeteaseVersions'), 'click')
-            wait('subtitle mode previews the same provider independently', lambda: sources.view['canApply'])
-            assert QMetaObject.invokeMethod(subtitle_sources.findChild(QObject, 'applyNeteaseLyrics'), 'click')
-        check('using NetEase for subtitles does not change preparation',
-              bridge.subtitles.view['sourceKind'] == 'netease'
-              and bridge.state.draft.lyric_reference['origin']['song_id'] == '456'
-              and bridge.state.draft.view['backing_lyrics'] == '和声原文')
-        QMetaObject.invokeMethod(item('subtitleDialog'), 'close')
-        settle()
 
         bridge.setPreparationField('target', 'midi')
         bridge.setPreparationField('midi_backend', 'v1')
         bridge.setPreparationField('alignment_engine', 'tifa')
-        click('checkPreparationComponents')
-        wait('selected missing prerequisite is reported before task creation',
-             lambda: not sources.view['busy'] and any('Vocal2Midi 2.0' in value for value in sources.view['issues']))
-        QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'close')
+        sources.checkComponents()
+        wait('missing prerequisite is reported without creating a task',
+             lambda: not sources.view['busy'] and any('Vocal2Midi 2.0' in issue for issue in sources.view['issues']))
         bridge.setPreparationField('alignment_engine', 'hfa')
         bridge.setPreparationField('voice_mode', 'single')
+        bridge.setPreparationField('separator_model', 'dual')
         bridge.setPreparationField('target', 'separation')
         bridge.setPreparationField('input_mode', 'bilibili')
         bridge.setPreparationField('source', bv)
         bridge.setPreparationField('output_directory', str(private))
-        settle()
-        click('bilibiliDownloadOptions')
-        wait('Bilibili settings load from local config', lambda: sources.view['networkLoaded'] and not sources.view['busy'])
+        sources.refreshDownloadSettings()
+        wait('Bilibili settings load locally', lambda: sources.view['networkLoaded'] and not sources.view['busy'])
         sources.saveDownloadSettings(False, 22, 2)
-        wait('Bilibili settings persist through the shared service',
-             lambda: not sources.view['busy'] and sources.view['network']['timeout'] == 22)
-        click('findReusableBilibiliDownload')
-        wait('same-BV lookup reads real acquisition receipts',
+        wait('Bilibili settings persist', lambda: not sources.view['busy'] and sources.view['network']['timeout'] == 22)
+        sources.findDownloads()
+        wait('same-BV lookup reads acquisition receipts',
              lambda: not sources.view['busy'] and any(Path(row['job']) == job for row in sources.view['downloads']))
-        check('same-BV source can be explicitly selected', sources.selectDownload(str(job)))
+        check('same-BV source can be selected', sources.selectDownload(str(job)))
         reused = preparation_commands.create_from_draft(bridge.state.draft, reuse_job=sources.reusable_job())
-        check('new task receives byte-identical original video with no network',
+        check('new song receives the original video without downloading',
               file_hash(reused / 'video/source.mp4') == file_hash(source)
               and read_preparation_status(reused)['steps']['download']['state'] == 'done')
-        QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'close')
 
+        update_project(job, {'source': {'media_path': str(source), 'origin_ref': request['url']},
+                             'mixdown': {'last_export_path': str(mix)}})
+        bridge.songs._set_job(job, persist=False)
         bridge.navigate('video_mixdown')
-        settle()
-        click('videoTaskInputsToggle')
-        item('videoSourceIdentity').setProperty('text', bv)
-        click('videoFindTask')
-        wait('video page finds the exact BV task without network',
-             lambda: not bridge.workBusy and any(Path(row['jobId']) == job for row in video.view['taskChoices']))
-        video.restoreTask(str(job), 'BV1Other0001')
-        wait('wrong BV cannot replace current inputs', lambda: not bridge.workBusy and video.view['state'] == 'failed')
-        video.restoreTask(str(job), bv)
-        wait('restore revalidates original video and bound Mixdown',
-             lambda: not bridge.workBusy and video.view['sourceVideo'] == str(source))
-        check('video pins both artifacts and displays exact BV',
-              video.view['sourceBv'] == bv and video.view['mixdown'] == str(mix) and video.view['canRender'])
-        changed_info = {'kind': 'bilibili', 'bvid': 'BV1Other0001', 'title': 'changed'}
-        atomic_json(job / 'source-info.json', changed_info)
-        video.analyze()
-        wait('changed task source cannot silently render', lambda: not bridge.workBusy and video.view['state'] == 'failed')
+        wait('Delivery probe completed', lambda: not video.view['busy'] and video.view['video_info'])
+        check('Delivery uses the exact selected song, original video and mix',
+              video.view['reference_bv'] == bv and video.view['video_path'] == str(source)
+              and video.view['mix_audio_path'] == str(mix) and item('deliveryExportMp4').isEnabled())
 
-        bridge.navigate('updates')
-        settle()
-        click('settingsCategory_storage')
         cache = private / 'cache/numba'
         cache.mkdir(parents=True)
         (cache / 'small.tmp').write_bytes(b'known disposable fixture')
         protected = private / 'cache/accounts/session-fixture.json'
         atomic_json(protected, {'safe': True})
         with patch.object(storage, 'ROOT', private), patch.object(quick_support, 'ROOT', private):
-            click('scanStorage')
+            bridge.openSettingsTab('storage')
+            support.refreshStorage()
             wait('storage scan finds real disposable bytes',
                  lambda: not support.storage['busy'] and any(Path(row['path']) == cache for row in support.storage['rows']))
+            check('storage pane is visible', item('settingsStorage').isVisible())
             support.cleanStorage([str(cache), str(protected)])
-            wait('cleanup rejects anything outside the verified candidates',
+            wait('cleanup rejects paths outside verified candidates',
                  lambda: not support.storage['busy'] and bool(support.storage['error']))
             check('rejected multi-item cleanup preserves all files', cache.is_dir() and protected.is_file())
             support.cleanStorage([str(cache)])
@@ -257,8 +224,9 @@ try:
             check('protected account file remains untouched', protected.is_file() and support.storage['freed'] > 0)
 
         support._preset_library = PresetStore(private / 'presets')
-        click('settingsCategory_presets')
-        click('refreshPresetLibrary')
+        bridge.openSettingsTab('general')
+        settle()
+        click('settingsPresetLibraryButton')
         wait('settings loads the shared built-in library', lambda: support.presetLibrary['loaded']
              and any(row['builtin'] for row in support.presetLibrary['entries']))
         original = next(entry for entry in support.presetLibrary['entries'] if entry['builtin'])

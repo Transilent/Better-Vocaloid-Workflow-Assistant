@@ -168,7 +168,7 @@ def build_pack(job, draft, stop):
             shutil.copy2(cover, image)
         else:
             image = contents / 'cover.jpg'
-            extract_cover(video, image, 0)
+            extract_cover(video, image, 0, require_audio=False)
         if draft['platform'] == 'bilibili':
             prepare_bilibili_covers(contents, image=image, named_variants=True)
         (contents / '发布文案.txt').write_text(publication_text(draft) + '\n', encoding='utf-8-sig')
