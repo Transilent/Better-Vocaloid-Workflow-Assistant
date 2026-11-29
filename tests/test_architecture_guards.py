@@ -200,7 +200,6 @@ LEGACY_FILE_LINE_CEILINGS = {
     'quick_ui/MixdownPage.qml': 3055,
     'quick_ui/PreparationPage.qml': 2249,
     'quick_ui/ProjectConvertPage.qml': 854,
-    'quick_ui/ResultsPage.qml': 2537,
     'quick_ui/TuningPage.qml': 1850,
     'quick_ui/TuningTimeline.qml': 1783,
     'quick_ui/WorkshopStylePane.qml': 888,

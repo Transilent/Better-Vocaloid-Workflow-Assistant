@@ -506,6 +506,19 @@ def _historical_rows(job, rows, check):
     return history
 
 
+def _creator_error(state, status):
+    if state == 'interrupted':
+        return tr('上次处理未完成，可以接着处理。')
+    if state != 'failed':
+        return ''
+    error = str(status.get('error') or '').casefold()
+    if any(word in error for word in ('timeout', 'network', '网络', '下载', '连接')):
+        return tr('下载未完成。请检查网络，或在设置里切换镜像源后重试。')
+    if any(word in error for word in ('disk full', '空间不足', '磁盘空间')):
+        return tr('磁盘空间不足。请清理中间缓存，或选择空间更充足的输出目录。')
+    return tr('上次处理未完成。请确认素材仍在原处，再试一次；可打开日志查看详情。')
+
+
 def detail(job, check=None, *, include_history=False):
     """Inspect one registered task and return its result/action projection.
 
@@ -572,6 +585,7 @@ def detail(job, check=None, *, include_history=False):
         'state': state,
         'statusText': status_text,
         'nextAction': _next_text(action),
+        'creatorError': _creator_error(state, row['status']),
         'canResume': not locked and not error_message and action in _RESUMABLE_ACTIONS,
         'canReprocess': not locked and known_state and row['request'].get('source_kind') in ('local', 'bilibili'),
         'canDispatch': not locked and not error_message and bool(delivery),

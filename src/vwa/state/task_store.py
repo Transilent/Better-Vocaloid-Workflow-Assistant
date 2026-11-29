@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import shutil
 from pathlib import Path
 from vwa.app.common import ROOT, atomic_json, job_directories, app_path, workspace_state, exclusive_sidecar
@@ -42,7 +43,14 @@ def _metadata_row(path, modified):
     project = read_project(path)
     if not request and not (path / PROJECT_FILE).exists():
         return None
+    source_ref = str(project.get('source', {}).get('origin_ref') or '')
+    if not request.get('bv') and re.search(r'(?<![\w])BV[0-9A-Za-z]+', source_ref, flags=re.I):
+        request['bv'] = source_ref
     status = read_preparation_status(path)
+    if not status:
+        state = project['preparation'].get('status')
+        state = 'done' if state == 'completed' else 'failed' if state == 'error' else state
+        status = {'state': state} if state and state != 'idle' else {}
     title = project['title']
     return {'title': str(title or request.get('bv') or path.name), 'request': request, 'status': status,
             'created': request.get('created_at') or path.name.split('_')[-1], 'modified': modified}

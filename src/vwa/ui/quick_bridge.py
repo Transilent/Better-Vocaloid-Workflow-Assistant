@@ -386,6 +386,11 @@ class QuickBridge(QObject):
         return panel
 
     @cached_property
+    def _history(self):
+        from vwa.ui.quick_history import QuickHistory
+        return QuickHistory(self)
+
+    @cached_property
     def _delivery(self):
         from vwa.ui.quick_delivery import QuickDelivery
         return QuickDelivery(self, self._work)
@@ -674,6 +679,8 @@ class QuickBridge(QObject):
     def mixdown(self): return self._mixdown
     @Property(QObject, constant=True)
     def chorus(self): return self._chorus
+    @Property(QObject, constant=True)
+    def history(self): return self._history
     @Property(QObject, constant=True)
     def delivery(self): return self._delivery
     @Property(QObject, constant=True)
@@ -2224,6 +2231,8 @@ class QuickBridge(QObject):
         self._operation_timer.stop()
         if (delivery := self.loaded_panel('delivery')) is not None:
             delivery.flush()
+        if (history := self.loaded_panel('history')) is not None:
+            history.close()
         self._songs.close()
         if (support := self.loaded_panel('support')) is not None:
             support.close()

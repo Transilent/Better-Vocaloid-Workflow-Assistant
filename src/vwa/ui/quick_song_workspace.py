@@ -89,6 +89,19 @@ def _song_files(job, project):
             for key, label in STAGE_LABELS if grouped[key] or key in PIPELINE_STAGES]
 
 
+def file_action(action, raw_path):
+    path = Path(raw_path)
+    if action == 'copy':
+        QGuiApplication.clipboard().setText(str(path))
+    elif action == 'reveal' and os.name == 'nt':
+        try:
+            subprocess.Popen(['explorer.exe', '/select,', str(path)])
+        except OSError:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+    elif action in ('open', 'reveal'):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if action == 'open' else path.parent)))
+
+
 class QuickSongWorkspace(QObject):
     changed = Signal()
     recentChanged = Signal()
@@ -295,17 +308,19 @@ class QuickSongWorkspace(QObject):
             return
         self._edit_links(lambda rows: sorted(paths - {row.get('path') for row in rows}))
 
-    def _edit_links(self, edit, *, remove=False):
+    def _edit_links(self, edit, *, remove=False, job=None):
+        job = job or self._job
         try:
-            document = resolve_paths(self._job, read_project(self._job))
+            document = resolve_paths(job, read_project(job))
             rows = [row for row in document.get('linked_external_files', []) if isinstance(row, dict)]
             selected = edit(rows)
             if remove:
                 rows = [row for row in rows if row.get('path') not in selected]
             else:
                 rows.extend({'path': path} for path in selected)
-            update_project(self._job, {'linked_external_files': rows})
-            self._refresh_files()
+            update_project(job, {'linked_external_files': rows})
+            if job == self._job:
+                self._refresh_files()
         except (OSError, ValueError) as error:
             self.bridge.pushToast(str(error), 'warning')
 
@@ -318,16 +333,7 @@ class QuickSongWorkspace(QObject):
     def fileAction(self, action, raw_path):
         if not any(row['path'] == raw_path for group in self._files for row in group['files']):
             return
-        path = Path(raw_path)
-        if action == 'copy':
-            QGuiApplication.clipboard().setText(str(path))
-        elif action == 'reveal' and os.name == 'nt':
-            try:
-                subprocess.Popen(['explorer.exe', '/select,', str(path)])
-            except OSError:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
-        elif action in ('open', 'reveal'):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if action == 'open' else path.parent)))
+        file_action(action, raw_path)
 
     def close(self):
         self._file_timer.stop()

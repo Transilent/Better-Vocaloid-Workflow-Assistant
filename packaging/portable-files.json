@@ -302,6 +302,10 @@
       "source": "src/vwa/ui/quick_delivery.py"
     },
     {
+      "file": "src/vwa/ui/quick_history.py",
+      "source": "src/vwa/ui/quick_history.py"
+    },
+    {
       "file": "src/vwa/tuning/tuning_timeline.py",
       "source": "src/vwa/tuning/tuning_timeline.py"
     },

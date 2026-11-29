@@ -125,6 +125,7 @@
     "src/quick_ui/TuningViewportStrip.qml",
     "src/quick_ui/DeliveryPage.qml",
     "src/vwa/ui/quick_delivery.py",
+    "src/vwa/ui/quick_history.py",
     "src/quick_ui/UiToastStack.qml",
     "src/quick_ui/RecoveryBanner.qml",
     "src/quick_ui/GlobalDropOverlay.qml",

@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,7 +11,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 from vwa.app import i18n
-from vwa.ui import quick_results
+from vwa.ui import quick_results, quick_history
+from vwa.state.project_state import update_project
 from vwa.state import task_contract
 from vwa.state import task_store
 from vwa.ui.quick_bridge import QuickBridge, _task_reference_groups
@@ -127,11 +129,35 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-task-safety-') 
         assert after_vsqx['bindings']['project']['path'] == str(vsqx.resolve())
         assert ustx.is_file() and vsqx.is_file()
 
-qml = (APP / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
-assert 'readonly property bool mutationIdle' in qml
-assert 'taskBlockReason' in qml
-assert '编辑器工程 (*.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)' in qml
-assert 'inspectTaskProgress' in qml and 'reprocessSelectedTask' in qml
+    analysis = job_b / 'cache/analysis/feature.npz'
+    analysis.parent.mkdir(parents=True)
+    analysis.write_bytes(b'cache')
+    delivery = job_b / 'delivery/finished.mp4'
+    delivery.parent.mkdir()
+    delivery.write_bytes(b'final')
+    referenced = job_b / 'temp/reference.wav'
+    referenced.parent.mkdir()
+    referenced.write_bytes(b'keep')
+    update_project(job_b, {'delivery': {'last_mp4_path': str(delivery)}})
+    update_project(job_a, {'linked_external_files': [{'path': str(referenced)}]})
+    with patch.object(task_store, 'job_directories', return_value=[job_a, job_b, job_c]), \
+            patch.object(quick_history, 'job_directories', return_value=[job_a, job_b, job_c]):
+        sizes = quick_history._sizes([job_a, job_b, job_c], Event())
+        assert sizes[str(job_b)]['cache'] == len(b'cache'), sizes
+        assert sizes[str(job_b)]['bytes'] > sizes[str(job_b)]['cache']
+        quick_history.clear_projects([str(job_b)], True, Event())
+        assert not analysis.exists()
+        assert delivery.read_bytes() == b'final' and referenced.read_bytes() == b'keep'
+        try:
+            quick_history.clear_projects([str(job_b)], False, Event())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('protected cross-song file would have been removed')
+        assert job_b.exists()
+        quick_history.clear_projects([str(job_c)], False, Event())
+        assert not job_c.exists()
+
 assert callable(getattr(QuickBridge, '_schedule_task_safety', None))
 assert callable(getattr(QuickBridge, '_hold_tuning_handoff_lock', None))
 # Verify subtitle_drafts safety group behavior directly instead of grepping private field names.

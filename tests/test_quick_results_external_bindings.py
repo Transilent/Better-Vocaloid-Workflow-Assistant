@@ -145,13 +145,10 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-results-binding
 
 
 qml = (APP / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
-assert 'registerSelectedTaskFile(' in qml
-assert 'unlinkSelectedTaskBinding(' in qml
-assert 'rebuildSelectedTaskArtifacts(' in qml
-assert 'objectName: "registerTaskProject"' in qml
-assert 'objectName: "registerTaskMixdown"' in qml
-assert 'objectName: "rebuildTaskArtifacts"' in qml
-assert '取消登记和重建只修改任务记录' in qml
-assert '外部文件未被修改' not in qml
+assert 'history.link(selectedFile, job)' in qml
+assert 'fileAction("unlink", fileLine.modelData.path)' in qml
+assert '移除关联（不删原文件）' in qml
+for retired in ('registerSelectedTaskFile(', 'unlinkSelectedTaskBinding(', 'rebuildSelectedTaskArtifacts('):
+    assert retired not in qml
 
 print('PASS: synthetic Quick SVP/Mixdown registration, revision CAS, unlink and rebuild preserve external files')

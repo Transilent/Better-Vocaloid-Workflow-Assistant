@@ -149,10 +149,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-results-') as t
                 raise AssertionError('Invalid or cancelled detail request was accepted')
 
 qml = (APP / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
-assert qml.count('property string expectedJobId: ""') == 2
-assert 'renameSelectedTask(text.trim(), renameDialog.expectedJobId)' in qml
-assert 'renameSelectedTask(renameField.text.trim(), renameDialog.expectedJobId)' in qml
-assert 'deleteSelectedTask(deleteDialog.expectedJobId)' in qml
-assert 'openArtifact(artifactRow.modelData.id)' in qml
+assert 'page.history.rename(job, renameField.text.trim())' in qml
+assert 'history.clear(cleanup.paths, cleanup.cacheOnly)' in qml
+assert 'acknowledge.checked' in qml
+assert 'fileAction("open", fileLine.modelData.path)' in qml
 
 print('PASS: stable task IDs, query metadata, artifacts, recovery, locks, rename and delete')
