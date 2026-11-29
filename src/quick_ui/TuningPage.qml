@@ -34,7 +34,7 @@ Rectangle {
     property bool searchOpen: false
     property var issues: []
     property bool referenceMode: view.expressionMode === "reference"
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
     Component.onCompleted: controller.activateStudio()
 

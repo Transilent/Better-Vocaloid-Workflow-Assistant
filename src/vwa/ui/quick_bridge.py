@@ -277,6 +277,11 @@ class QuickBridge(QObject):
         labels = {value: label for label, value in update_source_options()}
         return tr(labels.get(self.state.default_source, '自动选择'))
 
+    @Property('QVariantMap', notify=selectionChanged)
+    def componentHardware(self):
+        row = next((row for row in self.state.rows if row['id'] == 'roformer_onnx'), {})
+        return dict((row.get('health') or {}).get('recommendation') or {})
+
     @Property('QVariantList', notify=selectionChanged)
     def componentCards(self):
         rows = []

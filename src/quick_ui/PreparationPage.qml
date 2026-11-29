@@ -30,7 +30,7 @@ Rectangle {
     property bool showHarmony: false
     property bool showStems: false
     property string stemKey: "lead"
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
 
     function t(text) { return controller.text(text) }
@@ -137,6 +137,7 @@ Rectangle {
         }
         Flickable {
             id: scroll
+            Layout.bottomMargin: page.busy ? 116 : 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

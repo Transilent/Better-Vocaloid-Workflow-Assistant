@@ -4,6 +4,8 @@ QtObject {
     property bool dark: true
     property real scale: 1
     property bool reduceMotion: false
+    property bool showArtwork: false
+    readonly property color pageBackground: showArtwork ? "transparent" : bgBase
     readonly property int panelMotionMs: reduceMotion ? 0 : 140
     readonly property color bgBase: dark ? "#121318" : "#f3f4f8"
     readonly property color base: bgBase

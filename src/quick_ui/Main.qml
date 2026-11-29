@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property QtObject tokens: theme
     readonly property var preferences: controller.shellAppearance
     readonly property bool compact: width < 1110
-    readonly property bool useArtwork: preferences.material === "glass"
+    readonly property bool useArtwork: preferences.material !== "solid"
     readonly property var pipeline: [
         {stage: "preparation", route: "processing", label: "准备"},
         {stage: "tuning", route: "tuning", label: "调音"},
@@ -125,6 +125,7 @@ ApplicationWindow {
     palette.highlightedText: theme.accentInk
     WorkspaceTheme {
         id: theme
+        showArtwork: window.useArtwork
         dark: window.preferences.theme === "dark"
             || (window.preferences.theme === "system" && window.systemDark)
         scale: window.initialScale || (window.preferences.ui_scale || 100) / 100

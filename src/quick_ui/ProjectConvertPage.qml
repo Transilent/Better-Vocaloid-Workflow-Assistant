@@ -14,7 +14,7 @@ Rectangle {
     readonly property var source: view.source || ({})
     property bool moreFormats: false
     property bool moreOptions: false
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     function t(text) { return quickTranslation.text(text) }
 
     component Action: UiButton {

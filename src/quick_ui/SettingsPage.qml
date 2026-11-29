@@ -18,7 +18,7 @@ Rectangle {
     readonly property string tab: workspace.settingsTab
     readonly property var disposable: (storage.rows || []).filter(row =>
         !row.protected && (row.kind === "temp" || row.kind === "cache"))
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
     function t(text) { return controller.text(text) }
     function options(labels, values) {

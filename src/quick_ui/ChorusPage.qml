@@ -39,7 +39,7 @@ Rectangle {
     property string importRole: "vocal"
     property bool exportAll: true
     property int pendingIssue: -1
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
 
     function t(text) { return quickTranslation.text(text) }

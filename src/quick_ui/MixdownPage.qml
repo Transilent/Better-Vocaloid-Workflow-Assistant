@@ -34,7 +34,7 @@ Rectangle {
     property bool keepAudition: false
     property var guards: ({})
     property bool alignmentMenu: false
-    color: theme.bgBase
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
 
     function t(value) { return quickTranslation.text(value) }
