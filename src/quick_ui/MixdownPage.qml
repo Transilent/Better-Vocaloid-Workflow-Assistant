@@ -402,6 +402,36 @@ Rectangle {
                                         Layout.margins: 8
                                         text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
                                     }
+                                    Canvas {
+                                        id: compressorHistory
+                                        Layout.fillWidth: true
+                                        Layout.margins: 8
+                                        Layout.preferredHeight: 52
+                                        readonly property var history: page.controller.grHistory || ({})
+                                        readonly property var points: history.compressor || []
+                                        onHistoryChanged: requestPaint()
+                                        onWidthChanged: requestPaint()
+                                        onHeightChanged: requestPaint()
+                                        Accessible.name: page.t("近 30 秒压缩衰减")
+                                        onPaint: {
+                                            const ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = page.theme.line
+                                            ctx.strokeRect(0, 0, width, height)
+                                            if (!points.length) return
+                                            const start = history.positionMs - history.windowMs
+                                            ctx.strokeStyle = page.theme.accent
+                                            ctx.lineWidth = 2
+                                            ctx.beginPath()
+                                            points.forEach((point, index) => {
+                                                const x = (point.ms - start) / history.windowMs * width
+                                                const y = Math.min(1, point.db / 24) * (height - 4) + 2
+                                                if (index && point.ms - points[index - 1].ms <= 150) ctx.lineTo(x, y)
+                                                else ctx.moveTo(x, y)
+                                            })
+                                            ctx.stroke()
+                                        }
+                                    }
                                 }
                                 UiGroupedSection {
                                     theme: page.theme; Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
@@ -422,6 +452,17 @@ Rectangle {
                                         valueText: Math.round(value * 100) + "%"
                                         enabled: page.selectedId !== "instrumental"
                                         onMoved: page.controller.setTrack(page.selectedId,"deess_strength",value)
+                                    }
+                                    UiSettingRow {
+                                        theme: page.theme
+                                        title: page.t("只听削掉的齿音")
+                                        action: UiCheckBox {
+                                            theme: page.theme
+                                            checked: page.view.listenReductionTrack === page.selectedId
+                                            enabled: checked || (page.view.canPlay && page.selectedId !== "instrumental"
+                                                && !!page.selected.deess_enabled && page.selected.deess_strength > 0)
+                                            onToggled: page.controller.setReductionListen(page.selectedId, checked)
+                                        }
                                     }
                                     FxSlider { key: "gate"; fieldLabel: page.t("门限"); from: -80; to: -24; stepSize: 1; resetValue: -80; suffix: " dB" }
                                 }
@@ -536,6 +577,20 @@ Rectangle {
                     objectName: "mixdownGlobalCompare"
                     text: page.t("全局 A/B 对比效果"); selected: page.view.selection === "A"
                     onClicked: page.controller.toggleStudioBypass()
+                }
+                Tool {
+                    objectName: "mixdownLoudnessMatch"
+                    readonly property string matchState: (page.view.loudnessMatch || {}).status || ""
+                    text: matchState === "measuring" ? page.t("正在匹配响度…") : page.t("响度匹配 A/B")
+                    selected: matchState === "ready" || matchState === "measuring"
+                    enabled: selected || page.view.canMatchLoudness
+                    onClicked: page.controller.toggleLoudnessMatch()
+                }
+                Tool {
+                    visible: !!page.view.result && !page.view.resultStale
+                    leadingGlyph: "folder"; text: ""
+                    Accessible.name: page.t("打开混音目录")
+                    onClicked: page.controller.openOutputFolder()
                 }
                 Tool {
                     visible: !!page.view.result && !page.view.resultStale

@@ -411,6 +411,12 @@ Rectangle {
                         visible: page.showReference
                         Layout.fillWidth: true
                         Layout.margins: 12
+                        Action {
+                            objectName: "importLeadLyrics"
+                            text: page.t("导入本地歌词文件…")
+                            enabled: !page.locked
+                            onClicked: { localLyrics.voice = "lead"; localLyrics.open() }
+                        }
                         ScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 122
@@ -427,6 +433,12 @@ Rectangle {
                             quiet: true; leadingGlyph: "plus"
                             text: page.t("补充和声歌词")
                             onClicked: page.showHarmony = !page.showHarmony
+                        }
+                        Action {
+                            visible: page.showHarmony
+                            text: page.t("导入本地和声歌词…")
+                            enabled: !page.locked
+                            onClicked: { localLyrics.voice = "backing"; localLyrics.open() }
                         }
                         ScrollView {
                             visible: page.showHarmony
@@ -579,15 +591,22 @@ Rectangle {
                     objectName: "startPreparation"
                     visible: !page.busy && !page.done
                     primary: true
-                    enabled: !page.locked && (page.hasInput || page.queue.length > 0)
+                    enabled: !page.locked && (page.task.can_retry || page.hasInput || page.queue.length > 0)
                     leadingGlyph: "play"
                     text: page.queue.length > 1 ? page.t("开始排队处理（{0} 首）").replace("{0}", page.queue.length)
                         : page.task.can_retry ? page.t("重新准备") : page.t("开始准备")
-                    onClicked: page.begin()
+                    onClicked: if (page.task.can_retry) page.controller.retryPreparation(false); else page.begin()
                 }
             }
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top }
         }
+    }
+    FileDialog {
+        id: localLyrics
+        property string voice: "lead"
+        title: page.t("选择歌词文件")
+        nameFilters: [page.t("歌词文件") + " (*.txt *.lrc *.srt)"]
+        onAccepted: page.controller.importLyrics(voice, selectedFile)
     }
     FileDialog {
         id: mediaDialog

@@ -659,6 +659,7 @@ def _copy_tree_merge(src: Path, dst: Path, check_cancel: Callable[[], bool] | No
 def migrate_user_data(
     source_root: Path, new_root: Path, *,
     progress: Callable[[int, int, str], None] = lambda d, t, m: None, check_cancel: Callable[[], bool] | None = None,
+    preserve_target: bool = False, include_models: bool = True,
 ) -> dict:
     old_root, dst_root = Path(source_root).resolve(), Path(new_root).resolve()
     migrated: dict[str, object] = {'directories': {}, 'config_migrated': False, 'qwen_weights_migrated': 0}
@@ -677,6 +678,11 @@ def migrate_user_data(
                 for key, val in old_cfg.items():
                     if key.casefold() not in _INTERNAL_CONFIG_KEYS:
                         merged[key] = _rewrite_config_paths(val, old_root, dst_root)
+                if preserve_target and new_cfg_path.is_file():
+                    existing = json.loads(new_cfg_path.read_text(encoding='utf-8-sig'))
+                    if not isinstance(existing, dict):
+                        raise ValueError('无法读取当前设置。')
+                    merged.update(existing)
                 new_cfg_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
                 migrated['config_migrated'] = True
         except (OSError, ValueError):
@@ -685,6 +691,8 @@ def migrate_user_data(
     progress(step, total_steps, '已迁移个人设置与配置')
 
     for rel in MIGRATED_DIRS:
+        if not include_models and rel == MIGRATION_RULES["directories"]["optional"]:
+            continue
         if (old_root / rel).is_dir():
             migrated['directories'][rel] = _copy_tree_merge(old_root / rel, dst_root / rel, check_cancel)
         step += 1
@@ -711,7 +719,7 @@ def migrate_user_data(
     migrated['state_files_migrated'] = state_files
 
     qwen_copied = 0
-    for rel in QWEN_WEIGHT_FILES:
+    for rel in QWEN_WEIGHT_FILES if include_models else ():
         src_w, dst_w = old_root / rel, dst_root / rel
         if src_w.is_file() and not dst_w.is_file():
             dst_w.parent.mkdir(parents=True, exist_ok=True)

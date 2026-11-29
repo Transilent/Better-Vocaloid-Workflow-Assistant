@@ -273,6 +273,20 @@ Rectangle {
                         Action { text: page.t("一键清理临时缓存"); enabled: !page.storage.busy && page.disposable.length > 0; onClicked: cleanDialog.open() }
                     }
                 }
+                Setting {
+                    title: page.t("旧版工程与设置")
+                    detail: page.t("从旧目录复制歌曲和设置，保留这里已有的文件。")
+                    action: Action {
+                        objectName: "importLegacyFolder"
+                        text: page.t("从旧版目录迁入数据…")
+                        enabled: !page.storage.busy
+                        onClicked: migrationFolder.open()
+                    }
+                }
+                Hint {
+                    visible: !!page.storage.migrationMessage
+                    text: page.storage.migrationMessage || ""
+                }
                 Hint { visible: !!page.storage.freed_label; text: page.t("已释放") + " " + String(page.storage.freed_label || "") }
                 Hint { visible: !!page.storage.error; text: page.t("操作未完成。请关闭正在使用文件的任务后再试。") }
             }
@@ -337,6 +351,12 @@ Rectangle {
             }
         }
     }
+    FolderDialog {
+        id: migrationFolder
+        title: page.t("选择旧版 VWA 目录")
+        onAccepted: page.controller.startFullMigration(selectedFolder)
+    }
+
     FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: page.controller.chooseOutput(selectedFolder) }
     UiDialog {
         id: cleanDialog

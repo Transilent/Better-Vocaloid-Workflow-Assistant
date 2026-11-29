@@ -127,11 +127,31 @@ Rectangle {
                                 Layout.fillWidth: true
                                 theme: page.theme
                                 title: page.t("已选 {0} 条人声轨").replace("{0}", page.view.selectedVocalCount || 0)
+                                action: RowLayout {
+                                    UiButton {
+                                        objectName: "selectLeadOnly"
+                                        theme: page.theme; quiet: true
+                                        text: page.t("仅选主唱")
+                                        enabled: !page.view.busy && (page.view.tracks || []).some(row => row.kind === "vocal")
+                                        onClicked: page.controller.selectLeadOnly()
+                                    }
+                                    UiButton {
+                                        theme: page.theme; quiet: true
+                                        text: page.t("全选")
+                                        enabled: !page.view.busy
+                                        onClicked: page.controller.selectAllVocals()
+                                    }
+                                }
+                            }
+                            UiSettingRow {
+                                Layout.fillWidth: true
+                                theme: page.theme
+                                title: page.t("更换来源")
                                 action: UiButton {
                                     theme: page.theme; quiet: true
-                                    text: page.t("全选")
+                                    text: page.t("清除当前文件")
                                     enabled: !page.view.busy
-                                    onClicked: page.controller.selectAllVocals()
+                                    onClicked: page.controller.clearSource()
                                 }
                             }
                             Repeater {

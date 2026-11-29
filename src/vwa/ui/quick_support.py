@@ -1130,9 +1130,41 @@ class QuickSupport(QObject):
             self.state.update.update(message='没有可安装的已校验更新计划。'); self.startupChanged.emit(); return
         self._restart_timer.stop(); self.state.auto_restart_active = False; self._apply_restart_plan()
 
+    def _import_legacy_folder(self, folder):
+        from vwa.app.full_package_migrator import MIGRATED_DIRS, migrate_user_data
+        if self.storage_lane.kind or self._active_operation_names() or not folder.isLocalFile():
+            return
+        source, target = Path(folder.toLocalFile()).resolve(), ROOT.resolve()
+        if (source.is_relative_to(target) or target.is_relative_to(source)
+                or not source.is_dir() or not any((source / name).is_dir() for name in MIGRATED_DIRS
+                                                 if name != 'dependencies/optional')
+                and not (source / 'config.json').is_file()):
+            self._storage_view['migrationMessage'] = tr('请选择另一份含歌曲或设置的 VWA 目录。')
+            self.storageChanged.emit()
+            return
+        self._storage_view.update(busy=True, migrationMessage=tr('正在复制旧版歌曲和设置…'))
+        self.storageChanged.emit()
+
+        def finish(_receipt, error):
+            self._storage_view.update(busy=False, migrationMessage=tr(
+                '已迁入旧版数据。可在历史工程中打开歌曲。' if error is None
+                else '迁入未完成。请检查源目录和剩余空间后重试。'))
+            self.storageChanged.emit()
+            if error is None:
+                self.owner.songs.refreshRecent()
+                if self.owner.route == 'results':
+                    self.owner.refreshTasks()
+
+        self.storage_lane.start('user-data-import', lambda stop, _send: migrate_user_data(
+            source, target, check_cancel=stop.is_set, preserve_target=True, include_models=False), finish)
+
     @Slot()
-    def startFullMigration(self):
-        """Write full-package migrator handoff and launch standalone downloader/migrator."""
+    @Slot(QUrl)
+    def startFullMigration(self, folder=None):
+        """Restore local data or start the existing guided migration flow."""
+        if folder is not None:
+            self._import_legacy_folder(folder)
+            return
         blockers = self._active_operation_names()
         if blockers:
             self.state.block_manual_restart(blockers)

@@ -544,6 +544,40 @@ Rectangle {
                                 valueText: Math.round(value) + " ms"
                             }
                             Action {
+                                Layout.fillWidth: true
+                                visible: page.currentLayer === 0
+                                text: page.t("跟随参考人声的音高走向")
+                                enabled: page.canProcess && page.view.take.role === "vocal"
+                                    && page.view.rangeLast > page.view.rangeFirst
+                                onClicked: page.controller.followReference("contour", page.studio.pitch)
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                visible: page.currentLayer < 2
+                                text: page.t("还原选区")
+                                enabled: page.canProcess && page.view.take.role === "vocal"
+                                    && page.view.rangeLast > page.view.rangeFirst
+                                onClicked: page.controller.clearSelectionEdits(page.layers[page.currentLayer])
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                visible: page.currentLayer === 2 && !!page.view.gain.ready
+                                enabled: !page.view.busy
+                                text: page.t("分析这句各字的音量")
+                                onClicked: page.controller.analyzeGain()
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                visible: page.currentLayer === 2 && !!(page.view.gain.rows || []).length
+                                spacing: 4
+                                Tool { text: page.t("听当前"); onClicked: page.controller.auditionGain("current") }
+                                Tool { text: page.t("听建议"); onClicked: page.controller.auditionGain("suggested") }
+                                Tool {
+                                    text: page.t("停止试听"); visible: !!page.view.gain.audition
+                                    onClicked: page.controller.stopGainAudition()
+                                }
+                            }
+                            Action {
                                 objectName: "chorusApplyLayer"
                                 Layout.fillWidth: true
                                 text: page.actions[page.currentLayer]
@@ -715,6 +749,17 @@ Rectangle {
                 currentIndex: indexOfValue(page.editedTrack.role || "")
                 enabled: page.editedTrack.role !== "backing"
                 onActivated: page.controller.trackRole(page.settingsTrack, currentValue)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("参考人声")
+                model: [{label: page.t("使用默认参考"), value: ""}].concat(
+                    page.controller.tracks.filter(row => row.id !== page.settingsTrack
+                        && (row.role === "vocal" || row.role === "guide"))
+                        .map(row => ({label: row.name, value: row.id})))
+                enabled: page.editedTrack.role === "vocal"
+                currentIndex: Math.max(0, indexOfValue(page.editedTrack.timeRef || ""))
+                onActivated: page.controller.bindTime(page.settingsTrack, currentValue)
             }
             UiComboBox {
                 theme: page.theme; Layout.fillWidth: true
