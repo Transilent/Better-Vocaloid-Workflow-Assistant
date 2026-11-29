@@ -267,7 +267,15 @@ class QuickBridge(QObject):
     def componentCards(self):
         rows = []
         for row in self.state.component_browser_rows:
-            rows.append({**row, 'detail': '',
+            health = row.get('health', {})
+            volume = health.get('volume', {})
+            free, required = volume.get('free_bytes'), health.get('reserve_bytes')
+            if row['id'] == 'chinese' and type(required) is int:
+                required = max(0, required - row.get('installed_bytes', 0))
+            key = self._component_check_key(row['id'], self.state.runtime, self.state.onnx_precision)
+            rows.append({**row, 'detail': '', 'last_check': self._component_checks.get(key, {}),
+                         'volume_path': volume.get('path', ''), 'free_space': free, 'reserve_space': required,
+                         'low_space': type(free) is int and type(required) is int and free < required,
                          'can_remove': row.get('installed_bytes', 0) > 0
                          and row['id'] in ('roformer', 'roformer_onnx', 'expression')})
         return rows
@@ -1447,7 +1455,7 @@ class QuickBridge(QObject):
     @Slot()
     def useBuiltinComponent(self):
         if not self.workBusy and not self.loading and self.state.use_builtin_component():
-            self.draftChanged.emit()
+            self._update_draft(lambda: True, persist=True)
             self.navigationChanged.emit()
 
     @Slot()

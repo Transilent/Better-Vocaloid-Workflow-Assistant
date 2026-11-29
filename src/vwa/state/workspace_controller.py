@@ -275,7 +275,12 @@ class WorkspaceController:
         plan = self.component_plan
         if not plan['builtinReady'] or not ({'roformer', 'roformer_onnx'} & set(plan['missingIds'])):
             return False
-        return self._use_separation_row(next(row for row in self.rows if row['id'] == 'builtin'))
+        mode = self.draft.voice_mode
+        if not self._use_separation_row(next(row for row in self.rows if row['id'] == 'builtin')):
+            return False
+        if mode == 'single':
+            self.draft = self.draft.edit('voice_mode', mode)
+        return True
 
     def _use_separation_row(self, row, *, navigate=True):
         if self.active or self.rows_runtime != self.runtime or not row.get('can_use'):
