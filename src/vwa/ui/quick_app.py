@@ -126,10 +126,26 @@ def _system_reduce_motion():
     return bool(ok and not animation.value)
 
 
+def apply_ui_font(app):
+    from PySide6.QtGui import QFont, QFontDatabase
+
+    family = 'Microsoft YaHei UI'
+    if os.name == 'nt' and app.platformName() == 'offscreen' and not QFontDatabase.hasFamily(family):
+        # The FreeType offscreen platform does not discover the UI face in this collection.
+        directory = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+        for filename in ('msyh.ttc', 'msyhbd.ttc'):
+            font_file = directory / filename
+            if font_file.is_file():
+                QFontDatabase.addApplicationFont(str(font_file))
+    font = QFont(family)
+    font.setStyleHint(QFont.StyleHint.SansSerif)
+    app.setFont(font)
+
+
 def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     """Construct the same window for interactive launch, smoke and native QA."""
     from PySide6.QtCore import QSize, Qt, QUrl
-    from PySide6.QtGui import QFont, QIcon
+    from PySide6.QtGui import QIcon
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuickControls2 import QQuickStyle
 
@@ -142,14 +158,14 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     set_language(appearance['ui_language'])
     if QQuickStyle.name() != 'Basic':
         QQuickStyle.setStyle('Basic')
-    app.setFont(QFont('Microsoft YaHei UI'))
+    apply_ui_font(app)
     assets = root / 'assets'
     for name in ('app.ico', 'app.png', 'moonlight-background.png'):
         if not (assets / name).is_file():
             raise FileNotFoundError(f'Missing Quick asset: {assets / name}')
     app.setWindowIcon(QIcon(str(assets / 'app.ico')))
     engine = QQmlApplicationEngine()
-    controller = QuickBridge()
+    controller = QuickBridge(appearance)
     try:
         if os.environ.get('VWA_TESTING') != '1':
             from vwa.state.ui_state import load_last_route
@@ -287,7 +303,7 @@ def main(argv=None):
                 raise RuntimeError('Quick runtime or QML check reported warnings:\n' + '\n'.join(warnings[:12]))
             print(f'Quick runtime, assets, {len(controller.state.routes)} workspaces are ready.', flush=True)
             return 0
-        QTimer.singleShot(0, controller.refresh)
+        QTimer.singleShot(320, controller.refresh)
         if options.smoke_test:
             controller.navigate('components')
             deadline = QTimer()
@@ -311,7 +327,7 @@ def main(argv=None):
             controller.activityChanged.connect(complete_smoke)
             QTimer.singleShot(150, complete_smoke)
         else:
-            QTimer.singleShot(0, controller.support.begin_startup)
+            QTimer.singleShot(1200, controller.begin_optional_startup)
         exit_code = app.exec()
         return exit_code
     finally:

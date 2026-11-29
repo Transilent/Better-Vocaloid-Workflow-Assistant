@@ -1,0 +1,38 @@
+import QtQuick
+import QtQuick.Controls
+import ".."
+
+TextField {
+    id: field
+    required property QtObject theme
+    property string leadingGlyph: ""
+    font.family: theme.uiFont
+    font.pixelSize: theme.fontBody
+    color: theme.text
+    placeholderTextColor: theme.muted
+    selectedTextColor: theme.accentInk
+    selectionColor: theme.accent
+    implicitHeight: 34
+    leftPadding: leadingGlyph ? 34 : 10
+    rightPadding: 10
+    Accessible.name: placeholderText
+
+    background: Rectangle {
+        color: field.theme.bgRaised
+        radius: field.theme.radiusMd
+        border.width: field.activeFocus ? 2 : 1
+        border.color: field.activeFocus ? field.theme.accent : field.theme.line
+        Rectangle {
+            x: parent.radius; y: 1
+            width: Math.max(0, parent.width - 2 * x); height: 1
+            color: field.theme.highlightTop
+        }
+        Loader {
+            active: !!field.leadingGlyph
+            x: 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16; height: 16
+            sourceComponent: UiIcon { glyph: field.leadingGlyph; tint: field.theme.muted }
+        }
+    }
+}

@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QWheelEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
+from vwa.ui.quick_app import apply_ui_font
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src' / 'quick_ui'
@@ -56,14 +57,6 @@ Window {
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
-                ctx.fillStyle = theme.bgSurface
-                ctx.fillRect(0, 0, width, height)
-                for (let n = 1; n < 12; n++) {
-                    ctx.fillStyle = theme.line
-                    ctx.fillRect(0, height * n / 12, width, 1)
-                }
-                for (let at = Math.ceil(timeline.timeStart * 4) / 4; at < timeline.timeStart + timeline.timeSpan; at += .25)
-                    ctx.fillRect(timeline.timePixel(at), 0, 1, height)
                 const y = i => height * (.47 - Math.floor(i / 28) * .04 + .009 * Math.sin(i / 3))
                 const xx = i => timeline.timePixel(6 + i * .038)
                 timeline.paintPitchCurve(ctx, 135, i => Qt.point(xx(i), y(i) - 16),
@@ -92,13 +85,14 @@ Window {
 
 def main():
     app = QGuiApplication.instance() or QGuiApplication([])
+    apply_ui_font(app)
     engine = QQmlEngine()
     component = QQmlComponent(engine)
     component.setData(FIXTURE, QUrl.fromLocalFile(str(SOURCE / 'TimelineSmoke.qml')))
     window = component.create()
     assert window is not None, component.errorString()
     QTest.qWait(100)
-    center = QPointF(960, 440)
+    center = QPointF(989, 440)
     wheel = QWheelEvent(center, center, QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
                         Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.ScrollUpdate, False)
     app.sendEvent(window, wheel)
@@ -128,7 +122,7 @@ def main():
     if out:
         directory = Path(out)
         directory.mkdir(parents=True, exist_ok=True)
-    for width, height in ((1920, 1080), (2560, 1440)):
+    for width, height in ((1440, 900), (1920, 1080), (2560, 1440)):
         window.resize(width, height)
         for dark in (True, False):
             window.setProperty('dark', dark)
@@ -136,6 +130,8 @@ def main():
             screenshot = window.grabWindow()
             assert (screenshot.width(), screenshot.height()) == (width, height)
             assert screenshot.pixelColor(24, 25) != screenshot.pixelColor(4, 25)
+            assert screenshot.pixelColor(31, 55) != screenshot.pixelColor(31, 77), 'piano keys lack contrast'
+            assert screenshot.pixelColor(170, 55) != screenshot.pixelColor(170, 77), 'keyboard stripes missing'
             if out:
                 assert screenshot.save(str(directory / f'timeline-{width}-{ "dark" if dark else "light"}.png'))
     window.close()

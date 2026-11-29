@@ -44,6 +44,7 @@ CoreTimelineCanvas {
     showPlayhead: true
     enableAudioTransport: true
     renderPlayhead: false
+    renderPianoGrid: false
     interactionEnabled: false
     timeStart: Number(view.viewFirst || 0)
     timeSpan: Math.max(.01, Number(view.viewSpan || 1))
@@ -305,35 +306,10 @@ CoreTimelineCanvas {
             const low = lane.lowNote
             const high = lane.highNote
             const rh = height / Math.max(1, high - low + 1)
-            const keys = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
-
-            // 1. Piano key gutter and pitch grid
-            c.fillStyle = lane.theme.raised
-            c.fillRect(0, 0, lane.headerWidth, height)
-            c.font = Math.max(12, Math.round(11 * lane.theme.scale)) + "px sans-serif"
-            c.textBaseline = "middle"
             const activeDragRow = lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones) : -999
-            for (let note = low; note <= high; note++) {
-                const y = (high - note) * rh
-                if (note === activeDragRow) {
-                    c.fillStyle = lane.theme.accent
-                    c.globalAlpha = .15
-                    c.fillRect(0, y, width, rh)
-                    c.globalAlpha = 1
-                } else if ([1, 3, 6, 8, 10].includes((note + 120) % 12)) {
-                    c.fillStyle = lane.theme.surface
-                    c.fillRect(0, y, width, rh)
-                }
-                c.fillStyle = lane.theme.line
-                c.fillRect(0, y, width, 1)
-                if (rh > 12 * lane.theme.scale || note % 12 === 0 || note === activeDragRow) {
-                    c.fillStyle = note === activeDragRow ? lane.theme.accent : lane.theme.muted
-                    c.fillText(keys[(note + 120) % 12] + (Math.floor(note / 12) - 1),
-                               10, y + rh / 2)
-                }
-            }
-            c.fillStyle = lane.theme.line
-            c.fillRect(lane.headerWidth, 0, 1, height)
+            lane.paintPianoGrid(c, lane.headerWidth, width, 0, height,
+                high, low, rh, note => (high - note) * rh, activeDragRow)
+            lane.paintTimeGrid(c, lane.timeRulerHeight - 1, height, -1)
 
             c.save()
             c.beginPath()
@@ -358,7 +334,7 @@ CoreTimelineCanvas {
 
             // 2. Bound score lane target notes (background MIDI ghost blocks behind vocal notes)
             if (lane.showScoreBg && scoreNotes.length > 0) {
-                c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px sans-serif"
+                c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px '" + lane.theme.uiFont + "'"
                 for (let i = 0; i < scoreNotes.length; i++) {
                     const sn = scoreNotes[i]
                     const sx = tx(sn.start)
@@ -460,7 +436,7 @@ CoreTimelineCanvas {
                         noteText += " " + (shownOffset > 0 ? "+" : "") + shownOffset + "¢"
                     c.fillStyle = lane.theme.text
                     c.globalAlpha = sel ? .98 : .86
-                    c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px sans-serif"
+                    c.font = Math.max(12, Math.round(10 * lane.theme.scale)) + "px '" + lane.theme.uiFont + "'"
                     c.fillText(noteText, x1 + (isRisk ? 7 : 6), targetY)
                 }
 
@@ -476,7 +452,7 @@ CoreTimelineCanvas {
             c.globalAlpha = 1
 
             // 4. Raw vocal F0 (dashed) and compiled rendered pitch curve (solid)
-            function drawCurve(values, color, thick, applyDrag) {
+            function drawCurve(values, color, thick, applyDrag, dash) {
                 lane.paintPitchCurve(c, values.length, i => {
                     if (values[i] < 0)
                         return null
@@ -491,10 +467,13 @@ CoreTimelineCanvas {
                         }
                     }
                     return Qt.point(tx(at), py(value))
-                }, color, thick, [])
+                }, color, thick, dash)
             }
-            drawCurve(source, lane.originalCurveColor, 1.1, false)
-            drawCurve(target, lane.currentCurveColor, 1.9, true)
+            const guide = lane.view.take.role === "guide"
+            drawCurve(source, guide ? lane.referenceCurveColor : lane.originalCurveColor,
+                1.1, false, guide ? lane.referenceCurveDash : [])
+            if (!guide)
+                drawCurve(target, lane.currentCurveColor, 1.9, true, [])
             lane.paintPitchCurve(c, lane.stroke.length, i =>
                 Qt.point(tx(lane.stroke[i].time), py(lane.stroke[i].note)), lane.drawnCurveColor, 2.4, [])
             c.restore()

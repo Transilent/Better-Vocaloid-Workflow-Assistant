@@ -5,9 +5,10 @@ CheckBox {
     id: control
     required property QtObject theme
 
-    implicitHeight: Math.max(Math.round(30 * theme.scale), implicitContentHeight + Math.round(6 * theme.scale))
+    implicitHeight: Math.max(Math.round(32 * theme.scale), implicitContentHeight + Math.round(6 * theme.scale))
     spacing: Math.round(8 * theme.scale)
-    font.pixelSize: Math.round(13 * theme.scale)
+    font.family: theme.uiFont || "Microsoft YaHei UI"
+    font.pixelSize: Math.max(12, Math.round(13 * theme.scale))
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: text
@@ -17,7 +18,7 @@ CheckBox {
         implicitHeight: implicitWidth
         x: control.leftPadding
         y: (control.height - height) / 2
-        radius: Math.round(5 * control.theme.scale)
+        radius: control.theme.radiusSm || 6
         color: control.checked
             ? (control.down ? control.theme.accentPressed : control.theme.accent)
             : (control.hovered ? control.theme.hover : control.theme.raised)
@@ -29,6 +30,10 @@ CheckBox {
         Behavior on color {
             enabled: !control.theme.reduceMotion
             ColorAnimation { duration: 100 }
+        }
+        Rectangle {
+            x: 4; y: 1; width: parent.width - 8; height: 1
+            color: control.theme.highlightTop || "transparent"
         }
         UiIcon {
             anchors.centerIn: parent

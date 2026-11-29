@@ -170,7 +170,8 @@ class UserExperienceGuardTests(unittest.TestCase):
 
                 nav_buttons = {}
                 for page_id in ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown', 'results', 'updates'):
-                    btn = find_item(sidebar, 'shellNav_' + page_id)
+                    actual_name = {'audio_mixdown': 'mixdown', 'video_mixdown': 'publishing', 'updates': 'settings'}.get(page_id, page_id)
+                    btn = find_item(sidebar, 'nav_' + actual_name)
                     self.assertIsNotNone(btn, f'Missing sidebar button nav_{page_id}')
                     self.assertTrue(btn.isVisible(), f'Sidebar button nav_{page_id} not visible')
                     btn_right = btn.mapToScene(btn.boundingRect().bottomRight()).x()

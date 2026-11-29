@@ -1,4 +1,4 @@
-"""Offscreen coverage of the Phase 3 navigation and docked artifact list."""
+"""Exercise the Phase 3.3 shell, design controls and file drawer offscreen."""
 
 import json
 import os
@@ -7,10 +7,12 @@ import tempfile
 from time import monotonic, perf_counter
 from unittest.mock import patch
 
-from PySide6.QtCore import QObject, Qt, QtMsgType, qInstallMessageHandler
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt, QtMsgType, QUrl, qInstallMessageHandler
+from PySide6.QtGui import QFontInfo, QGuiApplication
 from PySide6.QtTest import QTest
+from PySide6.QtQml import QQmlComponent
 
+from vwa.app import component_operations
 from vwa.state.project_state import update_project
 from vwa.state.ui_state import save_ui_state
 from vwa.ui.quick_app import create_workspace
@@ -39,6 +41,71 @@ def find(window, name):
     return item
 
 
+
+def exercise_design_controls(engine):
+    source = Path(__file__).resolve().parents[1] / 'src' / 'quick_ui'
+    component = QQmlComponent(engine)
+    component.setData(b"""
+import QtQuick
+import QtQuick.Layouts
+import "."
+import "core"
+
+Window {
+    width: 420; height: 250; visible: true
+    WorkspaceTheme { id: theme; dark: false; reduceMotion: true }
+    UiGroupedSection {
+        x: 10; y: 10; width: 400
+        theme: theme
+        title: "Controls"
+        UiInspectorSection {
+            objectName: "inspector"
+            Layout.fillWidth: true
+            theme: theme
+            title: "Inspector"
+            UiSettingRow {
+                Layout.fillWidth: true
+                theme: theme
+                title: "Gain"
+                detail: "Fine adjustment"
+                action: UiSlider {
+                    objectName: "precisionSlider"
+                    implicitWidth: 190
+                    theme: theme
+                    from: 0; to: 1; value: .7; resetValue: .5
+                }
+            }
+            UiTextField { theme: theme; Layout.fillWidth: true; leadingGlyph: "search" }
+        }
+    }
+}
+""", QUrl.fromLocalFile(str(source / 'DesignControlsSmoke.qml')))
+    fixture = component.create()
+    assert fixture is not None, component.errorString()
+    try:
+        QTest.qWait(80)
+        slider = find(fixture, 'precisionSlider')
+        x = round(slider.width() * .7)
+        pos = slider.mapToScene(QPointF(x, slider.height() / 2)).toPoint()
+        target = pos + QPoint(28, 0)
+        QTest.mousePress(fixture, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, pos)
+        QTest.mouseMove(fixture, target, delay=35)
+        QTest.mouseRelease(fixture, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, target)
+        assert .7 < slider.property('value') < .75, slider.property('value')
+        click = slider.mapToScene(QPointF(slider.width() / 2, slider.height() / 2)).toPoint()
+        QTest.mouseClick(fixture, Qt.MouseButton.LeftButton, pos=click - QPoint(32, 0))
+        assert slider.property('value') < .49
+        QTest.qWait(QGuiApplication.styleHints().mouseDoubleClickInterval() + 20)
+        QTest.mouseClick(fixture, Qt.MouseButton.LeftButton, pos=click + QPoint(16, 0))
+        QTest.mouseDClick(fixture, Qt.MouseButton.LeftButton, pos=click + QPoint(16, 0))
+        assert abs(slider.property('value') - .5) < .001, slider.property('value')
+        find(fixture, 'inspector').setProperty('expanded', False)
+        assert not slider.isVisible()
+    finally:
+        fixture.close()
+        fixture.deleteLater()
+        QTest.qWait(10)
+
 def main():
     started = float(os.environ.get('VWA_STARTUP_T0', perf_counter()))
     output = os.environ.get('VWA_TEST_SCREENSHOT_DIR')
@@ -57,8 +124,17 @@ def main():
         song = root / 'jobs' / 'moon'
         mix = song / 'audio' / '伴奏.wav'
         mix.parent.mkdir(parents=True)
-        mix.touch()
-        update_project(song, {'title': '月光下的歌', 'preparation': {'stems': {'instrumental': str(mix)}}})
+        mix.write_bytes(bytes(1024))
+        score = song / '修过的乐谱.svp'
+        score.touch()
+        mp4 = song / '月光下的歌.mp4'
+        mp4.write_bytes(bytes(8192))
+        update_project(song, {
+            'title': '月光下的歌',
+            'preparation': {'status': 'completed', 'stems': {'instrumental': str(mix)}},
+            'tuning': {'active_project_path': str(score)},
+            'delivery': {'last_mp4_path': str(mp4)},
+        })
         second = root / 'jobs' / 'morning'
         update_project(second, {'title': '清晨练习'})
         save_ui_state({'last_song_id': 'moon', 'last_song_path': str(song)}, root)
@@ -67,6 +143,11 @@ def main():
             patch.object(quick_song_workspace, 'ROOT', root),
             patch.object(quick_song_workspace, 'job_directories', return_value=(song, second)),
             patch.object(quick_song_workspace, 'remember_job'),
+            patch.object(component_operations, 'catalog', return_value=[
+                component_operations._row('builtin', 'ready', detail='可以开始分轨。', can_use=True),
+                component_operations._row('chinese', 'ready', detail='可以识别中文和英文歌词。'),
+                component_operations._row('roformer', 'missing', detail='需要时可下载。', can_install=True),
+            ]),
         ):
             engine, window, bridge, modes = create_workspace(app, viewport=(1440, 900), scale=100)
             timings = {}
@@ -81,24 +162,33 @@ def main():
                 if directory:
                     (directory / 'cold-startup.json').write_text(json.dumps(timings, indent=2), encoding='utf-8')
                 assert bridge.songs.current['title'] == '月光下的歌'
-                assert all(bridge.loaded_panel(name) is None for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video'))
+                assert all(bridge.loaded_panel(name) is None
+                           for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video', 'support'))
                 top = find(window, 'shellTopBar')
                 sidebar = find(window, 'shellSidebar')
                 stage = find(window, 'workspaceStage')
                 drawer = find(window, 'shellArtifactLoader')
                 prep = find(window, 'shellLoader_processing').property('item')
-                assert prep is not None and top.height() == 44 and sidebar.width() == 168
+                assert prep is not None and top.height() == 40 and sidebar.width() == 198
+                assert top.x() == 198 and sidebar.y() == 0 and sidebar.height() == 900
+                assert window.property('font').family() == 'Microsoft YaHei UI'
+                assert QFontInfo(app.font()).family() == 'Microsoft YaHei UI'
                 assert not find(window, 'shellActivityButton').isVisible()
-                settings = find(window, 'shellNav_updates')
-                assert settings.property('glyph') == '⚙' and settings.property('text') == '设置'
+                settings = find(window, 'nav_settings')
+                assert settings.property('leadingGlyph') == 'nav_settings' and settings.property('text') == '设置'
                 assert bridge.ux.inspectDropUrls([str(mix)])['defaultTarget'] == 'prep_audio'
                 assert bridge.ux.inspectDropUrls(['source.vwastyle'])['targets'][0]['id'] == 'style_import'
+                wait_for(lambda: bridge.songs.fileCount == 3, 'fixture artifacts unavailable')
+                assert bridge.songs.pipeline['preparation'] == {'state': 'ready', 'count': 1}
+                pipeline = find(window, 'pipeline_preparation')
+                assert pipeline.property('status') == 'ready'
+                assert pipeline.property('count') == 1
 
-                def snapshot(name, stage_width):
+                def snapshot(name, stage_width, viewport=(1440, 900)):
                     QTest.qWait(175)
                     shot = window.grabWindow()
-                    assert (shot.width(), shot.height()) == (1440, 900)
-                    assert (stage.x(), stage.width(), stage.height()) == (0, stage_width, 856)
+                    assert (shot.width(), shot.height()) == viewport
+                    assert (stage.x(), stage.width(), stage.height()) == (0, stage_width, viewport[1] - 40)
                     if directory:
                         assert shot.save(str(directory / (name + '.png')))
 
@@ -106,35 +196,64 @@ def main():
                     bridge.support.state.values['theme'] = theme
                     bridge.support.settingsChanged.emit()
                     window.setProperty('drawerRequested', False)
-                    snapshot(theme + '-default', 1272)
-                    find(window, 'shellDrawerButton').clicked.emit()
+                    snapshot(theme + '-default', 1242)
+                    find(window, 'pipeline_delivery').clicked.emit()
                     wait_for(lambda: drawer.width() == 300, 'drawer width')
-                    assert drawer.x() == 972 and drawer.height() == 856
-                    wait_for(lambda: bridge.songs.files, 'fixture artifacts unavailable')
+                    assert drawer.x() == 942 and drawer.height() == 860
+                    assert drawer.property('item').property('focusedStage') == 'delivery'
+                    assert find(window, 'artifacts_delivery').property('highlighted')
                     assert bridge.songs.files[0]['files'][0]['name'] == '伴奏.wav'
-                    snapshot(theme + '-drawer', 972)
-                    find(window, 'shellConvertButton').clicked.emit()
-                    assert window.property('stageTool') == 'project_convert'
-                    assert not drawer.isVisible()
-                    assert not prep.isVisible()
-                    assert find(window, 'shellToolBack').isVisible()
-                    snapshot(theme + '-convert', 1272)
-                    QTest.keyClick(window, Qt.Key.Key_Escape)
-                    wait_for(lambda: not window.property('stageTool'), 'Escape did not return to the work page')
-                    assert find(window, 'shellLoader_processing').property('item') is prep
-                    assert prep.isVisible()
+                    assert bridge.songs.files[0]['files'][0]['glyph'] == 'waveform'
+                    snapshot(theme + '-drawer', 942)
+                    find(window, 'pipeline_delivery').clicked.emit()
+                    wait_for(lambda: not drawer.isVisible(), 'same pipeline point did not close drawer')
+                    find(window, 'nav_convert').clicked.emit()
+                    assert bridge.route == 'project_convert' and not window.property('stageTool')
+                    find(window, 'nav_processing').clicked.emit()
                     find(window, 'shellModelsButton').clicked.emit()
                     assert window.property('stageTool') == 'components'
-                    snapshot(theme + '-models', 1272)
-                    find(window, 'shellNav_processing').clicked.emit()
-                    assert prep.isVisible() and not window.property('stageTool')
+                    assert not drawer.isVisible() and not prep.isVisible()
+                    assert find(window, 'shellToolBack').isVisible()
+                    wait_for(lambda: bridge.componentModel.rowCount() == 3, 'component list did not load')
+                    snapshot(theme + '-models', 1242)
+                    QTest.keyClick(window, Qt.Key.Key_Escape)
+                    wait_for(lambda: not window.property('stageTool'), 'Escape did not return to the work page')
+                    assert find(window, 'shellLoader_processing').property('item') is prep and prep.isVisible()
+                    modes.preferred_size = QSize(1040, 900)
+                    modes.fit_normal_window()
+                    wait_for(lambda: sidebar.width() == 66, 'sidebar did not fold')
+                    folded = find(window, 'nav_chorus')
+                    assert folded.property('stackedIcon') and folded.property('leadingIconSize') == 19
+                    assert folded.property('text') == '修音'
+                    glyph = find(window, 'nav_chorus').findChild(QObject, 'leadingIcon_nav_chorus')
+                    label = find(window, 'nav_chorus').findChild(QObject, 'uiButtonLabel')
+                    assert glyph.y() + glyph.height() <= label.y(), 'stacked icon overlaps its label'
+                    snapshot(theme + '-narrow', 974, (1040, 900))
+                    modes.preferred_size = QSize(1440, 900)
+                    modes.fit_normal_window()
+                    wait_for(lambda: sidebar.width() == 198, 'sidebar did not unfold')
 
-                find(window, 'shellSongButton').clicked.emit()
+                def work(stop, send):
+                    send({'stage_progress': {'done': 68, 'total': 100, 'unit': 'items'}})
+                    return stop.wait(3)
+
+                assert bridge._work.start('preparation', work, lambda *_: None, route='processing')
+                wait_for(lambda: pipeline.property('status') == 'running', 'running node did not pulse')
+                wait_for(lambda: abs(pipeline.property('fraction') - .68) < .01, 'running node progress unavailable')
+                pipeline.clicked.emit()
+                assert drawer.property('item').property('focusedStage') == 'preparation'
+                if directory:
+                    snapshot('light-running', 942)
+                bridge._work.cancel()
+                wait_for(lambda: not bridge._work.kind, 'test operation did not cancel')
+                QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+                assert find(window, 'shellSongPopover').property('visible')
                 wait_for(lambda: len(bridge.songs.recent) == 2, 'recent songs did not load')
                 assert bridge.songs.switchSong(str(second.resolve())), (bridge._work.kind, bridge._task_work.kind, bridge.songs.recent)
                 assert bridge.songs.current['title'] == '清晨练习'
                 assert bridge.songs.newSong()
                 assert not bridge.songs.current
+                exercise_design_controls(engine)
                 print(f'PASS shell navigation and file drawer, {timings["first_frame_seconds"]:.3f}s to first frame')
                 assert not warnings, '\n'.join(warnings)
             finally:

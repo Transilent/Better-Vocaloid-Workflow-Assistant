@@ -15,7 +15,10 @@ Item {
     property real timeOrigin: 0
     property real timeLimit: 120
     property real minTimeSpan: 0.5
-    property real timeInset: 0
+    property bool renderPianoGrid: true
+    property real pianoTopMidi: 87
+    property real pianoRowHeight: 22
+    property real timeInset: renderPianoGrid ? 58 : 0
     property real timeRight: width
     property real timeRulerHeight: 26
     property var barMarks: []
@@ -127,56 +130,144 @@ Item {
         ctx.restore()
     }
 
-    function paintTimeRuler(ctx, height, gridBottom) {
-        const color = timelineTheme.muted
+    function paintPianoGrid(ctx, gutter, right, top, bottom, high, low, rowHeight, yForPitch, activePitch) {
+        if (rowHeight <= 0 || bottom <= top)
+            return
+        const labels = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+        const black = [false, true, false, true, false, false, true, false, true, false, true, false]
         ctx.save()
-        ctx.font = Math.max(12, Math.round(12 * (timelineTheme.scale || 1))) + "px sans-serif"
+        ctx.beginPath()
+        ctx.rect(0, top, right, bottom - top)
+        ctx.clip()
+        ctx.textBaseline = "middle"
+        for (let pitch = Math.min(127, Math.floor(high)); pitch >= Math.max(0, Math.floor(low)); --pitch) {
+            const row = yForPitch(pitch)
+            if (row >= bottom)
+                break
+            const name = (pitch + 120) % 12
+            const octave = name === 0
+            const sharp = black[name]
+            ctx.fillStyle = sharp ? timelineTheme.pitchBlack : timelineTheme.pitchWhite
+            ctx.fillRect(gutter, row, right - gutter, rowHeight)
+            ctx.fillStyle = timelineTheme.pianoWhite
+            ctx.fillRect(0, row, gutter, rowHeight)
+            if (sharp) {
+                ctx.fillStyle = timelineTheme.pianoBlack
+                ctx.fillRect(0, row + 1, Math.round(gutter * .81), Math.max(0, rowHeight - 2))
+            }
+            if (pitch === activePitch) {
+                ctx.fillStyle = timelineTheme.accent
+                ctx.globalAlpha = .16
+                ctx.fillRect(0, row, right, rowHeight)
+                ctx.globalAlpha = 1
+            }
+            ctx.fillStyle = octave ? timelineTheme.gridBar : timelineTheme.gridSub
+            ctx.fillRect(0, Math.round(row), right, 1)
+            const baseline = row + rowHeight / 2
+            if (gutter >= 24 && baseline >= top + 7 && baseline <= bottom - 7
+                    && (octave || rowHeight >= 16 || pitch === activePitch)) {
+                ctx.font = (octave ? "bold " : "") + "12px '" + timelineTheme.uiFont + "'"
+                ctx.fillStyle = pitch === activePitch ? timelineTheme.accent : timelineTheme.text
+                ctx.fillText(labels[name] + (Math.floor(pitch / 12) - 1), 7, baseline)
+            }
+        }
+        ctx.fillStyle = timelineTheme.gridBeat
+        ctx.fillRect(gutter - 1, top, 1, bottom - top)
+        ctx.restore()
+    }
+
+    function forEachTimeMark(draw) {
+        if (barMarks.length) {
+            for (const mark of barMarks)
+                draw(mark[0], mark[1],
+                    mark[1] === 2 ? String(mark[2]) + (mark[3] ? "  " + mark[3] : "") : "")
+            return
+        }
+        const desired = Math.max(.001, timeSpan) * 82 / timeWidth
+        const unit = Math.pow(10, Math.floor(Math.log10(desired)))
+        const ratio = desired / unit
+        const majorStep = bpm > 0 ? 60 / bpm * beatsPerBar
+            : (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * unit
+        const divisions = bpm > 0 ? beatsPerBar * Math.max(2, snapDivision / 4) : 4
+        const minorStep = majorStep / divisions
+        const pixelStep = minorStep / Math.max(.001, timeSpan) * timeWidth
+        const origin = bpm > 0 ? timeOrigin : 0
+        const first = Math.max(bpm > 0 ? 0 : -Infinity, Math.ceil((timeStart - origin) / minorStep))
+        const last = Math.floor((timeStart + timeSpan - origin) / minorStep)
+        const decimals = Math.max(0, Math.min(3, -Math.floor(Math.log10(majorStep))))
+        // Iterate bars at wide zoom levels, even when a fast tempo makes subdivisions microscopic.
+        const stride = pixelStep < 2 ? divisions : 1
+        for (let i = Math.ceil(first / stride) * stride; i <= last; i += stride) {
+            const seconds = origin + i * minorStep
+            const beatStride = bpm > 0 ? divisions / beatsPerBar : 2
+            const level = i % divisions === 0 ? 2 : i % beatStride === 0 ? 1 : 0
+            const label = level === 2 ? (bpm > 0 ? String(i / divisions + 1) : seconds.toFixed(decimals) + "s") : ""
+            draw(seconds, level, label)
+        }
+    }
+
+    function paintTimeGrid(ctx, top, bottom, xOffset) {
+        const colors = [timelineTheme.gridSub, timelineTheme.gridBeat, timelineTheme.gridBar]
+        forEachTimeMark((seconds, level) => {
+            const x = Math.round(timePixel(seconds)) + xOffset
+            if (x < timeInset + xOffset || x >= timeRight + xOffset)
+                return
+            ctx.fillStyle = colors[level]
+            ctx.fillRect(x, top, 1, Math.max(0, bottom - top))
+        })
+    }
+
+    function paintTimeRuler(ctx, height, gridBottom) {
+        const colors = [timelineTheme.gridSub, timelineTheme.gridBeat, timelineTheme.gridBar]
+        ctx.save()
+        ctx.font = "12px '" + timelineTheme.uiFont + "'"
         ctx.textBaseline = "middle"
         let labelEnd = timeInset
-        function tick(seconds, major, label, alpha) {
+        if (gridBottom > height)
+            paintTimeGrid(ctx, height, gridBottom, 0)
+        forEachTimeMark((seconds, level, label) => {
             const x = Math.round(timePixel(seconds))
             if (x < timeInset || x >= timeRight)
                 return
-            const h = major ? 7 : 3
-            ctx.globalAlpha = alpha
-            ctx.fillStyle = timelineTheme.line
-            ctx.fillRect(x, height - h, 1, Math.max(h, gridBottom - height + h))
-            ctx.globalAlpha = 1
+            const tick = [3, 5, 8][level]
+            ctx.fillStyle = colors[level]
+            ctx.fillRect(x, height - tick, 1, tick)
             if (label && x >= labelEnd) {
                 const end = x + 5 + ctx.measureText(label).width
                 if (end <= timeRight) {
-                    ctx.fillStyle = color
+                    ctx.fillStyle = timelineTheme.muted
                     ctx.fillText(label, x + 5, height / 2)
                     labelEnd = end + 12
                 }
             }
-        }
-        if (barMarks.length) {
-            for (const mark of barMarks)
-                tick(mark[0], mark[1] === 2,
-                    mark[1] === 2 ? String(mark[2]) + (mark[3] ? "  " + mark[3] : "") : "",
-                    mark[1] === 2 ? 1 : .58)
-        } else {
-            const desired = Math.max(.001, timeSpan) * 82 / timeWidth
-            const unit = Math.pow(10, Math.floor(Math.log10(desired)))
-            const ratio = desired / unit
-            const step = bpm > 0 ? 60 / bpm * beatsPerBar
-                : (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * unit
-            const origin = bpm > 0 ? timeOrigin : 0
-            const first = Math.max(bpm > 0 ? 0 : -Infinity,
-                Math.ceil((timeStart - origin) / (step / 2)))
-            const last = Math.floor((timeStart + timeSpan - origin) / (step / 2))
-            const digits = Math.max(0, Math.min(3, -Math.floor(Math.log10(step))))
-            for (let i = first; i <= last; ++i) {
-                const seconds = origin + i * step / 2
-                const major = i % 2 === 0
-                const label = major ? (bpm > 0 ? String(i / 2 + 1) : seconds.toFixed(digits) + "s") : ""
-                tick(seconds, major, label, major ? 1 : .5)
-            }
-        }
-        ctx.fillStyle = timelineTheme.line
-        ctx.fillRect(timeInset, height - 1, timeWidth, 1)
+        })
+        ctx.fillStyle = timelineTheme.lineSubtle
+        ctx.fillRect(0, height - 1, timeRight, 1)
         ctx.restore()
+    }
+
+    function repaintTime() {
+        ruler.requestPaint()
+        piano.requestPaint()
+    }
+
+    Canvas {
+        id: piano
+        objectName: "corePianoGrid"
+        anchors.fill: parent
+        z: -1
+        visible: timeline.renderPianoGrid
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const pitch = timeline.pianoTopMidi
+            const row = timeline.pianoRowHeight
+            const top = timeline.timeRulerHeight
+            timeline.paintPianoGrid(ctx, timeline.timeInset, width, top, height,
+                pitch, pitch - Math.ceil((height - top) / row), row,
+                key => top + (pitch - key) * row, -1)
+            timeline.paintTimeGrid(ctx, top, height, 0)
+        }
     }
 
     Canvas {
@@ -191,20 +282,24 @@ Item {
             const ctx = getContext("2d")
             ctx.reset()
             ctx.fillStyle = timeline.timelineTheme.bgRaised
-            ctx.fillRect(timeline.timeInset, 0, timeline.timeWidth, height)
+            ctx.fillRect(0, 0, width, height)
             timeline.paintTimeRuler(ctx, height, height)
         }
     }
-    onTimeStartChanged: ruler.requestPaint()
-    onTimeSpanChanged: ruler.requestPaint()
-    onTimeInsetChanged: ruler.requestPaint()
-    onTimeRightChanged: ruler.requestPaint()
-    onBarMarksChanged: ruler.requestPaint()
-    onBpmChanged: ruler.requestPaint()
-    onBeatsPerBarChanged: ruler.requestPaint()
+    onTimeStartChanged: repaintTime()
+    onTimeSpanChanged: repaintTime()
+    onTimeInsetChanged: repaintTime()
+    onTimeRightChanged: repaintTime()
+    onBarMarksChanged: repaintTime()
+    onBpmChanged: repaintTime()
+    onBeatsPerBarChanged: repaintTime()
+    onSnapDivisionChanged: repaintTime()
+    onTimeRulerHeightChanged: repaintTime()
+    onPianoTopMidiChanged: piano.requestPaint()
+    onPianoRowHeightChanged: piano.requestPaint()
     Connections {
         target: timeline.timelineTheme
-        function onDarkChanged() { ruler.requestPaint() }
+        function onDarkChanged() { timeline.repaintTime() }
     }
 
     Rectangle {

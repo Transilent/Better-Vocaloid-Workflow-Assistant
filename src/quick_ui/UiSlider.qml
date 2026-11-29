@@ -5,10 +5,109 @@ Slider {
     id: control
     required property QtObject theme
     property bool compact: false
+    property string fieldLabel: ""
+    property string valueText: ""
+    property real resetValue: from
+    readonly property real shownPosition: pointer.pressed && !live && isFinite(pointer.pending)
+        ? (mirrored ? 1 - pointer.pending : pointer.pending) : visualPosition
+    font.family: theme.uiFont || "Microsoft YaHei UI"
+    Accessible.name: fieldLabel
+
+    function editValue(next, snap) {
+        let target = Math.min(Math.max(from, to), Math.max(Math.min(from, to), next))
+        if (snap && stepSize > 0)
+            target = from + Math.round((target - from) / stepSize) * stepSize
+        if (Math.abs(target - value) > 1e-10) {
+            value = target
+            moved()
+        }
+    }
+
+    function reset() { editValue(resetValue, true) }
+
 
     implicitHeight: Math.round((compact ? 24 : 28) * theme.scale)
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
+    leftPadding: fieldLabel ? labelText.implicitWidth + 12 : 0
+    rightPadding: valueText ? readout.implicitWidth + 12 : 0
+
+    Text {
+        id: labelText
+        visible: !!text
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: control.fieldLabel
+        font.family: control.font.family
+        font.pixelSize: 13
+        color: control.theme.text
+        MouseArea { anchors.fill: parent; onDoubleClicked: control.reset() }
+    }
+    Text {
+        id: readout
+        visible: !!text
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: control.valueText
+        font.family: control.theme.monoFont || "Consolas"
+        font.pixelSize: 12
+        color: control.theme.muted
+    }
+    MouseArea {
+        id: pointer
+        x: control.leftPadding
+        width: control.availableWidth
+        height: control.height
+        z: 2
+        acceptedButtons: Qt.LeftButton
+        preventStealing: true
+        property bool precise
+        property real startX
+        property real startPosition
+        property real pending: NaN
+
+        function positionFor(x) {
+            const radius = control.handle.width / 2
+            const distance = Math.max(1, width - 2 * radius)
+            if (precise)
+                return Math.max(0, Math.min(1, startPosition
+                    + (control.mirrored ? -1 : 1) * (x - startX) / distance * .15))
+            const position = Math.max(0, Math.min(1, (x - radius) / distance))
+            return control.mirrored ? 1 - position : position
+        }
+
+        function setPointerPosition(x) {
+            pending = positionFor(x)
+            if (control.live)
+                control.editValue(control.from + pending * (control.to - control.from),
+                    control.snapMode === Slider.SnapAlways)
+        }
+
+        onPressed: mouse => {
+            precise = !!(mouse.modifiers & (Qt.AltModifier | Qt.ShiftModifier))
+            startX = mouse.x
+            startPosition = control.position
+            pending = startPosition
+            control.forceActiveFocus(Qt.MouseFocusReason)
+            control.pressed = true
+            if (!precise)
+                setPointerPosition(mouse.x)
+        }
+        onPositionChanged: mouse => { if (pressed && control.pressed) setPointerPosition(mouse.x) }
+        onReleased: {
+            if (control.pressed && (!control.live || control.snapMode === Slider.SnapOnRelease))
+                control.editValue(control.from + pending * (control.to - control.from),
+                    control.snapMode !== Slider.NoSnap)
+            pending = NaN
+            control.pressed = false
+        }
+        onCanceled: { pending = NaN; control.pressed = false }
+        onDoubleClicked: {
+            pending = NaN
+            control.reset()
+            control.pressed = false
+        }
+    }
 
     background: Rectangle {
         x: control.leftPadding
@@ -22,7 +121,7 @@ Slider {
             NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
         }
         Rectangle {
-            width: parent.width * control.visualPosition
+            width: parent.width * control.shownPosition
             height: parent.height
             radius: parent.radius
             color: control.enabled ? control.theme.accent : control.theme.muted
@@ -31,7 +130,7 @@ Slider {
     }
 
     handle: Item {
-        x: control.leftPadding + control.visualPosition * Math.max(0, control.availableWidth - width)
+        x: control.leftPadding + control.shownPosition * Math.max(0, control.availableWidth - width)
         y: control.topPadding + (control.availableHeight - height) / 2
         width: Math.round(16 * control.theme.scale)
         height: width

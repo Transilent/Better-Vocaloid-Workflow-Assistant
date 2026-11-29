@@ -413,7 +413,7 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                         if not bool(window.property('compact')):
                             self.assertTrue(bool(badge_item.property('visible')))
                             self.assertGreater(badge_item.property('width'), 24)
-                        nav_first = self._find(window, 'shellNav_processing')
+                        nav_first = self._find(window, 'nav_processing')
                         self.assertGreater(nav_first.property('width'), 20)
                         self.assertGreater(nav_first.property('height'), 20)
 

@@ -20,6 +20,7 @@ STAGE_LABELS = (
     ('chorus', '人声修音'), ('mixdown', '混音'), ('delivery', '交付'),
     ('external', '关联文件'),
 )
+PIPELINE_STAGES = ('preparation', 'tuning', 'chorus', 'mixdown', 'delivery')
 INDEX_STAGES = {
     'download': 'source', 'metadata': 'source', 'audio': 'source',
     'separation': 'preparation', 'midi': 'preparation', 'exports': 'preparation',
@@ -52,11 +53,19 @@ def _song_files(job, project):
             path = Path(value).resolve()
             if path in seen or not (path.is_file() or path.is_dir()):
                 return
+            size = path.stat().st_size if path.is_file() else None
         except (OSError, TypeError, ValueError):
             return
         seen.add(path)
         url = QUrl.fromLocalFile(str(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
-        grouped[stage].append({'path': str(path), 'name': path.name, 'url': url, 'removable': removable})
+        from vwa.state.task_store import format_size
+        suffix = path.suffix.casefold()
+        glyph = ('waveform' if suffix in ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.aac')
+                 else 'nav_video' if suffix in ('.mp4', '.mov', '.mkv', '.webm')
+                 else 'nav_tuning' if suffix in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vwachorus', '.mid', '.midi')
+                 else 'folder' if size is None else 'file')
+        grouped[stage].append({'path': str(path), 'name': path.name, 'url': url, 'removable': removable,
+                               'glyph': glyph, 'sizeText': format_size(size) if size is not None else ''})
 
     for stage, _label in STAGE_LABELS[:-1]:
         for value in _paths(project.get(stage)):
@@ -76,7 +85,8 @@ def _song_files(job, project):
         if not value.is_absolute() and not candidate.resolve().is_relative_to(job):
             continue
         add(INDEX_STAGES.get(entry.get('producer'), 'preparation'), candidate)
-    return [{'title': tr(label), 'files': grouped[key]} for key, label in STAGE_LABELS if grouped[key]]
+    return [{'stage': key, 'title': tr(label), 'files': grouped[key]}
+            for key, label in STAGE_LABELS if grouped[key] or key in PIPELINE_STAGES]
 
 
 class QuickSongWorkspace(QObject):
@@ -116,6 +126,23 @@ class QuickSongWorkspace(QObject):
     @Property('QVariantList', notify=changed)
     def files(self):
         return self._files
+
+    @Property('QVariantMap', notify=changed)
+    def pipeline(self):
+        counts = {group['stage']: len(group['files']) for group in self._files}
+        prep = self._project.get('preparation', {})
+        rows = {key: {'count': counts.get(key, 0), 'state': 'ready' if counts.get(key) else 'idle'}
+                for key in PIPELINE_STAGES}
+        if prep.get('status') in ('done', 'completed'):
+            rows['preparation']['state'] = 'ready'
+        elif prep.get('status') in ('failed', 'error'):
+            rows['preparation']['state'] = 'error'
+            rows['preparation']['summary'] = tr('准备未完成。请打开准备页查看原因。')
+        return rows
+
+    @Property(int, notify=changed)
+    def fileCount(self):
+        return sum(len(row['files']) for row in self._files)
 
     @Slot()
     def refreshFiles(self):

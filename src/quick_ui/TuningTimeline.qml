@@ -8,6 +8,7 @@ CoreTimelineCanvas {
     showPlayhead: false
     enableAudioTransport: false
     renderRuler: false
+    renderPianoGrid: false
     interactionEnabled: false
     timeStart: visibleStart
     timeSpan: visibleSpan
@@ -834,43 +835,15 @@ CoreTimelineCanvas {
         }
 
         function paintKeysAndRows(ctx) {
-            const keyWidth = timeline.plotLeft
-            const height = timeline.pitchRowHeight
-            const font = Math.round(11 * timeline.scale)
-            ctx.save()
-            ctx.beginPath()
-            ctx.rect(0, timeline.plotTop, timeline.plotRight, timeline.plotHeight)
-            ctx.clip()
-            ctx.textAlign = "left"
-            ctx.textBaseline = "middle"
-            for (let row = Math.floor(timeline.pitchOffset); row < 128; ++row) {
-                const pitch = 127 - row
-                const y = timeline.yForPitch(pitch)
-                if (y >= timeline.plotBottom)
-                    break
-                const sharp = timeline.isSharp(pitch)
-                const octave = pitch % 12 === 0
-                fill(ctx, sharp ? (timeline.dark ? "#20212b" : "#dde1ec") : timeline.theme.surface,
-                    keyWidth, y, timeline.plotWidth, height)
-                fill(ctx, timeline.dark ? "#cbced8" : "#eaedf4", 0, y, keyWidth, height)
-                if (sharp) {
-                    fill(ctx, "#303440", 0, y + 1, Math.round(keyWidth * 0.77), height - 2)
-                    fill(ctx, "#454a5b", Math.round(keyWidth * 0.77) - 3, y + 1, 3, height - 2)
-                }
-                fill(ctx, octave ? "#7f8193" : "#a7a9b8", 0, y, keyWidth, 1)
-                fill(ctx, octave ? timeline.theme.muted : timeline.theme.line,
-                    keyWidth, y, timeline.plotWidth, octave ? 1.5 : 1)
-                ctx.font = (octave ? "bold " : "") + font + "px sans-serif"
-                ctx.fillStyle = sharp ? "#fbfbff" : octave ? "#202236" : "#505266"
-                ctx.fillText(timeline.pitchName(pitch), Math.round(6 * timeline.scale), y + height / 2)
-            }
-            fill(ctx, timeline.theme.line, keyWidth - 1, timeline.plotTop, 1, timeline.plotHeight)
-            ctx.restore()
+            const high = 127 - Math.floor(timeline.pitchOffset)
+            timeline.paintPianoGrid(ctx, timeline.plotLeft, timeline.plotRight,
+                timeline.plotTop, timeline.plotBottom, high, high - timeline.rowsInView - 1,
+                timeline.pitchRowHeight, pitch => timeline.yForPitch(pitch), -1)
         }
 
         function paintRuler(ctx) {
             timeline.paintTimeRuler(ctx, timeline.rulerHeight, timeline.height)
-            ctx.font = Math.max(12, Math.round(12 * timeline.scale)) + "px sans-serif"
+            ctx.font = Math.max(12, Math.round(12 * timeline.scale)) + "px '" + timeline.theme.uiFont + "'"
             ctx.textBaseline = "middle"
             ctx.fillStyle = timeline.theme.muted
             ctx.fillText("音高", Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
@@ -898,7 +871,7 @@ CoreTimelineCanvas {
                 }
                 fill(ctx, trackColor, 0, top, Math.max(2, Math.round(3 * timeline.scale)),
                     timeline.laneRowHeight)
-                ctx.font = (active ? "bold " : "") + font + "px sans-serif"
+                ctx.font = (active ? "bold " : "") + font + "px '" + timeline.theme.uiFont + "'"
                 ctx.fillStyle = active ? timeline.theme.text : timeline.theme.muted
                 ctx.textAlign = "left"
                 ctx.textBaseline = "middle"
@@ -926,7 +899,7 @@ CoreTimelineCanvas {
                 }
 
                 if (!values.length) {
-                    ctx.font = font + "px sans-serif"
+                    ctx.font = font + "px '" + timeline.theme.uiFont + "'"
                     ctx.fillStyle = timeline.theme.muted
                     ctx.fillText(timeline.vwaTr("当前时间没有歌词"), timeline.plotLeft + 5,
                         top + timeline.laneRowHeight / 2)
@@ -940,7 +913,7 @@ CoreTimelineCanvas {
                     const barTop = top + timeline.regionBandHeight + 4 * timeline.scale
                     const barBottom = top + timeline.laneRowHeight - 13 * timeline.scale
                     const span = Math.max(1, maximumPitch - minimumPitch)
-                    ctx.font = noteFont + "px sans-serif"
+                    ctx.font = noteFont + "px '" + timeline.theme.uiFont + "'"
                     ctx.textBaseline = "middle"
                     for (const note of values) {
                         const rawLeft = timeline.xForTime(note.start)
@@ -975,7 +948,7 @@ CoreTimelineCanvas {
             }
 
             if (!timeline.laneTracks.length) {
-                ctx.font = font + "px sans-serif"
+                ctx.font = font + "px '" + timeline.theme.uiFont + "'"
                 ctx.fillStyle = timeline.theme.muted
                 ctx.fillText(timeline.vwaTr("勾选批量目标后显示逐轨泳道"),
                     timeline.plotLeft + 5, timeline.rulerHeight + timeline.laneRowHeight / 2)
@@ -987,7 +960,7 @@ CoreTimelineCanvas {
             const focus = timeline.targetTracks[timeline.activeTrack]
             const focusName = focus ? String(focus.track.name)
                 : String(timeline.findTrack(timeline.activeTrack).name || timeline.activeTrack || "—")
-            ctx.font = "bold " + font + "px sans-serif"
+            ctx.font = "bold " + font + "px '" + timeline.theme.uiFont + "'"
             ctx.fillStyle = timeline.theme.text
             ctx.textAlign = "left"
             ctx.textBaseline = "middle"
@@ -1006,7 +979,7 @@ CoreTimelineCanvas {
         function paintRegions(ctx) {
             if (timeline.multi)
                 return
-            ctx.font = Math.round(10 * timeline.scale) + "px sans-serif"
+            ctx.font = Math.round(10 * timeline.scale) + "px '" + timeline.theme.uiFont + "'"
             for (let row = 0; row < timeline.regionRowCount; ++row) {
                 const y = timeline.rulerHeight + row * timeline.regionRowHeight
                 fill(ctx, timeline.theme.raised, 0, y, width, timeline.regionRowHeight)
@@ -1066,7 +1039,7 @@ CoreTimelineCanvas {
         function paintNotes(ctx) {
             const font = Math.round(12 * timeline.scale)
             const pad = Math.round(5 * timeline.scale)
-            ctx.font = font + "px sans-serif"
+            ctx.font = font + "px '" + timeline.theme.uiFont + "'"
             for (const box of timeline.noteRects) {
                 const note = box.note
                 const track = timeline.trackColor(note.lane.index)
