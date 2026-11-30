@@ -358,7 +358,7 @@ def run_many(job, voices):
     configure(root)
     session = None
     midi_device = str(request['tools'].get('midi_device', 'dml') or 'dml').strip().lower()
-    if (len(voices) > 1 and request.get('midi_backend') == 'v2'
+    if (len(voices) > 1
             and PROFILES[request['language']].asr_feature == QWEN_FEATURE
             and request.get('recognize_lyrics', True)):
         # Retain the multi-GB text model across lead/backing only when host RAM

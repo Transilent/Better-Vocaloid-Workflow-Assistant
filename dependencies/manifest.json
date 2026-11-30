@@ -4,7 +4,7 @@
   "platform": "Windows x86_64",
   "legacy_tool_paths": {},
   "files": 10621,
-  "bytes": 6773568791,
+  "bytes": 6773567578,
   "entries": [
     {
       "file": "dependencies/export/_yaml/__init__.py",
@@ -47403,8 +47403,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/g2p_pipeline.py",
-      "bytes": 4807,
-      "sha256": "09ef01bf4ac5bd22f55720b064435477bd13c057d80bbc8e1f6826dde42804be"
+      "bytes": 3594,
+      "sha256": "21e57d6c760b743c8a3cd93e57c62e537ced1582e2fb9ab16808b01b6b527b9c"
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/japanese_lexicon.py",

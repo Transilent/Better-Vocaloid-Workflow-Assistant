@@ -936,8 +936,8 @@ def midi(job, request):
             continue
         pending.append(voice)
     # Qwen GPU ASR must not coexist with the previous voice's resident GAME,
-    # HFA and RMVPE sessions on a small GPU. Preserve isolated workers there.
-    reuse = request.get('midi_backend') == 'v2' and (PROFILES[request['language']].asr_feature != QWEN_FEATURE
+    # TiFA and RMVPE sessions on a small GPU. Preserve isolated workers there.
+    reuse = (PROFILES[request['language']].asr_feature != QWEN_FEATURE
         or config.get('midi_device') == 'cpu' or not request.get('recognize_lyrics', True))
     if pending and reuse:
         run_process([config['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), '--voices', *pending],
@@ -1273,7 +1273,7 @@ def main():
     parser.add_argument("--instrumental-wav")
     parser.add_argument("--midi-steps", type=int, choices=(8, 16, 32), default=16)
     parser.add_argument('--bpm', type=float, help='Constant export tempo, 20–400 BPM; omitted: 120 BPM time reference')
-    parser.add_argument('--midi-backend',choices=('v1','v2'),default='v2')
+    parser.add_argument('--midi-backend',choices=(DEFAULT_MIDI_BACKEND,),default=DEFAULT_MIDI_BACKEND)
     parser.add_argument('--project-formats',nargs='+',choices=('ustx','vsqx','svp'),default=[])
     audio_export = parser.add_mutually_exclusive_group()
     audio_export.add_argument('--audio-formats',nargs='+',choices=('wav','flac','mp3','ogg'),default=['wav'])

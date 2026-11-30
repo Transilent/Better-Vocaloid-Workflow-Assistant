@@ -1,12 +1,15 @@
 """V2 import isolation and the Japanese gap safeguard without model inference."""
 import os
 import sys
+from unittest.mock import patch
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from vwa.app.v2m_runtime import configure
+from vwa.formats import midi_bridge
 runtime = str(Path(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2')).resolve())
-configure(runtime)
+configure(runtime, pitch_only=True)
+midi_bridge.configure = lambda path: configure(path, pitch_only=True)
 from inference.TiFA.align_word import _repair_short_word_boundaries
 from inference.TiFA.align_word import Word
 from inference.io.audio_io import _find_ffmpeg
@@ -14,8 +17,6 @@ from application.config import PipelineConfig
 from application.pipeline import run_auto_lyric_job
 import json
 import tempfile
-from unittest.mock import patch
-from vwa.formats import midi_bridge
 from vwa.preparation import pipeline as assistant_pipeline
 from vwa.app.common import atomic_json
 assert not any(name.startswith(('PySide6','qfluentwidgets')) for name in sys.modules)
@@ -82,7 +83,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
     for language, device, backend, lyrics, batch in [
         ('zh','dml','v2',True,False), ('zh','cpu','v2',True,True),
         ('ja','dml','v2',True,True), ('zh','dml','v2',False,True),
-        ('ja','dml','v1',True,False),
+        ('ja','dml','v1',True,True),  # Historical requests now use the v2 route.
     ]:
         case = dict(request, language=language, midi_backend=backend, recognize_lyrics=lyrics,
                     voice_mode='dual', tools={'python':sys.executable,'midi_device':device})

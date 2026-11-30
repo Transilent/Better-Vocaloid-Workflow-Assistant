@@ -72,6 +72,8 @@ def application_copy(source, parent, *, include_runtime=True):
             for rel_dep in (
                 'dependencies/manifest.json',
                 'dependencies/vocal2midi2/inference/__init__.py',
+                'dependencies/vocal2midi2/inference/LyricFA/tools/JaG2p.py',
+                'dependencies/vocal2midi2/inference/ja_onnx_g2p.py',
                 'dependencies/vocal2midi2/inference/device_utils.py',
                 'dependencies/vocal2midi2/inference/API/rmvpe_api.py',
                 'dependencies/vocal2midi2/inference/qwen3asr_dml/runtime.py',

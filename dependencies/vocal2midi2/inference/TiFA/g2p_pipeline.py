@@ -2,12 +2,11 @@
 
 Mirrors the upstream configs/g2p.yaml converter chain without the pydantic
 config machinery of g2p.api: preprocessors (filter-punctuation,
-strip-whitespace, lowercase) then chinese-pinyin, japanese-mecab (optional),
+strip-whitespace, lowercase) then Chinese pinyin, Japanese kashi and kana,
 lstm (en), dictionary (zh), dictionary (ja), passthrough.
 """
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import inference.TiFA.g2p.converters  # noqa: F401 - populates the registry
@@ -16,7 +15,6 @@ from inference.ja_onnx_g2p import DEFAULT_MODEL_DIR as JA_G2P_MODEL_DIR
 from inference.TiFA.g2p.pipeline import G2PPipeline
 from inference.TiFA.g2p.registry import get_converter, get_preprocessor
 
-logger = logging.getLogger(__name__)
 
 
 def build_g2p_pipeline(
@@ -46,35 +44,11 @@ def build_g2p_pipeline(
             dict_path=str(dictionaries / "japanese_dict_full.txt"),
             model_dir=str(kashi_path),
         ))
-    lexicon_path = root / "dictionaries" / "ja_lexicon.txz"
-    if lexicon_path.is_file():
-        # Kanji-bearing spans claim their readings from the ja_g2p lexicon
-        # (all candidates emitted; the scoring DP picks in audio context).
-        import inference.TiFA.japanese_lexicon  # noqa: F401 - populates the registry
-
-        converters.append(get_converter("japanese-lexicon")(
-            lexicon_path=str(lexicon_path),
-            dict_path=str(dictionaries / "japanese_dict_full.txt"),
-        ))
-    try:
-        mecab = get_converter("japanese-mecab")(
-            dict_path=str(dictionaries / "japanese_dict_full.txt"),
-            nbest=32,
-            double_written_sokuon=False,
-        )
-        # fugashi/unidic are imported lazily on first use, so a construction
-        # probe is required to detect their absence.
-        mecab.convert("あ")
-        converters.append(mecab)
-    except Exception as e:
-        # fugashi/unidic are optional; the kana converter covers kana input
-        # and the Japanese dictionary below covers romaji.
-        logger.warning(f"Japanese MeCab converter unavailable, kanji input falls back to the dictionary: {e}")
-        kana = get_converter("japanese-kana")(
-            dict_path=str(dictionaries / "japanese_dict_full.txt"),
-            double_written_sokuon=False,
-        )
-        converters.append(kana)
+    # Kana-only lyrics and ASR romanization can be read without a Kanji model.
+    converters.append(get_converter("japanese-kana")(
+        dict_path=str(dictionaries / "japanese_dict_full.txt"),
+        double_written_sokuon=False,
+    ))
 
     lstm = get_converter("lstm")(
         dict_path=str(dictionaries / "ds_cmudict-07b.txt"),

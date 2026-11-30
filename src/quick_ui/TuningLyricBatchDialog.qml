@@ -88,7 +88,7 @@ UiDialog {
                 objectName: "tuningLyricBatchMode"
                 theme: dialog.theme
                 fieldLabel: dialog.label("歌词切分方式")
-                Layout.preferredWidth: Math.round(205 * dialog.uiScale)
+                Layout.preferredWidth: Math.round(260 * dialog.uiScale)
                 enabled: !dialog.awaitingRows
                 model: [
                     { label: dialog.label("自动"), value: "auto" },

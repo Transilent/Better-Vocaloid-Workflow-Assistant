@@ -16,8 +16,12 @@ from vwa.app import optional_components
 from vwa.app import dependency_profiles as profiles
 from vwa.app.common import atomic_json, native_path
 from vwa.app.runtime_devices import prepare_environment, providers, adapters
-from vwa.app.v2m_runtime import configure
-configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
+from vwa.app.v2m_runtime import configure, configure_llama_layout
+shared = Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', APP / 'dependencies/vocal2midi'))
+dlls = shared / 'inference/qwen3asr_dml/bin'
+with patch('vwa.app.v2m_runtime.configure_llama_layout',
+           side_effect=lambda module, path: configure_llama_layout(module, path if path.is_dir() else dlls)):
+    configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
 from application.config import PipelineConfig
 from application.pipeline import _validate_model_paths
 from inference.qwen3asr_dml import llama

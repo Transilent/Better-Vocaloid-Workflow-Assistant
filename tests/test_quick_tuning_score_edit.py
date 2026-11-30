@@ -6,6 +6,8 @@ import tempfile
 import subprocess
 import sys
 from time import monotonic, sleep
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6.QtCore import QObject, QPointF, Qt, QtMsgType, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
@@ -15,6 +17,7 @@ from PySide6.QtTest import QTest
 from vwa.app.common import ROOT, file_hash, native_path
 from vwa.ui.quick_app import create_workspace
 from vwa.tuning.tuning_workflow import read_project
+from vwa.tuning.tuning_timeline import ProjectNotes, split_batch_lyrics
 from vwa.formats.ustx_tuning import encode
 
 
@@ -45,6 +48,44 @@ def score(title):
         ],
         'wave_parts': [],
     }
+
+
+def exercise_mora_pairing(root):
+    assert split_batch_lyrics('きゃしゅじょっんコーヒー', 'ja-kana') == [
+        'きゃ', 'しゅ', 'じょ', 'っ', 'ん', 'こ', 'お', 'ひ', 'い']
+    assert split_batch_lyrics('きゃしゅじょっんコーヒー', 'ja-romaji') == [
+        'kya', 'shu', 'jo', 'cl', 'n', 'ko', 'o', 'hi', 'i']
+    assert split_batch_lyrics('中文、キャッチャー and well‑known 歌词') == [
+        '中', '文', 'きゃ', 'っ', 'ちゃ', 'あ', 'and', 'well‑known', '歌', '词']
+    assert split_batch_lyrics('今日、歌詞', 'zh', language='ja') == ['今', '日', '歌', '詞']
+
+    from inference.LyricFA.tools import JaG2p
+    model_calls = []
+    readings = {'銀行': 'ぎんこう', '行った': 'いった', '今日': 'きょう'}
+    def predict(word):
+        model_calls.append(word)
+        return {'edges': [{'surface': word, 'reading': readings[word]}]}
+    with patch.object(JaG2p, '_get_onnx_runtime', return_value=SimpleNamespace(predict=predict)):
+        assert split_batch_lyrics('銀行、行った', language='ja') == [
+            'ぎ', 'ん', 'こ', 'う', 'い', 'っ', 'た']
+        assert split_batch_lyrics('今日、sing', 'ja-romaji') == ['kyo', 'u', 'sing']
+        assert model_calls == ['銀行', '行った', '今日']
+
+    data = score('Mora markers')
+    source = root / 'mora-markers.ustx'
+    data['voice_parts'][0]['notes'] = [
+        {'position': 480 * index, 'duration': 360, 'tone': 60, 'lyric': lyric}
+        for index, lyric in enumerate(('よ', '+~', 'br', 'る'))]
+    source.write_bytes(encode(data, b''))
+    project = ProjectNotes.load(source)
+    track = next(iter(project.tracks))
+    rows, extra = project.lyric_batch(track, 0, 3, 'きゃー')
+    assert not extra
+    assert [row['after'] for row in rows] == ['きゃ', '+~', 'br', 'あ'], rows
+    assert [row['preserved'] for row in rows] == [False, True, True, False]
+    assert [row['changed'] for row in rows] == [True, False, False, True]
+    print('PASS Japanese kanji, mora boundaries, mixed text and continuation/breath preservation')
+
 
 
 def exercise(root, viewport, scale):
@@ -379,11 +420,13 @@ def exercise(root, viewport, scale):
     QTest.keyClick(window, Qt.Key.Key_L, control)
     wait('paste dialog', lambda: visual('tuningLyricBatchText') is not None)
     paste = visual('tuningLyricBatchText')
-    paste.setProperty('text', 'きゃー春山')
+    paste.setProperty('text', 'きゃーん')
     tap('tuningLyricBatchPreview')
-    assert tune.lyricBatch['extra'] == ['山'] and not visual('tuningLyricBatchApply').isEnabled()
-    paste.setProperty('text', 'きゃー')
+    wait('extra mora review finished', lambda: not tune.lyricBatch.get('pending'))
+    assert tune.lyricBatch['extra'] == ['ん'] and not visual('tuningLyricBatchApply').isEnabled()
+    paste.setProperty('text', 'きゃ')
     tap('tuningLyricBatchPreview')
+    wait('missing mora review finished', lambda: not tune.lyricBatch.get('pending'))
     assert tune.lyricBatch['blocked'] == 1 and not visual('tuningLyricBatchApply').isEnabled()
     wait('editable lyric slots', lambda: visual('tuningLyricBatchSlot_1') is not None)
     tap('tuningLyricBatchSlot_1')
@@ -391,7 +434,7 @@ def exercise(root, viewport, scale):
     event.setCommitString('春')
     assert app.sendEvent(visual('tuningLyricBatchSlot_1'), event)
     wait('lyrics entered in second slot', lambda: visual('tuningLyricBatchApply').isEnabled())
-    assert [row['after'] for row in tune.lyricBatch['rows']] == ['きゃー', '春']
+    assert [row['after'] for row in tune.lyricBatch['rows']] == ['きゃ', '春']
     before_peek = tune.view['start'], tune.view['end']
     tap('tuningLyricBatchLocate_1')
     wait('peek at the matching note in the roll', lambda: visual('tuningLyricBatchText') is None
@@ -400,23 +443,29 @@ def exercise(root, viewport, scale):
     QTest.keyClick(window, Qt.Key.Key_L, control)
     wait('existing review reopened', lambda: visual('tuningLyricBatchApply') and visual('tuningLyricBatchApply').isEnabled())
     paste = visual('tuningLyricBatchText')
-    assert paste.property('text') == 'きゃー' and [row['after'] for row in tune.lyricBatch['rows']] == ['きゃー', '春']
+    assert paste.property('text') == 'きゃ' and [row['after'] for row in tune.lyricBatch['rows']] == ['きゃ', '春']
     harmony = next(key for key in tune.project.tracks if key != track)
     tune.focusTrack(harmony)
     assert not tune.lyricBatch['canApply'] and not tune.applyLyricBatch()
     tune.focusTrack(track)
     assert not visual('tuningLyricBatchApply').isEnabled()
-    paste.setProperty('text', 'きゃー春')
+    paste.setProperty('text', 'きゃー')
+    selector = visual('tuningLyricBatchMode')
+    assert selector is not None and selector.property('count') == 4
+    selector.setProperty('currentIndex', 3)
+    assert selector.property('currentValue') == 'ja-romaji'
     tap('tuningLyricBatchPreview')
+    wait('romaji review enables apply', lambda: visual('tuningLyricBatchApply').isEnabled())
+    assert [row['after'] for row in tune.lyricBatch['rows']] == ['kya', 'a']
     tap('tuningLyricBatchApply')
-    wait('applied both lyrics', lambda: tune.project.notes[identity]['lyric'] == 'きゃー'
-         and tune.project.notes[second['id']]['lyric'] == '春' and visual('tuningLyricBatchText') is None)
+    wait('applied both lyrics', lambda: tune.project.notes[identity]['lyric'] == 'kya'
+         and tune.project.notes[second['id']]['lyric'] == 'a' and visual('tuningLyricBatchText') is None)
     assert tune.project.visible([harmony], 0., 10.)[0]['lyric'] == '和'
     batch_copy = directory / 'phrase.ustx'
     tune.exportStudioProject(QUrl.fromLocalFile(str(batch_copy)))
     wait('export reviewed phrase', lambda: batch_copy.is_file() and not tune.view['busy'])
     output = read_project(batch_copy)
-    assert [note['lyric'] for note in output['voice_parts'][0]['notes']] == ['きゃー', '春', '呀']
+    assert [note['lyric'] for note in output['voice_parts'][0]['notes']] == ['kya', 'a', '呀']
     assert output['voice_parts'][1] == original['voice_parts'][1]
     roll.forceActiveFocus()
     QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
@@ -502,7 +551,10 @@ if len(sys.argv) == 2:
     scale = int(sys.argv[1])
     viewport = (1440, 900) if scale == 100 else (1920, 1080)
     with tempfile.TemporaryDirectory(prefix='quick-tuning-score-', dir=native_path(ROOT / 'work')) as temp:
-        exercise(ROOT / 'work' / Path(temp).name, viewport, scale)
+        root = ROOT / 'work' / Path(temp).name
+        if scale == 100:
+            exercise_mora_pairing(root)
+        exercise(root, viewport, scale)
     assert not warnings, json.dumps(warnings, ensure_ascii=False)
 else:
     test = Path(__file__).resolve()

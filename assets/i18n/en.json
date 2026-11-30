@@ -430,7 +430,6 @@
   "将连续音高线写入支持的工程格式。": "Write the continuous pitch curve into supported project formats.",
   "工程引用伴奏": "Project references instrumental",
   "格式支持时使用相对路径引用伴奏；移动工程需保留任务目录。": "Use a relative path to the instrumental when the format supports it; keep the task folder when moving the project.",
-  "HubertFA · 内置": "HubertFA · Built in",
   "8 步": "8 steps",
   "16 步": "16 steps",
   "32 步": "32 steps",
