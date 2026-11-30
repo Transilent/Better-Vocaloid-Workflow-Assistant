@@ -266,7 +266,7 @@ namespace VwaOnlineInstaller
                 int partCount = plan.Parts.Count;
 
                 emit(1, completedBefore, plan.TotalBytes, I18n.T("status_probing"));
-                var candidates = ReleaseCatalog.CandidateUrls(part.Url, opts.RouteSource, isLocal);
+                var candidates = ReleaseCatalog.CandidateUrls(part, opts.RouteSource, isLocal);
                 var probed = await ProbeUrlsFastestFirstAsync(client, candidates, ct).ConfigureAwait(false);
                 var orderedUrls = new List<string>();
                 foreach (var kv in probed) orderedUrls.Add(kv.Key);

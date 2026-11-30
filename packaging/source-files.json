@@ -598,6 +598,7 @@
     "tools/set_device.py",
     "tools/Start-Diagnostics.bat",
     "tools/update_apply.py",
+    "tools/sync_modelscope_mirror.py",
     "tools/verify_packaging_safety.py",
     "tools/verify_portable_layout.py",
     "tools/verify_source_layout.py",

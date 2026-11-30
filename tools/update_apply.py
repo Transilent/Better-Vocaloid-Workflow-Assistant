@@ -678,7 +678,11 @@ def _artifact_download(item, folder, progress, check, source, *, runtime):
         return archive
     base_url = 'https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v'
     url = base_url + quote(item['version'], safe='') + '/' + quote(name, safe='')
-    routes = _runtime_routes(url, source)
+    if 'mirrors' in item or 'mirror_bases' in item:
+        from vwa.preparation.download_sources import component_download_urls
+        routes = component_download_urls({**item, 'url': url}, source)
+    else:
+        routes = _runtime_routes(url, source)
     last_error = None
     for route in routes:
         try:

@@ -4,7 +4,8 @@ The router only rewrites unauthenticated public files, including pinned PyPI
 and SJTU PyTorch wheel paths.  Authentication headers,
 cookies, signed query strings and private APIs must stay on the original route.
 """
-from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
+import re
 import urllib.error
 import urllib.request
 
@@ -49,13 +50,14 @@ _USTC_PYPI = 'https://mirrors.ustc.edu.cn/pypi/'
 _COMPONENT_STATIONS = (
     ('魔搭权重 + GitHub 配置', 'modelscope'),
     ('GitHub Release（权重和配置）', 'github-release'),
+    ('Cloudflare R2', 'r2'),
     ('HF-Mirror（可能跳回官方）', HF_SOURCE_ID),
     (SOURCE_LABELS['pypi-tuna'], 'pypi-tuna'),
     ('中科大 PyPI 加速', 'pypi-ustc'),
     (SOURCE_LABELS['pypi-aliyun'], 'pypi-aliyun'),
     (SOURCE_LABELS[PYTORCH_SOURCE_ID], PYTORCH_SOURCE_ID),
 )
-COMPONENT_SOURCES = (*SOURCES, 'modelscope', 'github-release', 'pypi-ustc')
+COMPONENT_SOURCES = (*SOURCES, 'modelscope', 'r2', 'github-release', 'pypi-ustc')
 
 # Alternate distribution is keyed by the original URL AND its fixed identity.
 # Keep install manifests byte-identical: existing receipts bind their hashes.
@@ -305,8 +307,95 @@ def _unique(values):
     return list(dict.fromkeys(value for value in values if value))
 
 
+_ROUTE_TIERS = {'modelscope': 0, 'r2': 1, 'github-release': 2}
+_MIRROR_ID = re.compile(r'[a-z][a-z0-9-]{0,31}')
+_PUBLIC_HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}')
+
+
+def public_mirror_url(url, *, base=False):
+    """Validate a public manifest URL. Do not include untrusted URLs in errors."""
+    message = 'Invalid public HTTPS mirror URL'
+    if (not isinstance(url, str) or not url or url != url.strip() or
+            any(ord(c) <= 32 or ord(c) == 127 for c in url) or any(c in url for c in '\\?#')):
+        raise ValueError(message)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(message) from None
+    host = parsed.hostname or ''
+    if (parsed.scheme != 'https' or not _PUBLIC_HOST.fullmatch(host)
+            or host.startswith('localhost.') or host.endswith(('.localhost', '.local', '.internal', '.lan', '.home', '.corp', '.onion'))
+            or '@' in parsed.netloc or port not in (None, 443)):
+        raise ValueError(message)
+    path = parsed.path.rstrip('/') if base else parsed.path
+    if path and not _safe_parts(path) or not path and not base or '%' in unquote(path):
+        raise ValueError(message)
+    return urlunsplit(('https', parsed.netloc, path, '', ''))
+
+
+def mirror_records(rows, *, base=False):
+    key = 'base_url' if base else 'url'
+    if not isinstance(rows, list) or len(rows) > 16:
+        raise ValueError('Invalid mirror list')
+    result = []
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() - {'id', key, 'region', 'priority'}
+                or not _MIRROR_ID.fullmatch(str(row.get('id', '')))):
+            raise ValueError('Invalid mirror record')
+        priority, region = row.get('priority', 100), row.get('region', 'global')
+        if type(priority) is not int or not 0 <= priority <= 1000 or not re.fullmatch(r'[a-zA-Z0-9-]{1,16}', str(region)):
+            raise ValueError('Invalid mirror priority or region')
+        url = public_mirror_url(row.get(key), base=base)
+        host = urlsplit(url).hostname
+        if ((row['id'] == 'modelscope' and not (host == 'modelscope.cn' or host.endswith('.modelscope.cn')))
+                or (row['id'] == 'github-release' and host != 'github.com')):
+            raise ValueError('Mirror provider does not match its public host')
+        result.append({**row, key: url, 'priority': priority, 'region': region})
+    return result
+
+
+def mirrored_asset(item, mirror_bases=None):
+    """Resolve catalog bases against one asset while retaining its only size/SHA pin."""
+    if 'mirrors' not in item and 'mirror_bases' not in item and mirror_bases is None:
+        return item
+    names = item.get('name', '')
+    if (not isinstance(names, str) or not names or names in ('.', '..')
+            or any(c in names for c in '/\\:') or any(ord(c) < 32 for c in names)
+            or type(item.get('bytes')) is not int or item['bytes'] <= 0
+            or not re.fullmatch(r'[0-9a-fA-F]{64}', str(item.get('sha256', '')))):
+        raise ValueError('Mirrored asset requires a filename, byte count and SHA-256')
+    explicit = mirror_records(item.get('mirrors', []))
+    bases = mirror_records(item.get('mirror_bases', []), base=True)
+    if mirror_bases is not None:
+        bases += mirror_records(mirror_bases, base=True)
+    concrete = [{**{k: v for k, v in row.items() if k != 'base_url'},
+                 'url': row['base_url'] + '/' + quote(names, safe='')} for row in bases]
+    ordered = sorted(explicit + concrete, key=lambda row: (_ROUTE_TIERS.get(row['id'], 3), row['priority']))
+    unique = {row['url']: row for row in reversed(ordered)}
+    return {**{k: v for k, v in item.items() if k != 'mirror_bases'},
+            'mirrors': list(reversed(unique.values()))}
+
+
+def _manifest_routes(item, source):
+    item = mirrored_asset(item)
+    url = public_mirror_url(item['url'])
+    records = item.get('mirrors', [])
+    if source == 'direct':
+        return [url]
+    if source in ('auto', 'mirror'):
+        native = [row['url'] for row in records if row['id'] in _ROUTE_TIERS]
+        other = [row['url'] for row in records if row['id'] not in _ROUTE_TIERS]
+        return _unique([*native, url, *other, *download_urls(url, 'auto')])
+    preferred = [row['url'] for row in records if row['id'] == source]
+    fallback = download_urls(url, source) if source in SOURCES else [url]
+    return _unique([*preferred, *fallback])
+
+
 def ranked_download_urls(url, source='auto', *, allow_probe=False, root=None, probe_fn=None):
     """Return download_urls() re-ranked by Happy Eyeballs 24h mirror health cache."""
+    if isinstance(url, dict):
+        return component_download_urls(url, source)
     candidates = download_urls(url, source)
     if normalize_source(source) != 'auto' or len(candidates) <= 1:
         return candidates
@@ -387,6 +476,8 @@ def _component_alternate(item):
 
 def component_stations(item):
     """Which explicit choices can change this pinned file's route."""
+    if 'mirrors' in item or 'mirror_bases' in item:
+        return tuple(dict.fromkeys(row['id'] for row in mirrored_asset(item)['mirrors']))
     if _component_alternate(item):
         return ('modelscope', 'github-release')
     kind = public_download_kind(item.get('url'))
@@ -408,6 +499,8 @@ def component_source_options(items):
 def component_download_urls(item, source='auto'):
     """Route only verified component files; resolve unrelated files by their own source."""
     source = normalize_component_source(source)
+    if 'mirrors' in item or 'mirror_bases' in item:
+        return _manifest_routes(item, source)
     url = item['url']
     if source == 'direct':
         return [url]
@@ -446,6 +539,10 @@ def component_download_urls(item, source='auto'):
 
 def source_name(url):
     host = (urlsplit(url).hostname or '').casefold()
+    if host == 'modelscope.cn' or host.endswith('.modelscope.cn'):
+        return 'ModelScope'
+    if host.endswith(('.r2.dev', '.r2.cloudflarestorage.com')):
+        return 'Cloudflare R2'
     return {
         'api.gitproxy.dev': 'GitProxy',
         'gh-proxy.com': 'GH-Proxy',

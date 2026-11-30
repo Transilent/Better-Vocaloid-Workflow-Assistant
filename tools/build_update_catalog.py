@@ -10,6 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from vwa.app.common import atomic_json
+from vwa.preparation.download_sources import mirror_records, mirrored_asset
 from tools.build_portable import digest
 from tools.update_apply import (
     MAX_PROGRAM_BYTES, MAX_QUICK_PROGRAM_FILES, MAX_RUNTIME_PATCH_BYTES,
@@ -45,6 +46,7 @@ def _verified_asset(folder, asset):
             not isinstance(asset.get('sha256'), str) or
             not re.fullmatch(r'[a-f0-9]{64}', asset['sha256'])):
         raise ValueError('Invalid release asset checksum record: ' + name)
+    mirrored_asset(asset)
     path = validate_destination(folder, name)
     if (not path.is_file() or path.stat().st_size != asset['bytes'] or digest(path) != asset['sha256']):
         raise ValueError('Release asset checksum mismatch: ' + name)
@@ -54,12 +56,14 @@ def _verified_asset(folder, asset):
 def _portable_variant_record(folder, variant, metadata, target_sha):
     if not isinstance(metadata, dict):
         raise ValueError('Portable variant metadata must be an object: ' + variant)
+    if 'mirror_bases' in metadata:
+        mirror_records(metadata['mirror_bases'], base=True)
     downloads = metadata.get('portable_downloads')
     if downloads is not None:
         if not isinstance(downloads, dict) or not isinstance(downloads.get(variant), dict):
             raise ValueError('Portable metadata lacks its requested variant: ' + variant)
         selected = downloads[variant]
-        for key in ('archive', 'parts', 'portable_release', 'layout_root'):
+        for key in ('archive', 'parts', 'portable_release', 'layout_root', 'mirror_bases'):
             if key in metadata and metadata[key] != selected.get(key):
                 raise ValueError('Portable metadata wrapper disagrees with its variant: ' + variant)
         metadata = selected
@@ -197,6 +201,8 @@ def _verify_runtime_patch(catalog, folder, asset, runtime_sha):
 
 def verify_catalog_assets(catalog, folder, *, target_manifest=None):
     folder = Path(folder).resolve()
+    if 'mirror_bases' in catalog:
+        mirror_records(catalog['mirror_bases'], base=True)
     require_inplace_versions(catalog['version'], catalog['version'])
     if not desktop_identity(catalog):
         raise ValueError('VWA 4.x release metadata must declare its Quick runtime identity')
@@ -228,12 +234,14 @@ def verify_catalog_assets(catalog, folder, *, target_manifest=None):
 
 
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
-          notes='', output='release-assets.json', target_manifest=None):
+          notes='', output='release-assets.json', target_manifest=None, mirror_bases=None):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
     result = {'version': version, 'release_notes': notes, **desktop_identity(metadata),
               'min_inplace_version': '4.0.0',
               'target_runtime_sha256': digest(Path(target_manifest or ROOT / 'dependencies/manifest.json'))}
+    if mirror_bases is not None:
+        result['mirror_bases'] = mirror_records(mirror_bases, base=True)
     if program_update is not None:
         result['program_update'] = program_update
     if runtime_patches:
@@ -252,6 +260,7 @@ def main(argv=None):
     cli.add_argument('--program', type=Path, help='Program update asset record in JSON')
     cli.add_argument('--runtime-patch', type=Path, action='append', default=[])
     cli.add_argument('--portable', nargs=2, metavar=('VARIANT', 'METADATA'), action='append', default=[])
+    cli.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     cli.add_argument('--target-manifest', type=Path)
     cli.add_argument('--output', default='release-assets.json')
     args = cli.parse_args(argv)
@@ -262,7 +271,8 @@ def main(argv=None):
         cli.error('Each portable variant may be specified once.')
     result = build(args.folder, args.version, program_update=load(args.program) if args.program else None,
                    runtime_patches=[load(path) for path in args.runtime_patch],
-                   portable_variants=variants, target_manifest=args.target_manifest, output=args.output)
+                   portable_variants=variants, target_manifest=args.target_manifest, output=args.output,
+                   mirror_bases=load(args.mirror_bases) if args.mirror_bases else None)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

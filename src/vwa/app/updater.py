@@ -11,7 +11,7 @@ import tempfile
 from urllib.parse import quote
 
 from vwa.app.common import ROOT, file_hash, load_config, environment_value
-from vwa.preparation.download_sources import normalize_source, read_small
+from vwa.preparation.download_sources import mirrored_asset, normalize_source, read_small
 
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES = 'https://github.com/' + REPO + '/releases'
@@ -92,7 +92,7 @@ def compatible_update(inventory, *, root=None):
     item = inventory.get('program_update')
     if (isinstance(item, dict) and desktop_identity(item) == installed
             and item.get('runtime_sha256') == local_runtime_sha):
-        return item
+        return mirrored_asset(item, inventory.get('mirror_bases'))
     patches = inventory.get('runtime_patches')
     if isinstance(patches, list):
         for patch in patches:
@@ -102,7 +102,7 @@ def compatible_update(inventory, *, root=None):
                     runtime_patch_name(patch)
                 except ValueError:
                     continue
-                return dict(patch, kind='runtime_patch')
+                return mirrored_asset(dict(patch, kind='runtime_patch'), inventory.get('mirror_bases'))
     return None
 
 

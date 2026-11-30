@@ -257,6 +257,13 @@ def _portable_inventory(entries, variant, omitted, layout_root=DEFAULT_LAYOUT_RO
     return result
 
 
+def _delivery_routes(report):
+    from vwa.preparation.download_sources import mirror_records, mirrored_asset
+    for asset in (report['archive'], *report.get('parts', ())):
+        mirrored_asset(asset)
+    return {'mirror_bases': mirror_records(report['mirror_bases'], base=True)} if 'mirror_bases' in report else {}
+
+
 def _portable_metadata(report):
     variant = report.get('variant', 'full')
     layout_root = _layout_root(report.get('layout_root', DEFAULT_LAYOUT_ROOT))
@@ -264,7 +271,7 @@ def _portable_metadata(report):
     version = json.loads(inventory_path('version.json').read_text(encoding='utf-8-sig'))['version']
     result = {'version': version, 'variant': variant, 'archive': report['archive'],
               'parts': report.get('parts', []), 'portable_release': release,
-              'layout_root': layout_root}
+              'layout_root': layout_root, **_delivery_routes(report)}
     if 'runtime_sha256' in report:
         result['runtime_sha256'] = report['runtime_sha256']
     for key in ('build_kind', 'candidate', 'notice'):
@@ -402,7 +409,8 @@ def write_release_metadata(report, folder, *, full_package_required=False,
         if not notes.startswith('【重要'):
             notes = banner + notes
     public = {'version': version, 'archive': report['archive'], 'parts': report['parts'],
-              'release_notes': notes, 'layout_root': report.get('layout_root', DEFAULT_LAYOUT_ROOT)}
+              'release_notes': notes, 'layout_root': report.get('layout_root', DEFAULT_LAYOUT_ROOT),
+              **_delivery_routes(report)}
     if full_package_required:
         public['full_package_required'] = True
         public['full_package_notice'] = notice
@@ -701,6 +709,7 @@ def main(argv=None):
                         help='Print the default archive name for the selected variant and layout root')
     parser.add_argument('--default-name', choices=tuple(LAYOUT_ROOTS), help=argparse.SUPPRESS)
     parser.add_argument('--plan-only', action='store_true', help='Print exact portable inputs without creating an archive')
+    parser.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     parser.add_argument('--portable-metadata', type=Path, help='Write separate portable metadata; never build a program update implicitly')
     parser.add_argument('--runtime-dir', type=Path, default=ROOT)
     parser.add_argument('--base-zip', type=Path, help='Reuse unchanged members from a checksum-verified previous ZIP')
@@ -761,12 +770,18 @@ def main(argv=None):
                 parser.error('Candidate portable metadata must stay inside the candidate output directory')
         if args.portable_metadata.name.casefold() == 'release-assets.json' or args.portable_metadata.exists():
             parser.error('Choose a new portable metadata file distinct from release-assets.json')
+    mirror_bases = None
+    if args.mirror_bases:
+        from vwa.preparation.download_sources import mirror_records
+        mirror_bases = mirror_records(json.loads(args.mirror_bases.read_text(encoding='utf-8')), base=True)
     _check_output_variant(args.output, args.variant, args.layout_root)
     report = (update_from_zip(args.output.resolve(), args.base_zip.resolve(), args.compression, args.variant,
                                   args.layout_root, base_layout_root=args.base_layout_root,
                                   base_sha256=args.base_sha256)
               if args.base_zip else build(args.output, args.runtime_dir.resolve(), args.compression, args.variant, args.layout_root))
     report['layout_root'] = args.layout_root
+    if mirror_bases is not None:
+        report['mirror_bases'] = mirror_bases
     if args.split_mib:
         report['parts'] = split(args.output.resolve(), args.split_mib)
         if not args.candidate_build and not args.portable_metadata:
