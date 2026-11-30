@@ -67,7 +67,7 @@ def exercise_live_translations(engine):
         set_language(initial)
 
 
-def exercise_text_context_menus(window, bridge, directory):
+def exercise_text_context_menus(engine, window, bridge, directory):
     clipboard = QGuiApplication.clipboard()
 
     def open_for(editor, owner=None):
@@ -151,6 +151,26 @@ def exercise_text_context_menus(window, bridge, directory):
     assert number.property('text') == '7'
     menu.close()
     monitor.close()
+
+    component = QQmlComponent(engine)
+    source = Path(__file__).resolve().parents[1] / 'src/quick_ui'
+    component.setData(b'''
+import QtQuick
+import "core"
+UiTextField { theme: testTheme; width: 54; height: 32; required property QtObject testTheme }
+''', QUrl.fromLocalFile(str(source / 'TextMenuEdgeTest.qml')))
+    edge = component.createWithInitialProperties({'testTheme': window.property('tokens')})
+    assert edge is not None, component.errors()
+    edge.setParentItem(window.contentItem())
+    edge.setX(window.width() - edge.width())
+    edge.setY(window.height() - edge.height())
+    menu = open_for(edge)
+    assert menu.property('x') < edge.x() and menu.property('y') < edge.y()
+    assert 8 <= menu.property('x') <= window.width() - menu.property('width') - 8
+    assert 8 <= menu.property('y') <= window.height() - menu.property('height') - 8
+    menu.close()
+    edge.deleteLater()
+
     bridge.navigate('processing')
     print('PASS right-click editing, read-only menu actions, and both link paste buttons')
 
@@ -663,7 +683,7 @@ def main():
                 exercise_live_translations(engine)
                 exercise_design_controls(engine)
                 exercise_viewport_strip(engine)
-                exercise_text_context_menus(window, bridge, directory)
+                exercise_text_context_menus(engine, window, bridge, directory)
                 print(f'PASS shell navigation and file drawer, {timings["first_frame_seconds"]:.3f}s to first frame')
                 if directory and os.environ.get('VWA_TEXT_MENU_SCREENSHOTS'):
                     (directory / 'text-edit-menu.json').write_text(json.dumps({

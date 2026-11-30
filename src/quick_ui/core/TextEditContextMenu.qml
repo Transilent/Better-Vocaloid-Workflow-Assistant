@@ -13,8 +13,9 @@ Item {
         onTapped: point => {
             context.editor.forceActiveFocus(Qt.MouseFocusReason)
             const pos = context.mapToItem(menu.parent, point.position)
-            menu.x = pos.x
-            menu.y = pos.y
+            const margin = 8
+            menu.x = Math.max(margin, Math.min(pos.x, menu.parent.width - menu.implicitWidth - margin))
+            menu.y = Math.max(margin, Math.min(pos.y, menu.parent.height - menu.implicitHeight - margin))
             menu.open()
         }
     }

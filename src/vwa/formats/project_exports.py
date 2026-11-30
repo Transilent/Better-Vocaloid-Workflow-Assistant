@@ -313,6 +313,41 @@ def svp_continuation_marker(text):
     return '+' if token == '+' else None
 
 
+def protect_svp_continuations():
+    """Preserve tied notes when LibreSVIP serializes a Synthesizer V project."""
+    from libresvip.plugins.svp import phoneme_utils, synthv_generator
+    from libresvip.plugins.svp.model import SVNote
+
+    if getattr(phoneme_utils.sv_g2p, '_vwa_preserves_continuations', False):
+        return
+    base_g2p = phoneme_utils.sv_g2p
+    base_normalize = SVNote.normalize_phoneme
+
+    def normalize_phoneme(cls, note):
+        marker = svp_continuation_marker(note.lyric)
+        return marker if marker and not note.pronunciation else base_normalize(note)
+
+    def sv_g2p(lyrics, languages):
+        # Feed the original converter contiguous sung words. A tied note has
+        # no new syllable or phoneme timing of its own.
+        phonemes, words, locales = [], [], []
+        for lyric, language in zip(lyrics, languages):
+            if svp_continuation_marker(lyric):
+                phonemes.extend(base_g2p(words, locales))
+                words.clear()
+                locales.clear()
+                phonemes.append('-')
+            else:
+                words.append(lyric)
+                locales.append(language)
+        phonemes.extend(base_g2p(words, locales))
+        return phonemes
+
+    sv_g2p._vwa_preserves_continuations = True
+    phoneme_utils.sv_g2p = synthv_generator.sv_g2p = sv_g2p
+    SVNote.normalize_phoneme = classmethod(normalize_phoneme)
+
+
 def adapt_midi_svp_lyrics(project):
     tracks = []
     for track in project.track_list:
@@ -686,6 +721,8 @@ def export_projects(job, request):
                 draft, numbered = english_svp_project(draft)
                 if numbered:
                     details['numbered_continuations'] = numbered
+            if fmt == 'svp':
+                protect_svp_continuations()
             converters[fmt].dump(pending,draft,options)
             if request.get('include_instrumental',True) and instrumental.is_file():
                 portable_audio_reference(pending,fmt,audio_source)

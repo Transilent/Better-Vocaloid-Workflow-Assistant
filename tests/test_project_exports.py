@@ -334,4 +334,16 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     except ValueError:pass
     else:raise AssertionError('Missing expression silently became a neutral project')
     assert file_hash(child/'exports/voices.svp')==final_hash
+    continuation_job = job / 'continuations'
+    (continuation_job / 'midi').mkdir(parents=True)
+    notes = [SimpleNamespace(onset=i * .5, offset=(i + 1) * .5, pitch=60 + i, lyric=lyric)
+             for i, lyric in enumerate(('love', '-', '+', 'me'))]
+    save_ustx(notes, continuation_job / 'midi/vocals.ustx', tempo=120)
+    export_job(continuation_job, {'voice_mode': 'single', 'language': 'en',
+                                 'project_formats': ['svp'], 'audio_formats': [],
+                                 'include_instrumental': False})
+    svp = project_data(continuation_job / 'exports/voices.svp')
+    written = svp['tracks'][0]['mainGroup']['notes']
+    assert [note['lyrics'] for note in written] == ['love', '-', '+', 'me'], written
+    assert all(note.get('phonemes') in (None, '', '-', '+') for note in written[1:3]), written
 print('PASS: native formats, audio, parameter retention, note/pitch preservation and failed-source protection')
