@@ -13,8 +13,13 @@ QWEN_TITLE = '中文 / 英文歌词识别'
 QWEN_MODEL = 'experiments/Qwen3-ASR-1.7B-dml'
 ROMAJI_MODEL = 'experiments/romajiASR'
 HUBERTFA_MODEL = 'experiments/1218_hfa_model_new_dict'
+DEFAULT_MIDI_BACKEND = 'v2'
+DEFAULT_ALIGNMENT_ENGINE = 'tifa'
+TIFA_MODEL = 'models/tifa-1.0-onnx'
+KASHI_G2P_MODEL = 'models/kashi-g2p-onnx'
+KASHI_G2P_ENGINE = 'kashi-g2p-onnx'
 ENGLISH_DICTIONARY = 'ds_cmudict-07b.txt'
-ENGLISH_ENGINE_HINT = '英文使用 Vocal2Midi 2.0 和 HubertFA。'
+ENGLISH_ENGINE_HINT = '英文使用 Vocal2Midi 2.0。'
 _ENGLISH_JOINERS = str.maketrans('‘’‐‑', "''--")
 
 
@@ -34,8 +39,15 @@ PROFILES = {
 }
 
 
-def validate_english_midi_options(language, backend, alignment_engine):
-    if language == 'en' and (backend not in (None, 'v2') or alignment_engine != 'hfa'):
+def alignment_engine_for(options):
+    # Saved tasks normally contain an explicit engine. Legacy implicit v1
+    # requests continue to use HubertFA.
+    return options.get('alignment_engine', DEFAULT_ALIGNMENT_ENGINE
+                       if options.get('midi_backend') == DEFAULT_MIDI_BACKEND else 'hfa')
+
+
+def validate_english_midi_options(language, backend):
+    if language == 'en' and backend not in (None, DEFAULT_MIDI_BACKEND):
         raise ValueError(ENGLISH_ENGINE_HINT)
 
 
@@ -43,7 +55,7 @@ def effective_preparation_options(options):
     """Select the English recognition engines without overwriting export preferences."""
     if options['language'] != 'en':
         return options
-    return {**options, 'midi_backend': 'v2', 'alignment_engine': 'hfa'}
+    return {**options, 'midi_backend': DEFAULT_MIDI_BACKEND}
 
 
 def normalize_english_punctuation(text):

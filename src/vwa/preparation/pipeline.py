@@ -32,7 +32,7 @@ from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app.common import cancellation_requested
 from vwa.preparation.check_dependencies import validate as validate_dependencies
 from vwa.preparation.preparation_languages import (
-    LANGUAGES, PROFILES, QWEN_FEATURE, validate_english_midi_options,
+    LANGUAGES, PROFILES, QWEN_FEATURE, alignment_engine_for, DEFAULT_MIDI_BACKEND, validate_english_midi_options,
 )
 from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
 
@@ -56,7 +56,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                voice_mode="dual", imported_stems=None, midi_steps=16, backing_lyrics="", remember=True,
                local_music=None, roformer_device='auto', zh_lyric_mode='hanzi',
                workflow_graph=None, separation_device=None, midi_device=None,
-               midi_backend=None, alignment_engine='hfa', project_formats=None,
+               midi_backend=None, alignment_engine=None, project_formats=None,
                audio_formats=None, export_pitch=False, include_instrumental=True, lyric_reference=None,
                reference_mode='local', subtitles_mode='midi', dml_adapter=None, cpu_threads=None,
                reference_dynamics=False, dynamics_strength=.6,
@@ -112,13 +112,15 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
             raise FileNotFoundError('参考音色组件尚未安装，请在“模型与组件”下载 WORLD 分析器。')
     if reference_mode not in ('local','netease') or subtitles_mode not in ('midi','netease'):
         raise ValueError('歌词或字幕匹配方式无效。')
-    if midi_backend not in (None,'v1','v2') or alignment_engine not in ('hfa','tifa'):
+    if midi_backend is None:
+        midi_backend = DEFAULT_MIDI_BACKEND
+    if alignment_engine is None:
+        alignment_engine = alignment_engine_for({'midi_backend': midi_backend})
+    if midi_backend not in ('v1','v2') or alignment_engine not in ('hfa','tifa'):
         raise ValueError('MIDI 引擎或歌词对齐引擎无效。')
     if language not in LANGUAGES:
         raise ValueError('歌词语言请选择中文、日语或英文。')
-    validate_english_midi_options(language, midi_backend, alignment_engine)
-    if language == 'en' and midi_backend is None:
-        midi_backend = 'v2'
+    validate_english_midi_options(language, midi_backend)
     if alignment_engine=='tifa' and midi_backend!='v2':
         raise ValueError('TiFA 需要 Vocal2Midi 2.0 后端。')
     from vwa.preparation.workflow import validate_graph
@@ -132,11 +134,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         if end_stage=='subtitles' and subtitles_mode!='midi':
             raise ValueError('自动字幕使用 MIDI 匹配；网易云时间轴请在字幕卡片中编辑并导出。')
     tools = load_config(resolve_paths=False)
-    if midi_backend is not None:
-        tools['vocal2midi']='dependencies/vocal2midi2' if midi_backend=='v2' else 'dependencies/vocal2midi'
-    if (recognize_lyrics and alignment_engine=='tifa'
-            and not (ROOT/'dependencies/vocal2midi2/models/tifa-1.0-onnx').is_dir()):
-        raise FileNotFoundError('TiFA 模型尚未安装，请先安装模型或选择 HubertFA。')
+    tools['vocal2midi'] = 'dependencies/vocal2midi2' if midi_backend == 'v2' else 'dependencies/vocal2midi'
     for key, value in [('separation_device', separation_device), ('midi_device', midi_device)]:
         if value is not None:
             if value not in ('cpu', 'dml'):

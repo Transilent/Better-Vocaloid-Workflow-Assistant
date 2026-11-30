@@ -20,16 +20,17 @@ from vwa.app.common import atomic_json, clean_lyrics
 from vwa.state.project_state import save_preparation_status
 from vwa.preparation.preparation_languages import HUBERTFA_MODEL
 from vwa.app.v2m_runtime import configure
+from vwa.formats.midi_bridge import run
 
 V2 = Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
-configure(V2)
+configure(V2, pitch_only=True)
+from application import pipeline as backend_pipeline
 from inference.API import asr_api, game_api
 from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
 
 from vwa.preparation.artifact_cache import inference_inputs
 from vwa.app.dependency_profiles import task_features
 from vwa.preparation.lyrics_sources import from_file
-from vwa.formats.midi_bridge import run
 from vwa.preparation.pipeline import create_job
 from vwa.preparation.preparation_commands import (
     PreparationDraft, create_from_draft, make_preset_document, progress_view, selected_component_issues,
@@ -86,36 +87,43 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     with patch('vwa.app.feature_components.status', return_value={'ready': False}):
         assert 'Qwen3-ASR' in selected_component_issues(draft)[0]
         assert not selected_component_issues(draft.edit('recognize_lyrics', False))
-        assert not selected_component_issues(draft.edit('language', 'ja'))
-    with patch('vwa.app.feature_components.status', return_value={'ready': True}):
+        assert not selected_component_issues(draft.edit('language', 'ja').edit('alignment_engine', 'hfa'))
+        assert 'Vocal2Midi 2.0' in selected_component_issues(draft.edit('language', 'ja'))[0]
+    tifa_marker = root / 'dependencies/vocal2midi2/models/tifa-1.0-onnx/model.onnx'
+    tifa_marker.parent.mkdir(parents=True)
+    tifa_marker.touch()
+    with (patch('vwa.app.feature_components.status', return_value={'ready': True}),
+          patch('vwa.preparation.preparation_commands.ROOT', root)):
+        assert not selected_component_issues(draft)
         job = create_from_draft(draft.edit('export_pitch', False))
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
     request['tools']['vocal2midi'] = str(V2)
     atomic_json(job / 'request.json', request)
-    assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'hfa'
+    assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'tifa'
     assert request['project_formats'] == ['ustx', 'vsqx', 'svp'] and request['lyrics'] == cleaned
     assert request['lyric_lines'] == ["Don't melody", 'Flimzork']
     assert draft.edit('language', 'ja').preferences()['midi_backend'] == 'v1'
     assert draft.edit('language', 'ja').preferences()['project_formats'] == ['ustx', 'vsqx', 'svp']
-    assert {'alignment', 'chinese'} <= task_features(request, {'midi'})
+    assert {'tifa', 'chinese'} <= task_features(request, {'midi'})
+    assert 'alignment' not in task_features(request, {'midi'})
+    assert {'tifa', 'kashi-g2p', 'japanese'} <= task_features({**request, 'language': 'ja'}, {'midi'})
     assert 'japanese' not in task_features(request, {'midi'})
-    assert not {'alignment', 'chinese', 'japanese'} & task_features({**request, 'recognize_lyrics': False}, {'midi'})
+    assert not {'alignment', 'tifa', 'kashi-g2p', 'chinese', 'japanese'} & task_features({**request, 'recognize_lyrics': False}, {'midi'})
     cli_job = create_job(local_music=audio, language='en', parent=root / 'tasks', remember=False)
     cli_request = json.loads((cli_job / 'request.json').read_text(encoding='utf-8'))
-    assert cli_request['midi_backend'] == 'v2'
+    assert (cli_request['midi_backend'], cli_request['alignment_engine']) == ('v2', 'tifa')
     explicit = create_job(local_music=audio, language='en', project_formats=['vsqx', 'svp'],
                           parent=root / 'tasks', remember=False)
     assert json.loads((explicit / 'request.json').read_text(encoding='utf-8'))['project_formats'] == ['vsqx', 'svp']
     disabled = create_job(local_music=audio, language='en', project_formats=['vsqx', 'svp'],
                           project_export_enabled=False, parent=root / 'tasks', remember=False)
     assert json.loads((disabled / 'request.json').read_text(encoding='utf-8'))['project_formats'] == []
-    for changes in ({'midi_backend': 'v1'}, {'alignment_engine': 'tifa'}):
-        try:
-            create_job(local_music=audio, language='en', parent=root / 'tasks', remember=False, **changes)
-        except ValueError as error:
-            assert '英文' in str(error)
-        else:
-            raise AssertionError(changes)
+    try:
+        create_job(local_music=audio, language='en', parent=root / 'tasks', remember=False, midi_backend='v1')
+    except ValueError as error:
+        assert '英文' in str(error)
+    else:
+        raise AssertionError('English preparation unexpectedly allowed Vocal2Midi v1')
 
     assert asr_api.QWEN_ASR_LANGUAGE_NAMES['en'] == 'English'
     assert asr_api._filter_qwen_asr_text_for_lyric_flow('Don’t sing 42 中文 words.', 'en') == "Don't sing words"
@@ -126,7 +134,35 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     signature = inference_inputs(job, request, 'vocals')
     assert signature['lyric_mode'] == 'word' and 'asr_model' in signature['models']
     assert 'phoneme_asr_model' not in signature['models']
-    assert any('ds_cmudict-07b.txt' in item[0] for item in signature['models']['hfa_model'])
+    assert signature['alignment'] == 'tifa' and 'tifa_model' in signature['models']
+    assert 'hfa_model' not in signature['models']
+    from inference.TiFA.g2p.preprocessors.simple import FilterPunctuation
+    assert FilterPunctuation().process(["奧利佛‧薩克斯〈演講〉「是」", "don't"]) == [
+        "奧利佛", "薩克斯", "演講", "是", "don't"]
+    def check_tifa_config(cfg):
+        assert cfg.alignment_engine == 'tifa' and cfg.japanese_g2p_engine == 'kashi-g2p-onnx'
+        assert Path(cfg.tifa_model_path) == V2 / 'models/tifa-1.0-onnx'
+        assert Path(cfg.kashi_g2p_model_path) == V2 / 'models/kashi-g2p-onnx'
+        raise StopIteration
+
+    with (patch('vwa.formats.midi_bridge.configure', side_effect=lambda path: configure(path, pitch_only=True)),
+          patch('vwa.analysis.transcription_quality.install'),
+          patch.object(backend_pipeline, 'run_auto_lyric_job', side_effect=check_tifa_config) as run_tifa):
+        try:
+            run(job, 'vocals')
+        except StopIteration:
+            pass
+        else:
+            raise AssertionError('The test must stop before running the models')
+        run_tifa.assert_called_once()
+
+    # The established export contract is also exercised through the explicit
+    # HubertFA comparison path while that engine remains supported.
+    request['alignment_engine'] = 'hfa'
+    atomic_json(job / 'request.json', request)
+    fallback_signature = inference_inputs(job, request, 'vocals')
+    assert fallback_signature['alignment'] == 'hfa'
+    assert 'hfa_model' in fallback_signature['models'] and 'tifa_model' not in fallback_signature['models']
     chunks = [{'waveform': signal[:sr], 'offset': 0.0}, {'waveform': signal[sr:], 'offset': 1.0}]
 
     def fake_hfa(model, directory, language, **_kwargs):
@@ -141,7 +177,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
 
     model = SimpleNamespace(vocab_folder=Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT',
                                                               APP / 'dependencies/vocal2midi')) / HUBERTFA_MODEL)
-    with (patch.object(hybrid, '_extract_pitch_curve', return_value=None),
+    with (patch('vwa.formats.midi_bridge.configure', side_effect=lambda path: configure(path, pitch_only=True)),
+          patch.object(backend_pipeline, '_validate_model_paths'),
+          patch.object(hybrid, '_extract_pitch_curve', return_value=None),
           patch.object(hybrid, '_slice_chunks', return_value=chunks),
           patch.object(lyric_alignment, 'batch_transcribe_asr',
                        return_value=([{'text': "Don't melody"}, {'text': 'Flimzork'}], [0, 1])) as asr,

@@ -18,6 +18,7 @@ import numpy as np
 import soundfile as sf
 
 from inference.API.hfa_api import _repair_pred_dict_short_words
+from inference.API.lfa_api import _ROMAJI_TO_KANA_MORA
 from inference.HubertFA.tools.align_word import Phoneme, Word, WordList
 from inference.HubertFA.tools.g2p import JapanesePhonemeMoraG2P
 from inference.TiFA.decoding import decode_alignment_flat
@@ -152,6 +153,7 @@ def _build_word_list(
                 phoneme_cursor = offset
             romaji = _merge_mora_phonemes([p.text for p in phonemes])
             kana = candidate_scripts[mora_index] if mora_index < len(candidate_scripts) else ""
+            kana = "っ" if kana == "cl" else _ROMAJI_TO_KANA_MORA.get(kana.casefold(), kana)
             start = phonemes[0].start
             end = max(phonemes[-1].end, start + _EPSILON)
             word = Word(start, end, romaji or kana or text)

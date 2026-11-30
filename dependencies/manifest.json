@@ -4,7 +4,7 @@
   "platform": "Windows x86_64",
   "legacy_tool_paths": {},
   "files": 11005,
-  "bytes": 7710498406,
+  "bytes": 7710498576,
   "entries": [
     {
       "file": "dependencies/browser/chrome/154.0.8037.98/154.0.8037.98.manifest",
@@ -49148,8 +49148,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/aligner.py",
-      "bytes": 13728,
-      "sha256": "56c7589c3dc03489d9bf59d975e14bbbbc006088f766c0a98c8606895ea50236"
+      "bytes": 13877,
+      "sha256": "65bcb2f125b86126fb4f6df3cfb21a8e65bbcb69ddb7bd8519502ee7ade09b50"
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/decoding.py",
@@ -49313,8 +49313,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/g2p/preprocessors/simple.py",
-      "bytes": 2109,
-      "sha256": "ac91dc8b82a94361f98c50b2912e6b0481ade0d8cad8a833b36289d461daad2b"
+      "bytes": 2130,
+      "sha256": "6a14cb8614cc7ad1509d9dfe6f2e65bb1f1f10bc6e503fb1477388a2ecd7dec5"
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/g2p/registry.py",

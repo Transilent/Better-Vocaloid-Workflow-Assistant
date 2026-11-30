@@ -2,12 +2,15 @@
 from pathlib import Path
 
 from vwa.app.common import ROOT, dependency_manifest
-from vwa.preparation.preparation_languages import HUBERTFA_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE, ROMAJI_MODEL
+from vwa.preparation.preparation_languages import (
+    HUBERTFA_MODEL, KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
+    ROMAJI_MODEL, TIFA_MODEL, alignment_engine_for,
+)
 
 from vwa import APP_ROOT as PACKAGE_ROOT
 
 LABELS = {'core': '基础运行库', 'midi': 'MIDI 提取', 'alignment': '歌词对齐',
-          QWEN_FEATURE: QWEN_TITLE, 'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）',
+          'tifa': 'TiFA 歌词对齐', 'kashi-g2p': '日语读音', QWEN_FEATURE: QWEN_TITLE, 'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）',
           'projects': '工程转换', 'publishing': '网页上传'}
 
 
@@ -17,6 +20,8 @@ def group(name):
     if f'/{QWEN_MODEL}/' in name: return QWEN_FEATURE
     if f'/{ROMAJI_MODEL}/' in name: return 'japanese'
     if f'/{HUBERTFA_MODEL}/' in name: return 'alignment'
+    if f'/{TIFA_MODEL}/' in name: return 'tifa'
+    if f'/{KASHI_G2P_MODEL}/' in name: return 'kashi-g2p'
     if '/experiments/RMVPE/' in name: return 'pitch'
     if '/experiments/GAME-' in name: return 'midi'
     return 'core'
@@ -109,7 +114,10 @@ def task_features(request, stages):
         features.add('midi')
         if request.get('recognize_lyrics', True):
             language = request.get('language', 'zh')
-            features.update(('alignment', PROFILES[language].asr_feature))
+            engine = alignment_engine_for(request)
+            features.update(('tifa' if engine == 'tifa' else 'alignment', PROFILES[language].asr_feature))
+            if language == 'ja' and engine == 'tifa':
+                features.add('kashi-g2p')
         from vwa.app.common import resolve_tools
         tools = dict(request.get('tools', {}))
         tools.setdefault('vocal2midi', 'dependencies/vocal2midi2' if request.get('midi_backend') == 'v2' else 'dependencies/vocal2midi')

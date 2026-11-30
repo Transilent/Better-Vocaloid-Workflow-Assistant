@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vwa.app.common import ROOT, TOOL_PATHS, atomic_json, file_hash, load_config
-from vwa.preparation.preparation_languages import QWEN_TITLE
+from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_TITLE, TIFA_MODEL
 
 QWEN_MISSING_GUIDANCE = ('中文和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 英文歌词识别”下载或修复；'
                          '下载可取消并继续。')
@@ -34,7 +34,11 @@ def check(full=False, features=None, *, tool_paths=None):
     critical={'dependencies/vocal2midi2/application/pipeline.py',
               'dependencies/vocal2midi2/inference/pipeline/auto_lyric_hybrid.py',
               'dependencies/export/libresvip/__init__.py'}
-    files = manifest["entries"] if full else [e for e in manifest["entries"] if "/experiments/" in e["file"] or e['file'] in critical]
+    model_paths = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
+    files = manifest["entries"] if full else [
+        entry for entry in manifest["entries"]
+        if entry['file'] in critical or any(model in entry['file'] for model in model_paths)
+    ]
     from vwa.ui.quick_runtime import legacy_widget_runtime_file
     files = [e for e in files if not legacy_widget_runtime_file(e['file'])]
     if selected is not None:

@@ -13,7 +13,7 @@ from vwa.preparation import workflow
 from vwa.state.ui_state import save_ui_state
 from vwa.app.common import ROOT, app_path, atomic_json, load_config, native_path, workspace_state
 from vwa.preparation.preparation_languages import (
-    LANGUAGES, PROFILES, QWEN_FEATURE, effective_preparation_options,
+    KASHI_G2P_MODEL, LANGUAGES, PROFILES, QWEN_FEATURE, TIFA_MODEL, effective_preparation_options,
 )
 
 
@@ -414,11 +414,16 @@ def selected_component_issues(draft):
         from vwa.app.feature_components import status
         if not status(QWEN_FEATURE)['ready']:
             issues.append(QWEN_MISSING_GUIDANCE)
-    if data['language'] != 'en' and data['alignment_engine'] == 'tifa':
-        if data['midi_backend'] != 'v2':
+    effective = effective_preparation_options(data)
+    if effective['alignment_engine'] == 'tifa':
+        models = ROOT / 'dependencies/vocal2midi2'
+        if effective['midi_backend'] != 'v2':
             issues.append('TiFA 需要 Vocal2Midi 2.0；也可以切回 HubertFA。')
-        elif not (ROOT / 'dependencies/vocal2midi2/models/tifa-1.0-onnx').is_dir():
+        elif not (models / TIFA_MODEL / 'model.onnx').is_file():
             issues.append('TiFA 模型尚未安装。请安装模型，或切回 HubertFA。')
+        elif effective['language'] == 'ja' and not all(
+                (models / KASHI_G2P_MODEL / name).is_file() for name in ('model.onnx', 'lexicon.txz')):
+            issues.append('日语读音模型尚未安装。请在“模型与组件”检查本机文件。')
     return issues
 
 

@@ -245,7 +245,7 @@ Rectangle {
                         title: page.t("人声修音引擎")
                         action: Choice { key: "chorus_pitch_engine"; model: page.options(["Signalsmith 8 kHz（推荐）"], ["signalsmith_8khz"]) }
                     }
-                    Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["自动"], ["auto"]) } }
+                    Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["TiFA"], ["tifa"]) } }
                 }
             }
         }

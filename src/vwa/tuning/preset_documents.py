@@ -455,7 +455,7 @@ def validate_document(value, *, allow_builtin=False):
             _invalid('$.payload.graph', str(error))
         options = payload['options']
         try:
-            validate_english_midi_options(options['language'], options['midi_backend'], options['alignment_engine'])
+            validate_english_midi_options(options['language'], options['midi_backend'])
         except ValueError as error:
             _invalid('$.payload.options', str(error))
         if options['alignment_engine'] == 'tifa' and options['midi_backend'] != 'v2':

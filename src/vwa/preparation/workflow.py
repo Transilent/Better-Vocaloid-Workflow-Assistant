@@ -3,14 +3,16 @@ import copy
 import math
 from vwa.app.common import ROOT, atomic_json, workspace_state, load_config
 from vwa.state.ui_state import save_ui_state
-from vwa.preparation.preparation_languages import LANGUAGES, effective_preparation_options
+from vwa.preparation.preparation_languages import (
+    DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, LANGUAGES, effective_preparation_options,
+)
 from vwa.tuning import style_catalog
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi',
                    'voice_mode': 'dual', 'midi_steps': 16, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
-                   'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':'v2',
-                   'alignment_engine':'hfa','project_formats':['ustx','vsqx','svp'],
+                   'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
+                   'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
                    'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
                    'export_pitch':True,'include_instrumental':True,'expression_density':'dense',
                    'performance_style':style_catalog.DEFAULT_STYLE_ID,'style_strength':.6,'style_scope':'lead','style_pitch':False,'style_detail':None,
@@ -30,6 +32,8 @@ def validate_options(options):
     if not isinstance(options, dict):
         raise ValueError('预设参数格式无效。')
     result = {key: options.get(key, value) for key, value in DEFAULT_OPTIONS.items()}
+    if result['midi_backend'] == 'v1' and 'alignment_engine' not in options:
+        result['alignment_engine'] = 'hfa'
     # Legacy presets encode disabled exports only as an empty format list.
     for kind in ('project', 'audio'):
         key = kind + '_export_enabled'
@@ -130,7 +134,10 @@ def read_state():
     graph = copy.deepcopy(state.get('graph', default_graph()))
     try:
         validate_graph(graph)
-        options = validate_options(state.get('options', {**DEFAULT_OPTIONS, **load_config(False)}))
+        config = load_config(False)
+        options = validate_options(state.get('options', {**DEFAULT_OPTIONS, **config,
+            'alignment_engine': DEFAULT_ALIGNMENT_ENGINE if config.get('alignment_engine') == 'auto'
+                                else config.get('alignment_engine', DEFAULT_ALIGNMENT_ENGINE)}))
     except (ValueError, TypeError):
         graph, options = default_graph(), dict(DEFAULT_OPTIONS)
     presets = {}

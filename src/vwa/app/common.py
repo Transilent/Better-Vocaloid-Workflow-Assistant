@@ -217,8 +217,15 @@ def model_identity(value):
         entries = [item for key, item in catalog.items()
                    if key == name or key.startswith(name + '/')]
         if entries:
-            return [(item['file'].removeprefix(name), item['sha256'],
-                     (ROOT / item['file']).stat().st_size) for item in sorted(entries, key=lambda x: x['file'])]
+            identities = []
+            for item in sorted(entries, key=lambda entry: entry['file']):
+                try:
+                    size = (ROOT / item['file']).stat().st_size
+                except FileNotFoundError:
+                    # Uninstalled assets must not be equivalent to the pinned weights.
+                    size = None
+                identities.append((item['file'].removeprefix(name), item['sha256'], size))
+            return identities
     files = sorted(path.rglob('*')) if path.is_dir() else [path]
     return [(p.relative_to(path).as_posix() if path.is_dir() else p.name,
              _custom_hash(str(p), p.stat().st_size, p.stat().st_mtime_ns))
@@ -258,18 +265,28 @@ def inference_inputs(job, request, voice):
     recognize = request.get('recognize_lyrics', True)
     pitch = bool(request.get('export_pitch') and request.get('project_formats'))
     analyze_pitch = pitch or (backend / 'backend-version.json').is_file()
-    from vwa.preparation.preparation_languages import HUBERTFA_MODEL, PROFILES, lyric_output_mode
+    from vwa.preparation.preparation_languages import (
+        HUBERTFA_MODEL, KASHI_G2P_MODEL, PROFILES, TIFA_MODEL, alignment_engine_for, lyric_output_mode,
+    )
     language = request['language']
+    alignment = alignment_engine_for(request)
     models = {'game_model': 'experiments/GAME-1.0.3-medium-onnx'}
+    alignment_models = {}
     if recognize:
         profile = PROFILES[language]
-        models['hfa_model'] = HUBERTFA_MODEL
+        if alignment == 'tifa':
+            alignment_models['tifa_model'] = backend / TIFA_MODEL
+            if language == 'ja':
+                alignment_models['kashi_g2p_model'] = backend / KASHI_G2P_MODEL
+        else:
+            models['hfa_model'] = HUBERTFA_MODEL
         models[profile.asr_settings_key] = profile.asr_model
     if analyze_pitch:
         models['rmvpe_model'] = 'experiments/RMVPE/rmvpe.onnx'
     identities = {}
     for key, default in models.items():
         identities[key] = model_identity(inference_model_path(backend, settings.get(key, default)))
+    identities.update({key: model_identity(path) for key, path in alignment_models.items()})
     code = [(str(p.relative_to(backend)), file_hash(p))
             for directory in ('application', 'inference') for p in sorted((backend / directory).rglob('*.py'))]
     cross_voice = {}
@@ -290,7 +307,7 @@ def inference_inputs(job, request, voice):
             'lyrics': request.get('backing_lyrics', '') if voice == 'backing' else request.get('lyrics', ''),
             'lyric_mode': lyric_output_mode(request, settings.get),
             'native_project': bool(request.get('project_formats')), 'pitch': pitch,
-            'alignment': request.get('alignment_engine', 'hfa'), 'models': identities, 'code': code,
+            'alignment': alignment, 'models': identities, 'code': code,
             'parameters': effective, 'device': tools.get('midi_device', 'dml'), 'adapter': tools.get('dml_adapter', 'auto')}
 
 

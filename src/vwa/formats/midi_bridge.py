@@ -18,7 +18,8 @@ from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature,
 from vwa.app.common import cancellation_requested, inference_model_path
 from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
 from vwa.preparation.preparation_languages import (
-    HUBERTFA_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, ROMAJI_MODEL, lyric_output_mode,
+    HUBERTFA_MODEL, KASHI_G2P_ENGINE, KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL,
+    ROMAJI_MODEL, TIFA_MODEL, alignment_engine_for, lyric_output_mode,
 )
 from vwa.app.v2m_runtime import configure
 
@@ -234,9 +235,13 @@ def run(job, voice="vocals", asr_session=None):
         phoneme_asr_model_path=model("phoneme_asr_model", ROMAJI_MODEL),
         cancel_checker=is_cancelled,
     )
-    config_values.update(alignment_engine=request.get('alignment_engine','hfa'),
-        chinese_asr_engine='qwen', japanese_asr_engine='romaji', japanese_g2p_engine='pyopenjtalk',
-        tifa_model_path=str(root/'models/tifa-1.0-onnx'))
+    alignment_engine = alignment_engine_for(request)
+    config_values.update(
+        alignment_engine=alignment_engine, chinese_asr_engine='qwen', japanese_asr_engine='romaji',
+        japanese_g2p_engine=KASHI_G2P_ENGINE if alignment_engine == 'tifa' else 'pyopenjtalk',
+        tifa_model_path=str(root / TIFA_MODEL),
+        kashi_g2p_model_path=str(root / KASHI_G2P_MODEL) if alignment_engine == 'tifa' else '',
+    )
     if asr_session is not None:
         config_values['asr_session'] = asr_session
     import inspect

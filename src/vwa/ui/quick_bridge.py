@@ -954,7 +954,7 @@ class QuickBridge(QObject):
             lines.append('Vocal2Midi ' + ('2.0' if english or draft['midi_backend'] == 'v2' else '1.0'))
             if draft['recognize_lyrics']:
                 lines.append(tr(PROFILES[draft['language']].recognition_label))
-                lines.append('TiFA' if not english and draft['alignment_engine'] == 'tifa' else 'HubertFA')
+                lines.append('TiFA' if draft['alignment_engine'] == 'tifa' else 'HubertFA')
         return {**plan, 'summary': ' · '.join(lines)}
 
     @Property(str, notify=selectionChanged)

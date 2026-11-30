@@ -24,7 +24,7 @@ _CHOICES = {
     'gpu_backend': ('auto', 'cuda', 'webgpu', 'dml', 'cpu'),
     'cpu_threads': (0, 2, 4, 8, 12, 16),
     'chorus_pitch_engine': ('signalsmith_8khz',),
-    'alignment_engine': ('auto',),
+    'alignment_engine': ('tifa',),
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
 }

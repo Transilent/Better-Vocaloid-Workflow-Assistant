@@ -73,7 +73,7 @@ _SECTIONS = {
                 'ui_scale': 1.0, 'reduced_motion': False},
     'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
                  'qt_graphics_api': 'auto', 'chorus_pitch_engine': 'signalsmith_8khz',
-                 'alignment_engine': 'auto'},
+                 'alignment_engine': 'tifa'},
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
                         'max_parallel_downloads': 2, 'default_jobs_dir': ''},
     'updates': {'auto_check': True, 'channel': 'stable'},
