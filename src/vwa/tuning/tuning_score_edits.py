@@ -285,6 +285,16 @@ class ScoreEdits:
         self.clock = layout.clock if format in FORMATS else None
         self.targets = {}
         self.editable_tracks = set()
+        self.japanese_tracks = set()
+        if format == 'svp':
+            for index, track in enumerate(data.get('tracks', [])):
+                refs = [track.get('mainRef'), *(track.get('groups') or [])]
+                for ref in refs:
+                    voice = (ref.get('database') or {}) if isinstance(ref, dict) else {}
+                    if (voice.get('languageOverride') or voice.get('language')) in ('japanese', 'ja'):
+                        self.japanese_tracks.update(row['track_id'] for row in context['tracks']
+                                                    if row['track_index'] == index)
+                        break
         self.vpr_words = {}
         self.rows = {row['note_id']: row for row in context['notes']}
         if not self.clock:
@@ -378,6 +388,8 @@ class ScoreEdits:
                     lyric_reason = PHONEMES
                 if not row['singing'] or _special_lyric(old['lyric']):
                     timed = pitched = True
+                if format in VOCALOID_FORMATS and language == 0:
+                    self.japanese_tracks.add(row['track_id'])
                 if language == 1 and not lyric_reason:
                     linked = _english_linked_notes(group.raw, local_index)
                 if format in VOCALOID_FORMATS and not lyric_reason and not linked and (phones := _trim_phones(note.get('phoneme'))):

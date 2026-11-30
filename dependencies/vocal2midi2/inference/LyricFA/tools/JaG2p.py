@@ -362,7 +362,9 @@ class JaG2p:
         pairs = []
         for token in self.split_input_string_no_regex(self._normalize_text(text)):
             entries = None
-            if len(token) > 1 and all(is_letter(ch) or is_special_letter(ch) for ch in token):
+            if all(is_kana(ch) for ch in token):
+                entries = self._parse_pron_to_entry(token, token)
+            elif len(token) > 1 and all(is_letter(ch) or is_special_letter(ch) for ch in token):
                 # Latin runs read through the G2P model's alnum table
                 # (ICBM -> あいしーびーえむ); unknown words fall back to the
                 # legacy passthrough below.

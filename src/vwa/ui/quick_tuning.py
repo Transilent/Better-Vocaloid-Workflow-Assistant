@@ -1920,23 +1920,78 @@ class QuickTuning(QObject):
         changes = sum(row['changed'] for row in rows)
         return {'rows': [{**row, 'reason': tr(row['reason'])} for row in rows],
                 'extra': extra, 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
+                'pending': bool(review.get('pending')),
                 'track': review['track'], 'canApply': bool(changes and not (reason or extra or blocked)
                                                           and not self._editing_blocked)}
 
-    @Slot(str, result='QVariantMap')
-    def previewLyricBatch(self, text):
+    def _lyric_batch_request(self):
         scope = self._batch_scope()
         track = self.project.tracks.get(self._active, {}).get('name', '') if self.project else ''
-        rows, extra, reason = [], [], self._score_block()
-        if not reason and not self._editing_blocked:
+        return {'scope': scope, 'track': track, 'rows': [], 'extra': [], 'reason': self._score_block()}
+
+    @staticmethod
+    def _lyric_batch_rows(scope, text, mode, job=None):
+        project, track, start, end, selected = scope
+        language = ''
+        if job and text and mode == 'auto':
+            from vwa.preparation.preparation_languages import load_preparation_request
             try:
-                rows, extra = self.project.lyric_batch(self._active, self._start, self._end, text,
-                                                       selected=self._selected_notes)
-            except ValueError as error:
-                reason = str(error)
-        self._lyric_batch = {'scope': scope, 'track': track, 'rows': rows, 'extra': extra, 'reason': reason}
+                language = load_preparation_request(job).get('language', '')
+            except (OSError, ValueError, TypeError):
+                pass
+        try:
+            rows, extra = project.lyric_batch(track, start, end, text, selected=selected, mode=mode, language=language)
+            return {'rows': rows, 'extra': extra, 'reason': ''}
+        except ValueError as error:
+            return {'reason': str(error)}
+
+    @Slot(str, result='QVariantMap')
+    def previewLyricBatch(self, text, mode='auto'):
+        review = self._lyric_batch_request()
+        if not review['reason'] and not self._editing_blocked:
+            review.update(self._lyric_batch_rows(review['scope'], text, mode, self.job))
+        self._lyric_batch = review
         self.changed.emit()
         return self.lyricBatch
+
+    @Slot(str, str, result=bool)
+    def requestLyricBatch(self, text, mode):
+        if self._editing_blocked:
+            return False
+        review = self._lyric_batch_request()
+        self._lyric_batch = review
+        if review['reason']:
+            self.changed.emit()
+            return True
+
+        scope, job = review['scope'], self.job
+
+        def work(stop, _send):
+            if stop.is_set():
+                raise InterruptedError()
+            result = self._lyric_batch_rows(scope, text, mode, job)
+            if stop.is_set():
+                raise InterruptedError()
+            return result
+
+        def finish(value, error):
+            if self._lyric_batch is not review:
+                return
+            review['pending'] = False
+            if error is None:
+                review.update(value)
+            elif isinstance(error, InterruptedError):
+                review['reason'] = '已取消歌词配对。'
+            else:
+                review['reason'] = '歌词配对失败，请重试。'
+            self.changed.emit()
+
+        review['pending'] = True
+        started = self.worker.start('tuning-lyrics', work, finish, label=tr('正在配对歌词…'))
+        if not started:
+            review['pending'] = False
+        self.changed.emit()
+        return started
 
     @Slot(str, str)
     def reviseLyricBatch(self, identity, text):

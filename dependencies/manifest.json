@@ -4,7 +4,7 @@
   "platform": "Windows x86_64",
   "legacy_tool_paths": {},
   "files": 10621,
-  "bytes": 6773568672,
+  "bytes": 6773568791,
   "entries": [
     {
       "file": "dependencies/export/_yaml/__init__.py",
@@ -47188,8 +47188,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/JaG2p.py",
-      "bytes": 18678,
-      "sha256": "885a1ff23c588366a7c88abda654f48c9b9e008ac3c1c928db32e703f288a6a9"
+      "bytes": 18797,
+      "sha256": "16a978617c96b7669c4066898199419837382fb2881c5da97c3d92aaa06dd4c8"
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/ZhG2p.py",

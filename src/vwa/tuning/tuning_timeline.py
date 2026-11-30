@@ -3,15 +3,17 @@
 from bisect import bisect_left, bisect_right
 from copy import copy, deepcopy
 import hashlib
+from itertools import groupby
 import json
 import math
 import re
+import sys
 from pathlib import Path
 import unicodedata
 from uuid import uuid4
 from typing import Any, Callable
 
-from vwa.app.common import atomic_json, file_hash, native_path
+from vwa.app.common import ROOT, atomic_json, file_hash, native_path
 from vwa.app.i18n import tr
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.tuning import tuning_engine as engine, tuning_workflow as workflow
@@ -42,10 +44,8 @@ def _is_han(char):
             or '\U00020000' <= char <= '\U000323af')
 
 
-def split_batch_lyrics(text):
-    """Split pasted text without detaching small kana or the vowel-length mark."""
-    if len(text) > 8192:
-        raise ValueError('歌词太长，请分句粘贴。')
+def _split_text_lyrics(text):
+    """Split Han characters, Latin words and literal kana for manual pasting."""
     words, run, kana = [], [], False
     text = unicodedata.normalize('NFC', text)
     for index, char in enumerate(text):
@@ -67,6 +67,45 @@ def split_batch_lyrics(text):
     if run:
         words.append(''.join(run))
     return words
+
+
+def _contains_kana(text):
+    return any('ぁ' <= char <= 'ヿ' or 'ｦ' <= char <= 'ﾟ' for char in text)
+
+
+def split_batch_lyrics(text, mode='auto', *, language=''):
+    """Pair Japanese moras, Han characters or Latin words with score notes."""
+    if len(text) > 8192:
+        raise ValueError('歌词太长，请分句粘贴。')
+    if mode not in ('auto', 'zh', 'ja-kana', 'ja-romaji'):
+        raise ValueError('请选择歌词切分方式。')
+    text = unicodedata.normalize('NFC', text)
+    japanese = mode in ('ja-kana', 'ja-romaji') or mode == 'auto' and language == 'ja'
+    if not japanese and (mode != 'auto' or not _contains_kana(text)):
+        return _split_text_lyrics(text)
+
+    # Import only when lyrics need Japanese readings. The vendored package is
+    # outside src/ and loading it must not change the GUI process environment.
+    backend = str(ROOT / 'dependencies/vocal2midi2')
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    try:
+        from inference.LyricFA.tools.JaG2p import JaG2p
+        converter = JaG2p()
+    except ImportError:
+        raise ValueError('日语读音模型不可用，请在“模型与组件”检查本机文件。') from None
+
+    result = []
+    for is_japanese, chars in groupby(text, lambda char: _is_han(char) or _contains_kana(char) or char in '々〆'):
+        run = ''.join(chars)
+        if not is_japanese or not (japanese or _contains_kana(run)):
+            result.extend(_split_text_lyrics(run))
+            continue
+        kana, romaji = converter.analyze_lyric_text(unicodedata.normalize('NFKC', run))
+        if not kana or len(kana) != len(romaji) or any(_is_han(char) for mora in kana for char in mora):
+            raise ValueError('有日语歌词无法确定读音，可以改用假名后再核对配对。')
+        result.extend(romaji if mode == 'ja-romaji' else kana)
+    return result
 
 
 def batch_lyric_row(project, note, proposed):
@@ -255,7 +294,7 @@ class ProjectNotes:
             return []
         return [row['id'] for row in notes[indices[0]:indices[-1] + 1]]
 
-    def lyric_batch(self, track, start, end, text, *, selected=()):
+    def lyric_batch(self, track, start, end, text, *, selected=(), mode='auto', language=''):
         if selected:
             identities = set(selected)
             notes = [row for row in self._windows.get(track, ((), ()))[0] if row['id'] in identities]
@@ -267,7 +306,9 @@ class ProjectNotes:
             raise ValueError('选区音符太多，请分句贴词。')
         if any(note['start'] < start - 1e-7 or note['end'] > end + 1e-7 for note in notes):
             raise ValueError('选区切到了音符，请选中完整音符。')
-        words = split_batch_lyrics(text)
+        japanese = track in self.score_editor.japanese_tracks or any(
+            _contains_kana(row['lyric']) for row in self._windows[track][0])
+        words = split_batch_lyrics(text, mode, language='ja' if japanese else language)
         rows, index = [], 0
         overlapping = {row['id'] for note, other in _notes_and_overlaps(notes)
                        if other is not None for row in (note, other)}
