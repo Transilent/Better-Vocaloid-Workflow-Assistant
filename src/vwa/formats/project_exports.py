@@ -305,11 +305,36 @@ def read_vsqx_export_lyrics(path, project, *, english=False):
             note.lyric = lyric.text or ''
 
 
+def svp_continuation_marker(text):
+    """Recognize standalone holds and syllable markers without changing words."""
+    token = text.strip()
+    if token in ('-', '－', '−', '—', '―', '–'):
+        return '-'
+    return '+' if token == '+' else None
+
+
+def adapt_midi_svp_lyrics(project):
+    tracks = []
+    for track in project.track_list:
+        if not hasattr(track, 'note_list'):
+            tracks.append(track)
+            continue
+        notes = []
+        for note in track.note_list:
+            marker = svp_continuation_marker(note.lyric)
+            notes.append(note.model_copy(update={'lyric': marker}) if marker and marker != note.lyric else note)
+        tracks.append(track.model_copy(update={'note_list': notes}))
+    return project.model_copy(update={'track_list': tracks})
+
+
 def english_project_lyric(fmt, text):
     if fmt == 'ustx' and text == '-':
         return '+~'
-    if fmt == 'svp' and (marker := lyric_continuation(text)):
-        return '-' if marker == 'hold' else '+'
+    if fmt == 'svp':
+        if marker := svp_continuation_marker(text):
+            return marker
+        if marker := lyric_continuation(text):
+            return '-' if marker == 'hold' else '+'
     return text
 
 

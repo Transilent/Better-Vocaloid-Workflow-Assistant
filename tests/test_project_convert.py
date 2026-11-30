@@ -15,6 +15,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vwa.formats import project_convert_service as svc
+from vwa.formats.project_score_reader import read_score
 
 
 def _sample_svp(path: Path, *, version: int = 122, two_tracks: bool = True) -> Path:
@@ -130,7 +131,78 @@ def _sample_midi(path: Path) -> Path:
     return path
 
 
+def _mixed_lyric_midi(path):
+    midi = mido.MidiFile(type=1, ticks_per_beat=480, charset='latin1')
+    fixtures = (
+        [('lyrics', '唱', 'utf-8', 0), ('lyrics', '-', 'utf-8', 2), ('lyrics', '+', 'utf-8', 1),
+         ('lyrics', 'かな', 'shift_jis', 2), ('text', '你好', 'gbk', 1),
+         ('lyrics', '－', 'utf-8', 4), ('lyrics', '−', 'utf-8', 0), ('lyrics', '—', 'utf-8', 0),
+         ('lyrics', '―', 'utf-8', 0), ('lyrics', 're-entry', 'utf-8', 0)],
+        [('text', '-', 'utf-8', 1), ('text', '+', 'utf-8', 0), ('text', '歌', 'utf-8', 2)],
+    )
+    for index, fixture in enumerate(fixtures):
+        track = mido.MidiTrack([mido.MetaMessage('track_name', name=f'Voice {index + 1}')])
+        midi.tracks.append(track)
+        last = 0
+        for row, (kind, lyric, encoding, early) in enumerate(fixture):
+            onset = 20 + 120 * row
+            if row == 0:
+                # A metadata text event at the exact note position must not
+                # defeat a slightly early lyric, even on a text-only track.
+                track.append(mido.MetaMessage('text', text='@KMIDI KARAOKE FILE'))
+            track.append(mido.MetaMessage(kind, text=lyric.encode(encoding).decode('latin1'),
+                                          time=onset - early - last))
+            if row == 0:
+                track.append(mido.MetaMessage('text', text='Title: Sample', time=early))
+                early = 0
+            if index == 0 and row == 1:
+                track.append(mido.MetaMessage('text', text='An exact text event', time=early))
+                early = 0
+            track.append(mido.Message('note_on', note=60 + row, velocity=90, time=early))
+            track.append(mido.Message('note_off', note=60 + row, time=60))
+            last = onset + 60
+    midi.save(str(path))
+    return [[row[1] for row in track] for track in fixtures]
+
+
 class ProjectConvertServiceTests(unittest.TestCase):
+    def test_midi_lyrics_use_event_bytes_and_note_positions(self):
+        with tempfile.TemporaryDirectory(prefix='vwa-midi-lyrics-') as tmp:
+            source = Path(tmp) / 'mixed.mid'
+            expected = _mixed_lyric_midi(source)
+            score = read_score(source)
+            by_track = [[note['lyric'] for note in score['notes'] if note['track_index'] == i]
+                        for i in range(len(expected))]
+            self.assertEqual(by_track, expected)
+            self.assertEqual([t['lyric_count'] for t in score['tracks']], [10, 3])
+
+    def test_midi_to_svp_preserves_holds_through_libresvip(self):
+        if not svc.catalog()['runtimeAvailable']:
+            self.skipTest('LibreSVIP required; set VWA_EXPORT_RUNTIME to the existing export runtime')
+        from vwa.formats.project_io import read_source
+
+        with tempfile.TemporaryDirectory(prefix='vwa-midi-svp-') as tmp:
+            root = Path(tmp)
+            source = root / 'mixed.mid'
+            preserved = _mixed_lyric_midi(source)
+            source_bytes = source.read_bytes()
+            for mode in ('adapt', 'raw'):
+                with self.subTest(mode=mode):
+                    output, = svc.convert_project_file(source, 'svp', root / mode,
+                        {'lyric_mode': mode})['outputs']
+                    self.assertTrue(output['verified'], output)
+                    self.assertEqual(output['outputNotes'], 13)
+                    project = read_source(output['path']).data
+                    notes = [row['mainGroup']['notes'] for row in project['tracks']]
+                    expected = [[('-' if mode == 'adapt' and word in '－−—―' else word)
+                                 for word in row] for row in preserved]
+                    self.assertEqual([[note['lyrics'] for note in row] for row in notes], expected)
+                    for row in notes:
+                        for note in row:
+                            if note['lyrics'] in ('-', '+', '－', '−', '—', '―'):
+                                self.assertNotIn(note.get('phonemes', ''), ('l a', 'la', 'a'))
+            self.assertEqual(source.read_bytes(), source_bytes)
+
     def test_catalog_groups_and_acep_read_only_policy(self):
         cat = svc.catalog()
         core_out = {row['id'] for row in cat['outputCoreFormats']}

@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
+import re
 from typing import Any
 
 from vwa.tuning.tuning_clock import SV_QUARTER as _SV_QUARTER
@@ -17,6 +18,8 @@ from vwa.formats.score_ir import ScoreProject
 
 _SCORE_SCHEMA_VERSION = 1
 _DEFAULT_TEMPO = 500_000
+_LYRIC_LEAD_TICKS = 4
+_MIDI_TEXT_METADATA = re.compile(r'^(?:@|(?:title|track(?: name)?|instrument|copyright|composer|artist)\s*[:=：])', re.I)
 
 
 @dataclass
@@ -111,9 +114,29 @@ def _read_input(path: Any) -> tuple[Path, bytes, str]:
 
 def _load_midi(raw: bytes):
     try:
-        return read_midi(raw, strict=True)
+        # MIDI does not tag encodings and a single track can mix encodings.
+        # Latin-1 keeps the bytes intact until each display field is decoded.
+        return read_midi(raw, strict=True, charset='latin1')
     except (OSError, EOFError, ValueError, UnicodeError, IndexError) as error:
         raise ValueError(f'无法读取 MIDI 乐谱：{error}') from error
+
+
+def _decode_midi_text(text: str) -> str:
+    raw = text.encode('latin1')
+    decoded = {}
+    for encoding in ('utf-8-sig', 'shift_jis', 'gbk'):
+        try:
+            decoded[encoding] = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if encoding == 'utf-8-sig':
+            return decoded[encoding]
+    japanese = decoded.get('shift_jis')
+    chinese = decoded.get('gbk')
+    # GBK double bytes may look like a row of unrelated half-width kana.
+    if chinese and (japanese is None or re.search(r'[\uff61-\uff9f]', japanese)):
+        return chinese
+    return japanese if japanese is not None else text
 
 
 def _tempo_timeline(tempo_events: list[dict[str, Any]], ticks_per_beat: int) -> tuple[list[int], list[tuple[float, int]]]:
@@ -162,9 +185,9 @@ def _parse_midi(raw: bytes, path_text: str) -> _ParsedMidi:
             events.append(event)
             all_events.append((track_index, event))
             if message.type == "track_name":
-                name = message.name
+                name = _decode_midi_text(message.name)
             elif message.type == "instrument_name":
-                instrument_name = message.name
+                instrument_name = _decode_midi_text(message.name)
         tracks.append(_TrackRecord(
             index=track_index,
             name=name,
@@ -273,16 +296,21 @@ def _parse_midi(raw: bytes, path_text: str) -> _ParsedMidi:
                 })
                 track.notes.append(note)
         track.notes.sort(key=lambda note: (note.onset_tick, note.on_event_index))
+        text_events = []
         for event in track.events:
             message = event.message
-            if message.type == "lyrics":
-                track.lyrics.append({
-                    "event_index": event.event_index,
-                    "tick": event.tick,
-                    "seconds": _round_seconds(_seconds_at(event.tick, lines, points, midi.ticks_per_beat)),
-                    "text": message.text,
-                })
-        _assign_unique_lyrics(track)
+            if message.type not in ('lyrics', 'text'):
+                continue
+            text = _decode_midi_text(message.text)
+            row = {'event_index': event.event_index, 'tick': event.tick,
+                   'seconds': _round_seconds(_seconds_at(event.tick, lines, points, midi.ticks_per_beat)),
+                   'text': text}
+            if message.type == 'lyrics':
+                track.lyrics.append(row)
+            elif (text.strip() and text not in (track.name, track.instrument_name)
+                  and not _MIDI_TEXT_METADATA.match(text.lstrip())):
+                text_events.append(row)
+        _assign_unique_lyrics(track, text_events)
 
     return _ParsedMidi(
         path_text=path_text,
@@ -295,19 +323,35 @@ def _parse_midi(raw: bytes, path_text: str) -> _ParsedMidi:
     )
 
 
-def _assign_unique_lyrics(track: _TrackRecord) -> None:
-    """Attach a lyric only when one text event uniquely follows one note onset."""
+def _assign_unique_lyrics(track: _TrackRecord, text_events: list[dict[str, Any]]) -> None:
+    """Prefer explicit lyrics and exact onsets. Never assign one event to a chord."""
     by_onset: dict[int, list[_NoteRecord]] = defaultdict(list)
     for note in track.notes:
         by_onset[note.onset_tick].append(note)
     onsets = sorted(by_onset)
-    for index, onset in enumerate(onsets):
-        following = onsets[index + 1] if index + 1 < len(onsets) else track.end_tick + 1
-        events = [row for row in track.lyrics if onset <= row["tick"] < following]
+    candidates = defaultdict(list)
+    for explicit, events in ((True, track.lyrics), (False, text_events)):
+        for row in events:
+            tick = row['tick']
+            index = bisect.bisect_left(onsets, tick)
+            if index < len(onsets) and onsets[index] - tick <= _LYRIC_LEAD_TICKS:
+                candidates[onsets[index]].append((not explicit, onsets[index] - tick, row))
+            elif explicit and index:
+                # Preserve the older MIDI convention of lyrics after note-on.
+                candidates[onsets[index - 1]].append((False, _LYRIC_LEAD_TICKS + 1, row))
+    for onset, events in candidates.items():
         notes = by_onset[onset]
-        if len(notes) == 1 and len(events) == 1:
-            notes[0].lyric = events[0]["text"]
-            notes[0].lyric_event_index = events[0]["event_index"]
+        if len(notes) != 1:
+            continue
+        events.sort(key=lambda item: item[:2])
+        text_event, _, row = events[0]
+        if len(events) > 1 and events[1][:2] == events[0][:2]:
+            continue
+        notes[0].lyric = row['text']
+        notes[0].lyric_event_index = row['event_index']
+        if text_event:
+            track.lyrics.append(row)
+    track.lyrics.sort(key=lambda row: row['event_index'])
 
 
 def _note_view(note: _NoteRecord, positions: list[int], points: list[tuple[float, int]], ticks_per_beat: int) -> dict[str, Any]:

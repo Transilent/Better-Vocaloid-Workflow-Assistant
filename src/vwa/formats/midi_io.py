@@ -7,13 +7,13 @@ from pathlib import Path
 MAX_DELTA_TICKS = 0x0FFFFFFF
 
 
-def read_midi(source, *, strict=False):
+def read_midi(source, *, strict=False, charset='utf8'):
     import mido
 
     if isinstance(source, bytes):
-        midi = mido.MidiFile(file=io.BytesIO(source), charset='utf8', clip=False)
+        midi = mido.MidiFile(file=io.BytesIO(source), charset=charset, clip=False)
     else:
-        midi = mido.MidiFile(str(source), charset='utf8', clip=False)
+        midi = mido.MidiFile(str(source), charset=charset, clip=False)
     if strict:
         validate_midi(midi)
     return midi

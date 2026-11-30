@@ -38,7 +38,7 @@ _SV_QUARTER = 705_600_000
 _TICK_FACTOR = _SV_QUARTER // 480
 
 
-def _bootstrap_libresvip():
+def _bootstrap_libresvip(*, protect_svp=False):
     runtime = export_runtime(ROOT)
     if runtime is None:
         raise FileNotFoundError('工程互转运行库缺失（dependencies/export/libresvip）。')
@@ -47,6 +47,8 @@ def _bootstrap_libresvip():
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
+    if protect_svp:
+        _protect_svp_continuations()
     # Work around LibreSVIP 2.9.2 upstream bugs in vsqx/vocaloid_controllers.py:
     # 1) `param_def.vsqx_name` typo (actual field is `vsq_name`, mapped via `self.param_names[...].value`)
     # 2) `mctrl_class.__dataclass_fields__["attr"]` fails on Pydantic `Vsq3MCtrl`/`Vsq4MCtrl`.
@@ -86,6 +88,41 @@ def _bootstrap_libresvip():
             VsqxControllerAdapter._vwa_patched = True
     except ImportError:
         pass
+
+
+def _protect_svp_continuations():
+    from libresvip.plugins.svp import phoneme_utils, synthv_generator
+    from libresvip.plugins.svp.model import SVNote
+    from vwa.formats.project_exports import svp_continuation_marker
+
+    if getattr(phoneme_utils.sv_g2p, '_vwa_preserves_continuations', False):
+        return
+    base_g2p = phoneme_utils.sv_g2p
+    base_normalize = SVNote.normalize_phoneme
+
+    def normalize_phoneme(cls, note):
+        marker = svp_continuation_marker(note.lyric)
+        return marker if marker and not note.pronunciation else base_normalize(note)
+
+    def sv_g2p(lyrics, languages):
+        # Feed the original converter contiguous sung words. A tied note has
+        # no new syllable or phoneme timing of its own.
+        phonemes, words, locales = [], [], []
+        for lyric, language in zip(lyrics, languages):
+            if svp_continuation_marker(lyric):
+                phonemes.extend(base_g2p(words, locales))
+                words.clear()
+                locales.clear()
+                phonemes.append('-')
+            else:
+                words.append(lyric)
+                locales.append(language)
+        phonemes.extend(base_g2p(words, locales))
+        return phonemes
+
+    sv_g2p._vwa_preserves_continuations = True
+    phoneme_utils.sv_g2p = synthv_generator.sv_g2p = sv_g2p
+    SVNote.normalize_phoneme = classmethod(normalize_phoneme)
 
 
 class _MidiConverter:
@@ -611,7 +648,7 @@ def _dump_and_verify_one(
 
 
 def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
-    _bootstrap_libresvip()
+    _bootstrap_libresvip(protect_svp=payload['target_format'] == 'svp')
     from libresvip.model.base import InstrumentalTrack, SingingTrack
 
     source_path = Path(payload['source_path']).resolve()
@@ -634,6 +671,10 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
         in_converter = _get_converter(source_format)
         project = _load_with_converter(in_converter, source_path, source_format)
         reader_engine = 'libresvip'
+
+    if source_format == 'mid' and target_format == 'svp' and options['lyric_mode'] == 'adapt':
+        from vwa.formats.project_exports import adapt_midi_svp_lyrics
+        project = adapt_midi_svp_lyrics(project)
 
     all_vocals = [t for t in project.track_list if isinstance(t, SingingTrack)]
     all_insts = [t for t in project.track_list if isinstance(t, InstrumentalTrack)]
