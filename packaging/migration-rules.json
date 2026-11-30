@@ -61,17 +61,36 @@
     "core": {
       "metadata": "portable-metadata-core.json",
       "archive_suffix": "-Core",
-      "include_qwen": false
+      "include_qwen": false,
+      "model_groups": [],
+      "max_uncompressed_mib": 1536
     },
     "jpn": {
       "metadata": "portable-metadata-jpn.json",
       "archive_suffix": "-JPN",
-      "include_qwen": false
+      "include_qwen": false,
+      "model_groups": [
+        "separation",
+        "japanese",
+        "alignment",
+        "transcription",
+        "pitch"
+      ],
+      "max_uncompressed_mib": 3072
     },
     "full": {
       "metadata": "portable-metadata-full.json",
       "archive_suffix": "",
-      "include_qwen": true
+      "include_qwen": true,
+      "model_groups": [
+        "separation",
+        "japanese",
+        "alignment",
+        "transcription",
+        "pitch",
+        "chinese"
+      ],
+      "max_uncompressed_mib": 7680
     }
   }
 }

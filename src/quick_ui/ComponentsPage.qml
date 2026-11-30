@@ -22,7 +22,8 @@ Rectangle {
         {label: t("基础引擎"), value: "runtime"}
     ]
     readonly property var cards: {
-        const rows = controller.componentCards
+        const rows = controller.componentCards.slice().sort((a, b) =>
+            Number(b.managed_kind === "builtin_core") - Number(a.managed_kind === "builtin_core"))
         if (category !== "all")
             return rows.filter(row => row.category === category)
         return categories.slice(1).reduce((ordered, item) =>
@@ -307,6 +308,7 @@ Rectangle {
                                         Item { Layout.fillWidth: true }
                                         Caption {
                                             Layout.fillWidth: false
+                                            visible: entry.row.disk_bytes > 0
                                             text: page.size(entry.row.disk_bytes)
                                             font.family: page.theme.monoFont
                                         }

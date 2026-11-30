@@ -13,7 +13,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from vwa.app.common import native_path
+from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_MODEL, ROMAJI_MODEL, TIFA_MODEL
+
 BLOCK = 4 * 1024**2
+MODEL_GROUPS = {
+    'separation': ('dependencies/models/', 'models/'),
+    'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',
+                 'dependencies/vocal2midi2/' + KASHI_G2P_MODEL + '/'),
+    'alignment': ('dependencies/vocal2midi2/' + TIFA_MODEL + '/',),
+    'transcription': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/',),
+    'pitch': ('dependencies/vocal2midi/experiments/RMVPE/',),
+    'chinese': ('dependencies/vocal2midi/' + QWEN_MODEL + '/',),
+}
+
 FORBIDDEN = {'cache', 'jobs', 'publish-packages', 'user-presets', 'quality-test', 'work', '.git'}
 LAYOUT_ROOTS = ('VWA',)
 DEFAULT_LAYOUT_ROOT = 'VWA'
@@ -100,6 +112,14 @@ def release_notes(version):
             return notes.strip()
     raise ValueError('Missing changelog section for release ' + version)
 
+def model_group(name):
+    return next((group for group, prefixes in MODEL_GROUPS.items() if name.startswith(prefixes)), None)
+
+
+def variant_budget(variant):
+    return PORTABLE_VARIANTS[variant]['max_uncompressed_mib'] * 1024**2
+
+
 def package_selection(variant='full'):
     """Select payloads without changing the installed or shipped runtime manifest.
 
@@ -118,30 +138,28 @@ def package_selection(variant='full'):
         from vwa.ui.quick_runtime import legacy_widget_runtime_file
         expected = {name: entry for name, entry in expected.items() if not legacy_widget_runtime_file(name)}
         sources = {name: source for name, source in sources.items() if not legacy_widget_runtime_file(name)}
-    omitted = {}
-    if not PORTABLE_VARIANTS[variant]['include_qwen']:
-        specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
-        prefix = 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/'
-        for entry in specification['files']:
-            name = entry['file']
-            pinned = expected.get(name)
-            if (not name.startswith(prefix) or name in omitted or not pinned
-                    or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
-                raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
-            omitted[name] = pinned
-        if not omitted or specification['bytes'] != sum(item['bytes'] for item in omitted.values()):
-            raise ValueError('Incomplete Chinese feature inventory')
-        if any(name.startswith(prefix) and name not in omitted for name in set(sources) | set(expected)):
-            raise ValueError('Unreviewed Qwen files in portable inputs')
-        for name, source in sources.items():
-            if source.startswith(prefix) and name not in omitted:
-                raise ValueError('Qwen payload aliased by portable mapping: ' + name)
-        if variant == 'core':
-            omitted.update({name: entry for name, entry in expected.items()
-                            if name.startswith(('models/', 'dependencies/optional/'))
-                            and name.lower().endswith(('.onnx', '.pt', '.pth', '.ckpt', '.safetensors'))})
-        sources = {name: source for name, source in sources.items() if name not in omitted}
-        expected = {name: entry for name, entry in expected.items() if name not in omitted}
+    specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
+    chinese = {}
+    for entry in specification['files']:
+        name = entry['file']
+        pinned = expected.get(name)
+        if (model_group(name) != 'chinese' or name in chinese or not pinned
+                or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
+            raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
+        chinese[name] = pinned
+    if not chinese or specification['bytes'] != sum(item['bytes'] for item in chinese.values()):
+        raise ValueError('Incomplete Chinese feature inventory')
+    if any(model_group(name) == 'chinese' and name not in chinese for name in set(sources) | set(expected)):
+        raise ValueError('Unreviewed Qwen files in portable inputs')
+
+    for name, source in sources.items():
+        if model_group(source) is not None and source != name:
+            raise ValueError('Model payload aliased by portable mapping: ' + name)
+    groups = PORTABLE_VARIANTS[variant]['model_groups']
+    omitted = {name: entry for name, entry in expected.items()
+               if (group := model_group(name)) is not None and group not in groups}
+    sources = {name: source for name, source in sources.items() if name not in omitted}
+    expected = {name: entry for name, entry in expected.items() if name not in omitted}
     return sources, expected, list(omitted.values())
 
 
@@ -162,6 +180,7 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
         entries.append({'file': name, 'source': sources.get(name, name), 'bytes': path.stat().st_size})
     return {'variant': variant, 'layout_root': layout_root, 'files': len(entries),
             'bytes': sum(item['bytes'] for item in entries),
+            'budget_bytes': variant_budget(variant),
             'runtime_sha256': digest(ROOT / 'dependencies/manifest.json'),
             'omitted': omitted, 'omitted_bytes': sum(item['bytes'] for item in omitted), 'entries': entries}
 
@@ -264,11 +283,17 @@ def write_portable_metadata(report, target):
     return data
 
 
+def _require_packaging_safety(variant, *, runtime=None, base=None, base_sha256=None):
+    from tools.verify_packaging_safety import require_safe
+    require_safe(variant, runtime=runtime, base=base, base_sha256=base_sha256)
+
+
 def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LAYOUT_ROOT):
     layout_root = _layout_root(layout_root)
     from tools.verify_source_layout import verify
     verify(ROOT)
     _check_output_variant(output, variant, layout_root)
+    _require_packaging_safety(variant, runtime=runtime)
     source_names, expected, omitted = package_selection(variant)
     qt = _quick_runtime_files(runtime)
     names = sorted(set(source_names) | set(expected) | set(qt))
@@ -593,6 +618,7 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
         expected_base = _normalize_sha256(base_sha256)
     if digest(base) != expected_base:
         raise ValueError('Base ZIP checksum mismatch')
+    _require_packaging_safety(variant, base=base, base_sha256=expected_base)
     source_names, dependencies, omitted = package_selection(variant)
     identity = _desktop_identity()
     if identity:
