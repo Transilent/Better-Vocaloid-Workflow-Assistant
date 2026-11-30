@@ -12,7 +12,7 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
-from vwa.app import common
+from vwa.app import common, component_operations, feature_components
 from vwa.app import optional_components as components
 components.load_config = lambda *args, **kwargs: {'download_workers': 1, 'python': sys.executable}
 common.load_config = components.load_config
@@ -132,4 +132,27 @@ assert components.status(SCRATCH / 'never-installed') == {
     'verification': {'level': 'metadata', 'content_verified': False,
                      'sha256_checked': False, 'state': 'not_ready'},
 }
+# A Qwen uninstall only removes pinned files and shares the installer lock.
+with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
+    root = Path(temp).resolve()
+    revision = 'c' * 40
+    target = root / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/model.onnx'
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b'qwen')
+    neighbor = target.with_name('user-notes.txt')
+    neighbor.write_text('keep', encoding='utf-8')
+    item = {'file': target.relative_to(root).as_posix(), 'bytes': 4,
+            'sha256': hashlib.sha256(b'qwen').hexdigest(),
+            'url': f'https://huggingface.co/example/model/resolve/{revision}/{target.name}'}
+    spec = {'revision': revision, 'files': [item], 'bytes': item['bytes']}
+    with patch.object(feature_components, 'ROOT', root), patch.object(
+            feature_components, 'specification', return_value=spec), patch.object(
+            feature_components, 'dependency_manifest', return_value={'entries': [item]}):
+        assert feature_components.status('chinese')['ready']
+        component_operations.uninstall('chinese')
+        assert feature_components.status('chinese')['state'] == 'missing'
+        assert neighbor.read_text(encoding='utf-8') == 'keep'
+        assert not target.exists()
+        component_operations.uninstall('chinese')
+    passed.append('optional-model-uninstall-is-scoped-and-repeatable')
 print(json.dumps({'state': 'passed', 'checks': passed}))

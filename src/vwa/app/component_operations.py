@@ -267,6 +267,10 @@ def _core_report(component_id, check=None, progress=None):
     if not items or any(key not in names for key in selectors if not key.endswith('/')):
         raise ValueError('组件清单中没有文件。')
     fast = progress is None
+    # The development tree and partial installs often omit the whole component.
+    # A single directory check avoids thousands of redundant path probes.
+    folder = _local_path(selectors[0]) if len(selectors) == 1 and selectors[0].endswith('/') else None
+    missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
     issues = []
     for index, item in enumerate(items, 1):
@@ -274,8 +278,8 @@ def _core_report(component_id, check=None, progress=None):
             raise InterruptedError('已取消组件检查。')
         name = item['file']
         try:
-            path = _local_path(name)
-            size = _file_size(path)
+            path = None if missing_folder else _local_path(name)
+            size = _file_size(path) if path is not None else None
             installed += size or 0
             if size is None:
                 reason = '文件缺失'
@@ -295,7 +299,7 @@ def _core_report(component_id, check=None, progress=None):
             issues.append({'path': name, 'reason': reason})
         else:
             complete += 1
-        if not fast:
+        if not fast and (index == 1 or index == len(items) or index % 16 == 0):
             progress(index, len(items), '正在检查组件文件…')
     return {
         'items': items, 'errors': issues, 'complete': complete, 'installed': installed,
@@ -708,9 +712,9 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
             'expression': expression_component.COMPONENT,
         }.get(row['id'])
         if row['id'] == 'builtin':
-            readiness = _builtin_row(check)
-            row['model'] = readiness['model']
-            row['can_use'] = readiness['can_use'] and row['status'] == 'ready'
+            row['model'] = 'dual'
+            if row['status'] == 'ready':
+                row['can_use'] = _builtin_row(check)['can_use']
         if root is not None:
             try:
                 row.update(_optional_storage(row, root, check))

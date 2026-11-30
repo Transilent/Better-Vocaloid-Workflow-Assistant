@@ -75,6 +75,16 @@ for language, expected in [('en', 'Verified 2 of 9 files'), ('ja', '検証済み
     assert i18n.tr('已核对 {0} / {1} 个文件', 2, 9) == expected
 i18n.set_language('zh-CN')
 
+# Component summaries and state labels enter QML through the catalogue model.
+from vwa.app import component_operations
+for language in ('en', 'ja'):
+    translated = i18n.catalog(language)
+    localized = [*component_operations._CATEGORIES.values(), *component_operations._STATUS_TEXT.values(),
+                 *(record[2] for record in component_operations._COMPONENTS.values()),
+                 '文件缺失', '文件大小不符', 'SHA-256 不符', '无法读取文件']
+    assert all(text in translated and translated[text] != text for text in localized), (
+        language, [text for text in localized if text not in translated or translated[text] == text])
+
 audit = extract_i18n.audit_i18n(APP)
 assert not audit['catalog_errors'], audit['catalog_errors']
 assert audit['missing_counts'] == {'en': 0, 'ja': 0}, audit['missing_by_file']

@@ -109,7 +109,10 @@ def component_flow(mixdown):
     # The rest of the catalog, volume probe and UI still run through the worker.
     builtin = components._row('builtin', 'ready', detail='内置分离的工具、模型和关键运行文件已通过文件检查。',
                               can_use=True, model='dual', installed=384 * 1024**2, required=384 * 1024**2)
+    core_row = components._core_row
     with patch.object(components, '_builtin_row', return_value=builtin), patch.object(
+            components, '_core_row', side_effect=lambda key, check=None:
+            builtin.copy() if key == 'builtin' else core_row(key, check)), patch.object(
             components.optional_components, 'status', return_value={'ready': False, 'state': 'missing'}):
         owner.navigate('components')
         wait('loaded catalog and actual plan', lambda: not owner.loading and owner.componentTaskPlan['ready'])
@@ -126,6 +129,34 @@ def component_flow(mixdown):
         assert_on_screen(catalog, 8, 8)
         assert_on_screen(detail, 8, 8)
         geometry['componentCatalogPx'] = round(catalog.width())
+        assert len(owner.componentCards) == 13
+        assert visual('componentGroup_separation').isVisible()
+        category = visual('componentCategory')
+        category.activated.emit(2)
+        page = visual('componentsPage')
+        assert page.property('category') == 'lyrics'
+        owner.setQuery('lexicon.txz')
+        assert [row['id'] for row in owner.componentCards] == ['kashi_g2p']
+        wait('file name and category find the core detail',
+             lambda: visual('componentRow_kashi_g2p', required=False) is not None)
+        assert visual('componentVerify').isEnabled()
+        assert visual('componentUninstall', required=False) is None
+        assert not visual('componentOpenDirectory').isEnabled()
+        assert visual('componentInstalledTotal').property('text').endswith('0 KB')
+        tap('componentVerify')
+        wait('missing core files are reported by the verification action',
+             lambda: not owner.workBusy and not owner.loading
+             and owner.selected.get('last_check', {}).get('state') == 'corrupt')
+        assert owner.selected['last_check']['expected'] == 4
+        assert owner.selected['last_check']['checked'] == 0
+        assert len(owner.selected['last_check']['issues']) == 4
+        category.activated.emit(4)
+        wait('category and file search intersect', lambda: not detail.isVisible())
+        owner.setQuery('')
+        wait('clear search shows run-time components', lambda: detail.isVisible())
+        assert visual('componentRow_ffmpeg').isVisible()
+        category.activated.emit(0)
+        wait('all groups visible again', lambda: visual('componentGroup_separation', required=False) is not None)
         owner.openSettingsTab('storage')
         wait('global mirror picker', lambda: visual('downloadSourceChoice', required=False) is not None)
         owner.support.setSetting('download_source', 'mirror')

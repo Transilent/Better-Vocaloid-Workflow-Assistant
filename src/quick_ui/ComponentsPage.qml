@@ -223,7 +223,7 @@ Rectangle {
                         UiComboBox {
                             objectName: "componentCategory"
                             theme: page.theme
-                            Layout.preferredWidth: 150
+                            Layout.preferredWidth: 166
                             fieldLabel: page.t("按用途筛选组件")
                             model: page.categories
                             currentIndex: Math.max(0, page.categories.findIndex(item => item.value === page.category))
@@ -233,6 +233,7 @@ Rectangle {
                     }
                     ListView {
                         id: rail
+                        objectName: "componentEntries"
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 3
                         model: page.cards
@@ -393,7 +394,7 @@ Rectangle {
                                     Action {
                                         objectName: "componentOpenDirectory"
                                         visible: !!page.current.install_path
-                                        enabled: !!page.current.can_open; quiet: true; glyph: "folder"
+                                        enabled: !!page.current.can_open; quiet: true; leadingGlyph: "folder"
                                         text: page.t("打开目录"); helpText: page.t("在文件管理器中查看此组件。")
                                         onClicked: page.controller.openComponentDirectory(page.current.id)
                                     }
