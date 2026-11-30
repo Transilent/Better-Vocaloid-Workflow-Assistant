@@ -468,7 +468,12 @@ def main():
                     bridge.navigate(route)
                     QTest.qWait(25)
                 pages = find(window, 'shellPages').childItems()
-                assert sum(bool(loader.property('visited')) for loader in pages) <= 5
+                # Pruning runs on the next event turn and retains pages with active work.
+                def idle_background_pages():
+                    return [loader.objectName() for loader in pages if loader.property('visited')
+                            and not loader.property('selected') and not loader.property('inUse')]
+                limit = window.property('backgroundPageLimit')
+                wait_for(lambda: len(idle_background_pages()) <= limit, 'Idle page cache exceeded its limit')
                 QTest.keyClick(window, Qt.Key.Key_F1)
                 sheet = find(window, 'shortcutSheetDialog')
                 wait_for(lambda: sheet.property('visible'), 'shortcut sheet did not open')
