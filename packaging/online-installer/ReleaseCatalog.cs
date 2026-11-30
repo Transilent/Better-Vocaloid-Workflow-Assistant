@@ -139,7 +139,10 @@ namespace VwaOnlineInstaller
                 || Regex.IsMatch(host, @"\.(localhost|local|internal|lan|home|corp|onion)$"))
                 throw new InvalidDataException("Invalid public HTTPS mirror host.");
             // Check the raw path before Uri normalizes dot segments.
-            int slash = url.IndexOf('/', url.IndexOf("://", StringComparison.Ordinal) + 3);
+            int authority = url.IndexOf("://", StringComparison.Ordinal) + 3;
+            int slash = url.IndexOf('/', authority);
+            if (url.Substring(authority, (slash < 0 ? url.Length : slash) - authority).Contains("@"))
+                throw new InvalidDataException("Invalid public HTTPS mirror authority.");
             if ((slash < 0 || slash + 1 == url.Length) && !isBase)
                 throw new InvalidDataException("Mirror URL must point to a file.");
             string path = slash < 0 ? "" : url.Substring(slash + 1);
@@ -348,17 +351,19 @@ namespace VwaOnlineInstaller
         {
             bool local = !string.IsNullOrEmpty(manifestBaseOverride);
             string metaName = MigrationRules.VariantMetadata(variant);
-            Dictionary<string, object> meta = ExtractVariantFromInventory(releaseAssets, variant);
-            if (meta == null) try
+            var meta = ExtractVariantFromInventory(releaseAssets, variant);
+            if (meta != null)
             {
-                meta = await FetchJsonAsync(client, AssetUrl(version, metaName, manifestBaseOverride), routeSource, local, ct).ConfigureAwait(false);
+                try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets); }
+                catch (InvalidDataException) { }
             }
-            catch (Exception)
+            try
             {
-                meta = ExtractVariantFromInventory(releaseAssets, variant);
+                meta = await FetchJsonAsync(client, AssetUrl(version, metaName, manifestBaseOverride),
+                    routeSource, local, ct).ConfigureAwait(false);
+                return meta == null ? null : ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets);
             }
-            if (meta == null) return null;
-            try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets); }
+            catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); return null; }
             catch (Exception) { return null; }
         }
 
@@ -414,7 +419,7 @@ namespace VwaOnlineInstaller
                 foreach (object item in (IEnumerable)rawParts)
                 {
                     var d = item as Dictionary<string, object>;
-                    if (d == null) continue;
+                    if (d == null) throw new InvalidDataException("Invalid part metadata.");
                     string pName = GetString(d, "name");
                     long pBytes = GetLong(d, "bytes");
                     string pSha = GetString(d, "sha256").ToLowerInvariant();

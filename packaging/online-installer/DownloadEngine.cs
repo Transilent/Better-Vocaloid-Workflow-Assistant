@@ -340,11 +340,9 @@ namespace VwaOnlineInstaller
 
             public void Dispose()
             {
-                if (timer != null)
-                {
-                    using (var settled = new ManualResetEvent(false))
-                        if (timer.Dispose(settled)) settled.WaitOne();
-                }
+                // A continuation may run on the timer's cancellation thread.
+                // Do not wait on that same callback during disposal.
+                if (timer != null) timer.Dispose();
                 stop.Dispose();
             }
         }
@@ -561,9 +559,12 @@ namespace VwaOnlineInstaller
                 if (demoted == null || !demoted.Contains(new Uri(url).Host)) routes.Add(url);
             foreach (string url in orderedUrls)
                 if (!routes.Contains(url)) routes.Add(url);
-            foreach (string url in routes)
+            var retriedWithoutCache = new HashSet<string>(StringComparer.Ordinal);
+            for (int index = 0; index < routes.Count; index++)
             {
+                string url = routes[index];
                 ct.ThrowIfCancellationRequested();
+                bool resumed = File.Exists(partial) && new FileInfo(partial).Length > 0;
                 if (onRoute != null) onRoute(url);
                 using (var watchdog = new RouteWatchdog(opts, ct))
                 {
@@ -592,6 +593,10 @@ namespace VwaOnlineInstaller
                         {
                             File.Delete(partial);
                             File.Delete(state);
+                            // A corrupt prefix is indistinguishable from a corrupt
+                            // source until the current route is tried on its own.
+                            if (resumed && index + 1 == routes.Count && retriedWithoutCache.Add(url))
+                                routes.Add(url);
                             throw new InvalidDataException("SHA-256 verification failed for " + part.Name);
                         }
                         File.Delete(state);

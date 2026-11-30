@@ -546,6 +546,7 @@
     "tests/test_note_benchmark.py",
     "tests/test_optional_flows.py",
     "tests/test_output_directory.py",
+    "tests/mirror_http_fixture.py",
     "tests/test_parallel_download.py",
     "tests/test_pitch_accuracy.py",
     "tests/test_packaging_safety.py",

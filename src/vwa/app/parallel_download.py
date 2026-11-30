@@ -1,4 +1,5 @@
 """Bounded HTTP ranges written directly into one resumable, verified file."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 import hashlib
@@ -173,7 +174,10 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         atomic_json(receipt, {**metadata, 'version': 2, 'lengths': lengths})
     save()
     last_error = None
-    for route in routes:
+    pending_routes = deque(routes)
+    retried_without_cache = set()
+    while pending_routes:
+        route = pending_routes.popleft()
         trace = DownloadTrace(opener, route, item, 'parallel')
         abort = threading.Event()
         watchdog = TransferWatchdog(min_rate_bytes_per_sec, slow_grace_seconds, slow_window_seconds)
@@ -260,6 +264,9 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             if data.stat().st_size != total or digest.hexdigest() != item['sha256']:
                 lengths[:] = [0] * count
                 save()
+                if initial and not pending_routes and route not in retried_without_cache:
+                    retried_without_cache.add(route)
+                    pending_routes.append(route)
                 raise ChecksumMismatch('分段下载 SHA-256 校验失败，正在尝试其他下载源。')
             from vwa.app.vwa_io import checked_tree
             checked_tree(stage, folder)

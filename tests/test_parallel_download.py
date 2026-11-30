@@ -104,3 +104,49 @@ finally:
     server.shutdown()
     server.server_close()
 print('PASS: real parallel connections, resume, cancellation, alternate route, Content-Range and SHA-256 guards')
+
+# Measure consumed bytes from the successful backup rather than TCP bytes that
+# a slow peer may have sent after the transfer was already cancelled.
+from mirror_http_fixture import backup_bytes, serve
+
+material = bytes(range(256)) * 2048
+pin = hashlib.sha256(material).hexdigest()
+for mode in ('slow', 'drop', 'corrupt', 'dirty-drop'):
+    with (serve(material) as (port, requests), serve(material, '127.0.0.2') as (backup_port, backup_requests),
+          tempfile.TemporaryDirectory(dir=APP/'work') as temp):
+        folder = Path(temp)
+        primary = f'http://127.0.0.1:{port}/{mode}'
+        backup = f'http://127.0.0.2:{backup_port}/good'
+        began = time.monotonic()
+        notices = []
+        result = downloader.download(
+            {'name': 'fixture.bin', 'bytes': len(material), 'sha256': pin, 'url': primary},
+            folder / 'download', lambda done, total, text: notices.append((done, text)),
+            workers=2, segment_bytes=128*1024, routes=[primary, backup], health_root=folder,
+            min_rate_bytes_per_sec=128*1024, slow_grace_seconds=.14, slow_window_seconds=.24,
+        )
+        elapsed = time.monotonic() - began
+        assert result.read_bytes() == material and requests and backup_requests
+        copied = backup_bytes(backup_requests)
+        reused = len(material) - copied
+        health = downloader.mirror_probe.load_health_cache(root=folder)
+        if mode == 'slow':
+            slow = health['127.0.0.1']
+            assert slow['demoted'] and slow['throughput_bps'] < 128*1024
+            assert any('速度过低' in text for _, text in notices)
+            assert 0 < reused < len(material) and elapsed < 4
+            downloader.mirror_probe.record_host_result(primary, ok=True, latency_ms=1, root=folder)
+            assert downloader.mirror_probe.demoted_last([primary, backup], root=folder) == [backup, primary]
+        elif mode == 'drop':
+            assert 0 < reused < len(material)
+        elif mode == 'corrupt':
+            assert reused == 0
+        else:
+            assert len(material) < copied < 2 * len(material), 'A tainted prefix must trigger one clean retry'
+            continue
+        print('MIRROR_METRIC ' + json.dumps({
+            'engine': 'python', 'scenario': mode, 'size': len(material), 'retained_bytes': reused,
+            'backup_bytes': copied, 'seconds': round(elapsed, 3), 'sha256': pin,
+            'demoted': health.get('127.0.0.1', {}).get('demoted', False),
+            'slow_bytes_per_second': health.get('127.0.0.1', {}).get('throughput_bps'),
+        }), flush=True)

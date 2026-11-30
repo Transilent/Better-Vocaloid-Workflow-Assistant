@@ -379,7 +379,8 @@ def mirrored_asset(item, mirror_bases=None):
 
 def _manifest_routes(item, source):
     item = mirrored_asset(item)
-    url = public_mirror_url(item['url'])
+    official = _public_download(item['url'])
+    url = official[1] if official else public_mirror_url(item['url'])
     records = item.get('mirrors', [])
     if source == 'direct':
         return [url]
