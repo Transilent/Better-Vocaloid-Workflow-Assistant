@@ -16,6 +16,7 @@ from vwa.app.common import native_path
 from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_MODEL, ROMAJI_MODEL, TIFA_MODEL
 
 BLOCK = 4 * 1024**2
+SEPARATION_NOTICE = 'models/来源说明.md'
 MODEL_GROUPS = {
     'separation': ('dependencies/models/', 'models/'),
     'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',
@@ -113,6 +114,8 @@ def release_notes(version):
     raise ValueError('Missing changelog section for release ' + version)
 
 def model_group(name):
+    if name == SEPARATION_NOTICE:
+        return None
     return next((group for group, prefixes in MODEL_GROUPS.items() if name.startswith(prefixes)), None)
 
 
@@ -616,8 +619,6 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
         expected_base = base.with_suffix(base.suffix + '.sha256').read_text(encoding='ascii').split()[0]
     else:
         expected_base = _normalize_sha256(base_sha256)
-    if digest(base) != expected_base:
-        raise ValueError('Base ZIP checksum mismatch')
     _require_packaging_safety(variant, base=base, base_sha256=expected_base)
     source_names, dependencies, omitted = package_selection(variant)
     identity = _desktop_identity()

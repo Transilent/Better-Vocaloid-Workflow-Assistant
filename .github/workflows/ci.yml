@@ -54,6 +54,10 @@ jobs:
         shell: pwsh
         run: python tools/verify_source_layout.py
 
+      - name: Audit portable asset policy (read-only plan)
+        shell: pwsh
+        run: python -B tools/verify_portable_layout.py --report work/runs/PACKAGING-SAFETY.json
+
       - name: Repository hygiene, schema & secret guard
         shell: pwsh
         run: python tools/ci_hygiene_check.py
