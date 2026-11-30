@@ -287,6 +287,24 @@ def verify(feature, progress=None, check=None, root=None):
     return state
 
 
+def uninstall(feature, root=None):
+    """Remove only the listed model files, using the same lock as installation."""
+    from vwa.app.process_control import job_lock
+    from vwa.app.vwa_io import checked_tree
+
+    root = Path(ROOT if root is None else root).resolve()
+    spec, items = _validated(feature, root)
+    folder = root / 'cache/feature-downloads' / feature
+    checked_tree(folder, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    with job_lock(folder):
+        for item in items:
+            target = _safe_target(root, item)
+            target.unlink(missing_ok=True)
+        if _load_state(root, feature, spec):
+            _save_state(root, feature, spec, ())
+
+
 def install(feature, progress, check=None, source='auto'):
     """Install into root-level targets through the original pinned downloader.
 

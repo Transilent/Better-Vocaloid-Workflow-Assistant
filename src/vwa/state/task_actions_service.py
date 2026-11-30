@@ -85,7 +85,7 @@ def component_result(request, stop, send):
                 total = 0
         send({'operation_id': request.operation_id, 'done': done, 'total': total,
               'message': message, 'phase': mode,
-              'unit': 'items' if request.action == 'verify' and request.component_id in ('builtin', 'expression')
+              'unit': 'items' if request.action == 'verify' and (request.component_id in components.CORE_COMPONENT_IDS or request.component_id == 'expression')
                        else 'bytes'})
 
     if request.action == 'install':

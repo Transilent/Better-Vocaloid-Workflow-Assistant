@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from vwa.state.workspace_routes import PAGE_SPECS
+from vwa.app.i18n import tr
 from vwa.preparation.preparation_commands import PreparationDraft
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
 
@@ -148,7 +149,9 @@ class WorkspaceController:
     def visible_rows(self):
         needle = self.query.strip().casefold()
         return tuple(row for row in self.rows if not needle or needle in
-                     ' '.join(str(row.get(key, '')) for key in ('title', 'summary', 'status_text')).casefold())
+                     ' '.join([row.get('search_files', ''), *(tr(row.get(key, ''))
+                         for key in ('title', 'summary', 'status_text', 'category_label')),
+                         row.get('title', ''), row.get('summary', '')]).casefold())
 
     @property
     def selected(self):
@@ -230,6 +233,8 @@ class WorkspaceController:
         known = self.rows_runtime == self.runtime and bool(self.rows)
         by_id = {row['id']: row for row in self.rows} if known else {}
         ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
+        if by_id.get('builtin', {}).get('can_use') is False:
+            ready.discard('builtin')
         if separator == 'roformer' and known:
             roformer_health = by_id.get('roformer', {}).get('health', {})
             installed_list = roformer_health.get('installed_runtimes')

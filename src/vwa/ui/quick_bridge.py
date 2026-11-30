@@ -292,11 +292,10 @@ class QuickBridge(QObject):
             if row['id'] == 'chinese' and type(required) is int:
                 required = max(0, required - row.get('installed_bytes', 0))
             key = self._component_check_key(row['id'], self.state.runtime, self.state.onnx_precision)
-            rows.append({**row, 'detail': '', 'last_check': self._component_checks.get(key, {}),
+            rows.append({**{key: value for key, value in row.items() if key != 'search_files'},
+                         'last_check': self._component_checks.get(key, {}),
                          'volume_path': volume.get('path', ''), 'free_space': free, 'reserve_space': required,
-                         'low_space': type(free) is int and type(required) is int and free < required,
-                         'can_remove': row.get('installed_bytes', 0) > 0
-                         and row['id'] in ('roformer', 'roformer_onnx', 'expression')})
+                         'low_space': type(free) is int and type(required) is int and free < required})
         return rows
 
     @Slot(str)
@@ -311,15 +310,36 @@ class QuickBridge(QObject):
             self._notice = f'已选用 {self.state.selected.get("title", "")}'
             self.activityChanged.emit()
 
+    @Property('QVariantMap', notify=selectionChanged)
+    def componentInstalledBytes(self):
+        totals = {'all': 0}
+        for row in self.state.rows:
+            category = row.get('category', '')
+            size = row.get('disk_bytes', 0)
+            totals[category] = totals.get(category, 0) + size
+            totals['all'] += size
+        return totals
+
+    @Slot(str)
+    def openComponentDirectory(self, component_id):
+        try:
+            path = components.component_directory(component_id, self.state.rows)
+            if path is not None:
+                self._open_local(path)
+        except (OSError, ValueError) as exc:
+            self._error(exc)
+
     @Slot(str)
     def uninstallComponent(self, component_id):
-        if self.workBusy or self.loading or component_id not in ('roformer', 'roformer_onnx', 'expression'):
+        if self.workBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
+                                                   for row in self.state.rows):
             return
         runtime, precision = self.state.runtime, self.state.onnx_precision
         def work(stop, _send):
             if not stop.is_set():
                 components.uninstall(component_id, runtime=runtime, precision=precision)
         def finish(_value, error):
+            self._component_checks.pop(self._component_check_key(component_id, runtime, precision), None)
             self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
                            'success' if error is None else 'warning')
             self._sources.invalidate_component_check()
