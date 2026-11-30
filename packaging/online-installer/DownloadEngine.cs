@@ -39,6 +39,9 @@ namespace VwaOnlineInstaller
         public int Workers = 4;
         public int ChunkBytes = 16 * 1024 * 1024;
         public long ParallelMinBytes = 8 * 1024 * 1024;
+        public long MinRateBytesPerSecond = 300 * 1024;
+        public double SlowGraceSeconds = 10.0;
+        public double SlowWindowSeconds = 8.0;
         public bool CreateStartMenu = true;
         public bool CreateDesktop = true;
         public bool LaunchAfter = true;
@@ -60,7 +63,7 @@ namespace VwaOnlineInstaller
         {
             var handler = new HttpClientHandler
             {
-                AllowAutoRedirect = true,
+                AllowAutoRedirect = false,
                 AutomaticDecompression = DecompressionMethods.None
             };
             string mode = (proxyMode ?? "system").Trim().ToLowerInvariant();
@@ -114,80 +117,6 @@ namespace VwaOnlineInstaller
             var sb = new StringBuilder(hash.Length * 2);
             for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
             return sb.ToString();
-        }
-
-        private sealed class ProbeResult
-        {
-            public string Url;
-            public bool Ok;
-            public bool SupportsRange;
-            public double ElapsedMs;
-        }
-
-        public static async Task<List<KeyValuePair<string, bool>>> ProbeUrlsFastestFirstAsync(
-            HttpClient client, List<string> urls, CancellationToken ct)
-        {
-            var ordered = new List<KeyValuePair<string, bool>>();
-            if (urls.Count == 0) return ordered;
-            if (urls.Count == 1)
-            {
-                var single = await ProbeOneAsync(client, urls[0], ct).ConfigureAwait(false);
-                ordered.Add(new KeyValuePair<string, bool>(urls[0], single.Ok && single.SupportsRange));
-                return ordered;
-            }
-
-            var tasks = new List<Task<ProbeResult>>();
-            foreach (string u in urls) tasks.Add(ProbeOneAsync(client, u, ct));
-
-            var winners = new List<ProbeResult>();
-            Task firstDone = await Task.WhenAny(tasks).ConfigureAwait(false);
-            // Brief grace window so other fast mirrors can also finish.
-            await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(650, ct)).ConfigureAwait(false);
-
-            foreach (var t in tasks)
-            {
-                if (t.IsCompleted && !t.IsFaulted && !t.IsCanceled && t.Result.Ok)
-                    winners.Add(t.Result);
-            }
-            winners.Sort(delegate (ProbeResult a, ProbeResult b) { return a.ElapsedMs.CompareTo(b.ElapsedMs); });
-
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var w in winners)
-            {
-                if (seen.Add(w.Url)) ordered.Add(new KeyValuePair<string, bool>(w.Url, w.SupportsRange));
-            }
-            foreach (string u in urls)
-            {
-                if (seen.Add(u)) ordered.Add(new KeyValuePair<string, bool>(u, false));
-            }
-            return ordered;
-        }
-
-        private static async Task<ProbeResult> ProbeOneAsync(HttpClient client, string url, CancellationToken ct)
-        {
-            var sw = Stopwatch.StartNew();
-            try
-            {
-                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
-                {
-                    req.Headers.Range = new RangeHeaderValue(0, 0);
-                    using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                    {
-                        cts.CancelAfter(TimeSpan.FromSeconds(6));
-                        using (HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
-                        {
-                            bool ok = resp.StatusCode == HttpStatusCode.PartialContent || resp.StatusCode == HttpStatusCode.OK;
-                            bool ranges = resp.StatusCode == HttpStatusCode.PartialContent
-                                || (resp.Headers.AcceptRanges != null && resp.Headers.AcceptRanges.Contains("bytes"));
-                            return new ProbeResult { Url = url, Ok = ok, SupportsRange = ranges, ElapsedMs = sw.Elapsed.TotalMilliseconds };
-                        }
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                return new ProbeResult { Url = url, Ok = false, SupportsRange = false, ElapsedMs = double.MaxValue };
-            }
         }
 
         public static async Task ExecuteInstallAsync(
@@ -256,6 +185,7 @@ namespace VwaOnlineInstaller
 
             // Stage 1: Download all parts (parallel Range chunks + persistent resume)
             var partPaths = new List<string>();
+            var demoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             long completedBefore = 0;
             for (int i = 0; i < plan.Parts.Count; i++)
             {
@@ -265,14 +195,7 @@ namespace VwaOnlineInstaller
                 int partIdx = i + 1;
                 int partCount = plan.Parts.Count;
 
-                emit(1, completedBefore, plan.TotalBytes, I18n.T("status_probing"));
                 var candidates = ReleaseCatalog.CandidateUrls(part, opts.RouteSource, isLocal);
-                var probed = await ProbeUrlsFastestFirstAsync(client, candidates, ct).ConfigureAwait(false);
-                var orderedUrls = new List<string>();
-                foreach (var kv in probed) orderedUrls.Add(kv.Key);
-                bool supportsRange = probed.Count > 0 && probed[0].Value;
-                activeRoute = orderedUrls.Count > 0 ? ReleaseCatalog.RouteLabel(orderedUrls[0]) : "GitHub";
-
                 long baseOffset = completedBefore;
                 Action<long> onPartBytes = delegate (long partDone)
                 {
@@ -281,7 +204,8 @@ namespace VwaOnlineInstaller
                 };
 
                 await DownloadOnePartAsync(
-                    client, part, destPath, orderedUrls, supportsRange, opts, onPartBytes, ct).ConfigureAwait(false);
+                    client, part, destPath, candidates, opts, onPartBytes, ct,
+                    url => activeRoute = ReleaseCatalog.RouteLabel(url, part), demoted).ConfigureAwait(false);
 
                 partPaths.Add(destPath);
                 completedBefore += part.Bytes;
@@ -343,15 +267,282 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static async Task DownloadOnePartAsync(
-            HttpClient client,
-            AssetPart part,
-            string destPath,
-            List<string> orderedUrls,
-            bool supportsRange,
-            InstallOptions opts,
-            Action<long> onProgress,
-            CancellationToken ct)
+        internal sealed class SlowRouteException : IOException
+        {
+            public readonly double BytesPerSecond;
+            public SlowRouteException(double rate) : base("Download route below the minimum sustained speed")
+            {
+                BytesPerSecond = rate;
+            }
+        }
+
+        private sealed class RangeUnavailableException : IOException { }
+
+        private sealed class RouteWatchdog : IDisposable
+        {
+            private readonly object gate = new object();
+            private readonly Stopwatch clock = Stopwatch.StartNew();
+            private readonly CancellationTokenSource stop;
+            private readonly Timer timer;
+            private readonly long minimum;
+            private readonly double window;
+            private double edge;
+            private long newlyRead;
+            private double failure = -1;
+
+            public RouteWatchdog(InstallOptions opts, CancellationToken ct)
+            {
+                minimum = opts.MinRateBytesPerSecond;
+                edge = opts.SlowGraceSeconds;
+                window = opts.SlowWindowSeconds;
+                if (minimum < 0 || edge < 0 || window <= 0 || double.IsNaN(edge + window) ||
+                    double.IsInfinity(edge + window))
+                    throw new ArgumentException("Invalid download speed policy.");
+                stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                int tick = (int)Math.Max(15, Math.Min(250, window * 250));
+                if (minimum > 0) timer = new Timer(Check, null, tick, tick);
+            }
+
+            public CancellationToken Token { get { return stop.Token; } }
+
+            public void Add(int bytes)
+            {
+                lock (gate)
+                    if (clock.Elapsed.TotalSeconds >= edge) newlyRead += bytes;
+            }
+
+            private void Check(object ignored)
+            {
+                lock (gate)
+                {
+                    if (failure >= 0) return;
+                    double now = clock.Elapsed.TotalSeconds;
+                    if (now - edge < window) return;
+                    double rate = newlyRead / (now - edge);
+                    if (rate < minimum) failure = rate;
+                    else { edge = now; newlyRead = 0; return; }
+                }
+                try { stop.Cancel(); }
+                catch (ObjectDisposedException) { }
+                catch (AggregateException) { }
+            }
+
+            public void TransferComplete()
+            {
+                if (timer != null) timer.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+
+            public void ThrowIfSlow()
+            {
+                lock (gate)
+                    if (failure >= 0) throw new SlowRouteException(failure);
+            }
+
+            public void Dispose()
+            {
+                if (timer != null)
+                {
+                    using (var settled = new ManualResetEvent(false))
+                        if (timer.Dispose(settled)) settled.WaitOne();
+                }
+                stop.Dispose();
+            }
+        }
+
+        private sealed class ChunkTransfer
+        {
+            private readonly int chunkBytes;
+            private readonly long total;
+            private readonly string sha256;
+            private readonly string partial;
+            private readonly string state;
+            private readonly long[] lengths;
+            private readonly object gate = new object();
+            private readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
+            private long done;
+
+            public ChunkTransfer(string partialPath, string statePath, AssetPart part, int size)
+            {
+                chunkBytes = Math.Max(4096, size);
+                total = part.Bytes;
+                sha256 = part.Sha256;
+                partial = partialPath;
+                state = statePath;
+                lengths = new long[checked((int)((total - 1) / chunkBytes + 1))];
+                long fileLength = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+                if (File.Exists(state))
+                {
+                    if (fileLength == total) Load();
+                }
+                else if (fileLength <= total)
+                {
+                    for (int i = 0; i < lengths.Length; i++) lengths[i] = Math.Max(0, Math.Min(Size(i), fileLength - Start(i)));
+                }
+                foreach (long length in lengths) done += length;
+                // Persist cursors before preallocating so a sparse path cannot
+                // be mistaken for a completed streaming transfer after a crash.
+                Save();
+                using (var file = new FileStream(partial, FileMode.OpenOrCreate, FileAccess.Write)) file.SetLength(total);
+            }
+
+            private long Start(int i) { return i * (long)chunkBytes; }
+            private long Size(int i) { return Math.Min(chunkBytes, total - Start(i)); }
+
+            private void Load()
+            {
+                try
+                {
+                    var saved = serializer.DeserializeObject(File.ReadAllText(state, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (saved == null || ReleaseCatalog.GetLong(saved, "bytes") != total ||
+                        !string.Equals(ReleaseCatalog.GetString(saved, "sha256"), sha256, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    object raw;
+                    if (saved.TryGetValue("lengths", out raw) && raw is IList &&
+                        ReleaseCatalog.GetLong(saved, "chunk_bytes") == chunkBytes)
+                    {
+                        var list = (IList)raw;
+                        if (list.Count != lengths.Length) return;
+                        for (int i = 0; i < lengths.Length; i++)
+                        {
+                            long length = Convert.ToInt64(list[i], CultureInfo.InvariantCulture);
+                            if (length < 0 || length > Size(i)) throw new InvalidDataException("Invalid chunk cursor.");
+                            lengths[i] = length;
+                        }
+                    }
+                    else if (!saved.ContainsKey("lengths") && saved.TryGetValue("completed", out raw) && raw is IEnumerable)
+                    {
+                        foreach (object item in (IEnumerable)raw)
+                        {
+                            int i = Convert.ToInt32(item, CultureInfo.InvariantCulture);
+                            if (i >= 0 && i < lengths.Length) lengths[i] = Size(i);
+                        }
+                    }
+                }
+                catch (Exception) { Array.Clear(lengths, 0, lengths.Length); }
+            }
+
+            private void Save()
+            {
+                string tmp = state + ".tmp";
+                File.WriteAllText(tmp, serializer.Serialize(new Dictionary<string, object>
+                {
+                    { "bytes", total }, { "sha256", sha256 }, { "chunk_bytes", chunkBytes }, { "lengths", lengths }
+                }), new UTF8Encoding(false));
+                if (File.Exists(state)) File.Replace(tmp, state, null);
+                else File.Move(tmp, state);
+            }
+
+            public void ToStreaming()
+            {
+                long prefix = 0;
+                for (int i = 0; i < lengths.Length; i++)
+                {
+                    prefix += lengths[i];
+                    if (lengths[i] < Size(i)) break;
+                }
+                using (var file = new FileStream(partial, FileMode.Open, FileAccess.Write)) file.SetLength(prefix);
+                File.Delete(state);
+            }
+
+            public async Task DownloadAsync(HttpClient client, string url, int workers, RouteWatchdog watchdog,
+                Action<long> onProgress)
+            {
+                var pending = new Queue<int>();
+                for (int i = 0; i < lengths.Length; i++)
+                    if (lengths[i] < Size(i)) pending.Enqueue(i);
+                onProgress(done);
+                int count = Math.Min(workers, pending.Count);
+                using (var stopped = CancellationTokenSource.CreateLinkedTokenSource(watchdog.Token))
+                {
+                    Exception failure = null;
+                    var tasks = new List<Task>();
+                    for (int worker = 0; worker < count; worker++)
+                    {
+                        tasks.Add(Task.Run(async delegate
+                        {
+                            try
+                            {
+                                while (true)
+                                {
+                                    stopped.Token.ThrowIfCancellationRequested();
+                                    int i;
+                                    lock (gate)
+                                    {
+                                        if (pending.Count == 0) return;
+                                        i = pending.Dequeue();
+                                    }
+                                    long start = Start(i) + lengths[i];
+                                    long end = Start(i) + Size(i) - 1;
+                                    using (var request = MakeRequest(url, start, end))
+                                    using (var response = await ReleaseCatalog.SendPublicAsync(client, request, HttpCompletionOption.ResponseHeadersRead,
+                                        stopped.Token).ConfigureAwait(false))
+                                    using (stopped.Token.Register(response.Dispose))
+                                    {
+                                        if (response.StatusCode == HttpStatusCode.OK) throw new RangeUnavailableException();
+                                        response.EnsureSuccessStatusCode();
+                                        VerifyRange(response, start, end, total);
+                                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                        using (var output = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 1))
+                                        {
+                                            output.Position = start;
+                                            var buffer = new byte[256 * 1024];
+                                            while (lengths[i] < Size(i))
+                                            {
+                                                int read = await stream.ReadAsync(buffer, 0,
+                                                    (int)Math.Min(buffer.Length, Size(i) - lengths[i]), stopped.Token).ConfigureAwait(false);
+                                                if (read == 0) throw new IOException("Truncated download chunk.");
+                                                output.Write(buffer, 0, read);
+                                                watchdog.Add(read);
+                                                lock (gate)
+                                                {
+                                                    lengths[i] += read;
+                                                    done += read;
+                                                    onProgress(done);
+                                                    if (lengths[i] == Size(i)) Save();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                lock (gate) if (failure == null) failure = ex;
+                                try { stopped.Cancel(); } catch (AggregateException) { }
+                            }
+                        }));
+                    }
+                    try
+                    {
+                        await Task.WhenAll(tasks).ConfigureAwait(false);
+                        watchdog.ThrowIfSlow();
+                        if (failure != null) throw failure;
+                    }
+                    finally { Save(); }
+                }
+            }
+        }
+
+        private static HttpRequestMessage MakeRequest(string url, long? start = null, long? end = null)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
+            if (start.HasValue) request.Headers.Range = new RangeHeaderValue(start, end);
+            return request;
+        }
+
+        private static void VerifyRange(HttpResponseMessage response, long start, long end, long total)
+        {
+            var range = response.Content.Headers.ContentRange;
+            if (response.StatusCode != HttpStatusCode.PartialContent || range == null ||
+                !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase) ||
+                range.From != start || range.To != end || range.Length != total)
+                throw new IOException("Invalid HTTP Content-Range.");
+        }
+
+        internal static async Task DownloadOnePartAsync(HttpClient client, AssetPart part, string destPath,
+            List<string> orderedUrls, InstallOptions opts, Action<long> onProgress, CancellationToken ct,
+            Action<string> onRoute = null, HashSet<string> demoted = null)
         {
             if (File.Exists(destPath) && new FileInfo(destPath).Length == part.Bytes)
             {
@@ -362,247 +553,104 @@ namespace VwaOnlineInstaller
                 }
                 File.Delete(destPath);
             }
-
-            string partialPath = destPath + ".part";
-            string statePath = destPath + ".part.state.json";
-            bool usedChunked = false;
-
-            if (supportsRange && opts.Workers > 1 && part.Bytes >= opts.ParallelMinBytes)
-            {
-                try
-                {
-                    await DownloadChunkedAsync(client, orderedUrls, partialPath, statePath, part.Bytes, part.Sha256,
-                        opts.Workers, opts.ChunkBytes, onProgress, ct).ConfigureAwait(false);
-                    usedChunked = true;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception)
-                {
-                    try { if (File.Exists(statePath)) File.Delete(statePath); } catch (Exception) { }
-                }
-            }
-
-            if (!usedChunked)
-            {
-                await DownloadStreamingAsync(client, orderedUrls, partialPath, part.Bytes, onProgress, ct).ConfigureAwait(false);
-            }
-
-            string actualSha = ComputeSha256(partialPath, ct);
-            if (!string.Equals(actualSha, part.Sha256, StringComparison.OrdinalIgnoreCase))
-            {
-                try { File.Delete(partialPath); } catch (Exception) { }
-                try { if (File.Exists(statePath)) File.Delete(statePath); } catch (Exception) { }
-                throw new InvalidDataException("SHA-256 verification failed for " + part.Name);
-            }
-            try { if (File.Exists(statePath)) File.Delete(statePath); } catch (Exception) { }
-            if (File.Exists(destPath)) File.Delete(destPath);
-            File.Move(partialPath, destPath);
-        }
-
-        public static async Task DownloadChunkedAsync(
-            HttpClient client,
-            List<string> urls,
-            string partialPath,
-            string statePath,
-            long expectedBytes,
-            string expectedSha,
-            int workers,
-            int chunkBytes,
-            Action<long> onProgress,
-            CancellationToken ct)
-        {
-            int cSize = Math.Max(4096, chunkBytes);
-            var chunks = new List<Tuple<int, long, long>>();
-            int idx = 0;
-            for (long s = 0; s < expectedBytes; s += cSize)
-            {
-                long e = Math.Min(expectedBytes - 1, s + cSize - 1);
-                chunks.Add(Tuple.Create(idx++, s, e));
-            }
-
-            var serializer = new JavaScriptSerializer();
-            var completed = new HashSet<int>();
-            if (File.Exists(statePath) && File.Exists(partialPath) && new FileInfo(partialPath).Length == expectedBytes)
-            {
-                try
-                {
-                    var saved = serializer.DeserializeObject(File.ReadAllText(statePath, Encoding.UTF8)) as Dictionary<string, object>;
-                    if (saved != null
-                        && ReleaseCatalog.GetLong(saved, "bytes") == expectedBytes
-                        && string.Equals(ReleaseCatalog.GetString(saved, "sha256"), expectedSha, StringComparison.OrdinalIgnoreCase))
-                    {
-                        object arr;
-                        if (saved.TryGetValue("completed", out arr) && arr is IEnumerable)
-                        {
-                            foreach (object item in (IEnumerable)arr)
-                            {
-                                int ci = Convert.ToInt32(item, CultureInfo.InvariantCulture);
-                                if (ci >= 0 && ci < chunks.Count) completed.Add(ci);
-                            }
-                        }
-                    }
-                }
-                catch (Exception) { completed.Clear(); }
-            }
-
-            if (!File.Exists(partialPath) || new FileInfo(partialPath).Length != expectedBytes)
-            {
-                using (var fs = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                    fs.SetLength(expectedBytes);
-                completed.Clear();
-            }
-
-            long doneBytes = 0;
-            foreach (var c in chunks)
-                if (completed.Contains(c.Item1)) doneBytes += (c.Item3 - c.Item2 + 1);
-            onProgress(doneBytes);
-
-            object ioLock = new object();
-            var pending = new Queue<Tuple<int, long, long>>();
-            foreach (var c in chunks)
-                if (!completed.Contains(c.Item1)) pending.Enqueue(c);
-
-            if (pending.Count == 0) return;
-
-            int workerCount = Math.Max(1, Math.Min(workers, pending.Count));
-            var tasks = new List<Task>();
-
-            for (int w = 0; w < workerCount; w++)
-            {
-                tasks.Add(Task.Run(async delegate
-                {
-                    while (true)
-                    {
-                        Tuple<int, long, long> job;
-                        lock (ioLock)
-                        {
-                            if (pending.Count == 0) return;
-                            job = pending.Dequeue();
-                        }
-                        int cIdx = job.Item1;
-                        long start = job.Item2;
-                        long end = job.Item3;
-                        int want = (int)(end - start + 1);
-
-                        Exception lastErr = null;
-                        bool ok = false;
-                        for (int attempt = 0; attempt < 4; attempt++)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            string url = urls[attempt % urls.Count];
-                            long addedThisAttempt = 0;
-                            try
-                            {
-                                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
-                                {
-                                    req.Headers.Range = new RangeHeaderValue(start, end);
-                                    using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-                                    {
-                                        if (resp.StatusCode != HttpStatusCode.PartialContent)
-                                            throw new IOException("Server did not return HTTP 206 for Range request.");
-                                        byte[] buf = new byte[want];
-                                        int offset = 0;
-                                        using (Stream stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                                        {
-                                            while (offset < want)
-                                            {
-                                                ct.ThrowIfCancellationRequested();
-                                                int n = await stream.ReadAsync(buf, offset, Math.Min(256 * 1024, want - offset), ct).ConfigureAwait(false);
-                                                if (n <= 0) break;
-                                                offset += n;
-                                                addedThisAttempt += n;
-                                                long snapshot = Interlocked.Add(ref doneBytes, n);
-                                                onProgress(Math.Min(expectedBytes, snapshot));
-                                            }
-                                        }
-                                        if (offset != want)
-                                            throw new IOException("Truncated chunk " + cIdx + " (" + offset + " != " + want + ")");
-
-                                        lock (ioLock)
-                                        {
-                                            using (var outFs = new FileStream(partialPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
-                                            {
-                                                outFs.Seek(start, SeekOrigin.Begin);
-                                                outFs.Write(buf, 0, want);
-                                            }
-                                            completed.Add(cIdx);
-                                            var doneList = new List<int>(completed);
-                                            doneList.Sort();
-                                            string tmpState = statePath + ".tmp";
-                                            File.WriteAllText(tmpState, serializer.Serialize(new Dictionary<string, object>
-                                            {
-                                                { "bytes", expectedBytes },
-                                                { "sha256", expectedSha },
-                                                { "completed", doneList }
-                                            }), new UTF8Encoding(false));
-                                            if (File.Exists(statePath)) File.Delete(statePath);
-                                            File.Move(tmpState, statePath);
-                                        }
-                                        ok = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            catch (OperationCanceledException) { throw; }
-                            catch (Exception ex)
-                            {
-                                if (addedThisAttempt > 0) Interlocked.Add(ref doneBytes, -addedThisAttempt);
-                                lastErr = ex;
-                            }
-                            if (!ok)
-                                await Task.Delay(Math.Min(2500, 300 * (1 << attempt)), ct).ConfigureAwait(false);
-                        }
-                        if (!ok) throw new IOException("Chunk " + cIdx + " failed: " + (lastErr != null ? lastErr.Message : "unknown"), lastErr);
-                    }
-                }, ct));
-            }
-            await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
-
-        private static async Task DownloadStreamingAsync(
-            HttpClient client, List<string> urls, string partialPath, long expectedBytes, Action<long> onProgress, CancellationToken ct)
-        {
-            Exception lastErr = null;
-            foreach (string url in urls)
+            string partial = destPath + ".part";
+            string state = destPath + ".part.state.json";
+            Exception failure = null;
+            var routes = new List<string>();
+            foreach (string url in orderedUrls)
+                if (demoted == null || !demoted.Contains(new Uri(url).Host)) routes.Add(url);
+            foreach (string url in orderedUrls)
+                if (!routes.Contains(url)) routes.Add(url);
+            foreach (string url in routes)
             {
                 ct.ThrowIfCancellationRequested();
-                long existing = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
-                if (existing > expectedBytes) { File.Delete(partialPath); existing = 0; }
-                try
+                if (onRoute != null) onRoute(url);
+                using (var watchdog = new RouteWatchdog(opts, ct))
                 {
-                    using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                    try
                     {
-                        if (existing > 0) req.Headers.Range = new RangeHeaderValue(existing, null);
-                        using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                        if (opts.Workers > 1 && part.Bytes >= opts.ParallelMinBytes)
                         {
-                            resp.EnsureSuccessStatusCode();
-                            if (existing > 0 && resp.StatusCode != HttpStatusCode.PartialContent) existing = 0;
-                            long written = existing;
-                            onProgress(written);
-                            FileMode mode = existing > 0 ? FileMode.Append : FileMode.Create;
-                            using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                            using (var outFs = new FileStream(partialPath, mode, FileAccess.Write, FileShare.None, 256 * 1024))
+                            var chunks = new ChunkTransfer(partial, state, part, opts.ChunkBytes);
+                            bool useStreaming = false;
+                            try { await chunks.DownloadAsync(client, url, opts.Workers, watchdog, onProgress).ConfigureAwait(false); }
+                            catch (RangeUnavailableException) { useStreaming = true; }
+                            if (useStreaming)
                             {
-                                byte[] buf = new byte[256 * 1024];
-                                int n;
-                                while ((n = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
-                                {
-                                    ct.ThrowIfCancellationRequested();
-                                    outFs.Write(buf, 0, n);
-                                    written += n;
-                                    onProgress(written);
-                                }
+                                chunks.ToStreaming();
+                                await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress).ConfigureAwait(false);
                             }
                         }
+                        else
+                        {
+                            if (File.Exists(state)) new ChunkTransfer(partial, state, part, opts.ChunkBytes).ToStreaming();
+                            await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress).ConfigureAwait(false);
+                        }
+
+                        watchdog.TransferComplete();
+                        if (!string.Equals(ComputeSha256(partial, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            File.Delete(partial);
+                            File.Delete(state);
+                            throw new InvalidDataException("SHA-256 verification failed for " + part.Name);
+                        }
+                        File.Delete(state);
+                        if (File.Exists(destPath)) File.Delete(destPath);
+                        File.Move(partial, destPath);
+                        return;
                     }
-                    if (new FileInfo(partialPath).Length != expectedBytes)
-                        throw new IOException("File size mismatch after download.");
-                    return;
+                    catch (Exception ex)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        try { watchdog.ThrowIfSlow(); }
+                        catch (SlowRouteException slow)
+                        {
+                            if (demoted != null) demoted.Add(new Uri(url).Host);
+                            failure = slow;
+                            continue;
+                        }
+                        failure = ex;
+                    }
                 }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { lastErr = ex; }
             }
-            throw new IOException("All download mirrors failed: " + (lastErr != null ? lastErr.Message : "unknown"), lastErr);
+            string detail = failure is InvalidDataException || failure is SlowRouteException
+                ? failure.Message : (failure != null ? failure.GetType().Name : "no routes");
+            throw new IOException("All download mirrors failed: " + detail);
+        }
+
+        private static async Task DownloadStreamingAsync(HttpClient client, string url, string partialPath,
+            long expectedBytes, RouteWatchdog watchdog, Action<long> onProgress)
+        {
+            long existing = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
+            if (existing == expectedBytes) return;
+            if (existing > expectedBytes) { File.Delete(partialPath); existing = 0; }
+            using (var req = MakeRequest(url, existing > 0 ? (long?)existing : null))
+            using (var resp = await ReleaseCatalog.SendPublicAsync(client, req, HttpCompletionOption.ResponseHeadersRead, watchdog.Token).ConfigureAwait(false))
+            using (watchdog.Token.Register(resp.Dispose))
+            {
+                resp.EnsureSuccessStatusCode();
+                if (resp.StatusCode == HttpStatusCode.PartialContent) VerifyRange(resp, existing, expectedBytes - 1, expectedBytes);
+                else if (resp.StatusCode == HttpStatusCode.OK) existing = 0;
+                else throw new IOException("Unexpected download response.");
+                using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                using (var output = new FileStream(partialPath, existing > 0 ? FileMode.Append : FileMode.Create,
+                    FileAccess.Write, FileShare.None, 256 * 1024))
+                {
+                    var buf = new byte[256 * 1024];
+                    long written = existing;
+                    onProgress(written);
+                    int read;
+                    while ((read = await stream.ReadAsync(buf, 0, buf.Length, watchdog.Token).ConfigureAwait(false)) > 0)
+                    {
+                        if (read > expectedBytes - written) throw new IOException("Download exceeds its pinned size.");
+                        output.Write(buf, 0, read);
+                        written += read;
+                        watchdog.Add(read);
+                        onProgress(written);
+                    }
+                    if (written != expectedBytes) throw new IOException("File size mismatch after download.");
+                }
+            }
         }
 
         private static async Task MergePartsVerifiedAsync(

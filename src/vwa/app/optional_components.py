@@ -224,7 +224,13 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         raise ValueError('Invalid download filename')
     target = folder / name
     partial = folder / (name + '.partial')
+    from vwa.app import mirror_probe
     routes = component_download_urls(item, source)
+    if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
+        from functools import partial as bind
+        opener = bind(direct_urlopen, public_download=True)
+    if source in ('auto', 'mirror'):
+        routes = mirror_probe.demoted_last(routes)
     cancelled(check)
     if target.is_file() and target.stat().st_size == item['bytes'] and file_hash(target) == item['sha256']:
         progress(item['bytes'], item['bytes'], '已校验下载文件')
@@ -234,11 +240,13 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         workers = int(load_config(False).get('download_workers', 4))
     if not 1 <= workers <= 8:
         raise ValueError('下载连接数应为 1–8。')
-    from vwa.app.parallel_download import ChecksumMismatch, RangeUnsupported, sequential_partial
+    from vwa.app.parallel_download import (
+        ChecksumMismatch, RangeUnsupported, SlowRouteError, TransferWatchdog, read_available, sequential_partial,
+    )
     if workers > 1 and item['bytes'] >= 8 * 1024**2 and not partial.exists():
         from vwa.app.parallel_download import download as parallel
         try:
-            return parallel(item, folder, progress, check, workers=workers, opener=opener, routes=routes)
+            return parallel(item, folder, progress, check, workers=workers, opener=opener, routes=routes, source=source)
         except (RangeUnsupported, ChecksumMismatch):
             progress(0, item['bytes'], '分段下载未完成，切换为单连接续传')
             sequential_partial(item, folder)
@@ -246,6 +254,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                             cached_bytes=partial.stat().st_size if partial.is_file() else 0)
     elif workers == 1 and not partial.exists():
         sequential_partial(item, folder)
+    if source in ('auto', 'mirror'):
+        routes = mirror_probe.demoted_last(routes)
     attempts = max(3, len(routes))
     failures = {}
     for attempt in range(attempts):
@@ -268,8 +278,9 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         progress(offset, item['bytes'], '连接' + source_name(route))
         endpoint = urlsplit(route).hostname
         trace = DownloadTrace(opener, route, item, 'single')
+        watchdog = TransferWatchdog()
         try:
-            with trace.open(request, timeout=30) as response:
+            with trace.open(request, timeout=watchdog.timeout(30)) as response:
                 endpoint = urlsplit(response.geturl()).hostname or endpoint
                 code = response.status
                 if code == 206:
@@ -282,13 +293,14 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                     raise ValueError(f'下载服务器返回状态 {code}')
                 with partial.open('ab' if offset else 'wb') as writer:
                     progress(offset, item['bytes'], '正在下载 · ' + source_name(route))
-                    while block := response.read(1024 * 1024):
+                    while block := read_available(response, 256 * 1024):
                         cancelled(check)
                         if offset + len(block) > item['bytes']:
                             raise ValueError('下载文件超出清单大小。')
                         writer.write(block)
                         offset += len(block)
                         progress(offset, item['bytes'], '正在下载 · ' + source_name(route))
+                        watchdog.sample(len(block))
             cancelled(check)
             if offset != item['bytes']:
                 raise OSError('下载未完成，正在重试。')
@@ -314,6 +326,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                 raise type(exc)(_download_failure(name, failures)) from exc
             progress(offset, item['bytes'], '服务器响应或文件校验有误，尝试其他下载源')
         except (OSError, IncompleteRead) as exc:
+            if isinstance(exc, SlowRouteError):
+                mirror_probe.demote_host(route, throughput_bps=exc.throughput_bps)
             trace.record('failed', offset, exc)
             if isinstance(exc, urllib.error.HTTPError):
                 endpoint = urlsplit(exc.geturl()).hostname or endpoint

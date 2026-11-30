@@ -395,7 +395,11 @@ def _manifest_routes(item, source):
 def ranked_download_urls(url, source='auto', *, allow_probe=False, root=None, probe_fn=None):
     """Return download_urls() re-ranked by Happy Eyeballs 24h mirror health cache."""
     if isinstance(url, dict):
-        return component_download_urls(url, source)
+        candidates = component_download_urls(url, source)
+        if normalize_component_source(source) not in ('auto', 'mirror'):
+            return candidates
+        from vwa.app import mirror_probe
+        return mirror_probe.demoted_last(candidates, **({'root': root} if root is not None else {}))
     candidates = download_urls(url, source)
     if normalize_source(source) != 'auto' or len(candidates) <= 1:
         return candidates

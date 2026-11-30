@@ -697,8 +697,10 @@ def _artifact_download(item, folder, progress, check, source, *, runtime):
             headers = {'User-Agent': 'VWA-Runtime-Upgrade', 'Accept-Encoding': 'identity'}
             if offset:
                 headers['Range'] = f'bytes={offset}-'
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(urllib.request.Request(route, headers=headers), timeout=20) as response:
+            from vwa.app.vwa_net import direct_urlopen
+            public = 'mirrors' in item or 'mirror_bases' in item
+            with direct_urlopen(urllib.request.Request(route, headers=headers), timeout=20,
+                                public_download=public) as response:
                 if response.status == 206:
                     expected = f'bytes {offset}-{item["bytes"]-1}/{item["bytes"]}'
                     if response.headers.get('Content-Range') != expected:

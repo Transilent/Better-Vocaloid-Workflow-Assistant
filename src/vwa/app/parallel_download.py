@@ -1,6 +1,9 @@
 """Bounded HTTP ranges written directly into one resumable, verified file."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 import hashlib
+from http.client import IncompleteRead
+import math
 import json
 from pathlib import Path
 import re
@@ -12,6 +15,7 @@ import urllib.request
 from vwa.app.common import atomic_json, direct_urlopen, file_hash
 from vwa.preparation.download_sources import component_download_urls, source_name
 from vwa.app.operation_diagnostics import DownloadTrace
+from vwa.app import mirror_probe
 
 
 class RangeUnsupported(OSError):
@@ -20,6 +24,57 @@ class RangeUnsupported(OSError):
 
 class ChecksumMismatch(ValueError):
     pass
+
+
+DEFAULT_MIN_RATE = 300 * 1024
+DEFAULT_GRACE = 10.0
+DEFAULT_WINDOW = 8.0
+
+
+class SlowRouteError(OSError):
+    def __init__(self, throughput_bps):
+        super().__init__('Download route below the minimum sustained speed')
+        self.throughput_bps = throughput_bps
+
+
+class TransferWatchdog:
+    """Sample newly transferred bytes across all active requests for one route."""
+
+    def __init__(self, minimum=DEFAULT_MIN_RATE, grace=DEFAULT_GRACE, window=DEFAULT_WINDOW):
+        if not all(math.isfinite(n) for n in (minimum, grace, window)) or min(minimum, grace) < 0 or window <= 0:
+            raise ValueError('Invalid download speed policy')
+        self.minimum, self.grace, self.window = minimum, grace, window
+        self.edge = time.monotonic() + grace
+        self.received = 0
+        self.failure = None
+        self.lock = threading.Lock()
+
+    def sample(self, added=0):
+        if not self.minimum:
+            return
+        with self.lock:
+            if self.failure is not None:
+                raise SlowRouteError(self.failure)
+            now = time.monotonic()
+            if now < self.edge:
+                return
+            self.received += added
+            elapsed = now - self.edge
+            if elapsed >= self.window:
+                rate = self.received / elapsed
+                if rate < self.minimum:
+                    self.failure = rate
+                    raise SlowRouteError(rate)
+                self.edge, self.received = now, 0
+
+    def timeout(self, normal):
+        # Bound a stalled socket as well as a continuous trickle of bytes.
+        remaining = self.edge + self.window - time.monotonic()
+        return min(normal, max(.1, remaining)) if self.minimum else normal
+
+
+def read_available(response, size):
+    return getattr(response, 'read1', response.read)(size)
 
 
 def sequential_partial(item, folder):
@@ -45,7 +100,9 @@ def sequential_partial(item, folder):
 
 
 def download(item, folder, progress, check=None, source='auto', workers=4,
-             opener=direct_urlopen, segment_bytes=32 * 1024**2, *, routes=None):
+             opener=direct_urlopen, segment_bytes=32 * 1024**2, *, routes=None,
+             min_rate_bytes_per_sec=DEFAULT_MIN_RATE, slow_grace_seconds=DEFAULT_GRACE,
+             slow_window_seconds=DEFAULT_WINDOW, health_root=None):
     """Every segment must match its range; unverified bytes never become a target."""
     if not 1 <= workers <= 8 or segment_bytes < 1024:
         raise ValueError('下载连接数应为 1–8。')
@@ -58,6 +115,11 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         raise ValueError('下载清单无效。')
     if routes is None:
         routes = component_download_urls(item, source)
+    if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
+        opener = partial(direct_urlopen, public_download=True)
+    health_kwargs = {} if health_root is None else {'root': health_root}
+    if source in ('auto', 'mirror'):
+        routes = mirror_probe.demoted_last(routes, **health_kwargs)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
     if target.is_symlink() or (target.exists() and getattr(target.lstat(), 'st_file_attributes', 0) & 1024):
@@ -114,6 +176,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
     for route in routes:
         trace = DownloadTrace(opener, route, item, 'parallel')
         abort = threading.Event()
+        watchdog = TransferWatchdog(min_rate_bytes_per_sec, slow_grace_seconds, slow_window_seconds)
         def cancelled():
             if check and check():
                 raise InterruptedError('已取消下载，分段缓存已保留。')
@@ -122,7 +185,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         try:
             cancelled()
             probe = urllib.request.Request(route, headers={'User-Agent':'VWA-Downloader', 'Range':'bytes=0-0', 'Accept-Encoding':'identity'})
-            with trace.open(probe, timeout=12) as response:
+            with trace.open(probe, timeout=watchdog.timeout(24)) as response:
                 if response.status != 206 or response.headers.get('Content-Range') != f'bytes 0-0/{total}' or len(response.read(2)) != 1:
                     raise RangeUnsupported('服务器不支持分段下载，将使用单连接。')
                 validator = response.headers.get('ETag') or response.headers.get('Last-Modified')
@@ -151,12 +214,12 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                     if validator:
                         headers['If-Range'] = validator
                     try:
-                        with trace.open(urllib.request.Request(route, headers=headers), timeout=12) as response:
+                        with trace.open(urllib.request.Request(route, headers=headers), timeout=watchdog.timeout(24)) as response:
                             if response.status != 206 or response.headers.get('Content-Range') != f'bytes {offset}-{end}/{total}':
                                 raise RangeUnsupported('服务器返回的分段范围不正确。')
                             with data.open('r+b', buffering=0) as output:
                                 output.seek(offset)
-                                while block := response.read(256*1024):
+                                while block := read_available(response, 256*1024):
                                     cancelled()
                                     if lengths[index] + len(block) > end-start+1:
                                         raise RangeUnsupported('下载分段超出范围。')
@@ -164,13 +227,15 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                                     with lock:
                                         lengths[index] += len(block)
                                         notify()
+                                    watchdog.sample(len(block))
                         if lengths[index] != end-start+1:
                             raise OSError('下载分段未完成。')
                         return
-                    except RangeUnsupported:
+                    except (InterruptedError, RangeUnsupported, SlowRouteError):
                         raise
-                    except OSError:
-                        if attempt == 2:
+                    except (OSError, IncompleteRead):
+                        watchdog.sample()
+                        if attempt == 2 or len(routes) > 1:
                             raise
             notify(True)
             try:
@@ -207,6 +272,14 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             trace.record('cancelled', sum(lengths))
             raise
         except (OSError, ChecksumMismatch) as exc:
+            if isinstance(getattr(exc, 'reason', exc), TimeoutError):
+                try:
+                    watchdog.sample()
+                except SlowRouteError as slow:
+                    exc = slow
+            if isinstance(exc, SlowRouteError):
+                mirror_probe.demote_host(route, throughput_bps=exc.throughput_bps, **health_kwargs)
+                progress(sum(lengths), total, '当前下载源速度过低，保留进度并切换下载源')
             trace.record('failed', sum(lengths), exc)
             last_error = exc
     if isinstance(last_error, ChecksumMismatch):

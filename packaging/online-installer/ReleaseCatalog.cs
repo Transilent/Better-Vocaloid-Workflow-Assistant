@@ -157,6 +157,40 @@ namespace VwaOnlineInstaller
             return isBase ? url.TrimEnd('/') : url;
         }
 
+        internal static async Task<HttpResponseMessage> SendPublicAsync(HttpClient client,
+            HttpRequestMessage request, HttpCompletionOption completion, CancellationToken ct)
+        {
+            Uri origin = request.RequestUri;
+            Uri target = origin;
+            for (int hop = 0; hop <= 8; hop++)
+            {
+                using (var current = new HttpRequestMessage(request.Method, target))
+                {
+                    foreach (var header in request.Headers)
+                        current.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    var response = await client.SendAsync(current, completion, ct).ConfigureAwait(false);
+                    int status = (int)response.StatusCode;
+                    if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
+                        return response;
+                    using (response)
+                    {
+                        Uri location = response.Headers.Location;
+                        if (location == null) throw new InvalidDataException("Missing download redirect location.");
+                        target = new Uri(target, location);
+                        if (!(origin.IsLoopback && target.IsLoopback && target.Scheme == origin.Scheme &&
+                              target.Authority == origin.Authority))
+                        {
+                            if (!string.IsNullOrEmpty(target.UserInfo) || !string.IsNullOrEmpty(target.Fragment))
+                                throw new InvalidDataException("Unsafe download redirect.");
+                            // Signed public CDN query parameters are not catalog URLs or diagnostics.
+                            PublicMirror(target.GetLeftPart(UriPartial.Path), false);
+                        }
+                    }
+                }
+            }
+            throw new IOException("Too many download redirects.");
+        }
+
         private static void ReadMirrors(AssetPart part, Dictionary<string, object> data, string key,
             List<Tuple<int, int, string, string>> routes)
         {
@@ -424,7 +458,7 @@ namespace VwaOnlineInstaller
                         using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                         {
                             cts.CancelAfter(TimeSpan.FromSeconds(18));
-                            using (HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
+                            using (HttpResponseMessage resp = await SendPublicAsync(client, req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
                             {
                                 resp.EnsureSuccessStatusCode();
                                 string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);

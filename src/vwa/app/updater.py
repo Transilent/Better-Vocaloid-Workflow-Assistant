@@ -196,7 +196,10 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
             return downloader(record, folder, report, cancel, source=selected_source)
         return download(
             record, folder, report, cancel,
-            opener=lambda req, timeout=30: direct_urlopen(req, timeout=timeout, allow_system_proxy=True),
+            opener=lambda req, timeout=30: direct_urlopen(
+                req, timeout=timeout, allow_system_proxy=True,
+                public_download='mirrors' in record or 'mirror_bases' in record,
+            ),
             source=selected_source,
         )
     if item.get('kind') == 'runtime_patch':

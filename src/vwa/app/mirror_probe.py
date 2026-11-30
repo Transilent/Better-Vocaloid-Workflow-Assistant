@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import time
+from threading import Lock
 from typing import Any, Callable, Sequence
 import urllib.error
 import urllib.request
@@ -24,6 +25,7 @@ from vwa.app.vwa_paths import ROOT
 HEALTH_SCHEMA = 'vwa-mirror-health/1'
 HEALTH_TTL_SECONDS = 86_400.0
 DEFAULT_PROBE_TIMEOUT = 3.0
+_HEALTH_LOCK = Lock()
 
 
 def health_cache_path(root: Path = ROOT) -> Path:
@@ -55,18 +57,25 @@ def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[st
     for host, row in hosts.items():
         if not isinstance(row, dict):
             continue
-        ts = float(row.get('checked_at', 0.0) or 0.0)
+        try:
+            ts = float(row.get('checked_at', 0.0) or 0.0)
+            entry = {'ok': bool(row.get('ok', False)), 'checked_at': ts,
+                     'latency_ms': float(row.get('latency_ms', 9999.0) or 9999.0)}
+            if 'throughput_bps' in row:
+                entry['throughput_bps'] = max(0.0, float(row['throughput_bps']))
+            if row.get('demoted'):
+                entry['demoted'] = True
+        except (ValueError, TypeError, OverflowError):
+            continue
         if 0.0 <= current - ts <= HEALTH_TTL_SECONDS:
-            fresh[str(host).casefold()] = {
-                'ok': bool(row.get('ok', False)),
-                'latency_ms': float(row.get('latency_ms', 9999.0) or 9999.0),
-                'checked_at': ts,
-            }
+            fresh[str(host).casefold()] = entry
     return fresh
 
 
 def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = ROOT) -> None:
     path = health_cache_path(root)
+    if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink():
+        raise ValueError('Mirror health cache must not use links')
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp: Path | None = None
     try:
@@ -83,6 +92,39 @@ def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = ROOT) ->
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+
+
+def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
+                       root=ROOT, now=None, demoted=False):
+    """Persist host-only telemetry and preserve measured demotion across HEAD probes."""
+    host = _host_key(url)
+    if not host:
+        return
+    checked_at = time.time() if now is None else float(now)
+    entry = {'ok': bool(ok), 'latency_ms': round(float(latency_ms), 2), 'checked_at': checked_at}
+    if throughput_bps is not None:
+        entry['throughput_bps'] = max(0, round(throughput_bps))
+    if demoted:
+        entry['demoted'] = True
+    with _HEALTH_LOCK:
+        cache = load_health_cache(root=root, now=checked_at)
+        if cache.get(host, {}).get('demoted') and not demoted and throughput_bps is None:
+            return
+        cache[host] = entry
+        try:
+            save_health_cache(cache, root=root)
+        except (OSError, ValueError):
+            pass
+
+
+def demote_host(url, *, throughput_bps, root=ROOT, now=None):
+    record_host_result(url, ok=False, throughput_bps=throughput_bps, root=root, now=now, demoted=True)
+
+
+def demoted_last(urls, *, root=ROOT):
+    """Keep declared provider order within the healthy and demoted groups."""
+    cache = load_health_cache(root=root)
+    return sorted(urls, key=lambda url: bool(cache.get(_host_key(url), {}).get('demoted')))
 
 
 def _default_head_probe(url: str, timeout: float = DEFAULT_PROBE_TIMEOUT) -> tuple[bool, float]:
@@ -119,7 +161,6 @@ def probe_urls(
     if not unique_by_host:
         return {}
     checked_at = time.time() if now is None else float(now)
-    cache = load_health_cache(root=root, now=checked_at)
     results: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=min(4, len(unique_by_host))) as pool:
         futures = {
@@ -138,12 +179,9 @@ def probe_urls(
                 'checked_at': checked_at,
             }
             results[host] = entry
-            cache[host] = entry
-    try:
-        save_health_cache(cache, root=root)
-    except OSError:
-        pass
-    return results
+            record_host_result(unique_by_host[host], ok=ok, latency_ms=latency_ms, root=root, now=checked_at)
+    cache = load_health_cache(root=root, now=checked_at)
+    return {host: cache.get(host, result) for host, result in results.items()}
 
 
 def rank_candidates(
