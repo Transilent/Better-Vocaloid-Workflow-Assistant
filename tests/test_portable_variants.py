@@ -31,6 +31,16 @@ def invoke_main(arguments):
             return exc.code,captured.getvalue()
     return code,captured.getvalue()
 
+def validate_tiny_archive_fixture(variant, *, runtime=None, base=None, base_sha256=None):
+    # This legacy ZIP-format suite uses its own tiny payload graph. The complete
+    # build preflight, with its real policy, is exercised in test_packaging_safety.
+    assert variant in builder.PORTABLE_VARIANTS
+    if base is not None and builder.digest(base) != base_sha256:
+        raise ValueError('Base ZIP checksum mismatch')
+    if runtime is not None:
+        builder.portable_plan(variant, runtime=runtime)
+
+
 # Selection uses the real pinned inventory; exact file copies below use tiny
 # fixtures. The general test sandbox intentionally omits dependency __pycache__
 # entries, so it is not a physical copy of every distributable input.
@@ -87,7 +97,8 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
              'components/runtime-features.json':'components/runtime-features.json'}
     original={name:(root/name).read_bytes() for name in payloads}
     with patch.object(builder,'ROOT',root),patch.object(builder,'package_sources',return_value=sources), \
-            patch('tools.verify_source_layout.verify'):
+            patch('tools.verify_source_layout.verify'), \
+            patch.object(builder, '_require_packaging_safety', side_effect=validate_tiny_archive_fixture):
         full_plan=builder.portable_plan()
         jpn_plan=builder.portable_plan('jpn')
         assert full_plan['runtime_sha256']==jpn_plan['runtime_sha256']==hashlib.sha256(manifest).hexdigest()

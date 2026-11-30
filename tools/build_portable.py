@@ -181,9 +181,12 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
         if not path.is_file():
             raise FileNotFoundError(name)
         entries.append({'file': name, 'source': sources.get(name, name), 'bytes': path.stat().st_size})
+    size = sum(item['bytes'] for item in entries)
+    budget = variant_budget(variant)
+    if size > budget:
+        raise ValueError(f'{variant} uncompressed budget exceeded: {size} bytes > {budget}')
     return {'variant': variant, 'layout_root': layout_root, 'files': len(entries),
-            'bytes': sum(item['bytes'] for item in entries),
-            'budget_bytes': variant_budget(variant),
+            'bytes': size, 'budget_bytes': budget,
             'runtime_sha256': digest(ROOT / 'dependencies/manifest.json'),
             'omitted': omitted, 'omitted_bytes': sum(item['bytes'] for item in omitted), 'entries': entries}
 

@@ -131,6 +131,9 @@ def component_flow(mixdown):
         geometry['componentCatalogPx'] = round(catalog.width())
         assert len(owner.componentCards) == 13
         assert visual('componentGroup_separation').isVisible()
+        assert visual('componentRow_builtin').mapToScene(QPointF()).y() < visual('componentRow_roformer').mapToScene(QPointF()).y()
+        assert visual('componentRow_uvr_inst').mapToScene(QPointF()).y() < visual('componentRow_roformer').mapToScene(QPointF()).y()
+        assert visual('componentRowBytes_roformer', required=False) is None
         category = visual('componentCategory')
         category.activated.emit(2)
         page = visual('componentsPage')

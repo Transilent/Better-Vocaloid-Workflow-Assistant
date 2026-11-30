@@ -45,7 +45,7 @@ EXCLUDED = {'browser', '1218_hfa_model_new_dict', 'hubertfa', 'jobs', 'cache', '
 PUBLIC_CA = {PYTHON + 'Lib/site-packages/' + name for name in ('certifi/cacert.pem', 'pip/_vendor/certifi/cacert.pem')}
 PRIVATE = re.compile(
     r'^(?:\.env(?:\..*)?|\.netrc|\.npmrc|id_(?:rsa|ed25519)(?:\.pub)?|'
-    r'(?:[\w-]+[-_])?(?:tokens?|cookies?|credentials?|secrets?|oauth|auth[_-]state)'
+    r'(?:[\w-]+[-_])?(?:tokens?|cookies?|credentials?|secrets?|accounts|keyring|oauth|auth[_-]state)'
     r'(?:[-_][\w-]+)?(?:\.(?:json|txt|dat|db|sqlite3?|yml|yaml|ini|pkl|pickle))?)$', re.I)
 RUNTIME_MODEL_EXAMPLES = {
     PYTHON + 'Lib/site-packages/' + name for name in (
@@ -224,7 +224,8 @@ def read_archive(archive):
     for name, row in members.items():
         safe_name(name)
         if (not name.startswith(layout + '/') or row['info'].is_dir()
-                or stat.S_ISLNK(row['info'].external_attr >> 16)):
+                or row['info'].external_attr & 0x400
+                or stat.S_IFMT(row['info'].external_attr >> 16) not in (0, stat.S_IFREG)):
             raise ValueError(f'Invalid base ZIP member: {name}')
         forbidden(name.removeprefix(layout + '/'))
     expected = {layout + '/' + name for name in by_name} | {layout + '/release-inventory.json'}
@@ -284,16 +285,29 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
         require_names(essentials, deps, 'Dependency manifest')
         require_names(['src/launch.py', 'src/quick_ui/Main.qml', 'VWA.exe', 'config.json', 'version.json'], mappings,
                       'Portable source manifest')
+        if mappings['config.json']['source'] != 'packaging/config.example.json':
+            raise ValueError('Portable config must come from the checked-in example')
         config = read_json(safe_path(root, mappings['config.json']['source']))
+        private_keys = {'authorization', 'cookie', 'cookies', 'access_token', 'refresh_token', 'token', 'sessdata'}
+        def private_config(values):
+            return any(
+                key.casefold() in private_keys and bool(value)
+                or isinstance(value, dict) and private_config(value)
+                for key, value in values.items()
+            )
+        if private_config(config) or config.get('network', {}).get('proxy_url'):
+            raise ValueError('Portable config example contains private or machine-specific settings')
         configured = {config[key] for key in TOOL_PATHS if key != 'vocal2midi'}
         require_names(configured, essentials, 'Runtime config asset contract')
         if config['vocal2midi'].rstrip('/') + '/' != V2:
             raise ValueError('Runtime config must use the Vocal2Midi 2 package')
         passed(current_gate, model_and_runtime_anchors=len(essentials), required_qt_files=len(REQUIRED_QT_FILES),
-               qt_files_present_checked=physical)
+               qt_files_present_checked=False)
 
         current_gate = GATES[2]
-        for row in deps.values():
+        for name, row in deps.items():
+            if name.startswith(QT_PREFIX) or name in {'release-inventory.json', 'config.json'}:
+                raise ValueError(f'Dependency manifest claims a generated or reserved target: {name}')
             pin(row)
         features = read_json(safe_path(root, 'components/runtime-features.json'))['features']
         rules = read_json(safe_path(root, 'packaging/migration-rules.json'))
@@ -329,13 +343,14 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
             for name in declared_models[group]:
                 if name.startswith(V2) and WEIGHT.search(name) and not str(deps[name].get('source', '')).startswith('https://'):
                     raise ValueError(f'Missing upstream model provenance: {name}')
-        passed(current_gate, notices=list(ROOT_NOTICES), qt_wheel_lock_checked=physical)
+        passed(current_gate, notices=list(ROOT_NOTICES), qt_wheel_lock_checked=False)
 
         current_gate = GATES[3]
         baseline = set().union(*declared_models.values())
         for name in deps.keys() | mappings.keys():
             group = portable.model_group(name)
             if (group is not None and name not in baseline
+                    or group is None and name.startswith(V2 + 'models/')
                     or WEIGHT.search(name) and group is None and name not in RUNTIME_MODEL_EXAMPLES):
                 raise ValueError(f'Unapproved model asset: {name}')
         expected_groups = {'core': set(), 'jpn': set(MODEL_FILES) - {'chinese'}, 'full': set(MODEL_FILES)}
@@ -418,8 +433,10 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
                     raise ValueError('Qt assets collide with portable inputs')
                 current_gate = GATES[0]
                 require_names({QT_PREFIX + 'WHEELS.json', *(QT_PREFIX + n for n in REQUIRED_QT_FILES)}, qt, 'Qt runtime')
+                report['gates'][current_gate]['qt_files_present_checked'] = True
                 current_gate = GATES[4]
                 qt_receipt(read_receipt(), qt, version, root)
+                report['gates'][current_gate]['qt_wheel_lock_checked'] = True
                 current_gate = GATES[3]
                 total = report['variants'][variant]['budgeted_bytes'] + sum(
                     pin(row)[0] if archive is not None else row.stat().st_size for row in qt.values())

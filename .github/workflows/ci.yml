@@ -75,6 +75,7 @@ jobs:
         run: |
           $tests = @(
             'tests/test_source_layout.py',
+            'tests/test_packaging_safety.py',
             'tests/test_architecture_guards.py',
             'tests/test_i18n.py',
             'tests/test_download_sources.py',

@@ -308,6 +308,7 @@ Rectangle {
                                         Item { Layout.fillWidth: true }
                                         Caption {
                                             Layout.fillWidth: false
+                                            objectName: "componentRowBytes_" + entry.row.id
                                             visible: entry.row.disk_bytes > 0
                                             text: page.size(entry.row.disk_bytes)
                                             font.family: page.theme.monoFont

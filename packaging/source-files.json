@@ -548,6 +548,7 @@
     "tests/test_output_directory.py",
     "tests/test_parallel_download.py",
     "tests/test_pitch_accuracy.py",
+    "tests/test_packaging_safety.py",
     "tests/test_portable_variants.py",
     "tests/test_process_recovery.py",
     "tests/test_project_exports.py",
