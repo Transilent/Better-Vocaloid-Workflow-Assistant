@@ -175,6 +175,27 @@ def _format_meter_summary(meters: list[dict[str, Any]]) -> str:
     return base if len(meters) == 1 else f'{base}（{len(meters)} 处拍号）'
 
 
+def _has_protected_pitch(fmt, part):
+    """Recognize authored pitch even when its native curve cannot be edited."""
+    if fmt == 'ustx':
+        curves = part.get('curves')
+        if isinstance(curves, list):
+            return any(isinstance(row, dict) and row.get('abbr') == 'pitd'
+                       and isinstance(row.get('xs'), list) and isinstance(row.get('ys'), list)
+                       and len(row['xs']) == len(row['ys']) and any(type(y) is int and y for y in row['ys'])
+                       for row in curves)
+    if fmt in ('vpr', 'vsqx'):
+        from vwa.formats.vpr_adapter import PIT
+        controllers = part.get('controllers')
+        if isinstance(controllers, list):
+            return any(isinstance(row, dict) and row.get('name') == PIT
+                       and isinstance(row.get('events'), list)
+                       and any(isinstance(event, dict) and type(event.get('value')) is int and event['value']
+                               for event in row['events'])
+                       for row in controllers)
+    return False
+
+
 def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
     """Zero-subprocess inspection using VWA's own verified parsers for SVP/USTX/VPR/VSQX/ACEP/UFData."""
     from vwa.formats.project_io import read_source, score_layout
@@ -184,6 +205,8 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
     snapshot = read_source(path)
     score, layout = score_layout(snapshot.data, fmt)
     curve_data = layout.sequence if fmt == 'vsqx' else snapshot.data
+    if fmt == 'vsqx':
+        from vwa.formats.vsqx_adapter import has_pitch_content
     spec = SPECS_BY_ID[fmt]
     clock = layout.clock
 
@@ -205,7 +228,8 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
                 if part_ref is not None:
                     try:
                         part_obj = at_path(curve_data, part_ref.path)
-                        if _collect(curve_data, fmt, part_obj):
+                        if (_collect(curve_data, fmt, part_obj) or _has_protected_pitch(fmt, part_obj)
+                                or fmt == 'vsqx' and has_pitch_content(part_ref.raw, layout.version)):
                             has_pitch = True
                     except (KeyError, TypeError, ValueError, OverflowError):
                         has_pitch = has_pitch

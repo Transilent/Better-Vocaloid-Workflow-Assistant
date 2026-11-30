@@ -43,6 +43,7 @@ qt6_tests = (
     'test_quick_workflow_layout.py',
     'test_quick_operation_diagnostics.py',
     'test_quick_ace_tuning.py', 'test_core_timeline_canvas.py', 'test_v400_shell.py', 'test_v400_guards.py',
+    'test_v400_real_material_e2e.py',
     'test_chorus_user_journeys.py',
     'test_wave0_shell_journeys.py',
     'test_wave7_management_journeys.py',
@@ -177,6 +178,9 @@ if selected - set(names):
     raise ValueError('Unknown selected tests: ' + ', '.join(sorted(selected - set(names))))
 
 target_names = [name for name in names if not selected or name in selected]
+# Real user recordings and projects are supplied locally, outside the CI checkout.
+if not selected and not os.environ.get('VWA_TEST_REAL_MATERIAL_MANIFEST'):
+    target_names.remove('test_v400_real_material_e2e.py')
 jobs = max(1, int(os.environ.get('BVWA_TEST_JOBS', '1') or '1'))
 light_mode = os.environ.get('BVWA_TEST_LIGHT', '0') == '1'
 sandbox_root = Path(os.environ.get('BVWA_TEST_SANDBOX_ROOT', str(APP / 'work/test-sandboxes')))
@@ -227,7 +231,8 @@ def _run_one(sandbox, name):
         command = [sys.executable, '-B', '-u', '-c', bootstrap, test_file]
         if name in qt6_tests:
             command = [sys.executable, '-B', '-u', str(sandbox / 'tests/qt6_bootstrap.py'), test_file]
-        result = run_bounded_process(command, cwd=sandbox, env=test_env, timeout=180)
+        timeout = 300 if name == 'test_v400_real_material_e2e.py' else 180
+        result = run_bounded_process(command, cwd=sandbox, env=test_env, timeout=timeout)
         output = result.stdout + result.stderr
         code = 1 if result.timed_out or result.returncode is None else result.returncode
         if result.timed_out:

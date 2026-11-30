@@ -11,7 +11,7 @@ from vwa.app.common import ROOT, app_path, job_directories, remember_job
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
-from vwa.state.project_state import PROJECT_FILE, read_project, resolve_paths, update_project
+from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, PROJECT_FILE, read_project, resolve_paths, update_project
 from vwa.state.ui_state import load_ui_state, save_ui_state
 from vwa.ui.quick_work import WorkerLane
 
@@ -65,6 +65,8 @@ def _song_files(job, project):
                  else 'nav_video' if suffix in ('.mp4', '.mov', '.mkv', '.webm')
                  else 'nav_tuning' if suffix in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vwachorus', '.mid', '.midi')
                  else 'folder' if size is None else 'file')
+        if stage == 'preparation' and suffix in PREPARATION_SCORE_SUFFIXES:
+            stage = 'tuning'
         grouped[stage].append({'path': str(path), 'name': path.name, 'url': url, 'removable': removable,
                                'glyph': glyph, 'sizeText': format_size(size) if size is not None else ''})
 

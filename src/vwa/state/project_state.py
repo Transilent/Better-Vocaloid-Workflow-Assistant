@@ -29,6 +29,7 @@ STAGES = {
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'last_export_paths', 'projects', 'stems', 'imported_stems'}
+PREPARATION_SCORE_SUFFIXES = frozenset({'.svp', '.vpr', '.vsqx', '.ustx', '.acep'})
 
 
 def _merge(base, changes):
@@ -94,7 +95,14 @@ def _upgrade(job, records):
     entries = entries if isinstance(entries, dict) else {}
     paths = [art.get('location', {}) for art in entries.values() if isinstance(art, dict)]
     projects = [row['path'] for row in paths if isinstance(row, dict)
-                and str(row.get('path', '')).lower().endswith(('.svp', '.vpr', '.vsqx', '.ustx', '.acep'))]
+                and Path(str(row.get('path', ''))).suffix.lower() in PREPARATION_SCORE_SUFFIXES]
+    # Older completed jobs may have an exports directory and no artifact index.
+    for path in sorted((job / 'exports').glob('*')):
+        if (path.suffix.lower() in PREPARATION_SCORE_SUFFIXES and path.is_file()
+                and path.resolve().is_relative_to(job)):
+            relative = path.relative_to(job).as_posix()
+            if relative not in projects:
+                projects.append(relative)
     stems = dict(request.get('imported_stems') or {})
     for voice in ('vocals', 'lead', 'backing', 'instrumental'):
         stem = f'audio/{voice}.wav'

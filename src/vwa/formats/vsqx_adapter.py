@@ -213,6 +213,23 @@ def _control_rows(part, names, ids, length):
     return currents, known_nodes, malformed
 
 
+def has_pitch_content(part, version):
+    """Detect in-part authored bends without marking the protected lane writable."""
+    names = _NAMES[int(version)]
+    pitch_id = next(key for key, channel in _CONTROL_IDS[int(version)].items() if channel == vocaloid.PIT)
+    length = _integer(part, 'playTime')
+    for control in _elements(part, names['controller']):
+        field = _child(control, names['value'])
+        if not field or field.getAttribute('id') != pitch_id:
+            continue
+        try:
+            if 0 <= _integer(control, names['tick']) <= length and _integer(control, names['value']):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _note(note, names, singers, singer_ticks):
     position = _integer(note, names['tick'])
     singer = bisect_right(singer_ticks, position) - 1

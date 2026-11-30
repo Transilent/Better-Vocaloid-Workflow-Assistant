@@ -217,8 +217,8 @@ class ResidentProcessClient:
                 name='mixdown-audition-stderr',
                 daemon=True,
             )
-            self._stdout_thread.start()
             self._stderr_thread.start()
+            self._stdout_thread.start()
 
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:

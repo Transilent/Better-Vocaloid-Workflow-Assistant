@@ -58,8 +58,6 @@ def _silent_probe_enabled() -> bool:
 class MixdownRealtimeService(ResidentProcessClient):
     """Nonblocking client for one resident realtime mixdown worker."""
 
-    _WORKER_MODULE = "mixdown_realtime_service"
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._generation_lock = threading.RLock()
