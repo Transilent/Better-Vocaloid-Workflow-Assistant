@@ -129,7 +129,7 @@ Rectangle {
                                 Layout.fillWidth: true; Layout.margins: 10
                                 color: page.theme.warning; wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
-                                text: typeof modelData === "string" ? modelData : (modelData.message || modelData.text || "")
+                                text: page.t(typeof modelData === "string" ? modelData : (modelData.message || modelData.text || ""))
                             }
                         }
                     }

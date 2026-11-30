@@ -812,7 +812,7 @@ Rectangle {
                         Small {
                             Layout.fillWidth: true; Layout.margins: 10
                             visible: !!page.view.notice
-                            text: page.view.notice || ""
+                            text: page.t(page.view.notice || "")
                             wrapMode: Text.Wrap; elide: Text.ElideNone
                         }
                         Action {
@@ -836,7 +836,11 @@ Rectangle {
                     Layout.fillWidth: true; Layout.preferredHeight: 32
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4
-                        Small { Layout.fillWidth: true; text: page.t("底层引擎") + " · Signalsmith 8 kHz" }
+                        Small {
+                            Layout.fillWidth: true
+                            text: page.t("底层引擎") + " · Signalsmith 8 kHz"
+                            wrapMode: Text.Wrap; elide: Text.ElideNone
+                        }
                         Tool {
                             text: page.t("去设置"); trailingGlyph: "external"
                             onClicked: page.controller.openHardwareSettings()

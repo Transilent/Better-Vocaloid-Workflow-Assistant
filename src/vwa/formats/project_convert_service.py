@@ -289,7 +289,7 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
 
     source_notes: list[str] = []
     if sv2:
-        source_notes.append('检测到 Synthesizer V 2 工程：将走 VWA 高保真自研读取通道，音符组与音高曲线会自动展平转换。')
+        source_notes.append('转换 Synthesizer V 2 工程时，会展开音符组和组内音高曲线。')
     elif has_group_refs:
         source_notes.append('检测到 SVP 素材库音符组引用：转换时将展平为独立音符。')
     if acep2:
