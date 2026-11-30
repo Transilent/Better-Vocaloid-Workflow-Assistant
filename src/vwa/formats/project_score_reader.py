@@ -467,7 +467,7 @@ def _native_score(raw, source, source_sha, kind):
         },
         'tracks': tracks, 'notes': notes, 'integrity_issues': [],
         'write_supported': False,
-        'write_unsupported_reason': '请在歌姬调音页编辑工程。',
+        'write_unsupported_reason': '请在虚拟歌手调音页编辑工程。',
         'warnings': [],
     }
 

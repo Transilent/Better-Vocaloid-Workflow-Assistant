@@ -159,7 +159,7 @@ Rectangle {
                         MenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
                         MenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
                         MenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
-                        MenuItem { text: page.t("导入参考 MIDI / 歌姬工程…"); onTriggered: scorePicker.open() }
+                        MenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
                         MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: page.controller.importPreparedSong() }
                         MenuSeparator {}
                         MenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
@@ -1062,7 +1062,7 @@ Rectangle {
     }
     FileDialog {
         id: scorePicker
-        title: page.t("导入参考 MIDI / 歌姬工程")
+        title: page.t("导入参考 MIDI / 虚拟歌手工程")
         nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vsqx *.acep)"]
         onAccepted: page.controller.importScore(selectedFile)
     }

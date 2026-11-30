@@ -28,7 +28,7 @@ ApplicationWindow {
     readonly property var navGroups: [
         {label: window.t("前期与人声"), pages: [
             {route: "processing", label: window.t("准备"), short: window.t("准备"), icon: "nav_processing"},
-            {route: "tuning", label: window.t("歌姬调音"), short: window.t("调音"), icon: "nav_tuning"},
+            {route: "tuning", label: window.t("虚拟歌手调音"), short: window.t("调音"), icon: "nav_tuning"},
             {route: "chorus", label: window.t("人声修音"), short: window.t("修音"), icon: "nav_chorus"}
         ]},
         {label: window.t("后期与交付"), pages: [

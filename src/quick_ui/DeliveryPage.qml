@@ -435,7 +435,7 @@ Item {
                                             onTriggered: page.insertCredits(qsTr("原唱：\n作词 / 作曲：\n翻唱：\n混音：\n视频："))
                                         }
                                         MenuItem {
-                                            text: qsTr("歌姬翻唱")
+                                            text: qsTr("虚拟歌手翻唱")
                                             onTriggered: page.insertCredits(qsTr("原曲：\n演唱：\n调校：\n混音：\n视频："))
                                         }
                                     }

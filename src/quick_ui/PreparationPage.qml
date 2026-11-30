@@ -54,7 +54,7 @@ Rectangle {
     }
     function begin() {
         if (projectMode && !(draft.project_formats || []).length)
-            controller.pushToast(t("请选择至少一种歌姬工程格式。"), "warning")
+            controller.pushToast(t("请选择至少一种虚拟歌手工程格式。"), "warning")
         else if (queue.length)
             controller.ux.startPrepQueue()
         else
@@ -122,7 +122,7 @@ Rectangle {
                 width: Math.min(820, parent.width - 32)
                 spacing: 10
                 Label { text: page.t("准备素材"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
-                Caption { text: page.t("分离人声伴奏，或扒谱生成歌姬工程") }
+                Caption { text: page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
                 Action {
                     id: presetButton
                     objectName: "preparationPresetButton"
@@ -378,7 +378,7 @@ Rectangle {
                             implicitWidth: 385
                             enabled: !page.locked
                             labels: ["分离 + 扒谱生成工程", "仅分离干声与伴奏"].map(page.t)
-                            tooltips: ["同时生成可编辑的歌姬工程。", "只生成独立的干声与伴奏文件。"].map(page.t)
+                            tooltips: ["同时生成可编辑的虚拟歌手工程。", "只生成独立的干声与伴奏文件。"].map(page.t)
                             currentIndex: page.projectMode ? 0 : 1
                             onActivated: index => page.set("target", index === 0 ? "midi" : "separation")
                         }
@@ -664,7 +664,7 @@ Rectangle {
                 Action {
                     visible: page.done && page.projectMode
                     quiet: true; trailingGlyph: "arrow_right"
-                    text: page.t("去歌姬调音"); enabled: !page.locked
+                    text: page.t("去虚拟歌手调音"); enabled: !page.locked
                     onClicked: page.controller.openPreparedIn("tuning")
                 }
                 Action {

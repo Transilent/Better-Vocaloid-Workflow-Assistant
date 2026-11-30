@@ -81,7 +81,7 @@ class QuickDeliveryTests(unittest.TestCase):
             video.write_bytes(b'video')
             cover.write_bytes(b'cover')
             draft = {'platform': 'xiaohongshu', 'title': '月光',
-                     'description': '原唱：月光', 'tags': ['翻唱', '歌姬'],
+                     'description': '原唱：月光', 'tags': ['翻唱', '虚拟歌手'],
                      'ai_declaration': True, 'last_mp4_path': str(video), 'cover_path': str(cover)}
             bundle = build_pack(job, draft, Event())
             self.assertEqual(bundle.name, '交付发布包')
@@ -89,7 +89,7 @@ class QuickDeliveryTests(unittest.TestCase):
             self.assertEqual((bundle / cover.name).read_bytes(), cover.read_bytes())
             text = (bundle / '发布文案.txt').read_text(encoding='utf-8-sig').strip()
             self.assertEqual(text, publication_text(draft))
-            self.assertIn('#翻唱 #歌姬', text)
+            self.assertIn('#翻唱 #虚拟歌手', text)
             self.assertIn('AI 合成歌声', text)
             stop = Event()
             stop.set()

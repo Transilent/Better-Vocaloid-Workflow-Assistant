@@ -60,12 +60,12 @@ class QuickDeliveryDraftTests(unittest.TestCase):
     def test_local_draft_reopens_and_switches_projects_independently(self):
         self.delivery.edit('title', '原始文案')
         self.delivery.edit('description', '保留创作者署名')
-        self.delivery.edit('tags', [' #翻唱 ', '翻唱', '', '歌姬'])
+        self.delivery.edit('tags', [' #翻唱 ', '翻唱', '', '虚拟歌手'])
         self.delivery.edit('ai_declaration', True)
         self.delivery.edit('platform', 'xiaohongshu')
         self.delivery.flush()
         saved = read_project(self.job)['delivery']
-        self.assertEqual(saved['tags'], ['翻唱', '歌姬'])
+        self.assertEqual(saved['tags'], ['翻唱', '虚拟歌手'])
         other = self.root / 'other'
         other.mkdir()
         self.bridge.songs.current = {'id': str(other)}

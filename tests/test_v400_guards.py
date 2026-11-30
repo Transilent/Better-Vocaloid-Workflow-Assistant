@@ -78,9 +78,34 @@ class StaticGuards(unittest.TestCase):
                         or value.strip() in {'导出', '预设'}):
                     errors.append(f'{path.relative_to(UI)}:{line}: {value}')
         main = self.sources[UI / 'Main.qml']
-        for route, label in (('tuning', '歌姬调音'), ('chorus', '人声修音')):
+        for route, label in (('tuning', '虚拟歌手调音'), ('chorus', '人声修音')):
             self.assertRegex(main, rf'route:\s*"{route}"\s*,\s*label:\s*window\.t\("{label}"\)')
         self.assertFalse(errors, '\n'.join(errors))
+
+    def test_virtual_singer_copy_keeps_only_the_external_legacy_alias(self):
+        retired = '歌姬'
+        parser = APP / 'src/vwa/preparation/pipeline.py'
+        legacy_line = r'lead = re.search(r"(?im)^\s*(?:歌|演唱|主唱|虚拟歌手|歌手|歌姬|vocal)\s*[:：]\s*(.+)$", description)'
+        sources = (*self.sources, *(APP / 'src/vwa').rglob('*.py'), *(APP / 'assets/i18n').glob('*.json'))
+        hits = []
+        allowed = 0
+        for path in sources:
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                if retired in line or '歌姫' in line:
+                    if path == parser and line.strip() == legacy_line:
+                        allowed += 1
+                    else:
+                        hits.append(f'{path.relative_to(APP)}:{number}: {line.strip()}')
+        self.assertEqual(allowed, 1, 'Keep the old external credits label readable')
+        self.assertFalse(hits, '\n'.join(hits))
+
+    def test_external_video_credits_keep_old_and_new_singer_labels(self):
+        from vwa.preparation.pipeline import singer_candidate
+
+        for label in ('歌姬', '虚拟歌手', '歌手'):
+            with self.subTest(label=label):
+                self.assertEqual(singer_candidate(f'{label}：星音\n和声：月音'), '星音（和声：月音）')
+        self.assertEqual(singer_candidate('无署名'), '[虚拟歌手待核对]')
 
     def test_icons_are_assets_and_music_accidentals_are_allowed(self):
         self.assertFalse(any(map(fake_icon, 'C♯ D♭ −3 dB')))

@@ -642,7 +642,7 @@ class QuickTuning(QObject):
     @Slot()
     def openInEditor(self):
         if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(self._display_source))):
-            self._studio_notice = tr('系统未能打开工程。请先安装对应的歌姬软件。')
+            self._studio_notice = tr('系统未能打开工程。请先安装对应的虚拟歌手软件。')
             self.changed.emit()
 
     @Slot()
@@ -695,7 +695,7 @@ class QuickTuning(QObject):
             self.changed.emit()
             return
 
-        self._studio_notice = tr('正在导出歌姬工程…')
+        self._studio_notice = tr('正在导出虚拟歌手工程…')
         amounts = dict(self._studio_amounts)
         gestures = self._expression_gestures
 
@@ -707,9 +707,9 @@ class QuickTuning(QObject):
         def finish(value, error):
             if error:
                 _LOG.warning('Project export failed: %s', error)
-                self._studio_notice = tr('未能导出歌姬工程。请确认文件名和保存目录，或重新打开工程。')
+                self._studio_notice = tr('未能导出虚拟歌手工程。请确认文件名和保存目录，或重新打开工程。')
             else:
-                self._studio_notice = tr('已导出歌姬工程') + ' · ' + Path(value).name
+                self._studio_notice = tr('已导出虚拟歌手工程') + ' · ' + Path(value).name
             self.changed.emit()
 
         self.worker.start('tuning-exporting', work, finish)

@@ -42,13 +42,13 @@ HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"}
 
 
 def singer_candidate(description, title=""):
-    lead = re.search(r"(?im)^\s*(?:歌|演唱|主唱|歌姬|vocal)\s*[:：]\s*(.+)$", description)
+    lead = re.search(r"(?im)^\s*(?:歌|演唱|主唱|虚拟歌手|歌手|歌姬|vocal)\s*[:：]\s*(.+)$", description)
     if not lead:
         lead = re.search(r"(?m)^\s*原唱\s*[:：]\s*(.+)$", description)
     if not lead:
         lead = re.search(r"【([^】]+?)(?:原创|翻唱|翻调|[Cc]over)[^】]*】", title)
     harmony = re.search(r"(?m)^\s*和声\s*[:：]\s*(.+)$", description)
-    return ((lead.group(1).strip() if lead else "[歌姬待核对]") +
+    return ((lead.group(1).strip() if lead else "[虚拟歌手待核对]") +
             (f"（和声：{harmony.group(1).strip()}）" if harmony else ""))
 
 
@@ -383,7 +383,7 @@ def prepare_metadata(job, request):
                        if request.get('source_provenance') else {})})
         atomic_json(job / "upstream-info.json", [])
         (job / "发布简介草稿.txt").write_text(
-            f"本家：待填写（本地音乐导入）\n歌曲：{title}\n原作者 / 歌姬：待填写\nSTAFF：待填写", encoding="utf-8")
+            f"本家：待填写（本地音乐导入）\n歌曲：{title}\n原作者 / 虚拟歌手：待填写\nSTAFF：待填写", encoding="utf-8")
         (job / "参考歌词.txt").write_text(request["lyrics"], encoding="utf-8")
         (job / "歌词候选_需核对.txt").write_text("", encoding="utf-8")
         print(f"已准备本地音乐：{title}；本家与 STAFF 可在发布页手填。", flush=True)

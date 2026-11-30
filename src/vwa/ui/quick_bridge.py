@@ -39,8 +39,8 @@ _PREPARATION_STEP_LABELS = {
 }
 _ACTIVITY_LABELS = {
     'preparation': '准备歌曲', 'delivery-align': '计算音画对齐',
-    'delivery-export': '封装导出 MP4', 'project-convert-inspect': '读取歌姬工程',
-    'project-convert-run': '互转歌姬工程', 'component-remove': '卸载组件',
+    'delivery-export': '封装导出 MP4', 'project-convert-inspect': '读取虚拟歌手工程',
+    'project-convert-run': '互转虚拟歌手工程', 'component-remove': '卸载组件',
 }
 
 

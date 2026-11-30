@@ -24,14 +24,14 @@ _SHORTCUTS = {
         'artifacts': ('显示或收起产物栏', 'Ctrl+B'),
         'help': ('查看快捷键', 'F1', 'Ctrl+/'),
         'nav_processing': ('去准备', 'Alt+1'),
-        'nav_tuning': ('去歌姬调音', 'Alt+2'),
+        'nav_tuning': ('去虚拟歌手调音', 'Alt+2'),
         'nav_chorus': ('去人声修音', 'Alt+3'),
         'nav_mixdown': ('去混音', 'Alt+4'),
         'nav_delivery': ('去交付', 'Alt+5'),
     },
-    '歌姬调音': {
-        'tuning_open': ('打开歌姬工程', 'Ctrl+O'),
-        'tuning_export': ('导出歌姬工程', 'Ctrl+E'),
+    '虚拟歌手调音': {
+        'tuning_open': ('打开虚拟歌手工程', 'Ctrl+O'),
+        'tuning_export': ('导出虚拟歌手工程', 'Ctrl+E'),
         'tuning_lyrics': ('批量贴词', 'Ctrl+L'),
         'tuning_find': ('搜索歌词', 'Ctrl+F'),
         'tuning_select': ('指针', 'V', '1'),

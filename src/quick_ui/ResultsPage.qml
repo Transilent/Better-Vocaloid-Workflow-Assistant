@@ -583,7 +583,7 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: cleanup.cacheOnly
-                    ? qsTr("将清除可重新生成的缓存。歌姬工程、混音成品、交付成品和工程设置都会保留。")
+                    ? qsTr("将清除可重新生成的缓存。虚拟歌手工程、混音成品、交付成品和工程设置都会保留。")
                     : qsTr("下列目录中的素材、成品和工程设置都将永久删除。")
             }
             Heading {

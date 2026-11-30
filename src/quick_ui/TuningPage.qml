@@ -126,8 +126,8 @@ Rectangle {
                     visible: page.tab === 0
                     Layout.preferredWidth: Math.min(implicitWidth, page.width > 840 ? 210 : 157)
                     leadingGlyph: "file"; trailingGlyph: page.hasProject ? "chevron_down" : ""
-                    text: page.hasProject ? page.fileName(page.view.source) : page.t("打开歌姬工程…")
-                    helpText: page.view.source || page.withKey("打开歌姬工程", "tuning_open", ["Ctrl+O"])
+                    text: page.hasProject ? page.fileName(page.view.source) : page.t("打开虚拟歌手工程…")
+                    helpText: page.view.source || page.withKey("打开虚拟歌手工程", "tuning_open", ["Ctrl+O"])
                     onClicked: page.hasProject || page.projectFiles.length ? projects.open() : projectPicker.open()
                     UiMenu {
                         id: projects
@@ -187,8 +187,8 @@ Rectangle {
                     visible: page.tab === 0
                     enabled: page.hasProject && !page.view.busy
                     primary: true
-                    text: page.t("导出歌姬工程")
-                    helpText: page.withKey("导出歌姬工程", "tuning_export", ["Ctrl+E"])
+                    text: page.t("导出虚拟歌手工程")
+                    helpText: page.withKey("导出虚拟歌手工程", "tuning_export", ["Ctrl+E"])
                     onClicked: page.exportProject()
                 }
                 Button {
@@ -447,8 +447,8 @@ Rectangle {
                         visible: !page.hasProject
                         theme: page.theme
                         glyph: "nav_tuning"
-                        title: page.t("打开歌姬工程")
-                        detail: projectDrop.containsDrag ? page.t("松开即可打开歌姬工程。")
+                        title: page.t("打开虚拟歌手工程")
+                        detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
                             : page.t("拖入本地工程，或从当前歌曲挑一个工程继续编辑。")
                         actionText: page.t("选择工程文件…")
                         onTriggered: projectPicker.open()
@@ -839,8 +839,8 @@ Rectangle {
     FileDialog {
         id: projectPicker
         objectName: "tuningProjectDialog"
-        title: page.t("打开歌姬工程")
-        nameFilters: [page.t("歌姬工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)"]
+        title: page.t("打开虚拟歌手工程")
+        nameFilters: [page.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)"]
         onAccepted: page.controller.chooseProject(selectedFile)
     }
     FileDialog {
@@ -853,7 +853,7 @@ Rectangle {
         id: destination
         objectName: "tuningProjectExportDialog"
         fileMode: FileDialog.SaveFile
-        title: page.t("导出歌姬工程")
+        title: page.t("导出虚拟歌手工程")
         onAccepted: page.controller.exportStudioProject(selectedFile)
     }
     TuningLyricBatchDialog {

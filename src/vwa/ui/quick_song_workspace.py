@@ -17,7 +17,7 @@ from vwa.ui.quick_work import WorkerLane
 
 
 STAGE_LABELS = (
-    ('source', '原曲'), ('preparation', '准备'), ('tuning', '歌姬调音'),
+    ('source', '原曲'), ('preparation', '准备'), ('tuning', '虚拟歌手调音'),
     ('chorus', '人声修音'), ('mixdown', '混音'), ('delivery', '交付'),
     ('external', '关联文件'),
 )

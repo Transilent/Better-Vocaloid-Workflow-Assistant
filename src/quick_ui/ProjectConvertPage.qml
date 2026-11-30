@@ -48,7 +48,7 @@ Rectangle {
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
                 spacing: 12
-                Label { text: page.t("歌姬工程格式互转"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
+                Label { text: page.t("虚拟歌手工程格式互转"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption {
                     Layout.fillWidth: true
                     text: page.t("支持 SVP、USTX、VPR、VSQX、ACEP、MIDI 等 12 种以上格式")
@@ -86,7 +86,7 @@ Rectangle {
                     anchors.centerIn: parent
                     theme: page.theme
                     glyph: "nav_convert"
-                    title: page.t(page.view.busy ? "正在读取工程…" : "拖入歌姬工程文件")
+                    title: page.t(page.view.busy ? "正在读取工程…" : "拖入虚拟歌手工程文件")
                     detail: page.t("选择要转换的轨道，另存为新格式。原文件会保留。")
                     actionText: page.view.busy ? "" : page.t("选择工程文件…")
                     onTriggered: sourceFileDialog.open()
@@ -329,7 +329,7 @@ Rectangle {
     }
     FileDialog {
         id: sourceFileDialog
-        title: page.t("选择歌姬工程")
+        title: page.t("选择虚拟歌手工程")
         nameFilters: [page.catalog.openFileFilter, page.t("所有文件 (*)")]
         onAccepted: page.controller.loadSource(selectedFile)
     }

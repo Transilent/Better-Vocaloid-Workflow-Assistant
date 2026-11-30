@@ -16,7 +16,7 @@ from vwa.ui.quick_work import WorkerLane
 
 GROUPS = (
     ('素材与分轨', ('source', 'preparation')),
-    ('歌姬工程与调音', ('tuning',)),
+    ('虚拟歌手工程与调音', ('tuning',)),
     ('修音、混音与交付', ('chorus', 'mixdown', 'delivery')),
     ('关联文件', ('external',)),
 )
@@ -113,7 +113,7 @@ def _actions(row, stage):
     if ext in SCORES:
         actions = [('project_convert', '格式互转')]
         if ext not in {'.mid', '.midi'}:
-            actions.insert(0, ('tuning', '去歌姬调音'))
+            actions.insert(0, ('tuning', '去虚拟歌手调音'))
     elif ext in AUDIO:
         if stage == 'mixdown':
             actions = [('video_mixdown', '去交付')]

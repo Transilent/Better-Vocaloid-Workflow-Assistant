@@ -426,8 +426,8 @@ Item {
 
     FileDialog {
         id: referenceScore
-        title: board.t("选择参考歌姬工程")
-        nameFilters: [board.t("歌姬工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep)"]
+        title: board.t("选择参考虚拟歌手工程")
+        nameFilters: [board.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep)"]
         onAccepted: { board.referenceProject = selectedFile; referenceAudio.open() }
     }
     FileDialog {

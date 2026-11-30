@@ -20,7 +20,7 @@ UiDialog {
 
     function t(label) { return controller.text(label) }
     function typeName(kind) {
-        const labels = {preparation:"准备方案", style_recipe:"唱腔风格", mixdown:"混音预设", tuning:"歌姬调音", voicebank_calibration:"声库设置"}
+        const labels = {preparation:"准备方案", style_recipe:"唱腔风格", mixdown:"混音预设", tuning:"虚拟歌手调音", voicebank_calibration:"声库设置"}
         return t(labels[kind] || "未分类")
     }
     function formatName(row) { return row.alias || row.name || "" }
