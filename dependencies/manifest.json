@@ -3,8 +3,8 @@
   "product": "Better Vocaloid Workflow Assistant",
   "platform": "Windows x86_64",
   "legacy_tool_paths": {},
-  "files": 10983,
-  "bytes": 7400865391,
+  "files": 11005,
+  "bytes": 7710498406,
   "entries": [
     {
       "file": "dependencies/browser/chrome/154.0.8037.98/154.0.8037.98.manifest",
@@ -49418,8 +49418,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/kashi_g2p_ja/g2p_onnx_runtime.py",
-      "bytes": 46608,
-      "sha256": "57256e581e28f51011aa02fad0037b7a877c6df294bb265db843fdbd20b9e6c8"
+      "bytes": 46671,
+      "sha256": "e75bcb41d618cc8a807a8239f0183aab43c3c16ec8836e3b6db555bebebfaaed"
     },
     {
       "file": "dependencies/vocal2midi2/inference/pinyin_asr/__init__.py",
@@ -49590,6 +49590,147 @@
       "file": "dependencies/vocal2midi2/inference/t2s_utils.py",
       "bytes": 933,
       "sha256": "4b2f0c9b568cd292cae1d2a3c0783e8d64f96e5536f83fa0817631edf0116b77"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/kashi-g2p-onnx/LICENSE",
+      "bytes": 11347,
+      "sha256": "0f8d8c53950d9f94519ed825eab10c0e3ea20d9113a7ff9e94e1e429c4737cdb",
+      "source": "https://github.com/Xiantaidu/kashi-g2p/blob/v1.1.0/LICENSE",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/kashi-g2p-onnx/THIRD_PARTY_NOTICES.md",
+      "bytes": 4002,
+      "sha256": "dd7f7e606d6197b149dcf48aa3f647a851b2d4d87b35a97b9b04e75d28ae76d5",
+      "source": "https://github.com/Xiantaidu/kashi-g2p/blob/v1.1.0/THIRD_PARTY_NOTICES.md"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/kashi-g2p-onnx/lexicon.txz",
+      "bytes": 10875916,
+      "sha256": "dc2f0c9985cefc1e1bf06ce8720afb08d14f2b1c478c57f91b026adfe0eb591b",
+      "source": "https://github.com/Xiantaidu/kashi-g2p/releases/download/v1.1.0/lexicon.txz",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/kashi-g2p-onnx/model.onnx",
+      "bytes": 130943595,
+      "sha256": "ba29430093a884ab1cc734839730c496d61e97e41f11e03884005aafcb4a9525",
+      "source": "https://github.com/Xiantaidu/kashi-g2p/releases/download/v1.1.0/model.onnx",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/SOURCE.json",
+      "bytes": 2920,
+      "sha256": "6eaf0bb4e1923e67799b343ec7dcaf500ff5a55baa48ebb443515b755f323d38",
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/UPSTREAM-CODE-LICENSE",
+      "sha256": "515ecbf58c3f070e2bc8e95b0c3aa66a41431950ce31cd25d3e9abd49db28d0f",
+      "bytes": 1069,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "MIT"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/assets/LstmG2p-Eng/char.json",
+      "sha256": "99db14a8dfeb313f7190b80098693c02d5b7530af282ef6fe81c4da0cd982138",
+      "bytes": 457,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/assets/LstmG2p-Eng/config.json",
+      "sha256": "72357a005ff51874041086583a2ad2537842b4b0635fe8e6df31d090d54bb77a",
+      "bytes": 217,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/assets/LstmG2p-Eng/decoder.onnx",
+      "sha256": "b5c7e48bd08b4b1d4e1449fdf37e6e07d468f3bea6b5ff6752d470e6f91b2f99",
+      "bytes": 1491741,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/assets/LstmG2p-Eng/encoder.onnx",
+      "sha256": "00c6475b6a4c28389f236ca9985157c9b59fe2eabddb4f44d562c999194d7645",
+      "bytes": 2536734,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/assets/LstmG2p-Eng/phonemes.json",
+      "sha256": "4c2e4f50744a88993cda3e7a8f208f5d0e9198995163a1cf5ea71258278b6a85",
+      "bytes": 634,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/config.json",
+      "sha256": "3380e63d13754364808ca92c9090e6a489b733864a99f07188ed6e5f457b2549",
+      "bytes": 165,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/dictionaries/ds-zh-pinyin-lite.txt",
+      "sha256": "1d52f8c9c7821edf46bac484229c0695e93a37a9644c6ff6cfc5bc3b09a245ae",
+      "bytes": 6494,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/dictionaries/ds_cmudict-07b.txt",
+      "sha256": "6604680f94ad57fcdbdc359d867e9f8d2267965f8793bcdbfbbc135c54c49903",
+      "bytes": 3370331,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/dictionaries/japanese_dict_full.txt",
+      "sha256": "96812fcac957d4d393f5ca2d605f04773824a71d1b51175f5b5eda10281298db",
+      "bytes": 1552,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/dictionaries/jyutping_dict.txt",
+      "sha256": "21f6e62320b454a3fec292d227af14e2ba6ec81fe51f1894138227703975475a",
+      "bytes": 6897,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/model.onnx",
+      "sha256": "30de8158fd123d1418bc2713c7e19fb7e84bcbfc451f2a805c250d235f117e4f",
+      "bytes": 159964877,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/prepare.onnx",
+      "sha256": "a60404e961a80cc6a7dc4d3a737c1ad6fc0160e92de2e67aa34673ce1027b5c2",
+      "bytes": 31336,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/score.onnx",
+      "sha256": "04147acaffb599b3f794d3df7dd16209c111a14fdeb8fc99e08d0cf30ba7ac67",
+      "bytes": 24580,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/select.onnx",
+      "sha256": "f14e0da727df957c97bd1db0bef502abda1b2490e8c3c0f49da88cc9491c1aaf",
+      "bytes": 14528,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/spectrogram.onnx",
+      "sha256": "677828275dd0a7b73ed8569ff7341215f191e5f981af4732d5f263e5b56a3a38",
+      "bytes": 339493,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip",
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "file": "dependencies/vocal2midi2/models/tifa-1.0-onnx/vocabulary.json",
+      "sha256": "b1e471955bcfcacc5552f586cff4adbd4bd7e0069ab59935f08a2bc29a485d35",
+      "bytes": 4067,
+      "source": "https://github.com/openvpi/TIFA/releases/download/v1.0.0/TIFA-1.0.zip"
     },
     {
       "file": "models/UVR_MDXNET_KARA_2.onnx",

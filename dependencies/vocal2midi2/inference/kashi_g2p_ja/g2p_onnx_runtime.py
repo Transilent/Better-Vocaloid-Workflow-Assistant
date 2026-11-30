@@ -816,7 +816,7 @@ def local_edges(text: str, edges: list[Edge], start: int, end: int) -> list[Edge
 # ---------------------------------------------------------------- resources
 
 BUNDLE_NAME = "lexicon.txz"
-_BUNDLE_MAGIC = "##ja_g2p v1"
+_BUNDLE_MAGIC = {"##ja_g2p v1", "##kashi-g2p v1"}
 _BUNDLE_SECTION = "##section "
 
 
@@ -835,7 +835,7 @@ def _deserialize_bundle(raw: bytes):
     last_surface = None
     for line in raw.decode("utf-8").splitlines():
         if line.startswith("##"):
-            if line == _BUNDLE_MAGIC or line == "##end":
+            if line in _BUNDLE_MAGIC or line == "##end":
                 continue
             if line.startswith(_BUNDLE_SECTION):
                 section = line[len(_BUNDLE_SECTION):]
@@ -976,7 +976,7 @@ class G2POnnxRuntime:
         feeds = self._edge_tensors(edges)
         feeds.update(input_ids=input_ids, attention_mask=attention,
                      component_ids=components, char_type_ids=char_types)
-        scores = self.session.run(["edge_scores"], feeds)[0]
+        scores = self.session.run(["edge_scores"], {name: feeds[name] for name in self.input_names})[0]
         return scores[0][:len(edges)]
 
     def predict(self, text: str) -> dict:
