@@ -8,57 +8,98 @@ Rectangle {
     objectName: "componentsPage"
     required property QtObject theme
     required property QtObject controller
-    property int category: 0
+    property string category: "all"
     property string removeId: ""
     readonly property bool idle: !controller.workBusy && !controller.loading
     readonly property var hardware: controller.componentHardware
     readonly property var inUse: controller.componentTaskPlan.components || []
     readonly property var operation: controller.activeOperations.find(row => row.kind === "component") || ({})
-    readonly property var cards: controller.componentCards.filter(row => {
-        if (category === 1) return ["builtin", "roformer", "roformer_onnx"].includes(row.id)
-        if (category === 2) return ["chinese", "expression"].includes(row.id)
-        if (category === 3) return ["roformer", "roformer_onnx"].includes(row.id)
-        return true
-    })
-    readonly property var current: cards.find(row => row.id === controller.selected.id) || cards[0] || ({})
+    readonly property var categories: [
+        {label: t("全部"), value: "all"},
+        {label: t("人声分离"), value: "separation"},
+        {label: t("歌词与语言"), value: "lyrics"},
+        {label: t("扒谱与对齐"), value: "analysis"},
+        {label: t("基础引擎"), value: "runtime"}
+    ]
+    readonly property var cards: {
+        const rows = controller.componentCards
+        if (category !== "all")
+            return rows.filter(row => row.category === category)
+        return categories.slice(1).reduce((ordered, item) =>
+            ordered.concat(rows.filter(row => row.category === item.value)), [])
+    }
+    readonly property var categoryCounts: cards.reduce((counts, row) => {
+        counts[row.category] = (counts[row.category] || 0) + 1
+        return counts
+    }, ({}))
+    readonly property var current: cards.find(row => row.id === controller.selectedId) || cards[0] || ({})
     readonly property var facts: descriptions[current.id] || []
     readonly property var descriptions: ({
-        builtin: ["Karaoke 2", page.t("内置的快速主唱分离"),
-            page.t("把歌曲拆成干声与伴奏，适合普通编配或需要快速开始的翻唱。"),
-            page.t("开箱可用。遇到复杂叠唱或较多伴奏串音时，可试试 BS-RoFormer 对听比较。"),
-            page.t("无需另行下载。缺少其他分离组件时可以回到内置方案。")],
-        roformer: ["BS-RoFormer", page.t("高精度人声分离，支持 CUDA 和 CPU"),
-            page.t("从伴奏中分离主唱与和声，适合密集乐器、叠唱或需要细听人声细节的工程。"),
-            page.t("相比内置方案，它通常耗时更长、占用更多磁盘空间，可与内置方案对听挑选。"),
+        builtin: [page.t("把主唱与伴唱分开，便于单独扒谱、修音或混音。"),
+            page.t("在准备页选内置分离方案并需要分出主唱和伴唱时使用。"),
+            page.t("无需专用显卡，也可随本机支持的显卡加速。")],
+        roformer: [page.t("从歌曲中分离主唱与和声，适合密集乐器或多层叠唱。"),
+            page.t("内置方案留下明显串音时，可用这一版分离后对听比较。"),
             page.t("兼容的 NVIDIA 显卡可用 CUDA 加速。没有兼容显卡时可用 CPU，两个版本能同时保留。")],
-        roformer_onnx: [page.t("AMD WebGPU 分离模型"), page.t("在 AMD 显卡上加速人声分离"),
-            page.t("用 WebGPU 运行 BS-RoFormer 分离主唱与伴奏，适合在 AMD 显卡上使用高精度分离。"),
+        roformer_onnx: [page.t("用 AMD 显卡加速分离，适合希望保留更多演唱细节的歌曲。"),
             page.t("10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。"),
             page.t("无需 CUDA。显存紧张时先选 10 秒，仍吃紧时可改用内置分离。")],
-        chinese: [page.t("Qwen3-ASR 歌词与对齐模型"), page.t("识别中英文歌词，可按参考歌词对齐"),
-            page.t("识别人声里的中英文歌词。提供参考歌词时可按发声位置逐字对齐，便于校对和写入虚拟歌手工程。"),
-            page.t("中英文共用这一份模型。要识别日语，请在准备页选独立的日语识别方案。"),
-            page.t("按设置中的本机算力运行。短句或咬字含混时，建议先提供参考歌词。")],
-        expression: [page.t("参考演唱音色"), page.t("提取张力、气声和发声强弱"),
-            page.t("分析干净参考人声里的张力、气声和发声强弱，供虚拟歌手调音时借用原演唱的唱腔细节。"),
-            page.t("用于分析唱法。参考人声混有明显伴奏时，先分离可减少伴奏干扰。"),
-            page.t("可用 CPU 分析，安装后仍可按每首歌决定是否使用。")]
+        chinese: [page.t("识别人声里的中英文歌词，供你校对并写入虚拟歌手工程。"),
+            page.t("在准备页开启中英文歌词识别时使用。已有歌词时可直接提供参考。"),
+            page.t("按设置中的本机算力运行。模型体积较大，安装前请确认磁盘空间。")],
+        expression: [page.t("分析参考人声的张力、气声与强弱，供调音时借用原演唱的唱腔细节。"),
+            page.t("在虚拟歌手调音中借用参考唱法时使用。清晰干声更容易分析。"),
+            page.t("可用 CPU 分析，安装后仍可按每首歌决定是否使用。")],
+        uvr_inst: [page.t("将整首歌拆成人声和伴奏，以便分别编辑，或保留伴奏用于混音。"),
+            page.t("在准备页导入整首歌并提取人声或伴奏时使用。"),
+            page.t("可用 CPU 运行，无需单独下载。")],
+        romaji_asr: [page.t("按音拍听写日语演唱，用于核对歌词与音符的对应关系。"),
+            page.t("在准备页选日语并开启歌词识别时使用。"),
+            page.t("可用 CPU 运行，不需要另装显卡组件。")],
+        kashi_g2p: [page.t("结合前后文判断日语汉字怎么唱，也能把假名切成适合填到音符上的音拍。"),
+            page.t("准备页处理日语歌词，或在虚拟歌手调音里用日语音拍整句贴词时使用。"),
+            page.t("在本机运行，无需联网或专用显卡。")],
+        tifa: [page.t("找出每个字或音节实际唱出的时间，把歌词贴到演唱上。"),
+            page.t("准备页写入歌词、人声修音对齐中文、日语、英语或粤语时使用。"),
+            page.t("可在 CPU 上运行，清晰的干声和准确的歌词有助于对齐。")],
+        game: [page.t("把演唱转换成音符与节奏，作为导出工程前可继续修改的曲谱。"),
+            page.t("准备页从录音提取音符并生成虚拟歌手工程时使用。"),
+            page.t("无需专用显卡。较长或含多个声部的歌曲会花更多时间。")],
+        rmvpe: [page.t("提取连续的演唱音高，保留滑音和颤音等细节。"),
+            page.t("准备页导出音高或创作台分析参考人声时使用。"),
+            page.t("可以用 CPU，软件会按本机设置选择可用的算力。")],
+        ffmpeg: [page.t("读取音乐和视频、转换音频，以及保留原画质封装 MP4。"),
+            page.t("导入素材、分析响度或在交付页封装视频时自动使用。"),
+            page.t("在 CPU 上运行，保留原画质封装时无需重新编码视频。")],
+        export_engine: [page.t("在 SVP、USTX、VPR、VSQX 等虚拟歌手工程格式之间转换。"),
+            page.t("使用格式互转，或导出需要由 LibreSVIP 处理的工程格式时使用。"),
+            page.t("在本机用 CPU 转换，无需安装原厂编辑器。")]
     })
     color: "transparent"
 
     function t(text) { return text ? controller.text(text) : "" }
-    function name(row) { return (descriptions[row.id] || [])[0] || t(row.title) }
-    function summary(row) { return (descriptions[row.id] || [])[1] || t(row.summary) }
+    function name(row) { return row.id === "chinese" ? "Qwen3-ASR 1.7B" : t(row.title) }
+    function summary(row) { return t(row.summary) }
     function size(bytes) {
         const value = Number(bytes || 0)
         return value >= 1073741824 ? (value / 1073741824).toFixed(2) + " GB"
             : value >= 1048576 ? (value / 1048576).toFixed(1) + " MB" : Math.ceil(value / 1024) + " KB"
     }
-    function stateText(row) { return row.id && row.id === operation.component ? t("处理中") : t(row.status_text) }
-    function stateColor(row) {
-        return row.id && row.id === operation.component ? theme.accent : row.status === "ready" ? theme.success
-            : ["error", "damaged"].includes(row.status) ? theme.error : theme.warning
+    function failedCheck(row) { return row.last_check && ["corrupt", "failed"].includes(row.last_check.state) }
+    function stateText(row) {
+        if (row.id && row.id === operation.component)
+            return t("处理中")
+        return failedCheck(row) ? t("未通过校验") : t(row.status_text)
     }
+    function stateColor(row) {
+        if (row.id && row.id === operation.component)
+            return theme.accent
+        if (failedCheck(row) || ["error", "damaged"].includes(row.status))
+            return theme.error
+        return row.status === "ready" ? theme.success : theme.warning
+    }
+    function kindText(row) { return row.managed_kind === "builtin_core" ? t("内置核心") : t("可选组件") }
+    function groupLabel(category) { return (categories.find(item => item.value === category) || {}).label || "" }
     function selectCurrent() { controller.selectComponent(current.id) }
 
     component Action: UiButton { theme: page.theme; explainTruncation: true }
@@ -180,13 +221,13 @@ Rectangle {
                             onTextEdited: page.controller.setQuery(text)
                         }
                         UiComboBox {
+                            objectName: "componentCategory"
                             theme: page.theme
-                            Layout.preferredWidth: 156
+                            Layout.preferredWidth: 150
                             fieldLabel: page.t("按用途筛选组件")
-                            model: ["全部", "人声分离", "歌词与唱腔", "显卡加速"]
-                                .map((label, index) => ({label: page.t(label), value: index}))
-                            currentIndex: page.category
-                            onActivated: index => page.category = index
+                            model: page.categories
+                            currentIndex: Math.max(0, page.categories.findIndex(item => item.value === page.category))
+                            onActivated: index => page.category = page.categories[index].value
                             ToolTip.visible: hovered || visualFocus; ToolTip.delay: 500; ToolTip.text: fieldLabel
                         }
                     }
@@ -196,51 +237,89 @@ Rectangle {
                         clip: true; spacing: 3
                         model: page.cards
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                        delegate: Action {
-                            id: entry
+                        delegate: ColumnLayout {
+                            id: groupEntry
                             required property var modelData
+                            required property int index
                             readonly property var row: modelData
-                            readonly property bool used: page.inUse.includes(row.id)
-                            readonly property var bytes: row.installed_bytes || row.download_bytes || 0
-                            objectName: "componentRow_" + row.id
-                            width: rail.width - 4
-                            quiet: true; navIndicator: true
-                            selected: page.current.id === row.id
-                            text: page.name(row)
-                            helpText: [text, page.summary(row), page.stateText(row)].filter(Boolean).join("\n")
-                            onClicked: page.controller.selectComponent(row.id)
-                            contentItem: ColumnLayout {
-                                spacing: 4
-                                RowLayout {
+                            width: rail.width - 5
+                            spacing: 2
+                            RowLayout {
+                                objectName: "componentGroup_" + groupEntry.row.category
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 8; Layout.rightMargin: 7
+                                Layout.topMargin: 5
+                                visible: page.category === "all" && (groupEntry.index === 0
+                                    || (page.cards[groupEntry.index - 1] || {}).category !== groupEntry.row.category)
+                                Label {
                                     Layout.fillWidth: true
-                                    spacing: 7
-                                    UiIcon {
-                                        Layout.preferredWidth: 16; Layout.preferredHeight: 16
-                                        glyph: entry.row.id === "chinese" ? "file" : "waveform"
-                                        tint: entry.selected ? page.theme.accent : page.theme.muted
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: entry.text
-                                        color: page.theme.text; font.pixelSize: page.theme.fontBody
-                                        font.weight: Font.DemiBold; elide: Text.ElideRight
-                                    }
+                                    text: page.groupLabel(groupEntry.row.category)
+                                    color: page.theme.muted; font.pixelSize: page.theme.fontSm
+                                    font.weight: Font.DemiBold
                                 }
-                                Caption { text: page.summary(entry.row) }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    UiBadge { theme: page.theme; text: page.stateText(entry.row); ink: page.stateColor(entry.row) }
-                                    UiBadge { theme: page.theme; visible: entry.used; text: page.t("使用中"); ink: page.theme.accent }
-                                    Item { Layout.fillWidth: true }
-                                    Caption {
-                                        Layout.fillWidth: false
-                                        text: entry.bytes ? page.size(entry.bytes) : entry.row.id === "builtin" ? page.t("无需下载") : ""
-                                        font.family: page.theme.monoFont
+                                Caption {
+                                    Layout.fillWidth: false
+                                    text: String(page.categoryCounts[groupEntry.row.category] || 0)
+                                    font.family: page.theme.monoFont
+                                }
+                            }
+                            Action {
+                                id: entry
+                                readonly property var row: groupEntry.row
+                                readonly property bool used: page.inUse.includes(row.id) && row.status === "ready"
+                                objectName: "componentRow_" + row.id
+                                Layout.fillWidth: true
+                                quiet: true; navIndicator: true
+                                selected: page.current.id === row.id
+                                text: page.name(row)
+                                helpText: [text, page.summary(row), page.stateText(row), page.kindText(row)].join("
+")
+                                onClicked: page.controller.selectComponent(row.id)
+                                contentItem: ColumnLayout {
+                                    spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 7
+                                        UiIcon {
+                                            Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                                            glyph: entry.row.category === "runtime" ? "nav_components"
+                                                : entry.row.category === "lyrics" ? "file" : "waveform"
+                                            tint: entry.selected ? page.theme.accent : page.theme.muted
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.text
+                                            color: page.theme.text; font.pixelSize: page.theme.fontBody
+                                            font.weight: Font.DemiBold; elide: Text.ElideRight
+                                        }
+                                    }
+                                    Caption { text: page.summary(entry.row) }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+                                        UiBadge { theme: page.theme; text: page.stateText(entry.row); ink: page.stateColor(entry.row) }
+                                        UiBadge {
+                                            theme: page.theme
+                                            text: entry.used ? page.t("使用中") : page.kindText(entry.row)
+                                            ink: entry.used ? page.theme.accent : page.theme.muted
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Caption {
+                                            Layout.fillWidth: false
+                                            text: page.size(entry.row.disk_bytes)
+                                            font.family: page.theme.monoFont
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                    Caption {
+                        objectName: "componentInstalledTotal"
+                        Layout.leftMargin: 6
+                        text: page.category === "all"
+                            ? page.t("全部已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes.all))
+                            : page.t("此类已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes[page.category]))
                     }
                 }
             }
@@ -275,13 +354,12 @@ Rectangle {
                                         color: page.theme.text; font.pixelSize: page.theme.fontDisplay
                                         font.bold: true; wrapMode: Text.Wrap
                                     }
-                                    UiBadge { theme: page.theme; visible: page.inUse.includes(page.current.id); text: page.t("使用中"); ink: page.theme.accent }
+                                    UiBadge { theme: page.theme; text: page.kindText(page.current); ink: page.theme.muted }
                                     UiBadge { theme: page.theme; text: page.stateText(page.current); ink: page.stateColor(page.current) }
                                 }
                                 Caption {
-                                    text: page.current.installed_bytes ? page.t("占用空间") + " · " + page.size(page.current.installed_bytes)
-                                        : page.current.download_bytes ? page.t("下载大小") + " · " + page.size(page.current.download_bytes) : ""
-                                    visible: !!text
+                                    text: page.t("占用空间") + " · " + page.size(page.current.disk_bytes)
+                                        + (page.current.download_bytes ? "  /  " + page.t("下载大小") + " · " + page.size(page.current.download_bytes) : "")
                                 }
                                 Flow {
                                     Layout.fillWidth: true; Layout.preferredHeight: implicitHeight
@@ -293,7 +371,8 @@ Rectangle {
                                         onClicked: { page.selectCurrent(); page.controller.installSelected() }
                                     }
                                     Action {
-                                        visible: !!page.current.can_use && !!page.current.model && !page.inUse.includes(page.current.id)
+                                        visible: page.current.managed_kind === "optional" && !!page.current.can_use
+                                            && !!page.current.model && !page.inUse.includes(page.current.id)
                                         enabled: page.idle; primary: page.current.status === "ready"
                                         text: page.t("设为默认"); helpText: page.t("在准备页默认使用这套分离方案。")
                                         onClicked: { page.selectCurrent(); page.controller.setSelectedDefault() }
@@ -305,12 +384,21 @@ Rectangle {
                                         onClicked: { page.selectCurrent(); sourceMenu.popup() }
                                     }
                                     Action {
+                                        objectName: "componentVerify"
                                         visible: !!page.current.can_verify
                                         enabled: page.idle; quiet: true
-                                        text: page.t("校验完整性"); helpText: page.t("逐个检查模型文件是否完整。")
+                                        text: page.t("校验完整性"); helpText: page.t("逐份核对组件文件是否完整。")
                                         onClicked: { page.selectCurrent(); page.controller.verifySelected() }
                                     }
                                     Action {
+                                        objectName: "componentOpenDirectory"
+                                        visible: !!page.current.install_path
+                                        enabled: !!page.current.can_open; quiet: true; glyph: "folder"
+                                        text: page.t("打开目录"); helpText: page.t("在文件管理器中查看此组件。")
+                                        onClicked: page.controller.openComponentDirectory(page.current.id)
+                                    }
+                                    Action {
+                                        objectName: "componentUninstall"
                                         visible: !!page.current.can_remove
                                         enabled: page.idle; quiet: true
                                         text: page.t("卸载"); helpText: page.t("释放当前版本占用的空间，保留歌曲工程。")
@@ -323,11 +411,11 @@ Rectangle {
                             title: page.t("用途、效果与区别")
                             UiSettingRow {
                                 theme: page.theme; Layout.fillWidth: true; explainTruncation: true
-                                title: page.t("能做什么"); detail: page.facts[2] || ""
+                                title: page.t("能做什么"); detail: page.facts[0] || ""
                             }
                             UiSettingRow {
                                 theme: page.theme; Layout.fillWidth: true; explainTruncation: true
-                                title: page.t("什么时候选它"); detail: page.facts[3] || ""
+                                title: page.t("什么时候选它"); detail: page.facts[1] || ""
                             }
                         }
                         Section {
@@ -335,7 +423,7 @@ Rectangle {
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.margins: 13
                                 spacing: 9
-                                Caption { text: page.facts[4] || "" }
+                                Caption { text: page.facts[2] || "" }
                                 Loader {
                                     Layout.fillWidth: true
                                     active: page.current.id === "roformer" || page.current.id === "roformer_onnx"
@@ -364,19 +452,39 @@ Rectangle {
                                         .replace("{0}", page.size(page.current.free_space)).replace("{1}", page.size(page.current.reserve_space))
                                 }
                                 Caption {
+                                    objectName: "componentCheckResult"
                                     readonly property var check: page.current.last_check || ({})
-                                    visible: page.current.id !== page.operation.component && !!check.state
-                                    color: check.verified ? page.theme.success : page.theme.warning
-                                    text: page.t(check.verified ? "文件完整性检查通过"
-                                        : check.state === "cancelled" ? "已取消文件检查" : "有文件未通过检查，可重新下载安装")
+                                    visible: page.current.id !== page.operation.component && !!page.current.can_verify
+                                    color: check.verified ? page.theme.success : check.state ? page.theme.warning : page.theme.muted
+                                    text: {
+                                        if (!check.state)
+                                            return page.t("尚未检查文件完整性")
+                                        const notice = check.verified ? page.t("文件完整性检查通过")
+                                            : check.state === "cancelled" ? page.t("已取消文件检查")
+                                            : page.current.managed_kind === "optional" ? page.t("有文件未通过检查，可重新下载安装")
+                                            : page.t("有文件未通过检查，请查看下方清单。")
+                                        return check.expected > 0
+                                            ? notice + " · " + page.t("已核对 {0} / {1} 个文件")
+                                                .replace("{0}", check.checked || 0).replace("{1}", check.expected)
+                                            : notice
+                                    }
+                                }
+                                Repeater {
+                                    model: (page.current.last_check || {}).issue_rows || []
+                                    delegate: Caption {
+                                        required property var modelData
+                                        text: [modelData.path, page.t(modelData.reason)].filter(Boolean).join(" · ")
+                                        visible: page.current.id !== page.operation.component
+                                    }
                                 }
                                 Caption {
-                                    visible: !!page.current.volume_path
-                                    text: page.t("安装位置") + " · " + (page.current.volume_path || "")
+                                    objectName: "componentInstallPath"
+                                    visible: !!page.current.install_path
+                                    text: page.t("安装位置") + " · " + (page.current.install_path || "")
                                     elide: Text.ElideMiddle; wrapMode: Text.NoWrap
                                     HoverHandler { id: pathHover }
                                     ToolTip.visible: pathHover.hovered && visible; ToolTip.delay: 500
-                                    ToolTip.text: page.current.volume_path || ""
+                                    ToolTip.text: page.current.install_path || ""
                                 }
                             }
                         }

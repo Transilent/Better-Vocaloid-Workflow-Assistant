@@ -836,7 +836,7 @@ def verification_summary(report):
     """Small user-facing snapshot from the most recent explicit check."""
     if not isinstance(report, dict):
         return {}
-    rows = []
+    rows = {}
     for key in ('corrupted', 'errors', 'unverified'):
         for row in report.get(key) or ():
             if isinstance(row, dict):
@@ -844,8 +844,7 @@ def verification_summary(report):
                 reason = row.get('message') or row.get('reason') or row.get('code') or ''
                 if path or reason:
                     label = ' · '.join(str(part) for part in (path, reason) if part)[:480]
-                    if label not in rows:
-                        rows.append(label)
+                    rows.setdefault(label, {'path': str(path)[:480], 'reason': str(reason)[:480]})
     progress = report.get('progress') or {}
     count = progress.get('sha256_checked', report.get('checked_files'))
     expected = progress.get('files_expected')
@@ -856,7 +855,7 @@ def verification_summary(report):
     return {'state': str(report.get('state') or ''), 'verified': report.get('verified') is True,
             'checked': count if type(count) is int else None,
             'expected': expected if type(expected) is int and expected > 0 else None,
-            'issues': rows[:8], 'issue_count': len(rows)}
+            'issues': list(rows)[:8], 'issue_rows': list(rows.values())[:8], 'issue_count': len(rows)}
 
 
 __all__ = [
