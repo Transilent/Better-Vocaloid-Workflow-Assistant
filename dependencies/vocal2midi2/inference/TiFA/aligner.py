@@ -3,7 +3,7 @@
 Implements the ONNX.md host pipeline per chunk: G2P -> candidate grid ->
 spectrogram -> (optional) pronunciation scoring DP -> select -> model
 similarities -> Viterbi -> WordList. The returned prediction dict matches
-the HubertFA contract consumed by game_api: {stem: (wav_path, wav_length,
+the alignment contract consumed by game_api: {stem: (wav_path, wav_length,
 WordList)}.
 """
 from __future__ import annotations
@@ -17,10 +17,9 @@ import librosa
 import numpy as np
 import soundfile as sf
 
-from inference.API.hfa_api import _repair_pred_dict_short_words
 from inference.API.lfa_api import _ROMAJI_TO_KANA_MORA
-from inference.HubertFA.tools.align_word import Phoneme, Word, WordList
-from inference.HubertFA.tools.g2p import JapanesePhonemeMoraG2P
+from inference.TiFA.align_word import Phoneme, Word, WordList, _repair_pred_dict_short_words
+from inference.TiFA.japanese_mora import JapanesePhonemeMoraG2P
 from inference.TiFA.decoding import decode_alignment_flat
 from inference.TiFA.g2p.encoding import G2PEncodingError, encode_paths
 from inference.TiFA.g2p_pipeline import build_g2p_pipeline
@@ -82,7 +81,7 @@ def _build_word_list(
     timestep: float,
     duration: float,
 ) -> tuple[WordList, list[tuple[str, str]]]:
-    """Group aligned tokens into words matching the HubertFA WordList contract.
+    """Group aligned tokens into words matching the WordList contract.
 
     For ja the words are split down to mora level (group boundaries = kana
     units) so that one aligned word consumes exactly one romaji/kana lyric
@@ -175,7 +174,6 @@ def run_tifa_fa(
     language: str = "zh",
     cancel_checker=None,
     g2p_pipeline=None,
-    japanese_g2p_engine: str = "kashi-g2p-onnx",
     kashi_g2p_model_dir=None,
 ) -> tuple[dict, dict[str, list[tuple[str, str]]]]:
     """Align every chunk_N.wav/.txt pair in temp_dir.
@@ -189,7 +187,6 @@ def run_tifa_fa(
     language = (language or "zh").strip().lower()
     g2p = g2p_pipeline or build_g2p_pipeline(
         model.model_dir,
-        japanese_g2p_engine=japanese_g2p_engine,
         kashi_g2p_model_dir=kashi_g2p_model_dir,
     )
     pred_dict: dict = {}

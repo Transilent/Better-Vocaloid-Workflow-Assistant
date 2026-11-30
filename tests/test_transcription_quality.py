@@ -9,7 +9,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from vwa.app.v2m_runtime import configure
-configure(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'))
+configure(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'), pitch_only=True)
 from inference.API import game_api
 from inference.io.note_io import NoteInfo
 from inference.API.rmvpe_api import RmvpeResult
@@ -83,7 +83,7 @@ assert not connect_phrase_notes(missing,[{'start':.2,'end':.4,'lyric':'甲'},
 # the decoder protocol without loading another model or changing weights.
 import tempfile
 import soundfile as sf
-from inference.HubertFA.tools.align_word import Word,Phoneme
+from inference.TiFA.align_word import Word,Phoneme
 def aligned(a,b,text,nucleus=None):
     w=Word(a,b,text)
     if nucleus is not None and nucleus>a:w.append_phoneme(Phoneme(a,nucleus,'b'))

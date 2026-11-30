@@ -180,15 +180,14 @@ def check_precision(root, project, guide, take):
             'tifa' if value == 'auto' else value, root, ())), patch('vwa.chorus.chorus_precision.speech_batch', measure):
         known = {}
         auto, _ = phoneme_cache([clips], known, root, lambda: None, lambda *_: None, 'auto')
-        assert phone_anchors(clips, auto[pair])[0] == 'hubertfa' and calls == ['tifa', 'hubertfa']
+        assert not phone_anchors(clips, auto[pair])[1] and calls == ['tifa']
         strict, _ = phoneme_cache([clips], known, root, lambda: None, lambda *_: None, 'tifa')
-        assert not phone_anchors(clips, strict[pair])[1] and calls[-1] == 'tifa'
-        cached, _ = phoneme_cache([clips], known, root, lambda: None, lambda *_: None, 'hubertfa')
-        assert phone_anchors(clips, cached[pair])[0] == 'hubertfa' and len(calls) == 3
+        assert not phone_anchors(clips, strict[pair])[1] and calls == ['tifa', 'tifa']
+        assert set(key for _, key in known) == {clips[0].key}
     mixed = {clips[0].key: {'route': 'tifa', 'phones': phones},
              clips[1].key: {'route': 'hubertfa', 'phones': phones}}
     assert not phone_anchors(clips, mixed)[1]
-    print('PASS: selected aligner persists, its cache is separate and fallback uses one model per pair')
+    print('PASS: TiFA preserves cached anchors and never uses partial evidence to time a pair')
 
 
 def check_translation_first(root):

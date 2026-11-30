@@ -7,8 +7,8 @@ sys.path.insert(0,str(ROOT))
 from vwa.app.v2m_runtime import configure
 runtime = str(Path(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2')).resolve())
 configure(runtime)
-from inference.API.hfa_api import _repair_short_word_boundaries
-from inference.HubertFA.tools.align_word import Word
+from inference.TiFA.align_word import _repair_short_word_boundaries
+from inference.TiFA.align_word import Word
 from inference.io.audio_io import _find_ffmpeg
 from application.config import PipelineConfig
 from application.pipeline import run_auto_lyric_job

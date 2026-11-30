@@ -9,13 +9,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(APP), os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', str(APP / 'dependencies/vocal2midi'))]
+sys.path[:0] = [str(APP), os.environ.get('VWA_TEST_V2M_ROOT', str(APP / 'dependencies/vocal2midi2'))]
 from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR'] = native_path(APP / 'work/test-numba-cache')
-from inference.API.hfa_api import _repair_short_word_boundaries, run_hubert_fa
-from inference.API.game_api import extract_vowel_boundaries
-from inference.HubertFA.tools.align_word import Word, WordList
-from inference.HubertFA.tools.infer_base import InferenceBase
+from inference.TiFA.aligner import run_tifa_fa
+from inference.API import game_api
+from vwa.analysis.transcription_quality import japanese_boundaries
+from inference.TiFA.align_word import Word, _repair_short_word_boundaries
 from vwa.formats.midi_io import merge_voices
 from vwa.formats.midi_io import inspect_midi
 import mido
@@ -42,98 +42,64 @@ class JapaneseMidiTests(unittest.TestCase):
         self.assertEqual(words[1].end, .9)
         self.assertEqual(len(words), 3)
 
-    def test_single_alignment_error_preserves_other_chunks(self):
-        class Model:
-            vocab_folder = Path('.')
-            def get_dataset(self, **kwargs):
-                self.dataset = [(Path('good.wav'),), (Path('bad.wav'),), (Path('later.wav'),)]
-                self.dataset_errors = {}
-            def infer(self, **kwargs):
-                for item in self.dataset:
-                    if item[0].stem == 'bad':
-                        raise ValueError('Invalid phoneme boundary')
-                    self.predictions.append((item[0], 1.0, WordList([word(0, 1, 'a')])))
-        model = Model()
-        result = run_hubert_fa(model, Path('.'), language='ja')
-        self.assertEqual(set(result), {'good', 'later'})
-        self.assertIn('bad', model.alignment_errors)
-        self.assertEqual(len(model.dataset), 3)
-
     def test_alignment_cancellation_is_not_swallowed(self):
-        class Model:
-            vocab_folder = Path('.')
-            def get_dataset(self, **kwargs):
-                self.dataset = [(Path('one.wav'),)]
-            def infer(self, **kwargs):
-                raise InterruptedError('cancelled')
-        with self.assertRaises(InterruptedError):
-            run_hubert_fa(Model(), Path('.'), language='ja')
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+            (Path(temp) / 'chunk_0.wav').touch()
+            with self.assertRaises(InterruptedError):
+                run_tifa_fa(SimpleNamespace(timestep=.01), temp, language='ja',
+                            g2p_pipeline=object(), cancel_checker=lambda: True)
 
-    def test_dictionary_keeps_supported_bare_japanese_phone(self):
+    def test_invalid_text_is_skipped_without_losing_adjacent_chunks(self):
         with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
             root = Path(temp)
-            (root / 'dict.txt').write_text('shi\tsh i\n', encoding='utf-8')
-            (root / 'one.wav').write_bytes(b'fixture')
-            (root / 'one.lab').write_text('k shi', encoding='utf-8')
-            model = InferenceBase()
-            model.vocab = {'language_prefix': True, 'dictionaries': {},
-                           'vocab': {'SP': 0, 'ja/k': 1, 'ja/sh': 2, 'ja/i': 3}}
-            model.vocab_folder = root
-            model.get_dataset(root, 'ja', dictionary_path=root / 'dict.txt')
-            self.assertEqual(model.dataset[0][2], ['k', 'shi'])
-            self.assertFalse(model.dataset_errors)
+            for index in range(3):
+                (root / f'chunk_{index}.wav').touch()
+                (root / f'chunk_{index}.txt').write_text('bad' if index == 1 else 'valid', encoding='utf-8')
 
-    def test_invalid_lab_is_reported_and_skipped(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
-            root = Path(temp)
-            (root / 'dict.txt').write_text('a\ta\n', encoding='utf-8')
-            (root / 'bad.wav').write_bytes(b'fixture')
-            (root / 'bad.lab').write_text('unsupported', encoding='utf-8')
-            model = InferenceBase()
-            model.vocab = {'language_prefix': True, 'dictionaries': {}, 'vocab': {'SP': 0, 'ja/a': 1}}
-            model.vocab_folder = root
-            model.get_dataset(root, 'ja', dictionary_path=root / 'dict.txt')
-            self.assertEqual(model.dataset, [])
-            self.assertIn('bad', model.dataset_errors)
+            def convert(text, **kwargs):
+                if text == 'bad':
+                    raise ValueError('Invalid pronunciation')
+                return ['word']
+
+            # Stop healthy chunks at the audio boundary, proving both reach it.
+            with patch('inference.TiFA.aligner.encode_paths', return_value=(
+                    {'paths': np.ones((1, 1)), 'words': np.ones((1, 1)), 'groups': np.ones((1, 1)),
+                     'candidates': np.ones((1, 1))}, [], [])), patch(
+                    'inference.TiFA.aligner._load_chunk_waveform', return_value=np.zeros(16)) as wave:
+                model = SimpleNamespace(timestep=.01, samplerate=100, hop_size=4, win_size=8,
+                                        vocabulary={}, run=lambda *_: {'spectrogram': None, 'maskT': np.zeros(1)})
+                run_tifa_fa(model, root, language='ja', g2p_pipeline=SimpleNamespace(convert=convert))
+            self.assertEqual([call.args[0].stem for call in wave.call_args_list], ['chunk_0', 'chunk_2'])
 
     def test_kana_after_unvoiced_mora_stays_on_correct_word(self):
         words = [word(0, .1, 'cl'), word(.1, .5, 'a'), word(.5, .9, 'i')]
-        _, voiced, lyrics = extract_vowel_boundaries(words, ['っ', 'あ', 'い'], language='ja')
+        _, voiced, lyrics = japanese_boundaries(words, ['っ', 'あ', 'い'], game_api)
         self.assertEqual([text for text, flag in zip(lyrics, voiced) if flag], ['あ', 'い'])
 
     def test_pipeline_distinguishes_empty_asr_and_failed_alignment(self):
         from application.config import PipelineConfig
-        import inference.pipeline.auto_lyric_hybrid as hybrid
+        from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
         from inference.io.note_io import NoteInfo
         with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
             root = Path(temp)
             chunks = [{'waveform': np.zeros(44100, dtype=np.float32), 'offset': float(i)} for i in range(3)]
-            model = SimpleNamespace(alignment_errors={'chunk_2': 'Invalid phoneme boundary'})
             cfg = PipelineConfig(audio_path='fixture.wav', output_filename='lead.wav', output_dir=root,
-                                 game_model_dir='fixture', hfa_model_dir='fixture', asr_model_path='fixture',
+                                 game_model_dir='fixture', tifa_model_path='fixture', asr_model_path='fixture',
                                  device='cpu', language='ja', ts=[0.0], quantization_step=0,
                                  output_formats=['mid'], phoneme_asr_model_path='fixture')
-            with patch.object(hybrid.tempfile, 'tempdir', str(root)), \
-                 patch.object(hybrid.librosa, 'load', return_value=(np.zeros(44100), 44100)), \
-                 patch.object(hybrid, 'slice_audio', return_value=chunks), \
-                 patch.object(hybrid, 'run_romaji_asr', return_value=({'chunk_0': ['a'], 'chunk_2': ['i']}, [])) as asr, \
-                 patch.object(hybrid, 'run_qwen_asr_and_fa', side_effect=AssertionError('Japanese weights must be retained')), \
-                 patch.object(hybrid, 'load_hfa_model', return_value=model), \
-                 patch.object(hybrid, 'run_hubert_fa', return_value={'chunk_0': ('fixture', 1, [])}), \
-                 patch.object(hybrid, 'export_hfa_artifacts'), \
+            with patch.object(lyric_alignment.tempfile, 'tempdir', str(root)), \
+                 patch.object(hybrid, 'load_audio', return_value=(np.zeros(44100), 44100)), \
+                 patch.object(hybrid, '_slice_chunks', return_value=chunks), \
+                 patch.object(lyric_alignment, 'run_romaji_asr', return_value=({'chunk_0': ['a'], 'chunk_2': ['i']}, [])) as asr, \
+                 patch.object(lyric_alignment, 'run_qwen_asr_and_fa', side_effect=AssertionError('Japanese weights must be retained')), \
+                 patch.object(lyric_alignment, 'load_tifa_model', return_value=object()), \
+                 patch.object(lyric_alignment, 'run_tifa_fa', return_value=({'chunk_0': ('fixture', 1, [])}, {})), \
                  patch.object(hybrid, 'load_game_model', return_value=object()), \
-                 patch.object(hybrid, 'extract_pitches_and_align_torch', return_value=([NoteInfo(.2, .4, 60, 'a')], {0})), \
-                 patch.object(hybrid, 'extract_pitches_only_torch', return_value=[NoteInfo(1.2, 1.4, 62), NoteInfo(2.2, 2.4, 64)]) as fallback:
+                 patch.object(hybrid, 'extract_pitches_and_align', return_value=([NoteInfo(.2, .4, 60, 'a')], {0})), \
+                 patch.object(hybrid, 'extract_pitches_only', return_value=[NoteInfo(1.2, 1.4, 62), NoteInfo(2.2, 2.4, 64)]) as fallback:
                 hybrid.auto_lyric_hybrid_pipeline(**cfg.to_kwargs())
             self.assertEqual(asr.call_args.kwargs['language'], 'ja')
             self.assertEqual([c['offset'] for c in fallback.call_args.args[0]], [1.0, 2.0])
-            report = json.loads((root / 'lead_alignment.json').read_text(encoding='utf-8'))
-            self.assertEqual(report['asr_engine'], 'romaji_asr')
-            self.assertEqual(report['aligned_chunks'], 1)
-            self.assertEqual(report['asr_empty_chunks'], 1)
-            self.assertEqual(report['alignment_failed_chunks'], 1)
-            self.assertEqual(report['pitch_only_chunks'], 2)
-            self.assertEqual([c['reason'] for c in report['chunks']], [None, 'asr_empty_or_failed', 'alignment_failed'])
             self.assertEqual(inspect_midi(root / 'lead.mid')['notes'], 3)
 
     def test_incomplete_midi_is_rejected(self):

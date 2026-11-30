@@ -81,7 +81,7 @@ def get_ja_onnx_runtime(model_dir: str | Path | None = None):
             module = _load_runtime_module(resolved)
             runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=True)
         except Exception as e:
-            logger.warning(f"kashi-g2p-onnx runtime unavailable ({e}); using legacy Japanese G2P")
+            logger.warning(f"kashi-g2p-onnx runtime unavailable ({e}); Japanese reading model unavailable")
             return None
         logger.info(f"[JaG2P-ONNX] loaded from {resolved} ({runtime.provider_name})")
         _runtime = runtime

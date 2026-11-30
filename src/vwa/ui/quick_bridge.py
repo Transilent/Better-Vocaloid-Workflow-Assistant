@@ -950,11 +950,10 @@ class QuickBridge(QObject):
                  'BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(draft['roformer_device'], 'CUDA')
                  if separator == 'roformer' else tr('内置分离')]
         if draft['target'] != 'separation':
-            english = draft['language'] == 'en'
-            lines.append('Vocal2Midi ' + ('2.0' if english or draft['midi_backend'] == 'v2' else '1.0'))
+            lines.append('Vocal2Midi 2.0')
             if draft['recognize_lyrics']:
                 lines.append(tr(PROFILES[draft['language']].recognition_label))
-                lines.append('TiFA' if draft['alignment_engine'] == 'tifa' else 'HubertFA')
+                lines.append('TiFA')
         return {**plan, 'summary': ' · '.join(lines)}
 
     @Property(str, notify=selectionChanged)

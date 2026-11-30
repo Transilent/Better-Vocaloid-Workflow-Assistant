@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "python": "dependencies/vocal2midi/python/python.exe",
-  "vocal2midi": "dependencies/vocal2midi",
+  "vocal2midi": "dependencies/vocal2midi2",
   "ffmpeg": "dependencies/ffmpeg/ffmpeg.exe",
   "mdx_model": "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
   "mdx_metadata": "dependencies/models/mdx-model-data.json",
@@ -13,7 +13,6 @@
   "chorus_metadata": "models/mdx-model-data.json",
   "mdx_overlap": 0.5,
   "mdx_denoise": true,
-  "publish_browser_executable": "dependencies/browser/chrome/chrome.exe",
   "auto_restart_updates": true,
   "general": {
     "language": "zh_CN",

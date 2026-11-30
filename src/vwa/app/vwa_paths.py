@@ -16,7 +16,6 @@ TOOL_PATHS = (
     "mdx_metadata",
     "chorus_model",
     "chorus_metadata",
-    "publish_browser_executable",
 )
 
 

@@ -32,7 +32,7 @@ from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app.common import cancellation_requested
 from vwa.preparation.check_dependencies import validate as validate_dependencies
 from vwa.preparation.preparation_languages import (
-    LANGUAGES, PROFILES, QWEN_FEATURE, alignment_engine_for, DEFAULT_MIDI_BACKEND, validate_english_midi_options,
+    LANGUAGES, PROFILES, QWEN_FEATURE, DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, load_preparation_request,
 )
 from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
 
@@ -112,17 +112,11 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
             raise FileNotFoundError('参考音色组件尚未安装，请在“模型与组件”下载 WORLD 分析器。')
     if reference_mode not in ('local','netease') or subtitles_mode not in ('midi','netease'):
         raise ValueError('歌词或字幕匹配方式无效。')
-    if midi_backend is None:
-        midi_backend = DEFAULT_MIDI_BACKEND
-    if alignment_engine is None:
-        alignment_engine = alignment_engine_for({'midi_backend': midi_backend})
-    if midi_backend not in ('v1','v2') or alignment_engine not in ('hfa','tifa'):
-        raise ValueError('MIDI 引擎或歌词对齐引擎无效。')
+    if midi_backend not in (None, DEFAULT_MIDI_BACKEND) or alignment_engine not in (None, DEFAULT_ALIGNMENT_ENGINE):
+        raise ValueError('请选择当前支持的音符提取与歌词对齐方式。')
+    midi_backend, alignment_engine = DEFAULT_MIDI_BACKEND, DEFAULT_ALIGNMENT_ENGINE
     if language not in LANGUAGES:
         raise ValueError('歌词语言请选择中文、日语或英文。')
-    validate_english_midi_options(language, midi_backend)
-    if alignment_engine=='tifa' and midi_backend!='v2':
-        raise ValueError('TiFA 需要 Vocal2Midi 2.0 后端。')
     from vwa.preparation.workflow import validate_graph
     if workflow_graph is not None:
         end_stage = validate_graph(workflow_graph)
@@ -134,7 +128,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         if end_stage=='subtitles' and subtitles_mode!='midi':
             raise ValueError('自动字幕使用 MIDI 匹配；网易云时间轴请在字幕卡片中编辑并导出。')
     tools = load_config(resolve_paths=False)
-    tools['vocal2midi'] = 'dependencies/vocal2midi2' if midi_backend == 'v2' else 'dependencies/vocal2midi'
+    tools['vocal2midi'] = 'dependencies/vocal2midi2'
     for key, value in [('separation_device', separation_device), ('midi_device', midi_device)]:
         if value is not None:
             if value not in ('cpu', 'dml'):
@@ -236,7 +230,7 @@ def verified_download_reuse(previous, bv):
     from vwa.preparation.artifact_cache import valid_receipt
     previous = Path(previous)
     try:
-        request = json.loads((previous / 'request.json').read_text(encoding='utf-8-sig'))
+        request = load_preparation_request(previous)
         status = read_preparation_status(previous)
         if request.get('source_kind') != 'bilibili' or request.get('bv') != bv:
             return False
@@ -264,7 +258,7 @@ def reuse_download(previous, *, expected_bv=None, **options):
 
 def _reuse_download_locked(previous, **options):
     import shutil
-    old = json.loads((previous / "request.json").read_text(encoding="utf-8"))
+    old = load_preparation_request(previous)
     from vwa.state.task_store import read_json
     prior_steps = read_preparation_status(previous).get("steps")
     prior_steps = prior_steps if isinstance(prior_steps, dict) else {}
@@ -294,7 +288,7 @@ def _reuse_download_locked(previous, **options):
                 if not snapshot.is_file() or file_hash(snapshot) != binding:
                     raise ValueError('本地音乐与计划摘要不一致，请重新生成准备计划。')
     job = create_job(old.get("bv") or "", remember=False, **options)
-    new_request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+    new_request = load_preparation_request(job)
     if local:
         new_request["source_title"] = old["source_title"]
         atomic_json(job / "request.json", new_request)
@@ -1079,7 +1073,7 @@ def run(job, until=None, *, retry_cpu=False):
 def ensure_source_video(job):
     """Fetch media on demand for a metadata-only publication task."""
     job = app_path(job)
-    request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+    request = load_preparation_request(job)
     if request.get('source_kind') == 'local':
         raise ValueError('本地音乐任务没有原视频，请选择自选封面图片。')
     source=job/'video/source.mp4'
@@ -1123,7 +1117,7 @@ def _run(job, until):
     job = Path(job).resolve()
     from vwa.state.task_contract import read as read_contract, begin_stage, index_stage, fail_stage, reconcile
     read_contract(job)
-    request = json.loads((job / "request.json").read_text(encoding="utf-8"))
+    request = load_preparation_request(job)
     from vwa.state.progress_state import publish
     steps, target, until = planned_steps(request, until)
     enabled = {item[0] for item in steps}

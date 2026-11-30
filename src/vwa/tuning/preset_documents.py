@@ -17,7 +17,7 @@ import stat
 
 from vwa.app.common import native_path
 from vwa.tuning.style_patch import FORMAT as STYLE_FORMAT, RECIPE_CAPABILITY, StylePatch, recipe_reference
-from vwa.preparation.preparation_languages import LANGUAGES, validate_english_midi_options
+from vwa.preparation.preparation_languages import LANGUAGES
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
 
 MAX_DOCUMENT_BYTES = 256 * 1024
@@ -454,10 +454,6 @@ def validate_document(value, *, allow_builtin=False):
         except (ValueError, TypeError, KeyError) as error:
             _invalid('$.payload.graph', str(error))
         options = payload['options']
-        try:
-            validate_english_midi_options(options['language'], options['midi_backend'])
-        except ValueError as error:
-            _invalid('$.payload.options', str(error))
         if options['alignment_engine'] == 'tifa' and options['midi_backend'] != 'v2':
             _invalid('$.payload.options', 'TiFA 需要 v2 后端。')
         if options['separation_flow'] == 'independent' and options['voice_mode'] != 'roformer':

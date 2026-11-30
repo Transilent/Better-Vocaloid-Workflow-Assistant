@@ -170,12 +170,9 @@ try:
         QMetaObject.invokeMethod(item('preparationSourcesDialog'), 'close')
 
         bridge.setPreparationField('target', 'midi')
-        bridge.setPreparationField('midi_backend', 'v1')
-        bridge.setPreparationField('alignment_engine', 'tifa')
         sources.checkComponents()
         wait('missing prerequisite is reported without creating a task',
-             lambda: not sources.view['busy'] and any('Vocal2Midi 2.0' in issue for issue in sources.view['issues']))
-        bridge.setPreparationField('alignment_engine', 'hfa')
+             lambda: not sources.view['busy'] and any('TiFA' in issue for issue in sources.view['issues']))
         bridge.setPreparationField('voice_mode', 'single')
         bridge.setPreparationField('separator_model', 'dual')
         bridge.setPreparationField('target', 'separation')

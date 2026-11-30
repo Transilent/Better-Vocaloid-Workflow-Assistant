@@ -1319,7 +1319,7 @@ class QuickChorus(QObject):
 
     @Slot(str, result=bool)
     def alignmentReady(self, engine):
-        return engine in ('tifa', 'hubertfa') and alignment_ready(engine)
+        return alignment_ready(engine)
 
     @Slot(str)
     def setAlignmentEngine(self, engine):
@@ -1731,12 +1731,8 @@ class QuickChorus(QObject):
                 clip = SpeechClip(source, source.offset + spans[0][0] - .09,
                                   source.offset + spans[-1][1] + .10, lyric.language, lyric.text)
 
-                def has_vowels(_pair, results):
-                    return any(vowel_phone(label, lyric.language)
-                               for label, _, _ in results.get(clip.key, {}).get('phones', ()))
-
                 evidence, failure = phoneme_cache([(clip,)], known, cache, check, progress,
-                                                  project.alignment_engine, matches=has_vowels)
+                                                  project.alignment_engine)
                 result = evidence.get((clip.key,), {}).get(clip.key, {})
                 if not has_vowels((clip,), {clip.key: result}):
                     detail = failure or result.get('detail')

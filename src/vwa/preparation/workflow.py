@@ -31,9 +31,7 @@ def validate_options(options):
     from vwa.tuning.style_presets import PRESETS,detail_settings,technique_settings
     if not isinstance(options, dict):
         raise ValueError('预设参数格式无效。')
-    result = {key: options.get(key, value) for key, value in DEFAULT_OPTIONS.items()}
-    if result['midi_backend'] == 'v1' and 'alignment_engine' not in options:
-        result['alignment_engine'] = 'hfa'
+    result = effective_preparation_options({key: options.get(key, value) for key, value in DEFAULT_OPTIONS.items()})
     # Legacy presets encode disabled exports only as an empty format list.
     for kind in ('project', 'audio'):
         key = kind + '_export_enabled'
@@ -45,7 +43,6 @@ def validate_options(options):
                'zh_lyric_mode': ('hanzi', 'pinyin'), 'midi_steps': (8, 16, 32),
                'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'),
                'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml')}
-    choices.update(midi_backend=('v1','v2'),alignment_engine=('hfa','tifa'))
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))
     choices.update(separation_flow=('cascade','independent'),
                    performance_style=tuple(PRESETS),

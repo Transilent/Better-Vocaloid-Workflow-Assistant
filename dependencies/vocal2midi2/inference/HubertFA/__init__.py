@@ -1,1 +1,0 @@
-"""HubertFA vendored package."""

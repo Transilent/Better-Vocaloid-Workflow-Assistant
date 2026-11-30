@@ -148,7 +148,7 @@ def alignment_coverage(words, game):
 
 def retry_collapsed_alignment(model, directory, predictions, language, native_run,
                               cancel_checker=None, use_phoneme_g2p=False):
-    """Retry only suspicious local Chinese windows, using the loaded HFA model."""
+    """Retry only suspicious local Chinese windows, using the loaded TiFA model."""
     import logging
     from vwa.app.vwa_io import resilient_tempdir
     from pathlib import Path
@@ -242,9 +242,9 @@ def connect_phrase_notes(notes, syllables):
 
 
 def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_checker=None, audio_path=None):
-    """Re-align short phrases when HFA labels a measured sung vowel as SP.
+    """Re-align short phrases when TiFA labels a measured sung vowel as SP.
 
-    Uses existing recognized phonemes and the already loaded HFA model. It
+    Uses existing recognized phonemes and the already loaded TiFA model. It
     neither guesses lyric timing nor bridges an acoustically silent rest.
     """
     import numpy as np
@@ -904,7 +904,7 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
     return output, report
 
 
-def english_alignment_fallback(chunks, sr, outcome, unsupported):
+def english_alignment_fallback(chunks, sr, outcome):
     """Locate chunks with missing text or alignment in source-audio seconds."""
     from inference.API import game_api
 
@@ -912,19 +912,16 @@ def english_alignment_fallback(chunks, sr, outcome, unsupported):
     for index, chunk in enumerate(chunks):
         stem = f'chunk_{index}'
         prediction = outcome.pred_dict.get(stem)
-        if stem in unsupported:
-            reason = 'words_outside_dictionary'
-        elif not outcome.chars_dict.get(stem):
+        if not outcome.chars_dict.get(stem):
             reason = 'no_asr_text'
         elif not outcome.aligned or not prediction or not any(
                 game_api._find_word_nucleus_start(word, 'en') is not None for word in prediction[2]):
-            reason = 'no_hubertfa_alignment'
+            reason = 'no_tifa_alignment'
         else:
             continue
         start = float(chunk['offset'])
         fallback.append({'chunk': index, 'start': start,
-                         'end': start + len(chunk['waveform']) / sr, 'reason': reason,
-                         **({'words': unsupported[stem]} if stem in unsupported else {})})
+                         'end': start + len(chunk['waveform']) / sr, 'reason': reason})
     return fallback
 
 
@@ -932,18 +929,18 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
     global _state, _installed
     _state = {'language': language, 'audio': audio_path, 'report': report_path, 'syllables': [], 'unvoiced': [], 'tail_proposals': [],
               'reference':reference_text, 'alignment_retries': [], 'voiced_pause_retries': [],
-              'hfa_model':None, 'pitch_available':pitch_available, 'peer':peer,'write_pitch':False,
+              'alignment_retry':None, 'pitch_available':pitch_available, 'peer':peer,'write_pitch':False,
               'note_boundary_checks':[],'confirmed_boundaries':[],
-              'english_unsupported_words': {}, 'english_alignment': None}
+              'english_alignment': None}
     if _installed:
         return
-    from inference.API import game_api, hfa_api, lfa_api
+    from inference.API import game_api, lfa_api
     import inference.pipeline.auto_lyric_hybrid as hybrid
     import inference.pipeline.lyric_alignment as alignment
     native_boundaries = game_api.extract_vowel_boundaries
     native_stage, native_export = hybrid._run_game_stage, hybrid._export_outputs
     native_match = lfa_api.LyricMatcher.align_lyric_with_asr
-    native_hfa = alignment.run_hubert_fa
+    native_tifa = alignment.run_tifa_fa
     native_pitch = hybrid._extract_pitch_curve
 
     def extract_pitch(waveform,sr,**kwargs):
@@ -972,24 +969,22 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
             return japanese_boundaries(words, tokens, game_api)
         return native_boundaries(words, tokens, language)
 
-    def repairs(pred_dict, language='zh'):
-        for prediction in pred_dict.values():
-            if len(prediction) >= 3:
-                hfa_api._repair_short_word_boundaries(prediction[2], max_gap_sec=PAUSE_LIMIT)
-
     def stage(chunks, sr, ctx, outcome, *args, **kwargs):
         if ctx.fa_language == 'en' and outcome is not None:
-            fallback = english_alignment_fallback(chunks, sr, outcome, _state['english_unsupported_words'])
+            fallback = english_alignment_fallback(chunks, sr, outcome)
             for row in fallback:
                 outcome.pred_dict.pop(f"chunk_{row['chunk']}", None)
             _state['english_alignment'] = {
                 'chunks': len(chunks),
                 'fallback': fallback,
             }
-        if ctx.fa_language=='zh' and outcome and _state['hfa_model'] is not None:
+        if ctx.fa_language == 'zh' and outcome and _state['alignment_retry'] is not None:
             from vwa.analysis.pitch_accuracy import current_pitch
-            _state['voiced_pause_retries'] = retry_voiced_pauses(_state['hfa_model'],outcome,chunks,sr,current_pitch(),native_hfa,kwargs.get('cancel_checker'),_state['audio'])
-        _state['hfa_model'] = None; hybrid.free_memory()
+            model, infer = _state['alignment_retry']
+            _state['voiced_pause_retries'] = retry_voiced_pauses(
+                model, outcome, chunks, sr, current_pitch(), infer, kwargs.get('cancel_checker'), _state['audio'])
+        _state['alignment_retry'] = None
+        hybrid.free_memory()
         _state['syllables'] = syllables_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
         _state['unvoiced'] = unvoiced_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
         notes = native_stage(chunks, sr, ctx, outcome, *args, **kwargs)
@@ -1055,33 +1050,17 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
                 del model; hybrid.free_memory()
         return notes
 
-    def hfa(model, directory, language='zh', cancel_checker=None, use_phoneme_g2p=False):
-        _state['hfa_model']=model
-        unsupported = {}
-        if language == 'en' and not use_phoneme_g2p:
-            from vwa.preparation.preparation_languages import ENGLISH_DICTIONARY
+    def align(model, directory, language='zh', cancel_checker=None, **kwargs):
+        predictions, display = native_tifa(model, directory, language=language,
+                                           cancel_checker=cancel_checker, **kwargs)
+        if language == 'zh' and predictions:
+            def infer(model, folder, **options):
+                return native_tifa(model, folder, **options, **kwargs)[0]
 
-            with (model.vocab_folder / ENGLISH_DICTIONARY).open(encoding='utf-8') as stream:
-                vocabulary = {line.partition('\t')[0].strip() for line in stream}
-            labs = list(Path(directory).glob('chunk_*.lab'))
-            for lab in labs:
-                if cancel_checker and cancel_checker():
-                    raise InterruptedError('英文歌词对齐已取消。')
-                missing = sorted(set(lab.read_text(encoding='utf-8').split()) - vocabulary)
-                if missing:
-                    unsupported[lab.stem] = missing
-            _state['english_unsupported_words'] = unsupported
-            if labs and len(unsupported) == len(labs):
-                return {}
-        predictions = native_hfa(model, directory, language=language,
-            cancel_checker=cancel_checker, use_phoneme_g2p=use_phoneme_g2p)
-        for stem in unsupported:
-            # Skipped words have no valid time anchor. Keep pitch-only notes
-            # for this chunk instead of labelling that span with a neighbour.
-            predictions.pop(stem, None)
-        _state['alignment_retries'] = retry_collapsed_alignment(model, directory, predictions, language,
-            native_hfa, cancel_checker, use_phoneme_g2p)
-        return predictions
+            _state['alignment_retry'] = (model, infer)
+            _state['alignment_retries'] = retry_collapsed_alignment(
+                model, directory, predictions, language, infer, cancel_checker)
+        return predictions, display
 
     def export(notes, ctx, **kwargs):
         from vwa.app.common import atomic_json
@@ -1144,8 +1123,7 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
 
     game_api.extract_vowel_boundaries = boundaries
     lfa_api.LyricMatcher.align_lyric_with_asr = match
-    hfa_api._repair_pred_dict_short_words = repairs
     hybrid._run_game_stage, hybrid._export_outputs = stage, export
     hybrid._extract_pitch_curve = extract_pitch
-    alignment.run_hubert_fa = hfa
+    alignment.run_tifa_fa = align
     _installed = True

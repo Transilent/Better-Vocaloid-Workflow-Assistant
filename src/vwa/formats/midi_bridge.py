@@ -18,8 +18,8 @@ from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature,
 from vwa.app.common import cancellation_requested, inference_model_path
 from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
 from vwa.preparation.preparation_languages import (
-    HUBERTFA_MODEL, KASHI_G2P_ENGINE, KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL,
-    ROMAJI_MODEL, TIFA_MODEL, alignment_engine_for, lyric_output_mode,
+    KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL,
+    ROMAJI_MODEL, TIFA_MODEL, load_preparation_request, lyric_output_mode,
 )
 from vwa.app.v2m_runtime import configure
 
@@ -150,7 +150,7 @@ def run(job, voice="vocals", asr_session=None):
     if voice not in ("vocals", "lead", "backing"):
         raise ValueError("声部名称无效。")
     job = app_path(job)
-    request = json.loads((job / "request.json").read_text(encoding="utf-8"))
+    request = load_preparation_request(job)
     language = request["language"]
     recognize_lyrics = request.get('recognize_lyrics', True)
     reference_lyrics = (clean_lyrics(request.get('backing_lyrics' if voice == 'backing' else 'lyrics', ''),
@@ -217,7 +217,6 @@ def run(job, voice="vocals", asr_session=None):
         audio_path=str(job / "audio" / (voice + ".wav")),
         output_filename=voice + ".wav", output_dir=pending,
         game_model_dir=model("game_model", "experiments/GAME-1.0.3-medium-onnx"),
-        hfa_model_dir=model("hfa_model", HUBERTFA_MODEL),
         asr_model_path=model("asr_model", QWEN_MODEL),
         device=request["tools"].get("midi_device", "dml"), language=language,
         ts=[t0 + i * (1 - t0) / nsteps for i in range(nsteps)],
@@ -235,12 +234,10 @@ def run(job, voice="vocals", asr_session=None):
         phoneme_asr_model_path=model("phoneme_asr_model", ROMAJI_MODEL),
         cancel_checker=is_cancelled,
     )
-    alignment_engine = alignment_engine_for(request)
     config_values.update(
-        alignment_engine=alignment_engine, chinese_asr_engine='qwen', japanese_asr_engine='romaji',
-        japanese_g2p_engine=KASHI_G2P_ENGINE if alignment_engine == 'tifa' else 'pyopenjtalk',
+        chinese_asr_engine='qwen', japanese_asr_engine='romaji',
         tifa_model_path=str(root / TIFA_MODEL),
-        kashi_g2p_model_path=str(root / KASHI_G2P_MODEL) if alignment_engine == 'tifa' else '',
+        kashi_g2p_model_path=str(root / KASHI_G2P_MODEL),
     )
     if asr_session is not None:
         config_values['asr_session'] = asr_session
@@ -354,7 +351,7 @@ def run(job, voice="vocals", asr_session=None):
 def run_many(job, voices):
     """Reuse sequential native sessions for one job; never issue concurrent DML Run calls."""
     import time
-    request = json.loads((app_path(job) / 'request.json').read_text(encoding='utf-8'))
+    request = load_preparation_request(app_path(job))
     root = Path(resolve_tools(request['tools'])['vocal2midi'])
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])

@@ -71,7 +71,6 @@ MINIMUM_WORKFLOW_FILES = (
     "dependencies/ffmpeg/ffmpeg.exe",
     "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
     "dependencies/models/mdx-model-data.json",
-    "dependencies/vocal2midi/settings/vocal2midi.ini",
     "dependencies/vocal2midi2/backend-version.json",
     "dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx",
     "dependencies/vocal2midi2/application/pipeline.py",
@@ -81,7 +80,8 @@ MINIMUM_WORKFLOW_FILES = (
     "models/mdx-model-data.json",
 )
 MINIMUM_WORKFLOW_PREFIXES = (
-    "dependencies/vocal2midi/experiments/1218_hfa_model_new_dict/",
+    "dependencies/vocal2midi2/models/tifa-1.0-onnx/",
+    "dependencies/vocal2midi2/models/kashi-g2p-onnx/",
     "dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/",
 )
 
@@ -201,7 +201,8 @@ def resource_feature(relative: str) -> str:
         return "chinese"
     if "/experiments/romajiASR/" in relative:
         return "japanese"
-    if "/experiments/1218_hfa_model_new_dict/" in relative:
+    if relative.startswith(("dependencies/vocal2midi2/models/tifa-1.0-onnx/",
+                            "dependencies/vocal2midi2/models/kashi-g2p-onnx/")):
         return "alignment"
     if "/experiments/RMVPE/" in relative:
         return "pitch"
@@ -405,8 +406,8 @@ def workflow_resource_summary(plan: WorkflowResourcePlan):
             and has_file("dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx")
             and has_file("dependencies/vocal2midi2/application/pipeline.py")
         ),
-        "hfa_alignment": has_prefix(
-            "dependencies/vocal2midi/experiments/1218_hfa_model_new_dict/"
+        "tifa_alignment": has_prefix(
+            "dependencies/vocal2midi2/models/tifa-1.0-onnx/"
         ),
         "chinese_qwen_lyrics": any(entry.feature == "chinese" for entry in plan.entries),
         "japanese_romaji_lyrics": any(entry.feature == "japanese" for entry in plan.entries),
@@ -419,7 +420,7 @@ def workflow_resource_summary(plan: WorkflowResourcePlan):
     return {
         "profile": plan.profile,
         "selection": (
-            "local import, separation, MIDI, HFA alignment, RMVPE pitch, and SVP conversion"
+            "local import, separation, MIDI, TiFA alignment, RMVPE pitch, and SVP conversion"
             if plan.profile == "workflow-core"
             else "all manifest resources except Qt5 UI and installer tooling"
         ),

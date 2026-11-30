@@ -266,20 +266,16 @@ def inference_inputs(job, request, voice):
     pitch = bool(request.get('export_pitch') and request.get('project_formats'))
     analyze_pitch = pitch or (backend / 'backend-version.json').is_file()
     from vwa.preparation.preparation_languages import (
-        HUBERTFA_MODEL, KASHI_G2P_MODEL, PROFILES, TIFA_MODEL, alignment_engine_for, lyric_output_mode,
+        DEFAULT_ALIGNMENT_ENGINE, KASHI_G2P_MODEL, PROFILES, TIFA_MODEL, lyric_output_mode,
     )
     language = request['language']
-    alignment = alignment_engine_for(request)
     models = {'game_model': 'experiments/GAME-1.0.3-medium-onnx'}
     alignment_models = {}
     if recognize:
         profile = PROFILES[language]
-        if alignment == 'tifa':
-            alignment_models['tifa_model'] = backend / TIFA_MODEL
-            if language == 'ja':
-                alignment_models['kashi_g2p_model'] = backend / KASHI_G2P_MODEL
-        else:
-            models['hfa_model'] = HUBERTFA_MODEL
+        alignment_models['tifa_model'] = backend / TIFA_MODEL
+        if language == 'ja':
+            alignment_models['kashi_g2p_model'] = backend / KASHI_G2P_MODEL
         models[profile.asr_settings_key] = profile.asr_model
     if analyze_pitch:
         models['rmvpe_model'] = 'experiments/RMVPE/rmvpe.onnx'
@@ -307,7 +303,7 @@ def inference_inputs(job, request, voice):
             'lyrics': request.get('backing_lyrics', '') if voice == 'backing' else request.get('lyrics', ''),
             'lyric_mode': lyric_output_mode(request, settings.get),
             'native_project': bool(request.get('project_formats')), 'pitch': pitch,
-            'alignment': alignment, 'models': identities, 'code': code,
+            'alignment': DEFAULT_ALIGNMENT_ENGINE, 'models': identities, 'code': code,
             'parameters': effective, 'device': tools.get('midi_device', 'dml'), 'adapter': tools.get('dml_adapter', 'auto')}
 
 

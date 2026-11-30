@@ -1,8 +1,4 @@
-"""Lyric-alignment stage: phoneme/text ASR followed by HubertFA alignment.
-
-Owns the temporary chunk wav/.lab file protocol shared with the HFA stage;
-nothing outside this module reads those files.
-"""
+"""Recognize lyrics and align the text against each audio chunk with TiFA."""
 from __future__ import annotations
 
 import logging
@@ -15,7 +11,6 @@ from inference.API.asr_api import (
     batch_transcribe_pinyin_asr,
     batch_transcribe_romaji_asr,
 )
-from inference.API.hfa_api import load_hfa_model, run_hubert_fa, export_hfa_artifacts
 from inference.TiFA.aligner import run_tifa_fa
 from inference.TiFA.runtime import load_tifa_model
 from inference.TiFA.textgrid import save_textgrids as export_textgrids
@@ -65,7 +60,7 @@ def run_qwen_asr_and_fa(
     kashi_g2p_model_path="",
 ):
     """
-    Runs ASR using the Qwen runtime with batching and prepares .lab files for HubertFA.
+    Runs ASR using the Qwen runtime with batching and prepares .lab files for forced alignment.
     """
     all_results, chunk_indices = batch_transcribe_asr(
         chunks,
@@ -220,8 +215,7 @@ def _export_chunk_wavs_from_temp(
 ) -> None:
     """Copy the stage's chunk_N.wav files out under the {key}_{idx:03d} naming.
 
-    Mirrors the WAV half of hfa_api.export_hfa_artifacts so the chunks switch
-    yields the same per-chunk WAV + TextGrid pairs on the TiFA path.
+    The chunks option yields per-chunk WAV and matching TextGrid pairs.
     """
     import shutil
 
@@ -242,9 +236,7 @@ def _run_lyric_alignment(
     matcher,
     *,
     asr_model_path,
-    hfa_model_dir,
     tifa_model_path,
-    alignment_engine,
     phoneme_asr_model_path,
     pinyin_asr_model_path,
     japanese_asr_engine,
@@ -254,7 +246,7 @@ def _run_lyric_alignment(
     asr_session,
     cancel_checker,
 ) -> _AlignmentOutcome:
-    """Stages 1+2: phoneme/text ASR followed by forced alignment (HFA or TiFA).
+    """Stages 1+2: phoneme/text ASR followed by forced alignment (TiFA).
 
     Owns the temporary directory holding the chunk wavs and .lab files;
     nothing outside this stage reads them.
@@ -340,115 +332,66 @@ def _run_lyric_alignment(
         free_memory()
 
         if aligned:
-            use_tifa = str(alignment_engine or "").strip().lower() == "tifa" or ctx.language == "yue"
-            if use_tifa:
-                logger.info("\n--- Stage 2/3: Loading TiFA model ---")
-                tifa_model = load_tifa_model(tifa_model_path, device=ctx.device)
-                try:
-                    _check_cancel()
-                    logger.info("------------------------------------------\n")
-
-                    # fa_language, not language: the G2P chain filters its
-                    # converters by this tag, and 'zh-pinyin' matches none of
-                    # the zh converters (every chunk would fall to passthrough).
-                    pred_dict, tifa_display = run_tifa_fa(
-                        tifa_model,
-                        temp_dir_path,
-                        language=ctx.fa_language,
-                        cancel_checker=cancel_checker,
-                        japanese_g2p_engine=japanese_g2p_engine,
-                        kashi_g2p_model_dir=kashi_g2p_model_path,
-                    )
-                finally:
-                    # Cached in load_tifa_model for reuse across runs; per-song
-                    # DirectML session teardown access-violates onnxruntime on
-                    # the next song.
-                    free_memory()
-            else:
-                logger.info("\n--- Stage 2/3: Loading HubertFA model ---")
-                hfa_model = load_hfa_model(hfa_model_dir, device=ctx.device)
-                try:
-                    _check_cancel()
-                    logger.info("------------------------------------------\n")
-
-                    pred_dict = run_hubert_fa(
-                        hfa_model,
-                        temp_dir_path,
-                        language=ctx.fa_language,
-                        cancel_checker=cancel_checker,
-                    )
-                    _check_cancel()
-                    if not pred_dict:
-                        logger.warning(
-                            "[Warning] HFA did not produce alignment for any chunk; "
-                            "falling back to GAME pitch-only extraction."
-                        )
-                        aligned = False
-                    else:
-                        missing_hfa = sorted(set(chars_dict) - set(pred_dict))
-                        if missing_hfa:
-                            preview = ", ".join(missing_hfa[:8])
-                            suffix = " ..." if len(missing_hfa) > 8 else ""
-                            logger.warning(
-                                f"[Warning] HFA missing {len(missing_hfa)} chunk(s) "
-                                f"({preview}{suffix}); those chunks will use pitch-only fallback."
-                            )
-
-                        export_hfa_artifacts(
-                            chunks,
-                            temp_dir_path,
-                            hfa_model,
-                            ctx.output_key,
-                            ctx.output_dir,
-                            ctx.output_formats,
-                            cancel_checker=cancel_checker,
-                        )
-                finally:
-                    # Cached in load_hfa_model for reuse across runs; per-song
-                    # DirectML session teardown access-violates onnxruntime on
-                    # the next song.
-                    free_memory()
-            if use_tifa:
+            logger.info("\n--- Stage 2/3: Loading TiFA model ---")
+            tifa_model = load_tifa_model(tifa_model_path, device=ctx.device)
+            try:
                 _check_cancel()
-                if not pred_dict:
-                    logger.warning(
-                        "[Warning] TiFA did not produce alignment for any chunk; "
-                        "falling back to GAME pitch-only extraction."
+                logger.info("------------------------------------------\n")
+
+                # fa_language, not language: the G2P chain filters its
+                # converters by this tag, and 'zh-pinyin' matches none of
+                # the zh converters (every chunk would fall to passthrough).
+                pred_dict, tifa_display = run_tifa_fa(
+                    tifa_model,
+                    temp_dir_path,
+                    language=ctx.fa_language,
+                    cancel_checker=cancel_checker,
+                    kashi_g2p_model_dir=kashi_g2p_model_path,
+                )
+            finally:
+                # Cached in load_tifa_model for reuse across runs; per-song
+                # DirectML session teardown access-violates onnxruntime on
+                # the next song.
+                free_memory()
+            _check_cancel()
+            if not pred_dict:
+                logger.warning(
+                    "[Warning] TiFA did not produce alignment for any chunk; "
+                    "falling back to GAME pitch-only extraction."
+                )
+                aligned = False
+            else:
+                # TiFA words are mora-level for ja: use its own romaji/kana
+                # display tokens so every aligned word gets a lyric (the
+                # lfa ja display cannot tokenize unspaced kanji text).
+                for stem, pairs in tifa_display.items():
+                    if ctx.lyric_output_mode == "kana":
+                        tokens = [kana for _romaji, kana in pairs if kana]
+                    else:
+                        tokens = [romaji for romaji, _kana in pairs]
+                    if tokens:
+                        chars_dict[stem] = tokens
+                # the chunks switch yields per-chunk WAV + TextGrid pairs.
+                export_chunks = "chunks" in ctx.output_format_set
+                export_textgrid = ("textgrid" in ctx.output_format_set) or export_chunks
+                if export_textgrid:
+                    # Pass the stem-keyed mapping so each TextGrid is named
+                    # by its real chunk index and pairs with the matching
+                    # {output_key}_NNN.wav (pred_dict is in rglob order, not
+                    # positionally aligned to the numeric chunk indices).
+                    export_textgrids(
+                        pred_dict,
+                        ctx.output_dir,
+                        ctx.output_key,
+                        cancel_checker=cancel_checker,
                     )
-                    aligned = False
-                else:
-                    # TiFA words are mora-level for ja: use its own romaji/kana
-                    # display tokens so every aligned word gets a lyric (the
-                    # lfa ja display cannot tokenize unspaced kanji text).
-                    for stem, pairs in tifa_display.items():
-                        if ctx.lyric_output_mode == "kana":
-                            tokens = [kana for _romaji, kana in pairs if kana]
-                        else:
-                            tokens = [romaji for romaji, _kana in pairs]
-                        if tokens:
-                            chars_dict[stem] = tokens
-                    # Same chunks-switch contract as export_hfa_artifacts:
-                    # the chunks switch yields per-chunk WAV + TextGrid pairs.
-                    export_chunks = "chunks" in ctx.output_format_set
-                    export_textgrid = ("textgrid" in ctx.output_format_set) or export_chunks
-                    if export_textgrid:
-                        # Pass the stem-keyed mapping so each TextGrid is named
-                        # by its real chunk index and pairs with the matching
-                        # {output_key}_NNN.wav (pred_dict is in rglob order, not
-                        # positionally aligned to the numeric chunk indices).
-                        export_textgrids(
-                            pred_dict,
-                            ctx.output_dir,
-                            ctx.output_key,
-                            cancel_checker=cancel_checker,
-                        )
-                    if export_chunks:
-                        _export_chunk_wavs_from_temp(
-                            temp_dir_path,
-                            len(chunks),
-                            ctx.output_key,
-                            ctx.output_dir,
-                            cancel_checker=cancel_checker,
-                        )
+                if export_chunks:
+                    _export_chunk_wavs_from_temp(
+                        temp_dir_path,
+                        len(chunks),
+                        ctx.output_key,
+                        ctx.output_dir,
+                        cancel_checker=cancel_checker,
+                    )
 
     return _AlignmentOutcome(chars_dict=chars_dict, pred_dict=pred_dict, chunk_logs=chunk_logs, aligned=aligned)

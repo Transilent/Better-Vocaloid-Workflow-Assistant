@@ -362,12 +362,12 @@ def extract_pitches_and_align(
             raise InterruptedError("GAME task cancelled")
         stem = f"chunk_{chunk_idx}"
         if stem not in pred_dict:
-            logger.warning(f"[Warning] {stem}: missing HFA prediction; skipping lyric-aligned GAME for this chunk.")
+            logger.warning(f"[Warning] {stem}: missing TiFA prediction; skipping lyric-aligned GAME for this chunk.")
             continue
 
         _, _, result_word = pred_dict[stem]
         if not result_word:
-            logger.warning(f"[Warning] {stem}: empty HFA word result; skipping lyric-aligned GAME for this chunk.")
+            logger.warning(f"[Warning] {stem}: empty TiFA word result; skipping lyric-aligned GAME for this chunk.")
             continue
 
         word_durs, word_vuvs, lyrics = extract_vowel_boundaries(

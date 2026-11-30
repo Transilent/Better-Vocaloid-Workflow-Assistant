@@ -32,12 +32,12 @@ def configure_llama_layout(llama, source):
 
 def validate_backend_contract():
     """Fail before inference if a runtime update removes a required hook."""
-    from inference.API import game_api, hfa_api, lfa_api, rmvpe_api, ustx_api
+    from inference.API import game_api, lfa_api, rmvpe_api, ustx_api
     import inference.pipeline.auto_lyric_hybrid as hybrid
     import inference.pipeline.lyric_alignment as alignment
     required = [(game_api, name) for name in ('extract_vowel_boundaries', '_find_word_nucleus_start')]
     required += [(hybrid, name) for name in ('_run_game_stage', '_export_outputs')]
-    required += [(hfa_api, '_repair_short_word_boundaries'), (alignment, 'run_hubert_fa'),
+    required += [(alignment, 'run_tifa_fa'),
                  (lfa_api.LyricMatcher, 'align_lyric_with_asr'),
                  (rmvpe_api.RmvpeTranscriber, 'infer'), (ustx_api, '_build_pitd_curve')]
     missing = [name for module, name in required if not callable(getattr(module, name, None))]

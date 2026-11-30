@@ -71,9 +71,6 @@ def application_copy(source, parent, *, include_runtime=True):
         if not include_runtime:
             for rel_dep in (
                 'dependencies/manifest.json',
-                'dependencies/vocal2midi/inference/__init__.py',
-                'dependencies/vocal2midi/inference/device_utils.py',
-                'dependencies/vocal2midi/inference/API/rmvpe_api.py',
                 'dependencies/vocal2midi2/inference/__init__.py',
                 'dependencies/vocal2midi2/inference/device_utils.py',
                 'dependencies/vocal2midi2/inference/API/rmvpe_api.py',

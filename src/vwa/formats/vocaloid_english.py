@@ -6,10 +6,10 @@ from pathlib import Path
 import re
 
 from vwa.app.common import ROOT, native_path
-from vwa.preparation.preparation_languages import ENGLISH_DICTIONARY, HUBERTFA_MODEL, lyric_continuation, normalize_english_punctuation
+from vwa.preparation.preparation_languages import ENGLISH_DICTIONARY, TIFA_MODEL, lyric_continuation, normalize_english_punctuation
 
 
-DICTIONARY_PATH = Path('dependencies/vocal2midi') / HUBERTFA_MODEL / ENGLISH_DICTIONARY
+DICTIONARY_PATH = Path('dependencies/vocal2midi2') / TIFA_MODEL / 'dictionaries' / ENGLISH_DICTIONARY
 _VOWELS = {
     'aa': 'Q', 'ae': '{', 'ah': 'V', 'ao': 'O:', 'aw': 'aU', 'ax': '@', 'ay': 'aI',
     'eh': 'e', 'er': '@r', 'ey': 'eI', 'ih': 'I', 'iy': 'i:', 'ow': '@U', 'oy': 'OI',
@@ -81,6 +81,9 @@ def resolve_dictionary_path() -> Path | None:
     explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
     if explicit:
         candidates.append(Path(explicit).parent.parent / DICTIONARY_PATH)
+    test_backend = os.environ.get('VWA_TEST_V2M_ROOT') if os.environ.get('BVWA_TESTING') == '1' else None
+    if test_backend:
+        candidates.append(Path(test_backend) / TIFA_MODEL / 'dictionaries' / ENGLISH_DICTIONARY)
     for path in candidates:
         if path.is_file():
             return path

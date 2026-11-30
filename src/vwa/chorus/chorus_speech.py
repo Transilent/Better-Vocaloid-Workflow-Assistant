@@ -1,9 +1,7 @@
 """Local singing transcription and forced-alignment adapters."""
 from dataclasses import dataclass
-from functools import lru_cache
 import json
 from pathlib import Path
-import re
 import sys
 import unicodedata
 
@@ -18,40 +16,33 @@ TIFA_FILES = (
     'score.onnx', 'select.onnx', 'model.onnx', 'dictionaries/japanese_dict_full.txt',
     'dictionaries/ds-zh-pinyin-lite.txt', 'dictionaries/ds_cmudict-07b.txt',
 )
-ALIGNER_LABELS = {'tifa': 'TiFA', 'hubertfa': 'HubertFA'}
+ALIGNER_LABEL = 'TiFA'
 
 
-def _alignment_files(engine):
+def _alignment_files():
     from vwa.app.common import ROOT
 
-    if engine == 'tifa':
-        return ROOT / 'dependencies/vocal2midi2/models/tifa-1.0-onnx', TIFA_FILES
-    return ROOT / 'dependencies/vocal2midi/experiments/1218_hfa_model_new_dict', ('model.onnx',)
+    return ROOT / 'dependencies/vocal2midi2/models/tifa-1.0-onnx', TIFA_FILES
 
 
 def alignment_ready(engine):
-    folder, names = _alignment_files(engine)
-    return all((folder / name).is_file() for name in names)
-
-
-def preferred_alignment(selection):
-    if selection not in ALIGNMENT_ENGINES:
-        raise ValueError('唱段对齐引擎无效。')
-    return ('tifa' if alignment_ready('tifa') else 'hubertfa') if selection == 'auto' else selection
+    folder, names = _alignment_files()
+    return engine == 'tifa' and all((folder / name).is_file() for name in names)
 
 
 def alignment_source(selection):
-    """Resolve automatic mode and stamp the files backing cached boundaries."""
-    engine = preferred_alignment(selection)
-    folder, names = _alignment_files(engine)
+    """Stamp the files backing cached boundaries."""
+    if selection not in ALIGNMENT_ENGINES:
+        raise ValueError('唱段对齐引擎无效。')
+    folder, names = _alignment_files()
     stamps = []
     for name in names:
         try:
             info = (folder / name).stat()
         except FileNotFoundError:
-            raise FileNotFoundError(f'{ALIGNER_LABELS[engine]} 模型不完整，请检查 {folder.name}。') from None
+            raise FileNotFoundError(f'{ALIGNER_LABEL} 模型不完整，请检查 {folder.name}。') from None
         stamps.append((info.st_size, info.st_mtime_ns))
-    return engine, folder, tuple(stamps)
+    return 'tifa', folder, tuple(stamps)
 
 
 @dataclass(frozen=True)
@@ -106,7 +97,7 @@ def speech_batch(clips, operation, cache, check, progress, *, aligner='auto', so
     if operation == 'phones':
         engine, model, _ = source or alignment_source(aligner)
         spec.update(engine=engine, model=str(model))
-        label = f'{ALIGNER_LABELS[engine]} · 提取音素'
+        label = f'{ALIGNER_LABEL} · 提取音素'
     else:
         label = '识别歌词'
     with model_batch(__file__, spec, cache, check, progress, [f'{label} · {clip.track.name}' for clip in clips],
@@ -144,32 +135,6 @@ def _read_clip(row, path, rate, *, subtype='FLOAT'):
     return True
 
 
-@lru_cache(maxsize=4)
-def _g2p(language, runtime):
-    if language == 'ja':
-        from inference.LyricFA.tools.JaG2p import JaG2p
-
-        kashi = runtime / 'models/kashi-g2p-onnx'
-        engine = 'kashi-g2p-onnx' if (kashi / 'model.onnx').is_file() else 'pyopenjtalk'
-        return JaG2p(engine=engine, model_dir=kashi if engine == 'kashi-g2p-onnx' else None)
-    if language in ('zh', 'yue'):
-        from inference.LyricFA.tools.ZhG2p import ZhG2p
-
-        return ZhG2p('mandarin' if language == 'zh' else 'cantonese')
-    return None
-
-
-def _lab(text, language, runtime):
-    # The dictionary-ready romaji/pinyin spelling can be edited directly.
-    text = unicodedata.normalize('NFKC', text)
-    if re.fullmatch(r"[a-zA-Z0-9'\s-]+", text):
-        return ' '.join(text.lower().split())
-    engine = _g2p(language, runtime)
-    if engine:
-        return engine.convert(text, include_tone=False, convert_number=True)
-    return ' '.join(re.findall(r"[a-z]+(?:['-][a-z]+)*", text.casefold().replace('’', "'")))
-
-
 def _phones(words):
     excluded = {'sp', 'sil', 'pau', 'ap', 'ep', 'gs', 'br'}
     return [[phone.text, round(phone.start, 6), round(phone.end, 6)] for word in words
@@ -177,36 +142,17 @@ def _phones(words):
 
 
 def _align(request, runtime):
-    engine = request['engine']
-    route = ALIGNER_LABELS[engine]
+    from inference.TiFA.aligner import run_tifa_fa
+    from inference.TiFA.g2p_pipeline import build_g2p_pipeline
+    from inference.TiFA.runtime import load_tifa_model
+
+    route = ALIGNER_LABEL
     model_dir = Path(request['model'])
     folder = Path(request['folder'])
-    if engine == 'tifa':
-        from inference.TiFA.aligner import run_tifa_fa
-        from inference.TiFA.g2p_pipeline import build_g2p_pipeline
-        from inference.TiFA.runtime import load_tifa_model
-
-        model = load_tifa_model(model_dir, device='cpu')
-        kashi = runtime / 'models/kashi-g2p-onnx'
-        pipeline = build_g2p_pipeline(model_dir, 'kashi-g2p-onnx' if (kashi / 'model.onnx').is_file()
-                                      else 'pyopenjtalk', kashi)
-        rate = model.samplerate
-
-        def infer(wav, language, text):
-            wav.with_suffix('.txt').write_text(text, encoding='utf-8')
-            found, _ = run_tifa_fa(model, wav.parent, language=language, g2p_pipeline=pipeline)
-            return found
-    else:
-        from inference.API.hfa_api import load_hfa_model, run_hubert_fa
-
-        model = load_hfa_model(model_dir, device='cpu')
-        rate = 44100
-
-        def infer(wav, language, text):
-            if language == 'yue':
-                return {}
-            wav.with_suffix('.lab').write_text(_lab(text, language, runtime), encoding='utf-8')
-            return run_hubert_fa(model, wav.parent, language=language)
+    model = load_tifa_model(model_dir, device='cpu')
+    kashi = runtime / 'models/kashi-g2p-onnx'
+    pipeline = build_g2p_pipeline(model_dir, kashi)
+    rate = model.samplerate
 
     for index, row in enumerate(request['clips']):
         (folder / 'progress.txt').write_text(str(index), encoding='utf-8')
@@ -217,7 +163,8 @@ def _align(request, runtime):
             if not _read_clip(row, wav, rate):
                 yield {'route': route, 'phones': [], 'detail': '唱段没有有效录音'}
                 continue
-            found = infer(wav, row['lang'], row['text'])
+            wav.with_suffix('.txt').write_text(row['text'], encoding='utf-8')
+            found, _ = run_tifa_fa(model, wav.parent, language=row['lang'], g2p_pipeline=pipeline)
             phones = _phones(found[wav.stem][2]) if wav.stem in found else []
             yield {'route': route, 'phones': phones,
                    'detail': '' if phones else f'{route} 未从歌词取得可用音素边界'}

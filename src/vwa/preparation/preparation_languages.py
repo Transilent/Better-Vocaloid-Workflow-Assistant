@@ -12,14 +12,12 @@ QWEN_FEATURE = 'chinese'  # Persisted component ID used by existing downloads.
 QWEN_TITLE = '中文 / 英文歌词识别'
 QWEN_MODEL = 'experiments/Qwen3-ASR-1.7B-dml'
 ROMAJI_MODEL = 'experiments/romajiASR'
-HUBERTFA_MODEL = 'experiments/1218_hfa_model_new_dict'
 DEFAULT_MIDI_BACKEND = 'v2'
 DEFAULT_ALIGNMENT_ENGINE = 'tifa'
 TIFA_MODEL = 'models/tifa-1.0-onnx'
 KASHI_G2P_MODEL = 'models/kashi-g2p-onnx'
 KASHI_G2P_ENGINE = 'kashi-g2p-onnx'
 ENGLISH_DICTIONARY = 'ds_cmudict-07b.txt'
-ENGLISH_ENGINE_HINT = '英文使用 Vocal2Midi 2.0。'
 _ENGLISH_JOINERS = str.maketrans('‘’‐‑', "''--")
 
 
@@ -39,23 +37,26 @@ PROFILES = {
 }
 
 
-def alignment_engine_for(options):
-    # Saved tasks normally contain an explicit engine. Legacy implicit v1
-    # requests continue to use HubertFA.
-    return options.get('alignment_engine', DEFAULT_ALIGNMENT_ENGINE
-                       if options.get('midi_backend') == DEFAULT_MIDI_BACKEND else 'hfa')
+def normalize_preparation_request(request):
+    """Upgrade historical preparation options for execution without writing the request."""
+    tools = dict(request.get('tools', {}))
+    configured = str(tools.get('vocal2midi', '')).replace('\\', '/').rstrip('/')
+    if not configured or configured.rsplit('/', 1)[-1].casefold() == 'vocal2midi':
+        tools['vocal2midi'] = 'dependencies/vocal2midi2'
+    return {**request, 'midi_backend': DEFAULT_MIDI_BACKEND,
+            'alignment_engine': DEFAULT_ALIGNMENT_ENGINE, 'tools': tools}
 
 
-def validate_english_midi_options(language, backend):
-    if language == 'en' and backend not in (None, DEFAULT_MIDI_BACKEND):
-        raise ValueError(ENGLISH_ENGINE_HINT)
+def load_preparation_request(job):
+    import json
+    from pathlib import Path
+
+    request = json.loads((Path(job) / 'request.json').read_text(encoding='utf-8-sig'))
+    return normalize_preparation_request(request)
 
 
 def effective_preparation_options(options):
-    """Select the English recognition engines without overwriting export preferences."""
-    if options['language'] != 'en':
-        return options
-    return {**options, 'midi_backend': DEFAULT_MIDI_BACKEND}
+    return {**options, 'midi_backend': DEFAULT_MIDI_BACKEND, 'alignment_engine': DEFAULT_ALIGNMENT_ENGINE}
 
 
 def normalize_english_punctuation(text):

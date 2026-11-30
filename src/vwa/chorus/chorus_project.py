@@ -15,7 +15,7 @@ VARIANTS = ('original', 'timing', 'pitch', 'processed')
 SYLLABLE_GAIN = 'syllable_gain'
 SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.ufdata')
 LYRIC_LANGUAGES = ('ja', 'zh', 'en', 'yue')
-ALIGNMENT_ENGINES = ('auto', 'tifa', 'hubertfa')
+ALIGNMENT_ENGINES = ('auto', 'tifa')
 PITCH_ENGINES = ('auto', 'signalsmith', 'vwa', 'r3')
 NOTE_EDIT_KINDS = ('split', 'merge')
 SCORE_SOURCE_KINDS = ('external', 'preparation_draft')
@@ -281,7 +281,7 @@ class ChorusProject:
     guide: str = ''
     phrases: tuple = ()
     edits: tuple = ()
-    alignment_engine: str = 'auto'
+    alignment_engine: str = 'tifa'
     ensemble_language: str = 'ja'
     pitch_engine: str = 'auto'
     note_edits: tuple = ()
@@ -455,6 +455,8 @@ class ChorusProject:
         if not 8000 <= rate <= 384000:
             raise ValueError('工程采样率无效。')
         engine = data.get('alignment_engine', 'auto')
+        if engine in ('auto', 'hubertfa', 'hfa'):
+            engine = 'tifa'
         if engine not in ALIGNMENT_ENGINES:
             raise ValueError('唱段对齐引擎无效。')
         language = data.get('ensemble_language', 'ja')

@@ -24,7 +24,7 @@ _CHOICES = {
     'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'),
     'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'), 'separation_flow': ('cascade', 'independent'),
     'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml'),
-    'midi_backend': ('v1', 'v2'), 'alignment_engine': ('hfa', 'tifa'), 'midi_steps': (8, 16, 32),
+    'midi_steps': (8, 16, 32),
     'reference_mode': ('local', 'netease'),
 }
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
@@ -414,16 +414,12 @@ def selected_component_issues(draft):
         from vwa.app.feature_components import status
         if not status(QWEN_FEATURE)['ready']:
             issues.append(QWEN_MISSING_GUIDANCE)
-    effective = effective_preparation_options(data)
-    if effective['alignment_engine'] == 'tifa':
-        models = ROOT / 'dependencies/vocal2midi2'
-        if effective['midi_backend'] != 'v2':
-            issues.append('TiFA 需要 Vocal2Midi 2.0；也可以切回 HubertFA。')
-        elif not (models / TIFA_MODEL / 'model.onnx').is_file():
-            issues.append('TiFA 模型尚未安装。请安装模型，或切回 HubertFA。')
-        elif effective['language'] == 'ja' and not all(
-                (models / KASHI_G2P_MODEL / name).is_file() for name in ('model.onnx', 'lexicon.txz')):
-            issues.append('日语读音模型尚未安装。请在“模型与组件”检查本机文件。')
+    models = ROOT / 'dependencies/vocal2midi2'
+    if not (models / TIFA_MODEL / 'model.onnx').is_file():
+        issues.append('TiFA 模型尚未安装，请在“模型与组件”检查本机文件。')
+    if data['language'] == 'ja' and not all(
+            (models / KASHI_G2P_MODEL / name).is_file() for name in ('model.onnx', 'lexicon.txz')):
+        issues.append('日语读音模型尚未安装，请在“模型与组件”检查本机文件。')
     return issues
 
 

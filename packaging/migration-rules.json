@@ -32,8 +32,7 @@
       "mdx_model",
       "mdx_metadata",
       "chorus_model",
-      "chorus_metadata",
-      "publish_browser_executable"
+      "chorus_metadata"
     ],
     "rewrite_mode": "source_rooted_absolute_paths",
     "relative_prefix": "@/"

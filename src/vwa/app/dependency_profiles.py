@@ -3,23 +3,21 @@ from pathlib import Path
 
 from vwa.app.common import ROOT, dependency_manifest
 from vwa.preparation.preparation_languages import (
-    HUBERTFA_MODEL, KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
-    ROMAJI_MODEL, TIFA_MODEL, alignment_engine_for,
+    KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
+    ROMAJI_MODEL, TIFA_MODEL,
 )
 
 from vwa import APP_ROOT as PACKAGE_ROOT
 
-LABELS = {'core': '基础运行库', 'midi': 'MIDI 提取', 'alignment': '歌词对齐',
+LABELS = {'core': '基础运行库', 'midi': 'MIDI 提取',
           'tifa': 'TiFA 歌词对齐', 'kashi-g2p': '日语读音', QWEN_FEATURE: QWEN_TITLE, 'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）',
-          'projects': '工程转换', 'publishing': '网页上传'}
+          'projects': '工程转换'}
 
 
 def group(name):
-    if name.startswith(('dependencies/browser/', 'vendor/playwright/', 'vendor/playwright-')): return 'publishing'
     if name.startswith('dependencies/export/'): return 'projects'
     if f'/{QWEN_MODEL}/' in name: return QWEN_FEATURE
     if f'/{ROMAJI_MODEL}/' in name: return 'japanese'
-    if f'/{HUBERTFA_MODEL}/' in name: return 'alignment'
     if f'/{TIFA_MODEL}/' in name: return 'tifa'
     if f'/{KASHI_G2P_MODEL}/' in name: return 'kashi-g2p'
     if '/experiments/RMVPE/' in name: return 'pitch'
@@ -114,13 +112,12 @@ def task_features(request, stages):
         features.add('midi')
         if request.get('recognize_lyrics', True):
             language = request.get('language', 'zh')
-            engine = alignment_engine_for(request)
-            features.update(('tifa' if engine == 'tifa' else 'alignment', PROFILES[language].asr_feature))
-            if language == 'ja' and engine == 'tifa':
+            features.update(('tifa', PROFILES[language].asr_feature))
+            if language == 'ja':
                 features.add('kashi-g2p')
         from vwa.app.common import resolve_tools
         tools = dict(request.get('tools', {}))
-        tools.setdefault('vocal2midi', 'dependencies/vocal2midi2' if request.get('midi_backend') == 'v2' else 'dependencies/vocal2midi')
+        tools.setdefault('vocal2midi', 'dependencies/vocal2midi2')
         backend = Path(resolve_tools(tools)['vocal2midi'])
         if ((backend / 'backend-version.json').is_file()
                 or request.get('midi_backend') == 'v2'
@@ -132,8 +129,8 @@ def task_features(request, stages):
 
 
 def installation_plan(profile='complete'):
-    selections = {'complete': set(LABELS), 'music': set(LABELS) - {'publishing'},
-                  'japanese': set(LABELS) - {'chinese', 'publishing'}}
+    selections = {'complete': set(LABELS), 'music': set(LABELS),
+                  'japanese': set(LABELS) - {'chinese'}}
     if profile not in selections:
         raise ValueError('Unknown dependency profile')
     entries = dependency_manifest().get('entries', [])

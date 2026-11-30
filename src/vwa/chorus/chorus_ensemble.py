@@ -204,8 +204,7 @@ def ensemble_timing(project, targets, selection, features, audio, language, stre
             return phone_anchors(pair, results)
         return _phone_edges(pair, results)
 
-    evidence, align_error = phoneme_cache(all_pairs, known, cache, check, progress, project.alignment_engine,
-                                          matches=lambda pair, results: match_pair(pair, results)[1])
+    evidence, align_error = phoneme_cache(all_pairs, known, cache, check, progress, project.alignment_engine)
     generated = []
     for span, vocals, refs, pairings in measured:
         check()
@@ -219,7 +218,7 @@ def ensemble_timing(project, targets, selection, features, audio, language, stre
         for track in vocals:
             ref, explicit = refs[track.id]
             row = None
-            for route in ('TiFA', 'HubertFA'):
+            for route in ('TiFA',):
                 anchors, same_group = [], 0
                 for (label, source), matches in votes[track.id, route].items():
                     ensemble = [at for other, at in matches if other in peers] if not explicit else []

@@ -51,9 +51,9 @@ try:
         native=root/'native';native.mkdir()
         audio=root/'audio.wav';audio.write_bytes(b'not consumed by model validation')
         kwargs={'audio_path':str(audio),'output_filename':'audio.wav','output_dir':root,
-                'game_model_dir':str(native),'hfa_model_dir':str(native),'asr_model_path':str(root/'missing-chinese'),
+                'game_model_dir':str(native),'tifa_model_path':str(native),'asr_model_path':str(root/'missing-chinese'),
                 'phoneme_asr_model_path':str(native),'language':'ja','japanese_asr_engine':'romaji'}
-        kwargs.update(device='cpu',ts=[0.,.5],alignment_engine='hfa')
+        kwargs.update(device='cpu',ts=[0.,.5])
         _validate_model_paths(PipelineConfig(**kwargs))
         _validate_model_paths(PipelineConfig(**dict(kwargs,language='zh',output_lyrics=False)))
         try:

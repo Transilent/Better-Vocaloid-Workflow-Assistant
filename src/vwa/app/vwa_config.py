@@ -23,7 +23,7 @@ CONFIG_SCHEMA_VERSION = 4
 CONFIG_DEFAULTS: dict[str, Any] = {
     "schema_version": CONFIG_SCHEMA_VERSION,
     "python": "dependencies/vocal2midi/python/python.exe",
-    "vocal2midi": "dependencies/vocal2midi",
+    "vocal2midi": "dependencies/vocal2midi2",
     "ffmpeg": "dependencies/ffmpeg/ffmpeg.exe",
     "mdx_model": "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
     "mdx_metadata": "dependencies/models/mdx-model-data.json",
@@ -35,7 +35,6 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "chorus_metadata": "models/mdx-model-data.json",
     "mdx_overlap": 0.5,
     "mdx_denoise": True,
-    "publish_browser_executable": "dependencies/browser/chrome/chrome.exe",
     "download_source": "auto",
     "network_proxy_mode": "system",
     "check_for_updates": True,
@@ -63,7 +62,6 @@ _STRING_KEYS = (
     "default_source",
     "chorus_model",
     "chorus_metadata",
-    "publish_browser_executable",
     "download_source",
     "audio_output_device",
 )
