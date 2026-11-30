@@ -70,6 +70,11 @@ with tempfile.TemporaryDirectory() as temporary:
     dynamic, _ = extract_i18n.extract_qml_strings(root / 'src', include_literals=True)
     assert dynamic['src/quick_ui/Sample.qml'] == {'试听', '准备 {0}', '选中 %1 首', '不要提取', '备用视图'}, dynamic
 
+for language, expected in [('en', 'Verified 2 of 9 files'), ('ja', '検証済みファイル：2 / 9')]:
+    i18n.set_language(language)
+    assert i18n.tr('已核对 {0} / {1} 个文件', 2, 9) == expected
+i18n.set_language('zh-CN')
+
 audit = extract_i18n.audit_i18n(APP)
 assert not audit['catalog_errors'], audit['catalog_errors']
 assert audit['missing_counts'] == {'en': 0, 'ja': 0}, audit['missing_by_file']

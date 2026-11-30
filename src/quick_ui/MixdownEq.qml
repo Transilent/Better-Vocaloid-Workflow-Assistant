@@ -154,15 +154,15 @@ Item {
     function typeLabel(kind) {
         switch (String(kind || "").toLowerCase()) {
         case "highpass":
-            return "高通";
+            return root.vwaTr("高通");
         case "lowshelf":
-            return "低架";
+            return root.vwaTr("低架");
         case "highshelf":
-            return "高架";
+            return root.vwaTr("高架");
         case "bell":
-            return "峰值";
+            return root.vwaTr("峰值");
         default:
-            return String(kind || "类型");
+            return kind ? String(kind) : root.vwaTr("类型");
         }
     }
 

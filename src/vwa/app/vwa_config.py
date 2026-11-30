@@ -294,6 +294,7 @@ def unified_config_snapshot(root=ROOT) -> dict[str, Any]:
 
 
 APPEARANCE_DEFAULTS = {
+    'theme': 'system',
     'ui_scale': 100,
     'material': 'auto',
     'reduce_motion': False,
@@ -306,6 +307,8 @@ def normalize_appearance(values):
     values = values if isinstance(values, dict) else {}
     result = dict(APPEARANCE_DEFAULTS)
     result['ui_language'] = normalize_language(values.get('ui_language'))
+    if values.get('theme') in CONFIG_CHOICES['theme']:
+        result['theme'] = values['theme']
     if type(values.get('ui_scale')) is int and values['ui_scale'] in (100, 110, 115, 125, 130):
         result['ui_scale'] = values['ui_scale']
     if values.get('material') in ('auto', 'glass', 'solid'):

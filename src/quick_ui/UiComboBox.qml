@@ -22,8 +22,6 @@ ComboBox {
     Accessible.description: fieldLabel ? currentText : ""
 
     contentItem: Text {
-        leftPadding: combo.leftPadding
-        rightPadding: combo.rightPadding
         text: combo.displayText
         font: combo.font
         color: combo.enabled ? combo.theme.text : combo.theme.muted

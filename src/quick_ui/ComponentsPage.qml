@@ -226,7 +226,7 @@ Rectangle {
                                         font.weight: Font.DemiBold; elide: Text.ElideRight
                                     }
                                 }
-                                Caption { text: page.summary(entry.row); wrapMode: Text.NoWrap; elide: Text.ElideRight }
+                                Caption { text: page.summary(entry.row) }
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 6

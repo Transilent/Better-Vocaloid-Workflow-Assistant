@@ -52,7 +52,7 @@ Rectangle {
                 UiSegmentedControl {
                     objectName: "settingsTabs"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 520
+                    Layout.maximumWidth: 640
                     theme: page.theme
                     labels: ["常规与外观", "硬件与引擎", "下载与存储", "更新与关于"].map(page.t)
                     currentIndex: page.tabs.indexOf(page.tab)

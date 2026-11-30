@@ -850,7 +850,7 @@ CoreTimelineCanvas {
             ctx.font = Math.max(12, Math.round(12 * timeline.scale)) + "px '" + timeline.theme.uiFont + "'"
             ctx.textBaseline = "middle"
             ctx.fillStyle = timeline.theme.muted
-            ctx.fillText("音高", Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
+            ctx.fillText(qsTr("音高"), Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
         }
 
         function paintLanes(ctx) {

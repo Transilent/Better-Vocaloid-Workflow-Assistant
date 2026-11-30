@@ -48,7 +48,7 @@ Rectangle {
         const seconds = Math.floor(Math.max(0, ms) / 1000)
         return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
     }
-    function title(row) { return row.name && row.name !== row.fileName ? row.name : row.label || "" }
+    function title(row) { return row.name && row.name !== row.fileName ? row.name : page.t(row.label || "") }
     function tone(id) { return id === "instrumental" ? theme.accompaniment : id === "vocal-1" ? theme.leadVocal : theme.harmony }
     function valueText(value, digits) { return typeof value === "number" && isFinite(value) ? value.toFixed(digits) : "—" }
     function select(id) { selectedId = id; controller.selectStudioTrack(id) }
@@ -249,19 +249,20 @@ Rectangle {
                                         Layout.preferredWidth: 86; Layout.minimumWidth: 58
                                         implicitHeight: 28; topPadding: 0; bottomPadding: 0
                                         text: strip.modelData.fileName || page.t("选音频…")
-                                        ToolTip.visible: hovered && !!strip.modelData.path
-                                        ToolTip.text: strip.modelData.path || ""
+                                        Accessible.name: strip.modelData.fileName || page.t("选择音频")
+                                        ToolTip.visible: hovered || visualFocus
+                                        ToolTip.text: strip.modelData.path || page.t("选择音频")
                                         enabled: !page.view.busy
                                         onClicked: { page.select(strip.modelData.id); page.openFile(strip.modelData.id) }
                                     }
                                     Tool {
-                                        Layout.preferredWidth: 25; padding: 1
+                                        Layout.preferredWidth: 25; leftPadding: 1; rightPadding: 1
                                         text: "M"; Accessible.name: page.t("静音"); helpText: Accessible.name
                                         selected: strip.modelData.muted; selectedTint: page.theme.muteTone
                                         onClicked: page.controller.setTrack(strip.modelData.id, "muted", !selected)
                                     }
                                     Tool {
-                                        Layout.preferredWidth: 25; padding: 1
+                                        Layout.preferredWidth: 25; leftPadding: 1; rightPadding: 1
                                         text: "S"; Accessible.name: page.t("独奏"); helpText: Accessible.name
                                         selected: strip.modelData.solo; selectedTint: page.theme.soloTone
                                         onClicked: page.controller.setTrack(strip.modelData.id, "solo", !selected)
@@ -356,6 +357,8 @@ Rectangle {
                             Layout.fillWidth: true
                             UiSegmentedControl {
                                 theme: page.theme
+                                Layout.preferredWidth: Math.min(implicitWidth,
+                                    Math.max(0, parent.width - resetTrackButton.implicitWidth - parent.spacing * 2))
                                 labels: ["EQ", page.t("动态与去齿音"), page.t("混响"), page.t("波形对齐")]
                                 currentIndex: page.tab
                                 onActivated: index => page.setTab(index)
@@ -369,7 +372,7 @@ Rectangle {
                                 HoverHandler { id: effectsHover }
                             }
                             Item { Layout.fillWidth: true }
-                            Tool { text: page.t("重置本轨"); onClicked: resetTrack.open() }
+                            Tool { id: resetTrackButton; text: page.t("重置本轨"); onClicked: resetTrack.open() }
                         }
                     }
                 }
