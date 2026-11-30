@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
 UiDialog {
     id: dialog
@@ -86,7 +87,8 @@ UiDialog {
                 border.color: words.activeFocus ? dialog.theme.accent : dialog.theme.line
                 radius: Math.round(6 * dialog.uiScale)
             }
-            TextArea {
+            UiTextArea {
+                theme: dialog.theme
                 id: words
                 objectName: "tuningLyricBatchText"
                 width: inputScroll.availableWidth
@@ -169,7 +171,8 @@ UiDialog {
                         Layout.preferredHeight: 15
                         Accessible.ignored: true
                     }
-                    TextField {
+                    UiTextField {
+                        theme: dialog.theme
                         id: replacement
                         objectName: "tuningLyricBatchSlot_" + slot.index
                         Layout.preferredWidth: Math.round(105 * dialog.uiScale)

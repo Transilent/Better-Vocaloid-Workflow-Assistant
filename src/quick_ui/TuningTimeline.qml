@@ -1612,7 +1612,8 @@ CoreTimelineCanvas {
         }
     }
 
-    TextField {
+    UiTextField {
+        theme: timeline.theme
         id: lyricInput
         objectName: "tuningInlineLyric"
         visible: !!timeline.lyricNote

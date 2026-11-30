@@ -61,6 +61,7 @@ var paths = {
         sparkles: "M11 3 Q11 9 17 9 Q11 9 11 15 Q11 9 5 9 Q11 9 11 3 Z M18 12 Q18 16 22 16 Q18 16 18 20 Q18 16 14 16 Q18 16 18 12 Z M5 15 V21 M2 18 H8",
         trash: "M4 6 H20 M9 6 V3 H15 V6 M6 6 L7 20 H17 L18 6 M10 10 V16 M14 10 V16",
         copy: "M8 8 H20 V20 H8 Z M16 8 V4 H4 V16 H8",
+        clipboard: "M8 5 H5 V21 H19 V5 H16 M8 3 H16 V7 H8 Z M9 12 H15 M9 16 H15",
         link: "M9 15 L15 9 M7.5 16.5 L6 18 A3 3 0 0 1 2 14 L7 9 A3 3 0 0 1 11 9 M13 15 A3 3 0 0 0 17 15 L22 10 A3 3 0 0 0 18 6 L16.5 7.5",
         check_circle: "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M8 12 L11 15 L16 9",
         arrow_right: "M5 12 H19 M13 6 L19 12 L13 18",

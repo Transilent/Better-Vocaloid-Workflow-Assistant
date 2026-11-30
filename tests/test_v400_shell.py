@@ -46,24 +46,113 @@ def exercise_live_translations(engine):
     initial = current_language()
     try:
         for locale, expected in (
-            ('en', ('2 songs selected', 'Prepare')),
-            ('ja', ('2 曲を選択中', '準備')),
-            ('zh-CN', ('已选 2 首', '准备')),
+            ('en', ('2 songs selected', 'Prepare', 'Paste')),
+            ('ja', ('2 曲を選択中', '準備', '貼り付け')),
+            ('zh-CN', ('已选 2 首', '准备', '粘贴')),
         ):
             set_language(locale)
             component = QQmlComponent(engine)
             component.setData(
                 ('import QtQuick\nQtObject {'
                  ' property string qtLabel: qsTr("已选 %1 首").arg(2);'
-                 ' property string appLabel: quickTranslation.text("准备")'
+                 ' property string appLabel: quickTranslation.text("准备");'
+                 ' property string pasteLabel: qsTr("粘贴")'
                  ' }').encode('utf-8'), QUrl())
             item = component.create()
             assert item is not None, component.errors()
-            actual = item.property('qtLabel'), item.property('appLabel')
+            actual = item.property('qtLabel'), item.property('appLabel'), item.property('pasteLabel')
             assert actual == expected, (locale, actual, expected)
             item.deleteLater()
     finally:
         set_language(initial)
+
+
+def exercise_text_context_menus(window, bridge, directory):
+    clipboard = QGuiApplication.clipboard()
+
+    def open_for(editor, owner=None):
+        point = editor.mapToScene(QPointF(24, 12)).toPoint()
+        QTest.mouseClick(window, Qt.MouseButton.RightButton, pos=point)
+        menu = (owner or editor).findChild(QObject, 'textEditContextMenu')
+        assert menu is not None
+        wait_for(lambda: menu.property('visible'), f'No context menu for {editor.objectName()}')
+        assert editor.property('activeFocus'), editor.objectName()
+        return menu
+
+    def action(menu, name):
+        item = menu.findChild(QObject, 'textEdit' + name)
+        assert item is not None, name
+        return item
+
+    bridge.navigate('processing')
+    window.setProperty('drawerRequested', False)
+    bridge.support.state.values['reduce_motion'] = True
+    editor = find(window, 'preparationBilibiliInput')
+    clipboard.setText('clipboard-fixture')
+    for theme in ('dark', 'light'):
+        bridge.support.state.values['theme'] = theme
+        bridge.support.settingsChanged.emit()
+        assert window.property('tokens').property('reduceMotion')
+        assert window.property('tokens').property('dark') == (theme == 'dark')
+        menu = open_for(editor)
+        assert action(menu, 'Paste').property('enabled')
+        if directory and os.environ.get('VWA_TEXT_MENU_SCREENSHOTS'):
+            QTest.qWait(150)
+            shot = window.grabWindow()
+            assert (shot.width(), shot.height()) == (1440, 900)
+            assert shot.save(str(directory / f'{theme}-text-edit-menu.png'))
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(
+            round(menu.property('x') + 40), round(menu.property('y') + 85)))
+        wait_for(lambda: editor.property('text') == 'clipboard-fixture', 'Paste menu item did not paste')
+        menu = open_for(editor)
+        action(menu, 'SelectAll').trigger(editor)
+        assert editor.property('selectedText') == 'clipboard-fixture'
+        action(menu, 'Copy').trigger(editor)
+        assert clipboard.text() == 'clipboard-fixture'
+        action(menu, 'Clear').trigger(editor)
+        assert not editor.property('text') and clipboard.text() == 'clipboard-fixture'
+        menu.close()
+    find(window, 'preparationPasteLink').clicked.emit()
+    assert editor.property('text') == 'clipboard-fixture'
+    editor.clear()
+
+    bridge.navigate('video_mixdown')
+    field = wait_for(lambda: find(window, 'deliveryReference'), 'Delivery link did not load')
+    find(window, 'deliveryPasteLink').clicked.emit()
+    assert field.property('text') == 'clipboard-fixture'
+    staff = find(window, 'deliveryStaff')
+    clipboard.setText('First line\nSecond line')
+    menu = open_for(staff)
+    action(menu, 'Paste').trigger(staff)
+    assert staff.property('text') == 'First line\nSecond line'
+    staff.selectAll()
+    action(menu, 'Cut').trigger(staff)
+    assert not staff.property('text') and clipboard.text() == 'First line\nSecond line'
+    action(menu, 'Paste').trigger(staff)
+    menu.close()
+    staff.setProperty('readOnly', True)
+    menu = open_for(staff)
+    action(menu, 'SelectAll').trigger(staff)
+    assert action(menu, 'Copy').property('enabled')
+    assert all(not action(menu, name).property('enabled') for name in ('Cut', 'Paste', 'Clear'))
+    menu.close()
+    staff.setProperty('readOnly', False)
+    staff.clear()
+    field.clear()
+    bridge.navigate('audio_mixdown')
+    monitor = find(window, 'mixMonitorControls')
+    monitor.open()
+    spin = find(window, 'mixdownLoopDuration')
+    number = spin.property('contentItem')
+    clipboard.setText('7')
+    menu = open_for(number, spin)
+    action(menu, 'SelectAll').trigger(number)
+    action(menu, 'Paste').trigger(number)
+    assert number.property('text') == '7'
+    menu.close()
+    monitor.close()
+    bridge.navigate('processing')
+    print('PASS right-click editing, read-only menu actions, and both link paste buttons')
 
 
 
@@ -574,7 +663,13 @@ def main():
                 exercise_live_translations(engine)
                 exercise_design_controls(engine)
                 exercise_viewport_strip(engine)
+                exercise_text_context_menus(window, bridge, directory)
                 print(f'PASS shell navigation and file drawer, {timings["first_frame_seconds"]:.3f}s to first frame')
+                if directory and os.environ.get('VWA_TEXT_MENU_SCREENSHOTS'):
+                    (directory / 'text-edit-menu.json').write_text(json.dumps({
+                        'viewport': [1440, 900], 'reduce_motion': True, 'qt_warnings': len(warnings),
+                        'qt_messages': warnings, 'themes': ['dark', 'light'],
+                    }, indent=2), encoding='utf-8')
                 assert not warnings, '\n'.join(warnings)
             finally:
                 modes.close()

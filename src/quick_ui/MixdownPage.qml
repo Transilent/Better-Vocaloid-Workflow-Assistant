@@ -714,7 +714,8 @@ Rectangle {
             UiSettingRow {
                 theme: page.theme; Layout.fillWidth: true
                 title: page.t("循环开始（秒）")
-                action: SpinBox {
+                action: UiSpinBox {
+                    theme: page.theme
                     from: 0; to: Math.min(86400, Math.max(1, Math.floor(page.view.duration / 1000)))
                     value: Math.round(page.view.previewStart || 0); editable: true
                     onValueModified: page.controller.setPreviewRange(value, page.view.previewDuration)
@@ -723,7 +724,9 @@ Rectangle {
             UiSettingRow {
                 theme: page.theme; Layout.fillWidth: true
                 title: page.t("循环时长（秒）")
-                action: SpinBox {
+                action: UiSpinBox {
+                    objectName: "mixdownLoopDuration"
+                    theme: page.theme
                     from: 2; to: 30; value: Math.round(page.view.previewDuration || 12); editable: true
                     onValueModified: page.controller.setPreviewRange(page.view.previewStart, value)
                 }

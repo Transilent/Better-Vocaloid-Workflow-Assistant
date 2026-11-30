@@ -82,8 +82,9 @@ CoreTimelineCanvas {
         Accessible.name: lane.t("网格吸附")
         model: [lane.t("关闭吸附"), "1/4", "1/8", "1/16"]
     }
-    SpinBox {
+    UiSpinBox {
         id: gridTempo
+        theme: lane.theme
         z: 4
         x: lane.timeInset + 4
         y: lane.timeRulerHeight + 3
@@ -97,7 +98,8 @@ CoreTimelineCanvas {
         font.pixelSize: Math.max(12, lane.theme.fontSm)
         Accessible.name: lane.t("每分钟拍数")
     }
-    TextField {
+    UiTextField {
+        theme: lane.theme
         id: noteSearch
         z: 5
         visible: false

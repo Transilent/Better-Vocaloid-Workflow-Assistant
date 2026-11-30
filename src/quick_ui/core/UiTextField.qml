@@ -12,10 +12,13 @@ TextField {
     placeholderTextColor: theme.muted
     selectedTextColor: theme.accentInk
     selectionColor: theme.accent
+    selectByMouse: true
     implicitHeight: 34
     leftPadding: leadingGlyph ? 34 : 10
     rightPadding: 10
     Accessible.name: placeholderText
+
+    TextEditContextMenu { editor: field; theme: field.theme }
 
     background: Rectangle {
         color: field.theme.bgRaised

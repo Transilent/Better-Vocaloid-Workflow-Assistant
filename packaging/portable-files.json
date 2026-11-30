@@ -562,6 +562,18 @@
       "source": "src/quick_ui/core/UiStatusIconAtom.qml"
     },
     {
+      "file": "src/quick_ui/core/TextEditContextMenu.qml",
+      "source": "src/quick_ui/core/TextEditContextMenu.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiSpinBox.qml",
+      "source": "src/quick_ui/core/UiSpinBox.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiTextArea.qml",
+      "source": "src/quick_ui/core/UiTextArea.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiTextField.qml",
       "source": "src/quick_ui/core/UiTextField.qml"
     },

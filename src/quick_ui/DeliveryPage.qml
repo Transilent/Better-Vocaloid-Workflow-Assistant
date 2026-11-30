@@ -380,6 +380,12 @@ Item {
                                     onAccepted: readReference.clicked()
                                 }
                                 Action {
+                                    objectName: "deliveryPasteLink"
+                                    glyph: "clipboard"; text: qsTr("粘贴")
+                                    enabled: !page.busy && reference.canPaste
+                                    onClicked: reference.paste()
+                                }
+                                Action {
                                     id: readReference
                                     objectName: "deliveryReadReference"
                                     text: quickTranslation.text("读取本家资料")
@@ -439,7 +445,8 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 145
                                 clip: true
-                                TextArea {
+                                UiTextArea {
+                                    theme: page.theme
                                     id: staff
                                     objectName: "deliveryStaff"
                                     text: page.draft.description || ""

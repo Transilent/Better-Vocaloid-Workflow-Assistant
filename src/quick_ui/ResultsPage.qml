@@ -551,7 +551,8 @@ Item {
                 Layout.preferredHeight: 280
                 contentWidth: availableWidth
                 clip: true
-                TextArea {
+                UiTextArea {
+                    theme: page.theme
                     text: detailsLog.body
                     readOnly: true
                     wrapMode: TextEdit.WrapAnywhere

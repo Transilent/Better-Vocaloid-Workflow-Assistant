@@ -1,5 +1,7 @@
 {
   "en": {
+    "剪切": "Cut",
+    "粘贴": "Paste",
     "已导入 {0} 路音频": "Audio tracks imported: {0}",
     "已导入 {0} 路音频（检测到 {1} 含明显立体声混响，建议优先用无混响纯干声修音）": "Audio tracks imported: {0}. {1} has audible stereo reverb. Use dry vocals for editing when possible.",
     "转换 Synthesizer V 2 工程时，会展开音符组和组内音高曲线。": "Converting a Synthesizer V 2 project flattens note groups and their pitch curves.",
@@ -4639,6 +4641,8 @@
     "源 %1 个音符 · 输出 %2 个音符": "Source: %1 notes · Output: %2 notes"
   },
   "ja": {
+    "剪切": "切り取り",
+    "粘贴": "貼り付け",
     "已导入 {0} 路音频": "音声を {0} トラック取り込みました",
     "已导入 {0} 路音频（检测到 {1} 含明显立体声混响，建议优先用无混响纯干声修音）": "音声を {0} トラック取り込みました。{1} にステレオリバーブが残っています。できるだけ残響のないボーカル素材を使ってください。",
     "转换 Synthesizer V 2 工程时，会展开音符组和组内音高曲线。": "Synthesizer V 2 のプロジェクトを変換すると、音符グループとそのピッチカーブが展開されます。",

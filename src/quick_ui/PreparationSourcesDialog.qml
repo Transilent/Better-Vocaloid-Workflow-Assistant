@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "core"
 
 UiDialog {
     id: dialog
@@ -68,7 +69,8 @@ UiDialog {
             visible: dialog.pane === "lyrics"
             RowLayout {
                 Layout.fillWidth: true
-                TextField {
+                UiTextField {
+                    theme: dialog.theme
                     id: keyword
                     objectName: "neteaseSearchQuery"
                     Layout.fillWidth: true
@@ -117,7 +119,8 @@ UiDialog {
             ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                TextArea {
+                UiTextArea {
+                    theme: dialog.theme
                     objectName: "neteaseLyricsPreview"
                     text: dialog.view.preview
                     readOnly: true
@@ -142,9 +145,9 @@ UiDialog {
             }
             RowLayout {
                 Body { text: dialog.vwaTr("连接超时（秒）"); Layout.fillWidth: false }
-                SpinBox { id: timeout; from: 5; to: 120; value: dialog.network.timeout; editable: true }
+                UiSpinBox { id: timeout; theme: dialog.theme; from: 5; to: 120; value: dialog.network.timeout; editable: true }
                 Body { text: dialog.vwaTr("重试"); Layout.fillWidth: false }
-                SpinBox { id: retries; from: 0; to: 10; value: dialog.network.retries; editable: true }
+                UiSpinBox { id: retries; theme: dialog.theme; from: 0; to: 10; value: dialog.network.retries; editable: true }
                 UiButton {
                     objectName: "saveBilibiliDownloadSettings"
                     theme: dialog.theme

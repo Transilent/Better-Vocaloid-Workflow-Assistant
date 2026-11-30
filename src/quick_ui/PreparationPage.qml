@@ -200,25 +200,34 @@ Rectangle {
                                 onDropped: event => { if (event.hasUrls) page.controller.acceptPreparationFiles(event.urls) }
                             }
                         }
-                        UiTextField {
-                            id: videoInput
-                            objectName: "preparationBilibiliInput"
+                        RowLayout {
                             Layout.fillWidth: true
-                            theme: page.theme
-                            leadingGlyph: "link"
-                            enabled: !page.locked
-                            placeholderText: page.t("粘贴 B 站 BV 号或视频链接…")
-                            hoverEnabled: true
-                            ToolTip.visible: hovered && !!text
-                            ToolTip.delay: 500
-                            ToolTip.text: text
-                            text: page.draft.input_mode === "bilibili" ? page.draft.source || "" : ""
-                            onTextEdited: previewTimer.restart()
-                            onAccepted: { previewTimer.stop(); page.submitVideo(text) }
-                            Timer {
-                                id: previewTimer
-                                interval: 460
-                                onTriggered: if (!videoInput.text || page.isVideo(videoInput.text)) page.submitVideo(videoInput.text)
+                            UiTextField {
+                                id: videoInput
+                                objectName: "preparationBilibiliInput"
+                                Layout.fillWidth: true
+                                theme: page.theme
+                                leadingGlyph: "link"
+                                enabled: !page.locked
+                                placeholderText: page.t("粘贴 B 站 BV 号或视频链接…")
+                                hoverEnabled: true
+                                ToolTip.visible: hovered && !!text
+                                ToolTip.delay: 500
+                                ToolTip.text: text
+                                text: page.draft.input_mode === "bilibili" ? page.draft.source || "" : ""
+                                onTextEdited: previewTimer.restart()
+                                onAccepted: { previewTimer.stop(); page.submitVideo(text) }
+                                Timer {
+                                    id: previewTimer
+                                    interval: 460
+                                    onTriggered: if (!videoInput.text || page.isVideo(videoInput.text)) page.submitVideo(videoInput.text)
+                                }
+                            }
+                            Action {
+                                objectName: "preparationPasteLink"
+                                glyph: "clipboard"; text: page.t("粘贴")
+                                enabled: videoInput.enabled && videoInput.canPaste
+                                onClicked: videoInput.paste()
                             }
                         }
                         RowLayout {
@@ -524,7 +533,8 @@ Rectangle {
                         ScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 122
-                            TextArea {
+                            UiTextArea {
+                                theme: page.theme
                                 color: page.theme.text
                                 wrapMode: TextEdit.Wrap
                                 placeholderText: page.t("粘贴主唱参考歌词…")
@@ -548,7 +558,8 @@ Rectangle {
                             visible: page.showHarmony
                             Layout.fillWidth: true
                             Layout.preferredHeight: 100
-                            TextArea {
+                            UiTextArea {
+                                theme: page.theme
                                 color: page.theme.text
                                 wrapMode: TextEdit.Wrap
                                 placeholderText: page.t("粘贴和声参考歌词…")
