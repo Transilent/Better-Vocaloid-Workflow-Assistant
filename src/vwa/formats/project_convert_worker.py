@@ -109,14 +109,20 @@ class _MidiConverter:
             tempos.insert(0, SongTempo(position=0, bpm=120))
         meters = []
         bar, last_tick, bar_ticks = 0, 0, parsed.midi.ticks_per_beat * 4
-        for event in parsed.tracks[0].events:
+        ts_events = sorted(
+            (event for track in parsed.tracks for event in track.events if event.message.type == 'time_signature'),
+            key=lambda e: e.tick,
+        )
+        for event in ts_events:
             message = event.message
-            if message.type == 'time_signature':
+            if event.tick == last_tick and meters:
+                meters[-1] = TimeSignature(bar_index=bar, numerator=message.numerator, denominator=message.denominator)
+            else:
                 bar += math.ceil((event.tick - last_tick) / bar_ticks)
                 meters.append(TimeSignature(bar_index=bar, numerator=message.numerator,
                                             denominator=message.denominator))
-                bar_ticks = parsed.midi.ticks_per_beat * 4 * message.numerator / message.denominator
-                last_tick = event.tick
+            bar_ticks = parsed.midi.ticks_per_beat * 4 * message.numerator / message.denominator
+            last_tick = event.tick
         if not meters or meters[0].bar_index != 0:
             meters.insert(0, TimeSignature())
         tracks = {}
@@ -182,16 +188,114 @@ def _get_converter(fmt: str):
         raise ValueError(f'未知格式插件：{fmt}')
     return converter_class(fmt)
 
+def _build_libresvip_pitch_curve(pitch_by_tick: dict[int, int], first_bar_tick: int):
+    from libresvip.model.base import ParamCurve, Point, Points
+
+    if not pitch_by_tick:
+        return ParamCurve()
+    sorted_ticks = sorted(pitch_by_tick)
+    points: list[Point] = [Point.start_point(-100)]
+    run_started = False
+    prev_tick = None
+    for tick in sorted_ticks:
+        if prev_tick is not None and tick - prev_tick > 60:
+            points.append(Point(x=prev_tick + first_bar_tick, y=-100))
+            run_started = False
+        if not run_started:
+            points.append(Point(x=tick + first_bar_tick, y=-100))
+            run_started = True
+        points.append(Point(x=tick + first_bar_tick, y=int(pitch_by_tick[tick])))
+        prev_tick = tick
+    if prev_tick is not None:
+        points.append(Point(x=prev_tick + first_bar_tick, y=-100))
+    points.append(Point.end_point(-100))
+    return ParamCurve(points=Points(root=points))
+
+
+def _build_libresvip_expr_curve(values_by_tick: dict[int, int], first_bar_tick: int):
+    from libresvip.model.base import ParamCurve, Point, Points
+
+    if not values_by_tick:
+        return ParamCurve()
+    points: list[Point] = [Point.start_point(0)]
+    for tick in sorted(values_by_tick):
+        val = max(-1000, min(1000, int(values_by_tick[tick])))
+        points.append(Point(x=tick + first_bar_tick, y=val))
+    points.append(Point.end_point(0))
+    return ParamCurve(points=Points(root=points))
+
+
+def _collect_hf_expressions(fmt: str, part_obj, placement_offset_ticks: float, expr_maps: dict[str, dict[int, int]]):
+    """Extract SVP/ACEP expression curves into LibreSVIP's -1000..1000 coordinate range."""
+    if not isinstance(part_obj, dict):
+        return
+    params = part_obj.get('parameters')
+    if not isinstance(params, dict):
+        return
+    if fmt == 'svp':
+        mappings = (
+            ('loudness', 'volume', lambda v: round(v / 12.0 * 1000.0) if v >= 0.0 else round(1000.0 * (10.0 ** (v / 20.0)) - 1000.0)),
+            ('breathiness', 'breath', lambda v: round(v * 1000.0)),
+            ('gender', 'gender', lambda v: round(v * -1000.0)),
+            ('tension', 'strength', lambda v: round(v * 1000.0)),
+        )
+        for svp_key, target_key, mapper in mappings:
+            curve = params.get(svp_key)
+            raw = curve.get('points') if isinstance(curve, dict) else None
+            if not isinstance(raw, list) or len(raw) < 2 or len(raw) % 2 != 0:
+                continue
+            bucket = expr_maps[target_key]
+            for pos, val in zip(raw[::2], raw[1::2]):
+                if type(pos) not in (int, float) or type(val) not in (int, float):
+                    continue
+                if not (math.isfinite(pos) and math.isfinite(val)):
+                    continue
+                tick = int(round(placement_offset_ticks + float(pos) / _TICK_FACTOR))
+                if tick >= 0:
+                    bucket[tick] = max(-1000, min(1000, int(mapper(float(val)))))
+    elif fmt == 'acep':
+        mappings = (
+            ('energy', 'volume', lambda v: round(v * 1000.0)),
+            ('breathiness', 'breath', lambda v: round(v * 1000.0)),
+            ('gender', 'gender', lambda v: round(v * -1000.0)),
+            ('tension', 'strength', lambda v: round(v * 1000.0)),
+        )
+        for ace_key, target_key, mapper in mappings:
+            segments = params.get(ace_key)
+            if not isinstance(segments, list):
+                continue
+            bucket = expr_maps[target_key]
+            for seg in segments:
+                if not isinstance(seg, dict):
+                    continue
+                if seg.get('type') == 'anchor' and isinstance(seg.get('points'), list) and len(seg['points']) % 2 == 0:
+                    for pos, val in zip(seg['points'][::2], seg['points'][1::2]):
+                        if type(pos) in (int, float) and type(val) in (int, float) and math.isfinite(pos) and math.isfinite(val):
+                            tick = int(round(placement_offset_ticks + float(pos)))
+                            if tick >= 0:
+                                bucket[tick] = max(-1000, min(1000, int(mapper(float(val)))))
+                elif isinstance(seg.get('offset'), (int, float)) and isinstance(seg.get('values'), list):
+                    base = int(round(placement_offset_ticks + float(seg['offset'])))
+                    vals = seg['values']
+                    stride = max(1, len(vals) // 512)
+                    for idx in range(0, len(vals), stride):
+                        val = vals[idx]
+                        if type(val) in (int, float) and math.isfinite(val):
+                            tick = base + idx
+                            if tick >= 0:
+                                bucket[tick] = max(-1000, min(1000, int(mapper(float(val)))))
+
+
 def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = True):
     """Build a standard LibreSVIP Project directly from VWA's verified SV2 / ACEP2 readers."""
     import numpy as np
     from libresvip.model.base import (
-        InstrumentalTrack, Note, ParamCurve, Params, Point, Points,
+        InstrumentalTrack, Note, Params,
         Project, SingingTrack, SongTempo, TimeSignature,
     )
     from vwa.formats.project_io import read_source
     from vwa.tuning.tuning_native import at_path
-    from vwa.tuning.tuning_native_pitch import _collect, sample_authored_pitch
+    from vwa.tuning.tuning_native_pitch import _collect, sample_conversion_pitch
 
     snapshot = read_source(path)
     score, layout = snapshot.score.geometry
@@ -214,27 +318,34 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
     ] or [TimeSignature(bar_index=0, numerator=4, denominator=4)]
     if meters[0].bar_index != 0:
         meters.insert(0, TimeSignature(bar_index=0, numerator=4, denominator=4))
+    first_bar_tick = int(round(meters[0].bar_length()))
 
     track_list = []
     for row, raw_track in zip(layout.tracks, score['tracks']):
         title = str(raw_track.get('name') or f'Track {row.index + 1}')
         if row.instrumental:
-            media_ref = next((m.reference for m in layout.native.media if m.track == row.index and m.reference), '')
-            if media_ref:
-                audio_path = Path(media_ref)
+            media_item = next((m for m in layout.native.media if m.track == row.index and m.reference), None)
+            if media_item is not None:
+                audio_path = Path(media_item.reference)
                 if not audio_path.is_absolute():
                     audio_path = (path.parent / audio_path).resolve()
-                track_list.append(InstrumentalTrack(title=title, audio_file_path=str(audio_path), offset=0))
+                raw_offset = getattr(media_item, 'offset', 0) or 0
+                offset_ticks = int(round(float(raw_offset) / _TICK_FACTOR)) if abs(float(raw_offset)) > 10000 else int(round(float(raw_offset)))
+                track_list.append(InstrumentalTrack(title=title, audio_file_path=str(audio_path), offset=offset_ticks))
             continue
 
         notes_out: list[Note] = []
-        pitch_points: list[Point] = []
+        pitch_by_tick: dict[int, int] = {}
+        expr_maps: dict[str, dict[int, int]] = {'volume': {}, 'breath': {}, 'gender': {}, 'strength': {}}
         step_native = getattr(layout, 'step', _TICK_FACTOR) or _TICK_FACTOR
 
         for placement in row.placements:
             part_ref = layout.native.parts.get((row.index, placement.key))
             part_obj = at_path(curve_data, part_ref.path) if part_ref is not None else None
             curves = _collect(curve_data, fmt, part_obj) if (include_pitch and part_obj is not None) else ()
+            placement_offset_ticks = float(getattr(placement, 'offset', 0) or 0) / _TICK_FACTOR
+            if include_pitch and part_obj is not None:
+                _collect_hf_expressions(fmt, part_obj, placement_offset_ticks, expr_maps)
 
             for note in placement.notes:
                 if note.pitch is None:
@@ -257,26 +368,76 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
                     sample_count = max(2, min(200, int(length // 10) + 1))
                     grid_native = np.linspace(local_start, local_end, sample_count)
                     grid_ticks = np.rint(np.linspace(start_tick, start_tick + length, sample_count)).astype(np.int64)
-                    sampled = sample_authored_pitch(curves, grid_native, key)
-                    if sampled is not None and np.isfinite(sampled).any():
-                        abs_cents = np.rint(key * 100.0 + sampled)
-                        valid = np.isfinite(abs_cents) & (np.abs(sampled) > 0.5)
-                        if valid.any():
-                            pitch_points.append(Point(x=int(grid_ticks[0]), y=-100))
-                            for t_val, c_val, ok in zip(grid_ticks.tolist(), abs_cents.tolist(), valid.tolist()):
-                                if ok and 0 <= int(c_val) <= 12700:
-                                    pitch_points.append(Point(x=int(t_val), y=int(c_val)))
-                            pitch_points.append(Point(x=int(grid_ticks[-1]), y=-100))
+                    abs_cents, valid = sample_conversion_pitch(curves, grid_native, key)
+                    if np.any(valid):
+                        for t_val, c_val, ok in zip(grid_ticks.tolist(), np.rint(abs_cents).tolist(), valid.tolist()):
+                            if ok and 0 <= int(c_val) <= 12700:
+                                pitch_by_tick[int(t_val)] = int(c_val)
 
         notes_out.sort(key=lambda n: (n.start_pos, n.key_number))
-        params = Params()
-        if pitch_points:
-            # Ensure monotonic x and start/end sentinel points per LibreSVIP convention
-            pitch_points.sort(key=lambda p: p.x)
-            params = Params(pitch=ParamCurve(points=Points(root=pitch_points)))
+        params = Params(
+            pitch=_build_libresvip_pitch_curve(pitch_by_tick, first_bar_tick),
+            volume=_build_libresvip_expr_curve(expr_maps['volume'], first_bar_tick),
+            breath=_build_libresvip_expr_curve(expr_maps['breath'], first_bar_tick),
+            gender=_build_libresvip_expr_curve(expr_maps['gender'], first_bar_tick),
+            strength=_build_libresvip_expr_curve(expr_maps['strength'], first_bar_tick),
+        )
         track_list.append(SingingTrack(title=title, note_list=notes_out, edited_params=params))
 
     return Project(song_tempo_list=tempos, time_signature_list=meters, track_list=track_list)
+
+
+def _normalize_project_pitch(project, *, source_format: str = ''):
+    """Sanitize LibreSVIP-loaded pitch curves before dumping to another format.
+
+    Converts UFData ``y == 0`` segment-break markers to OpenSVIP ``-100``,
+    removes duplicate/orphan same-tick break points from VPR/VSQX, and clips
+    pre-first-note flat leading points (e.g. USTX) that can zero out VSQX pitch.
+    """
+    from libresvip.model.base import ParamCurve, Point, Points, SingingTrack
+
+    meters = project.time_signature_list or []
+    first_bar_tick = int(round(meters[0].bar_length())) if meters else 1920
+    for track in project.track_list:
+        if not isinstance(track, SingingTrack) or track.edited_params is None:
+            continue
+        raw_points = list(track.edited_params.pitch.points.root or [])
+        if not raw_points or not track.note_list:
+            continue
+        first_note_x = min(n.start_pos for n in track.note_list) + first_bar_tick
+        last_note_x = max(n.start_pos + n.length for n in track.note_list) + first_bar_tick
+        runs: list[list[tuple[int, int]]] = []
+        current: list[tuple[int, int]] = []
+        for pt in raw_points:
+            x, y = int(pt.x), int(pt.y)
+            is_break = (y <= -100) or (y == 0 and (source_format == 'ufdata' or bool(current)))
+            if is_break:
+                if current:
+                    runs.append(current)
+                    current = []
+                continue
+            if x < first_note_x or x > last_note_x or not (100 <= y <= 12700):
+                continue
+            if current and current[-1][0] == x:
+                current[-1] = (x, y)
+            elif current and x - current[-1][0] > 60:
+                runs.append(current)
+                current = [(x, y)]
+            else:
+                current.append((x, y))
+        if current:
+            runs.append(current)
+        clean_runs = [run for run in runs if len(run) >= 2]
+        if not clean_runs:
+            continue
+        out_points: list[Point] = [Point.start_point(-100)]
+        for run in clean_runs:
+            out_points.append(Point(x=run[0][0], y=-100))
+            for x, y in run:
+                out_points.append(Point(x=x, y=y))
+            out_points.append(Point(x=run[-1][0], y=-100))
+        out_points.append(Point.end_point(-100))
+        track.edited_params.pitch = ParamCurve(points=Points(root=out_points))
 
 
 def _strip_project_pitch(project):
@@ -323,7 +484,7 @@ def _build_output_options(fmt: str, *, language: str, lyric_mode: str, source_st
 
 def _build_input_options(fmt: str, path: Path | None = None) -> dict[str, Any]:
     if fmt == 'ustx':
-        return {'import_pitch': True, 'import_instrumental_track': True}
+        return {'import_pitch': True, 'import_instrumental_track': True, 'plus_handling_mode': 'polysyllabic'}
     if fmt == 'mid':
         return {'import_lyrics': True, 'lyric_encoding': 'utf-8', 'multi_channel': 'split'}
     if fmt == 'ust':
@@ -637,6 +798,8 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         in_converter = _get_converter(source_format)
         project = _load_with_converter(in_converter, source_path, source_format)
+        if options['pitch_mode'] == 'keep':
+            _normalize_project_pitch(project, source_format=source_format)
         reader_engine = 'libresvip'
 
     if source_format == 'mid' and target_format == 'svp' and options['lyric_mode'] == 'adapt':

@@ -74,14 +74,43 @@ def _collect(data, format, part):
         _, points, _ = _native_curve(data, part, 'pitd')
         return (_curve('ustx', points['xs'], points['ys']),) if points and points['xs'] else ()
     if format in ('vpr', 'vsqx'):
-        from vwa.formats.vpr_adapter import PBS, PIT, _curve as controller
+        from vwa.formats.vpr_adapter import CONTROLLERS, PBS, PIT, _curve as controller
         from vwa.formats.vocaloid_pitch import PBS_SPEC, PIT_SPEC, step_values
-        _, bend = controller(part, PIT)
-        _, sensitivity = controller(part, PBS)
-        if not bend or not bend['events'] or not sensitivity:
+
+        def _lenient_events(part_dict, ctrl_name):
+            _, parsed = controller(part_dict, ctrl_name)
+            if parsed is not None:
+                return parsed['events']
+            # VOCALOID / LibreSVIP files legitimately emit same-tick step resets.
+            controls = part_dict.get('controllers') if isinstance(part_dict, dict) else None
+            if not isinstance(controls, list):
+                return None
+            matches = [c for c in controls if isinstance(c, dict) and c.get('name') == ctrl_name]
+            if not matches:
+                return []
+            if len(matches) != 1 or not isinstance(matches[0].get('events'), list):
+                return None
+            _, low, high = CONTROLLERS[ctrl_name]
+            collapsed = []
+            for ev in matches[0]['events']:
+                if not isinstance(ev, dict) or not isinstance(ev.get('pos'), int) or type(ev.get('value')) is not int:
+                    return None
+                if ev['pos'] < 0 or not low <= ev['value'] <= high:
+                    return None
+                if collapsed and ev['pos'] < collapsed[-1]['pos']:
+                    return None
+                if collapsed and ev['pos'] == collapsed[-1]['pos']:
+                    collapsed[-1] = {'pos': ev['pos'], 'value': ev['value']}
+                else:
+                    collapsed.append({'pos': ev['pos'], 'value': ev['value']})
+            return collapsed
+
+        bend_events = _lenient_events(part, PIT)
+        sens_events = _lenient_events(part, PBS)
+        if not bend_events or sens_events is None:
             return ()
-        ticks = np.asarray(sorted({row['pos'] for stream in (bend, sensitivity) for row in stream['events']}))
-        values = step_values(ticks, bend['events'], PIT_SPEC[0]) * step_values(ticks, sensitivity['events'], PBS_SPEC[0])
+        ticks = np.asarray(sorted({row['pos'] for stream in (bend_events, sens_events) for row in stream}))
+        values = step_values(ticks, bend_events, PIT_SPEC[0]) * step_values(ticks, sens_events, PBS_SPEC[0])
         return (_curve('held', ticks, values * (100. / 8192.)),)
     if format == 'acep':
         from vwa.formats.acep_adapter import _ace_curve, PITCH_CHANNEL
@@ -141,6 +170,84 @@ def sample_authored_pitch(curves, positions, key):
             return _native_samples(np.rint(positions).astype(np.int64), xs, ys)
         return np.interp(positions, xs, ys)
     return None
+
+
+def sample_conversion_pitch(curves, positions, key):
+    """Evaluate all authored pitch curve modes (including SV2 pitchControls & ACEP anchors)
+    for format conversion, returning ``(absolute_cents, active_mask)``.
+    """
+    positions = np.asarray(positions, dtype=float)
+    n = len(positions)
+    if n == 0 or not curves:
+        return np.full(n, np.nan, dtype=float), np.zeros(n, dtype=bool)
+    delta = np.zeros(n, dtype=float)
+    abs_override = np.full(n, np.nan, dtype=float)
+    active = np.zeros(n, dtype=bool)
+    for curve in curves:
+        xs = np.asarray(curve.positions, dtype=float)
+        ys = np.asarray(curve.values, dtype=float)
+        if xs.size == 0 or ys.size == 0:
+            continue
+        if curve.mode in ('absolute_anchors', 'absolute'):
+            in_span = (positions >= xs[0]) & (positions <= xs[-1])
+            if not np.any(in_span):
+                continue
+            if curve.mode == 'absolute_anchors':
+                vals = np.interp(positions[in_span], xs, ys)
+            else:
+                owners = np.searchsorted(xs, positions[in_span], side='right')
+                vals = np.full(int(np.count_nonzero(in_span)), curve.baseline, dtype=float)
+                known = owners > 0
+                vals[known] = ys[owners[known] - 1]
+            finite = np.isfinite(vals)
+            if np.any(finite):
+                idx = np.flatnonzero(in_span)[finite]
+                abs_override[idx] = vals[finite]
+                active[idx] = True
+        elif curve.mode in ('linear', 'anchors'):
+            in_span = (positions >= xs[0]) & (positions <= xs[-1])
+            if not np.any(in_span):
+                continue
+            vals = np.interp(positions[in_span], xs, ys)
+            finite = np.isfinite(vals)
+            if np.any(finite):
+                idx = np.flatnonzero(in_span)[finite]
+                delta[idx] += vals[finite]
+                active[idx] |= np.abs(vals[finite]) > 0.5
+        elif curve.mode == 'sampled':
+            in_span = (positions >= xs[0]) & (positions <= xs[-1])
+            if not np.any(in_span):
+                continue
+            finite_src = np.isfinite(ys)
+            if not np.any(finite_src):
+                continue
+            nearest = np.clip(np.rint(positions[in_span] - xs[0]).astype(np.int64), 0, ys.size - 1)
+            vals = ys[nearest]
+            finite = np.isfinite(vals)
+            if np.any(finite):
+                idx = np.flatnonzero(in_span)[finite]
+                delta[idx] += vals[finite]
+                active[idx] |= np.abs(vals[finite]) > 0.5
+        elif curve.mode == 'held':
+            owners = np.searchsorted(xs, positions, side='right')
+            vals = np.full(n, curve.baseline, dtype=float)
+            known = owners > 0
+            vals[known] = ys[owners[known] - 1]
+            finite = np.isfinite(vals)
+            if np.any(finite):
+                delta[finite] += vals[finite]
+                active[finite] |= np.abs(vals[finite]) > 0.5
+        elif curve.mode == 'ustx':
+            from vwa.formats.ustx_adapter import _native_samples
+            vals = np.asarray(_native_samples(np.rint(positions).astype(np.int64), xs, ys), dtype=float)
+            finite = np.isfinite(vals)
+            if np.any(finite):
+                delta[finite] += vals[finite]
+                active[finite] |= np.abs(vals[finite]) > 0.5
+    base = np.where(np.isfinite(abs_override), abs_override, float(key) * 100.0)
+    abs_cents = base + delta
+    valid = active & np.isfinite(abs_cents) & (abs_cents >= 0.0) & (abs_cents <= 12700.0)
+    return abs_cents, valid
 
 
 def _reduce(xs, ys):
