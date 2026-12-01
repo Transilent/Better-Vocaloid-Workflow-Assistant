@@ -26,17 +26,22 @@ class MigrationRulesTests(unittest.TestCase):
         self.assertIn('GetManifestResourceStream(Resource)', CSHARP)
         self.assertIn(f'AssemblyInformationalVersion("{version}")', CSHARP)
         self.assertIn('Paths(Policy, "qwen_weight_files")', CSHARP)
+        self.assertIn('Paths(Policy, "base_model_directories")', CSHARP)
+        self.assertIn('Paths(Policy, "v4_delta_model_directories")', CSHARP)
         self.assertIn('Paths(Config, "protected_keys")', CSHARP)
-        for folder, file in (('online-installer', 'DownloadEngine.cs'), ('data-migrator', 'MigrationEngine.cs')):
-            source = (PACKAGING / folder / file).read_text(encoding='utf-8')
-            for required in ('VersionFile', 'VersionKey', 'QwenWeightFiles', 'ConfigFile',
-                             'ProtectedConfigKeys', 'RewritePaths', 'MigrateStateFiles'):
-                self.assertIn('MigrationRules.' + required, source)
-        for program in ('build_online_installer.ps1', 'build_data_migrator.ps1'):
-            script = (ROOT / 'tools' / program).read_text(encoding='utf-8')
-            self.assertIn('MigrationRules.cs', script)
-            self.assertIn('migration-rules.json', script)
-            self.assertIn('VwaMigration.Rules.json', script)
+        migration_source = (PACKAGING / 'online-installer/MigrationEngine.cs').read_text(encoding='utf-8')
+        for required in ('VersionFile', 'VersionKey', 'QwenWeightFiles', 'BaseModelDirectories',
+                         'V4DeltaModelDirectories', 'ConfigFile', 'ProtectedConfigKeys',
+                         'RewritePaths', 'MigrateStateFiles'):
+            self.assertIn('MigrationRules.' + required, migration_source)
+        download_source = (PACKAGING / 'online-installer/DownloadEngine.cs').read_text(encoding='utf-8')
+        self.assertIn('MigrationEngine.MigrateForUpgrade(', download_source)
+        setup_script = (ROOT / 'tools/build_setup.ps1').read_text(encoding='utf-8')
+        self.assertIn('MigrationRules.cs', setup_script)
+        self.assertIn('migration-rules.json', setup_script)
+        self.assertIn('VwaMigration.Rules.json', setup_script)
+        self.assertIn('MigrationEngine.cs', setup_script)
+        self.assertIn('InstallerWindow.Migration.cs', setup_script)
 
     def test_legacy_bridge_embeds_the_same_manifest(self):
         tree = ast.parse(render_embedded_bridge_entry('4.0.0'))

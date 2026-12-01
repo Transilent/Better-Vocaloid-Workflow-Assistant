@@ -40,6 +40,8 @@ namespace VwaMigration
         internal static readonly string[] UserDataDirectories = { Jobs, Presets, Publish, Accounts, Optional };
         internal static readonly string[] UserStateJsonFiles = Paths(Policy, "state_json");
         internal static readonly string[] QwenWeightFiles = Paths(Policy, "qwen_weight_files");
+        internal static readonly string[] BaseModelDirectories = Paths(Policy, "base_model_directories");
+        internal static readonly string[] V4DeltaModelDirectories = Paths(Policy, "v4_delta_model_directories");
         internal static readonly HashSet<string> ProtectedConfigKeys =
             new HashSet<string>(Paths(Config, "protected_keys"), StringComparer.OrdinalIgnoreCase);
 

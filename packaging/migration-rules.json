@@ -9,6 +9,19 @@
     "dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_encoder_frontend.fp16.onnx",
     "dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf"
   ],
+  "base_model_directories": [
+    "dependencies/models",
+    "models",
+    "dependencies/vocal2midi/experiments/romajiASR",
+    "dependencies/vocal2midi2/models/kashi-g2p-onnx",
+    "dependencies/vocal2midi2/models/tifa-1.0-onnx",
+    "dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx",
+    "dependencies/vocal2midi/experiments/RMVPE"
+  ],
+  "v4_delta_model_directories": [
+    "dependencies/vocal2midi2/models/kashi-g2p-onnx",
+    "dependencies/vocal2midi2/models/tifa-1.0-onnx"
+  ],
   "directories": {
     "jobs": "jobs",
     "presets": "user-presets",

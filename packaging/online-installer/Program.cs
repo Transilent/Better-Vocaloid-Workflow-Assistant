@@ -29,6 +29,14 @@ namespace VwaOnlineInstaller
             string capturePng = "";
             string themeArg = "";
 
+            // Unified migration / tab CLI options
+            string action = "";
+            string initialTab = "";
+            string migSource = "";
+            string migTarget = "";
+            string migMode = "copy";
+            var migOpts = new MigrationOptions();
+
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -36,6 +44,9 @@ namespace VwaOnlineInstaller
                 else if (a == "--no-shortcuts") noShortcuts = true;
                 else if (a == "--no-launch") noLaunch = true;
                 else if (a == "--smoke-ui") smokeUi = true;
+                else if (a == "--migrate") action = "migrate";
+                else if (a == "--action" && i + 1 < args.Length) action = args[++i].ToLowerInvariant();
+                else if (a == "--tab" && i + 1 < args.Length) initialTab = args[++i].ToLowerInvariant();
                 else if (a == "--capture-png" && i + 1 < args.Length) capturePng = args[++i];
                 else if (a == "--theme" && i + 1 < args.Length) themeArg = args[++i].ToLowerInvariant();
                 else if (a == "--version" && i + 1 < args.Length) pinnedVersion = args[++i];
@@ -49,29 +60,52 @@ namespace VwaOnlineInstaller
                 else if (a == "--chunk-bytes" && i + 1 < args.Length) int.TryParse(args[++i], out chunkBytes);
                 else if (a == "--parallel-min" && i + 1 < args.Length) long.TryParse(args[++i], out parallelMin);
                 else if (a == "--lang" && i + 1 < args.Length) I18n.CurrentLanguage = args[++i];
+                else if (a == "--source" && i + 1 < args.Length) migSource = args[++i];
+                else if (a == "--target" && i + 1 < args.Length) migTarget = args[++i];
+                else if (a == "--mode" && i + 1 < args.Length) migMode = args[++i].ToLowerInvariant();
+                else if (a == "--skip-config") migOpts.IncludeConfig = false;
+                else if (a == "--skip-jobs") migOpts.IncludeJobs = false;
+                else if (a == "--skip-presets") migOpts.IncludePresets = false;
+                else if (a == "--skip-accounts") migOpts.IncludeAccounts = false;
+                else if (a == "--skip-publish") migOpts.IncludePublish = false;
+                else if (a == "--skip-optional") migOpts.IncludeOptional = false;
+                else if (a == "--skip-models") migOpts.IncludeBaseModels = false;
+                else if (a == "--skip-qwen") migOpts.IncludeQwen = false;
             }
+
+            bool isMigrateAction = (action == "migrate") || (string.IsNullOrEmpty(action) && !string.IsNullOrEmpty(migSource));
 
             if (headless)
             {
                 try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                if (isMigrateAction)
+                {
+                    migOpts.SourceDir = migSource;
+                    migOpts.TargetDir = migTarget;
+                    migOpts.MoveMode = (migMode == "move");
+                    return RunHeadlessMigration(migOpts, !noLaunch);
+                }
                 if (!MigrationRules.KnownVariant(variant))
                 {
                     Console.Error.WriteLine("Choose the core, jpn or full edition.");
                     return 2;
                 }
-                return RunHeadless(pinnedVersion, manifestBase, variant, targetDir, route, proxyMode, proxyUrl,
+                return RunHeadlessInstall(pinnedVersion, manifestBase, variant, targetDir, route, proxyMode, proxyUrl,
                     workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch);
             }
 
+            if (string.IsNullOrEmpty(initialTab))
+                initialTab = isMigrateAction ? "migrate" : "install";
+
             var app = new Application();
-            var win = new InstallerWindow(pinnedVersion, manifestBase);
+            var win = new InstallerWindow(pinnedVersion, manifestBase, initialTab, migSource, migTarget);
             if (themeArg == "light") win.SetThemeDark(false);
             if (smokeUi || !string.IsNullOrEmpty(capturePng))
             {
                 win.ContentRendered += delegate
                 {
                     if (!string.IsNullOrEmpty(capturePng)) win.SaveScreenshot(capturePng);
-                    Console.WriteLine("SMOKE_UI_LOADED title=" + win.Title);
+                    Console.WriteLine("SMOKE_UI_LOADED title=" + win.Title + " tab=" + initialTab);
                     win.Close();
                 };
             }
@@ -79,7 +113,30 @@ namespace VwaOnlineInstaller
             return 0;
         }
 
-        private static int RunHeadless(
+        private static int RunHeadlessMigration(MigrationOptions opts, bool launch)
+        {
+            try
+            {
+                var res = MigrationEngine.ExecuteAsync(opts, delegate (MigrationProgress p)
+                {
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "[{0:0.0}%] {1}", p.Percent, p.Message));
+                }, CancellationToken.None).GetAwaiter().GetResult();
+                if (launch) WindowsIntegration.LaunchVwa(opts.TargetDir);
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "HEADLESS_MIGRATE_OK files={0} skipped={1} bytes={2} config={3} state={4} qwen={5} models={6} missing_delta={7}",
+                    res.FilesTransferred, res.FilesSkipped, res.BytesTransferred,
+                    res.ConfigMerged, res.StateFilesMigrated, res.QwenWeightsTransferred,
+                    res.BaseModelFilesTransferred, res.MissingV4DeltaModels.Count));
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("HEADLESS_MIGRATE_ERROR: " + ex.Message);
+                return 1;
+            }
+        }
+
+        private static int RunHeadlessInstall(
             string pinnedVersion, string manifestBase, string variant, string targetDir,
             string route, string proxyMode, string proxyUrl, int workers, int chunkBytes, long parallelMin,
             bool shortcuts, bool launch)

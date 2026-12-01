@@ -1,6 +1,5 @@
 using System;
 using VwaMigration;
-using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -10,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace VwaDataMigrator
+namespace VwaOnlineInstaller
 {
     internal sealed class InstallProbe
     {
@@ -48,6 +47,7 @@ namespace VwaDataMigrator
         public bool IncludeAccounts = true;
         public bool IncludePublish = true;
         public bool IncludeOptional = true;
+        public bool IncludeBaseModels = true;
         public bool IncludeQwen = true;
     }
 
@@ -69,13 +69,17 @@ namespace VwaDataMigrator
         public long BytesTransferred;
         public bool ConfigMerged;
         public int StateFilesMigrated;
+        public int BaseModelFilesTransferred;
         public int QwenWeightsTransferred;
+        public List<string> MissingV4DeltaModels = new List<string>();
         public string ReceiptPath = "";
     }
 
     internal static class MigrationEngine
     {
         public static readonly string[] QwenWeightFiles = MigrationRules.QwenWeightFiles;
+        public static readonly string[] BaseModelDirectories = MigrationRules.BaseModelDirectories;
+        public static readonly string[] V4DeltaModelDirectories = MigrationRules.V4DeltaModelDirectories;
         public static readonly string[] UserStateJsonFiles = MigrationRules.UserStateJsonFiles;
 
         public static string LongPath(string p)
@@ -135,7 +139,7 @@ namespace VwaDataMigrator
             summary.SourceInfo = InspectInstall(sourceDir);
             summary.TargetInfo = InspectInstall(targetDir);
 
-            string[] keys = { "config", "jobs", "presets", "accounts", "publish", "optional", "qwen" };
+            string[] keys = { "config", "jobs", "presets", "accounts", "publish", "optional", "base_models", "qwen" };
             foreach (string k in keys) summary.Categories[k] = new CategoryStats { Key = k };
 
             if (!summary.SourceInfo.Exists) return summary;
@@ -167,7 +171,18 @@ namespace VwaDataMigrator
             ScanDirInto(Path.Combine(srcRoot, MigrationRules.Publish), summary.Categories["publish"]);
             ScanDirInto(Path.Combine(srcRoot, MigrationRules.Optional), summary.Categories["optional"]);
 
-            // 3. Qwen3-ASR canonical weights
+            // 3. Base model weights (Core-compatible: count only files missing in target)
+            var mStats = summary.Categories["base_models"];
+            int basePresentInSrc = 0;
+            int baseMissingInDst = 0;
+            foreach (string relDir in BaseModelDirectories)
+            {
+                ScanMissingDirInto(srcRoot, dstRoot, relDir, mStats, ref basePresentInSrc, ref baseMissingInDst);
+            }
+            if (basePresentInSrc > 0 && baseMissingInDst == 0 && !string.IsNullOrEmpty(dstRoot))
+                mStats.AlreadyInTarget = true;
+
+            // 4. Qwen3-ASR canonical weights
             var qStats = summary.Categories["qwen"];
             int presentInSrc = 0;
             int missingInDst = 0;
@@ -218,24 +233,84 @@ namespace VwaDataMigrator
             }
         }
 
+        private static void ScanMissingDirInto(
+            string srcRoot, string dstRoot, string relDir, CategoryStats stats,
+            ref int presentInSrc, ref int missingInDst)
+        {
+            string srcBase = Path.Combine(srcRoot, relDir);
+            if (!Directory.Exists(srcBase)) return;
+            string dstBase = string.IsNullOrEmpty(dstRoot) ? "" : Path.Combine(dstRoot, relDir);
+            var stack = new Stack<string>();
+            stack.Push(srcBase);
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                string relSub = cur.Length > srcBase.Length ? cur.Substring(srcBase.Length).TrimStart('\\') : "";
+                try
+                {
+                    foreach (string file in Directory.GetFiles(LongPath(cur)))
+                    {
+                        presentInSrc++;
+                        string fname = Path.GetFileName(file);
+                        bool inDst = !string.IsNullOrEmpty(dstBase) && File.Exists(LongPath(
+                            string.IsNullOrEmpty(relSub) ? Path.Combine(dstBase, fname) : Path.Combine(dstBase, relSub, fname)));
+                        if (!inDst)
+                        {
+                            missingInDst++;
+                            try
+                            {
+                                stats.FileCount++;
+                                stats.TotalBytes += new FileInfo(file).Length;
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                    foreach (string sub in Directory.GetDirectories(LongPath(cur)))
+                    {
+                        string subName = Path.GetFileName(sub);
+                        stack.Push(string.IsNullOrEmpty(relSub) ? Path.Combine(srcBase, subName) : Path.Combine(srcBase, relSub, subName));
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static bool DirHasAnyFile(string dirPath)
+        {
+            if (!Directory.Exists(dirPath)) return false;
+            var stack = new Stack<string>();
+            stack.Push(dirPath);
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                try
+                {
+                    if (Directory.GetFiles(LongPath(cur)).Length > 0) return true;
+                    foreach (string sub in Directory.GetDirectories(LongPath(cur))) stack.Push(sub);
+                }
+                catch (Exception) { }
+            }
+            return false;
+        }
+
         public static void ValidatePaths(string sourceDir, string targetDir)
         {
             if (string.IsNullOrEmpty((sourceDir ?? "").Trim()) || string.IsNullOrEmpty((targetDir ?? "").Trim()))
-                throw new ArgumentException(I18n.T("err_select_both"));
+                throw new ArgumentException(I18n.T("mig_err_select_both"));
             string sFull = Path.GetFullPath(sourceDir.Trim()).TrimEnd('\\');
             string tFull = Path.GetFullPath(targetDir.Trim()).TrimEnd('\\');
             if (!Directory.Exists(sFull))
-                throw new DirectoryNotFoundException(I18n.T("err_source_missing"));
+                throw new DirectoryNotFoundException(I18n.T("mig_err_source_missing"));
             if (!Directory.Exists(tFull))
-                throw new DirectoryNotFoundException(I18n.T("err_target_missing"));
+                throw new DirectoryNotFoundException(I18n.T("mig_err_target_missing"));
             if (string.Equals(sFull, tFull, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException(I18n.T("err_same_dir"));
+                throw new ArgumentException(I18n.T("mig_err_same_dir"));
             if (tFull.StartsWith(sFull + "\\", StringComparison.OrdinalIgnoreCase)
                 || sFull.StartsWith(tFull + "\\", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException(I18n.T("err_nested_dir"));
+                throw new ArgumentException(I18n.T("mig_err_nested_dir"));
 
             if (IsFolderLockedByVwa(sFull) || IsFolderLockedByVwa(tFull))
-                throw new IOException(I18n.T("err_vwa_running"));
+                throw new IOException(I18n.T("mig_err_vwa_running"));
         }
 
         private static bool IsFolderLockedByVwa(string root)
@@ -247,21 +322,99 @@ namespace VwaDataMigrator
                 if (!File.Exists(lockPath)) continue;
                 try
                 {
-                    using (var fs = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                    {
-                        // Lock file exists but is stale (not held by an active process)
-                    }
+                    using (var fs = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
                 }
-                catch (IOException)
-                {
-                    return true;
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    return true;
-                }
+                catch (IOException) { return true; }
+                catch (UnauthorizedAccessException) { return true; }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Unified non-destructive user-data & model migration used by online in-place upgrades.
+        /// Copies missing user data, base models, and Qwen weights from oldRoot into stagingRoot,
+        /// rewriting source-rooted absolute paths to finalRoot.
+        /// </summary>
+        public static void MigrateForUpgrade(string oldRoot, string stagingRoot, string finalRoot, CancellationToken ct)
+        {
+            oldRoot = Path.GetFullPath(oldRoot);
+            stagingRoot = Path.GetFullPath(stagingRoot);
+            finalRoot = Path.GetFullPath(finalRoot);
+
+            if (IsFolderLockedByVwa(oldRoot))
+                throw new IOException(I18n.T("err_dir_in_use"));
+
+            MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
+
+            foreach (string rel in MigrationRules.UserDataDirectories)
+            {
+                string src = Path.Combine(oldRoot, rel);
+                if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
+            }
+
+            MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
+
+            foreach (string rel in BaseModelDirectories)
+            {
+                string src = Path.Combine(oldRoot, rel);
+                if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
+            }
+
+            foreach (string rel in QwenWeightFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(oldRoot, rel);
+                string dst = Path.Combine(stagingRoot, rel);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    string d = Path.GetDirectoryName(dst);
+                    if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(LongPath(d));
+                    File.Copy(LongPath(src), LongPath(dst), false);
+                }
+            }
+        }
+
+        private static void MigrateStateFilesForTarget(string oldRoot, string stagingRoot, string finalRoot)
+        {
+            if (string.Equals(stagingRoot, finalRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                MigrationRules.MigrateStateFiles(oldRoot, stagingRoot);
+                return;
+            }
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+            foreach (string relative in UserStateJsonFiles)
+            {
+                string source = Path.Combine(oldRoot, relative);
+                string target = Path.Combine(stagingRoot, relative);
+                if (!File.Exists(source) || File.Exists(target)) continue;
+                string parent = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                try
+                {
+                    string text = File.ReadAllText(source, Encoding.UTF8).TrimStart('\uFEFF');
+                    string rewritten = serializer.Serialize(MigrationRules.RewritePaths(serializer.DeserializeObject(text), oldRoot, finalRoot));
+                    File.WriteAllText(target, rewritten + "\n", new UTF8Encoding(false));
+                }
+                catch (Exception)
+                {
+                    if (!File.Exists(target)) File.Copy(LongPath(source), LongPath(target), false);
+                }
+            }
+        }
+
+        private static void CopyTreeMerge(string srcDir, string dstDir, CancellationToken ct)
+        {
+            Directory.CreateDirectory(LongPath(dstDir));
+            foreach (string file in Directory.GetFiles(LongPath(srcDir)))
+            {
+                ct.ThrowIfCancellationRequested();
+                string dst = Path.Combine(dstDir, Path.GetFileName(file));
+                if (!File.Exists(LongPath(dst))) File.Copy(LongPath(file), LongPath(dst), false);
+            }
+            foreach (string sub in Directory.GetDirectories(LongPath(srcDir)))
+            {
+                CopyTreeMerge(sub, Path.Combine(dstDir, Path.GetFileName(sub)), ct);
+            }
         }
 
         private sealed class TransferItem
@@ -281,7 +434,7 @@ namespace VwaDataMigrator
                 ValidatePaths(opts.SourceDir, opts.TargetDir);
                 string oldRoot = Path.GetFullPath(opts.SourceDir.Trim());
                 string newRoot = Path.GetFullPath(opts.TargetDir.Trim());
-                bool sameDriveMove = opts.MoveMode && WindowsHelpers.IsSameDrive(oldRoot, newRoot);
+                bool sameDriveMove = opts.MoveMode && WindowsIntegration.IsSameDrive(oldRoot, newRoot);
 
                 var plan = new List<TransferItem>();
                 long totalTransferBytes = 0;
@@ -291,6 +444,11 @@ namespace VwaDataMigrator
                 if (opts.IncludeAccounts) CollectTree(oldRoot, newRoot, MigrationRules.Accounts, "accounts", plan);
                 if (opts.IncludePublish) CollectTree(oldRoot, newRoot, MigrationRules.Publish, "publish", plan);
                 if (opts.IncludeOptional) CollectTree(oldRoot, newRoot, MigrationRules.Optional, "optional", plan);
+                if (opts.IncludeBaseModels)
+                {
+                    foreach (string relDir in BaseModelDirectories)
+                        CollectMissingTree(oldRoot, newRoot, relDir, "base_models", plan);
+                }
                 if (opts.IncludeQwen)
                 {
                     foreach (string rel in QwenWeightFiles)
@@ -315,17 +473,17 @@ namespace VwaDataMigrator
                     || AnyUserStatePresent(oldRoot));
 
                 if (plan.Count == 0 && !hasConfigWork)
-                    throw new InvalidOperationException(I18n.T("err_nothing_selected"));
+                    throw new InvalidOperationException(I18n.T("mig_err_nothing_selected"));
 
                 foreach (var it in plan) totalTransferBytes += it.Bytes;
 
                 // Preflight disk space check on target drive
-                long freeBytes = WindowsHelpers.GetAvailableFreeSpace(newRoot);
+                long freeBytes = WindowsIntegration.GetAvailableFreeSpace(newRoot);
                 long needBytes = sameDriveMove ? (64L * 1024L * 1024L) : (totalTransferBytes + 128L * 1024L * 1024L);
                 if (freeBytes >= 0 && freeBytes < needBytes)
                 {
-                    throw new IOException(I18n.F("err_disk_space",
-                        WindowsHelpers.FormatBytes(freeBytes), WindowsHelpers.FormatBytes(needBytes)));
+                    throw new IOException(I18n.F("mig_err_disk_space",
+                        ReleaseCatalog.FormatBytes(freeBytes), ReleaseCatalog.FormatBytes(needBytes)));
                 }
 
                 var result = new MigrationResult();
@@ -339,10 +497,10 @@ namespace VwaDataMigrator
                     {
                         DoneFiles = 0, TotalFiles = Math.Max(1, plan.Count),
                         DoneBytes = 0, TotalBytes = Math.Max(1, totalTransferBytes),
-                        Percent = 0, Message = I18n.T("status_migrating_cfg")
+                        Percent = 0, Message = I18n.T("mig_status_cfg")
                     });
-                    result.ConfigMerged = MergeConfigJson(oldRoot, newRoot);
-                    result.StateFilesMigrated = MigrateUserStateJsons(oldRoot, newRoot);
+                    result.ConfigMerged = MergeConfigJson(oldRoot, newRoot, newRoot, createBackup: true);
+                    result.StateFilesMigrated = MigrationRules.MigrateStateFiles(oldRoot, newRoot);
                 }
 
                 // Step 2: Transfer all selected files with live byte progress & cancel support
@@ -416,6 +574,7 @@ namespace VwaDataMigrator
 
                     result.FilesTransferred++;
                     result.BytesTransferred += item.Bytes;
+                    if (item.Category == "base_models") result.BaseModelFilesTransferred++;
                     if (item.Category == "qwen") result.QwenWeightsTransferred++;
                     int curCount;
                     dirCounts.TryGetValue(item.Category, out curCount);
@@ -425,15 +584,25 @@ namespace VwaDataMigrator
                         EmitProgress(report, i + 1, plan.Count, doneBytes, totalTransferBytes, speedBps, item.DisplayName);
                 }
 
+                foreach (string relDir in V4DeltaModelDirectories)
+                {
+                    if (!DirHasAnyFile(Path.Combine(newRoot, relDir)))
+                        result.MissingV4DeltaModels.Add(relDir);
+                }
+
                 // Step 3: Write migration-receipt.json in target cache/updates/
                 result.ReceiptPath = WriteReceipt(oldRoot, newRoot, opts.MoveMode ? "move" : "copy", result, dirCounts);
+
+                string doneMsg = I18n.F("mig_status_done", result.FilesTransferred, ReleaseCatalog.FormatBytes(result.BytesTransferred), result.FilesSkipped);
+                if (result.MissingV4DeltaModels.Count > 0)
+                    doneMsg += " " + I18n.F("mig_status_done_delta_hint", result.MissingV4DeltaModels.Count);
 
                 report(new MigrationProgress
                 {
                     DoneFiles = plan.Count, TotalFiles = Math.Max(1, plan.Count),
                     DoneBytes = Math.Max(1, totalTransferBytes), TotalBytes = Math.Max(1, totalTransferBytes),
                     Percent = 100.0, SpeedBps = 0,
-                    Message = I18n.F("status_done", result.FilesTransferred, WindowsHelpers.FormatBytes(result.BytesTransferred), result.FilesSkipped)
+                    Message = doneMsg
                 });
                 return result;
             }, ct);
@@ -453,7 +622,7 @@ namespace VwaDataMigrator
                 TotalBytes = Math.Max(1, totalBytes),
                 Percent = pct,
                 SpeedBps = speedBps,
-                Message = I18n.F("status_copying", doneFiles, Math.Max(1, totalFiles), name)
+                Message = I18n.F("mig_status_copying", doneFiles, Math.Max(1, totalFiles), name)
             });
         }
 
@@ -465,6 +634,16 @@ namespace VwaDataMigrator
         }
 
         private static void CollectTree(string oldRoot, string newRoot, string relDir, string category, List<TransferItem> plan)
+        {
+            CollectTreeInternal(oldRoot, newRoot, relDir, category, plan, false);
+        }
+
+        private static void CollectMissingTree(string oldRoot, string newRoot, string relDir, string category, List<TransferItem> plan)
+        {
+            CollectTreeInternal(oldRoot, newRoot, relDir, category, plan, true);
+        }
+
+        private static void CollectTreeInternal(string oldRoot, string newRoot, string relDir, string category, List<TransferItem> plan, bool skipExistingInTarget)
         {
             string srcBase = Path.Combine(oldRoot, relDir);
             if (!Directory.Exists(srcBase)) return;
@@ -480,6 +659,7 @@ namespace VwaDataMigrator
                     string fname = Path.GetFileName(file);
                     string srcFile = string.IsNullOrEmpty(relSub) ? Path.Combine(srcBase, fname) : Path.Combine(srcBase, relSub, fname);
                     string dstFile = string.IsNullOrEmpty(relSub) ? Path.Combine(dstBase, fname) : Path.Combine(dstBase, relSub, fname);
+                    if (skipExistingInTarget && File.Exists(LongPath(dstFile))) continue;
                     long len = 0;
                     try { len = new FileInfo(LongPath(srcFile)).Length; } catch (Exception) { }
                     plan.Add(new TransferItem
@@ -499,16 +679,21 @@ namespace VwaDataMigrator
             }
         }
 
-        private static bool MergeConfigJson(string oldRoot, string newRoot)
+        private static bool MergeConfigJson(string oldRoot, string dstWriteRoot, string rewriteTargetRoot, bool createBackup)
         {
             string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
             if (!File.Exists(oldCfgPath)) return false;
 
-            string newCfgPath = Path.Combine(newRoot, MigrationRules.ConfigFile);
-            string newExPath = Path.Combine(newRoot, MigrationRules.ConfigExampleFile);
+            string newCfgPath = Path.Combine(dstWriteRoot, MigrationRules.ConfigFile);
+            string newExPath = Path.Combine(dstWriteRoot, MigrationRules.ConfigExampleFile);
             var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
 
-            var oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+            Dictionary<string, object> oldCfg = null;
+            try
+            {
+                oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+            }
+            catch (Exception) { return false; }
             if (oldCfg == null) return false;
 
             string baseSrc = File.Exists(newExPath) ? newExPath : (File.Exists(newCfgPath) ? newCfgPath : null);
@@ -519,12 +704,12 @@ namespace VwaDataMigrator
             foreach (var kv in oldCfg)
             {
                 if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
-                    merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, newRoot);
+                    merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, rewriteTargetRoot);
             }
 
-            if (File.Exists(newCfgPath))
+            if (createBackup && File.Exists(newCfgPath))
             {
-                string bak = Path.Combine(newRoot, "config.json.before-migrate.bak");
+                string bak = Path.Combine(dstWriteRoot, "config.json.before-migrate.bak");
                 if (!File.Exists(bak))
                     try { File.Copy(newCfgPath, bak, false); } catch (Exception) { }
             }
@@ -536,11 +721,6 @@ namespace VwaDataMigrator
             return true;
         }
 
-        private static int MigrateUserStateJsons(string oldRoot, string newRoot)
-        {
-            return MigrationRules.MigrateStateFiles(oldRoot, newRoot);
-        }
-
         private static string WriteReceipt(
             string oldRoot, string newRoot, string mode, MigrationResult res, Dictionary<string, int> dirCounts)
         {
@@ -549,7 +729,7 @@ namespace VwaDataMigrator
             var receipt = new Dictionary<string, object>
             {
                 { "schema_version", 1 },
-                { "tool", "VWA-Data-Migrator" },
+                { "tool", "VWA-Setup" },
                 { "mode", mode },
                 { "migrated_at", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) },
                 { "source_root", oldRoot },
@@ -565,7 +745,9 @@ namespace VwaDataMigrator
                         { "files_transferred", res.FilesTransferred },
                         { "files_skipped", res.FilesSkipped },
                         { "bytes_transferred", res.BytesTransferred },
+                        { "base_model_files_migrated", res.BaseModelFilesTransferred },
                         { "qwen_weights_migrated", res.QwenWeightsTransferred },
+                        { "missing_v4_delta_models", res.MissingV4DeltaModels.ToArray() },
                         { "categories", dirCounts }
                     }
                 }
