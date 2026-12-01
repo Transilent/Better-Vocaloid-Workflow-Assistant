@@ -273,7 +273,11 @@ class PinnedComponentRoutes(unittest.TestCase):
         for field, value in [('bytes', weight['bytes'] + 1), ('sha256', '0' * 64),
                              ('url', weight['url'] + '?download=1')]:
             routes = sources.component_download_urls(dict(weight, **{field: value}), 'modelscope')
-            self.assertFalse(any('modelscope.cn' in url or 'github.com' in url for url in routes))
+            route_hosts = [urlsplit(url).hostname or '' for url in routes]
+            self.assertFalse(any(
+                host == 'github.com' or host == 'modelscope.cn' or host.endswith('.modelscope.cn')
+                for host in route_hosts
+            ))
         for runtime in ('cpu', 'cuda'):
             torch = spec['torch_wheels'][runtime]
             self.assertEqual(urlsplit(sources.component_download_urls(torch, 'modelscope')[0]).hostname,

@@ -198,11 +198,12 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-mirror-") as
         return latencies[urlsplit(url).hostname]
 
     import time as _t
+    from urllib.parse import urlsplit as _urlsplit
     ranked = mp.rank_candidates(cands, root=root, allow_probe=True, probe_fn=fake_probe, now=_t.time())
-    assert "gh-proxy.com" in ranked[0] and "api.gitproxy.dev" in ranked[1] and "github.com" in ranked[2]
+    assert [_urlsplit(u).hostname for u in ranked] == ["gh-proxy.com", "api.gitproxy.dev", "github.com"]
     # Cached hit works without re-probing
     ranked_cached = ds.ranked_download_urls(cands[0], "auto", allow_probe=False, root=root)
-    assert "gh-proxy.com" in ranked_cached[0] and ranked_cached[-1].startswith("https://github.com/")
+    assert _urlsplit(ranked_cached[0]).hostname == "gh-proxy.com" and _urlsplit(ranked_cached[-1]).hostname == "github.com"
 
 # 3. Multi-song Preparation Queue persistence
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-queue-") as tmp:

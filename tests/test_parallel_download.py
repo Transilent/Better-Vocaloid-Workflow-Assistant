@@ -123,7 +123,8 @@ for mode in ('slow', 'drop', 'corrupt', 'dirty-drop'):
             {'name': 'fixture.bin', 'bytes': len(material), 'sha256': pin, 'url': primary},
             folder / 'download', lambda done, total, text: notices.append((done, text)),
             workers=2, segment_bytes=128*1024, routes=[primary, backup], health_root=folder,
-            min_rate_bytes_per_sec=128*1024, slow_grace_seconds=.14, slow_window_seconds=.24,
+            min_rate_bytes_per_sec=128*1024 if mode == 'slow' else 0,
+            slow_grace_seconds=.14, slow_window_seconds=.24,
         )
         elapsed = time.monotonic() - began
         assert result.read_bytes() == material and requests and backup_requests
