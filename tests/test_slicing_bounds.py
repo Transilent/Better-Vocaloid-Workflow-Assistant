@@ -1,4 +1,5 @@
 """Sparse vocals must retain their timestamps without oversized model inputs."""
+import os
 import importlib.util
 import sys
 from pathlib import Path
@@ -6,12 +7,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from v2m_runtime import configure
-configure(ROOT / 'dependencies/vocal2midi2')
+from vwa.app.v2m_runtime import configure
+configure(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'))
 import numpy as np
 from inference.API import slicer_api as slicer_v2
 spec = importlib.util.spec_from_file_location(
-    '_bvwa_legacy_slicer', ROOT / 'dependencies/vocal2midi/inference/API/slicer_api.py',
+    '_bvwa_legacy_slicer', Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', ROOT / 'dependencies/vocal2midi')) / 'inference/API/slicer_api.py',
 )
 slicer_v1 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(slicer_v1)

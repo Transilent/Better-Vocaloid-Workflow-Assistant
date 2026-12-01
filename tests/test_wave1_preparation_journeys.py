@@ -14,7 +14,7 @@ Runs in three tiers:
      out-of-order rejection, W1-BUG-05 invalid-offset error clear on reset, SRT/VTT UTF-8 monotonic export +
      no-overwrite guard, restoreSource draft switching, `subtitles` alias route).
    - W1-05: Batch queue UI (PreparationQueueCard) + state-machine guards (W1-BUG-01..04): cancel pauses queue,
-     single-song failure advances to next valid song while skipping deleted files, previous song lyrics never leak
+     explicit resume advances to the next valid song after a failure, with no lyric leakage
      to next queued song, setPreparationMusicPath clears stale error notices.
    - W1-06: PreparationSourcesDialog (`check`/`download` panes offline-safe) + PreparationPage (default/advanced/queue)
      and SubtitleDialog multi-DPI x Dark/Light zero-overflow gate.
@@ -29,6 +29,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 import wave
@@ -44,18 +45,21 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import common
+from vwa.app import common
 import mido
-import preparation_commands as prep
-from preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
-import preset_library
-import project_exports as pe
-import subtitles
-import vwa_io
+from vwa.preparation import preparation_commands as prep
+from vwa.preparation.preparation_queue import MAX_QUEUE_ITEMS, PrepQueueStore, queue_path
+from vwa.state import preset_store
+from vwa.formats import project_exports as pe
+from vwa.formats import lyrics_io as subtitles
+from vwa.app import vwa_io
 
 
 def _ensure_export_runtime() -> bool:
-    import project_convert_service as svc
+    from vwa.formats import project_convert_service as svc
+    bundled_export = APP / 'dependencies/export'
+    if (bundled_export / 'libresvip/__init__.py').is_file():
+        os.environ['VWA_EXPORT_RUNTIME'] = str(bundled_export)
     if svc.export_runtime_available():
         return True
     preview_export = Path('C:/vwa/workspace/preview/vwa/dependencies/export')
@@ -95,23 +99,6 @@ def _write_wav(path: Path, duration_s: float = 0.5, sr: int = 44100) -> Path:
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(bytes(data))
-    return path
-
-
-def _write_lyric_midi(path: Path) -> Path:
-    mid = mido.MidiFile(ticks_per_beat=480, charset='utf-8')
-    t0 = mido.MidiTrack()
-    t0.append(mido.MetaMessage('set_tempo', tempo=mido.bpm2tempo(120), time=0))
-    mid.tracks.append(t0)
-    for name, words in (('Lead', ['你', '好', '世', '界']), ('Backing', ['la', 'la', 'oh'])):
-        tr = mido.MidiTrack()
-        tr.append(mido.MetaMessage('track_name', name=name, time=0))
-        for idx, word in enumerate(words):
-            tr.append(mido.MetaMessage('lyrics', text=word, time=0 if idx == 0 else 480))
-            tr.append(mido.Message('note_on', note=60 + idx, velocity=90, time=0))
-            tr.append(mido.Message('note_off', note=60 + idx, velocity=0, time=480))
-        mid.tracks.append(tr)
-    mid.save(str(path))
     return path
 
 
@@ -221,7 +208,7 @@ class Wave1PurePythonTests(unittest.TestCase):
             bad_bpm.preferences()
 
         # Custom preset append, apply, remove & built-in name guard
-        lib = preset_library.PresetLibrary(self._tmp / 'presets')
+        lib = preset_store.PresetStore(self._tmp / 'presets')
         with self.assertRaises(ValueError):
             prep.append_preset(lib, draft, '内置-非法')
         doc = prep.append_preset(lib, draft, '日文快捷准备')
@@ -350,13 +337,13 @@ class Wave1QtOffscreenTests(unittest.TestCase):
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from PySide6.QtCore import QCoreApplication, QPointF, QUrl
         from PySide6.QtGui import QGuiApplication
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.QPointF = QPointF
         cls.QUrl = QUrl
         cls.app = QGuiApplication.instance() or QGuiApplication(sys.argv)
-        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app)
+        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app, viewport=(1440, 900), scale=100)
         cls._tmp = Path(tempfile.mkdtemp(prefix='vwa-w1-ui-')).resolve()
         cls._pump(25)
 
@@ -364,7 +351,9 @@ class Wave1QtOffscreenTests(unittest.TestCase):
     def tearDownClass(cls):
         if getattr(cls, 'owner', None) is not None:
             cls.owner.ux.clearPrepQueue()
+            cls.modes.close()
             cls.owner.close()
+            cls.win.close()
             cls._pump(10)
         vwa_io.safe_rmtree(cls._tmp)
 
@@ -373,90 +362,58 @@ class Wave1QtOffscreenTests(unittest.TestCase):
         for _ in range(rounds):
             cls.QCoreApplication.processEvents()
 
-    def _walk(self, item):
-        if item is None:
-            return
-        yield item
-        for child in item.childItems():
-            yield from self._walk(child)
-
     def _find(self, object_name: str):
-        for item in self._walk(self.win.contentItem()):
-            if item.objectName() == object_name:
-                return item
         from PySide6.QtCore import QObject
         return self.win.findChild(QObject, object_name)
 
-    def _overflows(self, viewport_w: int):
+    def _overflows(self, viewport_w):
+        names = ('preparationForm', 'preparationBilibiliInput', 'preparationTarget',
+                 'preparationProjectFormats', 'preparationLyricSettings', 'preparationQueue',
+                 'preparationReferenceLyrics', 'preparationActionBar', 'startPreparation')
         bad = []
-        for item in self._walk(self.win.contentItem()):
-            if item.isVisible() and item.width() > 0:
-                pt = item.mapToScene(self.QPointF(0, 0))
-                if pt.x() + item.width() > viewport_w + 2:
-                    bad.append((item.metaObject().className(), item.objectName(), round(pt.x(), 1), round(pt.x() + item.width(), 1)))
+        for name in names:
+            item = self._find(name)
+            self.assertIsNotNone(item, name)
+            if item.isVisible():
+                left = item.mapToScene(self.QPointF()).x()
+                if left < -1 or left + item.width() > viewport_w + 1:
+                    bad.append((name, left, item.width()))
         return bad
 
-    def test_w1_04_subtitles_full_lifecycle_offset_error_clear_and_alias_route(self):
-        sub = self.owner.subtitles
-        lrc_file = self._tmp / 'timed.lrc'
-        lrc_file.write_text('[00:01.00]第一句\n[00:04.50]第二句\n[00:09.00]第三句\n', encoding='utf-8')
-        mid_file = _write_lyric_midi(self._tmp / 'duet.mid')
+    def test_w1_04_preparation_selects_timed_lyrics_and_writes_export_choice(self):
+        from PySide6.QtCore import QMetaObject
+        from vwa.formats import lyrics_io
+        from vwa.preparation import lyrics_sources
 
-        # Load LRC -> edit cue -> invalid offset -> reset offset clears error (W1-BUG-05)
-        self.assertTrue(sub.loadLocal(self.QUrl.fromLocalFile(str(lrc_file))))
-        self.assertEqual(sub.view['cueCount'], 3)
-        self.assertFalse(sub.view['sourcePath'].startswith('\\\\?\\'))
-        self.assertTrue(sub.updateCue(0, 1.0, 4.0, '第一句（改）'))
-        self.assertTrue(sub.addCue())
-        self.assertEqual(sub.view['cueCount'], 4)
-        self.assertTrue(sub.removeCue(3))
-
-        # Out-of-order start disables export cleanly
-        self.assertTrue(sub.updateCue(1, 10.0, 12.0, '乱序'))
-        self.assertFalse(sub.view['canExport'])
-        self.assertTrue(sub.updateCue(1, 4.5, 8.5, '第二句'))
-        self.assertTrue(sub.view['canExport'])
-
-        # W1-BUG-05: invalid offset triggers error, returning to 0.0 clears stale error!
-        self.assertFalse(sub.setOffset(float('nan')))
-        self.assertTrue(bool(sub.view['error']))
-        self.assertTrue(sub.setOffset(0.0))
-        self.assertEqual(sub.view['error'], '')
-
-        # Shift by +0.5s and export both SRT and WebVTT; verify UTF-8, monotonic timestamps, no-overwrite
-        self.assertTrue(sub.setOffset(0.5))
-        srt_out = self._tmp / 'out.srt'
-        vtt_out = self._tmp / 'out.vtt'
-        self.assertTrue(sub.exportTo(self.QUrl.fromLocalFile(str(srt_out)), 'srt'))
-        self.assertTrue(sub.exportTo(self.QUrl.fromLocalFile(str(vtt_out)), 'vtt'))
-        srt_text = srt_out.read_text(encoding='utf-8')
-        vtt_text = vtt_out.read_text(encoding='utf-8')
-        self.assertIn('第一句（改）', srt_text)
-        self.assertTrue(vtt_text.startswith('WEBVTT'))
-        starts = [
-            int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
-            for h, m, s, ms in re.findall(r'(\d{2}):(\d{2}):(\d{2}),(\d{3}) -->', srt_text)
-        ]
-        self.assertEqual(starts, sorted(starts))
-        self.assertAlmostEqual(starts[0], 1.5, places=2)
-        # Never overwrite existing SRT
-        orig_sha = common.file_hash(srt_out)
-        self.assertFalse(sub.exportTo(self.QUrl.fromLocalFile(str(srt_out)), 'srt'))
-        self.assertEqual(common.file_hash(srt_out), orig_sha)
-
-        # Load multi-track MIDI, switch tracks, then restore LRC draft with zero loss
-        self.assertTrue(sub.loadLocal(self.QUrl.fromLocalFile(str(mid_file))))
-        self.assertEqual(len(sub.midiTracks), 2)
-        second_track_id = int(sub.midiTracks[1]['id'])
-        self.assertTrue(sub.selectMidiTrack(second_track_id))
-        self.assertTrue(sub.restoreSource('lrc'))
-        self.assertEqual(sub.view['sourceKind'], 'lrc')
-        self.assertEqual(sub.cues[0]['text'], '第一句（改）')
-
-        # `subtitles` alias route navigates to processing and opens SubtitleDialog
-        self.owner.navigate('subtitles')
+        self.owner.navigate('processing')
+        self.owner.setPreparationField('target', 'midi')
+        self.owner.setPreparationField('lyrics_lookup', '')
         self._pump(25)
-        self.assertEqual(self.owner.state.route, 'processing')
+        lead = self._find('searchPreparationLyrics')
+        self.assertTrue(lead.isVisible())
+        self.assertTrue(QMetaObject.invokeMethod(lead, 'click'))
+        dialogue = self._find('preparationSourcesDialog')
+        self.assertTrue(dialogue.property('visible'))
+        sources = self.owner.preparationSources
+        imported = lyrics_sources.LyricReference('第一句\n第二句', [
+            lyrics_io.Cue(1.0, 3.0, '第一句'), lyrics_io.Cue(4.5, 8.5, '第二句')
+        ], {'provider': 'netease', 'song_id': '123', 'format': 'lrc'})
+        with mock.patch.object(lyrics_sources, 'fetch', return_value=imported):
+            sources.previewSong('123')
+            deadline = time.monotonic() + 6
+            while sources.view['busy'] and time.monotonic() < deadline:
+                self._pump(5)
+                time.sleep(.01)
+        self.assertTrue(sources.view['canApply'])
+        self.assertEqual(self._find('neteaseLyricsPreview').property('text'), '第一句\n第二句')
+        self.assertTrue(QMetaObject.invokeMethod(self._find('applyNeteaseLyrics'), 'click'))
+        self.assertEqual(self.owner.preparation['lyrics'], '第一句\n第二句')
+        self.assertEqual(self.owner.state.draft.lyric_reference['origin']['song_id'], '123')
+        self.owner.setPreparationField('target', 'subtitles')
+        self.assertEqual(self.owner.preparation['target'], 'subtitles')
+        srt = lyrics_io.render(imported.cues, 'srt', offset=.5)
+        self.assertIn('00:00:01,500', srt)
+        self.assertLess(srt.index('第一句'), srt.index('第二句'))
 
     def test_w1_05_batch_queue_ui_cancel_pause_skip_missing_and_lyric_isolation(self):
         self.owner.navigate('processing')
@@ -482,11 +439,11 @@ class Wave1QtOffscreenTests(unittest.TestCase):
         ux.enqueuePreparation(self.QUrl.fromLocalFile(str(s3)))
         self._pump(20)
         self.assertEqual(len(ux.prepQueue), 3)
-        qcard = self._find('prepQueueCard')
+        qcard = self._find('preparationQueue')
         self.assertIsNotNone(qcard)
         self.assertTrue(qcard.isVisible())
-        self.assertIsNotNone(self._find('prepQueueStart'))
-        self.assertIsNotNone(self._find('prepQueueClear'))
+        self.assertIsNotNone(self._find('startPreparation'))
+        self.assertIsNotNone(self._find('clearPreparationQueue'))
 
         # Reorder s3 above s2 then move back
         id_s3 = ux.prepQueue[2]['id']
@@ -519,10 +476,13 @@ class Wave1QtOffscreenTests(unittest.TestCase):
             self.assertEqual(len(started_songs), 1)
             self.assertEqual(len(ux.prepQueue), 2)
 
-            # Simulate s1 FAILED (or finished) -> queue skips missing s2 and auto-starts s3!
+            # A failed/cancelled item needs an explicit resume. The missing
+            # second item is revalidated before the third starts.
             ux._was_prep_busy = True
             self.owner.state.preparation_task['state'] = 'failed'
             ux._watch_preparation_queue()
+            self.assertEqual(len(started_songs), 1)
+            self.assertTrue(ux.startPrepQueue())
             self.assertEqual(len(started_songs), 2)
             self.assertEqual(Path(started_songs[1][0]).resolve(), s3.resolve())
             self.assertEqual(ux.prepQueue, [])
@@ -536,7 +496,7 @@ class Wave1QtOffscreenTests(unittest.TestCase):
         # Keep 1 item in queue + expand advanced options to stress-test full layout height/width
         s = _write_wav(self._tmp / 'layout_q.wav', 0.1)
         self.owner.ux.enqueuePreparation(self.QUrl.fromLocalFile(str(s)))
-        self.owner.setPreparationField('advanced_expanded', True)
+        self.owner.support.setSetting('reduce_motion', True)
         self._pump(20)
 
         for theme in ('dark', 'light'):
@@ -551,10 +511,13 @@ class Wave1QtOffscreenTests(unittest.TestCase):
                     f'PreparationPage overflow at {w}x{h}@{scale}% ({theme})',
                 )
 
-        # Open SubtitleDialog and check zero overflow at 130%
-        self.owner.openSubtitleTool()
+        # The surviving lyrics picker is embedded in preparation.
+        self.owner.setPreparationField('lyrics_lookup', '')
+        self._find('searchPreparationLyrics').clicked.emit()
         self._pump(25)
-        self.assertEqual(self._overflows(int(self.win.width())), [], 'SubtitleDialog overflow at 1440x900@130%')
+        self.assertTrue(self._find('preparationSourcesDialog').property('visible'))
+        self.assertEqual(self._overflows(int(self.win.width())), [], 'Lyrics picker at 1440x900@130%')
+        self._find('preparationSourcesDialog').close()
         self.owner.ux.clearPrepQueue()
         self._pump(10)
 

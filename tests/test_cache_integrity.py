@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,14 +14,20 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
-import common
-import pipeline
-import task_store
-import workflow
-from agent_control import ControlError, file_lock
-from optional_components import use_ready
-from artifact_cache import receipt, valid_receipt
-from midi_bridge import silent_audio
+from vwa.state.project_state import read_preparation_status, save_preparation_status
+from vwa.app import common
+from vwa.preparation import pipeline
+from vwa.state import task_store
+from vwa.preparation import workflow
+from vwa.app.vwa_io import SidecarBusy, exclusive_sidecar
+from vwa.app.optional_components import use_ready
+from vwa.preparation.artifact_cache import receipt, valid_receipt
+from vwa.formats.midi_bridge import silent_audio
+
+def run_fixture_job(job, **kwargs):
+    with patch.object(pipeline, 'validate_dependencies'):
+        return pipeline.run(job, **kwargs)
+
 
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as tmp:
     root = Path(tmp)
@@ -33,14 +40,16 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         sf.write(stems[voice], wave / 3, 44100, subtype='FLOAT')
     job = pipeline.create_job(local_music=source, parent=root / 'jobs', remember=False, voice_mode='import',
         imported_stems=stems, workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'])
-    pipeline.run(job)
+    run_fixture_job(job)
     request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
-    state = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+    state = read_preparation_status(job)
     assert all(step.get('receipt') for step in state['steps'].values())
     files = pipeline.requirements('separation', request)
     saved = state['steps']['separation']['receipt']
     assert valid_receipt(job, request, 'separation', files, saved)
-    changed = dict(request, project_formats=['ustx'], midi_backend='v2')
+    v2m = os.environ.get('VWA_TEST_V2M_ROOT', str(APP / 'dependencies/vocal2midi2'))
+    changed = dict(request, project_formats=['ustx'], midi_backend='v2',
+                   tools=dict(request['tools'], vocal2midi=v2m))
     signature = common.midi_signature(job, changed, 'lead')
     assert signature == common.midi_signature(job, dict(changed, project_formats=['svp']), 'lead')
     assert signature == common.midi_signature(job, dict(changed, reference_dynamics=True, dynamics_strength=.3), 'lead')
@@ -49,9 +58,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         assert signature != common.midi_signature(job, dict(changed, **edit), 'lead'), edit
     # MIDI-only v2 still verifies f0. Its sidecar is checked and participates in
     # backing deduplication even when no editor curve is requested.
-    from artifact_cache import inference_inputs
-    midi_only=dict(changed,project_formats=[],export_pitch=False,
-        tools=dict(changed['tools'],vocal2midi=str(APP/'dependencies/vocal2midi2')))
+    from vwa.preparation.artifact_cache import inference_inputs
+    midi_only = dict(changed, project_formats=[], export_pitch=False)
     inputs=inference_inputs(job,midi_only,'lead')
     assert 'rmvpe_model' in inputs['models'] and 'pitch_adapter' in inputs
     folder=job/'midi/lead';folder.mkdir(parents=True,exist_ok=True)
@@ -70,33 +78,33 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
     (job / 'audio/backing.wav').write_bytes(b'nonempty damaged WAV')
     assert not valid_receipt(job, request, 'separation', files, saved)
     with contextlib.redirect_stdout(io.StringIO()) as log:
-        pipeline.run(job)
+        run_fixture_job(job)
     assert '正在分离' in log.getvalue()
     assert sf.info(job / 'audio/backing.wav').frames == len(wave)
     # Adding receipt metadata is compatible with historical immutable jobs.
-    state = json.loads((job / 'status.json').read_text(encoding='utf-8'))
+    state = read_preparation_status(job)
     for step in state['steps'].values(): step.pop('receipt', None)
-    common.atomic_json(job / 'status.json', state)
+    save_preparation_status(job, state)
     with contextlib.redirect_stdout(io.StringIO()) as log:
-        pipeline.run(job)
+        run_fixture_job(job)
     assert log.getvalue().count('已完成，跳过') == 4
     # Reprocessing must verify the source stage before certifying a copied cache.
-    with contextlib.redirect_stdout(io.StringIO()):pipeline.run(job)
+    with contextlib.redirect_stdout(io.StringIO()):run_fixture_job(job)
     sf.write(job/'audio/source.wav',wave*2,44100,subtype='FLOAT')
     newer=pipeline.reuse_download(job,parent=root/'reprocessed',voice_mode='import',imported_stems=stems,
         workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'],lyrics='新的歌词')
-    assert set(json.loads((newer/'status.json').read_text(encoding='utf-8'))['steps'])=={'metadata','download'}
+    assert set(read_preparation_status(newer)['steps'])=={'metadata','download'}
     assert (newer/'参考歌词.txt').read_text(encoding='utf-8')=='新的歌词'
-    with contextlib.redirect_stdout(io.StringIO()):pipeline.run(newer)
+    with contextlib.redirect_stdout(io.StringIO()):run_fixture_job(newer)
     assert np.array_equal(sf.read(newer/'audio/source.wav',dtype='float32')[0],wave)
     early=pipeline.create_job(local_music=source,parent=root/'early',remember=False,voice_mode='import',imported_stems=stems,
         workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'])
-    with contextlib.redirect_stdout(io.StringIO()):pipeline.run(early,until='metadata')
+    with contextlib.redirect_stdout(io.StringIO()):run_fixture_job(early,until='metadata')
     restart=pipeline.reuse_download(early,parent=root/'early-restart',voice_mode='import',imported_stems=stems,
         workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'])
     assert json.loads((restart/'request.json').read_text(encoding='utf-8'))['source_audio']==common.saved_path(source)
     # The old one-byte Windows protocol still coordinates new task reads,
-    # Agent locks and component users. An empty sidecar belongs to the holder.
+    # and component users. An empty sidecar belongs to the holder.
     lock_path = early / 'run.lock'
     lock_path.write_bytes(b'')
     holder = subprocess.Popen([sys.executable, '-B', '-c',
@@ -121,10 +129,10 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         except RuntimeError as error:
             assert '正在安装或使用' in str(error), error
         try:
-            with file_lock(lock_path, blocking=False):
-                raise AssertionError('Agent ignored legacy run.lock')
-        except ControlError as error:
-            assert error.code == 'busy'
+            with exclusive_sidecar(lock_path, create=False):
+                raise AssertionError('Sidecar lock ignored legacy run.lock')
+        except SidecarBusy:
+            pass
         assert not blocked.exists() and lock_path.stat().st_size == 0
     finally:
         holder.communicate(input='release\n', timeout=15)
@@ -140,7 +148,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
     declared = pipeline.create_job(local_music=source, parent=root/'declared', remember=False,
         voice_mode='single', source_provenance=claim, local_audio_sha256=identity)
     with contextlib.redirect_stdout(io.StringIO()):
-        pipeline.run(declared, until='audio')
+        run_fixture_job(declared, until='audio')
     original_info = (declared/'source-info.json').read_bytes()
     override = dict(claim, url='https://www.bilibili.com/video/BV1xx411c7mE/')
     for wanted, options in ((claim, {}), (override, {'source_provenance': override}),
@@ -148,7 +156,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
         result = pipeline.reuse_download(declared, parent=root/'declared-reuse', voice_mode='single', **options)
         request2 = json.loads((result/'request.json').read_text(encoding='utf-8'))
         info2 = json.loads((result/'source-info.json').read_text(encoding='utf-8'))
-        steps2 = json.loads((result/'status.json').read_text(encoding='utf-8'))['steps']
+        steps2 = read_preparation_status(result)['steps']
         assert steps2['download']['reused_from'] == steps2['audio']['reused_from'] == str(declared)
         assert ('reused_from' in steps2['metadata']) == (wanted == claim)
         for evidence in (request2, info2):

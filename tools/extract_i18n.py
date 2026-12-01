@@ -6,8 +6,8 @@ Validates:
   2. Exact key parity between en and ja catalogs (both base and additions).
   3. Placeholder parity ({0}, {1}, %1, %s, ...) between Chinese source keys and
      English/Japanese translations.
-  4. Coverage of tr(...) / vwaTr(...) CJK display strings in src/**/*.py and
-     src/quick_ui/**/*.qml, with optional CI ratchet (--max-missing-en / -ja).
+  4. Coverage of Python tr(...) and QML t(...), qsTr(...) and legacy
+     translation calls, with optional CI limits (--max-missing-en / -ja).
   5. Detection of fragment-concatenation i18n anti-patterns in QML.
 """
 from __future__ import annotations
@@ -26,11 +26,13 @@ _FORMAT_PLACEHOLDER_RE = re.compile(r'\{(\d+)(?::[^}]*|![^}]*)?\}')
 _PRINTF_PLACEHOLDER_RE = re.compile(r'%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?[sdgfr]')
 _QT_ARG_PLACEHOLDER_RE = re.compile(r'%(\d+)')
 
-# Matches vwaTr("..."), page.vwaTr("..."), tr("..."), dialog.tr("..."),
-# quickTranslation.text("..."), controller.text("...") in QML files.
+_QML_TRANSLATION_CALL = r'(?:vwaTr|tr|t|qsTr|quickTranslation\.text|controller\.text)'
 _QML_TR_CALL_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])(?:vwaTr|tr|quickTranslation\.text|controller\.text)\s*\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
+    rf"""(?<![\w$]){_QML_TRANSLATION_CALL}\s*\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
     re.DOTALL,
+)
+_QML_TOKEN_RE = re.compile(
+    r"""//[^\r\n]*|/\*[\s\S]*?\*/|(?P<literal>"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')"""
 )
 # Detects fragment concatenation like vwaTr("A") + x + vwaTr("B")
 _QML_CONCAT_ANTIPATTERN_RE = re.compile(
@@ -101,8 +103,8 @@ def extract_python_strings(src_dir: Path) -> dict[str, set[str]]:
     return dict(by_file)
 
 
-def extract_qml_strings(src_dir: Path) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
-    """Extract literal string first arguments to tr(...) / vwaTr(...) in src/**/*.qml."""
+def extract_qml_strings(src_dir: Path, *, include_literals=False) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
+    """Extract literal translation arguments from QML."""
     by_file: dict[str, set[str]] = defaultdict(set)
     concat_hits: list[dict[str, Any]] = []
     for qml_path in sorted(src_dir.rglob("*.qml")):
@@ -111,8 +113,13 @@ def extract_qml_strings(src_dir: Path) -> tuple[dict[str, set[str]], list[dict[s
             content = qml_path.read_text(encoding="utf-8")
         except OSError:
             continue
-        for match in _QML_TR_CALL_RE.finditer(content):
-            text = _unescape_js_string(match.group(1))
+        literals = [match.group(1) for match in _QML_TR_CALL_RE.finditer(content)]
+        if include_literals:
+            # Text stored in a model, or passed through a ternary, helper or
+            # array, can reach the display without a literal call argument.
+            literals.extend(match['literal'] for match in _QML_TOKEN_RE.finditer(content) if match['literal'])
+        for literal in literals:
+            text = _unescape_js_string(literal)
             if _CJK_RE.search(text):
                 by_file[rel].add(text)
         for lineno, line in enumerate(content.splitlines(), start=1):
@@ -189,7 +196,7 @@ def load_catalogs(root: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
 def audit_i18n(root: Path) -> dict[str, Any]:
     src_dir = root / "src"
     py_by_file = extract_python_strings(src_dir)
-    qml_by_file, concat_hits = extract_qml_strings(src_dir)
+    qml_by_file, concat_hits = extract_qml_strings(src_dir, include_literals=True)
     merged, errors = load_catalogs(root)
 
     all_by_file: dict[str, set[str]] = {}

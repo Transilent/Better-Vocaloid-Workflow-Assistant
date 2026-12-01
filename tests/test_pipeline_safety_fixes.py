@@ -12,26 +12,26 @@ import soundfile as sf
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-import common
+from vwa.state.project_state import save_preparation_status, PROJECT_FILE
+from vwa.app import common
 # Focus this script on the canonical source tree before generated root copies
 # are refreshed by the main workspace prepare step.
 common.ROOT = APP
-import agent_preparation
-import pipeline
-import roformer
-agent_preparation.ROOT = APP
+from vwa.preparation import pipeline
+from vwa.preparation import roformer
 pipeline.ROOT = APP
-from lyrics_sources import fetch
-from multi_file_commit import (
+from vwa.preparation.lyrics_sources import fetch
+from vwa.app.multi_file_commit import (
     FileTransactionError,
     OUTPUT_COMMIT_ROLLBACK_FAILED,
     STALE_OUTPUT_BACKUP,
     commit_file_pair,
 )
-from source_contract import (
+from vwa.preparation.source_contract import (
     BILIBILI_SUBPAGE_QUERY_KEYS,
     UNSUPPORTED_BILIBILI_SUBPAGE,
     SourceContractError,
+    bilibili_query_pairs,
 )
 
 
@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # The GUI and preparation boundary use one explicit subpage denylist. A URL
     # containing one of these selectors is rejected instead of becoming p=1.
     try:
-        agent_preparation._bilibili_query_pairs('p=2&vd_source=fixture')
+        bilibili_query_pairs('p=2&vd_source=fixture')
     except SourceContractError as error:
         assert error.code == UNSUPPORTED_BILIBILI_SUBPAGE
     else:
-        raise AssertionError('preparation subpage wrapper bypassed the shared rule')
+        raise AssertionError('Bilibili query parser accepted a subpage selector')
     rejected_sources = (
         'https://www.bilibili.com/video/BV1r668YbEyp/?p=2',
         'https://www.bilibili.com/video/BV1r668YbEyp/?cid=111',
@@ -76,9 +76,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # that status is a current stop request even if the child runner has not yet
     # entered its first stage.
     job = pipeline.create_job('BV1000000000', parent=root / 'cancel', remember=False)
-    common.atomic_json(job / 'status.json', {'state': 'cancelled', 'steps': {}})
+    save_preparation_status(job, {'state': 'cancelled', 'steps': {}})
     flag = job / 'cancel.flag'
-    status_ns = (job / 'status.json').stat().st_mtime_ns
+    status_ns = (job / PROJECT_FILE).stat().st_mtime_ns
     flag.touch()
     os.utime(flag, ns=(status_ns - 2_000_000_000, status_ns - 2_000_000_000))
     seen = []
@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as
     # be recorded successfully.
     for source, value in zip(staging, (b'new-vocals', b'new-instrumental')):
         source.write_bytes(value)
-    with patch('multi_file_commit._sha256', side_effect=OSError('fixture receipt read failure')):
+    with patch('vwa.app.multi_file_commit._sha256', side_effect=OSError('fixture receipt read failure')):
         try:
             commit_file_pair(staging, targets)
         except OSError as error:

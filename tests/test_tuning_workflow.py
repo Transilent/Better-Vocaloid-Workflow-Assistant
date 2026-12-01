@@ -14,9 +14,9 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-import tuning_workflow
-from common import file_hash
-from tuning_workflow import (create_session, inspect_project, job_projects, read_session,
+from vwa.tuning import tuning_workflow
+from vwa.app.common import file_hash
+from vwa.tuning.tuning_workflow import (create_session, inspect_project, job_projects, read_session,
                              register_result, run_session)
 
 
@@ -102,6 +102,58 @@ def make_profile(root):
 
 
 class TuningWorkflowTests(unittest.TestCase):
+    def test_ustx_expression_and_pronunciation_write_native_fields(self):
+        from vwa.formats.ustx_adapter import encode
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import paint_studio_expression, read_source
+
+        score = {
+            'ustx_version': '0.10', 'resolution': 480,
+            'tempos': [{'position': 0, 'bpm': 120}],
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tracks': [{'track_name': 'Lead', 'singer': 'A'}],
+            'expressions': {key: {'abbr': key, 'type': 'Curve', 'min': -100, 'max': 100, 'default_value': 0}
+                            for key in ('brec', 'tenc')},
+            'voice_parts': [{'track_no': 0, 'position': 480, 'duration': 960, 'notes': [
+                {'position': 0, 'duration': 720, 'tone': 60, 'lyric': '風'},
+                {'position': 720, 'duration': 240, 'tone': 62, 'lyric': '声',
+                 'phoneme_overrides': [{'index': 0, 'phoneme': 'ko', 'offset': 0}]},
+            ]}],
+        }
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP) as folder:
+            source = Path(folder) / 'test.ustx'
+            source.write_bytes(encode(score, b''))
+            parsed = read_source(source).data
+            notes = ProjectNotes.load(source)
+            editable, protected = list(notes.notes)
+            editor = notes.score_editor
+            self.assertNotIn('pronunciation', editor.targets[protected].fields)
+            updated, _ = editor.materialize(parsed, [{'note_id': editable, 'pronunciation': 'k a z e'}])
+            gestures = [{'track': 0, 'channel': channel, 'tool': 'draw', 'points': [[.6, .4], [.8, .8]]}
+                        for channel in ('loudness', 'tension', 'breathiness')]
+            part = paint_studio_expression(updated, 'ustx', gestures)['voice_parts'][0]
+            self.assertEqual(part['notes'][0]['lyric'], '風 [k a z e]')
+            self.assertEqual(part['notes'][1], parsed['voice_parts'][0]['notes'][1])
+            self.assertEqual({curve['abbr'] for curve in part['curves']}, {'dyn', 'brec', 'tenc'})
+            self.assertTrue(all(curve['xs'][0] > 0 for curve in part['curves']))
+
+    def test_native_expression_gestures_preserve_unrelated_curves(self):
+        from vwa.tuning.tuning_workflow import normalize_expression_gestures, paint_studio_expression
+
+        original = project()
+        base = original['tracks'][0]['mainGroup']['parameters']
+        draw = [{'track': 0, 'channel': name, 'tool': 'draw', 'points': [[.4, .2], [.7, .6]]}
+                for name in ('loudness', 'tension', 'breathiness')]
+        data = paint_studio_expression(original, 'svp', normalize_expression_gestures(draw))
+        curves = data['tracks'][0]['mainGroup']['parameters']
+        for name in ('loudness', 'tension', 'breathiness'):
+            self.assertNotEqual(curves[name], base.get(name))
+        self.assertEqual(curves['unknownVendor'], base['unknownVendor'])
+        erase = {**draw[1], 'tool': 'erase'}
+        cleaned = paint_studio_expression(original, 'svp', [*draw, erase])
+        self.assertNotEqual(cleaned['tracks'][0]['mainGroup']['parameters']['tension'], curves['tension'])
+        self.assertEqual(cleaned['tracks'][0]['mainGroup']['parameters']['breathiness'], curves['breathiness'])
+
     def test_inspect_has_actual_indices_and_rejects_wrong_payload_or_no_vocal(self):
         with tempfile.TemporaryDirectory(prefix='workflow-', dir=TEST_TEMP) as temp:
             root = Path(temp)
@@ -254,7 +306,7 @@ class TuningWorkflowTests(unittest.TestCase):
                     destination.write_bytes(b'another project')
                 publish(pending, destination)
 
-            with patch('tuning_workflow._publish_new_file', side_effect=compete):
+            with patch('vwa.tuning.tuning_workflow._publish_new_file', side_effect=compete):
                 with self.assertRaises(FileExistsError):
                     tuning_workflow.export_verified_copy(result, saved)
             self.assertEqual(saved.read_bytes(), b'another project')
@@ -310,7 +362,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertTrue(Path(result['output']).is_file())
             self.assertEqual(json.loads((root / 'session/status.json').read_text(encoding='utf-8'))['state'], 'done')
 
-    def test_audio_and_profile_changes_invalidate_result_signatures(self):
+    def test_audio_changes_invalidate_result_signatures_and_retired_profiles_are_rejected(self):
         with tempfile.TemporaryDirectory(prefix='dependencies-', dir=TEST_TEMP) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -337,11 +389,10 @@ class TuningWorkflowTests(unittest.TestCase):
                 'reference_sources': [{'track_index': 0, 'voice': 'lead', 'path': str(reference)}],
                 'expression_density': 'original',
             }
-            third = run_session(session, profile_options)
-            profile.write_text(profile.read_text(encoding='utf-8') + '\n', encoding='utf-8')
-            fourth = run_session(session, profile_options)
-            self.assertFalse(fourth['cached'])
-            self.assertNotEqual(third['signature'], fourth['signature'])
+            previous = Path(second['output']).read_bytes()
+            with self.assertRaisesRegex(ValueError, '旧试音设置已停用'):
+                run_session(session, profile_options)
+            self.assertEqual(Path(second['output']).read_bytes(), previous)
 
     def test_snapshot_tamper_is_rejected_before_run(self):
         with tempfile.TemporaryDirectory(prefix='tamper-', dir=TEST_TEMP) as temp:
@@ -450,7 +501,7 @@ class TuningWorkflowTests(unittest.TestCase):
             session = create_session(source, root / 'session')
             options_path = root / 'options.json'
             options_path.write_text(json.dumps({'track_indices': [0], 'expression_density': 'original'}), encoding='utf-8')
-            command = [sys.executable, '-B', str(APP / 'src/tuning_workflow.py'),
+            command = [sys.executable, '-B', str(APP / 'src/vwa/tuning/tuning_workflow.py'),
                        '--session', str(session), '--options', str(options_path)]
             completed = subprocess.run(command, cwd=APP, capture_output=True, text=True,
                                        encoding='utf-8', errors='replace', timeout=30)
@@ -471,7 +522,7 @@ class RegionalStyleSessionTests(unittest.TestCase):
                 {'start':.04,'end':.42,'preset':'gentle','strength':.625,'detail':{'onset':.625},'pitch':True}]}
             first=run_session(session,options)
             before=Path(first['output']).read_bytes()
-            with patch('tuning_workflow.process_project',side_effect=AssertionError('Cached regions were stacked')):
+            with patch('vwa.tuning.tuning_workflow.process_project',side_effect=AssertionError('Cached regions were stacked')):
                 reused=run_session(session,options)
             self.assertTrue(reused['cached'])
             self.assertEqual(Path(reused['output']).read_bytes(),before)

@@ -1,3 +1,4 @@
+using VwaMigration;
 using System;
 using System.Globalization;
 using System.Net.Http;
@@ -53,6 +54,11 @@ namespace VwaOnlineInstaller
             if (headless)
             {
                 try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                if (!MigrationRules.KnownVariant(variant))
+                {
+                    Console.Error.WriteLine("Choose the core, jpn or full edition.");
+                    return 2;
+                }
                 return RunHeadless(pinnedVersion, manifestBase, variant, targetDir, route, proxyMode, proxyUrl,
                     workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch);
             }
@@ -84,7 +90,7 @@ namespace VwaOnlineInstaller
                 {
                     ReleaseInfo rel = ReleaseCatalog.FetchReleaseAsync(
                         client, pinnedVersion, route, manifestBase, CancellationToken.None).GetAwaiter().GetResult();
-                    PortableVariantPlan plan = (variant == "jpn") ? rel.JpnPlan : rel.FullPlan;
+                    PortableVariantPlan plan = rel.Plan(variant);
                     if (plan == null)
                         throw new InvalidOperationException("Variant '" + variant + "' is not available in v" + rel.Version);
 

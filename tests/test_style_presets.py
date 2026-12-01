@@ -4,8 +4,8 @@ import copy,json,os,subprocess,sys,tempfile
 from unittest.mock import patch
 import numpy as np
 APP=Path(__file__).resolve().parents[1];sys.path.insert(0,str(APP))
-import style_presets as styles
-from vocal_expression import SV_QUARTER as Q,TempoMap
+from vwa.tuning import style_presets as styles
+from vwa.tuning.vocal_expression import SV_QUARTER as Q,TempoMap
 
 
 def project():
@@ -69,7 +69,7 @@ for invalid in ({'performance_style':'unknown'},{'performance_style':[]},{'style
 
 # Legacy task/preset storage accepts the same style IDs without turning on
 # pitch for an existing explicit opt-out or applying style during preparation.
-import workflow
+from vwa.preparation import workflow
 for preset in ('melancholy','bright_joy','fragile_tender'):
     preferences=workflow.validate_options({'performance_style':preset,'style_pitch':False})
     exported=workflow.export_preferences(preferences)
@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix='style-presets-',dir=APP/'work') as fold
     first=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0])
     contents=destination.read_bytes();second=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0])
     assert first==second and contents==destination.read_bytes() and raw==source.read_bytes()
-    command=subprocess.run([sys.executable,'-B',str(APP/'style_presets.py'),str(source),str(root/'CLI 候选.svp'),
+    command=subprocess.run([sys.executable,'-B',str(APP/'src/vwa/tuning/style_presets.py'),str(source),str(root/'CLI 候选.svp'),
         '--preset','power_pop','--tracks','0'],cwd=APP,capture_output=True,
         env={**os.environ,'PYTHONIOENCODING':'ascii'},timeout=30)
     assert command.returncode==0,command.stderr.decode('utf-8',errors='replace')
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='style-presets-',dir=APP/'work') as fold
 # original recipes; only the explicit UI mapping changes.
 assert styles.VERSION==7
 assert styles.visible_presets()==('none','gentle','sad','bold')
-from expression_controls import STYLE_CONTROL_NAMES,control_limits
+from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES,control_limits
 assert styles.CONTROLS==control_limits(STYLE_CONTROL_NAMES)
 assert list(styles.CONTROLS)==list(STYLE_CONTROL_NAMES)
 assert styles.PRESETS['gentle']['note_envelope']=={'onset':.14,'release':.22,'sustain_arc':{'loudness':.65,'tension':.04,'breathiness':-.015}}
@@ -324,24 +324,26 @@ print('PASS: canonical cards, bold phrase/note dynamics, strength/off/range guar
 
 
 # Exportable templates use the same envelope execution as their built-in seeds.
-from preset_documents import PresetError, encode_document
-from style_authoring import make_structure_recipe, structure_draft, structure_preview
+from vwa.tuning.preset_documents import PresetError, encode_document
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.style_patch import recipe_reference
+from vwa.tuning.style_authoring import make_structure_recipe, structure_draft, structure_preview
 
 for template in ('gentle', 'sad', 'bold', 'chinese_opera'):
     draft = structure_draft(template)
     document = make_structure_recipe(template, draft, identifier='user.fixture')
-    recipe = styles.freeze_recipe(encode_document(document))
+    recipe = freeze_recipe(encode_document(document))
     ordinary, _ = styles.apply_style(original, template, track_indices=[0], pitch_enabled=False)
     exported, exported_report = styles.apply_style(original, 'none', track_indices=[0], pitch_enabled=False, recipe=recipe)
     assert exported == ordinary, template
-    assert exported_report['style_recipe'] == styles.recipe_reference(recipe)
+    assert exported_report['style_recipe'] == recipe_reference(recipe)
     assert make_structure_recipe(template, structure_draft(document=document), identifier='user.fixture') == document
 
 joy = structure_draft('bold')
 example = structure_preview(joy, 'loudness')
 assert max(example['note']) > max(example['phrase']) > 0
 joy['controls']['loudness']['phrase']['closing'] = -2
-edited_recipe = styles.freeze_recipe(encode_document(make_structure_recipe('Edited phrase', joy)))
+edited_recipe = freeze_recipe(encode_document(make_structure_recipe('Edited phrase', joy)))
 edited, _ = styles.apply_style(original, 'none', track_indices=[0], pitch_enabled=False, recipe=edited_recipe)
 unmodified_template, _ = styles.apply_style(original, 'bold', track_indices=[0], pitch_enabled=False)
 assert edited != unmodified_template

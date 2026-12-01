@@ -17,7 +17,7 @@ TEST_TEMP = APP / "work/acceptance/test-temp"
 TEST_TEMP.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(APP / "src"))
 
-import tuning_project_identity as identity
+from vwa.tuning import tuning_project_identity as identity
 
 
 def sha(raw):

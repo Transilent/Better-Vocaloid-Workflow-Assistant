@@ -2,583 +2,480 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "core"
 
 Rectangle {
     id: page
-    function vwaTr(message) {
-        return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
-    }
     objectName: "settingsPage"
     required property QtObject theme
     required property QtObject controller
-
+    readonly property QtObject workspace: controller.workspace
+    readonly property var settings: controller.settings
+    readonly property var update: controller.startup
+    readonly property bool detailStorage: tab === "storage"
+    readonly property var storage: controller.storage
+    readonly property var tabs: ["general", "hardware", "storage", "about"]
+    readonly property string tab: workspace.settingsTab
+    readonly property var disposable: (storage.rows || []).filter(row =>
+        !row.protected && (row.kind === "temp" || row.kind === "cache"))
+    color: theme.pageBackground ?? theme.bgBase
     clip: true
-    color: theme.base
-    focus: true
-
-    readonly property var values: controller.settings || ({})
-    readonly property var updateInfo: controller.startup || ({})
-    readonly property var storageView: controller.storage || ({})
-    readonly property var presetView: controller.presetLibrary || ({})
-    readonly property bool narrow: width < (theme.scale > 1.2 ? 840 : 680)
-    readonly property bool showCategoryRail: width >= (theme.scale > 1.2 ? 960 : 820)
-    readonly property int categoryRailWidth: Math.round(184 * theme.scale)
-    readonly property bool storageSideBySide: showCategoryRail
-        && width >= Math.round(1480 * theme.scale)
-    readonly property string supportLogGuideUrl: "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md"
-    readonly property var categoryIds: ["appearance", "update", "storage", "presets", "support", "about"]
-    property string settingsCategory: "appearance"
-    readonly property int pageMargin: Math.round((narrow ? 16 : 24) * theme.scale)
-    readonly property string communityNumber: controller.qqGroup || "490619616"
-    readonly property string currentUpdateState: String(updateInfo.update_state || "idle").toLowerCase()
-    readonly property bool workBusy: !!controller.workBusy
-    readonly property bool downloading: currentUpdateState === "downloading"
-    readonly property bool applying: currentUpdateState === "applying"
-    readonly property bool restartPending: !!updateInfo.restart_pending
-    readonly property string operationBlockerText: (controller.operationBlockers || []).join("、")
-    property var cacheSelection: ({})
-    property int cacheGeneration: -1
-    property string presetQuery: ""
-    property string presetType: "all"
-    property var selectedPreset: ({})
-    property var presetExportEntry: ({})
-    property var presetRemoveEntry: ({})
-    property var presetTextEntry: ({})
-    property string presetTextMode: ""
-    readonly property var filteredPresets: {
-        var query = presetQuery.trim().toLowerCase()
-        var wanted = presetType
-        var rows = (presetView.entries || []).filter(function(entry) {
-            if (wanted !== "all" && String(entry.type || "") !== wanted)
-                return false
-            if (!query.length)
-                return true
-            return (String(entry.name || "") + " " + String(entry.id || "") + " "
-                    + String(entry.version || "")).toLowerCase().indexOf(query) >= 0
-        })
-        rows.sort(function(left, right) {
-            if (!!left.favorite !== !!right.favorite)
-                return left.favorite ? -1 : 1
-            var typeOrder = String(left.type || "").localeCompare(String(right.type || ""))
-            if (typeOrder !== 0)
-                return typeOrder
-            return String(left.name || "").localeCompare(String(right.name || ""))
-        })
-        return rows
+    function t(text) { return controller.text(text) }
+    function options(labels, values) {
+        return labels.map((label, index) => ({label: t(label), value: values[index]}))
     }
+    function indexOf(rows, value) { return Math.max(0, rows.findIndex(row => row.value === value)) }
 
-    function tr(source) {
-        return controller && typeof controller.text === "function" ? controller.text(source) : source
+    onTabChanged: {
+        scroll.contentY = 0
+        if (detailStorage && !storage.scanned && !storage.busy)
+            controller.refreshStorage()
     }
-
-    function categoryTitle(category) {
-        switch (String(category || "")) {
-        case "appearance": return tr("外观与交互")
-        case "update": return tr("更新")
-        case "storage": return tr("下载与存储")
-        case "presets": return tr("预设库")
-        case "support": return tr("支持与日志")
-        case "about": return tr("关于")
-        default: return String(category || "")
-        }
-    }
-
-    function categoryIcon(category) {
-        switch (String(category || "")) {
-        case "appearance": return "palette"
-        case "update": return "refresh"
-        case "storage": return "storage"
-        case "presets": return "layers"
-        case "support": return "help_circle"
-        case "about": return "info_circle"
-        default: return ""
-        }
-    }
-
-    function selectCategory(category) {
-        settingsCategory = String(category || "appearance")
-        if (settingsFlick) {
-            settingsFlick.cancelFlick()
-            settingsFlick.returnToBounds()
-            settingsFlick.contentY = 0
-        }
-        Qt.callLater(function() {
-            if (settingsFlick && settingsFlick.visible)
-                settingsFlick.forceActiveFocus()
-        })
-    }
-
-    function setting(name, fallback) {
-        const current = page.values ? page.values[name] : undefined
-        return current === undefined || current === null ? fallback : current
-    }
-
-    function changeSetting(name, value) {
-        if (controller && typeof controller.setSetting === "function")
-            controller.setSetting(name, value)
-    }
-
-    function indexOfValue(options, value) {
-        if (!options)
-            return 0
-        for (let index = 0; index < options.length; ++index) {
-            if (String(options[index].value) === String(value))
-                return index
-        }
-        return 0
-    }
-
-    function chooseDirectory(url) {
-        if (!url)
-            return
-        if (controller && typeof controller.chooseOutput === "function")
-            controller.chooseOutput(url)
-        else
-            changeSetting("output_directory", url.toLocalFile())
-    }
-
-    function typeLabel(type) {
-        switch (String(type || "")) {
-        case "preparation": return tr("准备")
-        case "mixdown": return tr("简易混音")
-        case "tuning": return tr("调音")
-        case "style_recipe": return tr("风格配方")
-        case "voicebank_calibration": return tr("声库校准")
-        default: return String(type || tr("未知类型"))
-        }
-    }
-
-    function presetKey(entry) {
-        if (!entry)
-            return ""
-        return String(entry.id || "") + "|" + String(entry.version || "")
-    }
-
-    function isPresetSelected(entry) {
-        return presetKey(entry).length > 0 && presetKey(entry) === presetKey(selectedPreset)
-    }
-
-    function selectPreset(entry) {
-        selectedPreset = entry && typeof entry === "object" ? entry : ({})
-        var key = presetKey(selectedPreset)
-        if (key.length > 0 && controller && typeof controller.inspectPreset === "function")
-            controller.inspectPreset(selectedPreset.id, selectedPreset.version)
-    }
-
-    function syncPresetSelection() {
-        var preferred = presetKey(selectedPreset)
-        if (!preferred.length)
-            preferred = String(presetView.last_entry_key || "")
-        var entries = presetView.entries || []
-        for (var index = 0; index < entries.length; ++index) {
-            if (presetKey(entries[index]) === preferred) {
-                selectedPreset = entries[index]
-                if (!presetView.inspect_busy && String(presetView.inspect_key || "") !== preferred
-                        && controller && typeof controller.inspectPreset === "function")
-                    controller.inspectPreset(selectedPreset.id, selectedPreset.version)
-                return
-            }
-        }
-        selectedPreset = ({})
-    }
-
-    function toggleCache(path, selected) {
-        var next = Object.assign(({}), cacheSelection)
-        var key = String(path || "")
-        if (!key.length)
-            return
-        if (selected)
-            next[key] = true
-        else
-            delete next[key]
-        cacheSelection = next
-    }
-
-    function cachePathSelected(path) {
-        return !!cacheSelection[String(path || "")]
-    }
-
-    function selectedCacheRows() {
-        var rows = storageView.rows || []
-        return rows.filter(function(row) {
-            return !row.protected && cachePathSelected(row.path)
-        })
-    }
-
-    function selectedCachePaths() {
-        return selectedCacheRows().map(function(row) { return String(row.path) })
-    }
-
-    function selectedCacheBytes() {
-        var rows = selectedCacheRows()
-        var total = 0
-        for (var index = 0; index < rows.length; ++index)
-            total += Number(rows[index].bytes || 0)
-        return total
-    }
-
-    function sizeLabel(bytes) {
-        var value = Number(bytes || 0)
-        var units = ["B", "KiB", "MiB", "GiB"]
-        var unit = 0
-        while (value >= 1024 && unit < units.length - 1) {
-            value /= 1024
-            unit += 1
-        }
-        return value.toFixed(unit === 0 ? 0 : 2) + " " + units[unit]
-    }
-
-    function openPresetText(mode) {
-        if (!selectedPreset || !Object.keys(selectedPreset).length)
-            return
-        presetTextMode = mode
-        presetTextEntry = selectedPreset
-        if (mode === "copy")
-            presetNameField.text = String(selectedPreset.name || "") + tr(" 副本")
-        else
-            presetNameField.text = String(selectedPreset.alias || "")
-        presetTextDialog.open()
-        Qt.callLater(function() {
-            presetNameField.forceActiveFocus()
-            presetNameField.selectAll()
-        })
-    }
-
-    function confirmPresetText() {
-        var value = presetNameField.text.trim()
-        if (!presetTextEntry || !presetKey(presetTextEntry).length)
-            return
-        if (presetTextMode === "copy") {
-            if (!value.length)
-                return
-            if (controller.copyPreset(presetTextEntry.id, presetTextEntry.version, value))
-                presetTextDialog.close()
-        } else if (controller.renamePreset(presetTextEntry.id, presetTextEntry.version, value)) {
-            presetTextDialog.close()
-        }
-    }
-
-    function confirmPresetImport() {
-        var preview = presetView.import_preview || ({})
-        if (!preview.path)
-            return
-        if (controller.importPreset(!!preview.copy_required || presetImportCopy.checked))
-            presetImportPreviewDialog.close()
-    }
-
-    function confirmPresetRemove() {
-        if (!presetRemoveEntry || !presetKey(presetRemoveEntry).length)
-            return
-        if (controller.removePreset(presetRemoveEntry.id, presetRemoveEntry.version))
-            presetRemoveDialog.close()
-    }
-
-    function delayOptions() {
-        return [
-            { label: tr("下次启动"), value: 0 },
-            { label: tr("一小时后"), value: 3600 },
-            { label: tr("一天后"), value: 86400 },
-            { label: tr("七天后"), value: 604800 },
-            { label: tr("三十天后"), value: 2592000 },
-            { label: tr("忽略此版本"), value: -1 }
-        ]
-    }
-
-    function updateStateLabel(state) {
-        switch (String(state || "idle").toLowerCase()) {
-        case "checking": return tr("正在检查更新")
-        case "available":
-        case "update_available": return tr("发现新版本")
-        case "downloading": return tr("正在下载更新")
-        case "ready":
-        case "downloaded": return tr("更新已下载")
-        case "applying": return tr("正在重启并安装")
-        case "current":
-        case "up_to_date": return tr("已是最新版本")
-        case "failed":
-        case "error": return tr("更新检查失败")
-        case "cancelled": return tr("更新已暂缓")
-        default: return tr("尚未检查更新")
-        }
-    }
-
-    function updateStateColor(state) {
-        switch (String(state || "idle").toLowerCase()) {
-        case "available":
-        case "update_available":
-        case "ready":
-        case "downloaded": return theme.accent
-        case "current":
-        case "up_to_date": return theme.success
-        case "failed":
-        case "error": return theme.error
-        default: return theme.muted
-        }
-    }
-
-    function updatePrimaryLabel() {
-        if (downloading || applying)
-            return updateStateLabel(currentUpdateState)
-        if (updateInfo.apply_ready)
-            return tr("重启并安装")
-        if (updateInfo.can_update)
-            return tr("立即更新")
-        if (updateInfo.can_full_migrate)
-            return tr("一键下载并自动迁移")
-        if (String(updateInfo.url || "").length > 0)
-            return tr("打开发布页")
-        return tr("立即更新")
-    }
-
-    function updatePrimaryAction() {
-        if (downloading || applying)
-            return
-        if (updateInfo.apply_ready)
-            controller.applyUpdate()
-        else if (updateInfo.can_update)
-            controller.downloadUpdate()
-        else if (updateInfo.can_full_migrate)
-            controller.startFullMigration()
-        else if (String(updateInfo.url || "").length > 0)
-            controller.openRelease()
-        else
-            controller.checkForUpdates()
-    }
-
-    function updateCanDefer() {
-        return String(updateInfo.version || "").length > 0 && !downloading && !applying
-    }
-
-    function formatVersion(value) {
-        const version = String(value || "").trim()
-        if (version.length === 0)
-            return tr("未知")
-        return version.charAt(0).toLowerCase() === "v" ? version : "v" + version
-    }
-
-
-    property alias settingsFlick: settingsFlick
-    property alias outputDialog: settingsDialogs.outputDialog
-    property alias presetImportFileDialog: settingsDialogs.presetImportFileDialog
-    property alias presetExportFileDialog: settingsDialogs.presetExportFileDialog
-    property alias storageCleanDialog: settingsDialogs.storageCleanDialog
-    property alias presetImportPreviewDialog: settingsDialogs.presetImportPreviewDialog
-    property alias presetImportCopy: settingsDialogs.presetImportCopy
-    property alias presetConflictDialog: settingsDialogs.presetConflictDialog
-    property alias presetTextDialog: settingsDialogs.presetTextDialog
-    property alias presetNameField: settingsDialogs.presetNameField
-    property alias presetRemoveDialog: settingsDialogs.presetRemoveDialog
-    property alias presetRecoverDialog: settingsDialogs.presetRecoverDialog
-
-    SettingsDialogs {
-        id: settingsDialogs
-        page: page
-    }
-
+    onVisibleChanged: if (controller) controller.setMonitorActive(visible && tab === "about")
     Connections {
-        target: page.controller
-        function onStorageChanged() {
-            if (page.storageView.generation !== page.cacheGeneration) {
-                page.cacheGeneration = page.storageView.generation
-                page.cacheSelection = ({})
-            }
-        }
-        function onPresetLibraryChanged() {
-            page.syncPresetSelection()
-            if (page.presetView.conflict && !presetConflictDialog.visible)
-                presetConflictDialog.open()
-        }
+        target: page.workspace
+        function onSettingsTabChanged() { if (page.controller) page.controller.setMonitorActive(page.visible && page.tab === "about") }
     }
-    Timer {
-        objectName: "supportActivityMonitor"
-        interval: 500
-        repeat: true
-        running: true
-        onTriggered: controller.refreshActivityNow()
-    }
-
-    Component.onCompleted: {
-        controller.setMonitorActive(true)
-    }
-    Component.onDestruction: controller.setMonitorActive(false)
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: page.pageMargin
-            Layout.leftMargin: page.pageMargin
-            Layout.rightMargin: page.pageMargin
-            Layout.bottomMargin: Math.round(15 * page.theme.scale)
-            spacing: Math.round(16 * page.theme.scale)
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 5
-                Text {
-                    Layout.fillWidth: true
-                    text: page.tr("设置与支持")
-                    color: page.theme.text
-                    font.pixelSize: Math.round(25 * page.theme.scale)
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.Wrap
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: page.tr("按分类管理本机外观、更新、下载与存储、预设库和支持。")
-                    color: page.theme.muted
-                    font.pixelSize: Math.round(13 * page.theme.scale)
-                    wrapMode: Text.Wrap
-                }
-            }
-
-            UiButton {
-                objectName: "topSupportEntry"
-                theme: page.theme
-                quiet: true
-                visible: page.settingsCategory !== "support"
-                leadingGlyph: "help_circle"
-                leadingIconSize: 15
-                text: page.tr("支持与日志")
-                onClicked: page.selectCategory("support")
-            }
-        }
-
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(1, Math.round(1 * page.theme.scale))
-            color: page.theme.lineSubtle !== undefined ? page.theme.lineSubtle : page.theme.line
+            Layout.preferredHeight: 48
+            color: page.theme.bgSurface
+            RowLayout {
+                anchors.centerIn: parent
+                width: Math.min(760, parent.width - 32)
+                spacing: 16
+                Label { text: page.t("设置"); color: page.theme.text; font.pixelSize: 18; font.bold: true }
+                UiSegmentedControl {
+                    objectName: "settingsTabs"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 640
+                    theme: page.theme
+                    labels: ["常规与外观", "硬件与引擎", "下载与存储", "更新与关于"].map(page.t)
+                    currentIndex: page.tabs.indexOf(page.tab)
+                    onActivated: index => page.workspace.openSettingsTab(page.tabs[index])
+                }
+                Item { Layout.fillWidth: true }
+            }
+            UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: page.theme }
         }
-
-        GridLayout {
+        Flickable {
+            id: scroll
+            objectName: "settingsContentFlickable"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: page.showCategoryRail ? 2 : 1
-            columnSpacing: 0
-            rowSpacing: 0
+            clip: true
+            contentWidth: width
+            contentHeight: pane.height + 40
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Loader {
+                id: pane
+                y: 20
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(760, scroll.width - 40)
+                sourceComponent: page.tab === "hardware" ? hardware
+                    : page.tab === "storage" ? storageTab : page.tab === "about" ? about : general
+            }
+        }
+    }
 
-            Rectangle {
-                id: categoryPanel
-                objectName: "settingsCategoryNavigation"
-                Layout.row: 0
-                Layout.column: 0
-                Layout.fillWidth: !page.showCategoryRail
-                Layout.fillHeight: page.showCategoryRail
-                Layout.preferredWidth: page.showCategoryRail ? page.categoryRailWidth : -1
-                Layout.preferredHeight: page.showCategoryRail ? -1
-                    : categoryFlow.implicitHeight + Math.round(20 * page.theme.scale)
-                color: page.theme.base
-                clip: true
+    component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
+    component Setting: UiSettingRow {
+        theme: page.theme; Layout.fillWidth: true
+        explainTruncation: true
+    }
+    component Choice: UiComboBox {
+        property string key
+        theme: page.theme
+        implicitWidth: 245
+        currentIndex: page.indexOf(model, page.settings[key])
+        ToolTip.visible: (hovered || visualFocus) && !!currentText
+        ToolTip.delay: 500
+        ToolTip.text: currentText
+        onActivated: page.controller.setSetting(key, currentValue)
+    }
+    component Segments: UiSegmentedControl {
+        property string key
+        property var values
+        theme: page.theme
+        currentIndex: Math.max(0, values.indexOf(page.settings[key]))
+        onActivated: index => page.controller.setSetting(key, values[index])
+    }
+    component Check: UiCheckBox {
+        property string key
+        implicitWidth: 45
+        theme: page.theme
+        checked: !!page.settings[key]
+        onToggled: page.controller.setSetting(key, checked)
+    }
+    component Action: UiButton { theme: page.theme; explainTruncation: true }
+    component Hint: Label {
+        Layout.fillWidth: true
+        Layout.leftMargin: 12
+        Layout.rightMargin: 12
+        color: page.theme.muted
+        font.pixelSize: page.theme.fontSm
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
 
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    visible: page.showCategoryRail
-                    width: 1
-                    color: page.theme.lineSubtle !== undefined ? page.theme.lineSubtle : page.theme.line
+    Component {
+        id: general
+        ColumnLayout {
+            spacing: 16
+            Group {
+                title: page.t("界面与语言")
+                Setting {
+                    title: page.t("界面语言")
+                    detail: page.t("重新打开软件后显示所选语言。")
+                    action: Choice { key: "ui_language"; model: page.options(["简体中文", "English", "日本語"], ["zh-CN", "en", "ja"]) }
                 }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    visible: !page.showCategoryRail
-                    height: 1
-                    color: page.theme.lineSubtle !== undefined ? page.theme.lineSubtle : page.theme.line
+            }
+            Group {
+                title: page.t("外观主题")
+                Setting {
+                    title: page.t("外观模式")
+                    action: Segments { key: "theme"; labels: ["跟随系统", "浅色", "深色"].map(page.t); values: ["system", "light", "dark"] }
                 }
+                Setting {
+                    title: page.t("窗口材质")
+                    action: Segments { key: "material"; labels: ["自动", "纯色", "半透明"].map(page.t); values: ["auto", "solid", "glass"] }
+                }
+            }
+            Group {
+                title: page.t("创作工具")
+                Setting {
+                    title: page.t("键盘快捷键")
+                    detail: page.t("按工作区查看键位，或录制自己习惯的组合。")
+                    action: Action {
+                        objectName: "settingsShortcutButton"
+                        text: page.t("管理快捷键")
+                        onClicked: shortcutSettings.open()
+                    }
+                }
+                Setting {
+                    title: page.t("全局预设库")
+                    detail: page.t("管理准备方案、唱腔风格和混音预设。")
+                    action: Action {
+                        objectName: "settingsPresetLibraryButton"
+                        text: page.t("打开预设库")
+                        onClicked: presetLibrary.open()
+                    }
+                }
+            }
+            Group {
+                title: page.t("显示与动效")
+                Setting {
+                    title: page.t("界面缩放")
+                    action: Segments {
+                        key: "ui_scale"
+                        values: [100, 110, 125].includes(page.settings.ui_scale) ? [100, 110, 125] : [100, 110, 125, page.settings.ui_scale]
+                        labels: values.map(value => value + "%")
+                    }
+                }
+                Setting { title: page.t("减少界面动画"); action: Check { key: "reduce_motion"; Accessible.name: page.t("减少界面动画") } }
+            }
+        }
+    }
 
-                ColumnLayout {
-                    id: categoryContent
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(10 * page.theme.scale)
-                    anchors.rightMargin: Math.round(10 * page.theme.scale)
-                    anchors.topMargin: Math.round(12 * page.theme.scale)
-                    anchors.bottomMargin: Math.round(10 * page.theme.scale)
-                    spacing: Math.round(4 * page.theme.scale)
+    Component {
+        id: hardware
+        ColumnLayout {
+            objectName: "settingsHardware"
+            spacing: 16
+            Group {
+                title: page.t("音频输出")
+                Setting {
+                    title: page.t("输出设备")
+                    action: RowLayout {
+                        implicitWidth: 320
+                        UiComboBox {
+                            theme: page.theme
+                            Layout.fillWidth: true
+                            model: page.workspace.ux.audioOutputDevices
+                            valueRole: "name"
+                            currentIndex: indexOfValue(page.workspace.ux.selectedAudioOutputDevice)
+                            ToolTip.visible: (hovered || visualFocus) && !!currentText
+                            ToolTip.delay: 500
+                            ToolTip.text: currentText
+                            onActivated: page.workspace.ux.selectAudioOutputDevice(currentValue)
+                        }
+                        Action {
+                            text: page.t("测试发声"); leadingGlyph: "play"
+                            helpText: page.t("在当前输出设备上播放测试音。")
+                            enabled: !page.controller.workBusy
+                            onClicked: page.controller.testAudioOutput()
+                        }
+                    }
+                }
+            }
+            Group {
+                title: page.t("显卡与算力")
+                Setting {
+                    title: page.t("显卡加速")
+                    detail: page.t("已识别的分离设备") + " · " + page.workspace.shellStatus.accelerator
+                    action: Choice {
+                        key: "gpu_backend"
+                        model: page.options(["自动推荐", "NVIDIA CUDA", "AMD WebGPU", "DirectML", "仅使用 CPU"],
+                                            ["auto", "cuda", "webgpu", "dml", "cpu"])
+                    }
+                }
+                Setting {
+                    title: page.t("CPU 并行线程")
+                    action: Choice { key: "cpu_threads"; model: page.options(["自动", "2", "4", "8", "12", "16"], [0, 2, 4, 8, 12, 16]) }
+                }
+                Setting {
+                    title: page.t("界面渲染方式")
+                    detail: page.t("仅在画面闪烁或黑屏时修改，重启生效。")
+                    action: Choice { key: "render_backend"; model: page.options(["自动", "Direct3D 11", "OpenGL", "软件兼容渲染"],
+                                                                             ["auto", "d3d11", "opengl", "software"]) }
+                }
+            }
+            Group {
+                UiInspectorSection {
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    expanded: false
+                    title: page.t("修音与对齐引擎（一般无需修改）")
+                    Setting {
+                        title: page.t("人声修音引擎")
+                        action: Choice { key: "chorus_pitch_engine"; model: page.options(["Signalsmith 8 kHz（推荐）"], ["signalsmith_8khz"]) }
+                    }
+                    Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["TiFA"], ["tifa"]) } }
+                }
+            }
+        }
+    }
 
-                    Flow {
-                        id: categoryFlow
-                        Layout.fillWidth: true
-                        spacing: Math.round(4 * page.theme.scale)
-
-                        Repeater {
-                            model: page.categoryIds
-                            delegate: UiButton {
-                                required property string modelData
-                                objectName: "settingsCategory_" + modelData
-                                width: page.showCategoryRail ? categoryFlow.width : implicitWidth
+    Component {
+        id: storageTab
+        ColumnLayout {
+            objectName: "settingsStorage"
+            spacing: 16
+            Group {
+                title: page.t("网络与下载")
+                Setting {
+                    title: page.t("网络代理")
+                    action: Segments { key: "network_proxy_mode"; labels: ["跟随系统", "直连不走代理", "自定义代理"].map(page.t); values: ["system", "direct", "custom"] }
+                }
+                Setting {
+                    title: page.t("代理地址")
+                    visible: page.settings.network_proxy_mode === "custom"
+                    action: RowLayout {
+                        implicitWidth: 350
+                        UiTextField {
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            placeholderText: "http://127.0.0.1:7890"
+                            hoverEnabled: true
+                            ToolTip.visible: hovered && !!text
+                            ToolTip.delay: 500
+                            ToolTip.text: text
+                            text: page.settings.proxy_url || ""
+                            onEditingFinished: page.controller.setSetting("proxy_url", text)
+                        }
+                        Action { text: page.t("测试连接"); onClicked: page.controller.testConnection() }
+                    }
+                }
+                Setting {
+                    title: page.t("首选下载源")
+                    detail: page.t("程序更新与模型组件下载默认共用此设置。")
+                    action: Choice {
+                        objectName: "downloadSourceChoice"
+                        key: "download_source"
+                        model: page.controller.downloadSources
+                    }
+                }
+                Setting {
+                    title: page.t("同时下载任务数")
+                    action: Segments { key: "download_workers"; labels: ["1", "2", "3", "4"]; values: [1, 2, 3, 4] }
+                }
+            }
+            Group {
+                title: page.t("存储与缓存")
+                Setting {
+                    title: page.t("默认工程目录")
+                    helpText: detail
+                    detail: String(page.settings.output_directory || "")
+                    action: RowLayout {
+                        implicitWidth: 310
+                        Action { text: page.t("更改目录…"); onClicked: outputDialog.open() }
+                        Action { text: page.t("恢复默认"); quiet: true; onClicked: page.controller.resetOutputDirectory() }
+                        Action { text: page.t("打开目录"); onClicked: page.controller.openOutputDirectory() }
+                    }
+                }
+                Setting {
+                    title: page.t("已登记工程目录")
+                    detail: page.t("任务列表会自动扫描默认目录与所有已登记目录；移除登记不会删除磁盘文件。")
+                    action: Action {
+                        objectName: "registerJobFolderButton"
+                        leadingGlyph: "folder"
+                        text: page.t("登记目录…")
+                        onClicked: registerJobDialog.open()
+                    }
+                }
+                Repeater {
+                    model: page.controller.registeredJobRoots || []
+                    Setting {
+                        id: rootRow
+                        required property var modelData
+                        title: modelData.isActive ? page.t("当前默认目录")
+                            : modelData.isDefault ? page.t("程序内置目录") : page.t("自定义登记目录")
+                        detail: modelData.path
+                        helpText: modelData.path
+                        action: RowLayout {
+                            spacing: 6
+                            UiBadge {
+                                visible: !rootRow.modelData.exists || rootRow.modelData.isActive
                                 theme: page.theme
-                                text: page.categoryTitle(modelData)
-                                leadingGlyph: page.categoryIcon(modelData)
-                                leadingIconSize: 16
+                                ink: !rootRow.modelData.exists ? page.theme.warning : page.theme.success
+                                text: !rootRow.modelData.exists ? page.t("目录暂不可访问") : page.t("默认保存")
+                            }
+                            Action {
+                                visible: !!rootRow.modelData.removable
                                 quiet: true
-                                borderlessSelected: true
-                                selected: page.settingsCategory === modelData
-                                leftAligned: true
-                                checkable: false
-                                Accessible.name: text
-                                Accessible.role: Accessible.RadioButton
-                                Accessible.checked: selected
-                                onClicked: page.selectCategory(modelData)
+                                text: page.t("移除登记")
+                                onClicked: page.controller.unregisterJobRoot(rootRow.modelData.raw)
                             }
                         }
                     }
+                }
+                Setting {
+                    title: page.t("临时缓存空间")
+                    detail: page.storage.busy ? page.t("正在统计…") : page.storage.scanned
+                        ? page.t("可清理 {0} 项").replace("{0}", page.disposable.length)
+                        : page.t("统计后可清理可重新生成的文件。")
+                    action: RowLayout {
+                        implicitWidth: 265
+                        Action { text: page.t("重新统计"); enabled: !page.storage.busy; onClicked: page.controller.refreshStorage() }
+                        Action { text: page.t("一键清理临时缓存"); enabled: !page.storage.busy && page.disposable.length > 0; onClicked: cleanDialog.open() }
+                    }
+                }
+                Setting {
+                    title: page.t("旧版工程与设置")
+                    detail: page.t("从旧目录复制歌曲和设置，保留这里已有的文件。")
+                    action: Action {
+                        objectName: "importLegacyFolder"
+                        text: page.t("从旧版目录迁入数据…")
+                        enabled: !page.storage.busy
+                        onClicked: migrationFolder.open()
+                    }
+                }
+                Hint {
+                    visible: !!page.storage.migrationMessage
+                    text: page.storage.migrationMessage || ""
+                }
+                Repeater {
+                    model: page.storage.rows || []
+                    Setting {
+                        id: storageRow
+                        required property var modelData
+                        title: page.t(modelData.title)
+                        detail: modelData.path
+                        helpText: modelData.path
+                        action: UiBadge {
+                            theme: page.theme
+                            text: modelData.size + (modelData.protected ? " · " + page.t("正在使用") : "")
+                        }
+                    }
+                }
+                Hint { visible: !!page.storage.freed_label; text: page.t("已释放") + " " + String(page.storage.freed_label || "") }
+                Hint { visible: !!page.storage.error; text: page.t("操作未完成。请关闭正在使用文件的任务后再试。") }
+            }
+        }
+    }
 
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        visible: page.showCategoryRail
+    Component {
+        id: about
+        ColumnLayout {
+            objectName: "settingsAbout"
+            spacing: 16
+            Group {
+                title: page.t("软件更新")
+                Setting {
+                    title: page.t("当前版本")
+                    detail: page.controller.currentVersionDisplay
+                    action: Action { text: page.t("检查更新"); onClicked: page.controller.checkForUpdates() }
+                }
+                Setting { title: page.t("启动时自动检查更新"); action: Check { key: "check_for_updates"; Accessible.name: page.t("启动时自动检查更新") } }
+                Setting {
+                    title: page.t("更新频道")
+                    detail: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
+                    action: Choice { key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
+                }
+                Hint { visible: !!page.update.message; text: String(page.update.message || "") }
+                UiProgressBar {
+                    Layout.fillWidth: true; Layout.margins: 12
+                    theme: page.theme
+                    visible: page.update.update_state === "downloading"
+                    indeterminate: !page.update.total
+                    value: page.update.total ? page.update.done / page.update.total : 0
+                }
+                Hint { objectName: "updateReleaseNotes"; visible: !!page.update.notes; text: String(page.update.notes || "") }
+                RowLayout {
+                    Layout.margins: 12
+                    visible: download.visible || applyUpdate.visible || release.visible || cancel.visible
+                    Action { id: download; visible: !!page.update.can_update && !page.update.apply_ready && page.update.update_state !== "downloading"; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
+                    Action { id: applyUpdate; visible: !!page.update.apply_ready; enabled: !page.controller.workBusy; text: page.t("安装更新"); onClicked: page.controller.applyUpdate() }
+                    Action { id: release; visible: !!page.update.can_full_migrate; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
+                    Action { id: cancel; visible: page.update.update_state === "downloading" && !!page.update.can_cancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
+                }
+            }
+            Group {
+                title: page.t("问题排查")
+                Setting {
+                    title: page.t("本机诊断")
+                    action: RowLayout {
+                        implicitWidth: 275
+                        Action { text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
+                        Action { text: page.t("复制环境摘要"); onClicked: { page.controller.showDiagnostics(); page.controller.copyDiagnostics() } }
                     }
                 }
             }
-
-            ScrollView {
-                id: settingsScroll
-                objectName: "settingsCategoryContent"
-                Layout.row: page.showCategoryRail ? 0 : 1
-                Layout.column: page.showCategoryRail ? 1 : 0
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                contentWidth: availableWidth
-                clip: true
-                focus: true
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ScrollBar.vertical: UiScrollBar { theme: page.theme; policy: ScrollBar.AsNeeded }
-                background: Rectangle { color: "transparent" }
-
-                Flickable {
-                    id: settingsFlick
-                    objectName: "settingsContentFlickable"
-                    contentWidth: width
-                    contentHeight: settingsContent.implicitHeight
-                    boundsBehavior: Flickable.StopAtBounds
-                    ColumnLayout {
-                        id: settingsContent
-                        width: settingsFlick.width
-                        spacing: Math.round(14 * page.theme.scale)
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round(10 * page.theme.scale)
-                    }
-
-
-                    SettingsAppearanceSection { page: page }
-                    SettingsStorageSection { page: page }
-                    SettingsPresetsSection { page: page }
-                    SettingsUpdateSection { page: page }
-                    SettingsSupportAboutSection { page: page }
-
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: page.pageMargin
-                    }
+            Group {
+                title: page.t("关于与交流")
+                Setting {
+                    title: page.t("快速引导")
+                    action: Action { text: page.t("重新查看快速引导"); onClicked: page.workspace.showQuickGuide() }
+                }
+                Setting { title: page.t("官方交流 QQ 群"); detail: page.controller.qqGroup; action: Action { text: page.t("复制群号"); onClicked: page.controller.copyCommunity() } }
+                Setting {
+                    title: page.t("项目主页与许可")
+                    action: RowLayout {
+                        implicitWidth: 346
+                        Action { text: page.t("访问 GitHub 主页"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant") }
+                        Action { text: page.t("提交问题反馈"); onClicked: page.controller.openFeedback() }
+                        Action { text: page.t("开源许可"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/LICENSE") }
                     }
                 }
             }
         }
+    }
+    ShortcutSheetDialog { id: shortcutSettings; theme: page.theme; controller: page.workspace.ux; editable: true }
+    SettingsPresetLibrary { id: presetLibrary; theme: page.theme; controller: page.controller }
+
+    FolderDialog {
+        id: migrationFolder
+        title: page.t("选择旧版 VWA 目录")
+        onAccepted: page.controller.startFullMigration(selectedFolder)
+    }
+
+    FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: page.controller.chooseOutput(selectedFolder) }
+    FolderDialog { id: registerJobDialog; title: page.t("登记已有工程目录"); onAccepted: page.controller.registerJobFolder(selectedFolder) }
+    UiDialog {
+        id: cleanDialog
+        theme: page.theme
+        title: page.t("清理临时缓存")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label {
+            width: 420
+            wrapMode: Text.Wrap
+            text: page.t("仅清理可重新生成的中间缓存，不会删除任何歌曲工程与已下载模型。")
+        }
+        onAccepted: page.controller.cleanStorage(page.disposable.map(row => row.path))
     }
 }

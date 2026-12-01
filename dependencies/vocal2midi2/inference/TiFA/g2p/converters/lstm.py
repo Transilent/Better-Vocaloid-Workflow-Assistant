@@ -99,11 +99,24 @@ class LSTMConverter(LexiconConverter):
             return
         import onnxruntime as ort
 
+        options = ort.SessionOptions()
+        options.log_severity_level = 3
+        try:
+            from inference.device_utils import configure_onnx_threads
+            configure_onnx_threads(options)
+        except Exception:
+            pass
+        # Tiny text-only OOV LSTM: always keep on CPU to avoid unnecessary
+        # DirectML heap contention with acoustic models.
         self._encoder_session = ort.InferenceSession(
-            f"{self._model_path}/encoder.onnx"
+            f"{self._model_path}/encoder.onnx",
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
         )
         self._decoder_session = ort.InferenceSession(
-            f"{self._model_path}/decoder.onnx"
+            f"{self._model_path}/decoder.onnx",
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
         )
 
     def _predict(self, word: str) -> list[list[str]]:

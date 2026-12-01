@@ -10,16 +10,23 @@ ComboBox {
     valueRole: "value"
     leftPadding: Math.round(11 * theme.scale)
     rightPadding: Math.round(31 * theme.scale)
-    font.pixelSize: Math.round(13 * theme.scale)
+    font.family: theme.uiFont || "Microsoft YaHei UI"
+    font.pixelSize: Math.max(12, Math.round(13 * theme.scale))
     implicitHeight: Math.max(Math.round(34 * theme.scale), implicitContentHeight + Math.round(12 * theme.scale))
     focusPolicy: Qt.StrongFocus
     hoverEnabled: true
+    wheelEnabled: false
+    HoverHandler {
+        enabled: combo.enabled
+        cursorShape: Qt.PointingHandCursor
+    }
+    ToolTip.visible: (hovered || visualFocus) && !!(fieldLabel || currentText)
+    ToolTip.delay: 500
+    ToolTip.text: [fieldLabel, currentText].filter(Boolean).join(" · ")
     Accessible.name: fieldLabel || currentText
     Accessible.description: fieldLabel ? currentText : ""
 
     contentItem: Text {
-        leftPadding: combo.leftPadding
-        rightPadding: combo.rightPadding
         text: combo.displayText
         font: combo.font
         color: combo.enabled ? combo.theme.text : combo.theme.muted
@@ -32,8 +39,8 @@ ComboBox {
         y: Math.round((combo.height - height) / 2)
         width: Math.round(13 * combo.theme.scale)
         height: width
-        glyph: "chevron"
-        rotation: combo.popup.visible ? -90 : 90
+        glyph: "chevron_down"
+        rotation: combo.popup.visible ? 180 : 0
         tint: combo.hovered || combo.popup.visible ? combo.theme.text : combo.theme.muted
         Behavior on rotation {
             enabled: !combo.theme.reduceMotion
@@ -43,6 +50,7 @@ ComboBox {
     background: Rectangle {
         radius: combo.theme.radiusMd !== undefined ? combo.theme.radiusMd : Math.round(8 * combo.theme.scale)
         color: !combo.enabled ? combo.theme.base : combo.hovered || combo.popup.visible ? combo.theme.hover : combo.theme.raised
+        border.width: combo.visualFocus || combo.popup.visible ? 2 : 1
         border.color: combo.activeFocus || combo.popup.visible ? combo.theme.accent : combo.theme.line
         Behavior on color {
             enabled: !combo.theme.reduceMotion
@@ -98,6 +106,7 @@ ComboBox {
         contentItem: Text {
             text: option.text
             color: option.highlighted ? combo.theme.accent : combo.theme.text
+            font.family: combo.font.family
             font.pixelSize: combo.font.pixelSize
             font.weight: option.highlighted ? Font.DemiBold : Font.Normal
             verticalAlignment: Text.AlignVCenter

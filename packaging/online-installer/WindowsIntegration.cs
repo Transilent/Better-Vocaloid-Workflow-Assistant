@@ -1,4 +1,5 @@
 using System;
+using VwaMigration;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -62,11 +63,11 @@ namespace VwaOnlineInstaller
             try
             {
                 if (string.IsNullOrEmpty(dir)) return "";
-                string verPath = Path.Combine(dir, "version.json");
+                string verPath = Path.Combine(dir, MigrationRules.VersionFile);
                 if (!File.Exists(verPath)) return "";
                 var ser = new JavaScriptSerializer();
                 var doc = ser.DeserializeObject(File.ReadAllText(verPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
-                return ReleaseCatalog.GetString(doc, "version");
+                return ReleaseCatalog.GetString(doc, MigrationRules.VersionKey);
             }
             catch (Exception) { return ""; }
         }

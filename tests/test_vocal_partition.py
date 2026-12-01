@@ -8,15 +8,15 @@ import numpy as np
 import soundfile as sf
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-import common
+from vwa.app import common
 # Exercise the canonical source tree without waiting for root generated copies.
 common.ROOT=ROOT
-from vocal_partition import VocalPartitionError,coherent_transfer,repair,_checked_nonnegative_power
-from agent_errors import error_payload
-from common import atomic_json,file_hash,load_config
-from artifact_cache import stage_signature
-import pipeline
-import vocal_partition
+from vwa.tuning.vocal_partition import VocalPartitionError,coherent_transfer,repair,_checked_nonnegative_power
+from vwa.app.vwa_io import error_payload
+from vwa.app.common import atomic_json,file_hash,load_config
+from vwa.preparation.artifact_cache import stage_signature
+from vwa.preparation import pipeline
+from vwa.tuning import vocal_partition
 
 sr=44100
 t=np.arange(sr*12)/sr
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-') as temp:
     # and a recorded separation intervention. Equal MIDI keys alone are not
     # sufficient to discard a real unison harmony.
     from types import SimpleNamespace
-    from vocal_partition import suppress_shared_notes
+    from vwa.tuning.vocal_partition import suppress_shared_notes
     f0=SimpleNamespace(time_step_seconds=.01,midi_pitch=np.full(1201,57.,dtype='float32'),voiced_mask=np.ones(1201,bool))
     note=SimpleNamespace(onset=1.,offset=2.,pitch=57.,lyric='字')
     sf.write(audio/'peer-lead.wav',main,sr,subtype='FLOAT')
@@ -276,13 +276,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-') as temp:
             sf.write(audio/'lead.wav',lead,sr,subtype='FLOAT')
             sf.write(audio/'backing.wav',backing,sr,subtype='FLOAT')
         return {'model':'fixture'}
-    with patch('mdx.separate',side_effect=separate):pipeline.separate(job,request)
+    with patch('vwa.preparation.mdx.separate',side_effect=separate):pipeline.separate(job,request)
     result=json.loads((job/'separation-report.json').read_text(encoding='utf-8'))
     assert result['partition']['status']=='applied'
     first=stage_signature(job,request,'separation')
-    import artifact_cache
+    from vwa.preparation import artifact_cache
     original_hash=artifact_cache.file_hash
-    with patch('artifact_cache.file_hash',side_effect=lambda p:'changed' if Path(p).name=='vocal_partition.py' else original_hash(p)):
+    with patch('vwa.preparation.artifact_cache.file_hash',side_effect=lambda p:'changed' if Path(p).name=='vocal_partition.py' else original_hash(p)):
         assert first!=stage_signature(job,request,'separation')
 
 print('PASS: spectral leakage, distinct harmony, backing-only/quiet/antiphase, bounded chunks, cancellation, pipeline and receipts')

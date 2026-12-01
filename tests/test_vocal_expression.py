@@ -12,7 +12,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
-from vocal_expression import analyze, apply_svp, energy_frames, settings, simplify, TempoMap, SV_QUARTER
+from vwa.tuning.vocal_expression import analyze, apply_svp, energy_frames, settings, simplify, TempoMap, SV_QUARTER
 
 
 def raises(exception, function, *args, **kwargs):
@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     sf.write(silent, np.zeros(rate), rate)
     assert analyze(silent, [(0, 1)])['reason'] == 'insufficient_signal'
     assert analyze(silent, [(2, 3)])['reason'] == 'notes_outside_audio'
-    with patch('vocal_expression.energy_frames', side_effect=AssertionError('Disabled analysis ran')):
+    with patch('vwa.tuning.vocal_expression.energy_frames', side_effect=AssertionError('Disabled analysis ran')):
         assert analyze(source, [])['reason'] == 'no_notes'
         assert analyze(source, intervals, 0)['reason'] == 'zero_strength'
     invalid = job / 'invalid.wav'
@@ -126,12 +126,12 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
            lambda: (_ for _ in ()).throw(InterruptedError()))
     assert svp.read_bytes() == original
 
-    from v2m_runtime import configure
-    configure(APP / 'dependencies/vocal2midi2')
+    from vwa.app.v2m_runtime import configure
+    configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
     from inference.API.ustx_api import save_ustx
     from inference.API.rmvpe_api import RmvpeResult
-    from project_exports import export_job, outputs_intact
-    from common import load_config
+    from vwa.formats.project_exports import export_job, outputs_intact
+    from vwa.app.common import load_config
     (job / 'audio').mkdir()
     sf.write(job / 'audio/lead.wav', wave, rate, subtype='FLOAT')
     sf.write(job / 'audio/backing.wav', np.zeros_like(wave), rate, subtype='FLOAT')
@@ -170,7 +170,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     assert all((job / f'exports/voices.{fmt}').stat().st_mtime_ns == stamp for fmt, stamp in other_stamps.items())
     assert outputs_intact(job, request)
     stamp = (job / 'exports/voices.svp').stat().st_mtime_ns
-    with patch('project_exports.library', side_effect=AssertionError('Intact expression export recomputed')):
+    with patch('vwa.formats.project_exports.library', side_effect=AssertionError('Intact expression export recomputed')):
         export_job(job, request)
     assert (job / 'exports/voices.svp').stat().st_mtime_ns == stamp
     request['dynamics_strength'] = .3
@@ -200,7 +200,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     export_job(job, request)
     assert (job / 'exports/voices.svp').stat().st_mtime_ns != before
     assert outputs_intact(job, request)
-    from pipeline import create_job
+    from vwa.preparation.pipeline import create_job
     raises(ValueError, create_job, local_music=source, reference_dynamics=True, remember=False)
     created = create_job(local_music=source, parent=job / 'requests', reference_dynamics=True,
                          dynamics_strength=.45, project_formats=['svp'], remember=False)
@@ -221,7 +221,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     assert outputs_intact(single, single_request)
     # Timbre options are independently cached and do not affect MIDI or the
     # other project formats. Exercise the complete converter/receipt path.
-    from project_exports import project_signatures
+    from vwa.formats.project_exports import project_signatures
     for name in ('tension', 'breathiness', 'voicing'):
         altered = dict(request, **{'reference_'+name: True})
         base_signatures = project_signatures(job, request)
@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     request.update(reference_dynamics=False, reference_tension=True)
     synthetic = np.column_stack([np.arange(600)*.02, 5*np.sin(np.arange(600)*.03),
                     np.full(600,-20), np.full(600,.95), np.full(600,-10), np.full(600,60), np.ones(600)])
-    with patch('vocal_timbre.feature_frames', return_value=(synthetic, {'analyzer':'test'})):
+    with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(synthetic, {'analyzer':'test'})):
         rich = export_job(job, request)
     richer = json.loads((job / 'exports/voices.svp').read_bytes().removesuffix(b'\x00'))
     assert richer['tracks'][0]['mainGroup']['parameters']['tension']['points']
@@ -240,11 +240,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     assert 'pitchDelta' not in richer['tracks'][0]['mainGroup']['parameters']
     assert outputs_intact(job, request)
     stamp = (job / 'exports/voices.svp').stat().st_mtime_ns
-    with patch('vocal_timbre.feature_frames', side_effect=AssertionError('Cached timbre reran')):
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Cached timbre reran')):
         export_job(job, request)
     assert (job / 'exports/voices.svp').stat().st_mtime_ns == stamp
     request['dynamics_strength'] = .3
-    with patch('vocal_timbre.feature_frames', side_effect=AssertionError('Changing strength reran WORLD')):
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Changing strength reran WORLD')):
         remapped = export_job(job, request)
     output = next(item for item in remapped['projects']['outputs'] if item['file'].endswith('.svp'))
     assert output['reference_dynamics']['tracks'][0]['timbre']['cache_hit']
@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     # Complete combinations must survive the converter, request switches and
     # receipt path in BOTH supported languages. This complements the isolated
     # control test above and rejects a missing/flat timbre curve in the result.
-    from vocal_expression import curve_statistics
+    from vwa.tuning.vocal_expression import curve_statistics
     grid=np.arange(600)*.02
     combination_frames=np.column_stack([grid,4*np.sin(grid),-16+6*np.sin(grid*1.4),
         .86-.12*np.sin(grid*1.4),np.full(600,-10),np.full(600,60),np.ones(600)])
@@ -266,7 +266,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
         save_ustx(native,single/'midi/vocals.ustx',tempo=120)
         combination=dict(single_request,language=language,reference_dynamics=True,
             reference_tension=True,reference_breathiness=True,reference_voicing=True,dynamics_strength=.6)
-        with patch('vocal_timbre.feature_frames',return_value=(combination_frames,{'analyzer':'test'})):
+        with patch('vwa.tuning.vocal_timbre.feature_frames',return_value=(combination_frames,{'analyzer':'test'})):
             combined=export_job(single,combination)
         generated=combined['projects']['outputs'][0]['reference_dynamics']
         density=combined['projects']['outputs'][0]['expression_density']

@@ -5,7 +5,7 @@ import tempfile
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-from workspace_controller import WorkspaceController
+from vwa.state.workspace_controller import WorkspaceController
 
 controller = WorkspaceController({'roformer': 'mirror', 'expression': 'modelscope'})
 rows = [

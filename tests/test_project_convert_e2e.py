@@ -12,7 +12,7 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import project_convert_service as svc
+from vwa.formats import project_convert_service as svc
 
 
 def _write_svp(path: Path, *, version: int = 122) -> Path:
@@ -86,6 +86,10 @@ class ProjectConvertE2ETests(unittest.TestCase):
             r_mid = svc.convert_project_file(svp, 'mid', out_dir, {'selected_tracks': [0]})
             self.assertTrue(r_mid['outputs'][0]['verified'])
             self.assertEqual(r_mid['outputs'][0]['outputNotes'], 4)
+            mid_path = Path(r_mid['outputs'][0]['path'])
+            imported = svc.convert_project_file(mid_path, 'ustx', root / 'midi_roundtrip', {'selected_tracks': [0]})
+            self.assertTrue(imported['outputs'][0]['verified'])
+            self.assertEqual(imported['outputs'][0]['outputNotes'], 4)
 
             # 2) Multi-track split export (2 tracks -> 2 separate USTX files)
             r_split = svc.convert_project_file(
@@ -105,7 +109,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
             r_srt = svc.convert_project_file(svp, 'srt', out_dir, {'selected_tracks': [0]})
             self.assertTrue(r_srt['outputs'][0]['verified'])
             srt_text = Path(r_srt['outputs'][0]['path']).read_text(encoding='utf-8')
-            self.assertIn('-->', srt_text)
+            self.assertIn('00:00:00,500 --> 00:00:01,000', srt_text)
             self.assertIn('你', srt_text)
 
             # 4) SV2 high-fidelity reader bridge -> USTX & UFData

@@ -1,4 +1,5 @@
 """Pure, isolated contracts for the shared component operation layer."""
+from collections import Counter
 from pathlib import Path
 import json
 import sys
@@ -10,7 +11,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import component_operations as operations
+from vwa.app import component_operations as operations
 
 
 BASE_MANIFEST = {
@@ -43,7 +44,12 @@ def catalog(runtime='cuda', *, core=CORE, check_result=PASSED,
             roformer_root=Path('missing-roformer'),
             expression_root=Path('missing-expression')):
     roformer = READY if roformer is None else roformer
-    with patch.object(operations.dependency_profiles, 'status', return_value=core), \
+    sample = operations._core_row
+    model_ready = operations._row('builtin', 'ready', detail='Fixture', can_verify=True,
+                                  installed=40, required=40)
+    with patch.object(operations, '_core_row', side_effect=lambda key, check=None:
+                      model_ready.copy() if key == 'builtin' else sample(key, check)), \
+         patch.object(operations.dependency_profiles, 'status', return_value=core), \
          patch.object(operations.check_dependencies, 'check', return_value=check_result), \
          patch.object(operations.optional_components, 'status', return_value=roformer), \
          patch.object(operations.optional_components, 'manifest', return_value=manifest), \
@@ -61,6 +67,18 @@ assert [row['id'] for row in rows] == list(operations.COMPONENT_IDS)
 assert all(tuple(row) == operations.ROW_KEYS for row in rows)
 assert all(set(row) == set(operations.ROW_KEYS) for row in rows)
 assert all(row['status'] in operations.STATUSES for row in rows)
+assert Counter(row['category'] for row in rows) == {'separation': 4, 'lyrics': 3, 'analysis': 4, 'runtime': 2}
+assert all(row['category_label'] == operations._CATEGORIES[row['category']] for row in rows)
+assert {row['id'] for row in rows if row['managed_kind'] == 'builtin_core'} == operations.CORE_COMPONENT_IDS
+for row in rows:
+    if row['managed_kind'] == 'builtin_core':
+        assert row['required_bytes'] > 0 and row['can_verify'] and not row['can_remove'] and not row['can_install']
+        try:
+            operations.uninstall(row['id'])
+        except ValueError as exc:
+            assert '内置核心' in str(exc)
+        else:
+            raise AssertionError(f"Core component was accepted for removal: {row['id']}")
 by_id = {row['id']: row for row in rows}
 assert by_id['builtin']['status'] == 'ready' and by_id['builtin']['can_use']
 assert by_id['builtin']['download_bytes'] == 0
@@ -79,7 +97,12 @@ failed_core = {'core': {'ready': False, 'state': 'missing', 'bytes': 40,
                         'installed_bytes': 0}}
 builtin_missing = catalog(check_result={'state': 'failed', 'errors': []},
                           core=failed_core)[0]
-assert builtin_missing['status'] == 'missing' and not builtin_missing['can_use']
+assert builtin_missing['status'] == 'ready' and not builtin_missing['can_use']
+# The catalogue reports Karaoke 2 files separately from fallback availability.
+from vwa.state.workspace_controller import WorkspaceController
+workspace = WorkspaceController(initial_runtime='cuda')
+workspace.set_catalog('cuda', [builtin_missing])
+assert not workspace.component_plan['builtinReady']
 
 # The installed CPU runtime must not make the selected CUDA target look usable.
 cpu_ready = dict(READY, runtime='cpu')

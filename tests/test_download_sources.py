@@ -1,8 +1,11 @@
 """Pure download-source routing tests; no GUI, model download or user state."""
+import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import URLError
@@ -11,8 +14,8 @@ from urllib.parse import urlsplit
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-import download_sources as sources
-import updater
+from vwa.preparation import download_sources as sources
+from vwa.app import updater
 
 
 GITHUB_RELEASE = 'https://github.com/acme/tool/releases/download/v1.2.3/tool.zip'
@@ -270,7 +273,11 @@ class PinnedComponentRoutes(unittest.TestCase):
         for field, value in [('bytes', weight['bytes'] + 1), ('sha256', '0' * 64),
                              ('url', weight['url'] + '?download=1')]:
             routes = sources.component_download_urls(dict(weight, **{field: value}), 'modelscope')
-            self.assertFalse(any('modelscope.cn' in url or 'github.com' in url for url in routes))
+            route_hosts = [urlsplit(url).hostname or '' for url in routes]
+            self.assertFalse(any(
+                host == 'github.com' or host == 'modelscope.cn' or host.endswith('.modelscope.cn')
+                for host in route_hosts
+            ))
         for runtime in ('cpu', 'cuda'):
             torch = spec['torch_wheels'][runtime]
             self.assertEqual(urlsplit(sources.component_download_urls(torch, 'modelscope')[0]).hostname,
@@ -289,6 +296,78 @@ class PinnedComponentRoutes(unittest.TestCase):
     def test_shared_file_downloader_honors_the_update_source(self):
         routes = sources.component_download_urls({'url': GITHUB_RELEASE}, 'ghfast')
         self.assertEqual(routes, sources.download_urls(GITHUB_RELEASE, 'ghfast'))
+
+
+class ManifestMirrorTests(unittest.TestCase):
+    def test_public_provider_order_deduplicates_and_keeps_pins(self):
+        github = 'https://github.com/acme/tool/releases/download/v1.2.3/tool.zip'
+        model = 'https://modelscope.cn/datasets/example/vwa/resolve/main/tool.zip'
+        r2 = 'https://cdn.example.org/v1/tool.zip'
+        proxy = 'https://ghfast.top/mirror/tool.zip'
+        item = {'name': 'tool.zip', 'url': github, 'bytes': 23, 'sha256': 'd'*64,
+                'mirrors': [{'id': 'ghfast', 'url': proxy, 'priority': 0},
+                            {'id': 'github-release', 'url': github, 'priority': 2},
+                            {'id': 'modelscope', 'url': model, 'region': 'cn', 'priority': 100}],
+                'mirror_bases': [{'id': 'r2', 'base_url': 'https://cdn.example.org/v1/', 'priority': 1}]}
+        for strategy in ('auto', 'mirror'):
+            candidates = sources.component_download_urls(item, strategy)
+            self.assertEqual(candidates[:4], [model, r2, github, proxy])
+            self.assertEqual(candidates, sources.ranked_download_urls(item, strategy))
+            self.assertEqual(candidates.count(github), 1)
+        self.assertEqual(sources.component_download_urls(item, 'direct'), [github])
+        self.assertEqual(sources.component_download_urls(item, 'r2')[0], r2)
+        self.assertEqual(sources.source_name(model), 'ModelScope')
+        self.assertEqual(sources.source_name('https://pub-example.r2.dev/file.zip'), 'Cloudflare R2')
+        resolved = sources.mirrored_asset(item)
+        self.assertEqual((resolved['bytes'], resolved['sha256']), (23, 'd'*64))
+        self.assertEqual([r['url'] for r in resolved['mirrors']], [model, r2, github, proxy])
+
+    def test_invalid_manifest_urls_rejected_without_echo(self):
+        for value in ('http://cdn.example.org/file', 'https://192.168.0.1/file', 'https://[::1]/file',
+                      'https://mylab.internal/file', 'https://localhost.example.org/file',
+                      'https://cdn.example.org/a/%2e%2e/file', 'https://cdn.example.org/%252e%252e/file',
+                      'https://cdn.example.org/a%5cb', 'https://cdn.example.org/file?x=1',
+                      'https://identity@cdn.example.org/file', 'https://cdn.example.org:8443/file'):
+            with self.subTest(value=value), self.assertRaises(ValueError) as failure:
+                sources.mirror_records([{'id': 'r2', 'url': value}])
+            self.assertNotIn(value, str(failure.exception))
+        with self.assertRaises(ValueError):
+            sources.mirror_records([{'id': 'r2', 'url': 'https://example.org/file', 'sha256': 'f'*64}])
+
+    def test_modelscope_dry_run_checks_scatter_parts_and_reconstruction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def record(name, data):
+                (root/name).write_bytes(data)
+                return {'name': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+            pieces = [record('fixture.bin.001', b'one'), record('fixture.bin.002', b'two')]
+            standalone = {'archive': record('fixture.bin', b'onetwo'), 'parts': pieces}
+            patch = record('scatter.bin', b'patch')
+            manifest = {'portable_variants': {'full': standalone}, 'program_update': patch}
+            metadata = root/'delivery-fixture.json'
+            metadata.write_text(json.dumps(manifest), encoding='utf-8')
+            command = [sys.executable, '-B', str(APP/'tools/sync_modelscope_mirror.py'), str(metadata), '--dry-run',
+                       '--base-url', 'https://www.modelscope.cn/datasets/example/vwa/resolve/main']
+            def run():
+                return subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=15)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan = json.loads(result.stdout)
+            self.assertEqual(set(plan['assets']), {'fixture.bin', 'fixture.bin.001', 'fixture.bin.002', 'scatter.bin'})
+            self.assertEqual(plan['mirror_bases'][0]['id'], 'modelscope')
+            self.assertEqual(plan['assets']['scatter.bin']['sha256'], patch['sha256'])
+            self.assertTrue(plan['assets']['fixture.bin.002']['mirrors'][0]['url'].endswith('/fixture.bin.002'))
+            standalone['parts'].reverse()
+            metadata.write_text(json.dumps(manifest), encoding='utf-8')
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('do not reconstruct', result.stderr)
+            standalone['parts'].reverse()
+            metadata.write_text(json.dumps(manifest), encoding='utf-8')
+            (root/'scatter.bin').write_bytes(b'wrong')
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('checksum mismatch', result.stderr)
 
 
 if __name__ == '__main__':

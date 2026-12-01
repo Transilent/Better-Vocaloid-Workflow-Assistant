@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
 UiDialog {
     id: dialog
@@ -13,16 +14,29 @@ UiDialog {
     property var slots: []
     property bool reviewed: false
     property string previewText: ""
+    property string previewMode: ""
+    property bool awaitingRows: false
     property bool peeking: false
-    readonly property bool current: reviewed && previewText === words.text
+    readonly property bool current: reviewed && !awaitingRows
+                                    && previewText === words.text && previewMode === splitMode.currentValue
 
     function label(text) { return controller.text(text) }
-    function refresh() {
-        const result = controller.previewLyricBatch(words.text)
-        slots = result.rows || []
-        previewText = words.text
-        reviewed = true
+    function finishReview() {
+        if (awaitingRows && !review.pending) {
+            slots = review.rows || []
+            awaitingRows = false
+        }
     }
+    function refresh() {
+        previewText = words.text
+        previewMode = splitMode.currentValue
+        if (!controller.requestLyricBatch(previewText, previewMode))
+            return
+        reviewed = true
+        awaitingRows = true
+        finishReview()
+    }
+    onReviewChanged: finishReview()
 
     title: label("整句贴词")
     modal: true
@@ -45,6 +59,9 @@ UiDialog {
         slots = []
         reviewed = false
         previewText = ""
+        previewMode = ""
+        awaitingRows = false
+        splitMode.currentIndex = 0
         controller.previewLyricBatch("")
         words.forceActiveFocus()
     }
@@ -66,10 +83,25 @@ UiDialog {
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
+            UiComboBox {
+                id: splitMode
+                objectName: "tuningLyricBatchMode"
+                theme: dialog.theme
+                fieldLabel: dialog.label("歌词切分方式")
+                Layout.preferredWidth: Math.round(260 * dialog.uiScale)
+                enabled: !dialog.awaitingRows
+                model: [
+                    { label: dialog.label("自动"), value: "auto" },
+                    { label: dialog.label("中文逐字"), value: "zh" },
+                    { label: dialog.label("日语假名（按音拍）"), value: "ja-kana" },
+                    { label: dialog.label("日语罗马音（按音拍）"), value: "ja-romaji" }
+                ]
+            }
             UiButton {
                 objectName: "tuningLyricBatchPreview"
                 theme: dialog.theme
                 text: dialog.label("核对配对")
+                enabled: !dialog.awaitingRows
                 onClicked: dialog.refresh()
             }
         }
@@ -86,7 +118,8 @@ UiDialog {
                 border.color: words.activeFocus ? dialog.theme.accent : dialog.theme.line
                 radius: Math.round(6 * dialog.uiScale)
             }
-            TextArea {
+            UiTextArea {
+                theme: dialog.theme
                 id: words
                 objectName: "tuningLyricBatchText"
                 width: inputScroll.availableWidth
@@ -108,7 +141,7 @@ UiDialog {
             font.pixelSize: Math.round(12 * dialog.uiScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: dialog.review.reason || (
+            text: dialog.awaitingRows ? dialog.label("正在配对歌词…") : dialog.review.reason || (
                 dialog.reviewed && !dialog.current ? dialog.label("输入已修改，请重新核对配对。")
                 : dialog.current && (dialog.review.extra || []).length
                     ? dialog.label("多出的歌词") + " · " + dialog.review.extra.join(" ")
@@ -162,12 +195,15 @@ UiDialog {
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                     }
-                    Text {
-                        text: "→"
-                        color: dialog.theme.muted
+                    UiIcon {
+                        glyph: "arrow_right"
+                        tint: dialog.theme.muted
+                        Layout.preferredWidth: 15
+                        Layout.preferredHeight: 15
                         Accessible.ignored: true
                     }
-                    TextField {
+                    UiTextField {
+                        theme: dialog.theme
                         id: replacement
                         objectName: "tuningLyricBatchSlot_" + slot.index
                         Layout.preferredWidth: Math.round(105 * dialog.uiScale)

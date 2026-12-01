@@ -12,7 +12,7 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-from quick_runtime import configure_quick_runtime
+from vwa.ui.quick_runtime import configure_quick_runtime
 
 QT6_ROOT = os.environ.get('VWA_TEST_QT6_ROOT')
 assert QT6_ROOT, 'Run this test with the verified isolated Qt 6 runtime'
@@ -22,14 +22,14 @@ from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 
-from common import atomic_json, file_hash, native_path
-import quick_results
-import quick_support
-import quick_tuning as quick_tuning_module
-import task_store
-import tuning_workflow as workflow
-from quick_tuning import QuickTuning
-from quick_work import WorkerLane
+from vwa.app.common import atomic_json, file_hash, native_path
+from vwa.ui import quick_results
+from vwa.ui import quick_support
+from vwa.ui import quick_tuning as quick_tuning_module
+from vwa.state import task_store
+from vwa.tuning import tuning_workflow as workflow
+from vwa.ui.quick_tuning import QuickTuning
+from vwa.ui.quick_work import WorkerLane
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'The test must run against isolated test state'
@@ -158,15 +158,15 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     chosen.mkdir()
     location_tune.setSessionLocation(QUrl.fromLocalFile(str(chosen)))
     assert Path(location_tune.session).is_relative_to(chosen)
-    before_draft = location_tune._drafts.read(location_tune.project.sha256)
+    before_draft = location_tune._drafts.read(location_tune.project)
     location_tune.saveDraftRevision()
     wait('explicit shared draft revision saves', lambda: location_tune._draft_revision is not None and finished(location_tune))
-    first_revision = location_tune._drafts.read(location_tune.project.sha256)['revision']
+    first_revision = location_tune._drafts.read(location_tune.project)['revision']
     location_tune.setStyleStrength(.55)
     wait('changed draft content autosaves', lambda: not location_tune._dirty and finished(location_tune))
     location_tune.saveDraftRevision()
     wait('a second explicit shared draft revision saves', lambda: finished(location_tune)
-         and location_tune._drafts.read(location_tune.project.sha256)['revision'] != first_revision)
+         and location_tune._drafts.read(location_tune.project)['revision'] != first_revision)
     assert before_draft['revision'] != first_revision
     location_tune.reloadLatestDraft()
     wait('latest shared draft reloads', lambda: location_tune.state == 'ready' and finished(location_tune))
@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
         'style_detail': {'onset': .44}, 'style_pitch': True,
         'dynamics_strength': .74, 'expression_density': 'dense',
         'reference_dynamics': True, 'reference_sources': [{'track_index': 9, 'path': 'private.wav'}],
-        'reference_calibration': 'private/calibration.json', 'retained_project': 'private/old.svp',
+        'retained_project': 'private/old.svp',
         'track_indices': [42], 'style_scope': 'custom', 'unknown_future_key': 'ignored'}}}
     legacy_tune = QuickTuning(None, WorkerLane(None, 'quick-tuning-legacy'), root=root / 'state-legacy')
     with patch.object(quick_tuning_module, 'workspace_state', return_value=legacy_state):
@@ -190,11 +190,11 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
     assert legacy_tune.view['expressionMode'] == 'preserve'
     assert legacy_tune._options['reference_sources'] == []
     assert legacy_tune._options['retained_sources'] == []
-    assert legacy_tune._options['reference_calibration'] is None
     assert legacy_tune._options['retained_project'] is None
     assert legacy_tune._options['track_indices'] is None
     assert '可移植调音偏好' in legacy_tune.view['message']
 
+    location_tune._clear_recovery_marker(location_tune._owned_recovery_marker)
     draft_tune = QuickTuning(None, WorkerLane(None, 'quick-tuning-draft-priority'), root=root / 'state-location')
     with patch.object(quick_tuning_module, 'workspace_state', return_value=legacy_state):
         draft_tune.chooseProject(QUrl.fromLocalFile(str(location_source)))
@@ -299,20 +299,16 @@ with tempfile.TemporaryDirectory(prefix='quick-tuning-parity-', dir=native_path(
 
     qml_path = APP / 'src/quick_ui/TuningPage.qml'
     qml = qml_path.read_text(encoding='utf-8')
-    for marker in ('tuningResumeSession', 'tuningReloadProject', 'tuningChooseSessionLocation',
-                   'tuningEditorFocus', 'tuningOpenTask', 'reloadLatestTuningDraft',
-                   'saveTuningDraftRevision', 'tuningUndoShortcut', 'tuningRedoShortcut',
-                   'tuningRedoShiftShortcut', 'tuningDeleteRegionShortcut', 'tuningEscapeShortcut'):
+    for marker in ('tuningDraftReviewDialog', 'tuningRestoreDraft', 'tuningReviewOriginal',
+                   'tuningViewportStrip', 'chooseProject', 'exportStudioProject'):
         assert marker in qml, marker
-    assert 'sequence: "F11"' not in qml
     assert 'showFullScreen' not in qml
-    assert 'Ctrl+Z' in qml and 'Ctrl+Y' in qml and 'Ctrl+Shift+Z' in qml
-    assert 'focusBlocksEditorShortcut' in qml
-    assert 'page.Window.activeFocusItem' in qml
-    assert 'TextInput' in qml and 'SpinBox' in qml and 'ComboBox' in qml
+    assert 'showPlayhead: false' in qml and 'enableAudioTransport: false' in qml
+    canvas = (APP / 'src/quick_ui/core/CoreTimelineCanvas.qml').read_text(encoding='utf-8')
+    assert all(key in canvas for key in ('Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z'))
     main_qml = (APP / 'src/quick_ui/Main.qml').read_text(encoding='utf-8')
-    window_modes = (APP / 'src/quick_window_modes.py').read_text(encoding='utf-8')
-    assert 'Qt.WindowMaximizeButtonHint' in main_qml
+    window_modes = (APP / 'src/vwa/ui/quick_window_modes.py').read_text(encoding='utf-8')
+    assert 'Qt.FramelessWindowHint' not in main_qml
     assert 'native maximize, restore and move' in window_modes
     for kind in ('tuning-loading-session', 'tuning-draft-reload', 'tuning-draft-save',
                  'tuning-task-picker-scan', 'tuning-task-picker-detail', 'tuning-task-picker-load'):

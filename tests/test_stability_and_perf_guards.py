@@ -20,14 +20,14 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from chorus_analysis import feature_track
-import chorus_cache
-from chorus_notes import segment_vocal_notes
-from chorus_project import ChorusProject, Recording
-import common
-import project_io
-import publication_draft_service
-import tuning_session_store
+from vwa.chorus.chorus_analysis import feature_track
+from vwa.chorus import chorus_cache
+from vwa.chorus.chorus_notes import segment_vocal_notes
+from vwa.chorus.chorus_project import ChorusProject, Recording
+from vwa.app import common
+from vwa.formats import project_io
+from vwa.delivery import publication_draft_service
+from vwa.tuning import tuning_timeline
 
 
 class StabilityAndPerfGuardTests(unittest.TestCase):
@@ -37,11 +37,11 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
             "import json, sys, time\n"
             f"sys.path.insert(0, {str(SRC)!r})\n"
             "t0 = time.perf_counter()\n"
-            "mods = ['common', 'appearance_state', 'workspace_routes', 'workspace_settings', "
-            "'workspace_controller', 'quick_results', 'chorus_project', 'chorus_review_service', "
-            "'publication_browser_service', 'publication_draft_service', "
-            "'mixdown_handoff_service', 'tuning_session_store', 'task_actions_service', "
-            "'project_convert_service', 'mdx']\n"
+            "mods = ['vwa.app.common', 'vwa.app.vwa_config', 'vwa.state.workspace_routes', 'vwa.state.workspace_settings', "
+            "'vwa.state.workspace_controller', 'vwa.ui.quick_results', 'vwa.chorus.chorus_project', "
+            "'vwa.chorus.chorus_review_service', 'vwa.delivery.publication_draft_service', "
+            "'vwa.mixdown.mixdown_handoff_service', 'vwa.tuning.tuning_timeline', "
+            "'vwa.state.task_actions_service', 'vwa.formats.project_convert_service', 'vwa.preparation.mdx']\n"
             "for m in mods:\n"
             "    __import__(m)\n"
             "elapsed = time.perf_counter() - t0\n"
@@ -118,7 +118,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
 
             bad_json = root / 'sidecar.json'
             bad_json.write_text('{not valid json', encoding='utf-8')
-            self.assertIsNone(tuning_session_store.read_json_file(bad_json))
+            self.assertIsNone(tuning_timeline.read_json_file(bad_json))
 
             bad_bundle = root / 'bundle'
             bad_bundle.mkdir()

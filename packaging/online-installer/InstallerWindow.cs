@@ -1,4 +1,5 @@
 using System;
+using VwaMigration;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -69,7 +70,7 @@ namespace VwaOnlineInstaller
         private readonly string _manifestBase;
         private bool _dark = true;
         private ThemePalette _pal = ThemePalette.Create(true);
-        private string _selectedVariant = "full";
+        private string _selectedVariant = "core";
         private ReleaseInfo _release;
         private bool _installing;
         private bool _installed;
@@ -77,12 +78,13 @@ namespace VwaOnlineInstaller
         private CancellationTokenSource _cts;
 
         // UI controls kept as fields for instant i18n & theme updates
-        private Border _rootBorder, _headerBar, _footerBar, _fullCard, _jpnCard, _configCard, _progressCard;
-        private Border _releasePill, _fullBadgeBox, _jpnBadgeBox, _fullSizeBox, _jpnSizeBox, _freeSpacePill, _upgradeBanner;
-        private Ellipse _fullDotOuter, _fullDotInner, _jpnDotOuter, _jpnDotInner;
+        private Border _rootBorder, _headerBar, _footerBar, _fullCard, _jpnCard, _coreCard, _configCard, _progressCard;
+        private Border _releasePill, _fullBadgeBox, _jpnBadgeBox, _fullSizeBox, _jpnSizeBox, _coreBadgeBox, _coreSizeBox, _freeSpacePill, _upgradeBanner;
+        private Ellipse _fullDotOuter, _fullDotInner, _jpnDotOuter, _jpnDotInner, _coreDotOuter, _coreDotInner;
         private TextBlock _lblAppName, _lblSubtitle, _lblReleasePill, _lblChoose;
         private TextBlock _lblFullTitle, _lblFullBadge, _lblFullDesc, _lblFullSize;
         private TextBlock _lblJpnTitle, _lblJpnBadge, _lblJpnDesc, _lblJpnSize;
+        private TextBlock _lblCoreTitle, _lblCoreBadge, _lblCoreDesc, _lblCoreSize;
         private TextBlock _lblInstallDir, _lblFreeSpace, _lblUpgrade, _lblRoute, _lblProxy;
         private TextBlock _lblPct, _lblSpeed, _lblRoutePill, _lblStatus, _lblFooterInfo;
         private TextBox _txtTargetDir, _txtProxyUrl;
@@ -201,12 +203,17 @@ namespace VwaOnlineInstaller
             cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _fullCard = BuildEditionCard("full", out _fullDotOuter, out _fullDotInner, out _lblFullTitle, out _fullBadgeBox, out _lblFullBadge, out _lblFullDesc, out _fullSizeBox, out _lblFullSize);
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _coreCard = BuildEditionCard("core", out _coreDotOuter, out _coreDotInner, out _lblCoreTitle, out _coreBadgeBox, out _lblCoreBadge, out _lblCoreDesc, out _coreSizeBox, out _lblCoreSize);
             _jpnCard = BuildEditionCard("jpn", out _jpnDotOuter, out _jpnDotInner, out _lblJpnTitle, out _jpnBadgeBox, out _lblJpnBadge, out _lblJpnDesc, out _jpnSizeBox, out _lblJpnSize);
-            Grid.SetColumn(_fullCard, 0);
+            _fullCard = BuildEditionCard("full", out _fullDotOuter, out _fullDotInner, out _lblFullTitle, out _fullBadgeBox, out _lblFullBadge, out _lblFullDesc, out _fullSizeBox, out _lblFullSize);
+            Grid.SetColumn(_coreCard, 0);
             Grid.SetColumn(_jpnCard, 2);
-            cardsGrid.Children.Add(_fullCard);
+            Grid.SetColumn(_fullCard, 4);
+            cardsGrid.Children.Add(_coreCard);
             cardsGrid.Children.Add(_jpnCard);
+            cardsGrid.Children.Add(_fullCard);
             body.Children.Add(cardsGrid);
 
             // Section 2: Install Dir & Network Config Card
@@ -639,6 +646,10 @@ namespace VwaOnlineInstaller
         {
             StyleCard(_fullCard, _fullDotOuter, _fullDotInner, _lblFullTitle, _fullBadgeBox, _lblFullBadge, _lblFullDesc, _fullSizeBox, _lblFullSize, _selectedVariant == "full");
             StyleCard(_jpnCard, _jpnDotOuter, _jpnDotInner, _lblJpnTitle, _jpnBadgeBox, _lblJpnBadge, _lblJpnDesc, _jpnSizeBox, _lblJpnSize, _selectedVariant == "jpn");
+            StyleCard(_coreCard, _coreDotOuter, _coreDotInner, _lblCoreTitle, _coreBadgeBox, _lblCoreBadge, _lblCoreDesc, _coreSizeBox, _lblCoreSize, _selectedVariant == "core");
+            _coreCard.IsEnabled = _release == null || _release.CorePlan != null;
+            _jpnCard.IsEnabled = _release == null || _release.JpnPlan != null;
+            _fullCard.IsEnabled = _release == null || _release.FullPlan != null;
         }
 
         private void StyleCard(
@@ -693,6 +704,9 @@ namespace VwaOnlineInstaller
             _lblJpnTitle.Text = I18n.T("jpn_title");
             _lblJpnBadge.Text = I18n.T("jpn_badge");
             _lblJpnDesc.Text = I18n.T("jpn_desc");
+            _lblCoreTitle.Text = I18n.T("core_title");
+            _lblCoreBadge.Text = I18n.T("core_badge");
+            _lblCoreDesc.Text = I18n.T("core_desc");
             _lblInstallDir.Text = I18n.T("install_dir");
             _btnBrowse.Content = I18n.T("browse");
             _lblRoute.Text = I18n.T("network_route");
@@ -761,6 +775,7 @@ namespace VwaOnlineInstaller
             {
                 _lblFullSize.Text = I18n.T("size_loading");
                 _lblJpnSize.Text = I18n.T("size_loading");
+                _lblCoreSize.Text = I18n.T("size_loading");
                 return;
             }
             _lblReleasePill.Text = string.IsNullOrEmpty(_pinnedVersion)
@@ -768,6 +783,7 @@ namespace VwaOnlineInstaller
                 : I18n.F("release_pinned", _release.Version);
             _lblFullSize.Text = FormatPlanSize(_release.FullPlan);
             _lblJpnSize.Text = FormatPlanSize(_release.JpnPlan);
+            _lblCoreSize.Text = FormatPlanSize(_release.CorePlan);
         }
 
         private static string FormatPlanSize(PortableVariantPlan p)
@@ -800,7 +816,7 @@ namespace VwaOnlineInstaller
             if (!string.IsNullOrEmpty(picked))
             {
                 string leaf = System.IO.Path.GetFileName(picked.TrimEnd('\\', '/'));
-                if (!string.Equals(leaf, "VWA", StringComparison.OrdinalIgnoreCase) && !File.Exists(System.IO.Path.Combine(picked, "version.json")))
+                if (!string.Equals(leaf, "VWA", StringComparison.OrdinalIgnoreCase) && !File.Exists(System.IO.Path.Combine(picked, MigrationRules.VersionFile)))
                     picked = System.IO.Path.Combine(picked, "VWA");
                 _txtTargetDir.Text = picked;
             }
@@ -825,6 +841,7 @@ namespace VwaOnlineInstaller
             _lblReleasePill.Text = I18n.T("checking_release");
             _lblFullSize.Text = I18n.T("size_loading");
             _lblJpnSize.Text = I18n.T("size_loading");
+            _lblCoreSize.Text = I18n.T("size_loading");
             try
             {
                 using (HttpClient client = DownloadEngine.CreateHttpClient(SelectedProxyKey(), _txtProxyUrl.Text))
@@ -832,7 +849,8 @@ namespace VwaOnlineInstaller
                     _release = await ReleaseCatalog.FetchReleaseAsync(
                         client, _pinnedVersion, SelectedRouteKey(), _manifestBase, CancellationToken.None);
                 }
-                if (_release.FullPlan == null && _release.JpnPlan != null) _selectedVariant = "jpn";
+                if (_release.Plan(_selectedVariant) == null)
+                    _selectedVariant = _release.CorePlan != null ? "core" : _release.FullPlan != null ? "full" : "jpn";
                 UpdateReleaseDisplay();
                 UpdateVariantCards();
                 _hadError = false;
@@ -878,7 +896,7 @@ namespace VwaOnlineInstaller
                 _lblStatus.Foreground = _pal.Error;
                 return;
             }
-            PortableVariantPlan plan = _selectedVariant == "jpn" ? _release.JpnPlan : _release.FullPlan;
+            PortableVariantPlan plan = _release.Plan(_selectedVariant);
             if (plan == null)
             {
                 _lblStatus.Text = I18n.T("err_no_release");

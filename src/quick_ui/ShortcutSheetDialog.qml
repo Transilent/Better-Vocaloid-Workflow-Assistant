@@ -1,145 +1,118 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
-Dialog {
+UiDialog {
     id: sheet
-    objectName: "shortcutSheetDialog"
-    required property QtObject theme
+    objectName: editable ? "shortcutSettingsDialog" : "shortcutSheetDialog"
     required property QtObject controller
+    property bool editable: false
+    property string recording: ""
+    property string feedback: ""
+    width: Math.min(640, parent.width - 48)
+    height: Math.min(700, parent.height - 64)
+    title: controller.text(editable ? "键盘快捷键" : "快捷键速查")
 
-    parent: Overlay.overlay
-    modal: true
-    focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    padding: 0
-    anchors.centerIn: parent
-    width: Math.min(parent ? parent.width - Math.round(36 * theme.scale) : Math.round(680 * theme.scale),
-                    Math.round(680 * theme.scale))
-    height: Math.min(parent ? parent.height - Math.round(48 * theme.scale) : Math.round(520 * theme.scale),
-                     Math.round(520 * theme.scale))
-
-    readonly property var groups: controller && controller.shortcutGroups ? controller.shortcutGroups : []
-
-    function tr(msg) {
-        return controller && typeof controller.text === "function" ? controller.text(msg) : msg
+    function stopRecording() {
+        recording = ""
+        controller.setShortcutRecording(false)
     }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(sheet.theme.base.r, sheet.theme.base.g, sheet.theme.base.b, 0.72)
-    }
-
-    background: Rectangle {
-        color: sheet.theme.surface
-        radius: Math.round(12 * sheet.theme.scale)
-        border.color: sheet.theme.line
+    onClosed: {
+        stopRecording()
+        feedback = ""
     }
 
     contentItem: ColumnLayout {
-        spacing: 0
-
-        Rectangle {
+        spacing: 10
+        Label {
+            visible: sheet.editable
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(56 * sheet.theme.scale)
-            color: sheet.theme.raised
-            radius: Math.round(12 * sheet.theme.scale)
-            Rectangle {
-                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                height: parent.radius; color: parent.color
-            }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Math.round(18 * sheet.theme.scale)
-                anchors.rightMargin: Math.round(14 * sheet.theme.scale)
-                Text {
-                    Layout.fillWidth: true
-                    text: sheet.tr("快捷键速查")
-                    color: sheet.theme.text
-                    font.pixelSize: Math.round(17 * sheet.theme.scale)
-                    font.weight: Font.DemiBold
-                }
-                UiButton {
-                    theme: sheet.theme
-                    quiet: true
-                    text: sheet.tr("关闭")
-                    onClicked: sheet.close()
-                }
-            }
+            color: sheet.theme.muted
+            text: sheet.controller.text("点击一个键位，然后按下想使用的新组合。")
+            wrapMode: Text.Wrap
         }
-
         ScrollView {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.margins: Math.round(16 * sheet.theme.scale)
+            id: list
+            Layout.fillWidth: true; Layout.fillHeight: true
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
             ColumnLayout {
-                width: parent.width
-                spacing: Math.round(14 * sheet.theme.scale)
-
+                width: list.availableWidth
+                spacing: 10
                 Repeater {
-                    model: sheet.groups
-                    ColumnLayout {
+                    model: sheet.controller.shortcutGroups
+                    UiGroupedSection {
+                        required property var modelData
                         Layout.fillWidth: true
-                        spacing: Math.round(6 * sheet.theme.scale)
-
-                        Text {
-                            text: sheet.tr(String(modelData.group || ""))
-                            color: sheet.theme.accent
-                            font.pixelSize: Math.round(12 * sheet.theme.scale)
-                            font.weight: Font.DemiBold
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: itemsCol.implicitHeight + Math.round(12 * sheet.theme.scale)
-                            color: sheet.theme.base
-                            radius: Math.round(8 * sheet.theme.scale)
-                            border.color: sheet.theme.line
-
-                            ColumnLayout {
-                                id: itemsCol
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.margins: Math.round(10 * sheet.theme.scale)
-                                spacing: Math.round(6 * sheet.theme.scale)
-
-                                Repeater {
-                                    model: modelData.items || []
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Math.round(10 * sheet.theme.scale)
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: sheet.tr(String(modelData.desc || ""))
-                                            color: sheet.theme.text
-                                            font.pixelSize: Math.round(13 * sheet.theme.scale)
-                                            elide: Text.ElideRight
+                        theme: sheet.theme
+                        title: modelData.group
+                        Repeater {
+                            model: modelData.items
+                            UiSettingRow {
+                                id: shortcutRow
+                                required property var modelData
+                                objectName: "shortcutRow_" + modelData.id
+                                Layout.fillWidth: true
+                                theme: sheet.theme
+                                title: modelData.desc
+                                action: UiButton {
+                                    id: binding
+                                    objectName: "shortcutKey_" + shortcutRow.modelData.id
+                                    theme: sheet.theme
+                                    quiet: true
+                                    selected: sheet.recording === shortcutRow.modelData.id
+                                    enabled: sheet.editable && shortcutRow.modelData.editable
+                                    text: selected ? sheet.controller.text("请按键…") : shortcutRow.modelData.keys
+                                    onClicked: {
+                                        sheet.feedback = ""
+                                        sheet.recording = shortcutRow.modelData.id
+                                        sheet.controller.setShortcutRecording(true)
+                                        forceActiveFocus()
+                                    }
+                                    Keys.priority: Keys.BeforeItem
+                                    Keys.onShortcutOverride: event => {
+                                        if (binding.selected) event.accepted = true
+                                    }
+                                    Keys.onPressed: event => {
+                                        if (!binding.selected || event.isAutoRepeat) return
+                                        event.accepted = true
+                                        if (event.key === Qt.Key_Escape) {
+                                            sheet.stopRecording()
+                                            return
                                         }
-                                        Rectangle {
-                                            radius: Math.round(5 * sheet.theme.scale)
-                                            color: sheet.theme.raised
-                                            border.color: sheet.theme.line
-                                            implicitWidth: keyLbl.implicitWidth + Math.round(14 * sheet.theme.scale)
-                                            implicitHeight: keyLbl.implicitHeight + Math.round(6 * sheet.theme.scale)
-                                            Text {
-                                                id: keyLbl
-                                                anchors.centerIn: parent
-                                                text: sheet.tr(String(modelData.keys || ""))
-                                                color: sheet.theme.text
-                                                font.pixelSize: Math.round(11 * sheet.theme.scale)
-                                                font.family: sheet.theme.monoFont || "Consolas"
-                                            }
-                                        }
+                                        sheet.feedback = sheet.controller.recordShortcut(shortcutRow.modelData.id,
+                                                                                      event.key, event.modifiers)
+                                        if (!sheet.feedback) sheet.stopRecording()
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+        Label {
+            visible: !!text
+            Layout.fillWidth: true
+            text: sheet.feedback
+            color: sheet.theme.warning
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Item { Layout.fillWidth: true }
+            UiButton {
+                theme: sheet.theme
+                visible: sheet.editable
+                text: sheet.controller.text("恢复默认")
+                onClicked: { sheet.stopRecording(); sheet.feedback = sheet.controller.resetShortcuts() }
+            }
+            UiButton {
+                theme: sheet.theme; primary: true
+                text: sheet.controller.text("完成")
+                onClicked: sheet.close()
             }
         }
     }

@@ -1,18 +1,19 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
+import "core"
 
 UiDialog {
     id: dialog
     function vwaTr(message) {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
     }
-    objectName: lyricPurpose === "subtitles" ? "subtitleSourcesDialog" : "preparationSourcesDialog"
+    objectName: "preparationSourcesDialog"
     required property QtObject controller
     signal componentsRequested()
     signal lyricQuerySubmitted(string query)
     property string pane: "lyrics"
-    property string lyricPurpose: "preparation"
     property string selectedSong: ""
     property string selectedJob: ""
     readonly property var view: controller.view
@@ -24,8 +25,6 @@ UiDialog {
     padding: Math.round(15 * theme.scale)
 
     function openPane(name, initialQuery) {
-        if (name === "lyrics" && !controller.selectLyricPurpose(lyricPurpose))
-            return
         pane = name
         if (name === "lyrics" && initialQuery !== undefined)
             keyword.text = initialQuery.trim()
@@ -38,6 +37,13 @@ UiDialog {
             controller.checkComponents()
     }
     onOpened: if (pane === "lyrics" && keyword.enabled) keyword.forceActiveFocus()
+
+    FileDialog {
+        id: downloadCookiesDialog
+        title: dialog.vwaTr("选择 B 站登录文件")
+        nameFilters: [dialog.vwaTr("文本文件") + " (*.txt)"]
+        onAccepted: dialog.controller.importDownloadCookies(selectedFile)
+    }
 
     function submitLyrics() {
         const query = keyword.text.trim()
@@ -63,7 +69,8 @@ UiDialog {
             visible: dialog.pane === "lyrics"
             RowLayout {
                 Layout.fillWidth: true
-                TextField {
+                UiTextField {
+                    theme: dialog.theme
                     id: keyword
                     objectName: "neteaseSearchQuery"
                     Layout.fillWidth: true
@@ -112,7 +119,8 @@ UiDialog {
             ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                TextArea {
+                UiTextArea {
+                    theme: dialog.theme
                     objectName: "neteaseLyricsPreview"
                     text: dialog.view.preview
                     readOnly: true
@@ -137,9 +145,9 @@ UiDialog {
             }
             RowLayout {
                 Body { text: dialog.vwaTr("连接超时（秒）"); Layout.fillWidth: false }
-                SpinBox { id: timeout; from: 5; to: 120; value: dialog.network.timeout; editable: true }
+                UiSpinBox { id: timeout; theme: dialog.theme; from: 5; to: 120; value: dialog.network.timeout; editable: true }
                 Body { text: dialog.vwaTr("重试"); Layout.fillWidth: false }
-                SpinBox { id: retries; from: 0; to: 10; value: dialog.network.retries; editable: true }
+                UiSpinBox { id: retries; theme: dialog.theme; from: 0; to: 10; value: dialog.network.retries; editable: true }
                 UiButton {
                     objectName: "saveBilibiliDownloadSettings"
                     theme: dialog.theme
@@ -150,11 +158,11 @@ UiDialog {
             }
             RowLayout {
                 UiButton {
-                    objectName: "openBilibiliDownloadLogin"
+                    objectName: "importBilibiliDownloadCookies"
                     theme: dialog.theme
-                    text: dialog.vwaTr("登录 / 换账号")
+                    text: dialog.vwaTr("导入 B 站登录文件…")
                     enabled: !dialog.view.busy
-                    onClicked: dialog.controller.loginDownload()
+                    onClicked: downloadCookiesDialog.open()
                 }
                 UiButton {
                     theme: dialog.theme
@@ -230,7 +238,7 @@ UiDialog {
             UiButton {
                 objectName: "applyNeteaseLyrics"
                 theme: dialog.theme
-                text: dialog.lyricPurpose === "subtitles" ? dialog.vwaTr("采用字幕时间轴") : dialog.vwaTr("填入主唱歌词")
+                text: dialog.vwaTr("填入主唱歌词")
                 primary: true
                 visible: dialog.pane === "lyrics"
                 enabled: !dialog.view.busy && dialog.view.canApply

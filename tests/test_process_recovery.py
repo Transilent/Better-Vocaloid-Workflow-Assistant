@@ -9,10 +9,10 @@ import threading
 import time
 from unittest.mock import patch
 APP=Path(__file__).resolve().parents[1];sys.path.insert(0,str(APP))
-from pipeline import run_process
-from common import atomic_json
-from process_control import terminate_tree
-from quick_runtime import acquire_application_lock as application_lock
+from vwa.preparation.pipeline import run_process
+from vwa.app.common import atomic_json
+from vwa.app.process_control import terminate_tree
+from vwa.ui.quick_runtime import acquire_application_lock as application_lock
 
 def alive(pid):
     kernel=ctypes.windll.kernel32
@@ -33,12 +33,9 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
     recovered = application_lock(job)
     assert recovered is not None
     recovered.unlock()
-    child = ('import os,sys;sys.path.insert(0,sys.argv[1]);'
-             'from quick_runtime import configure_quick_runtime, acquire_application_lock;'
-             'configure_quick_runtime(sys.argv[1],os.environ["VWA_TEST_QT6_ROOT"],software=True);'
-             'guard=acquire_application_lock(sys.argv[2]);assert guard is not None;os._exit(0)')
+    child = ('import os,sys;from pathlib import Path;sys.path.insert(0,str(Path(sys.argv[1])/"src"));from vwa.ui.quick_runtime import configure_quick_runtime, acquire_application_lock;configure_quick_runtime(sys.argv[1],os.environ["VWA_TEST_QT6_ROOT"],software=True);guard=acquire_application_lock(sys.argv[2]);assert guard is not None;os._exit(0)')
     subprocess.run([sys.executable, '-B', '-c', child, str(APP), str(job)], check=True, timeout=20)
-    assert (job/'cache/BVWA.lock').exists(), 'The abrupt-exit fixture must leave a stale owner record'
+    assert (job/'cache/VWA.lock').exists(), 'The abrupt-exit fixture must leave a stale owner record'
     recovered = application_lock(job)
     assert recovered is not None, 'A crashed owner must not permanently block startup'
     recovered.unlock()
@@ -102,7 +99,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
     assert {1,2}<=observed,('Intermediate progress was buffered until exit',observed)
     current=json.loads((job/'progress.json').read_text(encoding='utf-8'))
     assert current['done']==3 and current['total']==3
-    from error_recovery import failure
+    from vwa.app.error_recovery import failure
     atomic_json(job/'status.json',{'state':'failed','current_step':'exports',
         'error':'exports 失败（退出码 1）；详情见 exports.log。'})
     (job/'exports.log').write_text('libresvip.core.exceptions.NotesOverlappedError: Notes overlapped near bar 39\n',encoding='utf-8')
@@ -130,7 +127,13 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
     assert failure(job)['action']=='components'
     (job/'midi_voices.log').write_text("UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb2\n",encoding='utf-8')
     assert failure(job)['action']=='resume', 'An encoding failure alone does not establish a GPU error'
-    from common import preserve_changed_file,file_hash
+    # Windows native access violation (0xC0000005 / 3221225477) leaves no Python traceback.
+    atomic_json(job/'status.json',{'state':'failed','current_step':'midi',
+        'error':'midi_voices 失败（退出码 3221225477）；详情见 midi_voices.log。'})
+    (job/'midi_voices.log').write_text('[TiFA ONNX] Using DirectML adapter 0: GPU\n',encoding='utf-8')
+    av_recovery=failure(job)
+    assert av_recovery['title']=='显卡推理被中断' and av_recovery['action']=='cpu'
+    from vwa.app.common import preserve_changed_file,file_hash
     edited=job/'edited.mid'
     edited.write_bytes(b'generated MIDI')
     recorded=file_hash(edited)

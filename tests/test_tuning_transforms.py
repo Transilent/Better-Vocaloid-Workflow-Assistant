@@ -11,12 +11,11 @@ APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'src'))
 import numpy as np
 import soundfile as sf
-import calibration_workflow
-import expression_calibration as calibration
-import vocal_expression
-from calibration_workflow import retain_parameters,retain_project
-from expression_calibration import CONTROLS
-from vocal_expression import SV_QUARTER as Q
+from vwa.tuning import tuning_expression_helpers
+from vwa.tuning import vocal_expression
+from vwa.tuning.tuning_expression_helpers import retain_parameters
+from vwa.tuning.tuning_expression_helpers import retain_project
+from vwa.tuning.vocal_expression import SV_QUARTER as Q
 
 
 def raises(kind,function,*args,**kwargs):
@@ -49,31 +48,6 @@ def reference_project():
     instrumental={'name':'Piano','mainRef':{'isInstrumental':True,'audio':{'filename':'piano.wav'}}}
     return {'version':153,'time':{'tempo':[{'position':0,'bpm':120}],
         'meter':[{'index':0,'numerator':4,'denominator':4}]},'tracks':[lead,instrumental]}
-
-
-def calibration_project():
-    lead={'name':'Lead','renderEnabled':True,
-        'mainRef':{'blickOffset':0,'database':{'name':'Target Bank'},
-            'voice':{'paramLoudness':.8,'paramTension':.4,'keepVoice':True}},
-        'mainGroup':{'notes':[{'onset':0,'duration':8*Q,'pitch':60,'lyrics':'ah',
-            'attributes':{'paramTension':.3,'paramGender':.2,'voiceColor':3}}],
-            'parameters':{
-                'pitchDelta':{'mode':'linear','points':[0,0,4*Q,12,8*Q,0]},
-                'vibratoEnv':{'mode':'linear','points':[0,.3,8*Q,.6]},
-                'loudness':{'mode':'linear','points':[0,-2,8*Q,1]},
-                'tension':{'mode':'linear','points':[0,-.2,8*Q,.3]},
-                'gender':{'mode':'linear','points':[0,-.1,8*Q,.2]}}}}
-    backing={'name':'Backing','renderEnabled':True,
-        'mainRef':{'blickOffset':0,'database':{'name':'Other Bank'},
-            'voice':{'paramLoudness':-.4,'keepBacking':True}},
-        'mainGroup':{'notes':[{'onset':0,'duration':4*Q,'pitch':55,'lyrics':'oh',
-            'attributes':{'paramBreathiness':.25,'voiceColor':9}}],
-            'parameters':{'pitchDelta':{'mode':'linear','points':[0,0,4*Q,5]},
-                'tension':{'mode':'linear','points':[0,-.4,4*Q,.2]},
-                'unknownBacking':{'mode':'linear','points':[0,1,4*Q,2]}}}}
-    instrumental={'name':'Piano','mainRef':{'isInstrumental':True,'audio':{'filename':'piano.wav'}}}
-    return {'version':153,'time':{'tempo':[{'position':0,'bpm':120}],
-        'meter':[{'index':0,'numerator':4,'denominator':4}]},'tracks':[lead,backing,instrumental]}
 
 
 def retained_project(*,source=False):
@@ -109,11 +83,10 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     sf.write(source,wave,rate,subtype='FLOAT')
 
     # Real sine-wave energy frames exercise the production loudness analyser;
-    # only the later voicebank calibration extraction is mocked below.
     project=reference_project()
     untouched=copy.deepcopy(project)
     sources=[{'voice':'lead','path':source}]
-    with patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('vwa.tuning.tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=AssertionError('pure API serialized')):
         transformed,report=vocal_expression.apply_project(project,sources,density_mode='dense',finalize=False)
     assert project==untouched and transformed is not project
@@ -136,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     def count_dumps(*args,**kwargs):
         if kwargs.get('ensure_ascii') is False:serializations.append(1)
         return _real_json_dumps(*args,**kwargs)
-    with patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
+    with patch('vwa.tuning.tuning_expression_helpers.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
          patch.object(vocal_expression.json,'dumps',side_effect=count_dumps):
         wrapped_report=vocal_expression.apply_svp(transform_file,sources,density_mode='dense',finalize=False)
     assert transform_file.read_bytes()==serialized(transformed,True)
@@ -160,76 +133,6 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     assert transform_file.read_bytes()==serialized(finalized,True)
     assert default_report==finished
     assert project==untouched
-
-    profile_path=root/'calibration.json'
-    lead_audio=root/'lead-neutral.wav'
-    loudness_audio=root/'lead-loudness.wav'
-    sf.write(lead_audio,np.zeros(rate*seconds,dtype='float32'),rate,subtype='FLOAT')
-    sf.write(loudness_audio,np.zeros(rate*seconds,dtype='float32'),rate,subtype='FLOAT')
-    calibrated_project=calibration_project()
-    calibrated_untouched=copy.deepcopy(calibrated_project)
-    lead=calibrated_project['tracks'][0]
-    profile={'schema':1,'fit_strategy':'match','tracks':{'lead':{
-        'score_sha256':calibration.score_identity(lead,calibrated_project),
-        'database':{'name':'Target Bank','language':'japanese'},'voice':{'vocalModePreset':'clear'},
-        'render_channel_mode':'standard','baseline':lead_audio.name,
-        'probes':[{'parameter':'loudness','step':3.,'audio':loudness_audio.name}]}}}
-    profile_path.write_text(json.dumps(profile,ensure_ascii=False,indent=2),encoding='utf-8')
-    feature_times=np.arange(200)*.02
-    feature_active=(feature_times>=.2)&(feature_times<3.8)
-    baseline=np.zeros((len(feature_times),12))
-    probe={'loudness':baseline+np.eye(12)[0]*3.}
-    target=baseline.copy();target[:,0]=2.
-    def fake_features(audio,*args,**kwargs):
-        stem=Path(audio).stem
-        values=target if stem=='reference' else baseline if stem=='lead-neutral' else probe['loudness']
-        return feature_times,values,feature_active.copy(),{}
-    calibrated_sources=[{'voice':'lead','path':source},{'voice':'backing','path':source}]
-    # WORLD/spectral extraction is mocked here because the solver, curve
-    # installation, bias cleanup and finalize deferral are the adapter contract.
-    with patch.object(calibration,'cached_features',side_effect=fake_features), \
-         patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
-         patch.object(calibration.json,'dumps',side_effect=reject_project_serialization):
-        calibrated,fit_report=calibration.apply_project(calibrated_project,calibrated_sources,profile_path,
-            density_mode='dense',finalize=False)
-    assert calibrated_project==calibrated_untouched and calibrated is not calibrated_project
-    assert fit_report['deferred']==['expression_density'] and fit_report['time_unchanged']
-    assert fit_report['voicebank_calibrated'] and fit_report['tracks'][0]['status']=='applied'
-    assert calibrated['time']==calibrated_project['time']
-    assert calibrated['tracks'][2]==calibrated_project['tracks'][2]
-    assert calibrated['tracks'][1]==calibrated_project['tracks'][1]
-    old_params=calibrated_project['tracks'][0]['mainGroup']['parameters']
-    new_params=calibrated['tracks'][0]['mainGroup']['parameters']
-    assert new_params['pitchDelta']==old_params['pitchDelta']
-    assert new_params['vibratoEnv']==old_params['vibratoEnv']
-    assert new_params['loudness']['points']
-    assert 'tension' not in new_params and 'gender' not in new_params
-    cleanup=fit_report['tracks'][0]['bias_cleanup']
-    assert set(cleanup['control_curves_removed'])=={'loudness','tension','gender'}
-    assert cleanup['track_voice']==['paramLoudness','paramTension']
-    assert cleanup['removed_count']>=4
-    assert calibrated['tracks'][0]['mainRef']['database']['name']=='Target Bank'
-    assert calibrated['tracks'][0]['mainGroup']['notes'][0]['attributes']=={'voiceColor':3}
-
-    calibration_file=root/'calibration-transform.svp'
-    calibration_bytes=serialized(calibrated_project,True)
-    calibration_file.write_bytes(calibration_bytes)
-    serializations=[]
-    with patch.object(calibration,'cached_features',side_effect=fake_features), \
-         patch('calibration_refinement.finalize_expression',side_effect=AssertionError('deferred finalizer ran')), \
-         patch.object(calibration.json,'dumps',side_effect=count_dumps):
-        wrapped_fit=calibration.apply_svp(calibration_file,calibrated_sources,profile_path,
-            density_mode='dense',finalize=False)
-    assert calibration_file.read_bytes()==serialized(calibrated,True)
-    assert len(serializations)==1
-    assert wrapped_fit==fit_report
-    calibration_file.write_bytes(calibration_bytes)
-    raises(InterruptedError,calibration.apply_svp,calibration_file,calibrated_sources,profile_path,.6,stop,
-        density_mode='dense',finalize=False)
-    assert calibration_file.read_bytes()==calibration_bytes
-    raises(InterruptedError,calibration.apply_project,calibrated_project,calibrated_sources,profile_path,.6,stop,
-        density_mode='dense',finalize=False)
-    assert calibrated_project==calibrated_untouched
 
     # Real .svp files exercise retain_parameters' hash/atomic-I/O wrapper; the
     # target notes deliberately omit attributes so source offsets must setdefault.
@@ -271,8 +174,8 @@ with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root)
     def changed_during_retain(*args,**kwargs):
         prior_file.write_bytes(prior_file.read_bytes()+b' ')
         return retained,retain_report
-    with patch.object(calibration_workflow,'retain_project',side_effect=changed_during_retain):
+    with patch.object(tuning_expression_helpers,'retain_project',side_effect=changed_during_retain):
         raises(ValueError,retain_parameters,target_file,prior_file)
     assert target_file.read_bytes()==before_target
 
-print('PASS: real reference loudness, pure/wrapper equivalence, NUL preservation, finalize deferral, cancellation, mocked calibration solver wiring, non-target safety, bias audit and retained real-file fixtures')
+print('PASS: real reference loudness, pure/wrapper equivalence, NUL preservation, finalize deferral, cancellation, non-target safety, bias audit and retained real-file fixtures')

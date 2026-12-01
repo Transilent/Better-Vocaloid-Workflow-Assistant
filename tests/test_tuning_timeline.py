@@ -9,13 +9,13 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import agent_style
-from common import native_path
-from style_drafts import DraftConflict, DraftStore
-from style_presets import region_settings
-from tuning_engine import digest, settings
-from tuning_timeline import ProjectNotes, TimelineDraftStore, freeze_plan, normalize_timeline_draft
-import tuning_workflow
+from vwa.formats.project_io import context_for_snapshot, read_source
+from vwa.app.common import native_path
+from vwa.state.project_state import PROJECT_FILE, song_directory
+from vwa.tuning.style_presets import region_settings
+from vwa.tuning.tuning_engine import digest, settings
+from vwa.tuning.tuning_timeline import ProjectNotes, TuningState, freeze_plan, normalize_timeline_draft
+from vwa.tuning import tuning_workflow
 
 Q = 705600000
 STYLE = {'preset': 'gentle', 'strength': .7, 'pitch': False}
@@ -52,7 +52,7 @@ class TimelineTest(unittest.TestCase):
         match = self.project.matches('你 好')
         self.assertEqual(len(match), 6)
         self.assertEqual({row['trackId'] for row in match}, set(self.project.editable))
-        context = agent_style.read_context(self.source)
+        context = context_for_snapshot(read_source(self.source))
         self.assertEqual(set(self.project.notes), {row['note_id'] for row in context['notes']})
         self.assertEqual(match[0]['start'], 0)
         self.assertEqual(next(row for row in match if row['trackId'] == self.backing)['start'], .125)
@@ -258,22 +258,22 @@ class TimelineTest(unittest.TestCase):
             project.overlay_regions([old], [incoming])
         self.assertEqual([old], before)
 
-    def test_v1_to_v2_retains_original_and_rejects_lost_updates(self):
-        root = self.root / 'drafts'
-        v1, v2 = DraftStore(root), TimelineDraftStore(root / 'v2')
+    def test_legacy_edits_upgrade_to_song_without_changing_original(self):
+        root = self.root / 'state'
+        store = TuningState(root)
         identity = self.project.sha256
         legacy = {'input_sha256': identity, 'mode': 'regions', 'track_indices': [0, 1],
                   'style_regions': [{**STYLE, 'start': 0., 'end': .49}]}
-        saved = v1.write(identity, None, legacy, writer='fixture')
-        rows = self.project.expand_legacy(saved['data'], [self.third])
+        old = root / 'cache/style-region-drafts' / (identity + '.json')
+        old.parent.mkdir(parents=True)
+        old.write_text(json.dumps(legacy), encoding='utf-8')
+        rows = self.project.expand_legacy(store.legacy(identity)['data'], [self.third])
         self.assertEqual({row['track_id'] for row in rows}, {self.lead, self.backing})
         doc = {'schema_version': 2, 'input_sha256': identity, 'regions': rows, 'options': settings({})}
-        result = v2.write(identity, None, doc, writer='quick')
-        self.assertEqual(v1.read(identity)['revision'], saved['revision'])
-        self.assertEqual(v2.read(identity)['data']['regions'], rows)
-        with self.assertRaises(DraftConflict):
-            v2.write(identity, None, {**doc, 'regions': []}, writer='concurrent')
-        self.assertEqual(v2.read(identity)['revision'], result['revision'])
+        store.write(self.project, doc)
+        self.assertEqual(store.read(self.project)['data']['regions'], rows)
+        self.assertTrue((song_directory(self.source, root / 'jobs') / PROJECT_FILE).is_file())
+        self.assertEqual(json.loads(old.read_bytes()), legacy)
         with self.assertRaisesRegex(ValueError, '旧的全轨'):
             region_settings([legacy['style_regions'][0], rows[0]['recipe']])
 

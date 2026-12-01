@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from mixdown_request import (  # noqa: E402
+from vwa.mixdown.mixdown_request import (  # noqa: E402
     PROCESSING_APPLY_SCOPE,
     build_mixdown_request,
     build_processing_state,

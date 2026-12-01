@@ -10,8 +10,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
+
+from mirror_http_fixture import backup_bytes, serve
 
 APP = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = APP / 'tools/build_online_installer.ps1'
@@ -22,11 +25,12 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _make_portable_zip(zip_path: Path, version: str = '3.0.0', *, include_qwen: bool = True, pad_bytes: int = 40000) -> bytes:
+def _make_portable_zip(zip_path: Path, version: str = '4.0.0', *, include_qwen: bool = True, pad_bytes: int = 40000) -> bytes:
     with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_STORED) as zf:
         zf.writestr('VWA/version.json', json.dumps({'version': version, 'channel': 'stable', 'desktop_frontend': 'quick'}))
-        zf.writestr('VWA/VWA.exe', b'MZ-vwa-3.0.0-stub')
-        zf.writestr('VWA/launch.py', b'print("vwa 3.0.0")\n')
+        zf.writestr('VWA/VWA.exe', b'MZ-vwa-4.0.0-stub')
+        zf.writestr('VWA/src/launch.py', b'print("vwa 4.0.0")\n')
+        zf.writestr('VWA/src/vwa/__init__.py', b'')
         zf.writestr('VWA/config.example.json', json.dumps({
             'python': '@/dependencies/vocal2midi/python/python.exe',
             'theme': 'dark',
@@ -81,11 +85,91 @@ def _start_range_server(files: dict[str, bytes]):
     return srv, f'http://127.0.0.1:{srv.server_address[1]}', stats
 
 
+
+ROUTE_HARNESS = r'''
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+public static class RouteHarness
+{
+    static MethodInfo Method(Type type, string name)
+    {
+        return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+    }
+
+    public static int Main(string[] args)
+    {
+        var asm = Assembly.LoadFrom(args[0]);
+        var engine = asm.GetType("VwaOnlineInstaller.DownloadEngine");
+        var catalog = asm.GetType("VwaOnlineInstaller.ReleaseCatalog");
+        var partType = asm.GetType("VwaOnlineInstaller.AssetPart");
+        var json = new JavaScriptSerializer();
+        try
+        {
+            if (args[1] == "catalog")
+            {
+                var meta = json.DeserializeObject(File.ReadAllText(args[2]));
+                object plan = Method(catalog, "ParseVariantPlan").Invoke(null,
+                    new object[] { meta, "4.0.0", "full", null, null });
+                var parts = (System.Collections.IList) plan.GetType().GetField("Parts").GetValue(plan);
+                object part = parts[0];
+                var method = catalog.GetMethod("CandidateUrls", new[] { partType, typeof(string), typeof(bool) });
+                Console.WriteLine(json.Serialize(method.Invoke(null, new object[] { part, "mirror", false })));
+                Console.WriteLine(Method(catalog, "RouteLabel").Invoke(null,
+                    new object[] { ((List<string>)partType.GetField("MirrorUrls").GetValue(part))[1], part }));
+                return 0;
+            }
+            var optionsType = asm.GetType("VwaOnlineInstaller.InstallOptions");
+            object opts = Activator.CreateInstance(optionsType, true);
+            optionsType.GetField("ChunkBytes").SetValue(opts, 128 * 1024);
+            optionsType.GetField("Workers").SetValue(opts, 2);
+            optionsType.GetField("ParallelMinBytes").SetValue(opts, (long)1);
+            optionsType.GetField("MinRateBytesPerSecond").SetValue(opts, (long)(128 * 1024));
+            optionsType.GetField("SlowGraceSeconds").SetValue(opts, .14);
+            optionsType.GetField("SlowWindowSeconds").SetValue(opts, .30);
+            object asset = Activator.CreateInstance(partType, true);
+            partType.GetField("Name").SetValue(asset, "fixture.bin");
+            partType.GetField("Bytes").SetValue(asset, long.Parse(args[3]));
+            partType.GetField("Sha256").SetValue(asset, args[4]);
+            var urls = new List<string>(args[5].Split('|'));
+            var seen = new List<string>();
+            var demoted = new HashSet<string>();
+            using (var client = (HttpClient)Method(engine, "CreateHttpClient").Invoke(null, new object[] { "direct", "" }))
+            using (var cancel = new CancellationTokenSource(8000))
+            {
+                var transfer = (Task)Method(engine, "DownloadOnePartAsync").Invoke(null, new object[]
+                {
+                    client, asset, args[2], urls, opts, (Action<long>)delegate { }, cancel.Token,
+                    (Action<string>)(url => seen.Add(new Uri(url).AbsolutePath)), demoted
+                });
+                transfer.GetAwaiter().GetResult();
+            }
+            Console.WriteLine(json.Serialize(new { routes = seen, demoted = demoted }));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var cause = ex is TargetInvocationException ? ex.InnerException : ex;
+            Console.Error.WriteLine(cause.GetType().Name + ": " + cause.Message);
+            return 1;
+        }
+    }
+}
+'''
+
+
 class OnlineInstallerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmpdir = None
         cls.exe_path = None
+        cls.route_harness = None
         if os.name == 'nt' and CSC_PATH.is_file():
             cls._tmpdir = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='online-inst-')
             cls.exe_path = Path(cls._tmpdir.name) / 'VWA-Online-Installer.exe'
@@ -96,12 +180,23 @@ class OnlineInstallerTests(unittest.TestCase):
                     ps_bin, '-NoProfile', '-ExecutionPolicy', 'Bypass',
                     '-File', str(BUILD_SCRIPT),
                     '-OutputPath', str(cls.exe_path),
-                    '-Version', '3.0.0',
+                    '-Version', '4.0.0',
                 ],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
             )
             if res.returncode != 0:
                 raise RuntimeError(f'Failed to compile online installer:\n{res.stdout}\n{res.stderr}')
+
+            harness_source = cls.exe_path.with_name('RouteHarness.cs')
+            harness_source.write_text(ROUTE_HARNESS, encoding='utf-8')
+            cls.route_harness = cls.exe_path.with_name('RouteHarness.exe')
+            res = subprocess.run(
+                [str(CSC_PATH), '/nologo', '/target:exe', '/r:System.Net.Http.dll',
+                 '/r:System.Web.Extensions.dll', f'/out:{cls.route_harness}', str(harness_source)],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+            )
+            if res.returncode:
+                raise RuntimeError(f'Failed to compile installer transfer tests: {res.stdout} {res.stderr}')
 
     @classmethod
     def tearDownClass(cls):
@@ -129,13 +224,13 @@ class OnlineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
             # Build 2-part Full archive + single-file JPN archive
-            full_raw = _make_portable_zip(base / 'full.zip', version='3.0.0', include_qwen=True, pad_bytes=64000)
+            full_raw = _make_portable_zip(base / 'full.zip', version='4.0.0', include_qwen=True, pad_bytes=64000)
             mid = len(full_raw) // 2
             fp1, fp2 = full_raw[:mid], full_raw[mid:]
-            jpn_raw = _make_portable_zip(base / 'jpn.zip', version='3.0.0', include_qwen=False, pad_bytes=32000)
+            jpn_raw = _make_portable_zip(base / 'jpn.zip', version='4.0.0', include_qwen=False, pad_bytes=32000)
 
             files = {
-                'release-assets.json': json.dumps({'version': '3.0.0', 'release_notes': 'VWA 3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0', 'release_notes': 'VWA 4.0.0'}).encode('utf-8'),
                 'portable-metadata-full.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64.zip', 'bytes': len(full_raw), 'sha256': _sha256(full_raw)},
                     'parts': [
@@ -161,7 +256,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'full',
                         '--target-dir', str(fresh_dir),
                         '--route', 'direct',
@@ -177,7 +272,7 @@ class OnlineInstallerTests(unittest.TestCase):
                 self.assertEqual(r1.returncode, 0, f'Full install failed:\n{r1.stdout}\n{r1.stderr}')
                 self.assertGreaterEqual(stats['range_hits'], 4, 'Expected parallel HTTP Range 206 chunk requests')
                 self.assertTrue((fresh_dir / 'VWA.exe').is_file())
-                self.assertEqual(json.loads((fresh_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((fresh_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 self.assertTrue((fresh_dir / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf').is_file())
                 self.assertEqual(json.loads((fresh_dir / 'cache/appearance.json').read_text(encoding='utf-8'))['ui_language'], 'en')
 
@@ -205,7 +300,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'jpn',
                         '--target-dir', str(upg_dir),
                         '--route', 'direct',
@@ -215,7 +310,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                 )
                 self.assertEqual(r2.returncode, 0, f'Upgrade install failed:\n{r2.stdout}\n{r2.stderr}')
-                self.assertEqual(json.loads((upg_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((upg_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 cfg = json.loads((upg_dir / 'config.json').read_text(encoding='utf-8'))
                 self.assertEqual(cfg['theme'], 'light')
                 self.assertEqual(cfg['user_custom'], 777)
@@ -229,6 +324,31 @@ class OnlineInstallerTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_core_edition_from_standalone_metadata(self):
+        if self.exe_path is None:
+            self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+            root = Path(temp)
+            archive = 'VWA-Windows-x64-Core.zip'
+            data = _make_portable_zip(root / archive, include_qwen=False)
+            files = {'release-assets.json': b'{"version":"4.0.0"}', archive: data,
+                     'portable-metadata-core.json': json.dumps(
+                         {'version': '4.0.0', 'variant': 'core',
+                          'archive': {'name': archive, 'bytes': len(data), 'sha256': _sha256(data)}}).encode()}
+            server, url, _stats = _start_range_server(files)
+            try:
+                destination = root / 'core edition'
+                result = subprocess.run(
+                    [str(self.exe_path), '--headless', '--manifest-base', url, '--version', '4.0.0',
+                     '--variant', 'core', '--target-dir', str(destination), '--no-launch', '--no-shortcuts'],
+                    capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((destination / 'VWA.exe').is_file())
+                self.assertFalse((destination / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml').exists())
+            finally:
+                server.shutdown()
+                server.server_close()
+
     def test_03_tampered_sha256_and_zip_slip_rejected(self):
         if self.exe_path is None:
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
@@ -238,7 +358,7 @@ class OnlineInstallerTests(unittest.TestCase):
             # Case A: Tampered SHA-256
             bad_bytes = b'TAMPERED_CONTENT_123456'
             files_a = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(bad_bytes), 'sha256': '0' * 64},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(bad_bytes), 'sha256': '0' * 64}],
@@ -249,7 +369,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 out_a = base / 'OutTamper'
                 ra = subprocess.run(
-                    [str(self.exe_path), '--headless', '--manifest-base', url_a, '--version', '3.0.0',
+                    [str(self.exe_path), '--headless', '--manifest-base', url_a, '--version', '4.0.0',
                      '--variant', 'jpn', '--target-dir', str(out_a), '--proxy-mode', 'direct',
                      '--no-shortcuts', '--no-launch'],
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
@@ -264,10 +384,10 @@ class OnlineInstallerTests(unittest.TestCase):
             evil_zip_path = base / 'evil.zip'
             with zipfile.ZipFile(evil_zip_path, 'w') as zf:
                 zf.writestr('../escaped.txt', b'pwned')
-                zf.writestr('version.json', '{"version":"3.0.0"}')
+                zf.writestr('version.json', '{"version":"4.0.0"}')
             evil_bytes = evil_zip_path.read_bytes()
             files_b = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(evil_bytes), 'sha256': _sha256(evil_bytes)},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(evil_bytes), 'sha256': _sha256(evil_bytes)}],
@@ -278,7 +398,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 out_b = base / 'OutSlip'
                 rb = subprocess.run(
-                    [str(self.exe_path), '--headless', '--manifest-base', url_b, '--version', '3.0.0',
+                    [str(self.exe_path), '--headless', '--manifest-base', url_b, '--version', '4.0.0',
                      '--variant', 'jpn', '--target-dir', str(out_b), '--proxy-mode', 'direct',
                      '--no-shortcuts', '--no-launch'],
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
@@ -295,13 +415,13 @@ class OnlineInstallerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
-            jpn_raw = _make_portable_zip(base / 'jpn_resume.zip', version='3.0.0', include_qwen=False, pad_bytes=48000)
+            jpn_raw = _make_portable_zip(base / 'jpn_resume.zip', version='4.0.0', include_qwen=False, pad_bytes=48000)
             jpn_sha = _sha256(jpn_raw)
             chunk_bytes = 12000
             total_chunks = (len(jpn_raw) + chunk_bytes - 1) // chunk_bytes
 
             files = {
-                'release-assets.json': json.dumps({'version': '3.0.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.0.0'}).encode('utf-8'),
                 'portable-metadata-jpn.json': json.dumps({
                     'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(jpn_raw), 'sha256': jpn_sha},
                     'parts': [{'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(jpn_raw), 'sha256': jpn_sha}],
@@ -312,7 +432,7 @@ class OnlineInstallerTests(unittest.TestCase):
             try:
                 # Target directory with CJK characters and spaces + pre-populated resume cache on target drive
                 target_dir = base / '测试 目录 3.0' / 'VWA'
-                cache_dir = target_dir.parent / '.vwa-installer-cache' / '3.0.0-jpn'
+                cache_dir = target_dir.parent / '.vwa-installer-cache' / '4.0.0-jpn'
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 part_file = cache_dir / 'VWA-Windows-x64-JPN.zip.part'
                 buf = bytearray(len(jpn_raw))
@@ -326,7 +446,7 @@ class OnlineInstallerTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', base_url,
-                        '--version', '3.0.0',
+                        '--version', '4.0.0',
                         '--variant', 'jpn',
                         '--target-dir', str(target_dir),
                         '--route', 'direct',
@@ -339,14 +459,103 @@ class OnlineInstallerTests(unittest.TestCase):
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                 )
                 self.assertEqual(r.returncode, 0, f'Resume/CJK install failed:\n{r.stdout}\n{r.stderr}')
-                # 1 probe Range (0-0) + (total_chunks - 1) resumed chunks -> strictly less than total_chunks + 1
-                self.assertEqual(stats['range_hits'], 1 + (total_chunks - 1))
+                # Route selection uses actual transfers. Only unfinished chunks are requested.
+                self.assertEqual(stats['range_hits'], total_chunks - 1)
                 self.assertTrue((target_dir / 'VWA.exe').is_file())
-                self.assertEqual(json.loads((target_dir / 'version.json').read_text(encoding='utf-8'))['version'], '3.0.0')
+                self.assertEqual(json.loads((target_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
                 self.assertFalse((target_dir.parent / '.vwa-installer-cache').exists())
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+
+    def run_harness(self, *args):
+        if self.route_harness is None:
+            self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
+        return subprocess.run([str(self.route_harness), str(self.exe_path), *map(str, args)],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
+
+    def test_05_manifest_mirrors_and_public_url_validation(self):
+        manifest = {
+            'archive': {'name': 'fixture.zip', 'bytes': 1024, 'sha256': 'a'*64, 'mirrors': [
+                {'id': 'github-release', 'url': 'https://github.com/example/app/releases/download/v1/fixture.zip'},
+                {'id': 'ghfast', 'url': 'https://ghfast.top/example/fixture.zip', 'priority': 0},
+            ]},
+            'mirror_bases': [
+                {'id': 'r2', 'base_url': 'https://download.example.org/v1/', 'priority': 0},
+                {'id': 'modelscope', 'base_url': 'https://modelscope.cn/datasets/example/test/resolve/main', 'priority': 50},
+            ],
+        }
+        with tempfile.TemporaryDirectory(dir=APP/'work') as temporary:
+            data = Path(temporary)/'test.json'
+            data.write_text(json.dumps(manifest), encoding='utf-8')
+            result = self.run_harness('catalog', data)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            urls = json.loads(lines[0])
+            self.assertEqual([url.split('/')[2] for url in urls[:3]],
+                             ['modelscope.cn', 'download.example.org', 'github.com'])
+            self.assertIn('ghfast.top', urls[4])
+            self.assertEqual(lines[1], 'Cloudflare R2')
+            for bad in ('http://download.example.org/a', 'https://127.0.0.1/a', 'https://host.internal/a',
+                        'https://download.example.org/%252e%252e/a', 'https://download.example.org/a?x=1'):
+                manifest['mirror_bases'][0]['base_url'] = bad
+                data.write_text(json.dumps(manifest), encoding='utf-8')
+                result = self.run_harness('catalog', data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(bad, result.stderr)
+
+    def test_06_slow_route_disconnect_and_checksum_fail_over(self):
+        payload = bytes(range(256))*2048
+        pin = _sha256(payload)
+        for mode in ('slow', 'drop', 'corrupt', 'dirty-drop'):
+            with (self.subTest(mode=mode), serve(payload) as (port, requests),
+                  serve(payload, '127.0.0.2') as (backup_port, backup_requests),
+                  tempfile.TemporaryDirectory(dir=APP/'work') as temp):
+                target = Path(temp)/'fixture.bin'
+                urls = f'http://127.0.0.1:{port}/{mode}|http://127.0.0.2:{backup_port}/good'
+                started = time.monotonic()
+                result = self.run_harness('download', target, len(payload), pin, urls)
+                elapsed = time.monotonic() - started
+                self.assertEqual(result.returncode, 0, (result.stderr, requests, backup_requests))
+                outcome = json.loads(result.stdout)
+                routes = ['/' + mode, '/good']
+                if mode == 'dirty-drop':
+                    routes.append('/good')
+                self.assertEqual(outcome['routes'], routes)
+                self.assertEqual(target.read_bytes(), payload)
+                self.assertFalse(target.with_suffix('.bin.part.state.json').exists())
+                copied = backup_bytes(backup_requests)
+                reused = len(payload) - copied
+                if mode == 'slow':
+                    self.assertEqual(outcome['demoted'], ['127.0.0.1'])
+                    self.assertLess(elapsed, 5)
+                if mode in ('slow', 'drop'):
+                    self.assertLess(0, reused)
+                    self.assertLess(reused, len(payload))
+                elif mode == 'corrupt':
+                    self.assertEqual(reused, 0)
+                else:
+                    self.assertLess(len(payload), copied)
+                    self.assertLess(copied, 2 * len(payload))
+                    continue
+                print('MIRROR_METRIC ' + json.dumps({
+                    'engine': 'csharp', 'scenario': mode, 'size': len(payload), 'retained_bytes': reused,
+                    'backup_bytes': copied, 'seconds': round(elapsed, 3), 'sha256': pin,
+                    'demoted': bool(outcome['demoted']),
+                }), flush=True)
+
+    def test_07_single_slow_route_completes_without_slow_abort(self):
+        payload = bytes(range(256)) * 64
+        pin = _sha256(payload)
+        with serve(payload) as (port, requests), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+            target = Path(temp) / 'single_slow.bin'
+            result = self.run_harness('download', target, len(payload), pin, f'http://127.0.0.1:{port}/slow')
+            self.assertEqual(result.returncode, 0, (result.stderr, requests))
+            outcome = json.loads(result.stdout)
+            self.assertEqual(outcome['routes'], ['/slow'])
+            self.assertEqual(outcome['demoted'], [])
+            self.assertEqual(target.read_bytes(), payload)
 
 
 if __name__ == '__main__':

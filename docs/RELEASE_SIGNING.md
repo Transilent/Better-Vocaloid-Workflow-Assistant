@@ -29,7 +29,6 @@ To eliminate Windows SmartScreen "Unknown Publisher" warnings on `VWA.exe`, nati
 3. Sign the following binaries before zipping / Inno Setup compilation:
    - `VWA.exe`
    - `components/native-audio/vwa_native_output.dll`
-   - `components/native-audio/vwa_limiter.dll`
    - `components/native-audio/vwa_chorus_pitch.dll`
    - `VWA-Setup-<version>-x64.exe` (when publishing the Inno Setup installer)
 4. Verify signatures locally prior to publishing the GitHub Release:

@@ -15,11 +15,11 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import expression_controls
-import style_catalog
-import style_drafts
-import style_presets
-import workflow
+from vwa.tuning import tuning_expression_helpers
+from vwa.tuning import style_catalog
+from vwa.tuning import tuning_timeline as style_drafts
+from vwa.tuning import style_presets
+from vwa.preparation import workflow
 
 
 VISIBLE = ('none', 'gentle', 'sad', 'bold')
@@ -84,9 +84,9 @@ assert all(row['merge_to'] == MERGES.get(row['id'])
 
 assert style_presets.visible_presets() == VISIBLE
 assert all(style_presets.merged_preset(value) == MERGES[value] for value in LEGACY)
-assert style_presets.CONTROLS == expression_controls.control_limits(
-    expression_controls.STYLE_CONTROL_NAMES)
-assert list(style_presets.CONTROLS) == list(expression_controls.STYLE_CONTROL_NAMES)
+assert style_presets.CONTROLS == tuning_expression_helpers.control_limits(
+    tuning_expression_helpers.STYLE_CONTROL_NAMES)
+assert list(style_presets.CONTROLS) == list(tuning_expression_helpers.STYLE_CONTROL_NAMES)
 assert style_presets.PRESETS['none']['controls'] == {}
 assert style_presets.PRESETS['gentle']['controls'] == {
     'loudness': (-3.2, -.8, -2.4), 'tension': (-.36, -.10, -.26),
@@ -110,10 +110,9 @@ for value in VISIBLE + LEGACY:
 assert workflow.DEFAULT_OPTIONS['performance_style'] == 'none'
 assert workflow.DEFAULT_OPTIONS['style_technique'] == 'none'
 
-# MCP metadata is the same catalogue and keeps technique `none` independent.
-from agent_style import PRESET_IDS, TECHNIQUE_IDS, _preset_catalog
-presets, techniques = _preset_catalog()
-assert PRESET_IDS == VISIBLE and TECHNIQUE_IDS == TECHNIQUES
+# The catalogue keeps the default singing technique separate.
+presets = style_catalog.style_descriptors()
+techniques = style_catalog.technique_descriptors()
 assert [row['id'] for row in presets] == list(VISIBLE)
 assert [row['id'] for row in techniques] == list(TECHNIQUES)
 assert techniques[0] == {

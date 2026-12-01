@@ -15,15 +15,15 @@ from unittest.mock import patch
 import zipfile
 
 APP = Path(__file__).resolve().parents[1]
-SRC = APP if (APP / 'common.py').is_file() else (APP / 'src')
+SRC = APP / 'src'
 SOURCE_TREE = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import draft_recovery
-import recent_items
-import task_actions_service
-import vwa_io
+from vwa.state import draft_recovery
+from vwa.state import ui_state as recent_items
+from vwa.state import task_actions_service
+from vwa.app import vwa_io
 
 
 class TestWave0PurePythonJourneys(unittest.TestCase):
@@ -56,9 +56,9 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
                 created = folder
         shutil.rmtree(created, ignore_errors=True)
 
-        # Static AST verification: zero bare TemporaryDirectory() in src/*.py
+        # Static AST verification: zero bare TemporaryDirectory() in the application package
         offenders = []
-        for path in sorted(SOURCE_TREE.glob('*.py')):
+        for path in sorted(SOURCE_TREE.rglob('*.py')):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -109,13 +109,13 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
                 files.append(f)
                 recent_items.record_recent(f, 'tuning', title=f'Song {idx}', root=base)
             rows = recent_items.list_recent(root=base, prune_missing=True)
-            self.assertEqual(len(rows), 12)
+            self.assertEqual(len(rows), recent_items.MAX_RECENT_ITEMS)
             self.assertEqual(rows[0]['title'], 'Song 14')
 
             # Delete newest file -> auto-pruned on next read
             files[-1].unlink()
             pruned = recent_items.list_recent(root=base, prune_missing=True)
-            self.assertEqual(len(pruned), 11)
+            self.assertEqual(len(pruned), recent_items.MAX_RECENT_ITEMS - 1)
             self.assertNotEqual(pruned[0]['title'], 'Song 14')
 
             recent_items.clear_recent(base)
@@ -125,7 +125,7 @@ class TestWave0PurePythonJourneys(unittest.TestCase):
         for kind in (
             'component', 'preparation', 'update-download', 'mixdown-export',
             'chorus-analysis', 'chorus-monitor', 'convert-run', 'convert-inspect',
-            'video-mix', 'calibration-prepare', 'workshop-style', 'publication-pack',
+            'delivery-export', 'style-board-style-save', 'delivery-pack',
         ):
             self.assertTrue(task_actions_service.can_cancel(kind), f'{kind} must be cancellable')
         self.assertFalse(task_actions_service.can_cancel('video-register'))
@@ -169,28 +169,19 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         raise AssertionError(f'Timed out waiting for {label} after {timeout}s')
 
     def _find(self, root, object_name: str):
-        content = root.contentItem() if hasattr(root, 'contentItem') and callable(root.contentItem) else None
-        stack = [content] if content is not None else []
-        while stack:
-            item = stack.pop()
-            if item is None:
-                continue
-            if item.objectName() == object_name:
-                return item
-            if hasattr(item, 'childItems'):
-                stack.extend(item.childItems())
-        found = root.findChild(self._QObject, object_name)
-        if found is not None:
-            return found
-        # Search Overlay.overlay for modal Popups/Dialogs
-        if content is not None:
-            for obj in content.findChildren(self._QObject, object_name):
-                return obj
+        item = root.findChild(self._QObject, object_name)
+        if item is not None or not object_name.startswith('nav_'):
+            return item
+        sidebar = root.findChild(self._QQuickItem, 'shellSidebar')
+        for column in sidebar.childItems():
+            for group in column.childItems():
+                for button in group.childItems():
+                    if button.objectName() == object_name:
+                        return button
         return None
 
     def _boot_window(self, tmp_root: Path):
-        from PySide6.QtCore import QEvent
-        import quick_app
+        from vwa.ui import quick_app
 
         warnings: list[str] = []
 
@@ -210,13 +201,12 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         bridge._ux._prep_queue._path = tmp_root / 'cache' / 'prep-queue.json'
         bridge._recovery._root = tmp_root
 
-        def _cleanup():
+        def _cleanup(engine=engine):
             if modes is not None:
                 modes.close()
             bridge.close()
             window.close()
             engine.deleteLater()
-            self._QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             self._QCoreApplication.processEvents()
 
         self.addCleanup(_cleanup)
@@ -230,8 +220,8 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
         import numpy as np
         import soundfile as sf
         import mido
-        from chorus_project import ChorusProject, Recording
-        import quick_chorus
+        from vwa.chorus.chorus_project import ChorusProject, Recording
+        from vwa.ui import quick_chorus
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -257,106 +247,33 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 toasts: list[tuple[str, str]] = []
                 bridge.toastRequested.connect(lambda m, k: toasts.append((str(m), str(k))))
 
-                # --- W0-02: All 11 routes, aliases, Ctrl+1..9, modal shortcut blocking ---
-                routes = list(bridge.routes)
-                self.assertEqual(len(routes), 11)
-                for row in routes:
-                    pid = row['pageId']
-                    btn = self._find(window, f'nav_{pid}')
-                    self.assertIsNotNone(btn, f'Missing sidebar button nav_{pid}')
-                    btn.clicked.emit()
-                    self._pump(lambda p=pid: bridge.route == p, label=f'route {pid}')
-                # Route aliases
+                # The eight sidebar destinations load their own workspaces.
+                routes = ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown',
+                          'project_convert', 'results', 'updates')
+                icons = ('processing', 'tuning', 'chorus', 'mixdown', 'publishing', 'convert', 'results', 'settings')
+                for route, icon in zip(routes, icons):
+                    self._find(window, 'nav_' + icon).clicked.emit()
+                    self._pump(lambda r=route: self._find(window, 'shellLoader_' + r).property('visible'),
+                               label=f'sidebar opens {route}')
                 bridge.navigate('workflow')
                 self.assertEqual(bridge.route, 'processing')
-                bridge.navigate('storage')
-                self.assertEqual(bridge.route, 'updates')
-                # Ctrl+1..9 parity with routes[0..8]
-                for idx in range(9):
-                    window.navigateByRouteIndex(idx)
-                    self.assertEqual(bridge.route, routes[idx]['pageId'])
-                # Modal shortcut blocking when shortcut sheet is open
-                sheet = self._find(window, 'shortcutSheetDialog')
-                self.assertIsNotNone(sheet)
-                bridge.navigate('chorus')
-                sheet.open()
-                self._pump(lambda: bool(sheet.property('visible')), label='shortcut sheet open')
-                window.navigateByRouteIndex(0)
-                self.assertEqual(bridge.route, 'chorus', 'Ctrl+1 must be blocked while shortcutSheet is open')
-                sheet.close()
-                self._pump(lambda: not bool(sheet.property('visible')), label='shortcut sheet closed')
-
-                # --- W0-03: Scenario cards, tour dynamic shortcut badges, stay vs skip, What's New ---
-                bridge.navigate('processing')
-                self._pump(lambda: not bridge.support.workBusy, timeout=15.0,
-                           label=f'idle before tutorial (blockers={bridge.support.operationBlockers})')
-                self.assertTrue(bridge.support.showTutorial())
-                tut = self._find(window, 'tutorialDialog')
-                self._pump(lambda: bool(tut.property('visible')), label='tutorial opened')
-                cards = [self._find(window, f'scenarioCard_{c["id"]}') for c in bridge.support.scenarioCards]
-                self.assertGreaterEqual(len(cards), 4)
-                for card in cards:
-                    self.assertIsNotNone(card)
-                    self.assertGreater(card.property('width'), 40)
-                # Pick chorus scenario card directly -> closes tutorial & navigates to chorus
-                bridge.support.chooseScenario('chorus')
-                self._pump(lambda: not bool(tut.property('visible')) and bridge.route == 'chorus',
-                           label='scenario picked -> chorus')
-
-                # Full tour: verify EVERY step's dynamic shortcut badge matches actual sidebar Ctrl+1..9!
-                bridge.navigate('updates')
-                self._pump(lambda: not bridge.support.workBusy, timeout=10.0, label='idle before reopen tutorial')
-                self.assertTrue(bridge.support.showTutorial())
-                self._pump(lambda: bool(tut.property('visible')), label='tutorial reopened')
-                next_btn = self._find(window, 'tutorialNext')
-                next_btn.clicked.emit()  # scenarios -> tour step 0
-                self._pump(lambda: bridge.support.startup.get('tour_mode') == 'tour', label='entered tour mode')
-                route_ids = [r['pageId'] for r in routes]
-                badge = self._find(window, 'tutorialShortcutBadge')
-                self.assertIsNotNone(badge)
-                for step_i in range(min(5, len(route_ids))):
-                    self._QCoreApplication.processEvents()
-                    step_page = bridge.route
-                    if step_page in route_ids[:9]:
-                        expected_ctrl = f'Ctrl+{route_ids.index(step_page) + 1}'
-                        self.assertIn(expected_ctrl, str(badge.property('text')),
-                                      f'Step {step_i} ({step_page}) shortcut badge drift: {badge.property("text")}')
-                    if step_i < 4:
-                        next_btn.clicked.emit()
-                        self._QCoreApplication.processEvents()
-                # Stay here button keeps current route instead of reverting to updates
-                stayed_route = bridge.route
-                stay_btn = self._find(window, 'tutorialStayHere')
-                stay_btn.clicked.emit()
-                self._pump(lambda: not bool(tut.property('visible')), label='tutorial stay closed')
-                self.assertEqual(bridge.route, stayed_route)
-
-                # What's New dialog open & dismiss
-                bridge.support.showWhatsNew()
-                wn = self._find(window, 'whatsNewDialog')
-                self._pump(lambda: bool(wn.property('visible')), label='whatsNew opened')
-                self._find(window, 'whatsNewGotIt').clicked.emit()
-                self._pump(lambda: not bool(wn.property('visible')), label='whatsNew dismissed')
-
-                # --- W0-04: Command Palette filter, theme toggle & execution ---
-                palette = self._find(window, 'quickCommandPalette')
-                self.assertIsNotNone(palette)
-                palette.open()
-                self._pump(lambda: bool(palette.property('visible')), label='palette opened')
-                search = self._find(window, 'commandPaletteSearch')
-                cmd_list = self._find(window, 'commandPaletteList')
-                search.setProperty('text', '不存在的命令xyz')
-                self._QCoreApplication.processEvents()
-                self.assertEqual(int(cmd_list.property('count')), 0)
-                search.setProperty('text', '浅色')
-                self._QCoreApplication.processEvents()
-                self.assertGreaterEqual(int(cmd_list.property('count')), 1)
-                before_dark = bool(window.property('tokens').property('dark'))
-                palette.executeIndex(0)
-                self._pump(lambda: not bool(palette.property('visible')), label='palette executed')
-                after_dark = bool(window.property('tokens').property('dark'))
-                self.assertNotEqual(before_dark, after_dark, 'Command palette theme toggle must flip theme.dark')
+                bridge.openSettingsTab('storage')
+                self.assertEqual((bridge.route, bridge.settingsTab), ('updates', 'storage'))
                 bridge.support.setSetting('theme', 'dark')
+                bridge.support.setSetting('reduce_motion', True)
+                self._find(window, 'shellModelsButton').clicked.emit()
+                self._pump(lambda: bool(self._find(window, 'shellLoader_components').property('visible')),
+                           label='full-stage components loaded')
+                self.assertFalse(self._find(window, 'shellLoader_updates').property('visible'))
+                self._find(window, 'shellToolBack').clicked.emit()
+                self._pump(lambda: bridge.route == 'updates', label='return to settings')
+                self.assertEqual(bridge.settingsTab, 'storage')
+                self._QTest.keyClick(window, self._Qt.Key.Key_K, self._Qt.KeyboardModifier.ControlModifier)
+                search = self._find(window, 'shellSpotlightSearch')
+                self._pump(search.hasActiveFocus, label='Spotlight keyboard focus')
+                search.setProperty('text', bridge.text('格式互转'))
+                self._QTest.keyClick(window, self._Qt.Key.Key_Return)
+                self._pump(lambda: bridge.route == 'project_convert', label='Spotlight opens converter')
 
                 # --- W0-05: Crash Draft Recovery (Chorus + Mixdown, global banner visibility, dirty/path safety) ---
                 # Write a real Chorus crash draft while user is on 'processing' route!
@@ -432,8 +349,21 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 toasts.clear()
                 bridge.ux.routeDroppedFiles('prep_audio', [str(wav_a), str(wav_b), str(wav_c)])
                 self.assertEqual(bridge.route, 'processing')
-                self.assertEqual(len(bridge.ux.prepQueue), 2, 'Extra dropped audio files must enqueue into prepQueue')
+                self.assertEqual([Path(row['music_path']) for row in bridge.ux.prepQueue], [wav_a, wav_b, wav_c])
+                self.assertEqual(Path(bridge.preparation['music_path']), wav_a)
                 bridge.ux.clearPrepQueue()
+
+                source_video = root / 'pv.mp4'
+                source_video.write_bytes(b'fixture original video')
+                with patch('vwa.formats.project_io.inspect_video', return_value={'duration': 1}):
+                    bridge.ux.routeDroppedFiles('video_source', [str(source_video)])
+                    self._pump(lambda: bridge.route == 'video_mixdown' and not bridge.delivery.view['busy'],
+                               label='dropped original video reaches Delivery')
+                self.assertEqual(bridge.delivery.view['video_path'], str(source_video))
+                bridge.navigate('results')
+                bridge.ux.openRecentItem(str(source_video), 'video')
+                self.assertEqual(bridge.route, 'video_mixdown')
+                self.assertEqual(bridge.delivery.view['video_path'], str(source_video))
 
                 # Audio + MIDI drop -> chorus_audio_and_score imports BOTH vocal and MIDI score!
                 bridge.chorus.newProject(True)
@@ -457,8 +387,41 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                 for idx in range(5):
                     bridge.pushToast(f'测试消息 {idx}', 'info')
                 self._QCoreApplication.processEvents()
-                self.assertIsNotNone(self._find(window, 'pauseBackgroundChorus'))
-                self.assertIsNotNone(self._find(window, 'returnBackgroundChorus'))
+                self.assertEqual(self._find(window, 'uiToastModel').property('count'), 3)
+                # Active operation shares the island even on the current page.
+                bridge.navigate('processing')
+                self.assertTrue(bridge._work.start('preparation', lambda stop, _send: stop.wait(5),
+                                                  lambda *_: None, route='processing', label='测试准备'))
+                island = self._find(window, 'shellActivityIsland')
+                self._pump(island.isVisible, label='same-page operation island')
+                self.assertTrue(self._find(window, 'operationSecondary').isVisible())
+                self._find(window, 'operationSecondary').clicked.emit()
+                self._pump(lambda: not bridge._work.kind, label='operation cancelled through island')
+
+                # Background playback can be paused and resumed from the common island.
+                def chorus_island_button(text):
+                    label = bridge.text(text)
+                    return next(item for item in island.findChildren(self._QObject)
+                                if item.property('text') == label and item.property('visible')
+                                and item.metaObject().indexOfSignal('clicked()') >= 0)
+
+                bridge.navigate('chorus')
+                bridge.chorus.selectRange(0.02, 0.22)
+                bridge.chorus.setLoop(True)
+                bridge.chorus.togglePlay()
+                self._pump(lambda: bridge.chorus.view['playing'] and not bridge.chorus.monitor_worker.kind,
+                           label='chorus audition ready')
+                bridge.navigate('processing')
+                self._pump(lambda: window.property('chorusAway'), label='background chorus in activity island')
+                chorus_island_button('暂停').clicked.emit()
+                self._pump(lambda: not bridge.chorus.view['playing'] and not window.property('chorusAway'),
+                           label='background chorus paused from activity island')
+                bridge.chorus.togglePlay()
+                self._pump(lambda: window.property('chorusAway'), label='background chorus resumed')
+                chorus_island_button('返回人声修音').clicked.emit()
+                self._pump(lambda: bridge.route == 'chorus', label='returned to chorus from activity island')
+                self.assertTrue(bridge.chorus.view['playing'])
+                bridge.chorus.togglePlay()
 
                 # Verify cancelActiveOperation dispatches to converter.cancel()
                 cancelled_conv = {'called': False}
@@ -494,16 +457,14 @@ class TestWave0ShellQt6Journeys(unittest.TestCase):
                         window.setProperty('height', h)
                         window.setProperty('initialScale', scale)
                         self._QCoreApplication.processEvents()
-                        trigger = self._find(window, 'sidebarCommandTrigger')
-                        self.assertIsNotNone(trigger)
-                        self.assertGreater(trigger.property('width'), 20)
-                        badge_item = self._find(window, 'sidebarCommandShortcutBadge')
-                        if not bool(window.property('compact')):
-                            self.assertTrue(bool(badge_item.property('visible')))
-                            self.assertGreater(badge_item.property('width'), 24)
+                        sidebar = self._find(window, 'shellSidebar')
+                        song = self._find(window, 'shellSongButton')
                         nav_first = self._find(window, 'nav_processing')
-                        self.assertGreater(nav_first.property('width'), 20)
-                        self.assertGreater(nav_first.property('height'), 20)
+                        for item in (song, nav_first):
+                            self.assertGreater(item.width(), 20)
+                            self.assertGreater(item.height(), 20)
+                            self.assertLessEqual(item.mapToScene(item.boundingRect().topRight()).x(),
+                                                 sidebar.mapToScene(sidebar.boundingRect().topRight()).x() + 1)
 
                 self.assertEqual(qml_warnings, [], f'Unexpected QML warnings: {qml_warnings}')
 

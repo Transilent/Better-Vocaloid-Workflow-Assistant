@@ -40,17 +40,17 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import appearance_state
-import common
-import mirror_probe
-import preset_library
-import quick_results
-import storage
-import task_contract
-import task_store
-import vwa_config
-import vwa_io
-import workspace_settings
+from vwa.app import vwa_config as appearance_state
+from vwa.app import common
+from vwa.app import mirror_probe
+from vwa.state import preset_store
+from vwa.ui import quick_results
+from vwa.state import storage
+from vwa.state import task_contract
+from vwa.state import task_store
+from vwa.app import vwa_config
+from vwa.app import vwa_io
+from vwa.state import workspace_settings
 
 
 def _has_qt6() -> bool:
@@ -97,7 +97,13 @@ def _make_sample_job(
     }
     svp_file.write_text(json.dumps(svp_payload, ensure_ascii=False), encoding='utf-8')
     if include_ustx:
-        ustx_file.write_text('name: test\nvoice_parts:\n  - notes:\n      - position: 0\n        duration: 480\n        tone: 60\n        lyric: a\n', encoding='utf-8')
+        ustx_file.write_text(
+            'name: test\nustx_version: "0.10"\ntempos:\n  - position: 0\n    bpm: 120\n'
+            'tracks:\n  - track_name: Lead\n'
+            'voice_parts:\n  - track_no: 0\n    position: 0\n    duration: 480\n    notes:\n'
+            '      - position: 0\n        duration: 480\n        tone: 60\n        lyric: a\n',
+            encoding='utf-8',
+        )
     (job / 'midi/report.json').write_text(json.dumps({'midi_sha256': vwa_io.file_hash(vocals_mid)}), encoding='utf-8')
     (job / 'audio-info.json').write_text(json.dumps({'duration': 12.0}), encoding='utf-8')
     (job / 'separation-report.json').write_text(json.dumps({'model': 'karaoke2'}), encoding='utf-8')
@@ -431,9 +437,7 @@ class Wave7PurePythonTests(unittest.TestCase, _SandboxMixin):
         self.assertTrue(st.save('auto_restart_updates', False))
 
         # Simulate WASAPI selection write preserving unknown/other keys (component_download_sources)
-        cfg, _ = vwa_config.load_validated_config(root=self._tmp, persist_migration=False)
-        cfg['audio_output_device'] = 'Speakers (Realtek High Definition Audio)'
-        vwa_io.atomic_json(self._tmp / 'config.json', cfg)
+        vwa_config.save_config_changes({'audio_output_device': 'Speakers (Realtek High Definition Audio)'}, root=self._tmp)
 
         st2 = workspace_settings.SettingsState(sources)
         self.assertEqual(st2.values['theme'], 'light')
@@ -478,7 +482,7 @@ class Wave7PurePythonTests(unittest.TestCase, _SandboxMixin):
                 storage.clean([])
 
     def test_w7_08_preset_library_crud_builtin_guard_import_and_recover(self):
-        lib = preset_library.PresetLibrary(root=self._tmp / 'presets')
+        lib = preset_store.PresetStore(root=self._tmp / 'presets')
         snap = lib.snapshot()
         builtins = [e for e in snap['entries'] if e.get('builtin')]
         self.assertGreater(len(builtins), 0)
@@ -542,7 +546,7 @@ class Wave7PurePythonTests(unittest.TestCase, _SandboxMixin):
         self.assertIn('音乐处理', st.startup_view['message'])
 
         snap = vwa_config.unified_config_snapshot(self._tmp)
-        self.assertEqual(snap['config']['schema_version'], 2)
+        self.assertEqual(snap['config']['schema_version'], vwa_config.CONFIG_SCHEMA_VERSION)
         self.assertIn('network_proxy_mode', snap['config'])
 
 
@@ -553,17 +557,19 @@ class Wave7QtOffscreenTests(unittest.TestCase):
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtCore import QCoreApplication
-        import quick_app
+        from vwa.ui import quick_app
 
         cls.QCoreApplication = QCoreApplication
         cls.app = QGuiApplication.instance() or QGuiApplication(sys.argv)
-        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app)
+        cls.engine, cls.win, cls.owner, cls.modes = quick_app.create_workspace(cls.app, viewport=(1440, 900), scale=100)
         cls._pump(25)
 
     @classmethod
     def tearDownClass(cls):
         if getattr(cls, 'owner', None) is not None:
+            cls.modes.close()
             cls.owner.close()
+            cls.win.close()
             cls._pump(10)
 
     @classmethod
@@ -572,7 +578,7 @@ class Wave7QtOffscreenTests(unittest.TestCase):
             cls.QCoreApplication.processEvents()
 
     def _walk(self, item):
-        if item is None:
+        if item is None or not hasattr(item, 'childItems'):
             return
         yield item
         for child in item.childItems():
@@ -585,114 +591,107 @@ class Wave7QtOffscreenTests(unittest.TestCase):
         from PySide6.QtCore import QObject
         return self.win.findChild(QObject, object_name)
 
-    def _overflows(self, viewport_w: int):
-        bad = []
-        for item in self._walk(self.win.contentItem()):
-            if item.isVisible() and item.width() > 0:
-                pt = item.mapToScene(item.boundingRect().topLeft())
-                if pt.x() + item.width() > viewport_w + 2:
-                    bad.append((item.metaObject().className(), item.objectName(), round(pt.x(), 1), round(pt.x() + item.width(), 1)))
-        return bad
+    def _until(self, condition):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            self._pump()
+            if condition():
+                return
+            time.sleep(.015)
+        self.fail(f'No expected state on {self.owner.route}')
 
-    def test_w7_01_results_multidpi_stepper_and_drawer_height(self):
+    def _inside(self, item, container):
+        origin = container.mapFromScene(item.mapToScene(item.boundingRect().topLeft()))
+        self.assertGreaterEqual(origin.x(), -1, item.objectName())
+        self.assertLessEqual(origin.x() + item.width(), container.width() + 1.5, item.objectName())
+
+    def test_w7_01_history_rename_tuning_action_pipeline_and_artifact_drawer(self):
+        from PySide6.QtCore import QMetaObject
+
+        job = _make_sample_job(APP / 'jobs', 'wave7_history', title='历史工程夹具')
+        self.owner.support.setSetting('reduce_motion', True)
         self.owner.navigate('results')
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline and (self.owner._read.kind or self.owner._details.kind):
-            self._pump(4)
-            time.sleep(0.01)
-        self._pump(15)
-        # Inject a selected task detail so 5-step pipeline stepper + openTaskManagement are live
-        self.owner.state.selected_task_id = 'C:/fake/w7_job'
-        self.owner.state.task_detail = {
-            'jobId': 'C:/fake/w7_job', 'title': 'Wave 7 Visual Test', 'state': 'done', 'statusText': '已完成',
-            'handoff': 'awaiting_tuning', 'nextAction': '在编辑器中调音并导出 Mixdown',
-            'canRename': True, 'canDelete': True, 'canDispatch': True,
-            'artifacts': [{
-                'id': 'art_ustx', 'label': '编辑器工程 · voices.ustx', 'statusText': '校验通过',
-                'available': True, 'openable': True, 'tunable': True,
-                'path': 'C:/fake/w7_job/exports/voices.ustx', 'displayPath': 'exports/voices.ustx',
-                'role': 'editor_project', 'state': 'verified', 'revision': 'abcdef123456',
-            }],
-        }
-        self.owner.state.selected_task_artifact_id = 'art_ustx'
-        self.owner.taskChanged.emit()
-        self.owner.taskSafetyChanged.emit()
-        self.owner.taskArtifactChanged.emit()
-        self._pump(20)
-        tune_btn = self._find('tuneInspectorArtifact')
-        self.assertIsNotNone(tune_btn)
-        self.assertTrue(tune_btn.isVisible(), 'Inspector tuning button must be visible for .ustx projects')
+        self.owner.refreshTasks()
+        self._until(lambda: not self.owner.taskLoading and self._find('taskList').property('count') > 0)
+        self.owner.selectTask(str(job))
+        self._until(lambda: self.owner.taskDetail.get('jobId') == str(job) and not self.owner.taskLoading)
+        self.assertTrue(self.owner.taskDetail['canRename'])
+        self.assertTrue(QMetaObject.invokeMethod(self._find('setCurrentProject'), 'click'))
+        self._until(lambda: self.owner.songs.current.get('id') == str(job))
+
+        def find_text(text):
+            return next((item for item in self._walk(self.win.contentItem())
+                         if item.isVisible() and item.property('text') == text
+                         and item.metaObject().indexOfSignal('clicked()') >= 0), None)
+
+        rename = find_text('重命名')
+        self.assertIsNotNone(rename)
+        self.assertTrue(QMetaObject.invokeMethod(rename, 'click'))
+        self._until(lambda: (field := self.win.activeFocusItem()) is not None and field.property('placeholderText') == '歌名')
+        field = self.win.activeFocusItem()
+        field.setProperty('text', '重命名后的工程')
+        self.assertTrue(QMetaObject.invokeMethod(field, 'accepted'))
+        self._until(lambda: self.owner.taskDetail.get('title') == '重命名后的工程')
 
         for theme in ('dark', 'light'):
             self.owner.support.setSetting('theme', theme)
-            for (w, h, scale) in ((1280, 720, 100), (1366, 768, 130), (1440, 900, 130)):
-                self.win.setWidth(w)
-                self.win.setHeight(h)
+            for w, h, scale in ((1280, 720, 100), (1366, 768, 130), (1440, 900, 130)):
+                self.win.resize(w, h)
                 self.owner.support.setSetting('ui_scale', scale)
                 self._pump(25)
-                actual_w = int(self.win.width())
-                self.assertEqual(self._overflows(actual_w), [], f'Results overflow at {w}x{h}@{scale}% ({theme})')
-
-                # W7-BUG-02: Every visible pipeline step must stay strictly inside taskPipelineStepper
-                stepper = self._find('taskPipelineStepper')
-                self.assertIsNotNone(stepper)
-                s_tl = stepper.mapToScene(stepper.boundingRect().topLeft())
-                s_right = s_tl.x() + stepper.width()
-                steps = [it for it in self._walk(self.win.contentItem()) if it.objectName().startswith('pipelineStep_') and it.isVisible()]
-                self.assertEqual(len(steps), 5)
+                sidebar, details = self._find('taskListPanel'), self._find('taskDetailPanel')
+                self.assertGreater(details.width(), sidebar.width())
+                self._inside(details, self.win.contentItem())
+                pipeline = self._find('shellPipeline')
+                steps = [self._find('pipeline_' + stage) for stage in ('preparation','tuning','chorus','mixdown','delivery')]
+                self.assertTrue(all(step.isVisible() for step in steps))
                 for step in steps:
-                    pt = step.mapToScene(step.boundingRect().topLeft())
-                    self.assertLessEqual(
-                        pt.x() + step.width(), s_right + 1.5,
-                        f'{step.objectName()} spilled past taskPipelineStepper ({pt.x()+step.width():.1f} > {s_right:.1f}) at {w}x{h}@{scale}%',
-                    )
+                    self._inside(step, pipeline)
 
-        # W7-BUG-01: taskManagementDrawer must fill full window height and clicking renameTask opens renameTaskField
-        drawer = self._find('taskManagementDrawer')
-        self.assertIsNotNone(drawer)
-        drawer.open()
-        self._pump(20)
-        self.assertGreaterEqual(float(drawer.property('height')), float(self.win.height()) - 4.0)
+        self.assertTrue(QMetaObject.invokeMethod(self._find('pipeline_tuning'), 'click'))
+        self._until(lambda: self._find('shellArtifactDrawer') is not None and self._find('shellArtifactDrawer').isVisible())
+        drawer = self._find('shellArtifactDrawer')
+        self.assertAlmostEqual(drawer.width(), 300, delta=2)
+        self.assertAlmostEqual(drawer.height(), self._find('workspaceStage').height(), delta=2)
+        self.assertEqual(drawer.property('focusedStage'), 'tuning')
+        self.assertTrue(QMetaObject.invokeMethod(self._find('shellDrawerButton'), 'click'))
+        self._until(lambda: not drawer.isVisible())
 
-        rename_btn = self._find('renameTask')
-        self.assertIsNotNone(rename_btn)
-        self.assertTrue(rename_btn.isEnabled())
-        rename_btn.clicked.emit()
-        self._pump(20)
-        rename_field = self._find('renameTaskField')
-        self.assertIsNotNone(rename_field)
-        self.assertTrue(rename_field.isVisible(), 'renameTaskField must open visibly after clicking renameTask')
-        rename_dialog = self._find('renameTaskDialog')
-        if rename_dialog is not None:
-            rename_dialog.close()
-            self._pump(10)
+        score = next(row for group in self.owner.history.groups for row in group['files']
+                     if row['path'].endswith('.ustx'))
+        self.assertIn('tuning', {action['id'] for action in score['actions']})
+        self.owner.history.fileAction('tuning', score['path'])
+        self._until(lambda: self.owner.route == 'tuning'
+                    and self.owner.tuning.view['source'] == score['path']
+                    and not self.owner.tuning.view['busy'])
+        self.assertEqual(len(self.owner.tuning.notes), 1)
 
-    def test_w7_05_to_09_components_and_settings_all_categories_ui(self):
-        self.win.setWidth(1366)
-        self.win.setHeight(768)
+    def test_w7_05_to_09_components_and_four_settings_tabs_ui(self):
+        self.win.resize(1366, 768)
+        self.owner.support.setSetting('reduce_motion', True)
         self.owner.support.setSetting('ui_scale', 130)
         self.owner.support.setSetting('theme', 'dark')
-
         self.owner.navigate('components')
-        self._pump(25)
-        self.assertEqual(self._overflows(int(self.win.width())), [])
-        self.assertIsNotNone(self._find('componentList'))
+        self._until(lambda: not self.owner.loading and self._find('componentList') is not None)
+        catalog, detail = self._find('componentList'), self._find('componentDetail')
+        self.assertTrue(catalog.isVisible() and detail.isVisible())
+        self.assertGreater(detail.mapToScene(detail.boundingRect().topLeft()).x(),
+                           catalog.mapToScene(catalog.boundingRect().topRight()).x())
+        self._inside(detail, self._find('componentsPage'))
+        self.assertTrue(self._find('componentHardwareBanner').isVisible())
 
-        self.owner.navigate('updates')
-        self._pump(25)
-        # W7-BUG-07: WASAPI audio output section & refresh button exist and are visible in Appearance
-        audio_sec = self._find('audioOutputDeviceSection')
-        refresh_audio = self._find('refreshAudioDevices')
-        self.assertIsNotNone(audio_sec)
-        self.assertIsNotNone(refresh_audio)
-        self.assertTrue(audio_sec.isVisible())
-
-        for cat in ('appearance', 'update', 'storage', 'presets', 'support', 'about'):
-            btn = self._find('settingsCategory_' + cat)
-            self.assertIsNotNone(btn, f'Missing settings category button {cat}')
-            btn.clicked.emit()
-            self._pump(18)
-            self.assertEqual(self._overflows(int(self.win.width())), [], f'Settings {cat} overflow at 1366x768@130%')
+        for index, tab in enumerate(('general', 'hardware', 'storage', 'about')):
+            self.owner.openSettingsTab(tab)
+            self._pump(25)
+            tabs = self._find('settingsTabs')
+            self.assertEqual(tabs.property('currentIndex'), index)
+            self._inside(tabs, self._find('settingsPage'))
+            for name in {'general': ('settingsShortcutButton', 'settingsPresetLibraryButton'),
+                         'hardware': ('settingsHardware',), 'storage': ('downloadSourceChoice',),
+                         'about': ('settingsAbout',)}[tab]:
+                item = self._find(name)
+                self.assertTrue(item.isVisible(), name)
+                self._inside(item, self._find('settingsPage'))
 
 
 if __name__ == '__main__':

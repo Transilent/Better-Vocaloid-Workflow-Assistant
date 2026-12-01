@@ -15,7 +15,7 @@ import zipfile
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
 assert os.environ.get('BVWA_TESTING')=='1' and APP.parent.name in ('test-sandboxes', 'sb'), 'Use the isolated runner'
-from common import native_path
+from vwa.app.common import native_path
 from tools import build_portable as builder
 from tools import update_apply
 
@@ -31,15 +31,23 @@ def invoke_main(arguments):
             return exc.code,captured.getvalue()
     return code,captured.getvalue()
 
+def validate_tiny_archive_fixture(variant, *, runtime=None, base=None, base_sha256=None):
+    # This legacy ZIP-format suite uses its own tiny payload graph. The complete
+    # build preflight, with its real policy, is exercised in test_packaging_safety.
+    assert variant in builder.PORTABLE_VARIANTS
+    if base is not None and builder.digest(base) != base_sha256:
+        raise ValueError('Base ZIP checksum mismatch')
+    if runtime is not None:
+        builder.portable_plan(variant, runtime=runtime)
+
+
 # Selection uses the real pinned inventory; exact file copies below use tiny
 # fixtures. The general test sandbox intentionally omits dependency __pycache__
 # entries, so it is not a physical copy of every distributable input.
 script=APP/'tools/build_portable.py'
 actual_sources,actual_dependencies,actual_omitted=builder.package_selection('jpn')
-# Runtime modules must travel with their consumers. Two developer/first-hop
-# utilities have separate entry points and are intentionally omitted.
-runtime_modules = {path.name for path in (APP / 'src').glob('*.py')} - {
-    'separate_audio.py', 'upgrade_bootstrap.py'}
+# Runtime modules and the checkout entry point keep their canonical paths.
+runtime_modules = {'src/launch.py', *(path.relative_to(APP).as_posix() for path in (APP / 'src/vwa').rglob('*.py'))}
 assert runtime_modules <= set(actual_sources), sorted(runtime_modules - set(actual_sources))
 # Every program file shipped in portable-files.json must be allowed by update_apply.validate_file().
 portable_entries = json.loads((APP / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
@@ -78,17 +86,19 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
     (root/'components').mkdir()
     spec={'files':[record(n,d) for n,d in chinese.items()],'bytes':sum(map(len,chinese.values()))}
     (root/'components/runtime-features.json').write_text(json.dumps({'features':{'chinese':spec}}))
-    (root/'app.py').write_bytes(b'# source')
-    (root/'version.json').write_text(json.dumps({'version':'1.1.0'}),encoding='utf-8')
+    (root/'src').mkdir()
+    (root/'src/launch.py').write_bytes(b'# source')
+    (root/'version.json').write_text(json.dumps({'version':'4.0.0'}),encoding='utf-8')
     (root/'assets').mkdir()
     (root/'assets/日本語.txt').write_bytes('VWA 日本語'.encode('utf-8'))
     (root/'config.example.json').write_bytes(b'{"download_source":"auto"}')
-    sources={'app.py':'app.py','config.json':'config.example.json','assets/日本語.txt':'assets/日本語.txt',
+    sources={'src/launch.py':'src/launch.py','config.json':'config.example.json','assets/日本語.txt':'assets/日本語.txt',
              'dependencies/manifest.json':'dependencies/manifest.json',
              'components/runtime-features.json':'components/runtime-features.json'}
     original={name:(root/name).read_bytes() for name in payloads}
     with patch.object(builder,'ROOT',root),patch.object(builder,'package_sources',return_value=sources), \
-            patch('tools.verify_source_layout.verify'):
+            patch('tools.verify_source_layout.verify'), \
+            patch.object(builder, '_require_packaging_safety', side_effect=validate_tiny_archive_fixture):
         full_plan=builder.portable_plan()
         jpn_plan=builder.portable_plan('jpn')
         assert full_plan['runtime_sha256']==jpn_plan['runtime_sha256']==hashlib.sha256(manifest).hexdigest()
@@ -103,14 +113,16 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
         full_report=builder.build(full,root)
         jpn_report=builder.build(jpn,root,variant='jpn')
         reuse_report=builder.update_from_zip(reused,full,variant='jpn')
-        legacy=root/'legacy.zip'
-        migrated=root/'migrated.zip'
-        reversed_layout=root/'reversed.zip'
-        builder.build(legacy,root,layout_root='BVWA')
-        builder.update_from_zip(migrated,legacy)
-        builder.update_from_zip(reversed_layout,full,layout_root='BVWA')
-        for path in (full,jpn,reused,legacy,migrated,reversed_layout):
-            layout='BVWA' if path in (legacy,reversed_layout) else 'VWA'
+        for rejected in (lambda: builder.build(root/'legacy.zip', root, layout_root='BVWA'),
+                         lambda: builder.update_from_zip(root/'reversed.zip', full, layout_root='BVWA')):
+            try:
+                rejected()
+            except ValueError as exc:
+                assert 'layout root' in str(exc)
+            else:
+                raise AssertionError('Retired BVWA archive layout accepted')
+        layout = 'VWA'
+        for path in (full, jpn, reused):
             with zipfile.ZipFile(path) as archive:
                 assert archive.testzip() is None
                 assert all(name.startswith(layout+'/') for name in archive.namelist())
@@ -173,7 +185,7 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
         assert candidate_marker['build_report']['sha256']==hashlib.sha256(candidate_report_path.read_bytes()).hexdigest()
         assert not (candidate.parent/'release-assets.json').exists()
 
-        formal=root/'releases/v1.1.0/VWA-Windows-x64.zip'
+        formal=root/'releases/v4.0.0/VWA-Windows-x64.zip'
         code,_=invoke_main(['--user-test-confirmed','--output',str(formal)])
         assert code==0 and formal.is_file()
         assert not Path(str(formal)+'.candidate.json').exists()

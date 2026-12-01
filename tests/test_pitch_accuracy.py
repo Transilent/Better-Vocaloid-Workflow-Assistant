@@ -11,12 +11,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import numpy as np
-from v2m_runtime import configure
+from vwa.app.v2m_runtime import configure
 configure(Path(os.environ.get(
-    'VWA_PITCH_TEST_RUNTIME', ROOT / 'dependencies/vocal2midi2')))
+    'VWA_PITCH_TEST_RUNTIME', os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2'))))
 from inference.API.rmvpe_api import RmvpeResult, RmvpeTranscriber
 from inference.API import ustx_api
-from pitch_accuracy import (
+from vwa.analysis.pitch_accuracy import (
     analyze_sustained_pitch_offsets, assign_note_owners, build_absolute_f0_curve,
     exclude_unvoiced_pitch, install, pitd_curve, pitch_note_descriptors,
     prepare_audio, stabilize_isolated_pitch_spikes, supported_pitch,
@@ -404,11 +404,11 @@ print('PASS: unvoiced-mask bug reproduced/fixed, octave spikes removed, vibrato/
 
 # Absolute f0 must survive the project conversion independently of USTX's
 # simulated base pitch, with explicit breaks in rests and unvoiced intervals.
-from pitch_accuracy import save_pitch,load_pitch,absolute_curve
-from project_exports import library
+from vwa.analysis.pitch_accuracy import save_pitch,load_pitch,absolute_curve
+from vwa.formats.project_exports import library
 converters,Project,SingingTrack,InstrumentalTrack=library()
 from libresvip.model.base import SongTempo,TimeSignature,Note
-from vocal_expression import TempoMap
+from vwa.tuning.vocal_expression import TempoMap
 with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as folder:
     folder=Path(folder)
     f0=np.full(500,np.nan,dtype='float32')
@@ -451,8 +451,8 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as fo
     # Exercise the real export cache path and damaged-sidecar recovery, not
     # only the low-level curve builder.
     import soundfile as sf
-    from common import atomic_json,file_hash,load_config
-    from project_exports import export_job,outputs_intact
+    from vwa.app.common import atomic_json,file_hash,load_config
+    from vwa.formats.project_exports import export_job,outputs_intact
     from inference.API.ustx_api import save_ustx
     job=folder/'job';(job/'midi').mkdir(parents=True);(job/'audio').mkdir()
     native=job/'midi/vocals.ustx'

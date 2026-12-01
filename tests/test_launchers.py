@@ -1,8 +1,9 @@
-"""Run the actual Windows launcher and device switches with bundled Python."""
+"""Run the actual Windows launcher with bundled Python."""
 import json
 import os
 import subprocess
 import struct
+import shutil
 import sys
 from pathlib import Path
 
@@ -10,13 +11,13 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 config = APP / 'config.json'
 before = config.read_bytes()
-workspace = APP/'cache/workspace.json'
+workspace = APP/'cache/ui-state.json'
 before_workspace = workspace.read_bytes() if workspace.exists() else None
 log = APP / 'launcher.log'
 before_log = log.read_bytes() if log.exists() else None
 diagnostic_log = APP/'diagnostics.log'
 before_diagnostic = diagnostic_log.read_bytes() if diagnostic_log.exists() else None
-env = dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1')
+env = dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1', VWA_TEST_INTERPRETER=sys.executable)
 from tools import build_windows_launcher
 
 release_version = json.loads((APP / 'packaging/version.json').read_text(encoding='utf-8'))['version']
@@ -38,6 +39,39 @@ def run(name, *args):
     assert result.returncode == 0, result.stdout.decode('utf-8', errors='replace')[-2000:]
     return result
 
+# The launchers resolve a relative python.exe. A small test forwarder
+# invokes the installed interpreter without copying its runtime.
+portable = APP / 'dependencies/vocal2midi/python'
+shimmed = not portable.is_dir()
+if shimmed:
+    assert env.get('VWA_TESTING') == '1' and APP.parent.name in ('sb', 'test-sandboxes')
+    portable.mkdir(parents=True)
+    forwarder = APP / 'work/TestPythonForwarder.cs'
+    forwarder.write_text(r"""
+using System;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
+class TestPythonForwarder
+{
+    static int Main()
+    {
+        string args = Regex.Replace(Environment.CommandLine, @"^(""[^""]+""|\S+)\s*", "");
+        var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("VWA_TEST_INTERPRETER"), args);
+        info.UseShellExecute = false;
+        using (var child = Process.Start(info))
+        {
+            child.WaitForExit();
+            return child.ExitCode;
+        }
+    }
+}
+""", encoding='utf-8')
+    compiler = Path(env['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    subprocess.run([str(compiler), '/nologo', '/out:' + str(portable / 'python.exe'), str(forwarder)],
+                   check=True, capture_output=True, timeout=20)
+    shutil.copyfile(portable / 'python.exe', portable / 'pythonw.exe')
+
 try:
     assert not list(APP.glob('*.cmd')), 'The application must have one startup entry.'
     executable = APP / 'VWA.exe'
@@ -52,27 +86,16 @@ try:
         text = log.read_text(encoding='utf-8')
         assert 'VWA Quick' in text and 'Quick GUI ready' in text
     diagnostic=run('Start-Diagnostics.bat', '--check', '--quick-runtime', env['VWA_TEST_QT6_ROOT'])
-    assert '10 workspaces' in diagnostic_log.read_text(encoding='utf-8'), (
-        diagnostic_log.read_text(encoding='utf-8'),diagnostic.stdout.decode(errors='replace'),diagnostic.stderr.decode(errors='replace'))
-    original_state = json.loads(before_workspace) if before_workspace else {}
-    from workflow import default_graph, DEFAULT_OPTIONS
-    fixture_state = {**original_state, 'workflow': {'graph': default_graph(), 'options': dict(DEFAULT_OPTIONS), 'presets': {}, 'preset': '自定义'},
-                     'quick_preparation': {'version': 1, 'options': {'separation_device': 'cpu', 'midi_device': 'cpu'}}}
-    workspace.parent.mkdir(exist_ok=True)
-    workspace.write_text(json.dumps(fixture_state),encoding='utf-8')
-    for launcher, device in [('Use-CPU.bat', 'cpu'), ('Use-GPU.bat', 'dml')]:
-        run(launcher)
-        actual = json.loads(config.read_text(encoding='utf-8'))
-        assert actual['separation_device'] == actual['midi_device'] == device
-        actual_state = json.loads(workspace.read_text(encoding='utf-8'))
-        assert actual_state['workflow']['options']['separation_device'] == actual_state['workflow']['options']['midi_device'] == device
-        assert actual_state['quick_preparation']['options'] == {'separation_device': device, 'midi_device': device}
-        assert {k:v for k,v in actual_state.items() if k not in ('workflow', 'quick_preparation')} == {
-            k:v for k,v in original_state.items() if k not in ('workflow', 'quick_preparation')}
-        original = json.loads(before)
-        assert {k: v for k, v in actual.items() if k not in {'separation_device', 'midi_device'}} == {
-            k: v for k, v in original.items() if k not in {'separation_device', 'midi_device'}}
+    assert 'workspaces are ready.' in diagnostic_log.read_text(encoding='utf-8'), (
+        diagnostic.stdout.decode(errors='replace'), diagnostic.stderr.decode(errors='replace'))
+    for retired in ('Use-CPU.bat', 'Use-GPU.bat', 'Check-Dependencies.bat'):
+        assert not (APP / 'tools' / retired).exists()
 finally:
+    if shimmed:
+        (portable / 'python.exe').unlink()
+        (portable / 'pythonw.exe').unlink()
+        portable.rmdir()
+        forwarder.unlink()
     config.write_bytes(before)
     if before_workspace is None:
         workspace.unlink(missing_ok=True)
@@ -86,4 +109,4 @@ finally:
         diagnostic_log.unlink(missing_ok=True)
     else:
         diagnostic_log.write_bytes(before_diagnostic)
-print('PASS: actual batch launcher and CPU/GPU settings; configuration restored')
+print('PASS: actual batch launcher and startup diagnostics; configuration restored')

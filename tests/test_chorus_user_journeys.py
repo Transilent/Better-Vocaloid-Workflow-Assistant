@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import os
+from contextlib import closing
 from pathlib import Path
 import shutil
 import sys
@@ -28,9 +29,9 @@ SRC = APP / 'src' if (APP / 'src').is_dir() else APP
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-import audio_device_recovery as adr
-import chorus_model_worker as cmw
-import vwa_io
+from vwa.mixdown import audio_device_recovery as adr
+from vwa.chorus import chorus_model_worker as cmw
+from vwa.app import vwa_io
 
 
 def _write_vocal_wav(path: Path, rate: int = 44100, *, freq_a: float = 264.6, freq_b: float = 297.0,
@@ -160,8 +161,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
             self.assertTrue(unrelated.exists())
 
     def test_model_batch_survives_locked_worker_log_and_cancels_cleanly(self):
-        with tempfile.TemporaryDirectory() as root:
-            base = Path(root)
+        with vwa_io.resilient_tempdir() as base:
             worker_script = base / 'dummy_worker.py'
             worker_script.write_text(
                 'import json, pathlib, sys, time\n'
@@ -215,7 +215,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
                                 backend=backend, device_index=device_index)
 
         with patch.object(adr, 'resolve_device_index', return_value=3), \
-             patch('mixdown_native_output.NativeOutput', _FakeOutput):
+             patch('vwa.mixdown.mixdown_native_output.NativeOutput', _FakeOutput):
             adr.make_wasapi_output('fake.dll', 44100)
         self.assertEqual(captured['device_index'], 3)
         self.assertEqual(captured['backend'], 'wasapi')
@@ -250,11 +250,10 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
 
     def _make_controller(self):
         from PySide6.QtCore import QObject
-        from quick_chorus import QuickChorus
+        from vwa.ui.quick_chorus import QuickChorus
 
         self._parent = QObject()
         ctrl = QuickChorus(self._parent)
-        self.addCleanup(ctrl.close)
         return ctrl
 
     def test_full_chorus_user_journeys_end_to_end(self):
@@ -262,12 +261,11 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
             self.skipTest('PySide6 not available in this Python environment')
 
         from PySide6.QtCore import QUrl
-        from chorus_notes import Suggestion
-        import chorus_pitch
-        import quick_chorus
+        from vwa.chorus.chorus_notes import Suggestion
+        from vwa.analysis import vocal_analyzer
+        from vwa.ui import quick_chorus
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with vwa_io.resilient_tempdir() as root, closing(self._make_controller()) as ctrl:
             lead_wav = root / 'lead.wav'
             harm_wav = root / 'harmony.wav'
             backing_wav = root / 'backing.wav'
@@ -289,9 +287,8 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                         out[tr.id] = _synthetic_curve(tr.duration, 63.65, 64.65, delay=0.03)
                 return out
 
-            ctrl = self._make_controller()
             with patch.object(quick_chorus, 'ROOT', root), \
-                 patch.object(chorus_pitch, 'estimate_many', side_effect=fake_estimate_many):
+                 patch.object(vocal_analyzer, 'estimate_many', side_effect=fake_estimate_many):
                 # 1. Import vocal tracks + backing + MIDI score
                 ctrl.importAudio('vocal', [QUrl.fromLocalFile(str(lead_wav)), QUrl.fromLocalFile(str(harm_wav))])
                 self._pump(lambda: not ctrl.worker.kind and len(ctrl.project.tracks) == 2, label='import vocals')
@@ -337,7 +334,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
 
                 # Pause before jumping to a review issue, and also inject a review issue on track B + transpose issue
                 ctrl.togglePlay()
-                self.assertFalse(ctrl.view['playing'])
+                self._pump(lambda: not ctrl.view['playing'], label='transport stopped')
                 extra_issues = (
                     *ctrl._suggestions,
                     Suggestion(harm_id, 'pitch', 1.30, 2.05, 35.0, '待核对高音片段', True, True,
@@ -378,15 +375,20 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                                and ctrl.view['activeVariant'] == 'processed',
                                label='audition after focusIssue with locked worker.log')
                 self.assertFalse(ctrl.view['error'], f'Audition after jump failed: {ctrl.view["notice"]}')
-                ctrl.setLoop(False)
                 ctrl.solo(harm_id)  # un-solo
 
                 # 5. Journey C: A/B variant toggles + MIDI audition + stale error banner self-clear
+                def audition_ready(variant):
+                    self.assertFalse(ctrl.view['error'], ctrl.view['notice'])
+                    return not ctrl.monitor_worker.kind and ctrl.view['activeVariant'] == variant
+
+                self._pump(lambda: audition_ready('processed'), label='whole-group audition after un-solo')
                 for target_var in ('original', 'timing', 'pitch', 'processed'):
+                    if not ctrl._intent:
+                        ctrl.togglePlay()
                     ctrl.setVariant(target_var)
-                    self._pump(lambda tv=target_var: not ctrl.monitor_worker.kind and ctrl.view['activeVariant'] == tv,
-                               label=f'variant {target_var}')
-                    self.assertFalse(ctrl.view['error'], f'Variant {target_var} error: {ctrl.view["notice"]}')
+                    self._pump(lambda tv=target_var: audition_ready(tv), label=f'variant {target_var}')
+                    self.assertTrue(ctrl.view['playing'], f'Variant {target_var} did not resume transport')
 
                 ctrl.setMidiAudition(True)
                 self._pump(lambda: not ctrl.monitor_worker.kind and ctrl.view['midiAudition'], label='midi audition on')
@@ -486,8 +488,9 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                 self.assertFalse(ctrl.view['error'])
 
                 # 7. Journey E: Rapid A->B->A switch mid-render (must recover, NOT abort!) + user cancel
-                if ctrl.view['playing']:
+                if ctrl._intent:
                     ctrl.togglePlay()
+                self._pump(lambda: not ctrl.view['playing'], label='transport paused')
                 self._pump(lambda: not ctrl.monitor_worker.kind, label='idle before rapid switch')
                 ctrl._cache.clear()
                 calls = {'n': 0}
@@ -501,7 +504,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                             time.sleep(0.02)
                     return np.zeros((proj.frames, 2), dtype=np.float32)
 
-                with patch('chorus_audio.render_monitor', side_effect=slow_then_fast_render):
+                with patch('vwa.chorus.chorus_audio.render_monitor', side_effect=slow_then_fast_render):
                     ctrl.setVariant('processed')
                     ctrl.togglePlay()
                     self._pump(lambda: bool(ctrl.monitor_worker.kind), label='render #1 started')
@@ -510,11 +513,12 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                     ctrl.setVariant('processed')
                     self._pump(lambda: not ctrl.monitor_worker.kind and ctrl.view['activeVariant'] == 'processed',
                                label='rapid A->B->A recovery')
-                    self.assertTrue(ctrl.view['playing'], 'Rapid A->B->A switch must not abort playback')
+                    self._pump(lambda: ctrl.view['playing'], label='rapid switch resumes transport')
                     self.assertFalse(ctrl.view['error'])
 
-                if ctrl.view['playing']:
+                if ctrl._intent:
                     ctrl.togglePlay()
+                self._pump(lambda: not ctrl.view['playing'], label='transport paused')
                 self._pump(lambda: not ctrl.monitor_worker.kind, label='idle before slow render')
                 ctrl._cache.clear()
 
@@ -526,12 +530,12 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                         time.sleep(0.02)
                     raise AssertionError('Should have been cancelled')
 
-                with patch('chorus_audio.render_monitor', side_effect=slow_render):
+                with patch('vwa.chorus.chorus_audio.render_monitor', side_effect=slow_render):
                     ctrl.togglePlay()
                     self._pump(lambda: bool(ctrl.monitor_worker.kind), label='slow monitor start')
                     ctrl.cancel()
                     self._pump(lambda: not ctrl.monitor_worker.kind, label='slow monitor cancelled')
-                self.assertFalse(ctrl.view['playing'])
+                self._pump(lambda: not ctrl.view['playing'], label='transport stopped')
                 self.assertFalse(ctrl.view['error'], f'Cancel must not show red error: {ctrl.view["notice"]}')
 
                 # 8. Journey F: WASAPI hot-swap 1-shot auto-reconnect
@@ -578,7 +582,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
 
                 handoffs = []
                 ctrl.mixdownHandoffReady.connect(handoffs.append)
-                ctrl.sendToMixdown(True, 'processed', False, True)
+                ctrl.sendStudioMix()
                 self._pump(lambda: not ctrl.worker.kind and len(handoffs) == 1, label='send to mixdown')
                 self.assertFalse(ctrl.view['error'], f'Mixdown handoff failed: {ctrl.view["notice"]}')
                 self.assertEqual(len(handoffs[0]['vocals']), 2)

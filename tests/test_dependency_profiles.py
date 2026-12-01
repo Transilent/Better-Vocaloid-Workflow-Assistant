@@ -10,19 +10,24 @@ import threading
 from unittest.mock import patch
 
 APP=Path(__file__).resolve().parents[1];sys.path.insert(0,str(APP))
-import check_dependencies as checks
-import feature_components as components
-import optional_components
-import dependency_profiles as profiles
-from common import atomic_json, native_path
-from runtime_devices import prepare_environment, providers, adapters
-from v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+from vwa.preparation import check_dependencies as checks
+from vwa.app import feature_components as components
+from vwa.app import optional_components
+from vwa.app import dependency_profiles as profiles
+from vwa.app.common import atomic_json, native_path
+from vwa.app.runtime_devices import prepare_environment, providers, adapters
+from vwa.app.v2m_runtime import configure, configure_llama_layout
+shared = Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', APP / 'dependencies/vocal2midi'))
+dlls = shared / 'inference/qwen3asr_dml/bin'
+with patch('vwa.app.v2m_runtime.configure_llama_layout',
+           side_effect=lambda module, path: configure_llama_layout(module, path if path.is_dir() else dlls)):
+    configure(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2'))
 from application.config import PipelineConfig
 from application.pipeline import _validate_model_paths
 from inference.qwen3asr_dml import llama
 
-assert (Path(llama.__file__).parent/'bin').resolve()==(APP/'dependencies/vocal2midi/inference/qwen3asr_dml/bin').resolve()
+assert (Path(llama.__file__).parent/'bin').resolve()==(Path(os.environ.get('VWA_TEST_V2M_LEGACY_ROOT', APP / 'dependencies/vocal2midi')) /
+                                                      'inference/qwen3asr_dml/bin').resolve()
 assert profiles.installation_plan('japanese')['omitted_bytes']>4*1024**3
 before=dict(os.environ)
 try:
@@ -50,9 +55,9 @@ try:
         native=root/'native';native.mkdir()
         audio=root/'audio.wav';audio.write_bytes(b'not consumed by model validation')
         kwargs={'audio_path':str(audio),'output_filename':'audio.wav','output_dir':root,
-                'game_model_dir':str(native),'hfa_model_dir':str(native),'asr_model_path':str(root/'missing-chinese'),
+                'game_model_dir':str(native),'tifa_model_path':str(native),'asr_model_path':str(root/'missing-chinese'),
                 'phoneme_asr_model_path':str(native),'language':'ja','japanese_asr_engine':'romaji'}
-        kwargs.update(device='cpu',ts=[0.,.5],alignment_engine='hfa')
+        kwargs.update(device='cpu',ts=[0.,.5])
         _validate_model_paths(PipelineConfig(**kwargs))
         _validate_model_paths(PipelineConfig(**dict(kwargs,language='zh',output_lyrics=False)))
         try:

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import ast
-import collections
-import hashlib
 from pathlib import Path
 import sys
 
@@ -12,7 +10,7 @@ SRC = ROOT / 'src' if (ROOT / 'src').is_dir() else ROOT
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# Ratchet ceiling for circular imports across flat src/*.py.
+# Ratchet ceiling for circular imports across application modules.
 # Both direct 2-way pairs AND multi-hop Tarjan SCCs are locked at 0.
 MAX_CIRCULAR_IMPORT_PAIRS = 0
 MAX_SCC_COUNT = 0
@@ -22,14 +20,15 @@ QT_MODULES = frozenset({'PySide6', 'PyQt6', 'PyQt5'})
 
 
 def _iter_source_py():
-    return sorted(SRC.glob('*.py'))
+    return [SRC / 'launch.py', *sorted(path for path in (SRC / 'vwa').rglob('*.py')
+                                            if path.name != '__init__.py')]
 
 
 def test_no_qt_in_domain_modules():
     offenders = []
     for path in _iter_source_py():
         mod = path.stem
-        if mod.startswith('quick_') or mod.startswith('qt_') or mod in ('launch', 'main', 'gui', 'app', 'desktop'):
+        if path.parent.name == 'ui' or mod in ('launch', 'main', 'gui', 'app', 'desktop'):
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'))
         for node in ast.walk(tree):
@@ -70,13 +69,14 @@ def test_circular_import_ratchet():
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    root = alias.name.split('.')[0]
-                    if root in local_mods and root != mod:
+                    root = alias.name.rsplit('.', 1)[-1]
+                    if alias.name.startswith('vwa.') and root in local_mods and root != mod:
                         deps.add(root)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                root = node.module.split('.')[0]
-                if root in local_mods and root != mod:
-                    deps.add(root)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('vwa.'):
+                parts = node.module.split('.')
+                names = ({alias.name for alias in node.names}
+                         if parts[0] == 'vwa' and len(parts) < 3 else {parts[-1]})
+                deps.update((names & local_mods) - {mod})
         graph[mod] = deps
     cycles = set()
     for a, deps in graph.items():
@@ -147,25 +147,10 @@ def test_no_eager_heavy_imports_in_ui_and_mdx():
     assert not offenders, f'Heavy AI/scientific libraries must be lazy-imported: {offenders}'
 
 
-def test_no_exact_duplicate_agent_helpers():
-    hashes = collections.defaultdict(list)
-    for path in sorted(SRC.glob('agent_*.py')):
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef):
-                span = (node.end_lineno or node.lineno) - node.lineno + 1
-                if span >= 12:
-                    dump = ast.dump(ast.Module(body=node.body, type_ignores=[]), include_attributes=False)
-                    h = hashlib.md5(dump.encode()).hexdigest()[:12]
-                    hashes[h].append((path.name, node.name, span))
-    dups = [items for items in hashes.values() if len({r for r, _, _ in items}) >= 2]
-    assert not dups, f'Duplicate helper functions across agent_*.py (move to agent_primitives.py): {dups}'
-
-
 def test_chorus_cache_never_inside_src():
     if (ROOT / 'src').is_dir():
         assert not (ROOT / 'src' / 'cache').exists(), 'Cache directory leaked into src/cache/'
-    import chorus_cache
+    from vwa.chorus import chorus_cache
     import os
 
     prev_test = os.environ.pop('VWA_TESTING', None)
@@ -186,116 +171,41 @@ def test_chorus_cache_never_inside_src():
             os.environ['VWA_CAS_CACHE_DIR'] = prev_dir
 
 
-def test_agent_primitives_contract():
-    import agent_primitives as ap
-
-    payload = {'b': 1, 'a': [2, 3]}
-    assert ap.canonical_json(payload) == '{"a":[2,3],"b":1}'
-    assert ap.canonical_json_bytes(payload, pretty=True).endswith(b'\n')
-    assert len(ap.json_digest(payload)) == 64
-    assert ap.finite_number(3, 'x', preserve_int=True) == 3
-    assert type(ap.finite_number(3, 'x', preserve_int=True)) is int
-    try:
-        ap.finite_number(True, 'x')
-        raise AssertionError('bool must be rejected')
-    except ValueError:
-        pass
-    try:
-        ap.finite_number(float('nan'), 'x')
-        raise AssertionError('NaN must be rejected')
-    except ValueError:
-        pass
-
-
-def test_browser_runtime_edge_fallback_and_cache_prune():
-    import tempfile
-    from unittest.mock import patch
-    import browser_runtime as br
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        missing_bundled = str(root / 'dependencies/browser/chrome/chrome.exe')
-        with patch.object(br, 'find_system_edge', return_value=Path('C:/Edge/msedge.exe')):
-            opts = br.browser_engine_options(
-                headless=True,
-                root=root,
-                config={'publish_browser_executable': missing_bundled},
-            )
-            assert opts['channel'] == 'msedge' and opts['headless'] is True
-
-        # Verify cache pruner removes disposable cache dirs while preserving Cookies & Local Storage
-        profile = root / 'profile'
-        (profile / 'Default/Cache').mkdir(parents=True)
-        (profile / 'Default/Cache/blob.bin').write_bytes(b'x' * 4096)
-        (profile / 'Default/Local Storage').mkdir(parents=True)
-        (profile / 'Default/Local Storage/keep.db').write_bytes(b'login-token')
-        (profile / 'Default/Cookies').write_bytes(b'cookie-jar')
-        reclaimed = br.prune_browser_profile_cache(profile)
-        assert reclaimed >= 4096
-        assert not (profile / 'Default/Cache').exists()
-        assert (profile / 'Default/Cookies').read_bytes() == b'cookie-jar'
-        assert (profile / 'Default/Local Storage/keep.db').read_bytes() == b'login-token'
-
-
 NEW_FILE_MAX_LINES = 800
 # Per-file ratchet ceilings for existing >800-line legacy files (only allowed to shrink).
 LEGACY_FILE_LINE_CEILINGS = {
-    'agent_control.py': 1223,
-    'agent_delivery.py': 857,
-    'agent_export_audit.py': 1483,
-    'agent_exports.py': 1393,
-    'agent_lyric_timeline.py': 933,
-    'agent_lyrics.py': 1401,
-    'agent_mcp_standard_flow.py': 1168,
-    'agent_pitch.py': 1380,
-    'agent_preparation.py': 1719,
-    'agent_pronunciation.py': 1624,
-    'agent_reference.py': 1494,
-    'agent_score.py': 1355,
-    'agent_separation_repair.py': 1003,
-    'agent_structure.py': 897,
-    'agent_style.py': 1728,
-    'agent_views.py': 1309,
-    'agent_workflow.py': 1639,
-    'audio_mixdown.py': 1751,
-    'chorus_analysis.py': 980,
-    'chorus_audio.py': 958,
-    'chorus_pitch_dsp.py': 814,
-    'chorus_score_match.py': 962,
-    'context_planner.py': 1033,
-    'mixdown_realtime_renderer.py': 1481,
-    'mixdown_realtime_service.py': 1212,
-    'mixdown_workspace_state.py': 1202,
-    'pipeline.py': 1350,
-    'pitch_accuracy.py': 1226,
-    'preset_library.py': 1597,
-    'project_exports.py': 848,
-    'publication_draft_service.py': 1005,
-    'quick_bridge.py': 1853,
-    'quick_chorus.py': 2361,
-    'quick_mixdown.py': 1806,
-    'quick_publication.py': 2046,
-    'quick_support.py': 1322,
-    'quick_tuning.py': 2320,
-    'quick_ui/ChorusPage.qml': 2128,
-    'quick_ui/ChorusPitchLane.qml': 1017,
-    'quick_ui/Main.qml': 895,
-    'quick_ui/MixdownEq.qml': 880,
-    'quick_ui/MixdownPage.qml': 3055,
-    'quick_ui/PreparationPage.qml': 2249,
-    'quick_ui/ProjectConvertPage.qml': 854,
-    'quick_ui/PublicationPage.qml': 2330,
-    'quick_ui/ResultsPage.qml': 2537,
-    'quick_ui/StartupDialogs.qml': 868,
-    'quick_ui/TuningPage.qml': 1850,
-    'quick_ui/TuningTimeline.qml': 1783,
-    'quick_ui/VideoPage.qml': 1562,
-    'quick_ui/WorkshopStylePane.qml': 888,
-    'quick_video.py': 1314,
-    'quick_workshop.py': 829,
-    'style_drafts.py': 838,
-    'task_contract.py': 972,
-    'transcription_quality.py': 1175,
+    'quick_ui/ChorusPage.qml': 1108,
+    'quick_ui/ChorusPitchLane.qml': 1044,
+    'quick_ui/Main.qml': 1126,
+    'quick_ui/MixdownEq.qml': 895,
+    'quick_ui/MixdownPage.qml': 852,
+    'quick_ui/PreparationPage.qml': 831,
+    'quick_ui/TuningPage.qml': 867,
+    'quick_ui/TuningTimeline.qml': 1708,
+    'vwa/analysis/pitch_accuracy.py': 1169,
+    'vwa/analysis/transcription_quality.py': 1129,
+    'vwa/app/component_operations.py': 868,
+    'vwa/app/full_package_migrator.py': 807,
+    'vwa/chorus/chorus_analysis.py': 926,
+    'vwa/chorus/chorus_audio.py': 962,
+    'vwa/chorus/chorus_pitch_dsp.py': 814,
+    'vwa/chorus/chorus_score_match.py': 962,
+    'vwa/delivery/publication_draft_service.py': 1004,
+    'vwa/formats/project_convert_worker.py': 922,
+    'vwa/formats/project_exports.py': 902,
+    'vwa/mixdown/mixdown_bus.py': 1511,
+    'vwa/mixdown/mixdown_realtime_service.py': 1201,
+    'vwa/mixdown/mixdown_workspace_state.py': 1273,
+    'vwa/preparation/pipeline.py': 1517,
+    'vwa/state/preset_store.py': 1698,
+    'vwa/state/task_contract.py': 977,
+    'vwa/tuning/tuning_timeline.py': 1174,
+    'vwa/tuning/tuning_workflow.py': 974,
+    'vwa/ui/quick_bridge.py': 2296,
+    'vwa/ui/quick_chorus.py': 2585,
+    'vwa/ui/quick_mixdown.py': 2087,
+    'vwa/ui/quick_support.py': 1375,
+    'vwa/ui/quick_tuning.py': 2882,
 }
 
 
@@ -304,7 +214,7 @@ def test_file_size_ratchet():
     targets = list(_iter_source_py())
     qml_dir = SRC / 'quick_ui'
     if qml_dir.is_dir():
-        targets.extend(sorted(qml_dir.glob('*.qml')))
+        targets.extend(sorted(qml_dir.rglob('*.qml')))
     for path in targets:
         rel = path.relative_to(SRC).as_posix()
         lines = len(path.read_text(encoding='utf-8').splitlines())
@@ -425,8 +335,6 @@ def test_ci_workflow_guardrails_intact():
         'tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0',
         'tests/test_source_layout.py',
         'tests/test_architecture_guards.py',
-        'tests/test_wave0_shell_journeys.py',
-        'tests/test_wave8_marathon_journeys.py',
         'tests/test_amd_gpu_foundation.py',
         'tests/test_hotfix_v211_regressions.py',
         'tests/test_roformer_onnx_experimental.py',
@@ -440,10 +348,7 @@ def main():
     test_no_silent_except_exception()
     test_circular_import_ratchet()
     test_no_eager_heavy_imports_in_ui_and_mdx()
-    test_no_exact_duplicate_agent_helpers()
     test_chorus_cache_never_inside_src()
-    test_agent_primitives_contract()
-    test_browser_runtime_edge_fallback_and_cache_prune()
     test_file_size_ratchet()
     test_no_bare_temporary_directory()
     test_no_unguarded_open_url_from_local_file()

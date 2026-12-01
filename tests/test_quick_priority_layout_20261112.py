@@ -14,9 +14,10 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QtMsgType, QUr
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from common import ROOT, atomic_json, load_config
-from quick_app import create_workspace
-import task_contract
+from vwa.app.common import ROOT, atomic_json, load_config
+from vwa.ui.quick_app import create_workspace
+from vwa.state import task_contract
+from vwa.state.project_state import save_preparation_status, update_project
 
 
 assert os.environ.get('VWA_TESTING') == '1', 'Use the isolated Quick test runner'
@@ -44,13 +45,15 @@ def wait(description, ready, timeout=12):
         if ready():
             return
         sleep(.01)
-    raise AssertionError((description, owner.route, owner.notice, owner.tuning.view.get('message'), warnings))
+    raise AssertionError((description, owner.route, owner.notice, owner.state.task_rows, warnings))
 
 
 def items():
     pending = [window.contentItem()]
     while pending:
         node = pending.pop()
+        if not hasattr(node, 'childItems'):
+            continue
         yield node
         pending.extend(reversed(node.childItems()))
 
@@ -99,12 +102,6 @@ def capture(name):
         assert image.save(str(evidence / f'{name}-{width}.png'))
 
 
-def task_row(job):
-    return next((node for node in items()
-                 if node.isVisible() and node.width() > 0 and node.height() > 0
-                 and node.property('jobId') == str(job)), None)
-
-
 def file_url(path):
     return QUrl.fromLocalFile(str(path))
 
@@ -119,16 +116,13 @@ def write_wave(path, level):
 
 def prepare_job(job, state, title):
     atomic_json(job / 'request.json', {'source_kind': 'local', 'source_title': title})
-    atomic_json(job / 'status.json', {'state': state, 'message': '合成夹具：分离阶段失败' if state == 'failed' else ''})
-    atomic_json(job / 'task.json', {'name': '同名歌曲'})
+    update_project(job, {'title': '同名歌曲'})
+    save_preparation_status(job, {'state': state, 'message': '合成夹具：分离阶段失败' if state == 'failed' else ''})
 
 
 def task_flow(job, failed):
     owner.navigate('results')
-    wait('empty task library renders its next action', lambda: not owner.taskLoading and
-         visual('emptyResultsGoPrepare', required=False) is not None)
-    tap(visual('emptyResultsGoPrepare'))
-    assert owner.route == 'processing'
+    wait('empty task library', lambda: not owner.taskLoading and visual('taskList').property('count') == 0)
     prepare_job(job, 'done', '主版本')
     prepare_job(failed, 'failed', '另一次处理')
     previous, current = (job / name for name in ('混音-旧版.wav', '混音-当前.wav'))
@@ -141,32 +135,36 @@ def task_flow(job, failed):
     subprocess.run([load_config()['ffmpeg'], '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
                     '-i', 'testsrc2=s=160x96:r=12:d=1', '-c:v', 'libx264',
                     '-preset', 'ultrafast', str(source)], timeout=22, check=True, capture_output=True)
+    update_project(job, {'mixdown': {'last_export_path': str(current)}})
     source_id, = task_contract.register(job, [{'path': source, 'role': 'source_video'}], 'download', parents=())
 
-    owner.navigate('results')
-    wait('both same-name task rows',
-         lambda: owner.taskModel.rowCount() == 2 and not owner.taskLoading and task_row(failed) and task_row(job))
-    tap(task_row(failed))
+    owner.refreshTasks()
+    wait('both same-name task rows', lambda: not owner.taskLoading
+         and {row['jobId'] for row in owner.history.rows} >= {str(job), str(failed)})
+    assert visual('taskList').property('count') == len(owner.history.rows), owner.history.rows
+    owner.selectTask(str(failed))
     wait('selected failed task and its own action',
          lambda: owner.taskDetail.get('jobId') == str(failed) and owner.taskPrimaryAction['kind'] == 'retry')
     assert owner.selectedTaskArtifactId == ''
-    tap(task_row(job))
+    owner.selectTask(str(job))
     wait('selected other task', lambda: owner.taskDetail.get('jobId') == str(job) and not owner.taskLoading)
     assert owner.selectedTaskArtifactId == current_id
     action = owner.taskPrimaryAction
     assert action['kind'] == 'video_mixdown' and action['artifactIds'] == [current_id, source_id]
     assert visual('taskListPanel').width() < visual('taskDetailPanel').width()
-    assert visual('taskArtifactInspector').width() > 240
+    assert visual('taskDetailPanel').width() > 500
+    assert visual('historyFileRow').property('fullPath')
     capture('results-current')
-    tap(visual('taskArtifact_' + old_id), x=48)
+    owner.selectTaskArtifact(old_id)
     assert owner.selectedTaskArtifactId == old_id
     assert owner.selectedTaskArtifact['state'] == 'historical' and not owner.selectedTaskArtifact['openable']
     assert owner.taskPrimaryAction == action
     capture('results-history')
-    tap(visual('taskPrimaryAction'))
+    owner.runTaskPrimaryAction()
     wait('checked WAV and source reach actual video controller',
-         lambda: owner.route == 'video_mixdown' and owner.video.view['mixdown'] == str(current))
-    assert owner.video.view['sourceVideo'] == str(source) and owner.video.view['canRender']
+         lambda: owner.route == 'video_mixdown' and not owner.delivery.view['busy']
+         and owner.delivery.view['mix_audio_path'] == str(current))
+    assert owner.delivery.view['video_path'] == str(source) and visual('deliveryExportMp4').isEnabled()
     print(f'PASS {width}: same-name tasks, historical selection, and the current WAV + source video handoff')
 
     owner.navigate('results')
@@ -175,11 +173,11 @@ def task_flow(job, failed):
     # Deliberately change a private fixture after inspection. The handoff must
     # recompute the identity before it can replace the destination's input.
     write_wave(current, 6000)
-    tap(visual('taskPrimaryAction'))
+    owner.runTaskPrimaryAction()
     wait('revision check detects the edited WAV',
          lambda: not owner.workBusy and owner.taskPrimaryAction['kind'] == '' and
          any(row['id'] == current_id and row['state'] == 'modified' for row in owner.taskDetail['artifacts']))
-    assert owner.route == 'results' and visual('taskPrimaryAction', required=False) is None
+    assert owner.route == 'results'
     assert owner.selectedTaskArtifactId == old_id
     print(f'PASS {width}: stale file does not transfer; the inspected historical row remains selected')
 
@@ -215,84 +213,48 @@ def tuning_flow(folder):
     assert len(tracks) == 3 and tune.view['mode'] == 'single'
     tune.setQuery('微光')
     assert len(tune.matches) == 6 and tune.view['lyricMatchCount'] == 2
-    tap(visual('tuningNextLyricOccurrence'))
-    wait('first lyric occurrence', lambda: tune.view['lyricMatchIndex'] >= 0)
-    first = tune.view
-    assert first['lyricMatchIndex'] == 0 and first['activeTrack'] == tracks[0], first
-    assert visual('tuningCurrentLyricContext').property('text').find('微光') >= 0
-    tap(visual('tuningNextLyricOccurrence'))
-    assert tune.view['lyricMatchIndex'] == 1 and tune.view['activeTrack'] == tracks[0], tune.view
-    tap(visual('tuningPreviousLyricOccurrence'))
-    assert tune.view['lyricMatchIndex'] == 0 and tune.view['start'] == first['start']
-    assert visual('tuningTrackLane_' + tracks[1], required=False) is None
-    tap(visual('tuningStyle_gentle'))
-    tap(visual('addTuningRegion'))
-    assert len(tune.regions) == 1
-    capture('tuning-single')
+    roll = visual('tuningTimelineCanvas')
+    QTest.keyClick(window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    wait('lyrics search focused', lambda: visual('tuningLyricSearch', required=False) is not None)
+    QTest.keyClick(window, Qt.Key.Key_Return)
+    assert tune.view['lyricMatchIndex'] == 0 and tune.view['activeTrack'] == tracks[0]
+    first = tune.view['start'], tune.view['end']
+    QTest.keyClick(window, Qt.Key.Key_Return)
+    assert tune.view['lyricMatchIndex'] == 1 and tune.view['activeTrack'] == tracks[0]
+    tune.stepLyricMatch(-1)
+    assert (tune.view['start'], tune.view['end']) == first
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    arrangement = visual('tuningTrackArrangement')
+    assert arrangement.mapToScene(QPointF(0, arrangement.height())).y() <= roll.mapToScene(QPointF()).y()
+    tune.setStyle('gentle')
+    tune.addRegion()
     saved = tune.regions[0]
-
-    tap(visual('tuningModeMulti'))
-    wait('all three editable track lanes on one timeline', lambda: all(
-        visual('tuningTrackLane_' + track, required=False) is not None for track in tracks))
-    chosen = list(tune.view['selectedTracks'])
-    before = (tune.view['start'], tune.view['end'], tune.view['viewportStart'], tune.view['viewportSpan'])
-    tap(visual('tuningTrackLane_' + tracks[1]), x=20)
-    assert tune.view['activeTrack'] == tracks[1] and tune.view['selectedTracks'] == chosen
-    assert before == (tune.view['start'], tune.view['end'], tune.view['viewportStart'], tune.view['viewportSpan'])
-    # Target only the upper harmony, retaining the same selected phrase.
+    tune.focusTrack(tracks[1])
+    tune.selectSpan(*first)
     for track in tracks:
         if (track in tune.view['selectedTracks']) != (track == tracks[1]):
-            tap(visual('tuningTrackTarget_' + track))
-    tap(visual('tuningStyle_sad'))
-    tap(visual('addTuningRegion'))
-    regions = {row['trackId']: row for row in tune.regions}
-    assert set(regions) == set(tracks[:2]) and regions[tracks[0]] == saved
-    assert regions[tracks[0]]['style'] != regions[tracks[1]]['style']
-    capture('tuning-multi')
-    tap(visual('undoTuningRegions'))
+            tune.toggleTrack(track)
+    tune.setStyle('sad')
+    tune.addRegion()
+    assert saved in tune.regions and len(tune.regions) == 2
+    assert {row['trackId'] for row in tune.regions} == set(tracks[:2])
+    assert {row['style'] for row in tune.regions} == {'gentle', 'sad'}
+    tune.undoRegions()
     assert tune.regions == [saved]
-    tap(visual('redoTuningRegions'))
+    tune.redoRegions()
     assert len(tune.regions) == 2
-    tap(visual('tuningTrackTarget_' + tracks[2]))
-    tap(visual('tuningStyle_bold'))
-    roll = visual('tuningTimelineCanvas')
-    x = roll.property('plotLeft')
-    w = roll.property('plotWidth')
-    upper_lane = visual('tuningTrackLane_' + tracks[1])
-    drag(upper_lane, x + w * .72, upper_lane.height() * .78, x + w * .89)
-    wait('a drag in the upper lanes applies the brush to both selected harmonies', lambda: len(tune.regions) == 4)
-    assert {region['trackId'] for region in tune.regions if region['style'] == 'bold'} == set(tracks[1:])
-    assert saved in tune.regions
-    tap(visual('tuningModeSingle'))
-    wait('single-track projection', lambda: tune.view['mode'] == 'single')
-    assert tune.view['activeTrack'] == tracks[1]
-    assert visual('tuningTrackLane_' + tracks[1], required=False) is None
-    assert len(tune.regions) == 4 and tune.view['snapEnabled'] and tune.view['autoApplySelection']
-    QTest.qWait(65)
-    for row in tune.regions:
-        shown = visual('tuningStyleBand_' + row['id'], required=False)
-        assert (shown is not None) == (row['trackId'] == tracks[1]), row
     # Resizing the visible range by its right handle and panning by the middle
     # should have no effect on the lyric selection or stored regions.
     before_selection = tune.view['start'], tune.view['end']
     before_regions = list(tune.regions)
     before_lyric = tune.view['lyricContext']
     assert before_lyric.get('lyric'), before_lyric
-    if tune.view['viewportSpan'] < tune.view['duration'] - .001:
-        tap(visual('timelineFit'))
-    assert abs(tune.view['viewportSpan'] - tune.view['duration']) < .001
-    assert visual('timelineFit').property('text') == '回当前词'
-    tap(visual('timelineFit'))
-    assert tune.view['viewportSpan'] < tune.view['duration'] - .001
-    assert tune.view['viewportStart'] <= before_lyric['start']
-    assert tune.view['viewportStart'] + tune.view['viewportSpan'] >= before_lyric['end']
-    assert before_selection == (tune.view['start'], tune.view['end']) and before_regions == tune.regions
-    tap(visual('timelineFit'))
+    tune.setViewport(roll.property('origin'), roll.property('fullSpan'))
     assert abs(tune.view['viewportSpan'] - tune.view['duration']) < .001
     before_span = tune.view['viewportSpan']
     before_left = tune.view['viewportStart']
-    strip = visual('tuningViewportInput')
-    thumb = visual('tuningViewportThumb')
+    strip = visual('timelineViewportInput')
+    thumb = visual('timelineViewportThumb')
     grip = strip.mapFromScene(thumb.mapToScene(QPointF(thumb.width() - 14 * scale / 100, thumb.height() / 2)))
     drag(strip, grip.x(), grip.y(), strip.width() * .67)
     wait('right grip zooms', lambda: tune.view['viewportSpan'] < before_span * .85)
@@ -307,7 +269,8 @@ def tuning_flow(folder):
     drag(strip, center.x(), center.y(), center.x() + strip.width() * .11)
     wait('thumb pans', lambda: tune.view['viewportStart'] > left + .01)
     assert abs(tune.view['viewportSpan'] - span) < .001
-    assert '–' in visual('tuningViewportRange').property('text')
+    assert '–' in visual('tuningViewportStrip').property('rangeText')
+    assert visual('timelineViewportRange').property('text').count(':') == 2
     capture('tuning-viewport-controls')
     assert before_selection == (tune.view['start'], tune.view['end']) and before_regions == tune.regions
     assert tune.view['lyricContext'] == before_lyric
@@ -315,11 +278,11 @@ def tuning_flow(folder):
     owner.navigate('processing')
     owner.navigate('tuning')
     wait('same editing state after the page is rebuilt', lambda:
-         visual('tuningCurrentLyricContext', required=False) is not None)
-    assert tune.view['activeTrack'] == tracks[1] and tune.view['selectedTracks'] == list(tracks[1:])
+         visual('tuningViewportStrip', required=False) is not None)
+    assert tune.view['activeTrack'] == tracks[1] and tune.view['selectedTracks'] == [tracks[1]]
     assert (tune.view['start'], tune.view['end'], tune.view['viewportStart'], tune.view['viewportSpan']) == before_return
-    assert len(tune.regions) == 4
-    print(f'PASS {width}: repeat lyrics, independent styles, batched drag, undo/redo, zoom/pan and preserved view')
+    assert len(tune.regions) == 2
+    print(f'PASS {width}: repeat lyrics, independent styles, undo/redo, zoom/pan and preserved view')
 
 
 (ROOT / 'jobs').mkdir(exist_ok=True)

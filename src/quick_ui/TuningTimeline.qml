@@ -1,8 +1,24 @@
 import QtQuick
 import QtQuick.Controls
+import "core"
 
-Item {
+CoreTimelineCanvas {
     id: timeline
+    timelineTheme: theme
+    showPlayhead: false
+    enableAudioTransport: false
+    renderRuler: false
+    renderPianoGrid: false
+    interactionEnabled: false
+    timeStart: visibleStart
+    timeSpan: visibleSpan
+    timeOrigin: origin
+    timeLimit: fullEnd
+    timeInset: plotLeft
+    timeRight: plotRight
+    barMarks: beatMarks
+    onTimeViewportRequested: (first, span) => controller.setViewport(first, span)
+    onPitchScrollRequested: delta => movePitch(delta > 0 ? -2 : 2)
     function vwaTr(message) {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
     }
@@ -26,7 +42,9 @@ Item {
     readonly property bool noteTool: scoreEditable && !!view.noteTool
     readonly property bool styleTool: !view.busy && !!view.styleTool
     readonly property string pitchTool: !view.busy && !multi ? String(view.pitchTool || "") : ""
-    readonly property color handColor: dark ? "#69e8d2" : "#116961"
+    readonly property var pitchPlot: controller.studioPitch
+    readonly property var referencePitch: controller.studioReferencePitch
+    readonly property color handColor: drawnCurveColor
     readonly property var manualCurves: controller.pitchCurves || []
     readonly property var beatMarks: controller.beatMarks || []
     property real inspectionTime: Number.NaN
@@ -238,7 +256,7 @@ Item {
     }
 
     function snapTime(seconds, modifiers, trackId, ignore) {
-        if (!view.snapEnabled || (modifiers & Qt.AltModifier))
+        if (!view.snapEnabled || !snapAllowed(modifiers))
             return seconds
         if (ignore && view.beatDivision)
             return controller.snapBeat(seconds)
@@ -635,13 +653,11 @@ Item {
     }
 
     function zoomAt(factor, anchorTime) {
-        const next = clamp(visibleSpan * factor, Math.min(fullSpan, 0.5), fullSpan)
-        const ratio = clamp((anchorTime - visibleStart) / visibleSpan, 0, 1)
-        controller.setViewport(clamp(anchorTime - next * ratio, origin, fullEnd - next), next)
+        zoomTime(factor, anchorTime)
     }
 
     function panBy(seconds) {
-        controller.setViewport(clamp(visibleStart + seconds, origin, fullEnd - visibleSpan), visibleSpan)
+        requestViewport(visibleStart + seconds, visibleSpan)
     }
 
     function beginPan(x, y) {
@@ -649,22 +665,12 @@ Item {
     }
 
     function movePan(pan, x, y) {
-        controller.setViewport(pan.left - (x - pan.x) * pan.span / plotWidth, pan.span)
+        dragTimeViewport(pan.left, x - pan.x, pan.span)
         topRow = clamp(pan.top - (y - pan.y) / pitchRowHeight, 0, 128 - rowsInView)
     }
 
     function viewportWheel(wheel, plotX) {
-        const vertical = wheel.pixelDelta.y || wheel.angleDelta.y
-        const horizontal = wheel.pixelDelta.x || wheel.angleDelta.x
-        if (!vertical && !horizontal)
-            return false
-        if (wheel.modifiers & Qt.AltModifier)
-            return vertical !== 0 && movePitch(vertical > 0 ? -2 : 2)
-        if ((wheel.modifiers & Qt.ShiftModifier) || Math.abs(horizontal) > Math.abs(vertical))
-            panBy(((horizontal || vertical) > 0 ? -1 : 1) * visibleSpan * 0.12)
-        else
-            zoomAt(vertical > 0 ? 0.82 : 1.22, timeForPlotX(plotX))
-        return true
+        return trackWheel(wheel, plotLeft + plotX)
     }
 
     function startRange(x, y, modifiers) {
@@ -732,10 +738,10 @@ Item {
 
     function emptyMessage() {
         if (!hasSource)
-            return "载入调音工程后显示钢琴卷帘"
+            return vwaTr("载入调音工程后显示钢琴卷帘")
         if (!visibleNoteCount)
-            return multi ? "焦点轨在当前时间没有音符；点击泳道切换焦点，或勾选批量目标"
-                : "当前时间没有音符，可搜索歌词或平移"
+            return multi ? vwaTr("焦点轨在当前时间没有音符；点击泳道切换焦点，或勾选批量目标")
+                : vwaTr("当前时间没有音符，可搜索歌词或平移")
         return ""
     }
 
@@ -802,6 +808,8 @@ Item {
     Keys.onDownPressed: event => event.accepted = pitchKey(-1, event)
     Keys.onPressed: function(event) {
         if (gestureType) {
+            if (event.key === Qt.Key_Escape)
+                clearGesture()
             event.accepted = true
         } else if (event.key === Qt.Key_F2 && scoreEditable) {
             event.accepted = openLyric(focusedNote)
@@ -831,104 +839,18 @@ Item {
         }
 
         function paintKeysAndRows(ctx) {
-            const keyWidth = timeline.plotLeft
-            const height = timeline.pitchRowHeight
-            const font = Math.round(11 * timeline.scale)
-            ctx.save()
-            ctx.beginPath()
-            ctx.rect(0, timeline.plotTop, timeline.plotRight, timeline.plotHeight)
-            ctx.clip()
-            ctx.textAlign = "left"
-            ctx.textBaseline = "middle"
-            for (let row = Math.floor(timeline.pitchOffset); row < 128; ++row) {
-                const pitch = 127 - row
-                const y = timeline.yForPitch(pitch)
-                if (y >= timeline.plotBottom)
-                    break
-                const sharp = timeline.isSharp(pitch)
-                const octave = pitch % 12 === 0
-                fill(ctx, sharp ? (timeline.dark ? "#20212b" : "#dde1ec") : timeline.theme.surface,
-                    keyWidth, y, timeline.plotWidth, height)
-                fill(ctx, timeline.dark ? "#cbced8" : "#eaedf4", 0, y, keyWidth, height)
-                if (sharp) {
-                    fill(ctx, "#303440", 0, y + 1, Math.round(keyWidth * 0.77), height - 2)
-                    fill(ctx, "#454a5b", Math.round(keyWidth * 0.77) - 3, y + 1, 3, height - 2)
-                }
-                fill(ctx, octave ? "#7f8193" : "#a7a9b8", 0, y, keyWidth, 1)
-                fill(ctx, octave ? timeline.theme.muted : timeline.theme.line,
-                    keyWidth, y, timeline.plotWidth, octave ? 1.5 : 1)
-                ctx.font = (octave ? "bold " : "") + font + "px sans-serif"
-                ctx.fillStyle = sharp ? "#fbfbff" : octave ? "#202236" : "#505266"
-                ctx.fillText(timeline.pitchName(pitch), Math.round(6 * timeline.scale), y + height / 2)
-            }
-            fill(ctx, timeline.theme.line, keyWidth - 1, timeline.plotTop, 1, timeline.plotHeight)
-            ctx.restore()
+            const high = 127 - Math.floor(timeline.pitchOffset)
+            timeline.paintPianoGrid(ctx, timeline.plotLeft, timeline.plotRight,
+                timeline.plotTop, timeline.plotBottom, high, high - timeline.rowsInView - 1,
+                timeline.pitchRowHeight, pitch => timeline.yForPitch(pitch), -1)
         }
 
         function paintRuler(ctx) {
-            const font = Math.round(11 * timeline.scale)
-            ctx.font = font + "px sans-serif"
+            timeline.paintTimeRuler(ctx, timeline.rulerHeight, timeline.height)
+            ctx.font = Math.max(12, Math.round(12 * timeline.scale)) + "px '" + timeline.theme.uiFont + "'"
             ctx.textBaseline = "middle"
-            const marks = timeline.beatMarks
-            if (marks.length > 0) {
-                let labelEnd = timeline.plotLeft
-                ctx.fillStyle = timeline.theme.muted
-                ctx.fillText("音高", Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
-                for (const mark of marks) {
-                    const x = Math.round(timeline.xForTime(mark[0]))
-                    if (x < timeline.plotLeft || x >= timeline.plotRight)
-                        continue
-                    const bar = mark[1] === 2
-                    const tick = bar ? 8 : mark[1] === 1 ? 6 : 3
-                    ctx.globalAlpha = bar ? 0.53 : mark[1] === 1 ? 0.29 : 0.14
-                    fill(ctx, timeline.theme.accent, x, timeline.rulerHeight - tick,
-                        1, timeline.height - timeline.rulerHeight + tick)
-                    ctx.globalAlpha = 1
-                    if (bar && x >= labelEnd) {
-                        const label = String(mark[2]) + (mark[3] ? "  " + mark[3] : "")
-                        const end = x + 5 + ctx.measureText(label).width
-                        if (end <= timeline.plotRight) {
-                            ctx.fillStyle = timeline.theme.muted
-                            ctx.fillText(label, x + 5, timeline.rulerHeight / 2)
-                            labelEnd = end + Math.round(12 * timeline.scale)
-                        }
-                    }
-                }
-                fill(ctx, timeline.theme.line, 0, timeline.rulerHeight - 1, width, 1)
-                return
-            }
-            const desired = timeline.visibleSpan * Math.round(74 * timeline.scale) / timeline.plotWidth
-            const unit = Math.pow(10, Math.floor(Math.log10(desired)))
-            const ratio = desired / unit
-            const step = (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * unit
-            const minor = step / 2
-            const first = Math.ceil((timeline.visibleStart - 0.000001) / minor)
-            const last = Math.floor((timeline.visibleEnd + 0.000001) / minor)
-            const decimals = Math.max(0, Math.min(3, -Math.floor(Math.log10(step) + 0.000001)))
             ctx.fillStyle = timeline.theme.muted
-            ctx.fillText("音高", Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
-            for (let tick = first; tick <= last; ++tick) {
-                const x = Math.round(timeline.xForTime(tick * minor))
-                if (x < timeline.plotLeft || x >= timeline.plotRight)
-                    continue
-                const major = tick % 2 === 0
-                ctx.globalAlpha = major ? 0.9 : 0.5
-                fill(ctx, timeline.theme.line, x, timeline.rulerHeight, 1,
-                    Math.max(0, timeline.height - timeline.rulerHeight))
-                ctx.globalAlpha = 1
-                if (major) {
-                    const label = timeline.formatTime(tick * minor, decimals)
-                    const textWidth = ctx.measureText(label).width
-                    if (x + textWidth + 4 <= timeline.plotRight) {
-                        ctx.fillStyle = timeline.theme.muted
-                        ctx.fillText(label, x + 4, timeline.rulerHeight / 2)
-                    }
-                }
-                fill(ctx, timeline.theme.line, x, timeline.rulerHeight - (major ? 6 : 3),
-                    1, major ? 6 : 3)
-            }
-            ctx.globalAlpha = 1
-            fill(ctx, timeline.theme.line, 0, timeline.rulerHeight - 1, width, 1)
+            ctx.fillText(qsTr("音高"), Math.round(7 * timeline.scale), timeline.rulerHeight / 2)
         }
 
         function paintLanes(ctx) {
@@ -953,7 +875,7 @@ Item {
                 }
                 fill(ctx, trackColor, 0, top, Math.max(2, Math.round(3 * timeline.scale)),
                     timeline.laneRowHeight)
-                ctx.font = (active ? "bold " : "") + font + "px sans-serif"
+                ctx.font = (active ? "bold " : "") + font + "px '" + timeline.theme.uiFont + "'"
                 ctx.fillStyle = active ? timeline.theme.text : timeline.theme.muted
                 ctx.textAlign = "left"
                 ctx.textBaseline = "middle"
@@ -981,7 +903,7 @@ Item {
                 }
 
                 if (!values.length) {
-                    ctx.font = font + "px sans-serif"
+                    ctx.font = font + "px '" + timeline.theme.uiFont + "'"
                     ctx.fillStyle = timeline.theme.muted
                     ctx.fillText(timeline.vwaTr("当前时间没有歌词"), timeline.plotLeft + 5,
                         top + timeline.laneRowHeight / 2)
@@ -995,7 +917,7 @@ Item {
                     const barTop = top + timeline.regionBandHeight + 4 * timeline.scale
                     const barBottom = top + timeline.laneRowHeight - 13 * timeline.scale
                     const span = Math.max(1, maximumPitch - minimumPitch)
-                    ctx.font = noteFont + "px sans-serif"
+                    ctx.font = noteFont + "px '" + timeline.theme.uiFont + "'"
                     ctx.textBaseline = "middle"
                     for (const note of values) {
                         const rawLeft = timeline.xForTime(note.start)
@@ -1030,7 +952,7 @@ Item {
             }
 
             if (!timeline.laneTracks.length) {
-                ctx.font = font + "px sans-serif"
+                ctx.font = font + "px '" + timeline.theme.uiFont + "'"
                 ctx.fillStyle = timeline.theme.muted
                 ctx.fillText(timeline.vwaTr("勾选批量目标后显示逐轨泳道"),
                     timeline.plotLeft + 5, timeline.rulerHeight + timeline.laneRowHeight / 2)
@@ -1042,7 +964,7 @@ Item {
             const focus = timeline.targetTracks[timeline.activeTrack]
             const focusName = focus ? String(focus.track.name)
                 : String(timeline.findTrack(timeline.activeTrack).name || timeline.activeTrack || "—")
-            ctx.font = "bold " + font + "px sans-serif"
+            ctx.font = "bold " + font + "px '" + timeline.theme.uiFont + "'"
             ctx.fillStyle = timeline.theme.text
             ctx.textAlign = "left"
             ctx.textBaseline = "middle"
@@ -1061,7 +983,7 @@ Item {
         function paintRegions(ctx) {
             if (timeline.multi)
                 return
-            ctx.font = Math.round(10 * timeline.scale) + "px sans-serif"
+            ctx.font = Math.round(10 * timeline.scale) + "px '" + timeline.theme.uiFont + "'"
             for (let row = 0; row < timeline.regionRowCount; ++row) {
                 const y = timeline.rulerHeight + row * timeline.regionRowHeight
                 fill(ctx, timeline.theme.raised, 0, y, width, timeline.regionRowHeight)
@@ -1121,7 +1043,7 @@ Item {
         function paintNotes(ctx) {
             const font = Math.round(12 * timeline.scale)
             const pad = Math.round(5 * timeline.scale)
-            ctx.font = font + "px sans-serif"
+            ctx.font = font + "px '" + timeline.theme.uiFont + "'"
             for (const box of timeline.noteRects) {
                 const note = box.note
                 const track = timeline.trackColor(note.lane.index)
@@ -1316,7 +1238,7 @@ Item {
                     color: "#ffffff"
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
-                    font.pixelSize: Math.round(10 * timeline.scale)
+                    font.pixelSize: Math.max(12, Math.round(10 * timeline.scale))
                     textFormat: Text.PlainText
                 }
                 background: Rectangle {
@@ -1614,34 +1536,38 @@ Item {
         Connections {
             target: timeline
             function onManualCurvesChanged() { pitchInk.requestPaint() }
+            function onPitchPlotChanged() { pitchInk.requestPaint() }
+            function onReferencePitchChanged() { pitchInk.requestPaint() }
             function onDarkChanged() { pitchInk.requestPaint() }
         }
 
-        function line(ctx, points, pitch, ink) {
+        function line(ctx, points, pitch, ink, dash = [], edge = true) {
             if (points.length < 2)
                 return
-            ctx.beginPath()
-            for (let i = 0; i < points.length; ++i) {
+            const project = i => {
                 const point = points[i]
-                const x = timeline.xForTime(point[0]) - timeline.plotLeft
-                const y = timeline.yForPitch(pitch === null ? point[1] : pitch + point[1] / 100)
-                    - timeline.plotTop + timeline.pitchRowHeight / 2
-                if (i === 0) ctx.moveTo(x, y)
-                else ctx.lineTo(x, y)
+                if (!point) return null
+                return Qt.point(timeline.xForTime(point[0]) - timeline.plotLeft,
+                    timeline.yForPitch(pitch === null ? point[1] : pitch + point[1] / 100)
+                    - timeline.plotTop + timeline.pitchRowHeight / 2)
             }
-            ctx.lineCap = "round"
-            ctx.lineJoin = "round"
-            ctx.strokeStyle = timeline.dark ? "#103333" : "#f5fffc"
-            ctx.lineWidth = 4.6 * timeline.scale
-            ctx.stroke()
-            ctx.strokeStyle = ink
-            ctx.lineWidth = 2.2 * timeline.scale
-            ctx.stroke()
+            if (edge) timeline.paintPitchCurve(ctx, points.length, project,
+                timeline.dark ? "#103333" : "#f5fffc", 4.6 * timeline.scale, dash)
+            timeline.paintPitchCurve(ctx, points.length, project, ink, (edge ? 2.2 : 1.5) * timeline.scale, dash)
+
         }
 
         onPaint: {
             const ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
+            line(ctx, timeline.referencePitch || [], null, timeline.referenceCurveColor, timeline.referenceCurveDash, false)
+            const pitches = new Map(timeline.visibleNotes.map(note => [note.id, note.pitch]))
+            for (const curve of (timeline.pitchPlot || {}).original || []) {
+                if (pitches.has(curve.noteId)) line(ctx, curve.points, pitches.get(curve.noteId), timeline.originalCurveColor, [], false)
+            }
+            for (const curve of (timeline.pitchPlot || {}).style || []) {
+                if (pitches.has(curve.noteId)) line(ctx, curve.points, pitches.get(curve.noteId), timeline.currentCurveColor, [], false)
+            }
             for (const curve of timeline.manualCurves)
                 line(ctx, curve.points, null, timeline.handColor)
             const gesture = timeline.pitchGesture
@@ -1686,7 +1612,8 @@ Item {
         }
     }
 
-    TextField {
+    UiTextField {
+        theme: timeline.theme
         id: lyricInput
         objectName: "tuningInlineLyric"
         visible: !!timeline.lyricNote

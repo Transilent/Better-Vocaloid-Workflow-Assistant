@@ -6,8 +6,8 @@ The portable package includes third-party components and model weights. Their or
 
 | Component | Source / notice |
 | --- | --- |
-| Vocal2Midi | [Xiantaidu/Vocal2Midi](https://github.com/Xiantaidu/Vocal2Midi), Apache-2.0; included `dependencies/vocal2midi/LICENSE` and `ACKNOWLEDGEMENTS.md` |
-| Qwen3-ASR-1.7B | The [upstream model card](https://huggingface.co/Qwen/Qwen3-ASR-1.7B/blob/b188e100bd85038c06d2812d24a39776eba774ca/README.md) declares Apache-2.0; the license text is also included at `dependencies/vocal2midi/LICENSE`. The ONNX/GGUF files are converted artifacts from [the pinned distribution](https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML/tree/ba77390c544ce36b6736d95a1c25adcf4651566c), with file hashes in `components/runtime-features.json`. Verify any additional conversion notices before public release. |
+| Vocal2Midi | [Xiantaidu/Vocal2Midi](https://github.com/Xiantaidu/Vocal2Midi), Apache-2.0; included `dependencies/vocal2midi2/LICENSE` and `ACKNOWLEDGEMENTS.md` |
+| Qwen3-ASR-1.7B | The [upstream model card](https://huggingface.co/Qwen/Qwen3-ASR-1.7B/blob/b188e100bd85038c06d2812d24a39776eba774ca/README.md) declares Apache-2.0; the license text is also included at `dependencies/vocal2midi2/LICENSE`. The ONNX/GGUF files are converted artifacts from [the pinned distribution](https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML/tree/ba77390c544ce36b6736d95a1c25adcf4651566c), with file hashes in `components/runtime-features.json`. Verify any additional conversion notices before public release. |
 | MDX separation model weights | [UVR model repository](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models), [model parameter registry](https://github.com/TRvlvr/application_data); model licenses are distinct from the assistant code |
 | Optional BS-RoFormer model | Original checkpoint/config from [becruily/bs-roformer-karaoke](https://huggingface.co/becruily/bs-roformer-karaoke); revision and hashes recorded in `components/roformer.json`; model terms remain separate |
 | Optional Pymss, Pymss Core, PyTorch and supporting libraries | Downloaded from pinned upstream wheels; original package metadata and bundled notices are retained in `dependencies/optional/bs-roformer/current/packages` |
@@ -16,11 +16,9 @@ The portable package includes third-party components and model weights. Their or
 | Optional simple-mixing effects (Pedalboard 0.9.26) | Official CPython 3.12 Windows x64 wheel from [PyPI](https://pypi.org/project/pedalboard/0.9.26/), GPL-3.0-only. JUCE 6.1.4, the bundled VST3 SDK, Rubber Band, LAME/mpglib, libgsm, Xiph FLAC/Ogg Vorbis, dr_wav and pybind11 have separate terms. Exact revisions and build scope are recorded in `components/pedalboard-THIRD_PARTY_NOTICES.md`; the wheel license and upstream NOTICE are retained beside it. |
 | Optional reference-expression analyzer | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder), MIT, wrapping [WORLD](https://github.com/mmorise/World), BSD-3-Clause; wheel metadata is retained, and the WORLD notice is included in `components/world-LICENSE.txt` |
 | yt-dlp | Included source, license and metadata in `vendor/`; [upstream](https://github.com/yt-dlp/yt-dlp) |
-| Playwright and Node.js driver | Included upstream licenses and notices in `vendor/`; [upstream](https://github.com/microsoft/playwright-python) |
 | FFmpeg | 7.1.3-Jellyfin, built with `--enable-gpl --enable-version3`; [Jellyfin FFmpeg source](https://github.com/jellyfin/jellyfin-ffmpeg), [FFmpeg licensing](https://ffmpeg.org/legal.html) |
-| Google Chrome | Browser runtime; [Chrome terms](https://www.google.com/chrome/terms/), open-source component notices available through `chrome://credits` |
 
-The original model directories and bundled libraries retain upstream materials. GAME, HubertFA, Qwen3-ASR, RMVPE, RomajiASR, llama.cpp and ONNX Runtime acknowledgements are included with Vocal2Midi. This snapshot was tested as one fixed environment; it does not imply that licenses for all third-party binaries are identical.
+The original model directories and bundled libraries retain upstream materials. GAME, TiFA, Qwen3-ASR, RMVPE, RomajiASR, llama.cpp and ONNX Runtime acknowledgements are included with Vocal2Midi. This snapshot was tested as one fixed environment; it does not imply that licenses for all third-party binaries are identical.
 
 The sidebar/card layout draws design inspiration from [Pymss Studio](https://github.com/pymss-project/pymss-studio). The assistant's Qt layout and SVG controls are original; Studio's frontend code and assets are not bundled.
 
@@ -28,7 +26,7 @@ Pedalboard is an optional component downloaded separately and is not bundled in 
 
 The base archive excludes the optional BS-RoFormer payload as well as browser profiles, cookies, saved sessions, source songs, videos, covers, generated MIDI, and user publication drafts. Third-party redistribution terms apply to their corresponding components in the binary package.
 
-LibreSVIP 2.9.2 core and its dependencies reside in `dependencies/export`, with package licenses and metadata retained; its desktop GUI is not included. Vocal2Midi 2.0 application/inference code resides in `dependencies/vocal2midi2`, reusing existing models and Python, with Apache-2.0 LICENSE, NOTICE and acknowledgements preserved. The assistant bounds Japanese HFA boundary repairs to 150 ms gaps to keep longer pauses separate. NetEase lookup is an independently implemented public API client; 163MusicLyrics is a behavioral reference, without copied or bundled application code. The compact card layout references the supplied MaaEnd screenshot; the Qt implementation is original.
+LibreSVIP 2.9.2 core and its dependencies reside in `dependencies/export`, with package licenses and metadata retained; its desktop GUI is not included. Vocal2Midi 2.0 application/inference code resides in `dependencies/vocal2midi2`, reusing existing models and Python, with Apache-2.0 LICENSE, NOTICE and acknowledgements preserved. NetEase lookup is an independently implemented public API client; 163MusicLyrics is a behavioral reference, without copied or bundled application code. The compact card layout references the supplied MaaEnd screenshot; the Qt implementation is original.
 
 Integration patches also scope original model-path checks by language and apply shared DirectML adapter/CPU-thread preferences. Original model weights are unchanged. Unused upstream GUI modules and Qt facilities are omitted from the headless assistant runtime; retained package license metadata remains included.
 # Continuous audition native components
@@ -43,3 +41,15 @@ LGPL-2.1-or-later. Its corresponding modified source and header are shipped as
 provenance are in `components/ffmpeg-alimiter-LICENSE.txt` and
 `components/ffmpeg-alimiter-NOTICE.txt`. It can be rebuilt and replaced
 independently; see `docs/RealtimeAudition.zh-CN.md`.
+
+## Bundled model provenance
+
+| Bundled model files | Upstream or distribution source |
+| --- | --- |
+| `UVR-MDX-NET-Inst_HQ_3.onnx`, `UVR_MDXNET_KARA_2.onnx` | [UVR model repository](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models). The model terms are separate from the VWA source license. |
+| GAME 1.0.3 | [openvpi/GAME](https://github.com/openvpi/GAME), as identified by the Vocal2Midi distribution. |
+| RMVPE | [Dream-High/RMVPE](https://github.com/Dream-High/RMVPE) is the original implementation. The frozen manifest pins the ONNX artifact received with Vocal2Midi. |
+| RomajiASR | [Xiantaidu/RomajiASR](https://github.com/Xiantaidu/RomajiASR). The model directory includes its README and metadata. |
+| TiFA 1.0 and kashi-g2p | [openvpi/TIFA](https://github.com/openvpi/TIFA) and [Xiantaidu/kashi-g2p](https://github.com/Xiantaidu/kashi-g2p). The shipped directories retain TiFA's source and upstream code license and kashi-g2p's license and notices. |
+| Qwen3-ASR | [Qwen3-ASR-1.7B-DML](https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML/tree/ba77390c544ce36b6736d95a1c25adcf4651566c). The download catalog pins the three model files. |
+| Qt Quick | The package retains the Qt wheel notices listed in `runtime/qt6/WHEELS.json`. |

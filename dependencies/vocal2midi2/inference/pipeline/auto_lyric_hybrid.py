@@ -148,7 +148,7 @@ def _prepare_context(
         language = PINYIN_ASR_LANGUAGE
         use_pinyin_asr = True
     lyric_output_mode = _normalize_lyric_output_mode(language, lyric_output_mode)
-    # HFA/GAME/VSQX only know the base languages; the pinyin ASR is a zh variant.
+    # GAME/VSQX only know the base languages; the pinyin ASR is a zh variant.
     fa_language = "zh" if language == PINYIN_ASR_LANGUAGE else language
     return _PipelineContext(
         device=device,
@@ -351,7 +351,6 @@ def auto_lyric_hybrid_pipeline(
     output_filename: str,
     game_model_dir: str,
     device: str,
-    hfa_model_dir: str,
     asr_model_path: str,
     ts: list[float],
     language: str,
@@ -380,9 +379,7 @@ def auto_lyric_hybrid_pipeline(
     pinyin_asr_model_path: str = "",
     chinese_asr_engine: str = "qwen",
     japanese_asr_engine: str = "romaji",
-    alignment_engine: str = "tifa",
     tifa_model_path: str = "",
-    japanese_g2p_engine: str = "kashi-g2p-onnx",
     kashi_g2p_model_path: str = "",
     asr_session=None,
     cancel_checker=None,
@@ -428,7 +425,6 @@ def auto_lyric_hybrid_pipeline(
         matcher = create_lyric_matcher(
             ctx.language,
             original_lyrics,
-            engine=japanese_g2p_engine,
             model_dir=kashi_g2p_model_path,
         )
         _check_cancel()
@@ -437,13 +433,10 @@ def auto_lyric_hybrid_pipeline(
         outcome = _run_lyric_alignment(
             chunks, sr, ctx, matcher,
             asr_model_path=asr_model_path,
-            hfa_model_dir=hfa_model_dir,
             tifa_model_path=tifa_model_path,
-            alignment_engine=alignment_engine,
             phoneme_asr_model_path=phoneme_asr_model_path,
             pinyin_asr_model_path=pinyin_asr_model_path,
             japanese_asr_engine=japanese_asr_engine,
-            japanese_g2p_engine=japanese_g2p_engine,
             kashi_g2p_model_path=kashi_g2p_model_path,
             asr_batch_size=asr_batch_size,
             asr_session=asr_session,
@@ -451,7 +444,7 @@ def auto_lyric_hybrid_pipeline(
         )
         chunk_logs = outcome.chunk_logs
     else:
-        logger.warning("\n--- No-Lyrics Mode: skipping ASR/HFA, extracting pitch via GAME only ---\n")
+        logger.warning("\n--- No-Lyrics Mode: skipping ASR/TiFA, extracting pitch via GAME only ---\n")
 
     all_notes = _run_game_stage(
         chunks, sr, ctx, outcome,

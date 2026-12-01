@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
-from workspace_settings import SettingsState, load_update_recovery
+from vwa.state.workspace_settings import SettingsState, load_update_recovery
 
 
 def write_json(path, value, *, padding=0):
@@ -98,16 +98,10 @@ def recovery_checks():
 
 def qml_and_source_checks():
     qml_root = APP / 'src/quick_ui'
-    startup = (qml_root / 'StartupDialogs.qml').read_text(encoding='utf-8-sig')
     settings = '\n'.join(p.read_text(encoding='utf-8-sig') for p in sorted(qml_root.glob('Settings*.qml')))
-    for page in ('processing', 'components', 'tuning', 'audio_mixdown', 'video_mixdown', 'publishing', 'updates'):
-        assert f'pageId: "{page}"' in startup
-    assert 'controller.tutorialStepCount' in startup
-    assert 'objectName: "tutorialPrevious"' in startup
-    assert 'sequence: "Left"' in startup and 'previousTutorial()' in startup
     assert 'objectName: "updateReleaseNotes"' in settings
-    assert 'objectName: "presetInspectText"' in settings
-    assert 'setMonitorActive(true)' in settings and 'setMonitorActive(false)' in settings
+    assert 'objectName: "settingsTabs"' in settings
+    assert 'setMonitorActive' in settings
 
 
 def dynamic_checks():
@@ -115,11 +109,11 @@ def dynamic_checks():
     if not runtime:
         print('SKIP: dynamic Quick support import requires VWA_TEST_QT6_ROOT')
         return
-    from quick_runtime import configure_quick_runtime
+    from vwa.ui.quick_runtime import configure_quick_runtime
     configure_quick_runtime(APP, runtime, software=True)
     from PySide6.QtCore import QCoreApplication, QObject, Signal
     app = QCoreApplication.instance() or QCoreApplication([])
-    import quick_support as qs
+    from vwa.ui import quick_support as qs
 
     with tempfile.TemporaryDirectory(prefix='vwa-quick-support-dynamic-', dir=APP / 'work') as value:
         root = Path(value)
@@ -151,7 +145,7 @@ def dynamic_checks():
                 self.mixdown._preview_pending = False
                 self.mixdown._preview_timer = type('Timer', (), {'isActive': lambda self: False})()
                 self.video = View(busy=False)
-                self.publication = View(busy=False, browserSession={'active': False})
+                self.publication = View(busy=False)
                 self.preparationTask = {'state': 'idle'}
             def set_component_source(self, _value):
                 return None
@@ -174,16 +168,11 @@ def dynamic_checks():
             owner.mixdown._preview_pending = True
             support.setMonitorActive(False)
             support.setMonitorActive(True)
-            assert '简易混音试听会话' in support.operationBlockers
+            assert '简易混音试听' in support.operationBlockers
             assert '简易混音试听准备' in support.operationBlockers
             support.refreshActivity()
             assert support._activity_timer.isActive() is True
 
-            state.tour_open = True
-            state.tour_step = 2
-            support.previousTutorial()
-            assert state.tour_step == 1
-            assert support.tutorialStepCount == 11
 
             class FakeLane:
                 kind = ''
@@ -227,4 +216,4 @@ def dynamic_checks():
 recovery_checks()
 qml_and_source_checks()
 dynamic_checks()
-print('PASS: Quick support recovery, tutorial, preset inspection, monitor coalescing and test-safe restart')
+print('PASS: Quick support recovery, preset inspection, monitor coalescing and test-safe restart')

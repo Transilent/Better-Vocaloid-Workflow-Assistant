@@ -118,7 +118,7 @@ def align_notes_to_words(
     if len(note_boundaries) < 2:
         return [], [], []
 
-    # Snap HFA word boundaries to nearby GAME note boundaries while keeping
+    # Snap aligned word boundaries to nearby GAME note boundaries while keeping
     # the word timeline strictly monotonic.
     aligned_boundaries = word_boundaries.copy()
     for boundary_idx in range(1, len(word_boundaries) - 1):

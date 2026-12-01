@@ -20,6 +20,7 @@ Item {
 
     ListModel {
         id: toastModel
+        objectName: "uiToastModel"
     }
 
     property int nextId: 1
@@ -126,7 +127,8 @@ Item {
                     UiButton {
                         theme: stack.theme
                         quiet: true
-                        text: "×"
+                        text: qsTr("关闭提示")
+                        glyph: "close"
                         implicitHeight: Math.round(22 * stack.theme.scale)
                         leftPadding: Math.round(6 * stack.theme.scale)
                         rightPadding: Math.round(6 * stack.theme.scale)

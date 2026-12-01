@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / "src"))
 
-from mixdown_realtime_service import (  # noqa: E402
+from vwa.mixdown.mixdown_realtime_service import (  # noqa: E402
     MAX_CONTROL_COMMANDS,
     MixdownRealtimeService,
     _RealtimeWorkerServer,
@@ -69,10 +69,9 @@ def wait_state(events, generation, predicate, *, timeout=3.0):
 
 
 class FakeGraph:
-    def __init__(self, request, cache_dir, dll_path, *, ffmpeg=None):
+    def __init__(self, request, cache_dir, *, ffmpeg=None):
         self.request = copy.deepcopy(dict(request))
         self.cache_dir = str(cache_dir)
-        self.dll_path = str(dll_path)
         self.ffmpeg = ffmpeg
         self.sample_rate = 8000
         self.channels = 2
@@ -92,8 +91,8 @@ class GraphFactory:
         self.slow_release = threading.Event()
         self.fail_sources = set()
 
-    def __call__(self, request, cache_dir, dll_path, *, ffmpeg=None):
-        graph = FakeGraph(request, cache_dir, dll_path, ffmpeg=ffmpeg)
+    def __call__(self, request, cache_dir, *, ffmpeg=None):
+        graph = FakeGraph(request, cache_dir, ffmpeg=ffmpeg)
         self.created.append(graph)
         source = str(request.get("source") or "")
         if source == "slow":
@@ -400,22 +399,21 @@ class RealtimeServerTests(unittest.TestCase):
     def test_actual_graph_and_session_no_device_baseline(self):
         try:
             import numpy as np
-            import mixdown_realtime_graph as graph_module
-            import mixdown_realtime_session as session_module
+            import scipy.signal
+            from vwa.mixdown import graph_engine as graph_module
+            from vwa.mixdown import mixdown_realtime_session as session_module
         except ImportError as error:
             self.skipTest("realtime graph dependencies unavailable: " + str(error))
 
         outputs = []
         sessions = []
 
-        def graph_factory(request, cache_dir, dll_path, *, ffmpeg=None):
-            return graph_module.LimitedMixSession(
+        def graph_factory(request, cache_dir, *, ffmpeg=None):
+            return graph_module.MixGraph(
                 request,
                 cache_dir,
-                dll_path,
                 ffmpeg=ffmpeg,
                 renderer_factory=lambda *_args, **_kwargs: _GraphRenderer(),
-                limiter_factory=lambda *_args, **_kwargs: _GraphLimiter(),
             )
 
         def output_factory_factory(graph, _spec):
@@ -445,9 +443,10 @@ class RealtimeServerTests(unittest.TestCase):
         generation = "actual-graph-generation"
         server.handle_command(self.open_command(generation))
         ready = wait_event(events, lambda item: (
-            item.get("type") == "live_ready"
+            item.get("type") in ("live_ready", "error")
             and item.get("request_id") == generation
         ))
+        self.assertEqual(ready["type"], "live_ready", ready)
         self.assertEqual(
             (ready["sample_rate"], ready["channels"], ready["duration_frames"]),
             (8000, 2, 4000),

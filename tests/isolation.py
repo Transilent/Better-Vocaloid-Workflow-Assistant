@@ -16,7 +16,7 @@ PROGRAM_DIRECTORIES = ('src', 'quick_ui', 'tests', 'tools', 'assets', 'docs', 'p
 PROGRAM_FILES = {'VWA.exe', 'BVWA.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
                  'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.zh-CN.md',
                  'source-files.json', 'portable-files.json', 'config.example.json',
-                 'publish-selectors.json', 'version.json', 'requirements-runtime.lock.txt',
+                 'version.json', 'requirements-runtime.lock.txt',
                  'pyproject.toml', '.editorconfig', 'CMakePresets.json'}
 
 
@@ -71,10 +71,9 @@ def application_copy(source, parent, *, include_runtime=True):
         if not include_runtime:
             for rel_dep in (
                 'dependencies/manifest.json',
-                'dependencies/vocal2midi/inference/__init__.py',
-                'dependencies/vocal2midi/inference/device_utils.py',
-                'dependencies/vocal2midi/inference/API/rmvpe_api.py',
                 'dependencies/vocal2midi2/inference/__init__.py',
+                'dependencies/vocal2midi2/inference/LyricFA/tools/JaG2p.py',
+                'dependencies/vocal2midi2/inference/ja_onnx_g2p.py',
                 'dependencies/vocal2midi2/inference/device_utils.py',
                 'dependencies/vocal2midi2/inference/API/rmvpe_api.py',
                 'dependencies/vocal2midi2/inference/qwen3asr_dml/runtime.py',

@@ -8,11 +8,11 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import common
-import i18n
-import quick_results
-import task_contract
-import task_store
+from vwa.app import common
+from vwa.app import i18n
+from vwa.ui import quick_results
+from vwa.state import task_contract
+from vwa.state import task_store
 
 
 def write_json(path, value):
@@ -149,10 +149,12 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='quick-results-') as t
                 raise AssertionError('Invalid or cancelled detail request was accepted')
 
 qml = (APP / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
-assert qml.count('property string expectedJobId: ""') == 2
-assert 'renameSelectedTask(text.trim(), renameDialog.expectedJobId)' in qml
-assert 'renameSelectedTask(renameField.text.trim(), renameDialog.expectedJobId)' in qml
-assert 'deleteSelectedTask(deleteDialog.expectedJobId)' in qml
-assert 'openArtifact(artifactRow.modelData.id)' in qml
+assert 'page.history.rename(job, renameField.text.trim())' in qml
+assert 'history.clear(cleanup.paths, cleanup.cacheOnly)' in qml
+assert 'acknowledge.checked' in qml
+assert 'fileAction("open", fileLine.modelData.path)' in qml
+assert 'onPlayRequested: page.history.fileAction("play", fileLine.modelData.path)' in qml
+assert r"playExternally: /\.(mp4|wav)$/i.test(fileLine.modelData.name)" in qml
+assert 'onDoubleTapped: page.focusCurrent(entry.modelData.jobId)' in qml
 
 print('PASS: stable task IDs, query metadata, artifacts, recovery, locks, rename and delete')

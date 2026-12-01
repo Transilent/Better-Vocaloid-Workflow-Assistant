@@ -1,9 +1,9 @@
 import QtQuick
 import QtQuick.Controls
+import "core"
 
-TextField {
+UiTextField {
     id: field
-    required property QtObject theme
     required property string fieldLabel
     required property string unit
     required property real currentValue

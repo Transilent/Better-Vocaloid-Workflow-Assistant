@@ -2,2015 +2,1107 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import QtQuick.Window
+import "core"
+import "ChorusWaveform.js" as Wave
 
-FocusScope {
+Rectangle {
     id: page
     objectName: "chorusPage"
     required property QtObject theme
     required property QtObject controller
+    property QtObject keyboard: null
+    function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
-    readonly property var activity: controller.activity
+    readonly property var studio: controller.studio
+    readonly property var syllables: view.syllableGain || ({})
+    readonly property var activeLyric: (view.phrase.local || {}).text ? view.phrase.local : view.phrase.shared || ({})
+    readonly property var takes: controller.tracks.filter(row => row.role === "take")
+    readonly property bool selectedRange: canProcess && view.take.role === "vocal" && view.rangeLast > view.rangeFirst
+    property string lyricLanguage: "zh"
+    property string pitchReferenceMode: "contour"
     readonly property bool ready: view.count > 0
+    readonly property bool canProcess: view.vocals > 0 && !view.busy
+    readonly property var layers: ["pitch", "timing", "gain"]
+    readonly property var actions: [t("自动修正音高"), t("自动对齐节奏"), t("自动均衡力度")]
+    readonly property var issues: (view.issues || []).filter(row => row.kind === layers[currentLayer])
+    readonly property var editedTrack: controller.tracks.find(row => row.id === settingsTrack) || ({})
+    readonly property bool shortcutReady: {
+        const focus = Window.activeFocusItem
+        return visible && !(keyboard && keyboard.shortcutRecording) && (!focus || focus.cursorPosition === undefined || focus.selectedText === undefined)
+    }
+    property int currentLayer: 0
+    property int timingTool: 0
+    property int gainTool: 0
+    property int snapDivision: 16
+    property bool applyTiming: true
+    property bool applyPitch: true
+    property bool applyGain: false
+    property bool applyAll: true
+    property bool inspectAll: false
+    property bool collapsed: false
+    property real trackHeight: 175
+    property string settingsTrack: ""
     property string importRole: "vocal"
-    property string pendingProjectAction: ""
-    property url pendingProjectUrl
-    property bool exportWhole: true
-    property string exportVariant: "original"
-    property bool timelineCollapsed: false
-    property real timelinePitchHeight: Math.round(118 * theme.scale)
-    property real timelinePhraseHeight: Math.round(160 * theme.scale)
-    property bool showBatchAdvanced: false; property bool showTrackAdvanced: false
-    property url pendingDroppedScore
-    readonly property bool dropScoreDue: !view.busy && ready && String(pendingDroppedScore).length > 0
-    onDropScoreDueChanged: if (dropScoreDue) { const u = pendingDroppedScore; pendingDroppedScore = ""; Qt.callLater(() => controller.importScore(u)) }
+    property bool exportAll: true
+    property int pendingIssue: -1
+    color: theme.pageBackground ?? theme.bgBase
+    clip: true
 
     function t(text) { return quickTranslation.text(text) }
-    function stamp(seconds) {
-        const ms = Math.round(Math.abs(seconds) * 1000)
-        return (seconds < 0 ? "−" : "") + Math.floor(ms / 60000) + ":"
-            + String(Math.floor(ms / 1000) % 60).padStart(2, "0")
+    function withKey(label, action, fallback) {
+        const keys = shortcut(action, fallback)
+        return keys.length ? t(label) + " (" + keys.join(" / ") + ")" : t(label)
+    }
+    function preciseClock(seconds) {
+        const ms = Math.max(0, Math.round(seconds * 1000))
+        return Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0")
             + "." + String(ms % 1000).padStart(3, "0")
     }
-    function modeName(value) {
-        return t(value === "timing" ? "仅对齐" : value === "pitch" ? "仅修音"
-                 : value === "processed" ? "处理后" : "原声")
+    function openLyrics() {
+        lyricText.text = activeLyric.text || ""
+        lyricLanguage = activeLyric.language || view.ensembleLanguage || "zh"
+        lyricDialog.open()
     }
-    function issueCategoryLabel(cat) {
-        if (cat === "transpose") return t("整轨偏调")
-        if (cat === "octave") return t("八度偏差")
-        if (cat === "pitch_jump") return t("大跨度跳变")
-        if (cat === "pitch_large" || cat === "large_shift") return t("大幅变调")
-        if (cat === "pitch_unmatched" || cat === "unmatched") return t("未匹配谱音")
-        if (cat === "chord_overlap") return t("和弦重叠")
-        if (cat === "score_draft" || cat === "draft_score") return t("草稿谱轨")
-        if (cat === "timing" || cat === "timing_large" || cat === "timing_uncertain") return t("节奏核对")
-        return t("待核对")
+    function clock(seconds) {
+        const t = Math.max(0, seconds)
+        return Math.floor(t / 60) + ":" + (t % 60).toFixed(1).padStart(4, "0")
     }
-    function pickAudio(role) {
-        importRole = role
-        audioDialog.open()
+    function pick(role) { importRole = role; audioPicker.open() }
+    function setLayer(index) { currentLayer = index; controller.setMode(index === 0 ? "pitch" : "phrase") }
+    function runSuite() {
+        controller.processStudio([applyTiming ? "timing" : "", applyPitch ? "pitch" : "", applyGain ? "gain" : ""]
+            .filter(Boolean), applyAll ? "all" : "track")
     }
-    function handleDroppedUrls(urls) {
-        if (!urls || urls.length === 0)
-            return
-        const vocals = []
-        let scoreUrl = null
-        let projectUrl = null
-        for (let i = 0; i < urls.length; ++i) {
-            const raw = String(urls[i] || "")
-            const lower = raw.toLowerCase()
-            if (lower.endsWith(".vwachorus"))
-                projectUrl = urls[i]
-            else if (/\.(mid|midi|svp|ustx|vpr|vsqx|acep|ufdata)$/.test(lower))
-                scoreUrl = urls[i]
-            else if (/\.(wav|flac|aif|aiff|mp3|ogg|opus)$/.test(lower))
-                vocals.push(urls[i])
-        }
-        if (projectUrl) {
-            projectAction("open", projectUrl)
+    function chooseTool(index) {
+        if (currentLayer === 0) controller.setPitchTool(["note", "split", "draw"][index])
+        else if (currentLayer === 1) timingTool = index
+        else gainTool = index
+    }
+    function nextIssue() {
+        if (!issues.length) {
+            if (currentLayer === 0) controller.focusNextReviewNote()
             return
         }
-        if (vocals.length > 0) {
-            page.pendingDroppedScore = scoreUrl || ""
-            controller.importAudio("vocal", vocals)
-        } else if (scoreUrl) {
-            controller.importScore(scoreUrl)
-        }
+        const found = issues.findIndex(row => row.id === pendingIssue)
+        const row = issues[(found + 1) % issues.length]
+        pendingIssue = row.id
+        controller.focusStudioIssue(row.id)
     }
-    function runBatch(apply) {
-        const refMode = page.view.timingRefMode || (page.view.score ? "midi" : "lead")
-        controller.analyze(kind.currentValue, scope.currentValue, range.currentValue === "whole",
-                           apply, review.checked, page.view.timingStrength,
-                           refMode === "ensemble", page.view.pitchStrength, refMode)
-    }
-    function textFocus(item) {
-        for (let cursor = item; cursor; cursor = cursor.parent) {
-            if (cursor.inputMethodHints !== undefined || cursor.editText !== undefined)
-                return true
-        }
-        return false
-    }
-    function projectAction(kind, chosenUrl) {
-        if (view.dirty) {
-            pendingProjectAction = kind
-            pendingProjectUrl = chosenUrl
-            discardDialog.open()
-        } else if (kind === "new") {
-            controller.newProject(false)
-        } else {
-            controller.openProject(chosenUrl, false)
-        }
+    function scoreOptions() {
+        return [{label: t("不绑定"), value: ""}].concat((view.scoreLanes || []).map(row => ({label: row.name, value: row.id})))
     }
 
-    readonly property bool shortcutReady: page.visible && page.ready
-        && !page.textFocus(page.Window.activeFocusItem)
-        && !discardDialog.visible && !exportDialog.visible
-        && !prepScoreDialog.visible && !mixdownHandoffDialog.visible
-    readonly property bool pitchShortcutReady: shortcutReady && page.view.mode === "pitch"
-        && page.view.take.role === "vocal"
+    onReadyChanged: if (ready) Qt.callLater(() => setLayer(currentLayer))
+    Component.onCompleted: if (ready) setLayer(currentLayer)
 
-    Shortcut {
-        objectName: "chorusSpace"
-        sequence: "Space"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady
-        onActivated: page.controller.togglePlay()
-    }
-    Shortcut {
-        sequence: "F"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady
-        onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead)
-    }
-    Shortcut {
-        sequence: "L"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady
-        onActivated: page.controller.setLoop(!page.view.loop)
-    }
-    Shortcut {
-        sequence: "Left"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady && !viewportStrip.activeFocus
-        onActivated: page.controller.stepPosition(-.25)
-    }
-    Shortcut {
-        sequence: "Right"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady && !viewportStrip.activeFocus
-        onActivated: page.controller.stepPosition(.25)
-    }
-    Shortcut {
-        sequence: "Shift+Left"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady && !viewportStrip.activeFocus
-        onActivated: page.controller.stepPosition(-1.)
-    }
-    Shortcut {
-        sequence: "Shift+Right"
-        context: Qt.WindowShortcut
-        enabled: page.shortcutReady && !viewportStrip.activeFocus
-        onActivated: page.controller.stepPosition(1.)
-    }
-    Shortcut {
-        sequence: "1"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady
-        onActivated: page.controller.setPitchTool("note")
-    }
-    Shortcut {
-        sequence: "2"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && pitchLane.hasNotes
-        onActivated: page.controller.setPitchTool("split")
-    }
-    Shortcut {
-        sequence: "3"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && pitchLane.canDraw
-        onActivated: page.controller.setPitchTool("draw")
-    }
-    Shortcut {
-        sequence: "Up"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.shiftPitchNotes([], 100)
-    }
-    Shortcut {
-        sequence: "Down"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.shiftPitchNotes([], -100)
-    }
-    Shortcut {
-        sequence: "Alt+Up"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.shiftPitchNotes([], 10)
-    }
-    Shortcut {
-        sequence: "Alt+Down"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.shiftPitchNotes([], -10)
-    }
-    Shortcut {
-        sequence: "Q"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.snapPitchNotesToSemitone([])
-    }
-    Shortcut {
-        sequence: "S"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.controller.canSplitAtPlayhead
-        onActivated: page.controller.splitSelectedNoteAtPlayhead()
-    }
-    Shortcut {
-        sequence: "M"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.canMergeNotes
-        onActivated: page.controller.mergePitchNotes([])
-    }
-    Shortcut {
-        sequence: "N"
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && pitchLane.hasNotes
-        onActivated: page.controller.focusNextReviewNote()
-    }
-    Shortcut {
-        sequences: [StandardKey.Delete, "Backspace"]
-        context: Qt.WindowShortcut
-        enabled: page.pitchShortcutReady && page.view.selectedNoteCount > 0
-        onActivated: page.controller.resetPitchNotes([], false)
-    }
-    Shortcut {
-        sequences: [StandardKey.Undo]
-        context: Qt.WindowShortcut
-        enabled: page.visible && page.view.undo && !page.textFocus(page.Window.activeFocusItem)
-        onActivated: page.controller.undo()
-    }
-    Shortcut {
-        sequences: [StandardKey.Redo]
-        context: Qt.WindowShortcut
-        enabled: page.visible && page.view.redo && !page.textFocus(page.Window.activeFocusItem)
-        onActivated: page.controller.redo()
-    }
-    Shortcut {
-        sequences: [StandardKey.Save]
-        context: Qt.WindowShortcut
-        enabled: page.visible && page.ready
-        onActivated: page.view.path ? page.controller.saveProject("") : saveDialog.open()
-    }
-
-    component Caption: Text {
-        color: page.theme.muted
-        font.pixelSize: Math.round(11 * page.theme.scale)
-        textFormat: Text.PlainText
+    component Action: UiButton { theme: page.theme; font.pixelSize: 13; explainTruncation: true }
+    component Tool: Action { quiet: true; implicitHeight: 30; topPadding: 0; bottomPadding: 0 }
+    component Small: Label {
+        color: page.theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
         elide: Text.ElideRight
     }
-    component Field: TextField {
-        color: page.theme.text
-        placeholderTextColor: page.theme.muted
-        selectByMouse: true
-        font.pixelSize: Math.round(13 * page.theme.scale)
-        implicitHeight: Math.round(32 * page.theme.scale)
-        background: Rectangle {
-            color: page.theme.base
-            border.color: parent.activeFocus ? page.theme.accent : page.theme.line
-            radius: Math.round(6 * page.theme.scale)
-        }
+    component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
+    component Amount: UiSlider {
+        required property string key
+        theme: page.theme; Layout.fillWidth: true; compact: true
+        value: page.studio[key]
+        helpText: page.t(({pitch:"控制音高向目标音靠近多少。", smooth:"让音符之间的过渡更平滑。",
+            timing:"控制录音向参考拍点靠近多少。", gainTarget:"选择希望人声靠近的响度。",
+            gainSmooth:"让响度改变自然衔接。"})[key] || fieldLabel)
+        onMoved: page.controller.setStudioAmount(key, value)
     }
 
-    DropArea {
-        anchors.fill: parent
-        enabled: page.ready && !page.view.busy
-        onEntered: drag => { if (drag.hasUrls) drag.accept(Qt.CopyAction) }
-        onDropped: drop => {
-            if (drop.hasUrls && drop.urls && drop.urls.length > 0) {
-                drop.accept(Qt.CopyAction)
-                page.handleDroppedUrls(drop.urls)
-            }
-        }
+    Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: page.shortcutReady; onActivated: page.setLayer(0) }
+    Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: page.shortcutReady; onActivated: page.setLayer(1) }
+    Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: page.shortcutReady; onActivated: page.setLayer(2) }
+    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: page.visible && page.canProcess; onActivated: exportOptions.open() }
+    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
+    Shortcut { sequences: page.shortcut("chorus_tool_1", ["1"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
+    Shortcut { sequences: page.shortcut("chorus_tool_2", ["2"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
+    Shortcut { sequences: page.shortcut("chorus_tool_3", ["3"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }
+    Shortcut { sequences: page.shortcut("chorus_review", ["N"]); enabled: page.shortcutReady && page.ready; onActivated: page.nextIssue() }
+    Shortcut { sequences: page.shortcut("chorus_loop", ["L"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
+    Shortcut { sequences: page.shortcut("chorus_follow", ["F"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
+    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: page.shortcutReady && page.ready && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: page.controller.togglePlay() }
+    Shortcut {
+        sequence: "Home"
+        enabled: page.shortcutReady && page.ready && !viewportStrip.activeFocus
+        onActivated: page.controller.seek(page.view.first)
     }
+    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
+    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Math.round(10 * page.theme.scale)
-        spacing: Math.round(6 * page.theme.scale)
-
-        // 1. Unified studio header bar (wraps cleanly on narrow / high-DPI viewports)
-        GridLayout {
-            id: headerBar
-            Layout.fillWidth: true
-            columns: page.width < Math.round(1120 * page.theme.scale) ? 1 : 2
-            columnSpacing: Math.round(6 * page.theme.scale); rowSpacing: Math.round(5 * page.theme.scale)
-
+        spacing: 0
+        Rectangle {
+            Layout.fillWidth: true; Layout.preferredHeight: 44
+            color: page.theme.bgSurface
             RowLayout {
-                Layout.fillWidth: true
-                Layout.minimumWidth: Math.round(130 * page.theme.scale)
-                spacing: Math.round(6 * page.theme.scale)
-                Field {
-                    objectName: "chorusTitle"
-                    Layout.preferredWidth: Math.min(Math.round(170 * page.theme.scale), Math.max(Math.round(88 * page.theme.scale), implicitWidth + 12))
-                    Layout.preferredHeight: Math.round(30 * page.theme.scale)
-                    text: page.view.title
-                    font.pixelSize: Math.round(16 * page.theme.scale); font.weight: Font.DemiBold
-                    background: null; leftPadding: 0; rightPadding: 2
-                    Accessible.name: page.t("歌曲名称")
-                    onEditingFinished: page.controller.nameProject(text)
+                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                spacing: 7
+                UiSegmentedControl {
+                    objectName: "chorusLayerTabs"
+                    theme: page.theme
+                    labels: [page.t("音高"), page.t("节奏"), page.t("力度")]
+                    currentIndex: page.currentLayer
+                    onActivated: index => page.setLayer(index)
                 }
-                Caption {
-                    Layout.fillWidth: true
-                    visible: page.width >= 960
-                    text: page.t("修音工作台") + " · " + page.view.count + page.t("轨")
-                        + (page.view.score ? " · " + page.view.score + (!page.view.scoreConfirmed ? " (" + page.t("草稿") + ")" : "") : "")
-                        + (page.view.dirty ? " · " + page.t("未保存") : "")
+                Action {
+                    leadingGlyph: "plus"; trailingGlyph: "chevron_down"
+                    text: page.t("导入")
+                    enabled: !page.view.busy
+                    onClicked: imports.open()
+                    UiMenu {
+                        id: imports
+                        theme: page.theme; y: parent.height + 4
+                        MenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
+                        MenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
+                        MenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
+                        MenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
+                        MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: page.controller.importPreparedSong() }
+                        MenuSeparator {}
+                        MenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
+                        MenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
+                    }
                 }
-            }
-
-            Flow {
-                Layout.fillWidth: headerBar.columns === 1
-                Layout.alignment: headerBar.columns === 1 ? Qt.AlignLeft : Qt.AlignRight
-                spacing: Math.round(6 * page.theme.scale)
-                Rectangle {
-                    radius: Math.round(7 * page.theme.scale); color: page.theme.raised; border.color: page.theme.line
-                    implicitWidth: modeRow.implicitWidth + 4; implicitHeight: modeRow.implicitHeight + 4
-                    RowLayout {
-                        id: modeRow
-                        anchors.fill: parent; anchors.margins: 2; spacing: 2
-                        Repeater {
-                            model: [{id: "all", label: page.t("全曲"), icon: "waveform"},
-                                    {id: "phrase", label: page.t("唱段对齐"), icon: "align_tracks"},
-                                    {id: "pitch", label: page.t("音高精修"), icon: "pitch_curve"}]
-                            UiButton {
-                                required property var modelData
-                                objectName: "chorusMode-" + modelData.id
-                                theme: page.theme; implicitHeight: Math.round(28 * page.theme.scale)
-                                leftPadding: Math.round(9 * page.theme.scale); rightPadding: leftPadding
-                                text: modelData.label; leadingGlyph: modelData.icon; leadingIconSize: 14
-                                selected: page.view.mode === modelData.id; quiet: !selected; enabled: page.ready
-                                onClicked: {
-                                    page.controller.setMode(modelData.id)
-                                    if (modelData.id === "all") page.controller.inspectorSection("batch")
-                                    else if (modelData.id === "phrase") page.controller.inspectorSection("phrase")
+                RowLayout {
+                    spacing: 2
+                    Action {
+                        text: page.t("一键全套处理")
+                        enabled: page.canProcess && (page.applyTiming || page.applyPitch || page.applyGain)
+                        onClicked: page.runSuite()
+                    }
+                    Tool {
+                        glyph: "chevron_down"; text: page.t("选择处理项目和范围")
+                        enabled: page.canProcess
+                        onClicked: scope.open()
+                        Popup {
+                            id: scope
+                            y: parent.height + 4; width: 264; padding: 12
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            background: UiCard { theme: page.theme }
+                            contentItem: ColumnLayout {
+                                spacing: 6
+                                UiCheckBox { theme: page.theme; text: page.actions[1]; checked: page.applyTiming; onToggled: page.applyTiming = checked }
+                                UiCheckBox { theme: page.theme; text: page.actions[0]; checked: page.applyPitch; onToggled: page.applyPitch = checked }
+                                UiCheckBox { theme: page.theme; text: page.actions[2]; checked: page.applyGain; onToggled: page.applyGain = checked }
+                                UiDivider { theme: page.theme; Layout.fillWidth: true }
+                                UiSegmentedControl {
+                                    theme: page.theme; Layout.fillWidth: true
+                                    labels: [page.t("仅当前轨"), page.t("全部人声轨")]
+                                    currentIndex: page.applyAll ? 1 : 0
+                                    onActivated: index => page.applyAll = index === 1
                                 }
                             }
                         }
                     }
                 }
-                UiButton {
-                    objectName: "chorusConfirmScore"; theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale)
-                    visible: !!page.view.score && !page.view.scoreConfirmed
-                    text: page.t("确认乐谱"); enabled: !page.view.busy
-                    onClicked: page.controller.confirmScore(true)
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "chorusSendMixdown"
+                    text: page.t("送入混音"); trailingGlyph: "arrow_right"
+                    enabled: page.studio.enabledVocals > 0 && !page.view.busy
+                    onClicked: page.controller.sendStudioMix()
                 }
-                UiButton {
-                    objectName: "chorusImportMenu"; theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale)
-                    text: "+ " + page.t("导入") + " ▾"; enabled: !page.view.busy
-                    onClicked: importMenu.popup()
-                    UiMenu {
-                        id: importMenu; theme: page.theme
-                        MenuItem { objectName: "chorusImportVocal"; text: page.t("导入干声…"); onTriggered: page.pickAudio("vocal") }
-                        MenuItem { text: page.t("导入导唱…"); onTriggered: page.pickAudio("guide") }
-                        MenuItem { text: page.t("导入伴奏…"); onTriggered: page.pickAudio("backing") }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("导入乐谱 / 歌声工程…"); onTriggered: scoreDialog.open() }
-                        MenuItem {
-                            objectName: "chorusImportPrepScore"; text: page.t("从准备任务导入谱轨…")
-                            onTriggered: { page.controller.refreshPreparationScores(); prepScoreDialog.open() }
-                        }
-                    }
-                }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale); quiet: true
-                    text: page.t("工程") + " ▾"; enabled: !page.view.busy
-                    onClicked: projectMenu.popup()
-                    UiMenu {
-                        id: projectMenu; theme: page.theme
-                        MenuItem { text: page.t("新建工程"); onTriggered: page.projectAction("new", "") }
-                        MenuItem { text: page.t("打开工程…"); onTriggered: openDialog.open() }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("保存工程 (Ctrl+S)"); enabled: page.ready
-                            onTriggered: page.view.path ? page.controller.saveProject("") : saveDialog.open() }
-                        MenuItem { text: page.t("另存为…"); enabled: page.ready; onTriggered: saveDialog.open() }
-                    }
-                }
-                UiButton {
-                    objectName: "chorusSendToMixdown"; theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale)
-                    text: page.t("送入混音"); leadingGlyph: "nav_mixdown"; leadingIconSize: 14
-                    enabled: !page.view.busy && page.view.vocals > 0
-                    ToolTip.visible: hovered; ToolTip.text: page.t("渲染当前修音分轨并直接送入简易混音（最多支持 16 路独立人声）")
-                    onClicked: mixdownHandoffDialog.open()
-                }
-                UiButton {
-                    objectName: "chorusExport"; theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale)
-                    text: page.t("分轨导出"); leadingGlyph: "export_file"; leadingIconSize: 14
-                    primary: true; enabled: !page.view.busy && page.view.vocals > 0
-                    onClicked: exportDialog.open()
-                }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(30 * page.theme.scale)
-                    text: page.t("面板"); selected: page.view.inspector; quiet: !selected
-                    disclosure: page.view.inspector ? 1 : 0
-                    ToolTip.visible: hovered; ToolTip.text: page.t("展开或收起右侧编辑与自动处理面板")
-                    onClicked: page.controller.toggleInspector()
+                Action {
+                    objectName: "chorusExport"
+                    text: page.t("导出修后分轨 WAV"); primary: true
+                    enabled: page.canProcess
+                    helpText: page.withKey("导出修后分轨 WAV", "chorus_export", ["Ctrl+E"])
+                    onClicked: exportOptions.open()
                 }
             }
         }
-
-        // 2a. Magnetic Drag-and-Drop Launch Stage when no tracks are loaded yet
-        UiDropStage {
-            id: emptyDropStage
-            objectName: "chorusDropStage"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        UiDivider { theme: page.theme; Layout.fillWidth: true }
+        Item {
+            Layout.fillWidth: true; Layout.fillHeight: true
             visible: !page.ready
-            theme: page.theme
-            iconGlyph: "nav_chorus"
-            title: page.t("开始你的合唱与人声精修")
-            subtitle: page.t("直接拖入人声干声、MIDI / 调音工程或 .vwachorus 工程文件；支持背景 MIDI 参照、自动对齐节奏与防电音自然修音。")
-            dropHint: page.t("松开鼠标以导入人声或工程")
-            formatTags: ["WAV / FLAC / MP3", "MIDI / SVP / USTX", ".vwachorus"]
-            primaryText: page.t("导入干声…")
-            primaryIcon: "plus"
-            primaryEnabled: !page.view.busy
-            secondaryText: page.t("打开工程…")
-            secondaryIcon: "folder"
-            secondaryEnabled: !page.view.busy
-            tertiaryText: page.t("导入 MIDI 谱轨…")
-            tertiaryIcon: "music_note"
-            tertiaryEnabled: !page.view.busy
-            onPrimaryClicked: page.pickAudio("vocal")
-            onSecondaryClicked: openDialog.open()
-            onTertiaryClicked: scoreDialog.open()
-            onFilesDropped: urls => page.handleDroppedUrls(urls)
+            UiEmptyState {
+                anchors.centerIn: parent
+                width: Math.min(440, parent.width - 24)
+                theme: page.theme; glyph: "nav_chorus"
+                title: page.t("先放入一条人声干声")
+                detail: page.t("可一次放入多条分轨。准备好的主唱、和声和伴奏也可从当前歌曲带入。")
+                actionText: page.t("导入人声干声 WAV…")
+                onTriggered: page.pick("vocal")
+            }
+            DropArea {
+                anchors.fill: parent
+                onDropped: drop => { if (drop.hasUrls) page.controller.importAudio("vocal", drop.urls) }
+            }
         }
 
-        // 2b. Main workspace (Left multi-track + detail editor | Right inspector)
         RowLayout {
-            id: workspaceArea
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
             visible: page.ready
-            spacing: Math.round(8 * page.theme.scale)
-
             ColumnLayout {
-                id: canvasColumn
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.fillHeight: true
-                spacing: 4
-                readonly property int laneHeaderWidth: Math.round((width < 690 ? 126 : 169) * page.theme.scale)
-
+                id: workspace
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
+                readonly property int gutter: width < 690 ? 154 : 192
                 ChorusTimeline {
-                    id: timeline
-                    theme: page.theme
-                    controller: page.controller
-                    view: page.view
-                    customHeaderWidth: canvasColumn.laneHeaderWidth
-                    visible: page.view.mode === "all" || !page.timelineCollapsed || !page.ready
-                    Layout.fillWidth: true
-                    Layout.fillHeight: page.view.mode === "all" || !page.ready
-                    Layout.minimumHeight: visible ? Math.round((page.view.mode === "all" ? 140 : 88) * page.theme.scale) : 0
-                    Layout.preferredHeight: {
-                        if (!visible)
-                            return 0
-                        if (page.view.mode === "all" || !page.ready)
-                            return Math.round(240 * page.theme.scale)
-                        const raw = page.view.mode === "pitch" ? page.timelinePitchHeight : page.timelinePhraseHeight
-                        return Math.round(Math.max(88 * page.theme.scale,
-                            Math.min(Math.max(120, workspaceArea.height * .52), raw)))
+                    id: overview
+                    theme: page.theme; controller: page.controller; view: page.view
+                    customHeaderWidth: workspace.gutter
+                    Layout.fillWidth: true; Layout.preferredHeight: page.trackHeight
+                    visible: !page.collapsed
+                    onTrackSettingsRequested: (id, target) => {
+                        page.settingsTrack = id
+                        trackSettings.x = Math.min(page.width - trackSettings.width - 8, target.mapToItem(page, 0, 0).x)
+                        trackSettings.y = target.mapToItem(page, 0, target.height + 3).y
+                        trackSettings.open()
                     }
-                    onTakeSelected: page.forceActiveFocus()
-                    onPhraseSelected: page.controller.inspectorSection("phrase")
                 }
-
-                // Draggable divider between multi-track timeline and detail editor
+                Flickable {
+                    visible: page.collapsed
+                    Layout.fillWidth: true; Layout.preferredHeight: 32
+                    contentWidth: trackTags.implicitWidth; clip: true
+                    Row {
+                        id: trackTags
+                        spacing: 4
+                        Repeater {
+                            model: page.controller.tracks
+                            delegate: Tool {
+                                required property var modelData
+                                text: modelData.name; selected: modelData.id === page.view.selected
+                                onClicked: page.controller.selectTrack(modelData.id)
+                            }
+                        }
+                    }
+                }
                 Item {
-                    id: detailSplitter
                     objectName: "chorusDetailSplitter"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(6 * page.theme.scale)
-                    visible: page.view.mode !== "all" && page.ready && !page.timelineCollapsed
+                    Layout.fillWidth: true; Layout.preferredHeight: 6
                     Rectangle {
                         anchors.centerIn: parent
-                        width: Math.round(42 * page.theme.scale)
-                        height: Math.round(2 * page.theme.scale)
-                        radius: 1
-                        color: splitterDrag.containsMouse || splitterDrag.pressed
-                            ? page.theme.accent : page.theme.line
+                        width: 42; height: 2; radius: 1
+                        color: divider.hovered ? page.theme.accent : page.theme.line
                     }
-                    MouseArea {
-                        id: splitterDrag
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.SplitVCursor
-                        property real startGlobalY: 0
-                        property real startHeight: 120
-                        onPressed: mouse => {
-                            startGlobalY = mapToGlobal(0, mouse.y).y
-                            startHeight = timeline.height
+                    HoverHandler { id: divider; cursorShape: Qt.SplitVCursor }
+                    ToolTip.visible: divider.hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: page.t("拖动调整轨道区高度，双击折叠或展开。")
+                    TapHandler { onDoubleTapped: page.collapsed = !page.collapsed }
+                    DragHandler {
+                        id: stretch
+                        target: null; xAxis.enabled: false
+                        property real baseHeight: 0
+                        onActiveChanged: if (active) baseHeight = page.trackHeight
+                        onActiveTranslationChanged: if (active) {
+                            page.collapsed = false
+                            page.trackHeight = Math.max(92, Math.min(workspace.height * .54, baseHeight + activeTranslation.y))
                         }
-                        onPositionChanged: mouse => {
-                            if (!pressed)
-                                return
-                            const dy = mapToGlobal(0, mouse.y).y - startGlobalY
-                            const clamped = Math.max(88 * page.theme.scale,
-                                Math.min(Math.max(140, workspaceArea.height * .52), startHeight + dy))
-                            if (page.view.mode === "pitch")
-                                page.timelinePitchHeight = clamped
-                            else
-                                page.timelinePhraseHeight = clamped
-                        }
-                        onDoubleClicked: page.timelineCollapsed = true
                     }
                 }
 
-                // Responsive contextual toolbar for detail editor (wraps cleanly without pushing right inspector)
-                Flow {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    visible: page.view.mode !== "all" && page.ready
-                    spacing: Math.round(4 * page.theme.scale)
-
-                    // Quick vocal track switcher (keeps switching instant even when timeline is collapsed)
-                    UiComboBox {
-                        id: quickTrackPicker
-                        theme: page.theme
-                        visible: page.controller.tracks.filter(row => row.role === "vocal").length > 1
-                        width: Math.round(126 * page.theme.scale)
-                        height: Math.round(28 * page.theme.scale)
-                        fieldLabel: page.t("当前修音轨")
-                        model: page.controller.tracks.filter(row => row.role !== "backing")
-                            .map(row => ({label: row.name, value: row.id}))
-                        currentIndex: Math.max(0, indexOfValue(page.view.selected))
-                        onActivated: page.controller.selectTrack(currentValue)
-                    }
-
-                    // Pitch-mode compact single-row controls
-                    Rectangle {
-                        visible: page.view.mode === "pitch"
-                        radius: Math.round(6 * page.theme.scale)
-                        color: page.theme.raised
-                        border.color: page.theme.line
-                        implicitWidth: pitchToolRow.implicitWidth + 4
-                        implicitHeight: pitchToolRow.implicitHeight + 4
-                        RowLayout {
-                            id: pitchToolRow
-                            anchors.centerIn: parent
-                            spacing: 2
-                            UiButton {
-                                objectName: "chorusNoteMode"
-                                theme: page.theme
-                                implicitHeight: Math.round(25 * page.theme.scale)
-                                leftPadding: Math.round(8 * page.theme.scale)
-                                rightPadding: leftPadding
-                                text: page.t("音符")
-                                quiet: !selected
-                                selected: page.view.pitchTool === "note"
-                                ToolTip.visible: hovered
-                                ToolTip.text: page.t("拖动调音高 · 双击对齐半音 · 右键菜单 (1)")
-                                onClicked: page.controller.setPitchTool("note")
-                            }
-                            UiButton {
-                                objectName: "chorusSplitMode"
-                                theme: page.theme
-                                implicitHeight: Math.round(25 * page.theme.scale)
-                                leftPadding: Math.round(8 * page.theme.scale)
-                                rightPadding: leftPadding
-                                text: page.t("拆分")
-                                quiet: !selected
-                                selected: page.view.pitchTool === "split"
-                                enabled: pitchLane.hasNotes && page.view.take.role === "vocal"
-                                ToolTip.visible: hovered
-                                ToolTip.text: page.t("点击音符拆分为两段 (2)")
-                                onClicked: page.controller.setPitchTool(page.view.pitchTool === "split" ? "note" : "split")
-                            }
-                            UiButton {
-                                objectName: "chorusDrawMode"
-                                theme: page.theme
-                                implicitHeight: Math.round(25 * page.theme.scale)
-                                leftPadding: Math.round(8 * page.theme.scale)
-                                rightPadding: leftPadding
-                                text: page.t("画线")
-                                quiet: !selected
-                                selected: pitchLane.drawing
-                                enabled: pitchLane.canDraw
-                                ToolTip.visible: hovered
-                                ToolTip.text: page.t("手绘连续音高曲线 (3)")
-                                onClicked: page.controller.setPitchTool(pitchLane.drawing ? "note" : "draw")
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 36
+                    color: page.theme.bgSurface
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 2
+                        Tool {
+                            glyph: "undo"; text: page.t("撤销")
+                            enabled: page.view.undo && !page.view.busy
+                            helpText: page.withKey("撤销", "chorus_undo", ["Ctrl+Z"])
+                            onClicked: page.controller.undo()
+                        }
+                        Tool {
+                            glyph: "redo"; text: page.t("重做")
+                            enabled: page.view.redo && !page.view.busy
+                            helpText: page.withKey("重做", "chorus_redo", ["Ctrl+Y"])
+                            onClicked: page.controller.redo()
+                        }
+                        Repeater {
+                            model: page.currentLayer === 0 ? ["音符", "拆分", "画线"]
+                                : page.currentLayer === 1 ? ["移锚点", "加锚点", "局部拉伸"]
+                                : ["选区增益", "画力度线", "还原"]
+                            delegate: Tool {
+                                required property int index
+                                required property string modelData
+                                text: page.t(modelData)
+                                helpText: page.withKey(modelData, "chorus_tool_" + (index + 1), [String(index + 1)])
+                                selected: page.currentLayer === 0 ? (page.view.pitchTool || "note") === ["note","split","draw"][index]
+                                    : (page.currentLayer === 1 ? page.timingTool : page.gainTool) === index
+                                enabled: page.canProcess && page.view.take.role === "vocal"
+                                onClicked: page.chooseTool(index)
                             }
                         }
-                    }
-
-                    UiButton {
-                        objectName: "chorusExtractPitch"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        primary: true
-                        visible: page.view.mode === "pitch" && !pitchLane.canDraw
-                        enabled: page.view.take.role === "vocal" && !page.view.busy
-                        text: page.t("提取本轨音高")
-                        onClicked: page.controller.analyze("pitch", "track", false, false, false, page.view.pitchStrength)
-                    }
-
-                    // Contextual note actions (only shown when notes are selected)
-                    UiButton {
-                        objectName: "chorusSnapSemitone"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && page.view.selectedNoteCount > 0
-                        enabled: page.view.take.role === "vocal"
-                        text: page.t("对齐半音")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("将选中音符对齐到最近半音 (Q) · ↑↓键调音高")
-                        onClicked: page.controller.snapPitchNotesToSemitone([])
-                    }
-                    UiButton {
-                        objectName: "chorusSnapScore"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && page.view.selectedNoteCount > 0
-                            && !!page.view.score && !!page.view.take.scoreLane
-                        enabled: page.view.take.role === "vocal"
-                        text: page.t("对齐 MIDI")
-                        leadingGlyph: "music_note"
-                        leadingIconSize: 13
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("将选中音符直接对齐到对应背景 MIDI 音高")
-                        onClicked: page.controller.snapPitchNotesToScore([])
-                    }
-                    UiButton {
-                        objectName: "chorusMergeNotes"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && page.view.canMergeNotes
-                        enabled: page.view.take.role === "vocal"
-                        text: page.t("合并")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("合并选中的相邻音符 (M)")
-                        onClicked: page.controller.mergePitchNotes([])
-                    }
-                    UiButton {
-                        objectName: "chorusLoopNotes"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && page.view.selectedNoteCount > 0
-                        text: page.t("试听")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("循环试听选中音符")
-                        onClicked: page.controller.loopSelectedNotes()
-                    }
-                    UiButton {
-                        objectName: "chorusResetNotes"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && page.view.selectedNoteCount > 0
-                        enabled: page.view.take.role === "vocal"
-                        text: page.t("还原")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("还原选中音符 (Del)")
-                        onClicked: page.controller.resetPitchNotes([], false)
-                    }
-
-                    // Idle pitch controls (when no notes selected)
-                    UiButton {
-                        objectName: "chorusPitchSnap"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        text: page.t("吸附半音")
-                        quiet: !selected
-                        selected: page.view.pitchSnap
-                        visible: page.view.mode === "pitch" && pitchLane.canDraw && page.view.selectedNoteCount === 0
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("拖动音符吸附到半音，按住 Alt 可细调音分")
-                        onClicked: page.controller.setPitchSnap(!page.view.pitchSnap)
-                    }
-                    UiButton {
-                        objectName: "chorusSplitAtPlayhead"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && pitchLane.hasNotes
-                            && page.controller.canSplitAtPlayhead && page.view.selectedNoteCount === 0
-                        enabled: page.view.take.role === "vocal"
-                        text: page.t("播放头拆分")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("在播放头位置拆分音符 (S)")
-                        onClicked: page.controller.splitSelectedNoteAtPlayhead()
-                    }
-
-                    // Single-track MIDI reference & one-click MIDI auto-tune controls
-                    UiButton {
-                        objectName: "chorusImportMidiQuick"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && !page.view.score && page.view.selectedNoteCount === 0
-                        enabled: !page.view.busy
-                        text: page.t("导入 MIDI")
-                        leadingGlyph: "music_note"
-                        leadingIconSize: 13
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("导入 MIDI 或调音工程作为背景音高参照并自动修音")
-                        onClicked: scoreDialog.open()
-                    }
-                    UiButton {
-                        objectName: "chorusScoreBackground"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        visible: page.view.mode === "pitch" && !!page.view.score && page.view.selectedNoteCount === 0
-                        quiet: !selected
-                        selected: page.view.showScoreBackground
-                        text: page.t("背景 MIDI")
-                        leadingGlyph: "music_note"
-                        leadingIconSize: 13
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("显示或隐藏钢琴卷帘中的绿色虚框 MIDI 参照音符")
-                        onClicked: page.controller.setShowScoreBackground(!page.view.showScoreBackground)
-                    }
-                    UiButton {
-                        objectName: "chorusMidiAudition"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        visible: page.view.mode === "pitch" && !!page.view.score && page.view.selectedNoteCount === 0
-                        quiet: !selected
-                        selected: page.view.midiAudition
-                        text: page.t("听 MIDI")
-                        leadingGlyph: "headphones"
-                        leadingIconSize: 13
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("试听时叠放轻柔的背景 MIDI 导音（-14 dB，仅试听不写入导出分轨）")
-                        onClicked: page.controller.setMidiAudition(!page.view.midiAudition)
-                    }
-                    UiButton {
-                        objectName: "chorusAutoTuneScore"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        visible: page.view.mode === "pitch" && !!page.view.score && page.view.selectedNoteCount === 0
-                        enabled: page.view.take.role === "vocal" && !page.view.busy
-                        primary: true
-                        text: page.t("对照 MIDI 修音")
-                        leadingGlyph: "pitch_curve"
-                        leadingIconSize: 13
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.t("自动对齐 MIDI 起点与八度，并对照背景 MIDI 修整本轨音准（含和声保护与防电音保护）")
-                        onClicked: page.controller.autoTuneToScore("track", "pitch")
-                    }
-                    UiButton {
-                        objectName: "chorusMidiMenu"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch" && !!page.view.score && page.view.selectedNoteCount === 0
-                        enabled: !page.view.busy
-                        text: "MIDI ▾"
-                        onClicked: midiQuickMenu.popup()
-                        UiMenu {
-                            id: midiQuickMenu
-                            theme: page.theme
-                            MenuItem {
-                                text: page.t("对照 MIDI 对齐节奏 + 修音（本轨）")
-                                enabled: page.view.take.role === "vocal" && !page.view.busy
-                                onTriggered: page.controller.autoTuneToScore("track", "both")
-                            }
-                            MenuItem {
-                                text: page.t("仅对照 MIDI 对齐节奏（本轨）")
-                                enabled: page.view.take.role === "vocal" && !page.view.busy
-                                onTriggered: page.controller.autoTuneToScore("track", "timing")
-                            }
-                            MenuItem {
-                                text: page.t("对照 MIDI 批量修全组人声（仅音高）")
-                                enabled: page.view.vocals > 0 && !page.view.busy
-                                onTriggered: page.controller.autoTuneToScore("all", "pitch")
-                            }
-                            MenuItem {
-                                text: page.t("对照 MIDI 批量对齐节奏 + 修全组人声")
-                                enabled: page.view.vocals > 0 && !page.view.busy
-                                onTriggered: page.controller.autoTuneToScore("all", "both")
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                text: page.t("自动对齐 MIDI 起点与八度")
-                                enabled: page.view.vocals > 0 && !page.view.busy
-                                onTriggered: page.controller.autoAlignScore()
-                            }
-                            MenuItem {
-                                text: page.t("定位下一处高风险/待核对音符 (N)")
-                                enabled: pitchLane.hasNotes
-                                onTriggered: page.controller.focusNextReviewNote()
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                enabled: false
-                                text: page.t("当前偏移") + " " + (page.view.scoreOffset >= 0 ? "+" : "")
-                                    + Number(page.view.scoreOffset || 0).toFixed(2) + " s · "
-                                    + page.t("八度") + " " + ((page.view.take.scoreOctave || 0) >= 0 ? "+" : "")
-                                    + (page.view.take.scoreOctave || 0) + " st"
-                            }
-                            MenuItem {
-                                text: ((page.view.take.scoreOctave || 0) === -12 ? "✓ " : "") + page.t("低八度 (-12 半音 · 常用男声)")
-                                enabled: !!page.view.take.id
-                                onTriggered: page.controller.setTrackScoreOctave(page.view.selected, -12)
-                            }
-                            MenuItem {
-                                text: ((page.view.take.scoreOctave || 0) === 0 ? "✓ " : "") + page.t("原八度 (0 半音)")
-                                enabled: !!page.view.take.id
-                                onTriggered: page.controller.setTrackScoreOctave(page.view.selected, 0)
-                            }
-                            MenuItem {
-                                text: ((page.view.take.scoreOctave || 0) === 12 ? "✓ " : "") + page.t("高八度 (+12 半音)")
-                                enabled: !!page.view.take.id
-                                onTriggered: page.controller.setTrackScoreOctave(page.view.selected, 12)
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                text: page.t("MIDI 提前 100 ms")
-                                onTriggered: page.controller.offsetScore(Number(page.view.scoreOffset || 0) - 0.1)
-                            }
-                            MenuItem {
-                                text: page.t("MIDI 提前 20 ms")
-                                onTriggered: page.controller.offsetScore(Number(page.view.scoreOffset || 0) - 0.02)
-                            }
-                            MenuItem {
-                                text: page.t("MIDI 延后 20 ms")
-                                onTriggered: page.controller.offsetScore(Number(page.view.scoreOffset || 0) + 0.02)
-                            }
-                            MenuItem {
-                                text: page.t("MIDI 延后 100 ms")
-                                onTriggered: page.controller.offsetScore(Number(page.view.scoreOffset || 0) + 0.1)
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                text: page.t("更换 MIDI / 调音工程…")
-                                onTriggered: scoreDialog.open()
+                        UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
+                        Tool {
+                            text: page.t("吸附"); trailingGlyph: "chevron_down"
+                            selected: page.snapDivision > 0
+                            onClicked: snap.open()
+                            UiMenu {
+                                id: snap
+                                theme: page.theme; y: parent.height + 3
+                                Repeater {
+                                    model: [4, 8, 16, 0]
+                                    delegate: MenuItem {
+                                        required property int modelData
+                                        text: modelData ? "1/" + modelData : page.t("关闭吸附")
+                                        checked: modelData === page.snapDivision; checkable: true
+                                        onTriggered: {
+                                            page.snapDivision = modelData
+                                            page.controller.setPitchSnap(modelData > 0)
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    // Phrase-mode compact inline hints & quick actions
-                    Caption {
-                        visible: page.view.mode === "phrase"
-                        text: (page.view.take.name || page.t("选中音轨"))
-                            + (page.view.reference.name ? "  ⇄  " + page.view.reference.name : "")
-                            + "  ·  " + page.t("拖动下方波形或菱形锚点对齐")
-                    }
-
-                    // Clickable color-coded review issue badge pill (jumps straight to review list & first issue)
-                    Rectangle {
-                        objectName: "chorusReviewBadge"
-                        readonly property bool hasHigh: (page.view.highIssueCount || 0) > 0
-                        visible: (page.view.issues || []).length > 0
-                        radius: Math.round(5 * page.theme.scale)
-                        color: page.theme.raised
-                        border.color: hasHigh ? page.theme.error : page.theme.attention
-                        border.width: 1.5
-                        implicitWidth: revBadgeRow.implicitWidth + 14
-                        implicitHeight: Math.round(24 * page.theme.scale)
-                        Row {
-                            id: revBadgeRow
-                            anchors.centerIn: parent
-                            spacing: 5
-                            Rectangle {
-                                width: 7
-                                height: 7
-                                radius: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: parent.parent.hasHigh ? page.theme.error : page.theme.attention
-                            }
-                            Text {
-                                color: parent.parent.hasHigh ? page.theme.error : page.theme.attention
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                text: page.t("待核对") + " " + (page.view.issues || []).length
+                        Tool {
+                            text: page.t("参考 MIDI"); trailingGlyph: "chevron_down"
+                            selected: page.view.showScoreBackground && !!page.view.score
+                            onClicked: scoreMenu.open()
+                            UiMenu {
+                                id: scoreMenu
+                                theme: page.theme; y: parent.height + 3
+                                MenuItem {
+                                    text: page.t("显示参考谱")
+                                    enabled: !!page.view.score
+                                    checkable: true; checked: page.view.showScoreBackground
+                                    onTriggered: page.controller.setShowScoreBackground(checked)
+                                }
+                                Repeater {
+                                    model: page.scoreOptions()
+                                    delegate: MenuItem {
+                                        required property var modelData
+                                        text: modelData.label
+                                        enabled: !!page.view.take.id && !!page.view.score
+                                        checkable: true; checked: modelData.value === page.view.take.scoreLane
+                                        onTriggered: page.controller.bindScore(page.view.take.id, modelData.value)
+                                    }
+                                }
+                                MenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
                             }
                         }
-                        ToolTip.visible: revBadgeMouse.containsMouse
-                        ToolTip.text: page.t("点击打开右侧待核对清单并跳转到下一处待核对位置 (N)")
-                        MouseArea {
-                            id: revBadgeMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (!page.view.inspector)
-                                    page.controller.toggleInspector()
-                                page.controller.inspectorSection("batch")
-                                page.controller.focusNextReviewNote()
-                            }
+                        Tool {
+                            text: page.t("听 MIDI")
+                            selected: page.view.midiAudition
+                            enabled: !!page.view.score
+                            onClicked: page.controller.setMidiAudition(!page.view.midiAudition)
                         }
-                    }
-
-                    // Subtle wet/reverb vocal input warning badge
-                    Rectangle {
-                        objectName: "chorusWetWarning"
-                        visible: !!page.view.take.wetWarning
-                        radius: Math.round(5 * page.theme.scale)
-                        color: page.theme.raised
-                        border.color: page.theme.attention
-                        implicitWidth: wetWarnText.implicitWidth + 14
-                        implicitHeight: Math.round(24 * page.theme.scale)
-                        Text {
-                            id: wetWarnText
-                            anchors.centerIn: parent
-                            color: page.theme.attention
-                            font.pixelSize: Math.round(11 * page.theme.scale)
-                            text: page.t("含混响湿声 · 建议用纯干声")
+                        Item { Layout.fillWidth: true }
+                        Tool {
+                            text: page.t("待核对") + " (" + page.issues.length + ")"
+                            helpText: page.withKey("跳到下一处待核对", "chorus_review", ["N"])
+                            enabled: page.issues.length > 0
+                            onClicked: page.nextIssue()
                         }
-                        ToolTip.visible: wetWarnHover.hovered
-                        ToolTip.text: page.t("检测到当前人声立体声侧频能量较高（Side/Mid "
-                            + Number(page.view.take.sideMidDb || -120).toFixed(1)
-                            + " dB），可能已带混响，修音容易产生空洞感，建议导入未加效果的纯干声。")
-                        HoverHandler { id: wetWarnHover }
-                    }
-
-                    UiButton {
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: true
-                        visible: page.view.mode === "pitch"
-                        text: page.t("更多") + " ▾"
-                        onClicked: pitchMoreMenu.popup()
-                        UiMenu {
-                            id: pitchMoreMenu
-                            theme: page.theme
-                            MenuItem {
-                                text: page.view.pitchSnap ? page.t("✓ 拖动吸附半音") : page.t("拖动吸附半音")
-                                onTriggered: page.controller.setPitchSnap(!page.view.pitchSnap)
-                            }
-                            MenuItem {
-                                text: page.t("在播放头拆分音符 (S)")
-                                enabled: page.controller.canSplitAtPlayhead && page.view.take.role === "vocal"
-                                onTriggered: page.controller.splitSelectedNoteAtPlayhead()
-                            }
-                            MenuItem {
-                                text: page.t("保留所选音符原音（锁定）")
-                                enabled: page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
-                                onTriggered: page.controller.resetPitchNotes([], true)
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                text: page.t("还原选区全部修音")
-                                enabled: page.view.take.role === "vocal" && page.view.rangeLast > page.view.rangeFirst
-                                onTriggered: page.controller.clearSelectionEdits("pitch")
-                            }
-                            MenuItem {
-                                text: page.t("自动适配纵轴音域")
-                                onTriggered: pitchLane.resetPitchRange()
-                            }
-                            MenuSeparator {}
-                            MenuItem {
-                                enabled: false
-                                text: page.t("虚线原声 · 实线渲染")
-                                    + (pitchLane.hasScoreNotes ? " · " + page.t("虚框谱音") : "")
-                            }
-                        }
-                    }
-
-                    UiButton {
-                        objectName: "chorusFocusDetail"
-                        theme: page.theme
-                        implicitHeight: Math.round(28 * page.theme.scale)
-                        quiet: !selected
-                        selected: page.timelineCollapsed
-                        text: page.timelineCollapsed ? page.t("展开多轨") : page.t("专注视图")
-                        ToolTip.visible: hovered
-                        ToolTip.text: page.timelineCollapsed
-                            ? page.t("显示上方多轨总览")
-                            : page.t("收起上方多轨总览，最大化细节编辑区")
-                        onClicked: page.timelineCollapsed = !page.timelineCollapsed
                     }
                 }
-
-                // Detail editors now get full remaining vertical space!
                 ChorusPitchLane {
-                    id: pitchLane
-                    theme: page.theme
-                    controller: page.controller
-                    view: page.view
-                    headerWidth: canvasColumn.laneHeaderWidth
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: Math.round(220 * page.theme.scale)
-                    visible: page.view.mode === "pitch" && page.ready
+                    id: pitch
+                    visible: page.currentLayer === 0
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    theme: page.theme; controller: page.controller; view: page.view
+                    headerWidth: 58
+                    showPlayhead: true
+                    enableAudioTransport: true
+                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
+                    externalSnap: page.snapDivision
+                    transportEnabled: page.shortcutReady && activeFocus
+                    undoKeys: page.shortcut("chorus_undo", ["Ctrl+Z"])
+                    redoKeys: page.shortcut("chorus_redo", ["Ctrl+Y"])
+                    findKeys: page.shortcut("chorus_find", ["Ctrl+F"])
+                    deleteKeys: page.shortcut("chorus_delete", ["Del", "Backspace"])
+                    undoEnabled: page.shortcutReady && activeFocus && page.view.undo
+                    redoEnabled: page.shortcutReady && activeFocus && page.view.redo
+                    deleteEnabled: page.shortcutReady && page.view.selectedNoteCount > 0
+                    escapeEnabled: deleteEnabled
+                    findEnabled: page.shortcutReady && visible
+                    onUndoRequested: page.controller.undo()
+                    onRedoRequested: page.controller.redo()
+                    onDeleteRequested: page.controller.resetPitchNotes([], false)
+                    onTransportRequested: page.controller.togglePlay()
+                    onEscapeRequested: cancelPitchSelection()
                 }
                 ChorusPairLane {
-                    id: pairLane
-                    theme: page.theme
-                    controller: page.controller
-                    view: page.view
-                    headerWidth: canvasColumn.laneHeaderWidth
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: Math.round(180 * page.theme.scale)
-                    visible: page.view.mode === "phrase" && page.ready
+                    visible: page.currentLayer === 1
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    theme: page.theme; controller: page.controller; view: page.view
+                    headerWidth: 110
+                    studioTool: page.timingTool
+                    studioGrid: page.snapDivision
                 }
-                TuningViewportStrip {
+                CoreTimelineCanvas {
+                    id: dynamics
+                    objectName: "chorusGainCanvas"
+                    visible: page.currentLayer === 2
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    timelineTheme: page.theme
+                    showPlayhead: true; enableAudioTransport: true
+                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
+                    transportEnabled: page.shortcutReady && activeFocus
+                    renderPianoGrid: false
+                    timeInset: 58
+                    timeStart: page.view.viewFirst; timeSpan: page.view.viewSpan
+                    timeLimit: page.view.last; timeOrigin: page.view.first
+                    snapDivision: page.snapDivision
+                    bpm: page.studio.tempo
+                    playheadTime: page.controller.position
+                    onTimeViewportRequested: (start, span) => page.controller.viewport(start, span)
+                    onTransportRequested: page.controller.togglePlay()
+                    readonly property var take: page.view.take
+                    readonly property var levels: take.id ? page.controller.peaks(take.id) : []
+                    readonly property var gainRows: page.studio.gainRows
+                    property var stroke: []
+                    property real first: 0
+                    property real last: 0
+
+                    function levelAt(y) { return Math.max(-18, Math.min(18, (1 - y / height * 2) * 22)) }
+                    function plotTime(x, mods) { return snapToGrid(timeAt(x), mods) }
+
+                    Canvas {
+                        id: gainGraph
+                        anchors.fill: parent
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            ctx.fillStyle = page.theme.bgBase; ctx.fillRect(0, 0, width, height)
+                            dynamics.paintTimeGrid(ctx, dynamics.timeRulerHeight, height, 0)
+                            const start = Math.max(dynamics.timeInset, dynamics.timePixel(page.view.rangeFirst))
+                            const end = Math.min(width, dynamics.timePixel(page.view.rangeLast))
+                            if (end > start) {
+                                ctx.fillStyle = page.theme.accent; ctx.globalAlpha = .12
+                                ctx.fillRect(start, dynamics.timeRulerHeight, end - start, height)
+                            }
+                            ctx.globalAlpha = .58
+                            ctx.strokeStyle = page.theme.muted
+                            ctx.beginPath()
+                            const center = height * .53
+                            for (let x = dynamics.timeInset; x < width; x += 2) {
+                                const time = Wave.sourceTime(dynamics.take.timing || [], dynamics.timeAt(x))
+                                const i = Math.floor((time - dynamics.take.offset) / (dynamics.take.duration || 1) * dynamics.levels.length)
+                                const amplitude = i >= 0 && i < dynamics.levels.length ? Math.abs(dynamics.levels[i]) : .001
+                                ctx.moveTo(x, center - amplitude * height * .32)
+                                ctx.lineTo(x, center + amplitude * height * .32)
+                            }
+                            ctx.stroke()
+                            ctx.globalAlpha = 1
+                            const yFor = db => height * (.53 - db / 44)
+                            for (const row of dynamics.gainRows) {
+                                const points = row.points.length ? row.points : [[row.start,row.gain],[row.end,row.gain]]
+                                dynamics.paintPitchCurve(ctx, points.length, i => Qt.point(dynamics.timePixel(points[i][0]),
+                                    yFor(points[i][1])), page.theme.accent, 2, [])
+                            }
+                            dynamics.paintPitchCurve(ctx, dynamics.stroke.length, i => {
+                                const point = dynamics.stroke[i]
+                                return Qt.point(dynamics.timePixel(point.time), yFor(point.db))
+                            }, dynamics.drawnCurveColor, 2, [])
+                            ctx.fillStyle = page.theme.muted
+                            ctx.font = "12px '" + page.theme.uiFont + "'"
+                            ctx.fillText("+18 dB", 6, height * .13)
+                            ctx.fillText("0 dB", 6, center)
+                            ctx.fillText("-18 dB", 6, height * .93)
+                        }
+                    }
+                    onLevelsChanged: gainGraph.requestPaint()
+                    onGainRowsChanged: gainGraph.requestPaint()
+                    onTimeStartChanged: gainGraph.requestPaint()
+                    onTimeSpanChanged: gainGraph.requestPaint()
+                    onStrokeChanged: gainGraph.requestPaint()
+                    Connections {
+                        target: page
+                        function onViewChanged() { gainGraph.requestPaint() }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.leftMargin: dynamics.timeInset
+                        anchors.topMargin: dynamics.timeRulerHeight
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        enabled: page.view.take.role === "vocal" && !page.view.busy
+                        function sample(x, y, mods) {
+                            return {time: dynamics.plotTime(x + dynamics.timeInset, mods), db: dynamics.levelAt(y + dynamics.timeRulerHeight)}
+                        }
+                        onPressed: mouse => {
+                            const p = sample(mouse.x, mouse.y, mouse.modifiers)
+                            dynamics.first = p.time; dynamics.last = p.time
+                            if (mouse.button === Qt.RightButton) {
+                                gainEdit.open()
+                                return
+                            }
+                            if (page.gainTool === 1) dynamics.stroke = [p]
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed || !(mouse.buttons & Qt.LeftButton)) return
+                            const p = sample(mouse.x, mouse.y, mouse.modifiers)
+                            dynamics.last = p.time
+                            if (page.gainTool === 1) dynamics.stroke = dynamics.stroke.concat([p])
+                        }
+                        onReleased: mouse => {
+                            if (mouse.button !== Qt.LeftButton) return
+                            if (page.gainTool === 1) page.controller.drawGain(dynamics.stroke)
+                            else if (Math.abs(dynamics.last - dynamics.first) > .025) {
+                                page.controller.selectRange(Math.min(dynamics.first, dynamics.last), Math.max(dynamics.first, dynamics.last))
+                                if (page.gainTool === 2) page.controller.clearStudioGain()
+                                else gainEdit.open()
+                            } else page.controller.seek(dynamics.first)
+                            dynamics.stroke = []
+                        }
+                    }
+                }
+                TimelineViewportStrip {
                     id: viewportStrip
-                    theme: page.theme
                     Layout.fillWidth: true
-                    implicitHeight: Math.round(26 * page.theme.scale)
+                    theme: page.theme
+                    leadingInset: page.currentLayer === 1 ? 110 : 58
                     timelineStart: page.view.first
-                    timelineDuration: Math.max(0, page.view.last - page.view.first)
+                    timelineDuration: page.view.last - page.view.first
                     viewportStart: page.view.viewFirst
                     viewportSpan: page.view.viewSpan
                     playheadPosition: page.controller.position
-                    leadingInset: canvasColumn.laneHeaderWidth + 1
-                    trailingInset: 1
-                    onViewportRequested: (first, span) => page.controller.viewport(first, span)
+                    onViewportRequested: (start, span) => page.controller.viewport(start, span)
                 }
             }
 
-            // Right Inspector Panel (workflow-ordered: Auto -> Phrase -> Gain -> Track)
-            Rectangle {
-                id: sidePanel
+            UiDivider { theme: page.theme; vertical: true; Layout.fillHeight: true }
+            ColumnLayout {
                 objectName: "chorusInspector"
-                visible: page.view.inspector
-                Layout.preferredWidth: Math.round((page.width < 1040 ? 224 : 252) * page.theme.scale)
-                Layout.fillHeight: true
-                color: page.theme.surface
-                border.color: page.theme.line
-                radius: Math.round(8 * page.theme.scale)
-
+                Layout.preferredWidth: page.width < 760 ? 220 : 276
+                Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
+                Layout.fillHeight: true; spacing: 0
                 ScrollView {
-                    id: inspector
-                    anchors.fill: parent
-                    anchors.margins: Math.round(9 * page.theme.scale)
+                    id: sidebar
+                    Layout.fillWidth: true; Layout.fillHeight: true
                     contentWidth: availableWidth
                     clip: true
-                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
+                    background: Rectangle { color: page.theme.bgSurface }
                     ColumnLayout {
-                        width: inspector.availableWidth
-                        spacing: 6
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
+                        width: sidebar.availableWidth
+                        spacing: 5
+                        Section {
+                            title: [page.t("音高修正"), page.t("节奏对齐"), page.t("力度均衡")][page.currentLayer]
+                            UiSegmentedControl {
+                                theme: page.theme; Layout.fillWidth: true
+                                labels: [page.t("本轨"), page.t("全组")]
+                                currentIndex: page.inspectAll ? 1 : 0
+                                onActivated: index => page.inspectAll = index === 1
+                            }
+                            Amount {
+                                visible: page.currentLayer === 0
+                                key: "pitch"; fieldLabel: page.t("修正力度")
+                                from: 0; to: 100; stepSize: 1; resetValue: 88
+                                valueText: Math.round(value) + "%"
+                            }
+                            Amount {
+                                visible: page.currentLayer === 0
+                                key: "smooth"; fieldLabel: page.t("过渡平滑")
+                                from: 0; to: 100; stepSize: 1; resetValue: 50
+                                valueText: Math.round(value) + "%"
+                            }
+                            Amount {
+                                visible: page.currentLayer === 1
+                                key: "timing"; fieldLabel: page.t("对齐紧度")
+                                from: 0; to: 100; stepSize: 1; resetValue: 100
+                                valueText: Math.round(value) + "%"
+                            }
+                            Amount {
+                                visible: page.currentLayer === 2
+                                key: "gainTarget"; fieldLabel: page.t("均衡目标")
+                                from: -30; to: -12; stepSize: 1; resetValue: -18
+                                valueText: Math.round(value) + " dB"
+                            }
+                            Amount {
+                                visible: page.currentLayer === 2
+                                key: "gainSmooth"; fieldLabel: page.t("平滑过渡")
+                                from: 10; to: 120; stepSize: 1; resetValue: 45
+                                valueText: Math.round(value) + " ms"
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                visible: page.currentLayer < 2
+                                text: page.t("还原选区")
+                                enabled: page.selectedRange
+                                onClicked: page.controller.clearSelectionEdits(page.layers[page.currentLayer])
+                            }
+                            Action {
+                                objectName: "chorusApplyLayer"
+                                Layout.fillWidth: true
+                                text: page.actions[page.currentLayer]
+                                enabled: page.canProcess && (page.inspectAll || page.view.take.role === "vocal")
+                                onClicked: page.controller.processStudio([page.layers[page.currentLayer]], page.inspectAll ? "all" : "track")
+                            }
+                        }
+                        Section {
+                            visible: page.currentLayer === 0
+                            title: page.t("借用参考音高")
+                            UiComboBox {
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("选区参考人声")
+                                model: [{label: page.t("使用本轨默认参考"), value: ""}].concat(
+                                    page.controller.tracks.filter(row => row.id !== page.view.selected
+                                        && (row.role === "vocal" || row.role === "guide"))
+                                        .map(row => ({label: row.name, value: row.id})))
+                                currentIndex: Math.max(0, indexOfValue(page.view.phrase.ref || ""))
+                                enabled: page.selectedRange
+                                onActivated: page.controller.phraseReference(currentValue)
+                            }
+                            UiComboBox {
+                                theme: page.theme; Layout.fillWidth: true
+                                objectName: "chorusReferencePitchMode"
+                                fieldLabel: page.t("借用方式")
+                                model: [{label: page.t("保留本声部音区借起伏"), value: "contour"},
+                                        {label: page.t("贴合参考绝对音高"), value: "absolute"}]
+                                currentIndex: page.pitchReferenceMode === "absolute" ? 1 : 0
+                                onActivated: page.pitchReferenceMode = currentValue
+                                ToolTip.text: currentValue === "absolute"
+                                    ? page.t("把音高贴向参考实际唱出的音，适合检查同声部录音。")
+                                    : page.t("借用参考的起伏和转折，保留本声部原来的音区。")
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                text: page.t("应用参考音高")
+                                enabled: page.selectedRange && !!page.view.reference.id
+                                    && page.view.reference.id !== page.view.selected
+                                onClicked: page.controller.followReference(page.pitchReferenceMode, page.studio.pitch)
+                            }
+                        }
+                        Section {
+                            visible: page.currentLayer === 1
+                            title: page.t("手动对齐与选区拼轨")
+                            Action {
+                                Layout.fillWidth: true
+                                text: page.t("在播放头加锚点")
+                                helpText: page.t("把播放头移到选区内再添加。在波形上拖动锚点可微调该处时间。")
+                                enabled: page.selectedRange && page.controller.position > page.view.rangeFirst + .015
+                                    && page.controller.position < page.view.rangeLast - .015
+                                onClicked: page.controller.addTimeAnchor(page.controller.position)
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                text: page.t("接受这句对齐建议")
+                                enabled: page.selectedRange && page.view.canApplyTiming
+                                onClicked: page.controller.acceptPhraseTiming()
+                            }
+                            UiComboBox {
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("替换选区录音")
+                                model: [{label: page.t("使用原录音"), value: ""}].concat(
+                                    page.takes.map(row => ({label: row.name, value: row.id})))
+                                enabled: page.selectedRange && (!!page.takes.length || !!page.view.comp)
+                                currentIndex: Math.max(0, indexOfValue(page.view.comp || ""))
+                                onActivated: page.controller.chooseTake(currentValue)
+                            }
+                            Tool {
+                                text: page.t("导入备选录音…"); leadingGlyph: "plus"
+                                enabled: !page.view.busy
+                                onClicked: page.pick("take")
+                            }
+                        }
+                        Section {
+                            visible: page.currentLayer !== 0
+                            title: page.t("选区歌词")
+                            Small {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: page.activeLyric.text || page.t("先选一段人声，再识别或填写歌词。")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Tool {
+                                    text: page.t("识别这句")
+                                    enabled: page.selectedRange && !page.activeLyric.confirmed
+                                    helpText: page.t("按歌词语言识别选区，识别完成后可核对文字。")
+                                    onClicked: page.controller.recognizeLyrics(page.activeLyric.language || page.view.ensembleLanguage || "zh", false)
+                                }
+                                Tool {
+                                    text: page.t("核对歌词")
+                                    enabled: page.selectedRange
+                                    onClicked: page.openLyrics()
+                                }
+                            }
+                        }
+                        Section {
+                            objectName: "chorusSyllables"
+                            visible: page.currentLayer === 2
+                            title: page.t("逐音节响度")
+                            Action {
+                                Layout.fillWidth: true
+                                text: page.t("分析这句各字的音量")
+                                enabled: page.selectedRange && !!page.syllables.ready
+                                helpText: page.t("按已确认的歌词逐字测量并给出增益建议。")
+                                onClicked: page.controller.analyzeGain()
+                            }
                             Repeater {
-                                model: [{id: "batch", label: page.t("自动")},
-                                        {id: "phrase", label: page.t("唱段")},
-                                        {id: "gain", label: page.t("力度")},
-                                        {id: "track", label: page.t("音轨")}]
-                                UiButton {
+                                model: (page.syllables.rows || []).length
+                                delegate: RowLayout {
+                                    id: syllable
+                                    required property int index
+                                    readonly property var entry: (page.syllables.rows || [])[index] || ({})
+                                    Layout.fillWidth: true; spacing: 6
+                                    Tool {
+                                        Layout.preferredWidth: 53
+                                        text: syllable.entry.label || ""
+                                        helpText: page.t("实测") + " " + Number(syllable.entry.level).toFixed(1)
+                                            + " dBFS · " + page.preciseClock(syllable.entry.time || 0)
+                                        onClicked: {
+                                            page.controller.seek(syllable.entry.time)
+                                            if (!page.view.playing) page.controller.togglePlay()
+                                        }
+                                    }
+                                    UiSlider {
+                                        theme: page.theme; Layout.fillWidth: true; compact: true
+                                        from: 0; to: Math.max(.01, syllable.entry.limit || 0)
+                                        enabled: !page.view.busy && !!syllable.entry.limit
+                                        stepSize: .1; resetValue: 0; value: syllable.entry.db || 0
+                                        valueText: "+" + value.toFixed(1) + " dB"
+                                        helpText: page.t("仅调节这个音节的增益。")
+                                        onMoved: page.controller.setSyllableGain(syllable.index, value)
+                                    }
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true; Layout.preferredHeight: implicitHeight
+                                visible: !!(page.syllables.rows || []).length
+                                spacing: 4
+                                Tool { text: page.t("听当前"); selected: page.syllables.audition === "current"; onClicked: page.controller.auditionGain("current") }
+                                Tool { text: page.t("听建议"); selected: page.syllables.audition === "suggested"; onClicked: page.controller.auditionGain("suggested") }
+                                Tool {
+                                    text: page.t("退出对比"); visible: !!page.syllables.audition
+                                    onClicked: page.controller.stopGainAudition()
+                                }
+                                Tool { text: page.t("应用增益"); enabled: !page.view.busy; onClicked: page.controller.applySyllableGain() }
+                            }
+                            Tool {
+                                visible: page.syllables.applied > 0
+                                text: page.t("清除这句逐字增益")
+                                enabled: !page.view.busy
+                                onClicked: page.controller.clearSyllableGain()
+                            }
+                        }
+                        Section {
+                            title: page.t("待核对清单") + " (" + page.issues.length + ")"
+                            Small {
+                                Layout.fillWidth: true
+                                visible: !page.issues.length
+                                text: page.t("这层暂时没有待核对的片段。")
+                            }
+                            Repeater {
+                                model: page.issues
+                                delegate: UiCard {
                                     required property var modelData
-                                    objectName: "chorusInspector-" + modelData.id
-                                    theme: page.theme
                                     Layout.fillWidth: true
-                                    implicitHeight: Math.round(28 * page.theme.scale)
-                                    leftPadding: Math.round(4 * page.theme.scale)
-                                    rightPadding: leftPadding
-                                    text: modelData.label
-                                    selected: page.view.inspectorSection === modelData.id
-                                    quiet: !selected
-                                    onClicked: page.controller.inspectorSection(modelData.id)
-                                }
-                            }
-                        }
-
-                        // Tab 1: Auto batch processing (simplified with progressive disclosure)
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: page.view.inspectorSection === "batch"
-                            spacing: 6
-                            Text {
-                                Layout.fillWidth: true
-                                text: page.t("一键对齐与修音")
-                                color: page.theme.text
-                                font.pixelSize: Math.round(13 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                            }
-                            UiComboBox {
-                                id: kind
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                fieldLabel: page.t("处理内容")
-                                model: [{label: page.t("对齐与修音"), value: "both"},
-                                        {label: page.t("仅对齐"), value: "timing"},
-                                        {label: page.t("仅修音"), value: "pitch"}]
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 4
-                                UiComboBox {
-                                    id: scope
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    fieldLabel: page.t("处理轨道")
-                                    model: [{label: page.t("全组"), value: "all"}, {label: page.t("同声部"), value: "part"},
-                                            {label: page.t("本轨"), value: "track"}]
-                                }
-                                UiComboBox {
-                                    id: range
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    fieldLabel: page.t("处理时间")
-                                    model: [{label: page.t("整曲"), value: "whole"}, {label: page.t("选段"), value: "selection"}]
-                                }
-                            }
-                            UiComboBox {
-                                id: timingRefCombo
-                                objectName: "chorusTimingRefMode"
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                visible: kind.currentValue !== "pitch"
-                                enabled: !page.view.busy
-                                fieldLabel: page.t("对齐参照")
-                                model: [
-                                    {label: page.t("对照 MIDI 谱轨对齐") + (!page.view.score ? " (" + page.t("未导入MIDI") + ")" : ""), value: "midi"},
-                                    {label: page.t("按指定主唱 / 导唱对齐"), value: "lead"},
-                                    {label: page.t("按同词唱段共识对齐"), value: "ensemble"}
-                                ]
-                                currentIndex: Math.max(0, indexOfValue(page.view.timingRefMode || (page.view.score ? "midi" : "lead")))
-                                onActivated: page.controller.setTimingRefMode(currentValue)
-                            }
-                            UiComboBox {
-                                id: leadTrackCombo
-                                objectName: "chorusLeadTrackPicker"
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                visible: timingRefCombo.visible && page.view.timingRefMode === "lead"
-                                    && page.controller.tracks.some(row => row.role === "vocal" || row.role === "guide")
-                                enabled: !page.view.busy
-                                fieldLabel: page.t("指定主唱 / 导唱")
-                                model: page.controller.tracks.filter(row => row.role === "vocal" || row.role === "guide")
-                                    .map(row => ({label: row.name + (row.role === "guide" ? " (" + page.t("导唱") + ")" : ""), value: row.id}))
-                                currentIndex: Math.max(0, indexOfValue(page.view.guide || ""))
-                                onActivated: page.controller.setGuide(currentValue)
-                            }
-                            UiComboBox {
-                                id: ensemble
-                                objectName: "chorusEnsembleMode"
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                visible: timingRefCombo.visible && page.view.timingRefMode === "ensemble"
-                                    && range.currentValue === "whole" && scope.currentValue === "all"
-                                enabled: !page.view.busy
-                                fieldLabel: page.t("同词识别语种")
-                                model: [
-                                    {label: page.t("日语 (ja)"), value: "ja"},
-                                    {label: page.t("普通话 (zh)"), value: "zh"},
-                                    {label: page.t("英语 (en)"), value: "en"},
-                                    {label: page.t("粤语 (yue)"), value: "yue"}
-                                ]
-                                currentIndex: Math.max(0, indexOfValue(page.view.ensembleLanguage || "ja"))
-                                onActivated: page.controller.setEnsembleLanguage(currentValue)
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                visible: kind.currentValue !== "pitch"
-                                Caption { text: page.t("对齐力度") }
-                                UiSlider {
-                                    id: timingStrength
-                                    objectName: "chorusTimingStrength"
-                                    theme: page.theme
-                                    compact: true
-                                    Layout.fillWidth: true
-                                    from: 0
-                                    to: 100
-                                    value: page.view.timingStrength
-                                    enabled: !page.view.busy
-                                    stepSize: 1
-                                    Accessible.name: page.t("对齐力度")
-                                    onMoved: page.controller.setBatchStrength("timing", value)
-                                }
-                                Caption { font.family: page.theme.monoFont || "Consolas"; text: Math.round(timingStrength.value) + "%" }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                visible: kind.currentValue !== "timing"
-                                Caption { text: page.t("修音力度") }
-                                UiSlider {
-                                    id: pitchStrength
-                                    objectName: "chorusPitchStrength"
-                                    theme: page.theme
-                                    compact: true
-                                    Layout.fillWidth: true
-                                    from: 0
-                                    to: 100
-                                    value: page.view.pitchStrength
-                                    enabled: !page.view.busy
-                                    stepSize: 1
-                                    Accessible.name: page.t("修音力度")
-                                    onMoved: page.controller.setBatchStrength("pitch", value)
-                                }
-                                Caption { font.family: page.theme.monoFont || "Consolas"; text: Math.round(pitchStrength.value) + "%" }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 4
-                                UiButton {
-                                    objectName: "chorusBatch"
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    text: page.t("生成并应用")
-                                    primary: true
-                                    enabled: page.view.vocals > 0 && !page.view.busy
-                                    onClicked: page.runBatch(true)
-                                }
-                                UiButton {
-                                    objectName: "chorusAnalyze"
-                                    theme: page.theme
-                                    quiet: true
-                                    text: page.t("仅分析")
-                                    enabled: page.view.vocals > 0 && !page.view.busy
-                                    onClicked: page.runBatch(false)
-                                }
-                            }
-                            UiButton {
-                                theme: page.theme
-                                objectName: "chorusApplyBatch"
-                                Layout.fillWidth: true
-                                visible: page.view.suggestions > 0
-                                text: page.t("应用已生成建议") + " · " + page.view.suggestions
-                                enabled: !page.view.busy
-                                onClicked: page.controller.applySuggestions(review.checked)
-                            }
-                            UiButton {
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                leftAligned: true
-                                quiet: true
-                                disclosure: page.showBatchAdvanced ? 1 : 0
-                                text: page.t("高级设置")
-                                onClicked: page.showBatchAdvanced = !page.showBatchAdvanced
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                visible: page.showBatchAdvanced
-                                spacing: 5
-                                UiComboBox {
-                                    id: pitchEngine
-                                    objectName: "chorusPitchEngine"
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    visible: kind.currentValue !== "timing"
-                                    enabled: !page.view.busy
-                                    fieldLabel: page.t("修音引擎")
-                                    model: [
-                                        {label: page.t("自动 · 优先 Signalsmith"), value: "auto"},
-                                        {label: "Signalsmith Stretch", value: "signalsmith"},
-                                        {label: page.t("VWA 波形叠加"), value: "vwa"},
-                                        {label: "Rubber Band R3", value: "r3"}
-                                    ]
-                                    currentIndex: Math.max(0, indexOfValue(page.view.pitchEngine))
-                                    onActivated: page.controller.setPitchEngine(currentValue)
-                                }
-                                UiCheckBox {
-                                    id: review
-                                    theme: page.theme
-                                    text: page.t("包含存疑建议")
-                                    font.pixelSize: Math.round(12 * page.theme.scale)
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                visible: page.view.issues.length > 0
-                                spacing: 5
-                                Rectangle { Layout.fillWidth: true; height: 1; color: page.theme.line }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 4
-                                    Rectangle {
-                                        width: 8
-                                        height: 8
-                                        radius: 4
-                                        color: (page.view.highIssueCount || 0) > 0 ? page.theme.error : page.theme.attention
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: page.t("待核对") + "  " + page.view.issues.length
-                                        color: (page.view.highIssueCount || 0) > 0 ? page.theme.error : page.theme.attention
-                                        font.pixelSize: Math.round(12 * page.theme.scale)
-                                        font.weight: Font.DemiBold
-                                    }
-                                    UiButton {
-                                        objectName: "chorusNextIssue"
-                                        theme: page.theme
-                                        implicitHeight: Math.round(22 * page.theme.scale)
-                                        leftPadding: Math.round(6 * page.theme.scale)
-                                        rightPadding: leftPadding
-                                        quiet: true
-                                        text: page.t("下一处 (N)")
-                                        onClicked: page.controller.focusNextReviewNote()
-                                    }
-                                }
-                                ListView {
-                                    objectName: "chorusIssueList"
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.min(contentHeight, Math.round(300 * page.theme.scale))
-                                    clip: true
-                                    model: page.view.issues
-                                    spacing: 6
-                                    ScrollBar.vertical: UiScrollBar { theme: page.theme }
-                                    delegate: Rectangle {
-                                        id: issueCard
-                                        required property var modelData
-                                        readonly property bool isHigh: modelData.severity === "high" || modelData.category === "transpose"
-                                        readonly property color sevColor: isHigh ? page.theme.error : page.theme.attention
-                                        readonly property bool isFocused: page.view.issue === modelData.id
-                                        readonly property string timeRangeText: {
-                                            const a = Math.max(0, Number(modelData.time || 0))
-                                            const b = Math.max(a, Number(modelData.end || a))
-                                            function fmt(sec) {
-                                                const m = Math.floor(sec / 60)
-                                                const s = (sec % 60).toFixed(1).padStart(4, "0")
-                                                return m + ":" + s
-                                            }
-                                            return (b - a >= 0.25 && b - a <= 25.0) ? (fmt(a) + "–" + fmt(b)) : fmt(a)
+                                    implicitHeight: issueContent.implicitHeight + 14
+                                    theme: page.theme; highlighted: modelData.id === page.view.issue
+                                    ColumnLayout {
+                                        id: issueContent
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        anchors.margins: 7; spacing: 4
+                                        Small {
+                                            Layout.fillWidth: true
+                                            text: page.clock(modelData.time) + " · " + page.t(
+                                                modelData.kind === "timing" ? "拍点偏离" : modelData.category === "transpose"
+                                                || modelData.category === "large_shift" ? "偏调明显" : "音准待核对")
                                         }
-                                        width: ListView.view.width
-                                        implicitHeight: issueCol.implicitHeight + 12
-                                        radius: Math.round(7 * page.theme.scale)
-                                        color: isFocused ? page.theme.selected : page.theme.raised
-                                        border.color: isFocused ? sevColor : page.theme.line
-                                        border.width: isFocused ? 1.5 : 1
-
-                                        Rectangle {
-                                            anchors.left: parent.left
-                                            anchors.top: parent.top
-                                            anchors.bottom: parent.bottom
-                                            width: 4
-                                            radius: 2
-                                            color: issueCard.sevColor
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: page.controller.focusIssue(issueCard.modelData.id)
-                                        }
-                                        ColumnLayout {
-                                            id: issueCol
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.leftMargin: 10
-                                            anchors.rightMargin: 7
-                                            anchors.topMargin: 6
-                                            spacing: 4
-                                            // Line 1: Track name & exact time range FIRST for instant scanability
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 6
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    color: page.theme.text
-                                                    font.pixelSize: Math.round(12 * page.theme.scale)
-                                                    font.weight: Font.DemiBold
-                                                    elide: Text.ElideMiddle
-                                                    textFormat: Text.PlainText
-                                                    text: issueCard.modelData.shortTrack || issueCard.modelData.track
-                                                    ToolTip.visible: trkHover.hovered && String(issueCard.modelData.track || "").length > 0
-                                                    ToolTip.text: String(issueCard.modelData.track || "")
-                                                    HoverHandler { id: trkHover }
-                                                }
-                                                Text {
-                                                    color: page.theme.accent
-                                                    font.family: page.theme.monoFont || "Consolas"
-                                                    font.pixelSize: Math.round(10 * page.theme.scale)
-                                                    font.weight: Font.DemiBold
-                                                    text: issueCard.timeRangeText
-                                                }
-                                            }
-                                            // Line 2: Category badge + concise reason
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 5
-                                                Rectangle {
-                                                    Layout.alignment: Qt.AlignTop
-                                                    Layout.topMargin: 1
-                                                    radius: 4
-                                                    color: issueCard.sevColor
-                                                    implicitWidth: catTxt.implicitWidth + 8
-                                                    implicitHeight: catTxt.implicitHeight + 2
-                                                    Text {
-                                                        id: catTxt
-                                                        anchors.centerIn: parent
-                                                        color: page.theme.accentInk !== undefined ? page.theme.accentInk : "#ffffff"
-                                                        font.pixelSize: Math.round(9 * page.theme.scale)
-                                                        font.weight: Font.Bold
-                                                        text: page.issueCategoryLabel(issueCard.modelData.category)
-                                                    }
-                                                }
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    color: page.theme.text
-                                                    font.pixelSize: Math.round(11 * page.theme.scale)
-                                                    wrapMode: Text.Wrap
-                                                    textFormat: Text.PlainText
-                                                    text: page.t(issueCard.modelData.reason)
-                                                }
-                                            }
-                                            Text {
-                                                Layout.fillWidth: true
-                                                visible: !!(issueCard.modelData.actionHint)
-                                                color: page.theme.muted
-                                                font.pixelSize: Math.round(10 * page.theme.scale)
-                                                wrapMode: Text.Wrap
-                                                textFormat: Text.PlainText
-                                                text: page.t("建议：") + page.t(issueCard.modelData.actionHint)
-                                            }
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 4
-                                                UiButton {
-                                                    theme: page.theme
-                                                    implicitHeight: Math.round(22 * page.theme.scale)
-                                                    leftPadding: Math.round(6 * page.theme.scale)
-                                                    rightPadding: leftPadding
-                                                    quiet: true
-                                                    text: page.t("跳转钢琴窗")
-                                                    onClicked: page.controller.focusIssue(issueCard.modelData.id)
-                                                }
-                                                UiButton {
-                                                    theme: page.theme
-                                                    implicitHeight: Math.round(22 * page.theme.scale)
-                                                    leftPadding: Math.round(6 * page.theme.scale)
-                                                    rightPadding: leftPadding
-                                                    primary: issueCard.modelData.category === "transpose"
-                                                    visible: !!issueCard.modelData.canApply
-                                                    text: issueCard.modelData.category === "transpose" ? page.t("一键移调") : page.t("接受")
-                                                    onClicked: page.controller.acceptIssueAt(issueCard.modelData.id)
-                                                }
-                                                UiButton {
-                                                    theme: page.theme
-                                                    implicitHeight: Math.round(22 * page.theme.scale)
-                                                    leftPadding: Math.round(6 * page.theme.scale)
-                                                    rightPadding: leftPadding
-                                                    quiet: true
-                                                    text: issueCard.modelData.category === "transpose" ? page.t("忽略") : page.t("保留原样")
-                                                    onClicked: page.controller.keepIssueAt(issueCard.modelData.id)
-                                                }
+                                        Small { Layout.fillWidth: true; text: modelData.shortTrack }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Tool { text: page.t("定位"); onClicked: page.controller.focusStudioIssue(modelData.id) }
+                                            Tool {
+                                                text: page.t("修这句")
+                                                enabled: modelData.canApply && !page.view.busy
+                                                onClicked: page.controller.acceptIssueAt(modelData.id)
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-
-                        // Tab 2: Phrase precision panel
-                        ChorusPrecisionPanel {
-                            theme: page.theme
-                            controller: page.controller
-                            view: page.view
-                            Layout.fillWidth: true
-                            visible: page.view.inspectorSection === "phrase"
-                            onImportTake: page.pickAudio("take")
-                            onImportReference: referenceDialog.open()
+                        Small {
+                            Layout.fillWidth: true; Layout.margins: 10
+                            visible: !!page.view.notice
+                            text: page.t(page.view.notice || "")
+                            wrapMode: Text.Wrap; elide: Text.ElideNone
                         }
-
-                        // Tab 3: Syllable gain panel
-                        ChorusGainPanel {
-                            theme: page.theme
-                            controller: page.controller
-                            view: page.view
-                            Layout.fillWidth: true
-                            visible: page.view.inspectorSection === "gain"
+                        Action {
+                            Layout.leftMargin: 10
+                            visible: page.view.busy
+                            text: page.t("取消处理")
+                            onClicked: page.controller.cancel()
                         }
-
-                        // Tab 4: Track properties (with collapsible numeric trim)
-                        ColumnLayout {
+                        Action {
+                            Layout.leftMargin: 10
+                            visible: !!page.view.export
+                            text: page.t("打开分轨目录")
+                            leadingGlyph: "folder"
+                            onClicked: page.controller.openExport()
+                        }
+                    }
+                }
+                UiDivider { theme: page.theme; Layout.fillWidth: true }
+                Rectangle {
+                    color: page.theme.bgSurface
+                    Layout.fillWidth: true; Layout.preferredHeight: 32
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4
+                        Small {
                             Layout.fillWidth: true
-                            visible: page.view.inspectorSection === "track"
-                            spacing: 6
-                            Text {
-                                Layout.fillWidth: true
-                                text: page.view.take.name || page.t("音轨属性")
-                                color: page.theme.accent
-                                font.pixelSize: Math.round(13 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                visible: !!page.view.take.id
-                                spacing: 5
-                                Field {
-                                    Layout.fillWidth: true
-                                    text: page.view.take.name || ""
-                                    placeholderText: page.t("音轨名称")
-                                    Accessible.name: page.t("音轨名称")
-                                    onEditingFinished: page.controller.trackName(page.view.selected, text)
-                                }
-                                Field {
-                                    objectName: "chorusPart"
-                                    Layout.fillWidth: true
-                                    text: page.view.take.part || ""
-                                    placeholderText: page.t("声部，如主唱 / 上和声")
-                                    Accessible.name: page.t("声部")
-                                    onEditingFinished: page.controller.trackPart(page.view.selected, text)
-                                }
-                                UiComboBox {
-                                    id: trackRole
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    fieldLabel: page.t("音轨角色")
-                                    model: [{label: page.t("待处理人声"), value: "vocal"}, {label: page.t("导唱"), value: "guide"},
-                                            {label: page.t("伴奏"), value: "backing"},
-                                            {label: page.t("备选"), value: "take"}]
-                                    currentIndex: Math.max(0, indexOfValue(page.view.take.role))
-                                    onActivated: page.controller.trackRole(page.view.selected, currentValue)
-                                }
-                                UiComboBox {
-                                    id: timeRef
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    fieldLabel: page.t("本轨时间参照")
-                                    model: [{label: page.t("工程默认参照"), value: ""}].concat(
-                                        page.controller.tracks.filter(track => track.id !== page.view.selected && track.role !== "backing")
-                                        .map(track => ({label: track.name, value: track.id})))
-                                    currentIndex: Math.max(0, indexOfValue(page.view.take.timeRef || ""))
-                                    onActivated: page.controller.bindTime(page.view.selected, currentValue)
-                                }
-                                UiButton {
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    quiet: page.view.guide !== page.view.selected
-                                    text: page.view.guide === page.view.selected ? page.t("当前工程时间参照") : page.t("设为工程时间参照")
-                                    selected: page.view.guide === page.view.selected
-                                    enabled: page.view.guide !== page.view.selected
-                                        && (page.view.take.role === "vocal" || page.view.take.role === "guide")
-                                    onClicked: page.controller.setGuide(page.view.selected)
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: !!page.view.score
-                                    spacing: 4
-                                    UiComboBox {
-                                        id: pitchRef
-                                        objectName: "chorusPitchTarget"
-                                        theme: page.theme
-                                        Layout.fillWidth: true
-                                        fieldLabel: page.t("本轨音高目标")
-                                        model: [{label: page.t("本轨稳定音"), value: ""}].concat(
-                                            page.view.scoreLanes.map(lane => ({label: lane.name, value: lane.id})))
-                                        currentIndex: Math.max(0, indexOfValue(page.view.take.scoreLane || ""))
-                                        onActivated: page.controller.bindScore(page.view.selected, currentValue)
-                                    }
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        visible: (page.view.scoreRecommendations || []).length > 0
-                                        text: {
-                                            const rows = page.view.scoreRecommendations || []
-                                            if (!rows.length) return ""
-                                            return page.t("推荐谱轨") + " · " + rows[0].name + " (" + rows[0].reason + ")"
-                                        }
-                                    }
-                                    UiComboBox {
-                                        id: pitchOctave
-                                        objectName: "chorusScoreOctave"
-                                        theme: page.theme
-                                        Layout.fillWidth: true
-                                        visible: !!page.view.take.scoreLane
-                                        fieldLabel: page.t("谱轨八度参照")
-                                        model: [
-                                            {label: page.t("低两八度 (-24)"), value: -24},
-                                            {label: page.t("低八度 (-12 · 男声)"), value: -12},
-                                            {label: page.t("原八度 (0)"), value: 0},
-                                            {label: page.t("高八度 (+12)"), value: 12},
-                                            {label: page.t("高两八度 (+24)"), value: 24}
-                                        ]
-                                        currentIndex: Math.max(0, indexOfValue(page.view.take.scoreOctave || 0))
-                                        onActivated: page.controller.setTrackScoreOctave(page.view.selected, Number(currentValue))
-                                    }
-                                    UiButton {
-                                        objectName: "chorusAutoAlignScore"
-                                        theme: page.theme
-                                        Layout.fillWidth: true
-                                        quiet: true
-                                        visible: page.view.scoreLanes.length > 0
-                                        text: page.t("自动对齐 MIDI 起点与八度")
-                                        leadingGlyph: "align_tracks"
-                                        leadingIconSize: 13
-                                        enabled: !page.view.busy
-                                        onClicked: page.controller.autoAlignScore()
-                                    }
-                                    UiButton {
-                                        objectName: "chorusAutoBindScore"
-                                        theme: page.theme
-                                        Layout.fillWidth: true
-                                        quiet: true
-                                        visible: page.view.scoreLanes.length > 0
-                                        text: page.t("按音区推荐绑定")
-                                        enabled: !page.view.busy
-                                        onClicked: page.controller.applyRecommendedScoreLanes()
-                                    }
-                                }
-                                UiButton {
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    leftAligned: true
-                                    quiet: true
-                                    disclosure: page.showTrackAdvanced ? 1 : 0
-                                    text: page.t("起点与数值微调")
-                                    onClicked: page.showTrackAdvanced = !page.showTrackAdvanced
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: page.showTrackAdvanced
-                                    spacing: 5
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Caption { text: page.t("起点") + " (s)" }
-                                        Field {
-                                            Layout.fillWidth: true
-                                            text: String(page.view.take.offset || 0)
-                                            validator: DoubleValidator { notation: DoubleValidator.StandardNotation; locale: "C" }
-                                            Accessible.name: page.t("音轨起点")
-                                            onEditingFinished: if (acceptableInput) page.controller.offsetTrack(page.view.selected, Number(text))
-                                        }
-                                    }
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        visible: !!page.view.score
-                                        Caption { text: page.t("乐谱偏移") + " (s)" }
-                                        Field {
-                                            Layout.fillWidth: true
-                                            text: String(page.view.scoreOffset)
-                                            validator: DoubleValidator { notation: DoubleValidator.StandardNotation; locale: "C" }
-                                            Accessible.name: page.t("乐谱偏移")
-                                            onEditingFinished: if (acceptableInput) page.controller.offsetScore(Number(text))
-                                        }
-                                    }
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Field {
-                                            id: move
-                                            Layout.fillWidth: true
-                                            text: "0"
-                                            validator: DoubleValidator { notation: DoubleValidator.StandardNotation; locale: "C" }
-                                            Accessible.name: page.t("移动毫秒")
-                                        }
-                                        UiButton {
-                                            theme: page.theme
-                                            quiet: true
-                                            text: page.t("移时") + " ms"
-                                            enabled: move.acceptableInput
-                                            onClicked: page.controller.editSelection("timing", Number(move.text))
-                                        }
-                                    }
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Field {
-                                            id: cents
-                                            Layout.fillWidth: true
-                                            text: "0"
-                                            validator: DoubleValidator { notation: DoubleValidator.StandardNotation; locale: "C" }
-                                            Accessible.name: page.t("修正音分")
-                                        }
-                                        UiButton {
-                                            theme: page.theme
-                                            quiet: true
-                                            text: page.t("音高") + " ¢"
-                                            enabled: cents.acceptableInput
-                                            onClicked: page.controller.editSelection("pitch", Number(cents.text))
-                                        }
-                                    }
-                                    UiButton {
-                                        theme: page.theme
-                                        Layout.fillWidth: true
-                                        quiet: true
-                                        text: page.t("移除音轨")
-                                        onClicked: page.controller.removeTrack(page.view.selected)
-                                    }
-                                }
-                            }
+                            text: page.t("底层引擎") + " · Signalsmith 8 kHz"
+                            wrapMode: Text.Wrap; elide: Text.ElideNone
+                        }
+                        Tool {
+                            text: page.t("去设置"); trailingGlyph: "external"
+                            onClicked: page.controller.openHardwareSettings()
                         }
                     }
                 }
             }
         }
 
-        // 3. Transient status / progress bar (hidden when idle)
-        RowLayout {
-            Layout.fillWidth: true
-            visible: page.view.busy || !!page.view.notice || page.view.loading
-            Caption {
-                Layout.fillWidth: true
-                color: page.view.error ? page.theme.error : page.theme.muted
-                text: page.view.busy ? (page.activity.detail || page.t("正在处理"))
-                    + "  ·  " + (page.activity.elapsed || 0) + " s"
-                    : page.view.loading ? (page.activity.detail || page.t("正在准备试听")) + (page.view.activeVariant
-                        ? "  ·  " + page.t("当前") + " " + page.modeName(page.view.activeVariant) : "")
-                    : page.t(page.view.notice)
-                ToolTip.visible: statusHit.hovered
-                ToolTip.text: text
-                HoverHandler { id: statusHit }
-            }
-            UiProgressBar {
-                theme: page.theme
-                Layout.preferredWidth: Math.round(94 * page.theme.scale)
-                visible: page.view.busy || page.view.loading
-                from: 0
-                to: Math.max(1, page.activity.total || 0)
-                value: page.activity.done || 0
-                indeterminate: !page.activity.total
-            }
-            UiButton { theme: page.theme; implicitHeight: Math.round(26 * page.theme.scale); text: page.t("取消"); visible: page.view.busy || page.view.loading
-                onClicked: page.controller.cancel() }
-            UiButton { theme: page.theme; implicitHeight: Math.round(26 * page.theme.scale); text: page.t("打开输出目录"); visible: !!page.view.export
-                onClicked: page.controller.openExport() }
-        }
-
-        // 4. Unified studio transport bar (wraps cleanly on compact / high-DPI viewports)
-        GridLayout {
-            id: transportBar
-            Layout.fillWidth: true; visible: page.ready
-            columns: page.width < Math.round(880 * page.theme.scale) ? 1 : 2
-            columnSpacing: Math.round(6 * page.theme.scale); rowSpacing: Math.round(4 * page.theme.scale)
+        UiDivider { theme: page.theme; Layout.fillWidth: true }
+        Rectangle {
+            objectName: "chorusTransport"
+            Layout.fillWidth: true; Layout.preferredHeight: 36
+            color: page.theme.bgSurface
             RowLayout {
-                Layout.fillWidth: true; spacing: Math.round(5 * page.theme.scale)
-                UiButton {
-                    objectName: "chorusPlay"; theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    text: page.view.playing ? page.t("暂停") : page.t("播放")
-                    glyph: page.view.playing ? "pause" : "play"; primary: true; enabled: page.ready
+                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                spacing: 5
+                Tool {
+                    objectName: "chorusPlay"
+                    glyph: page.view.playing ? "pause" : "play"
+                    text: page.t("播放 / 暂停"); enabled: page.ready
+                    helpText: page.withKey("播放 / 暂停", "chorus_play", ["Space"])
+                    Accessible.name: page.view.playing ? page.t("暂停") : page.t("播放")
                     onClicked: page.controller.togglePlay()
                 }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    text: page.t("循环"); selected: page.view.loop; quiet: !selected; enabled: page.ready
-                    ToolTip.visible: hovered; ToolTip.text: page.t("循环播放当前选段 (L)")
-                    onClicked: page.controller.setLoop(!page.view.loop)
-                }
-                UiButton {
-                    objectName: "chorusFollowPlayhead"; theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    text: page.t("跟随"); selected: !!page.view.followPlayhead; quiet: !selected; enabled: page.ready
-                    ToolTip.visible: hovered; ToolTip.text: page.t("播放与跳转时自动翻页跟随播放头 (F)")
-                    onClicked: page.controller.setFollowPlayhead(!page.view.followPlayhead)
-                }
-                Caption {
-                    text: page.stamp(page.controller.position)
-                    font.family: page.theme.monoFont || "Consolas"; Layout.minimumWidth: Math.round(64 * page.theme.scale)
+                Small {
+                    font.family: page.theme.monoFont
+                    text: page.clock(page.controller.position - page.view.first) + " / " + page.clock(page.view.last - page.view.first)
                 }
                 UiSlider {
-                    id: seek; objectName: "chorusSeek"; theme: page.theme; compact: true
-                    property real seekTarget: 0
-                    Layout.fillWidth: true; Layout.minimumWidth: Math.round(70 * page.theme.scale)
-                    from: page.view.first; to: Math.max(from + .001, page.view.last); enabled: page.ready
+                    id: seek
+                    objectName: "chorusSeek"
+                    hoverFormatter: seconds => page.preciseClock(seconds - page.view.first) + " · " + page.t("回开头") + " (Home)"
+                    theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 45; compact: true
+                    wheelStepEnabled: false
+                    from: page.view.first; to: Math.max(from + .01, page.view.last)
+                    enabled: page.ready
+                    value: page.controller.position
                     Accessible.name: page.t("播放位置")
-                    Binding { target: seek; property: "value"; value: page.controller.position; when: !seek.pressed }
-                    onPressedChanged: { if (pressed) seekTarget = value; else page.controller.seek(seekTarget) }
-                    onMoved: { seekTarget = value; if (!pressed || !page.view.playing) page.controller.seek(value) }
+                    onMoved: page.controller.seek(value)
                 }
-            }
-            Flow {
-                Layout.fillWidth: transportBar.columns === 1
-                Layout.alignment: transportBar.columns === 1 ? Qt.AlignLeft : Qt.AlignRight
-                spacing: Math.round(5 * page.theme.scale)
-                Rectangle {
-                    radius: Math.round(6 * page.theme.scale); color: page.theme.raised; border.color: page.theme.line
-                    implicitWidth: variantRow.implicitWidth + 4; implicitHeight: variantRow.implicitHeight + 4
-                    RowLayout {
-                        id: variantRow; anchors.centerIn: parent; spacing: 2
-                        Repeater {
-                            model: ["original", "timing", "pitch", "processed"]
-                            UiButton {
-                                required property string modelData
-                                theme: page.theme; implicitHeight: Math.round(26 * page.theme.scale)
-                                leftPadding: Math.round(7 * page.theme.scale); rightPadding: leftPadding
-                                text: page.modeName(modelData); selected: page.view.variant === modelData
-                                quiet: !selected; enabled: page.ready
-                                onClicked: page.controller.setVariant(modelData)
-                            }
-                        }
-                    }
+                Tool { text: page.t("循环"); helpText: page.withKey("循环选区", "chorus_loop", ["L"]); selected: page.view.loop; enabled: page.ready; onClicked: page.controller.setLoop(!page.view.loop) }
+                Tool { text: page.t("跟随"); helpText: page.withKey("视野跟随播放头", "chorus_follow", ["F"]); selected: page.view.followPlayhead; enabled: page.ready; onClicked: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
+                Tool {
+                    objectName: "chorusCompare"
+                    text: page.t("A/B 对比原声")
+                    selected: page.view.variant === "original"
+                    enabled: page.ready
+                    onClicked: page.controller.setVariant(selected ? "processed" : "original")
                 }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    text: page.t("撤销"); glyph: "undo"; quiet: true; enabled: page.view.undo
-                    ToolTip.visible: hovered; ToolTip.text: page.t("撤销上一步 (Ctrl+Z)")
-                    onClicked: page.controller.undo()
+                UiSlider {
+                    theme: page.theme; compact: true; Layout.preferredWidth: 103
+                    fieldLabel: page.t("音量")
+                    from: 0; to: 100; resetValue: 85
+                    value: page.studio.volume
+                    helpText: page.t("调节当前试听音量。")
+                    onMoved: page.controller.setStudioAmount("volume", value)
                 }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    leftPadding: Math.round(7 * page.theme.scale); rightPadding: leftPadding
-                    text: "−"; quiet: true; enabled: page.ready
-                    ToolTip.visible: hovered; ToolTip.text: page.t("缩小视野 (Ctrl+滚轮)")
+                Tool {
+                    text: page.t("缩小视野"); glyph: "zoom_out"; enabled: page.ready
+                    Accessible.name: page.t("缩小视野")
                     onClicked: page.controller.zoomViewportAt(1.35, page.controller.position)
                 }
-                UiButton {
-                    theme: page.theme; implicitHeight: Math.round(32 * page.theme.scale)
-                    leftPadding: Math.round(7 * page.theme.scale); rightPadding: leftPadding
-                    text: "+"; quiet: true; enabled: page.ready
-                    ToolTip.visible: hovered; ToolTip.text: page.t("放大视野 (Ctrl+滚轮)")
+                Tool {
+                    text: page.t("放大视野"); glyph: "zoom_in"; enabled: page.ready
+                    Accessible.name: page.t("放大视野")
                     onClicked: page.controller.zoomViewportAt(.74, page.controller.position)
                 }
             }
         }
     }
 
-    FileDialog {
-        id: audioDialog
-        title: page.t("导入录音")
-        fileMode: FileDialog.OpenFiles
-        nameFilters: [page.t("音频文件") + " (*.wav *.flac *.aif *.aiff *.mp3 *.ogg *.opus)", page.t("所有文件") + " (*)"]
-        onAccepted: page.controller.importAudio(page.importRole, selectedFiles)
-    }
-    FileDialog {
-        id: scoreDialog
-        title: page.t("导入乐谱")
-        nameFilters: [page.t("乐谱与歌声工程") + " (*.mid *.midi *.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)"]
-        onAccepted: page.controller.importScore(selectedFile)
-    }
-    FileDialog {
-        id: referenceDialog
-        objectName: "chorusReferenceDialog"
-        title: page.t("导入本句参照…")
-        nameFilters: [page.t("音频文件") + " (*.wav *.flac *.aif *.aiff *.mp3 *.ogg *.opus)", page.t("所有文件") + " (*)"]
-        onAccepted: page.controller.importPhraseReference(selectedFile)
-    }
-    FileDialog {
-        id: openDialog
-        title: page.t("打开修音工程")
-        nameFilters: [page.t("修音工程") + " (*.vwachorus)"]
-        onAccepted: page.projectAction("open", selectedFile)
-    }
-    FileDialog {
-        id: saveDialog
-        title: page.t("保存修音工程")
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "vwachorus"
-        nameFilters: [page.t("修音工程") + " (*.vwachorus)"]
-        onAccepted: page.controller.saveProject(selectedFile)
-    }
-    FolderDialog {
-        id: exportFolder
-        title: page.t("选择分轨导出目录")
-        onAccepted: page.controller.exportStems(selectedFolder, page.exportWhole,
-            exportMix.checked, page.exportVariant, exportSendMixdown.checked, exportBalance.checked)
-    }
-    UiDialog {
-        id: discardDialog
-        theme: page.theme
-        title: page.t("修音工程有未保存修改")
-        standardButtons: Dialog.Discard | Dialog.Cancel
-        Label { text: page.t("请先保存工程，或放弃当前修改后继续。"); color: page.theme.text; font.pixelSize: Math.round(13 * page.theme.scale) }
-        onDiscarded: {
-            if (page.pendingProjectAction === "new")
-                page.controller.newProject(true)
-            else
-                page.controller.openProject(page.pendingProjectUrl, true)
-            close()
+    Popup {
+        id: trackSettings
+        parent: page; width: 264; padding: 10
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: UiCard { theme: page.theme }
+        contentItem: ColumnLayout {
+            spacing: 7
+            Small { text: page.t("轨道设置"); font.weight: Font.DemiBold }
+            UiTextField {
+                theme: page.theme; Layout.fillWidth: true
+                placeholderText: page.t("轨道名称")
+                text: page.editedTrack.name || ""
+                onEditingFinished: if (page.settingsTrack && text !== page.editedTrack.name)
+                    page.controller.trackName(page.settingsTrack, text)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("声部类型")
+                model: [{label: page.t("主唱"), value: "lead"}, {label: page.t("和声"), value: "harmony"},
+                        {label: page.t("伴奏"), value: "backing"}]
+                currentIndex: page.editedTrack.role === "backing" ? 2 : page.editedTrack.lead ? 0 : 1
+                onActivated: page.controller.setStudioPart(page.settingsTrack, currentValue)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("人声角色")
+                model: [{label: page.t("待修人声"), value: "vocal"}, {label: page.t("时间参照"), value: "guide"},
+                        {label: page.t("备选录音"), value: "take"}]
+                currentIndex: indexOfValue(page.editedTrack.role || "")
+                enabled: page.editedTrack.role !== "backing"
+                onActivated: page.controller.trackRole(page.settingsTrack, currentValue)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("参考人声")
+                model: [{label: page.t("使用默认参考"), value: ""}].concat(
+                    page.controller.tracks.filter(row => row.id !== page.settingsTrack
+                        && (row.role === "vocal" || row.role === "guide"))
+                        .map(row => ({label: row.name, value: row.id})))
+                enabled: page.editedTrack.role === "vocal"
+                currentIndex: Math.max(0, indexOfValue(page.editedTrack.timeRef || ""))
+                onActivated: page.controller.bindTime(page.settingsTrack, currentValue)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("绑定参考谱轨")
+                model: page.scoreOptions()
+                currentIndex: Math.max(0, indexOfValue(page.editedTrack.scoreLane || ""))
+                enabled: !!page.view.score
+                onActivated: page.controller.bindScore(page.settingsTrack, currentValue)
+            }
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("八度偏移")
+                model: [{label: "-12", value: -12}, {label: "0", value: 0}, {label: "+12", value: 12}]
+                currentIndex: Math.max(0, indexOfValue(page.editedTrack.scoreOctave || 0))
+                enabled: !!page.view.score
+                onActivated: page.controller.setTrackScoreOctave(page.settingsTrack, currentValue)
+            }
+            Small {
+                Layout.fillWidth: true
+                visible: !!page.editedTrack.wetWarning
+                wrapMode: Text.Wrap; elide: Text.ElideNone; color: page.theme.warning
+                text: page.t("这条录音混响较重，建议换用干声。")
+            }
+            Action {
+                Layout.alignment: Qt.AlignRight
+                quiet: true; leadingGlyph: "trash"
+                text: page.t("移除此轨")
+                enabled: !page.view.busy
+                onClicked: { page.controller.removeTrack(page.settingsTrack); trackSettings.close() }
+            }
         }
     }
     UiDialog {
-        id: prepScoreDialog
-        objectName: "chorusPrepScoreDialog"
-        theme: page.theme
-        width: Math.min(page.width - 40, Math.round(460 * page.theme.scale))
-        title: page.t("从准备任务导入谱轨")
+        id: exportOptions
+        objectName: "chorusExportOptions"
+        parent: Overlay.overlay; anchors.centerIn: parent
+        theme: page.theme; modal: true
+        title: page.t("导出修后分轨 WAV")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: UiSegmentedControl {
+            theme: page.theme
+            labels: [page.t("本轨"), page.t("全部人声轨")]
+            currentIndex: page.exportAll ? 1 : 0
+            onActivated: index => page.exportAll = index === 1
+        }
+        onAccepted: exportFolder.open()
+    }
+    UiDialog {
+        id: lyricDialog
+        objectName: "chorusLyricsDialog"
+        parent: Overlay.overlay; anchors.centerIn: parent
+        theme: page.theme; modal: true; width: 430
+        title: page.t("核对选区歌词")
         standardButtons: Dialog.Cancel
-        ColumnLayout {
-            width: parent.width
-            spacing: 6
-            Caption {
-                Layout.fillWidth: true
-                text: page.t("准备提取的 MIDI 先作为草稿载入，确认起点与声部后再参与批量修音。")
-                wrapMode: Text.Wrap
+        contentItem: ColumnLayout {
+            UiComboBox {
+                theme: page.theme; Layout.fillWidth: true
+                fieldLabel: page.t("歌词语言")
+                model: [{label: page.t("中文"), value: "zh"}, {label: page.t("英文"), value: "en"},
+                        {label: page.t("日语"), value: "ja"}, {label: page.t("粤语"), value: "yue"}]
+                currentIndex: Math.max(0, indexOfValue(page.lyricLanguage))
+                onActivated: page.lyricLanguage = currentValue
             }
-            Caption {
-                Layout.fillWidth: true
-                visible: (page.view.prepScores || []).length === 0
-                text: page.view.busy ? page.t("正在读取准备任务谱轨…") : page.t("暂无可用的准备任务 MIDI 或工程。")
+            UiTextField {
+                id: lyricText
+                theme: page.theme; Layout.fillWidth: true
+                placeholderText: page.t("填写听到的歌词")
             }
-            ListView {
-                objectName: "chorusPrepScoreList"
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(Math.round(240 * page.theme.scale), Math.max(40, contentHeight))
-                visible: count > 0
-                clip: true
-                spacing: 4
-                model: page.view.prepScores || []
-                delegate: UiButton {
-                    required property var modelData
-                    width: ListView.view.width
-                    theme: page.theme
-                    leftAligned: true
-                    quiet: true
-                    enabled: !page.view.busy
-                    text: modelData.label + (modelData.draft ? "  [" + page.t("草稿") + "]" : "")
-                    onClicked: {
-                        prepScoreDialog.close()
-                        page.controller.importPreparationScore(modelData.path, modelData.sourceKind, modelData.label)
-                    }
+                Action {
+                    text: page.t("按此语言识别")
+                    enabled: page.selectedRange && !page.activeLyric.confirmed
+                    onClicked: { lyricDialog.close(); page.controller.recognizeLyrics(page.lyricLanguage, false) }
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: page.t("确认歌词"); primary: true
+                    enabled: page.selectedRange && !!lyricText.text.trim()
+                    onClicked: { page.controller.setLyrics("track", lyricText.text, page.lyricLanguage, true); lyricDialog.close() }
                 }
             }
         }
     }
     UiDialog {
-        id: mixdownHandoffDialog
-        objectName: "chorusMixdownHandoffDialog"
-        theme: page.theme
-        width: Math.min(page.width - 40, Math.round(400 * page.theme.scale))
-        title: page.t("送入简易混音")
+        id: gainEdit
+        parent: Overlay.overlay; anchors.centerIn: parent
+        theme: page.theme; modal: true
+        title: page.t("调整选区增益")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        ColumnLayout {
-            width: parent.width
-            spacing: 6
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: page.t("将当前同起点人声分轨直接载入简易混音台")
-                    + (page.view.hasBacking ? page.t("，并自动带入伴奏轨。") : page.t("（未导入伴奏时可在混音台再选伴奏）。"))
-            }
-            UiComboBox {
-                id: handoffLayout
-                Layout.fillWidth: true
-                theme: page.theme
-                fieldLabel: page.t("送入方式")
-                model: [
-                    {label: page.t("每条人声独立分轨") + " (" + page.view.vocals + "/" + (page.view.maxMixdownVocals || 16) + ")",
-                     value: "stems"},
-                    {label: page.t("合并为单轨人声合轨"), value: "merged"}
-                ]
-            }
-            UiComboBox {
-                id: handoffVariant
-                Layout.fillWidth: true
-                theme: page.theme
-                fieldLabel: page.t("渲染版本")
-                model: ["processed", "timing", "pitch", "original"].map(
-                    (value) => ({label: page.modeName(value), value: value}))
-            }
-            UiComboBox {
-                id: handoffScope
-                Layout.fillWidth: true
-                theme: page.theme
-                fieldLabel: page.t("范围")
-                model: [{label: page.t("整曲"), value: "whole"}, {label: page.t("选段"), value: "selection"}]
-            }
-            UiCheckBox {
-                id: handoffBalance
-                objectName: "chorusHandoffBalance"
-                theme: page.theme
-                text: page.t("自动平衡各轨干声响度 (-18 dBFS)")
-                checked: true
-            }
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: page.theme.attention
-                visible: handoffLayout.currentValue === "stems"
-                    && page.view.vocals > (page.view.maxMixdownVocals || 16)
-                text: page.t("当前人声轨数超过简易混音单次分轨上限，请改选“合并为单轨人声合轨”。")
-            }
+        contentItem: UiTextField {
+            id: gainNumber
+            theme: page.theme
+            selectByMouse: true
+            text: Number(page.view.gain || 0).toFixed(1)
+            validator: DoubleValidator { bottom: -30; top: 18 }
+            placeholderText: page.t("增益（dB）")
         }
-        onAboutToShow: {
-            const over = page.view.vocals > (page.view.maxMixdownVocals || 16)
-            handoffLayout.currentIndex = over ? 1 : 0
-            const preferred = page.view.hasEdits ? "processed" : page.view.variant
-            handoffVariant.currentIndex = Math.max(0, handoffVariant.indexOfValue(preferred))
-            handoffScope.currentIndex = 0
-        }
+        onAccepted: if (gainNumber.acceptableInput) page.controller.editSelection("gain", Number(gainNumber.text))
+    }
+    FileDialog {
+        id: audioPicker
+        title: page.t("导入录音")
+        nameFilters: [page.t("音频文件") + " (*.wav *.flac *.aiff *.aif *.mp3 *.ogg)"]
+        fileMode: FileDialog.OpenFiles
+        onAccepted: page.controller.importAudio(page.importRole, selectedFiles)
+    }
+    FileDialog {
+        id: scorePicker
+        title: page.t("导入参考 MIDI / 虚拟歌手工程")
+        nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vsqx *.acep)"]
+        onAccepted: page.controller.importScore(selectedFile)
+    }
+    FileDialog {
+        id: projectOpen
+        title: page.t("打开修音工程")
+        nameFilters: ["VWA (*.vwachorus)"]
         onAccepted: {
-            page.controller.sendToMixdown(
-                handoffScope.currentValue === "whole",
-                handoffVariant.currentValue,
-                handoffLayout.currentValue === "merged",
-                handoffBalance.checked)
+            if (page.controller.dirty) {
+                replaceProject.file = selectedFile
+                replaceProject.open()
+            } else page.controller.openProject(selectedFile, false)
         }
     }
     UiDialog {
-        id: exportDialog
-        theme: page.theme
-        title: page.t("分轨导出")
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        ColumnLayout {
-            Caption { text: page.t("同起点 WAV") + "  ·  32-bit float" }
-            UiComboBox {
-                id: exportMode
-                objectName: "chorusExportVariant"
-                Layout.fillWidth: true
-                theme: page.theme
-                fieldLabel: page.t("导出版本")
-                model: ["original", "timing", "pitch", "processed"].map(
-                    (value) => ({label: page.modeName(value), value: value}))
-            }
-            UiComboBox {
-                id: exportScope
-                Layout.fillWidth: true
-                theme: page.theme
-                fieldLabel: page.t("导出范围")
-                model: [{label: page.t("整曲"), value: "whole"}, {label: page.t("选段"), value: "selection"}]
-            }
-            UiCheckBox {
-                id: exportMix
-                objectName: "chorusExportVocalMix"
-                theme: page.theme
-                text: page.t("同时导出人声合轨")
-                checked: true
-            }
-            UiCheckBox {
-                id: exportBalance
-                objectName: "chorusExportBalance"
-                theme: page.theme
-                text: page.t("自动平衡各轨干声响度 (-18 dBFS)")
-                checked: false
-            }
-            UiCheckBox {
-                id: exportSendMixdown
-                objectName: "chorusExportSendMixdown"
-                theme: page.theme
-                text: page.t("导出后直接送入简易混音")
-                checked: false
-            }
-        }
-        onAboutToShow: {
-            exportMode.currentIndex = Math.max(0, exportMode.indexOfValue(page.view.hasEdits ? "processed" : page.view.variant))
-            exportSendMixdown.checked = false
-        }
-        onAccepted: {
-            page.exportWhole = exportScope.currentValue === "whole"
-            page.exportVariant = exportMode.currentValue
-            exportFolder.open()
-        }
+        id: replaceProject
+        property url file
+        parent: Overlay.overlay; anchors.centerIn: parent
+        theme: page.theme; modal: true
+        title: page.t("打开新的修音工程？")
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Small { text: page.t("当前工程还有未保存的改动。") }
+        onAccepted: page.controller.openProject(file, true)
+    }
+    FileDialog {
+        id: projectSave
+        fileMode: FileDialog.SaveFile
+        title: page.t("保存修音工程")
+        defaultSuffix: "vwachorus"
+        nameFilters: ["VWA (*.vwachorus)"]
+        onAccepted: page.controller.saveProject(selectedFile)
+    }
+    FolderDialog {
+        id: exportFolder
+        title: page.t("选择修后分轨的保存目录")
+        onAccepted: page.controller.exportStudioStems(selectedFolder, page.exportAll)
     }
 }

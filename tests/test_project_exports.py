@@ -10,16 +10,16 @@ from unittest.mock import patch
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-from common import native_path
+from vwa.app.common import native_path
 os.environ['NUMBA_CACHE_DIR']=native_path(APP/'work/test-numba-cache')
-from v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+from vwa.app.v2m_runtime import configure
+configure(Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2')), pitch_only=True)
 import numpy as np
 import soundfile as sf
 from inference.API.ustx_api import save_ustx
 from inference.API.rmvpe_api import RmvpeResult
-from project_exports import export_job,library,outputs_intact
-from common import load_config
+from vwa.formats.project_exports import export_job,library,outputs_intact
+from vwa.app.common import load_config
 
 with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as temp:
     job=Path(temp)
@@ -40,19 +40,19 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     request={'voice_mode':'dual','language':'zh','project_formats':['ustx','vsqx','svp'],
              'audio_formats':['wav','flac','mp3','ogg'],'export_pitch':True,'tools':load_config(False)}
     starting_directory=Path.cwd()
-    with patch('project_exports.os.chdir',side_effect=AssertionError('Project export changed the global working directory')):
+    with patch('vwa.formats.project_exports.os.chdir',side_effect=AssertionError('Project export changed the global working directory')):
         report=export_job(job,request)
     assert Path.cwd()==starting_directory
     assert len(report['projects']['outputs'])==3 and len(report['audio'])==12
     # Styles are independent SVP candidates over the verified cached baseline.
     # Switching/retrying a style must not reconvert or compound the baseline.
     import copy
-    from common import file_hash
-    import task_contract
+    from vwa.app.common import file_hash
+    from vwa.state import task_contract
     base_hashes={fmt:file_hash(job/'exports'/('voices.'+fmt)) for fmt in ('ustx','vsqx','svp')}
     baseline=json.loads((job/'exports/voices.svp').read_text(encoding='utf-8-sig').rstrip('\x00'))
     styled={**request,'performance_style':'soft_ballad','style_strength':.6,'style_scope':'lead'}
-    with patch('project_exports.library',side_effect=AssertionError('A cached baseline was reconverted')):
+    with patch('vwa.formats.project_exports.library',side_effect=AssertionError('A cached baseline was reconverted')):
         style_report=export_job(job,styled)
     style_item=style_report['styles']['outputs'][0];candidate=job/style_item['file']
     styled_data=json.loads(candidate.read_text(encoding='utf-8'))
@@ -62,20 +62,20 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert outputs_intact(job,styled)
     # Every algorithm dependency must invalidate candidate reuse even when the
     # verified baseline bytes and user settings remain unchanged.
-    import project_exports
+    from vwa.formats import project_exports
     style_path,style_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
     detailed_path,detailed_signature=project_exports._style_target(job,{**styled,'style_detail':{'onset':.625}},
                                                                    {'sha256':base_hashes['svp']})
     assert detailed_path!=style_path and detailed_signature!=style_signature,'Phase controls must invalidate candidate cache'
-    for dependency in ('style_presets.py','style_pitch.py','calibration_refinement.py','vocal_expression.py','expression_calibration.py'):
+    for dependency in ('style_presets.py','style_pitch.py','tuning_expression_helpers.py','vocal_expression.py'):
         def updated_hash(path):
             value=file_hash(path)
             return value+'-updated' if Path(path).name==dependency else value
-        with patch('project_exports.file_hash',side_effect=updated_hash):
+        with patch('vwa.formats.project_exports.file_hash',side_effect=updated_hash):
             updated_path,updated_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
             assert updated_signature!=style_signature and updated_path!=style_path,dependency
     style_bytes=candidate.read_bytes()
-    with patch('style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
+    with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
         export_job(job,styled)
     assert candidate.read_bytes()==style_bytes
     candidate.write_bytes(style_bytes+b' ')
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     else:assert pitched_item['adaptation']['pitch_changed'],json.dumps(pitch_receipt,ensure_ascii=False)
     assert all(file_hash(job/'exports'/('voices.'+fmt))==digest for fmt,digest in base_hashes.items())
     pitched_path=job/pitched_item['file'];pitched_bytes=pitched_path.read_bytes()
-    with patch('style_presets.apply_style',side_effect=AssertionError('Pitch candidate was compounded')):
+    with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Pitch candidate was compounded')):
         export_job(job,pitched_request)
     assert pitched_path.read_bytes()==pitched_bytes
     # Disabling styles retires receipts without deleting either trial; the
@@ -109,13 +109,13 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     export_job(job,request)
     assert outputs_intact(job,request) and candidate.is_file() and (job/next_item['file']).is_file()
     assert pitched_path.is_file()
-    import task_contract
+    from vwa.state import task_contract
     task_contract.begin_stage(job,'exports')
     export_job(job,request)
     assert all(row['state']=='verified' for row in task_contract.inspect(job)), 'Cache reuse left committed files stale'
     assert all(item['pitch_points']>10 for item in report['projects']['tracks'])
     # Project export remains independent when the audio-export card is disabled.
-    with patch('project_exports.audio_inputs', side_effect=AssertionError('Disabled audio was scanned')):
+    with patch('vwa.formats.project_exports.audio_inputs', side_effect=AssertionError('Disabled audio was scanned')):
         projects_only=dict(request,audio_formats=[])
         project_report=export_job(job,projects_only)
         assert len(project_report['projects']['outputs'])==3 and project_report['audio']==[]
@@ -161,24 +161,24 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert info.frames==len(wave) and info.samplerate==44100
     assert outputs_intact(job,request)
     originals={item['file']:(job/item['file']).stat().st_mtime_ns for item in report['projects']['outputs']+report['audio']}
-    with patch('pipeline.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
-         patch('project_exports.library',side_effect=AssertionError('Unnecessary project conversion')):
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Unnecessary audio encoding')), \
+         patch('vwa.formats.project_exports.library',side_effect=AssertionError('Unnecessary project conversion')):
         export_job(job,request)
     (job/'exports/audio/backing.flac').write_bytes(b'broken file')
     assert not outputs_intact(job,request)
-    from pipeline import run_process as real_run_process
+    from vwa.app.process_control import run_process as real_run_process
     commands=[]
     def encode(command,*args,**kwargs):
         commands.append(command)
         return real_run_process(command,*args,**kwargs)
-    with patch('pipeline.run_process',side_effect=encode):
+    with patch('vwa.app.process_control.run_process',side_effect=encode):
         export_job(job,request)
     assert len(commands)==1 and 'backing.pending.flac' in commands[0][-1]
     assert outputs_intact(job,request)
     assert all((job/name).stat().st_mtime_ns==modified for name,modified in originals.items() if name!='exports/audio/backing.flac')
-    added=dict(request,audio_formats=['wav','flac','mp3'])
-    with patch('pipeline.run_process',side_effect=AssertionError('Previously encoded format lost')):
-        export_job(job,added)
+    selected_formats=dict(request,audio_formats=['wav','flac','mp3'])
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Previously encoded format lost')):
+        export_job(job,selected_formats)
     # A user can tune and save the generated SVP in place. Regeneration must
     # preserve those bytes, while leaving unrelated generated outputs alone.
     edited=converters['svp'].load(job/'exports/voices.svp',{'import_pitch':True,'import_instrumental_track':False})
@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert all(a.end_pos<=b.start_pos for a,b in zip(track.note_list,track.note_list[1:]))
     # Float separation stems can legitimately exceed full scale. Integer FLAC
     # must preserve their shape with one shared gain instead of hard clipping.
-    from common import file_hash
+    from vwa.app.common import file_hash
     for voice,scale in (('lead',10),('backing',8),('instrumental',12)):
         sf.write(job/'audio'/(voice+'.wav'),wave*scale,44100,subtype='FLOAT')
     before={voice:file_hash(job/'audio'/(voice+'.wav')) for voice in ('lead','backing','instrumental')}
@@ -264,25 +264,33 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert np.max(np.abs(encoded-original*gain))<2e-7,'Integer export clipped or changed stem balance'
     assert outputs_intact(job,request)
     encoded_stamps={item['file']:(job/item['file']).stat().st_mtime_ns for item in peak_report['audio']}
-    with patch('pipeline.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
+    with patch('vwa.app.process_control.run_process',side_effect=AssertionError('Stable gain triggered redundant encoding')):
         export_job(job,request)
     assert all((job/name).stat().st_mtime_ns==stamp for name,stamp in encoded_stamps.items())
     # A same-song redo must retain the fitted controls while keeping revised
     # notes and measured pitch. Losing the source fails before replacing output.
-    from calibration_session import project_data
-    from calibration_workflow import register_expression,inherit_expression
-    from expression_calibration import CONTROLS
-    from common import atomic_json,file_hash
+    from vwa.formats.project_io import project_data
+    from vwa.tuning.tuning_expression_helpers import inherit_expression, score_identity
+    from vwa.tuning.tuning_expression_helpers import CONTROL_SPECS
+    controls = CONTROL_SPECS
+    from vwa.app.common import atomic_json,file_hash
     import copy
     sf.write(job/'audio/source.wav',wave,44100,subtype='FLOAT')
     atomic_json(job/'request.json',request)
     tuned=project_data(job/'exports/voices.svp')
-    for name,(lo,hi,neutral,step) in CONTROLS.items():
+    for name, spec in controls.items():
+        neutral, step = spec.neutral, spec.calibration_step
         tuned['tracks'][0]['mainGroup'].setdefault('parameters',{})[name]={
             'mode':'linear','points':[0,neutral,705600000,neutral+step*.3,1411200000,neutral]}
     tuned['tracks'][0]['mainRef']['database']={'name':'Retained Test Voice'}
     original_tuning=job/'exports/fitted.svp';atomic_json(original_tuning,tuned)
-    assert register_expression(job,original_tuning)
+    # Older jobs recorded their last expressive project here.
+    atomic_json(job/'expression-result.json', {
+        'schema': 1, 'source_audio_sha256': file_hash(job/'audio/source.wav'),
+        'tracks': {'lead': {'project': str(original_tuning), 'sha256': file_hash(original_tuning),
+                            'track_index': 0, 'score_sha256': score_identity(tuned['tracks'][0], tuned),
+                            'database': tuned['tracks'][0]['mainRef']['database']}},
+    })
     # A user can save or refine the same score in SV before using redo.
     tuned['tracks'][0]['mainGroup']['parameters']['tension']['points'][3]=.11
     atomic_json(original_tuning,tuned)
@@ -301,7 +309,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         musical_notes=lambda t:[{k:v for k,v in n.items() if k!='uuid'} for n in t.get('mainGroup',{}).get('notes',[])]
         assert musical_notes(current)==musical_notes(baseline)
         assert current.get('mainGroup',{}).get('parameters',{}).get('pitchDelta')==baseline.get('mainGroup',{}).get('parameters',{}).get('pitchDelta')
-    for name in CONTROLS:
+    for name in controls:
         curve=saved['tracks'][0]['mainGroup']['parameters'][name]
         prior=tuned['tracks'][0]['mainGroup']['parameters'][name]
         lookup=dict(zip(curve['points'][::2],curve['points'][1::2]))
@@ -315,7 +323,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     raw_request={**new_request,'expression_density':'original'}
     raw_export=export_job(child,raw_request)
     raw_saved=project_data(child/'exports/voices.svp')
-    for name in CONTROLS:
+    for name in controls:
         assert raw_saved['tracks'][0]['mainGroup']['parameters'][name]==tuned['tracks'][0]['mainGroup']['parameters'][name]
     assert raw_export['projects']['outputs'][0]['expression_density']['status']=='preserved_original'
     assert outputs_intact(child,raw_request) and not outputs_intact(child,new_request)
@@ -326,4 +334,16 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     except ValueError:pass
     else:raise AssertionError('Missing expression silently became a neutral project')
     assert file_hash(child/'exports/voices.svp')==final_hash
+    continuation_job = job / 'continuations'
+    (continuation_job / 'midi').mkdir(parents=True)
+    notes = [SimpleNamespace(onset=i * .5, offset=(i + 1) * .5, pitch=60 + i, lyric=lyric)
+             for i, lyric in enumerate(('love', '-', '+', 'me'))]
+    save_ustx(notes, continuation_job / 'midi/vocals.ustx', tempo=120)
+    export_job(continuation_job, {'voice_mode': 'single', 'language': 'en',
+                                 'project_formats': ['svp'], 'audio_formats': [],
+                                 'include_instrumental': False})
+    svp = project_data(continuation_job / 'exports/voices.svp')
+    written = svp['tracks'][0]['mainGroup']['notes']
+    assert [note['lyrics'] for note in written] == ['love', '-', '+', 'me'], written
+    assert all(note.get('phonemes') in (None, '', '-', '+') for note in written[1:3]), written
 print('PASS: native formats, audio, parameter retention, note/pitch preservation and failed-source protection')

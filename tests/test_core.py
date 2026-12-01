@@ -6,17 +6,18 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-from common import app_path, clean_lyrics, extract_bv, load_config, file_hash
-from publication import load_bundle, validate_content
+from vwa.app.common import app_path, clean_lyrics, extract_bv, load_config, file_hash
+from vwa.delivery.publication import load_bundle, validate_content
 from tests.support import ensure_fixture
 import mido
 import numpy as np
-from mdx import Transform
-from midi_merge import merge_voices
-from midi_checks import inspect_midi
+from vwa.preparation.mdx import Transform
+from vwa.formats.midi_io import merge_voices
+from vwa.formats.midi_io import inspect_midi
 
-cfg = load_config()
-assert all(Path(cfg[key]).is_relative_to(APP) for key in ('python', 'vocal2midi', 'ffmpeg', 'mdx_model', 'chorus_model', 'publish_browser_executable'))
+default_paths = json.loads((APP / 'packaging/config.example.json').read_bytes())
+assert all(app_path(default_paths[key]).is_relative_to(APP)
+           for key in ('python', 'vocal2midi', 'ffmpeg', 'mdx_model', 'chorus_model'))
 assert extract_bv('https://www.bilibili.com/video/BV1000000000/?x=1') == 'BV1000000000'
 assert clean_lyrics('歌 词，\n测试！') == '歌词测试'
 try:

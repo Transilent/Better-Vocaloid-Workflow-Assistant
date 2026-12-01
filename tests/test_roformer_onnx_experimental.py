@@ -16,15 +16,15 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import component_operations as operations
-import error_recovery
-import gpu_backend
-import optional_components
-import preparation_commands
-import roformer_onnx
-import roformer_onnx_component as onnx_comp
-import workflow
-from workspace_controller import WorkspaceController
+from vwa.app import component_operations as operations
+from vwa.app import error_recovery
+from vwa.app import gpu_backend
+from vwa.app import optional_components
+from vwa.preparation import preparation_commands
+from vwa.preparation import roformer_onnx
+from vwa.preparation import roformer_onnx_component as onnx_comp
+from vwa.preparation import workflow
+from vwa.state.workspace_controller import WorkspaceController
 
 
 def _sha256(data: bytes) -> str:

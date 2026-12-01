@@ -14,11 +14,9 @@ sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import calibration_session
-import tuning_workflow
-from common import file_hash, native_path
-from expression_calibration import CONTROLS
-from tuning_workflow import create_session, register_result, run_session
+from vwa.tuning import tuning_workflow
+from vwa.app.common import file_hash, native_path
+from vwa.tuning.tuning_workflow import create_session, register_result, run_session
 
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
@@ -132,7 +130,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
                              tuning_workflow.read_session(session)['id'])
             job = root / 'registration-job';job.mkdir()
             (job / 'request.json').write_text('{"language":"zh"}', encoding='utf-8')
-            with patch('task_contract.bind') as binder:
+            with patch('vwa.state.task_contract.bind') as binder:
                 registered = register_result(deep_session, job=job)
             self.assertEqual(registered, Path(repaired['output']))
             binder.assert_called_once_with(job, 'project', registered, expected_sha256=file_hash(registered))
@@ -253,199 +251,6 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             self.assertTrue(Path(result['output']).is_file())
             self.assertTrue(result['receipt_verified'])
             self.assertEqual(result['observer_errors'][0]['error_type'], 'InterruptedError')
-
-
-def calibration_fixture(root):
-    root = Path(root)
-    job = root / 'job'
-    audio = job / 'audio'
-    audio.mkdir(parents=True)
-    reference = audio / 'lead.wav'
-    reference.write_bytes(b'PRIVATE-SYNTHETIC-REFERENCE')
-    project_path = root / 'source.svp'
-    project = {'time': {'tempo': [{'position': 0, 'bpm': 120}]},
-               'tracks': [{'name': 'Lead', 'mainRef': {'isInstrumental': False},
-                           'mainGroup': {'notes': [{'onset': Q, 'duration': Q, 'pitch': 60, 'lyrics': 'a'}], 'parameters': {}}}]}
-    project_path.write_text(json.dumps(project), encoding='utf-8')
-    profile = root / 'calibration.json'
-    profile.write_text(json.dumps({'schema': 1, 'tracks': {'lead': {}}}), encoding='utf-8')
-    receipt = {'schema': 1, 'render_channel_mode': 'standard',
-               'renders': {name: {'path': str(reference), 'sha256': file_hash(reference), 'frames': 100,
-                                  'sample_rate': 44100, 'channels': 1}
-                           for name in ('neutral', *CONTROLS)}}
-    (root / 'render-receipt.json').write_text(json.dumps(receipt), encoding='utf-8')
-    outputs = {name: 'BVWA_commit_' + name for name in ('neutral', *CONTROLS)}
-    spec = {'schema': 1, 'project': str(project_path), 'project_sha256': file_hash(project_path),
-            'reference': str(reference), 'reference_sha256': file_hash(reference), 'voice': 'lead',
-            'track_index': 0, 'score_sha256': calibration_session.score_identity(project['tracks'][0], project),
-            'strength': .6, 'minimum_duration': 1,
-            'outputs': outputs, 'render_folder': str(root / 'renders'), 'render_channel_mode': 'standard'}
-    session = root / 'session.json'
-    session.write_text(json.dumps(spec), encoding='utf-8')
-    return session, project_path, reference
-
-
-def fake_calibration(data, options, *, cancel=lambda: None, progress=lambda text: None, cache=None):
-    output = copy.deepcopy(data)
-    output['calibrationRecoveryProbe'] = True
-    return output, {'status': 'applied', 'stages': ['primary', 'density']}
-
-
-class CalibrationCommitRecoveryTests(unittest.TestCase):
-    def run_fit(self, session, **kwargs):
-        with patch('tuning_engine.process_project', side_effect=fake_calibration), \
-             patch('tuning_engine.primary_report', return_value={'status': 'applied', 'voicebank_calibrated': False}), \
-             patch('calibration_workflow.neutral_project', return_value=session.parent / 'neutral.svp'), \
-             patch('pitch_accuracy.audit_svp_pitch', return_value={'status': 'ok'}):
-            return calibration_session.fit_session(session, **kwargs)
-
-    def test_report_failure_repairs_same_name_without_refit(self):
-        with tempfile.TemporaryDirectory(prefix='cal-report-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            real_atomic = calibration_session.atomic_json
-            def fail_report(path, data):
-                if Path(path).name == 'fit-report.json':
-                    raise OSError('injected report failure')
-                return real_atomic(path, data)
-            with patch.object(calibration_session, 'atomic_json', side_effect=fail_report):
-                first = self.run_fit(session)
-            output = Path(first['output'])
-            self.assertTrue(output.is_file())
-            self.assertFalse(first['report_verified'])
-            self.assertTrue(first['report_pending'])
-            self.assertFalse((session.parent / 'fit-report.json').exists())
-            self.assertTrue(any((session.parent / 'commits').glob('fit-*.json')))
-            with patch('tuning_engine.process_project', side_effect=AssertionError('query must stay read-only')):
-                self.assertEqual(calibration_session.recoverable_fit_output(session), 'calibrated.svp')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session, strength=.4))
-            self.assertIsNone(calibration_session.recoverable_fit_output(session, channel_mode='sv-extra'))
-            profile = session.parent / 'calibration.json'
-            profile_bytes = profile.read_bytes()
-            profile.write_bytes(profile_bytes + b' ')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-            profile.write_bytes(profile_bytes)
-            reference = Path(json.loads((session.parent / 'render-receipt.json').read_text(encoding='utf-8'))['renders']['neutral']['path'])
-            reference_bytes = reference.read_bytes()
-            reference.write_bytes(reference_bytes + b' ')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-            reference.write_bytes(reference_bytes)
-            with patch('tuning_engine.process_project', side_effect=AssertionError('must not refit')), \
-                 patch('calibration_workflow.neutral_project', side_effect=AssertionError('must not recreate neutral')):
-                repaired = calibration_session.fit_session(session)
-            self.assertTrue(Path(repaired['output']).is_file())
-            self.assertTrue(repaired['report_verified'])
-            self.assertTrue(repaired['recovered_report'])
-            self.assertEqual(Path(repaired['output']).read_bytes(), output.read_bytes())
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-            with self.assertRaises(FileExistsError):
-                self.run_fit(session)
-
-    def test_changed_input_or_user_target_blocks_same_name_recovery(self):
-        with tempfile.TemporaryDirectory(prefix='cal-protect-', dir=TEST_TEMP) as temp:
-            session, project_path, _ = calibration_fixture(temp)
-            real_atomic = calibration_session.atomic_json
-            def fail_report(path, data):
-                if Path(path).name == 'fit-report.json':
-                    raise OSError('injected report failure')
-                return real_atomic(path, data)
-            with patch.object(calibration_session, 'atomic_json', side_effect=fail_report):
-                first = self.run_fit(session)
-            output = Path(first['output'])
-            project_path.write_text(project_path.read_text(encoding='utf-8') + '\n', encoding='utf-8')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-            with self.assertRaisesRegex(ValueError, '原工程已改变'):
-                self.run_fit(session)
-            self.assertTrue(output.is_file())
-            self.assertFalse((session.parent / 'fit-report.json').exists())
-
-        with tempfile.TemporaryDirectory(prefix='cal-target-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            real_atomic = calibration_session.atomic_json
-            def fail_report(path, data):
-                if Path(path).name == 'fit-report.json':
-                    raise OSError('injected report failure')
-                return real_atomic(path, data)
-            with patch.object(calibration_session, 'atomic_json', side_effect=fail_report):
-                first = self.run_fit(session)
-            output = Path(first['output'])
-            edited = json.loads(output.read_text(encoding='utf-8'))
-            edited['manualEdit'] = True
-            edited_bytes = json.dumps(edited, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-            output.write_bytes(edited_bytes)
-            with self.assertRaises(FileExistsError):
-                self.run_fit(session)
-            self.assertEqual(output.read_bytes(), edited_bytes)
-
-    def test_recoverable_query_finds_only_matching_commit_slots(self):
-        with tempfile.TemporaryDirectory(prefix='cal-query-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            real_atomic = calibration_session.atomic_json
-            def fail_report(path, data):
-                if Path(path).name == 'calibrated-dated.fit-report.json':
-                    raise OSError('injected report failure')
-                return real_atomic(path, data)
-            with patch.object(calibration_session, 'atomic_json', side_effect=fail_report):
-                first = self.run_fit(session, output_name='calibrated-dated.svp')
-            self.assertTrue(Path(first['output']).is_file())
-            with patch('tuning_engine.process_project', side_effect=AssertionError('query must stay read-only')):
-                self.assertEqual(calibration_session.recoverable_fit_output(session), 'calibrated-dated.svp')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session, strength=.4))
-            self.assertIsNone(calibration_session.recoverable_fit_output(session, channel_mode='sv-extra'))
-            output = Path(first['output'])
-            edited = json.loads(output.read_text(encoding='utf-8'))
-            edited['manual'] = True
-            output.write_text(json.dumps(edited, separators=(',', ':')), encoding='utf-8')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-
-        with tempfile.TemporaryDirectory(prefix='cal-foreign-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            foreign = session.parent / 'calibrated.svp'
-            foreign.write_text(json.dumps({'time': {'tempo': []}, 'tracks': []}), encoding='utf-8')
-            self.assertIsNone(calibration_session.recoverable_fit_output(session))
-
-    def test_diagnostic_failure_before_commit_creates_no_candidate(self):
-        with tempfile.TemporaryDirectory(prefix='cal-diagnostic-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            with patch('tuning_engine.process_project', side_effect=fake_calibration), \
-                 patch('tuning_engine.primary_report', return_value={'status': 'applied', 'voicebank_calibrated': False}), \
-                 patch('calibration_workflow.neutral_project', return_value=session.parent / 'neutral.svp'), \
-                 patch('pitch_accuracy.audit_svp_pitch', side_effect=RuntimeError('diagnostic failure')):
-                with self.assertRaisesRegex(RuntimeError, 'diagnostic failure'):
-                    calibration_session.fit_session(session)
-            self.assertFalse((session.parent / 'calibrated.svp').exists())
-            self.assertFalse((session.parent / 'commits').exists() and any((session.parent / 'commits').glob('fit-*.json')))
-            self.assertFalse((session.parent / 'fit.pending.svp').exists())
-
-    def test_cancel_before_commit_aborts_and_post_commit_registration_error_is_nonfatal(self):
-        with tempfile.TemporaryDirectory(prefix='cal-cancel-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            state = {'intent_written': False}
-            real_atomic = calibration_session.atomic_json
-            def track_intent(path, data):
-                real_atomic(path, data)
-                if Path(path).parent.name == 'commits':
-                    state['intent_written'] = True
-            def cancel():
-                if state['intent_written']:
-                    raise InterruptedError('cancel after durable intent before publish')
-            with patch.object(calibration_session, 'atomic_json', side_effect=track_intent):
-                with self.assertRaises(InterruptedError):
-                    self.run_fit(session, cancel=cancel)
-            self.assertTrue(state['intent_written'])
-            self.assertFalse((session.parent / 'calibrated.svp').exists())
-            self.assertFalse((session.parent / 'fit.pending.svp').exists())
-
-        with tempfile.TemporaryDirectory(prefix='cal-observer-', dir=TEST_TEMP) as temp:
-            session, _, _ = calibration_fixture(temp)
-            with patch('tuning_engine.process_project', side_effect=fake_calibration), \
-                 patch('tuning_engine.primary_report', return_value={'status': 'applied', 'voicebank_calibrated': True}), \
-                 patch('calibration_workflow.neutral_project', return_value=session.parent / 'neutral.svp'), \
-                 patch('pitch_accuracy.audit_svp_pitch', return_value={'status': 'ok'}), \
-                 patch('calibration_workflow.register_expression', side_effect=InterruptedError('late observer interruption')):
-                result = calibration_session.fit_session(session)
-            self.assertTrue(Path(result['output']).is_file())
-            self.assertTrue(result['report_verified'])
-            self.assertIn('late observer interruption', result['expression_registration_error'])
 
 
 if __name__ == '__main__':

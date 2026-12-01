@@ -12,7 +12,7 @@ set "VWA_ROOT=%CD%"
 set "VWA_PYTHON=%VWA_ROOT%\dependencies\vocal2midi\python\python.exe"
 if not exist "%VWA_PYTHON%" goto failed
 if exist "%VWA_ROOT%\cache\runtime-install-in-progress" goto failed
-"%VWA_PYTHON%" -B -u "%VWA_ROOT%\launch.py" %* > "%VWA_ROOT%\diagnostics.log" 2>&1
+"%VWA_PYTHON%" -B -u "%VWA_ROOT%\src\launch.py" %* > "%VWA_ROOT%\diagnostics.log" 2>&1
 set "VWA_EXIT=%ERRORLEVEL%"
 if "%VWA_EXIT%"=="0" exit /b 0
 type "%VWA_ROOT%\diagnostics.log"

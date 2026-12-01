@@ -11,9 +11,9 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
-import expression_component as component
-from vocal_timbre import PARAMETERS, NEUTRAL, settings, map_features, feature_frames, cached_features, analyze, phonetic_context, _feature_code_signature
-from vocal_expression import apply_svp, curve_statistics, TempoMap, SV_QUARTER
+from vwa.analysis import expression_component as component
+from vwa.tuning.vocal_timbre import PARAMETERS, NEUTRAL, settings, map_features, feature_frames, cached_features, analyze, phonetic_context, _feature_code_signature
+from vwa.tuning.vocal_expression import apply_svp, curve_statistics, TempoMap, SV_QUARTER
 
 
 def raises(kind, function, *args, **kwargs):
@@ -266,7 +266,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
                         {'name': 'Instrumental', 'mainRef': {'isInstrumental': True, 'audio': 'test.wav'}}]}
     path = folder / 'test.svp'; original = json.dumps(score).encode() + b'\0'; path.write_bytes(original)
     metadata = {'analyzer': 'test', 'voicebank_calibrated': False}
-    with patch('vocal_timbre.feature_frames', return_value=(frames, metadata)), patch('vocal_expression.analyze', side_effect=AssertionError('Loudness was disabled')):
+    with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, metadata)), patch('vwa.tuning.vocal_expression.analyze', side_effect=AssertionError('Loudness was disabled')):
         report = apply_svp(path, [{'voice': 'lead', 'path': folder / 'not-read.wav'}], .6, dynamics=False, timbre=PARAMETERS)
     data = json.loads(path.read_bytes().removesuffix(b'\0'))
     assert report['parameters'] == list(PARAMETERS)
@@ -290,19 +290,19 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
     # A single-control export is explicitly reported, without enabling other
     # controls behind the user's back. A broken serialization leaves the file.
     path.write_bytes(original)
-    with patch('vocal_timbre.feature_frames',return_value=(frames,metadata)):
+    with patch('vwa.tuning.vocal_timbre.feature_frames',return_value=(frames,metadata)):
         single=apply_svp(path,[{'voice':'lead','path':folder/'not-read.wav'}],.6,dynamics=False,timbre=('voicing',))
     states=single['tracks'][0]['parameter_status']
     assert states['voicing']['status']=='applied'
     assert all(states[name]['status']=='disabled' for name in ('tension','breathiness'))
     assert all(states[name]['point_count']==0 for name in ('tension','breathiness'))
     path.write_bytes(original)
-    with patch('vocal_timbre.feature_frames',return_value=(frames,metadata)), patch('vocal_expression.automation',return_value={'mode':'linear','points':[]}):
+    with patch('vwa.tuning.vocal_timbre.feature_frames',return_value=(frames,metadata)), patch('vwa.tuning.vocal_expression.automation',return_value={'mode':'linear','points':[]}):
         raises(ValueError,apply_svp,path,[{'voice':'lead','path':folder/'not-read.wav'}],.6,dynamics=False,timbre=PARAMETERS)
     assert path.read_bytes()==original
     # A mapping-only edit can reuse expensive WORLD features. An extraction or
     # analyzer-loader change must invalidate them, even if the audio is the same.
-    source=(APP/'src/vocal_timbre.py').read_text(encoding='utf-8-sig')
+    source=(APP/'src/vwa/tuning/vocal_timbre.py').read_text(encoding='utf-8-sig')
     extractor_identity=_feature_code_signature(source)
     assert _feature_code_signature(source.replace('ALGORITHM_VERSION = 6','ALGORITHM_VERSION = 999'))==extractor_identity
     assert _feature_code_signature(source.replace('centered_tilt / 12','centered_tilt / 13'))==extractor_identity
@@ -312,7 +312,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
     reference = folder/'cache-source.wav'; reference.write_bytes(b'original reference fixture')
     cache = folder/'features/lead.npz'
     note_data = [(1., 4., 60), (4., 7., 60), (9., 11., 60)]
-    with patch('vocal_timbre.feature_frames', return_value=(frames, metadata)) as extractor:
+    with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, metadata)) as extractor:
         first = analyze(reference, note_data, .6, PARAMETERS, cache=cache)
         again = analyze(reference, note_data, .3, ('tension',), cache=cache)
         assert extractor.call_count == 1 and not first['cache_hit'] and again['cache_hit']
@@ -320,7 +320,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         assert cache.stat().st_size < frames.nbytes
         # Extended installation paths must support both cold feature writes and
         # warm cache reads, including the atomic temporary filename.
-        from common import native_path
+        from vwa.app.common import native_path
         import shutil
         long_root = folder/'extended-cache-case'
         long_parent = long_root
@@ -334,14 +334,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         finally:
             assert long_root.resolve().is_relative_to(folder.resolve())
             shutil.rmtree(native_path(long_root))
-        with patch('vocal_timbre.ALGORITHM_VERSION',999):
+        with patch('vwa.tuning.vocal_timbre.ALGORITHM_VERSION',999):
             assert analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
-        with patch('vocal_timbre._feature_code_signature',return_value='changed extractor'):
+        with patch('vwa.tuning.vocal_timbre._feature_code_signature',return_value='changed extractor'):
             assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         def changed_loader(path):
             return 'changed analyzer loader' if Path(path).name=='expression_component.py' else hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        with patch('common.file_hash',side_effect=changed_loader):
+        with patch('vwa.app.common.file_hash',side_effect=changed_loader):
             assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         reference.write_bytes(b'changed reference fixture')
@@ -351,7 +351,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         cache.write_bytes(b'corrupt cache')
         assert not analyze(reference, changed_notes, .6, PARAMETERS, cache=cache)['cache_hit']
     saved = cache.read_bytes()
-    with patch('vocal_timbre.feature_frames', side_effect=InterruptedError('cancelled')):
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=InterruptedError('cancelled')):
         raises(InterruptedError, cached_features, reference, note_data, cache)
     assert cache.read_bytes() == saved and not list(cache.parent.glob('*.pending'))
     # A matching signature is not sufficient when the feature payload is invalid.
@@ -359,7 +359,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         signature, saved_metadata = stored['signature'], stored['metadata']
     corrupt = frames.copy(); corrupt[0, 1] = np.nan
     np.savez_compressed(cache, signature=signature, metadata=saved_metadata, frames=corrupt)
-    with patch('vocal_timbre.feature_frames', return_value=(frames, metadata)) as extractor:
+    with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, metadata)) as extractor:
         assert not cached_features(reference, changed_notes, cache)[1]['cache_hit']
         assert extractor.call_count == 1
     # Install uses the same verified/resumable downloader; test a local wheel,
@@ -371,7 +371,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         archive.writestr('testpackage-1.dist-info/LICENSE', 'Test fixture\n')
     fake_spec = dict(component.SPEC, sha256=hashlib.sha256(fake.read_bytes()).hexdigest(), bytes=fake.stat().st_size)
     fake_probe = type('Probe', (), {'returncode': 0})()
-    with patch.object(component, 'SPEC', fake_spec), patch('optional_components.download', return_value=fake), patch('expression_component.subprocess.run', return_value=fake_probe):
+    with patch.object(component, 'SPEC', fake_spec), patch('vwa.app.optional_components.download', return_value=fake), patch('vwa.analysis.expression_component.subprocess.run', return_value=fake_probe):
         installed = component.install(root=folder / 'component')
         assert installed['ready'] and component.status(folder / 'component')['ready']
         required = folder / 'component/current/packages/testpackage/__init__.py'

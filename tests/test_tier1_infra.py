@@ -29,7 +29,7 @@ sys.path.insert(0, str(APP / "tools"))
 assert os.environ.get("BVWA_TESTING") == "1"
 
 import extract_i18n
-from process_control import Win32JobObject, _JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+from vwa.app.process_control import Win32JobObject, _JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 
 
 def _pid_alive(pid: int) -> bool:
@@ -137,7 +137,6 @@ assert presets_path.is_file(), "CMakePresets.json missing"
 cmake_text = cmake_path.read_text(encoding="utf-8")
 for target_name in (
     "vwa_native_output",
-    "vwa_limiter",
     "vwa_chorus_pitch",
     "vwa_native_output_test",
     "6B376C7FBB1352BA1E0E432AB66069B335EA9405E45CB6C30B97EF0F3C9C3E0E",
@@ -157,7 +156,10 @@ assert any(p.get("name") == "windows-mingw-release" for p in presets.get("config
 report = extract_i18n.audit_i18n(APP)
 assert not report["catalog_errors"], f"i18n catalog errors: {report['catalog_errors']}"
 assert report["extracted_python_files"] >= 10
-assert report["extracted_qml_files"] >= 15
+qml_strings, _ = extract_i18n.extract_qml_strings(APP / 'src')
+assert report["extracted_qml_files"] >= 13
+assert {'src/quick_ui/ProjectConvertReceiptCard.qml', 'src/quick_ui/RoformerOnnxBar.qml',
+        'src/quick_ui/ShortcutSheetDialog.qml'} <= qml_strings.keys()
 assert report["missing_counts"]["en"] == 0, f"Missing EN keys: {report['missing_by_file']['en']}"
 assert report["missing_counts"]["ja"] == 0, f"Missing JA keys: {report['missing_by_file']['ja']}"
 

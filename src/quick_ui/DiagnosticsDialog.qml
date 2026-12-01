@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "core"
 
 Dialog {
     id: dialog
@@ -72,7 +73,8 @@ Dialog {
                 radius: Math.round(7 * dialog.theme.scale)
                 border.color: dialog.theme.line
             }
-            TextArea {
+            UiTextArea {
+                theme: dialog.theme
                 objectName: "diagnosticsText"
                 width: summary.availableWidth
                 text: dialog.diagnostic.text || ""

@@ -1,0 +1,974 @@
+"""Independent, recoverable tuning sessions over immutable project snapshots."""
+
+
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+def canonical_kind(value):
+    return 'vwa.' + value[5:] if isinstance(value, str) and value.startswith('bvwa.') else value
+
+
+import argparse
+from contextlib import contextmanager
+import copy
+from dataclasses import dataclass
+from datetime import datetime,timezone
+import hashlib
+from importlib import import_module
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import uuid
+
+from vwa import APP_ROOT as ROOT
+
+from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
+from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,selected_indices
+from vwa.tuning.tuning_clock import ProjectClock
+from vwa.tuning.tuning_native import NativeProject
+from vwa.tuning.tuning_sources import all_standard_vpr, apply_native_source, validate_source
+from vwa.formats.svp_adapter import Layout, encode as encode_svp
+from vwa.formats.project_io import (
+    STYLE_ADAPTERS,
+    TUNING_SUFFIXES,
+    SourceSnapshot,
+    _project,
+    inspect_project,
+    project_format,
+    read_project,
+    read_source,
+    score_layout,
+    style_adapter,
+)
+from vwa.tuning.tuning_execution import (EDITOR_OPTION_KEYS, check_targets, normalize_options as _normalize,dependencies as _execution_dependencies,
+                              preset_context as _preset_context,preset_dependency,receipt_binding_matches,
+                              project_context)
+
+SCHEMA=1
+COMMIT_SCHEMA=1
+_LOCKS={};_LOCK_GUARD=threading.Lock()
+CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
+ 'src/vwa/analysis/vocal_analyzer.py','src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
+ 'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
+ 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/style_patch.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
+ 'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
+ 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_adapter.py','src/vwa/formats/vocaloid_pitch.py')
+
+
+def _read(path):
+    return json.loads(Path(native_path(path)).read_text(encoding='utf-8-sig'))
+
+
+def _raw(path):
+    return Path(native_path(path)).read_bytes()
+
+
+def _exists(path):
+    return Path(native_path(path)).exists()
+
+
+def _isfile(path):
+    return Path(native_path(path)).is_file()
+
+
+def _stat(path):
+    return Path(native_path(path)).stat()
+
+
+def receipt_path_for(path):
+    return path.with_name(path.name+'.tuning.json')
+
+
+def _candidate_payload(output, original, raw, format='svp'):
+    if output == original:
+        return raw
+    if (adapter:=style_adapter(format)) and hasattr(adapter,'encode'):
+        return adapter.encode(output,raw)
+    return encode_svp(output, raw)
+
+
+def _relocate_media(data,source,format='svp'):
+    """Keep referenced accompaniment identity when output lives elsewhere."""
+    if format=='vsqx':
+        return style_adapter(format).relocate_media(data,source)
+    changes=[]
+    if format in ('vpr','acep','ufdata'):
+        return changes
+    source_directory=source.parent
+    if format=='ustx':
+        for index,part in enumerate(data.get('wave_parts',[])):
+            filename=part.get('relative_path')
+            if isinstance(filename,str) and filename and not Path(filename).is_absolute():
+                # Preserve the original base directory without probing media
+                # or opening a path supplied by the project.
+                resolved=os.path.abspath(source_directory/filename)
+                part['relative_path']=resolved
+                changes.append({'track_index':part['track_no'],'wave_part_index':index,
+                                'original_reference':filename,'output_reference':resolved,'audio_modified':False})
+        return changes
+    for index,track in enumerate(data['tracks']):
+        audio=track.get('mainRef',{}).get('audio',{})
+        filename=audio.get('filename') if isinstance(audio,dict) else None
+        if isinstance(filename,str) and filename and not Path(filename).is_absolute():
+            resolved=(source_directory/filename).resolve()
+            audio['filename']=str(resolved)
+            changes.append({'track_index':index,'original_reference':filename,'output_reference':str(resolved),
+                            'exists':_isfile(resolved),'audio_modified':False})
+    return changes
+
+
+# inspect_project re-exported from project_io above.
+
+
+def job_projects(job):
+    job=Path(job).resolve()
+    if not _isfile(job/'request.json'):raise ValueError('请选择已有准备任务目录。')
+    receipt_path=job/'exports/receipts.json'
+    receipts=_read(receipt_path) if _isfile(receipt_path) else {}
+    results=[];seen=set()
+    def add(path,label,kind,expected=None,*,verified_only=False):
+        path=Path(path).resolve()
+        if path in seen or path.suffix.casefold() not in TUNING_SUFFIXES or not _isfile(path):return
+        if verified_only and not expected:return
+        try:info=inspect_project(path)
+        except (OSError,ValueError):
+            if verified_only:return
+            raise
+        verified=expected is not None and expected==info['sha256']
+        if verified_only and not verified:return
+        seen.add(path)
+        results.append({'path':str(path),'label':label,'kind':kind,'sha256':info['sha256'],
+                        'verified':verified})
+    add(job/'exports/voices.svp','原导出工程','baseline',receipts.get('exports/voices.svp',{}).get('sha256'))
+    add(job/'exports/voices.ustx','OpenUtau 导出工程','baseline',receipts.get('exports/voices.ustx',{}).get('sha256'))
+    add(job/'exports/voices.vpr','VOCALOID 导出工程','baseline',receipts.get('exports/voices.vpr',{}).get('sha256'))
+    vsqx='exports/voices.vsqx'
+    receipt=receipts.get(vsqx)
+    if isinstance(receipt,dict) and receipt.get('active',True):
+        add(job/vsqx,'VOCALOID VSQX 导出工程','baseline',receipt.get('sha256'),verified_only=True)
+    from vwa.state.task_contract import selected
+    try:
+        manual=selected(job,'project',verify=True)
+        if manual:add(manual,'已登记的调音工程（独立导入）','registered',file_hash(manual))
+    except ValueError:
+        pass
+    for name,row in receipts.items():
+        if isinstance(row,dict) and row.get('active',True) and canonical_kind(row.get('kind'))=='style_candidate':
+            candidate=(job/name).resolve()
+            if candidate.is_relative_to(job):add(candidate,'已有风格候选（独立导入）','style_candidate',row.get('sha256'))
+    return results
+
+
+def _owned(root,path):
+    root=Path(root).resolve();path=Path(path).absolute()
+    if not path.resolve().is_relative_to(root):raise ValueError('调音会话路径越界，已停止。')
+    from vwa.state.task_store import checked_tree
+    checked_tree(native_path(path),native_path(root))
+    return path
+
+
+def _commit_path(root,signature):
+    return _owned(root,root/'commits'/('tuning-'+signature[:24]+'.json'))
+
+
+def _object(path):
+    try:
+        value=_read(path)
+        return value if isinstance(value,dict) else None
+    except (OSError,ValueError):
+        return None
+
+
+def _observer_error(kind,error):
+    return {'kind':kind,'error_type':type(error).__name__,'error':str(error)}
+
+
+def _notify(progress,text):
+    try:progress(text)
+    except Exception as error:return _observer_error('progress',error)
+    return None
+
+
+def _status(root,data):
+    try:atomic_json(root/'status.json',data)
+    except Exception as error:return _observer_error('status',error)
+    return None
+
+
+def _verified_receipt(path,target,signature,spec,options,dependencies):
+    try:
+        data=_read(path);parsed=read_project(target)
+        if (not isinstance(data,dict) or not isinstance(data.get('report'),dict)
+                or data.get('signature')!=signature or data.get('source_sha256')!=spec['input_sha256']
+                or data.get('options')!=options or data.get('dependencies')!=dependencies
+                or not receipt_binding_matches(data,dependencies)
+                or Path(data.get('output','')).resolve()!=target.resolve()
+                or data.get('output_sha256')!=file_hash(target) or data.get('output_bytes')!=_stat(target).st_size
+                or data.get('serialized_content_sha256')!=digest(parsed)):
+            return None
+        return data
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+
+def _intent(root,path,session,spec,options,dependencies,signature,target):
+    value=_object(path)
+    if not isinstance(value,dict):
+        return None
+    try:
+        relative=Path(value['output'])
+        if relative.is_absolute() or _owned(root,root/relative).resolve()!=target.resolve():
+            return None
+        parsed=read_project(target)
+        report=value['report']
+        if (value.get('schema')!=COMMIT_SCHEMA or canonical_kind(value.get('kind'))!='vwa.tuning-commit'
+                or value.get('session')!=str(Path(session).resolve())
+                or value.get('session_id')!=spec['id'] or value.get('signature')!=signature
+                or value.get('source_sha256')!=spec['input_sha256']
+                or value.get('options')!=options or value.get('dependencies')!=dependencies
+                or not receipt_binding_matches(value,dependencies)
+                or value.get('output_sha256')!=file_hash(target)
+                or value.get('output_bytes')!=_stat(target).st_size
+                or value.get('serialized_content_sha256')!=digest(parsed)
+                or not isinstance(report,dict) or not isinstance(report.get('status'),str)):
+            return None
+        return value
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+
+def _intent_result(path,spec,options,dependencies,signature,target,receipt,intent):
+    result={'schema':SCHEMA,'kind':'vwa.tuning-result','session':str(path),'signature':signature,
+        'source_sha256':spec['input_sha256'],'output':str(target),'output_sha256':file_hash(target),
+        'output_bytes':_stat(target).st_size,'options':copy.deepcopy(options),'dependencies':copy.deepcopy(dependencies),
+        'report':copy.deepcopy(intent['report']),'status':intent['report']['status'],'cached':True,'receipt':str(receipt),
+        'preserved_copy':intent.get('preserved_copy'),'preserved_receipt':intent.get('preserved_receipt'),
+        'project_commit_count':0,'media_references':copy.deepcopy(intent.get('media_references',[])),
+        'serialized_content_sha256':intent['serialized_content_sha256'],'recovered_from_intent':True,
+        'commit_state':'committed','receipt_verified':False}
+    if intent.get('preset_binding') is not None:result['preset_binding']=copy.deepcopy(intent['preset_binding'])
+    return result
+
+
+def create_session(project,destination,*,job=None):
+    project=Path(project).resolve();info=inspect_project(project)
+    format=info['format'];input_file='inputs/source.'+format
+    if file_hash(project)!=info['sha256']:raise ValueError('导入期间工程发生变化，请重试。')
+    associated=Path(job).resolve() if job else None
+    if associated and not _isfile(associated/'request.json'):raise ValueError('关联准备任务不存在。')
+    destination=Path(destination).absolute()
+    if _exists(destination):raise FileExistsError('调音会话目录已存在，请选择新目录或继续原会话。')
+    Path(native_path(destination)).mkdir(parents=True,exist_ok=False);root=destination.resolve()
+    snapshot=_owned(root,root/input_file);Path(native_path(snapshot.parent)).mkdir()
+    with Path(native_path(project)).open('rb') as original, Path(native_path(snapshot)).open('xb') as stream:
+        shutil.copyfileobj(original,stream,length=1024**2)
+    if file_hash(project)!=info['sha256'] or file_hash(snapshot)!=info['sha256']:
+        raise ValueError('导入期间工程发生变化，未创建有效会话。')
+    spec={'schema':SCHEMA,'kind':'vwa.tuning-session','id':uuid.uuid4().hex,
+          'created_at':datetime.now(timezone.utc).isoformat(),'source':str(project),'source_sha256':info['sha256'],
+          'input_file':input_file,'format':format,'input_sha256':info['sha256'],'tracks':info['tracks'],
+          'job':str(associated) if associated else None,'input_origin':copy.deepcopy(info.get('candidate_origin'))}
+    atomic_json(root/'session.json',spec)
+    atomic_json(root/'status.json',{'state':'ready','session':spec['id']})
+    return root/'session.json'
+
+
+def read_session(session):
+    session=Path(session).resolve()
+    if Path(native_path(session)).is_dir():session=session/'session.json'
+    spec=_read(session)
+    if not isinstance(spec,dict) or spec.get('schema')!=SCHEMA or canonical_kind(spec.get('kind'))!='vwa.tuning-session':
+        raise ValueError('调音会话格式无效。')
+    if project_format(spec['input_file'])!=spec.get('format','svp') or project_format(spec['source'])!=spec.get('format','svp'):
+        raise ValueError('调音会话格式与输入工程不一致。')
+    snapshot=_owned(session.parent,session.parent/spec['input_file'])
+    if file_hash(snapshot)!=spec.get('input_sha256'):raise ValueError('调音输入快照已改变，请重新导入工程。')
+    return spec
+
+
+def _check_source(root,spec):
+    snapshot=_owned(root,root/spec['input_file'])
+    if file_hash(snapshot)!=spec['input_sha256']:raise ValueError('调音输入快照已改变，未提交。')
+    original=Path(spec['source'])
+    if _exists(original) and file_hash(original)!=spec['source_sha256']:
+        raise ValueError('原始工程已在外部改变；请为新版另建调音会话，原会话结果仍保留。')
+    return snapshot
+
+
+def _dependencies(options,format):
+    contributors=CONTRIBUTORS+('src/vwa/formats/acep_adapter.py',) if format in ('acep','ufdata') else CONTRIBUTORS
+    if format=='vsqx':
+        contributors+=('src/vwa/formats/vsqx_adapter.py',)
+    if EDITOR_OPTION_KEYS.intersection(options):
+        contributors+=('src/vwa/tuning/tuning_score_edits.py','src/vwa/formats/project_io.py','src/vwa/app/vwa_io.py')
+        if format in ('vpr','vsqx'):
+            from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
+            contributors+=('src/vwa/formats/vocaloid_english.py', 'src/vwa/preparation/preparation_languages.py')
+            if (dict_path := resolve_dictionary_path()) is not None:
+                contributors+=((DICTIONARY_PATH.as_posix(), dict_path),)
+    if options.get('pitch_strokes') or (format in STYLE_ADAPTERS and options['expression_mode'] == 'reference'):
+        contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
+    return _execution_dependencies(options,contributors,ROOT)
+
+
+def _run_dependencies(options,binding,format='svp'):
+    result=_dependencies(options,format)
+    if binding is not None:result['preset']=preset_dependency(binding)
+    return result
+
+
+def inspect_session_project(session):
+    path=Path(session).resolve();path=path/'session.json' if path.is_dir() else path
+    spec=read_session(path);_check_source(path.parent,spec)
+    return project_context(spec)
+
+
+def read_preset_binding(session):
+    """Restore frozen provenance without requiring an installed library entry."""
+    path=Path(session).resolve();path=path/'session.json' if path.is_dir() else path
+    spec=read_session(path);root=path.parent
+    binding_path=_owned(root,root/'last-preset-binding.json')
+    if not _exists(binding_path):return None
+    if not _isfile(binding_path) or _stat(binding_path).st_size>2*1024*1024:
+        raise ValueError('调音预设绑定记录无效或过大。')
+    value=_read(binding_path)
+    if value is None:return None
+    from vwa.tuning.tuning_execution import validate_plan
+    binding=validate_plan(value,project=project_context(spec))
+    if _normalize(binding['options'])!=_normalize(_read(root/'last-options.json')):
+        raise ValueError('预设绑定与恢复的调音参数不一致，请重新选择预设。')
+    return binding
+
+
+@contextmanager
+def _exclusive(root):
+    with _LOCK_GUARD:lock=_LOCKS.setdefault(str(root),threading.Lock())
+    if not lock.acquire(blocking=False):raise RuntimeError('此调音会话正在运行，请等待或停止当前处理。')
+    try:
+        with exclusive_sidecar(_owned(root, root/'run.lock')):
+            yield
+    except SidecarBusy:
+        raise RuntimeError('此调音会话正在运行，请等待或停止当前处理。') from None
+    finally:
+        lock.release()
+
+
+# check_targets re-exported from tuning_execution above.
+
+
+def apply_project(data,options,format,*,cancel,progress,cache=None):
+    if adapter:=style_adapter(format):
+        options=settings(options)
+        if options['expression_mode']=='preserve':
+            return adapter.process_project(data,options,cancel=cancel,progress=progress)
+        _,layout=score_layout(data,format)
+        indices=check_targets(data,options,format,layout=layout)
+        style_options=dict(options,expression_mode='preserve',reference_sources=[],reference_calibration=None,
+                           retained_project=None,retained_sources=[],retained_match_policy='exact',
+                           **{'reference_'+name:False for name in REFERENCE})
+        style_options['track_indices']=indices
+        primary,changes,skips,transfer=apply_native_source(data,format,layout,indices,options,
+                                                          cancel=cancel,progress=progress,cache=cache)
+        output,report=adapter.process_project(primary,style_options,cancel=cancel,progress=progress)
+        curves=changes+[row for row in report['curve_changes'] if row not in changes]
+        changed=output!=data
+        partial=bool(skips or transfer['status']=='partial' or report['status']=='partial')
+        report.update(mode=options['expression_mode'],primary=transfer,curve_changes=curves,
+                      native_curve_skips=skips+report['native_curve_skips'],changed=changed,
+                      status='partial' if partial else 'applied' if changed else 'unchanged',
+                      pitch_changed=report['pitch_changed'] or any(row['parameter']=='pitch' for row in changes),
+                      source_content_sha256=digest(data),expression_source_exclusive=True)
+        return output,report
+    return process_project(data,options,cancel=cancel,progress=progress,cache=cache)
+
+
+def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=None):
+    """Resolve edits against the native baseline, then apply style and manual pitch."""
+    data,format=snapshot.data,snapshot.format
+    edits,strokes=options.get('note_edits',[]),options.get('pitch_strokes',[])
+    if not (edits or strokes):
+        output,report=apply_project(data,options,format,cancel=cancel,progress=progress,cache=cache)
+        if observe_style is not None and report.get('pitch_changed'):
+            observe_style(output)
+        return output,report
+    from vwa.formats.project_io import context_for_snapshot
+    from vwa.tuning.tuning_score_edits import ScoreEdits
+    cancel()
+    geometry=score_layout(data,format)
+    model=ScoreEdits(data,format,geometry,context_for_snapshot(snapshot,geometry))
+    if edits:
+        progress('正在核对歌词和音符的修改…')
+        edited,changes=model.materialize(data,edits)
+    else:
+        edited,changes=data,[]
+    if strokes:
+        from vwa.tuning.tuning_pitch_layer import PitchLayer, apply_layer
+        spans=PitchLayer(data,model,geometry[1],preview=False).resolve(strokes,{row['note_id']:row for row in edits})
+    cancel()
+    indices={row['track_index'] for row in changes}
+    if options['style_regions']:
+        style_options={key:value for key,value in options.items() if key not in EDITOR_OPTION_KEYS}
+        # Only tracks with explicit time regions participate in the style pass.
+        style_options['track_indices']=sorted({row['track_index'] for row in options['style_regions']})
+        output,report=apply_project(edited,style_options,format,cancel=cancel,progress=progress,cache=cache)
+        if observe_style is not None and report.get('pitch_changed'):
+            observe_style(output)
+        indices.update(report['track_indices'])
+    else:
+        output=copy.deepcopy(edited) if strokes else edited
+        report={'mode':'preserve','status':'unchanged',
+                'curve_changes':[],'pitch_changed':False}
+    manual=[]
+    if strokes:
+        progress('正在合成风格和手绘音高…')
+        manual=apply_layer(edited,output,format,spans,cancel=cancel)
+        indices.update(span.track for span in spans)
+        report['curve_changes'] += [row for row in manual if row not in report['curve_changes']]
+        report['pitch_changed'] |= bool(manual)
+        report['hand_pitch']={'spans':len(spans),'curve_changes':manual,
+                              'policy':'native_plus_manual_instead_of_style'}
+        report.setdefault('stages', []).append('hand_pitch')
+        report['output_content_sha256']=digest(output)
+    if (changes or manual) and report['status']=='unchanged':
+        report['status']='applied'
+    report.update(track_indices=sorted(indices),note_changes=changes,
+                  changed=bool(changes or manual or report.get('changed')),
+                  notes_and_timing_unchanged=not changes)
+    return output,report
+
+
+def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,preset_binding=None):
+    path=Path(session).resolve();path=path/'session.json' if Path(native_path(path)).is_dir() else path
+    root=path.parent;spec=read_session(path);options=_normalize(options);format=spec.get('format','svp')
+    with _exclusive(root):
+        pending=None;signature=None;committed=False
+        try:
+            cancel();snapshot=_check_source(root,spec)
+            raw=None if format=='vpr' else _raw(snapshot)
+            data=_project(snapshot if raw is None else raw,format)
+            preset_binding=_preset_context(preset_binding,spec,options,data)
+            deps=_run_dependencies(options,preset_binding,format)
+            signature=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':deps})
+            target=_owned(root,root/'outputs'/('tuned-'+signature[:16]+'.'+format))
+            receipt_path=_owned(root,receipt_path_for(target))
+            intent_path=_commit_path(root,signature)
+            for guarded in (target,receipt_path):
+                if _exists(guarded) and not _isfile(guarded):raise ValueError('调音输出路径不是文件，未覆盖。')
+            old=_object(receipt_path)
+            _status(root,{'state':'running','signature':signature})
+            atomic_json(root/'last-options.json',options)
+            atomic_json(_owned(root,root/'last-preset-binding.json'),preset_binding)
+            verified_old=_verified_receipt(receipt_path,target,signature,spec,options,deps) if _isfile(target) else None
+            if verified_old is not None:
+                _check_source(root,spec)
+                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                cancel();result={**verified_old,'cached':True,'receipt':str(receipt_path),'output':str(target),
+                    'project_commit_count':0,'commit_state':'receipted','receipt_verified':True,
+                    'recovered_from_intent':False,'observer_errors':[]}
+                status_error=_status(root,{'state':'done','signature':signature,'output':str(target),'cached':True})
+                if status_error:result['observer_errors'].append(status_error)
+                observer=_notify(progress,'已复用验证通过的独立调音结果；没有重复叠加。')
+                if observer:result['observer_errors'].append(observer)
+                return result
+            prepared=_intent(root,intent_path,path,spec,options,deps,signature,target) if _isfile(target) else None
+            if prepared is not None:
+                _check_source(root,spec)
+                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                # This output crossed the commit boundary in an earlier run;
+                # metadata repair must not turn it into an ordinary failure.
+                cancel();committed=True
+                result=_intent_result(path,spec,options,deps,signature,target,receipt_path,prepared)
+                preserved_receipt=preserve_changed_file(root,receipt_path) if _isfile(receipt_path) else None
+                result['preserved_receipt']=preserved_receipt
+                observer=_notify(progress,'正在补全已提交调音工程的回执；不会重复叠加。')
+                result['observer_errors']=[observer] if observer else []
+                receipt_payload={**result,'commit_state':'receipted','receipt_verified':True}
+                receipt_error=None
+                try:atomic_json(receipt_path,receipt_payload)
+                except Exception as error:receipt_error=error
+                repaired=_verified_receipt(receipt_path,target,signature,spec,options,deps) if receipt_error is None else None
+                if repaired is not None:
+                    result=receipt_payload;result['receipt_verified']=True;state='done'
+                else:
+                    result['receipt_verified']=False;result['commit_state']='committed_unreceipted'
+                    result['receipt_error']=_observer_error('receipt',receipt_error or RuntimeError('回执写入后校验失败'))
+                    state='committed_unreceipted'
+                status_error=_status(root,{'state':state,'signature':signature,'output':str(target),'cached':True,
+                    'receipt_verified':result['receipt_verified']})
+                if status_error:result['observer_errors'].append(status_error)
+                return result
+            progress('从固定输入快照开始处理')
+            source=SourceSnapshot(snapshot,format,spec['input_sha256'],_stat(snapshot).st_size,data)
+            output,report=apply_snapshot(source,options,cancel=cancel,progress=progress,cache=root/'cache/features')
+            if not isinstance(report,dict) or not isinstance(report.get('status'),str):
+                raise ValueError('调音引擎没有返回有效报告，未提交。')
+            media=_relocate_media(output,Path(spec['source']),format)
+            Path(native_path(target.parent)).mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=native_path(target.parent),prefix=target.name+'.',suffix='.pending',delete=False) as stream:
+                pending=Path(stream.name)
+                if format=='vpr':
+                    report['archive']=style_adapter(format).write_candidate(snapshot,stream,output,data,cancel=cancel)
+                else:
+                    payload=_candidate_payload(output,data,raw,format)
+                    stream.write(payload)
+            if read_project(pending,format)!=output:raise ValueError('调音工程序列化回读不一致，未提交。')
+            payload_size=_stat(pending).st_size
+            payload_sha=file_hash(pending) if format=='vpr' else hashlib.sha256(payload).hexdigest()
+            if format=='vpr' and report['archive']['copied_archive_bytes'] and payload_sha!=spec['input_sha256']:
+                raise ValueError('VPR 原样复制的文件摘要不一致，未提交。')
+            if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件写入校验失败。')
+            _check_source(root,spec)
+            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音期间参考音频、配置或算法发生变化，未提交，请重试。')
+            cancel();expected=old.get('output_sha256') if isinstance(old,dict) else None
+            before_existing=file_hash(target) if _exists(target) else None
+            preserved=preserve_changed_file(root,target,expected,payload_sha)
+            preserved_receipt=preserve_changed_file(root,receipt_path) if _isfile(receipt_path) else None
+            _owned(root,target);_owned(root,receipt_path)
+            if (file_hash(target) if _exists(target) else None)!=before_existing:
+                raise ValueError('提交前现有工程发生变化，未覆盖；请重试。')
+            if _exists(target) and file_hash(target) not in (expected,payload_sha) and not preserved:
+                raise ValueError('现有工程发生变化，未覆盖。')
+            result={'schema':SCHEMA,'kind':'vwa.tuning-result','session':str(path),'signature':signature,
+                'source_sha256':spec['input_sha256'],'output':str(target),'output_sha256':payload_sha,
+                'output_bytes':payload_size,'options':copy.deepcopy(options),'dependencies':copy.deepcopy(deps),
+                'report':copy.deepcopy(report),'status':report['status'],'cached':False,'receipt':str(receipt_path),
+                'preserved_copy':preserved,'preserved_receipt':preserved_receipt,'project_commit_count':1,
+                'media_references':media,'serialized_content_sha256':digest(output),'recovered_from_intent':False,
+                'commit_state':'committed','receipt_verified':False,'commit_intent':intent_path.relative_to(root).as_posix()}
+            intent_doc={'schema':COMMIT_SCHEMA,'kind':'vwa.tuning-commit','session':str(path),'session_id':spec['id'],
+                'signature':signature,'source_sha256':spec['input_sha256'],'options':copy.deepcopy(options),
+                'dependencies':copy.deepcopy(deps),'output':target.relative_to(root).as_posix(),'output_sha256':payload_sha,
+                'output_bytes':payload_size,'serialized_content_sha256':digest(output),'report':copy.deepcopy(report),
+                'preserved_copy':preserved,'preserved_receipt':preserved_receipt,'media_references':media}
+            if preset_binding is not None:
+                result['preset_binding']=copy.deepcopy(preset_binding)
+                intent_doc['preset_binding']=copy.deepcopy(preset_binding)
+            atomic_json(intent_path,intent_doc)
+            # Recheck cancellation and inputs while the transaction is still abortable.
+            cancel();_check_source(root,spec)
+            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音提交前参考音频、配置或算法发生变化，未提交，请重试。')
+            if (file_hash(target) if _exists(target) else None)!=before_existing:
+                raise ValueError('提交意图写入后现有工程发生变化，未覆盖；请重试。')
+            if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件在提交前发生变化，未覆盖；请重试。')
+            pending.replace(Path(native_path(target)));pending=None
+            published=Path(native_path(target))
+            if (not published.is_file() or file_hash(target)!=payload_sha or published.stat().st_size!=payload_size
+                    or read_project(target,format)!=output):
+                raise OSError('调音工程发布后哈希校验失败。')
+            committed=True
+            observer=_notify(progress,'独立调音工程已提交：'+report['status'])
+            result['observer_errors']=[observer] if observer else []
+            receipt_payload={**result,'commit_state':'receipted','receipt_verified':True}
+            receipt_error=None
+            try:atomic_json(receipt_path,receipt_payload)
+            except Exception as error:receipt_error=error
+            verified=_verified_receipt(receipt_path,target,signature,spec,options,deps) if receipt_error is None else None
+            if verified is not None:
+                result=receipt_payload;result['receipt_verified']=True;state='done'
+            else:
+                result['receipt_verified']=False;result['commit_state']='committed_unreceipted'
+                result['receipt_error']=_observer_error('receipt',receipt_error or RuntimeError('回执写入后校验失败'))
+                state='committed_unreceipted'
+            status_error=_status(root,{'state':state,'signature':signature,'output':str(target),'cached':False,
+                'receipt_verified':result['receipt_verified']})
+            if status_error:result['observer_errors'].append(status_error)
+            return result
+        except BaseException as error:
+            state='cancelled' if isinstance(error,InterruptedError) else 'failed'
+            if committed and _isfile(target):
+                receipt_ok=_verified_receipt(receipt_path,target,signature,spec,options,deps) is not None
+                intent_ok=_intent(root,intent_path,path,spec,options,deps,signature,target) is not None
+                if receipt_ok:state='done'
+                elif intent_ok:state='committed_unreceipted'
+            _status(root,{'state':state,'signature':signature,'error_type':type(error).__name__,'error':str(error)})
+            raise
+        finally:
+            if pending is not None:pending.unlink(missing_ok=True)
+
+
+def verified_result(session):
+    """Verify the latest committed candidate without opening or registering it."""
+    path=Path(session).resolve();path=path/'session.json' if Path(native_path(path)).is_dir() else path
+    root=path.parent;spec=read_session(path);state=_read(root/'status.json')
+    if state.get('state')!='done':raise ValueError('请先完成并核对调音结果，回执待补全时不能登记。')
+    signature=state.get('signature')
+    if not isinstance(signature,str):raise ValueError('调音状态缺少完整签名，不能登记。')
+    output=_owned(root,Path(state.get('output','')))
+    format=spec.get('format','svp')
+    target=_owned(root,root/'outputs'/('tuned-'+signature[:16]+'.'+format))
+    receipt_path=_owned(root,receipt_path_for(target))
+    if output.resolve()!=target.resolve() or not _isfile(target):
+        raise ValueError('调音状态没有指向已提交的独立候选，不能登记。')
+    receipt=_read(receipt_path)
+    if (not isinstance(receipt,dict) or receipt.get('schema')!=SCHEMA or canonical_kind(receipt.get('kind'))!='vwa.tuning-result'
+            or receipt.get('session')!=str(path) or receipt.get('signature')!=signature
+            or receipt.get('receipt')!=str(receipt_path) or receipt.get('report',{}).get('status')!=receipt.get('status')):
+        raise ValueError('调音回执结构或会话身份不完整，不能登记。')
+    options=_normalize(receipt.get('options'))
+    snapshot=_check_source(root,spec)
+    preset_binding=_preset_context(receipt.get('preset_binding'),spec,options,read_project(snapshot,format))
+    dependencies=_run_dependencies(options,preset_binding,format)
+    expected=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':dependencies})
+    if signature!=expected or receipt.get('dependencies')!=dependencies:
+        raise ValueError('调音回执与当前输入、选项或算法依赖不匹配，不能登记。')
+    _check_source(root,spec)
+    if file_hash(target)!=receipt.get('output_sha256'):
+        raise ValueError('调音结果已改变，不能登记；请先核对独立候选。')
+    verified=_verified_receipt(receipt_path,target,signature,spec,options,dependencies)
+    if verified is None or state.get('receipt_verified') is False:
+        raise ValueError('调音回执未通过完整验签，不能登记。')
+    return verified
+
+
+def _publish_new_file(pending,destination):
+    if os.name=='nt':
+        os.rename(pending,native_path(destination))
+    else:
+        os.link(pending,native_path(destination))
+
+
+EXPRESSION_CHANNELS = ('loudness', 'tension', 'breathiness')
+_USTX_EXPRESSION = {
+    'loudness': ('dyn', -240, 120), 'tension': ('tenc', -100, 100),
+    'breathiness': ('brec', -100, 100),
+}
+
+
+def normalize_expression_gestures(rows):
+    if not isinstance(rows, list) or len(rows) > 256:
+        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {'track', 'channel', 'tool', 'points'}
+                or type(row['track']) is not int or row['track'] < 0
+                or row['channel'] not in EXPRESSION_CHANNELS or row['tool'] not in ('draw', 'erase')
+                or not isinstance(row['points'], list) or not 1 <= len(row['points']) <= 512):
+            raise ValueError('无法读取手绘曲线。')
+        if any(not isinstance(point, list) or len(point) != 2
+               or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
+               or abs(point[0]) > 86400 or not -1 <= point[1] <= 1 for point in row['points']):
+            raise ValueError('手绘曲线的位置或幅度无效。')
+    if sum(len(row['points']) for row in rows) > 12000:
+        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    return copy.deepcopy(rows)
+
+
+def _ustx_expression(data, part, channel):
+    from vwa.formats.ustx_adapter import _native_curve
+
+    abbr, low, high = _USTX_EXPRESSION[channel]
+    if channel != 'loudness' and abbr not in (data.get('expressions') or {}):
+        return None, None
+    index, curve, reason = _native_curve(data, part, abbr, limits=(low, high))
+    return index, curve if not reason else None
+
+
+def _expression_parts(data, format):
+    layout = score_layout(data, format)[1]
+    if format == 'svp':
+        for track in layout.tracks:
+            for part in track.placements:
+                if part.protection is None:
+                    yield track.index, part.offset, part.group.get('parameters') or {}, layout.clock
+    elif format == 'ustx':
+        for part in data.get('voice_parts', []):
+            yield part['track_no'], part.get('position', 0) * layout.clock.step, {
+                name: _ustx_expression(data, part, name)[1] for name in EXPRESSION_CHANNELS
+            }, layout.clock
+    elif format == 'vpr':
+        # Native channel protection and archive media stay with the adapter.
+        for track_index, track in enumerate(data.get('tracks', [])):
+            for part in track.get('parts', ()):
+                dynamics = next((curve for curve in part.get('controllers', []) if curve.get('name') == 'DYN'), {})
+                values = dynamics.get('events', [])
+                if values:
+                    yield track_index, part.get('pos', 0), {'loudness': {'points': [
+                        value for row in values for value in (row['pos'], (row['value'] - 64) / 64)]}}, layout.clock
+
+
+def _expression_points(curve, format, channel):
+    if format == 'ustx':
+        return zip(curve.get('xs', ()), (value / 100. for value in curve.get('ys', ())))
+    points = curve.get('points', ())
+    scale = 12. if channel == 'loudness' and format == 'svp' else 1.
+    return ((x, y / scale) for x, y in zip(points[::2], points[1::2]))
+
+
+def studio_expression(data, format, track_index):
+    result = {name: [] for name in EXPRESSION_CHANNELS}
+    for index, offset, curves, clock in _expression_parts(data, format):
+        if index != track_index:
+            continue
+        for name, rows in result.items():
+            curve = curves.get(name)
+            if isinstance(curve, dict):
+                rows.append([[clock.to_seconds(offset + clock.step * x), y]
+                             for x, y in _expression_points(curve, format, name)])
+    return result
+
+
+def blend_studio_expression(original, output, format, amounts):
+    """Scale only generated changes. Untouched native and shared groups remain intact."""
+    if format not in ('svp', 'ustx') or original == output:
+        return output
+    from bisect import bisect_right
+    result = copy.deepcopy(output)
+    for before, after in zip(_expression_parts(original, format), _expression_parts(result, format)):
+        if before[:2] != after[:2]:
+            continue
+        for name in ('loudness', 'tension', 'breathiness'):
+            amount = amounts[name]
+            curve = after[2].get(name)
+            base = before[2].get(name, {})
+            if amount == 1 or not isinstance(curve, dict) or curve == base:
+                continue
+            if format == 'ustx':
+                positions, values = curve.get('xs', []), curve.get('ys', [])
+                bx, by = base.get('xs', []), base.get('ys', [])
+            else:
+                points = curve.get('points', [])
+                positions, values = points[::2], points[1::2]
+                original_points = base.get('points', [])
+                bx, by = original_points[::2], original_points[1::2]
+            mix = []
+            default = base.get('default', 0)
+            for x, value in zip(positions, values):
+                pos = bisect_right(bx, x)
+                if not bx:
+                    old = default
+                elif pos == 0 or pos == len(bx):
+                    old = by[0 if pos == 0 else -1]
+                else:
+                    fraction = (x - bx[pos - 1]) / (bx[pos] - bx[pos - 1])
+                    old = by[pos - 1] + (by[pos] - by[pos - 1]) * fraction
+                mix.append(old + (value - old) * amount)
+            if format == 'ustx':
+                curve['ys'] = [round(value) for value in mix]
+            else:
+                curve['points'] = [item for point in zip(positions, mix) for item in point]
+    return result
+
+
+def _curve_sample(knots, x, default, *, flat):
+    from bisect import bisect_left
+
+    i = bisect_left(knots, (x, -math.inf))
+    if i < len(knots) and knots[i][0] == x:
+        return knots[i][1]
+    if not knots or (not flat and i in (0, len(knots))):
+        return default
+    if i == 0 or i == len(knots):
+        return knots[0 if i == 0 else -1][1]
+    left, right = knots[i - 1], knots[i]
+    return left[1] + (right[1] - left[1]) * (x - left[0]) / (right[0] - left[0])
+
+
+def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, end):
+    points = sorted(_expression_points(curve, format, channel))
+    original = points
+    flat = format == 'svp'
+    default = curve.get('default', 0) / (12 if channel == 'loudness' and flat else 1)
+    for row in gestures:
+        sample = sorted({round((clock.to_position(time) - offset) / clock.step): value
+                         for time, value in row['points']}.items())
+        left, right = max(start, sample[0][0]), min(end, sample[-1][0])
+        if left > right or (row['tool'] == 'erase' and points == original):
+            continue
+        source = original if row['tool'] == 'erase' else sample
+        clip = {x: y for x, y in source if left <= x <= right}
+        for x in (left, right):
+            clip.setdefault(x, _curve_sample(source, x, default, flat=flat or source is sample))
+        result = {x: y for x, y in points if x < left or x > right}
+        for x in (left - 1, right + 1):
+            result.setdefault(x, _curve_sample(points, x, default, flat=flat))
+        result.update(clip)
+        points = sorted(result.items())
+    if points == original:
+        return curve
+    if format == 'ustx':
+        _, low, high = _USTX_EXPRESSION[channel]
+        return {**curve, 'xs': [x for x, _ in points],
+                'ys': [max(low, min(high, round(y * 100))) for _, y in points]}
+    scale = 12 if channel == 'loudness' else 1
+    return {**curve, 'points': [v for x, y in points for v in (x, y * scale)]}
+
+
+def paint_studio_expression(data, format, gestures):
+    """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
+    if not gestures:
+        return data
+    if format not in ('svp', 'ustx'):
+        raise ValueError('这种工程格式的参数曲线只能查看。')
+    result = copy.deepcopy(data)
+    layout = score_layout(result, format)[1]
+    by_track = {}
+    for row in gestures:
+        by_track.setdefault(row['track'], {}).setdefault(row['channel'], []).append(row)
+    if format == 'svp':
+        for track in layout.tracks:
+            for part in track.placements:
+                if (part.protection or not part.notes or part.ref.get('blickAbsoluteBegin', 0) != 0
+                        or part.ref.get('blickAbsoluteEnd', -1) != -1):
+                    continue
+                for channel, rows in by_track.get(track.index, {}).items():
+                    curves = part.group.get('parameters') or {}
+                    curve = curves.get(channel, {'mode': 'linear', 'points': []})
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset, 0,
+                                                  max(note.end - part.offset for note in part.notes))
+                    if painted is not curve:
+                        part.group['parameters'] = {**curves, channel: painted}
+    else:
+        for part in result.get('voice_parts', []):
+            for channel, rows in by_track.get(part['track_no'], {}).items():
+                index, curve = _ustx_expression(result, part, channel)
+                if curve is None:
+                    continue
+                end = max((note['position'] + note['duration'] for note in part.get('notes', ())), default=0)
+                if end <= 0:
+                    continue
+                painted = _paint_native_curve(curve, rows, channel, format, layout.clock,
+                                              part.get('position', 0) * layout.clock.step, 0, end)
+                if painted is not curve:
+                    curves = part.setdefault('curves', [])
+                    if index is None:
+                        curves.append(painted)
+                    else:
+                        curves[index] = painted
+    return result
+
+
+def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(),
+                           cancel=lambda: None, progress=lambda _text: None):
+    """Write current edits directly to a verified native project copy."""
+    source, destination = Path(source).resolve(), Path(destination).absolute()
+    snapshot = read_source(source)
+    if snapshot.sha256 != expected_sha:
+        raise ValueError('原工程已更改，请刷新同步。')
+    format = snapshot.format
+    if project_format(destination) != format or destination.resolve() == source:
+        raise ValueError('请选择同格式的新工程文件名。')
+    if format in ('acep', 'ufdata') and destination.parent.resolve() != source.parent:
+        raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
+    output, _ = apply_snapshot(snapshot, options, cancel=cancel, progress=progress) if options else (snapshot.data, {})
+    output = blend_studio_expression(snapshot.data, output, format, amounts)
+    output = paint_studio_expression(output, format, expression_gestures)
+    if destination.parent.resolve() != source.parent:
+        output = copy.deepcopy(output)
+        _relocate_media(output, source, format)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=native_path(destination.parent),
+                                          prefix='.vwa-project-', suffix='.pending', delete=False) as stream:
+            pending = Path(stream.name)
+            if format == 'vpr':
+                style_adapter(format).write_candidate(source, stream, output, snapshot.data, cancel=cancel)
+            else:
+                stream.write(_candidate_payload(output, snapshot.data, _raw(source), format))
+        if read_project(pending, format) != output:
+            raise ValueError('导出的工程无法完整读回。')
+        cancel()
+        if file_hash(source) != expected_sha:
+            raise ValueError('导出时检测到原工程改动，请刷新后重试。')
+        _publish_new_file(pending, destination)
+        return str(destination)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
+def export_verified_copy(result, destination, *, cancel=lambda:None):
+    """Publish an independent project and its portable, hash-bound origin."""
+    source=Path(result['output']);destination=Path(destination).absolute()
+    format=project_format(source)
+    if project_format(destination)!=format or not _isfile(source):
+        raise ValueError('请选择与候选工程格式相同的新文件名。')
+    if result.get('receipt_verified') is not True:
+        raise ValueError('请先核验调音候选和回执，再另存。')
+    if format=='acep':
+        from vwa.formats.acep_adapter import ACE_HOME
+        spec=read_session(result['session'])
+        original=Path(spec['source'])
+        # A native project can contain paths in opaque plug-in fields. Keep
+        # its base directory instead of copying or guessing those resources.
+        if spec['input_sha256']!=result['source_sha256'] or destination.parent.resolve()!=original.parent:
+            raise ValueError(ACE_HOME)
+        if not _isfile(original) or file_hash(original)!=spec['source_sha256']:
+            raise ValueError('原始 ACEP 工程已移动或改变，请重新导入后另存。')
+    origin=receipt_path_for(destination)
+    if any(os.path.lexists(native_path(path)) for path in (destination,origin)):
+        raise FileExistsError('目标工程或同名回执已存在，请使用新名称。')
+    pending=origin_pending=origin_identity=None
+    published=False
+    try:
+        checksum=hashlib.sha256();size=0
+        with open(native_path(source),'rb') as original, tempfile.NamedTemporaryFile(
+                dir=native_path(destination.parent),prefix='.vwa-tuning-',suffix='.pending',delete=False) as stream:
+            pending=stream.name
+            for block in iter(lambda:original.read(1024*1024),b''):
+                cancel();stream.write(block);checksum.update(block);size+=len(block)
+            stream.flush();os.fsync(stream.fileno())
+        if checksum.hexdigest()!=result['output_sha256'] or size!=result['output_bytes']:
+            raise ValueError('候选在另存期间已改变，请重新核对。')
+        # A saved copy must be recognizable when imported again. Keep only
+        # the two hashes and format; do not leak session paths or local inputs.
+        identity={'schema':SCHEMA,'kind':'vwa.tuning-result','format':format,
+                  'receipt_verified':True,'source_sha256':result['source_sha256'],
+                  'output_sha256':result['output_sha256']}
+        with tempfile.NamedTemporaryFile(dir=native_path(destination.parent),prefix='.vwa-origin-',
+                                         suffix='.pending',delete=False) as stream:
+            origin_pending=stream.name
+            stream.write(json.dumps(identity,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+            stream.flush();os.fsync(stream.fileno())
+            temp_identity=os.fstat(stream.fileno())
+        cancel()
+        _publish_new_file(origin_pending,origin)
+        origin_identity=temp_identity
+        _publish_new_file(pending,destination)
+        published=True
+        if file_hash(destination)!=result['output_sha256']:
+            raise OSError('另存文件读回校验失败，请检查目标文件。')
+        return str(destination)
+    finally:
+        if origin_identity is not None and not published:
+            # Remove only the sidecar made by this transaction if the project
+            # name was taken before the final rename.
+            try:
+                if os.path.samestat(origin_identity,os.lstat(native_path(origin))):
+                    Path(native_path(origin)).unlink()
+            except OSError:
+                pass
+        for path in (pending,origin_pending):
+            if path is not None:
+                Path(path).unlink(missing_ok=True)
+
+
+def register_result(session,*,job=None):
+    spec=read_session(session)
+    result=verified_result(session)
+    target=Path(result['output'])
+    if target.suffix.casefold()=='.acep':
+        raise ValueError('ACEP 依赖原工程目录，请先另存同目录副本，再在「任务与结果」手动登记。')
+    job=Path(job or spec.get('job') or '').resolve()
+    if not _isfile(job/'request.json'):raise ValueError('请选择要登记到的已有准备任务。')
+    from vwa.state.task_contract import bind
+    bind(job,'project',target,expected_sha256=result['output_sha256'])
+    return target
+
+
+if __name__=='__main__':
+    if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--session',required=True,type=Path)
+    parser.add_argument('--options',required=True,type=Path)
+    parser.add_argument('--preset-binding',type=Path)
+    arguments=parser.parse_args()
+    result=run_session(arguments.session,_read(arguments.options),progress=lambda text:print(text,flush=True),
+                       preset_binding=_read(arguments.preset_binding) if arguments.preset_binding else None)
+    print(json.dumps(result,ensure_ascii=False),flush=True)

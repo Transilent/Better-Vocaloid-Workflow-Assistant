@@ -71,7 +71,6 @@ MINIMUM_WORKFLOW_FILES = (
     "dependencies/ffmpeg/ffmpeg.exe",
     "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
     "dependencies/models/mdx-model-data.json",
-    "dependencies/vocal2midi/settings/vocal2midi.ini",
     "dependencies/vocal2midi2/backend-version.json",
     "dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx",
     "dependencies/vocal2midi2/application/pipeline.py",
@@ -81,7 +80,8 @@ MINIMUM_WORKFLOW_FILES = (
     "models/mdx-model-data.json",
 )
 MINIMUM_WORKFLOW_PREFIXES = (
-    "dependencies/vocal2midi/experiments/1218_hfa_model_new_dict/",
+    "dependencies/vocal2midi2/models/tifa-1.0-onnx/",
+    "dependencies/vocal2midi2/models/kashi-g2p-onnx/",
     "dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/",
 )
 
@@ -201,7 +201,8 @@ def resource_feature(relative: str) -> str:
         return "chinese"
     if "/experiments/romajiASR/" in relative:
         return "japanese"
-    if "/experiments/1218_hfa_model_new_dict/" in relative:
+    if relative.startswith(("dependencies/vocal2midi2/models/tifa-1.0-onnx/",
+                            "dependencies/vocal2midi2/models/kashi-g2p-onnx/")):
         return "alignment"
     if "/experiments/RMVPE/" in relative:
         return "pitch"
@@ -405,8 +406,8 @@ def workflow_resource_summary(plan: WorkflowResourcePlan):
             and has_file("dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx")
             and has_file("dependencies/vocal2midi2/application/pipeline.py")
         ),
-        "hfa_alignment": has_prefix(
-            "dependencies/vocal2midi/experiments/1218_hfa_model_new_dict/"
+        "tifa_alignment": has_prefix(
+            "dependencies/vocal2midi2/models/tifa-1.0-onnx/"
         ),
         "chinese_qwen_lyrics": any(entry.feature == "chinese" for entry in plan.entries),
         "japanese_romaji_lyrics": any(entry.feature == "japanese" for entry in plan.entries),
@@ -419,7 +420,7 @@ def workflow_resource_summary(plan: WorkflowResourcePlan):
     return {
         "profile": plan.profile,
         "selection": (
-            "local import, separation, MIDI, HFA alignment, RMVPE pitch, and SVP conversion"
+            "local import, separation, MIDI, TiFA alignment, RMVPE pitch, and SVP conversion"
             if plan.profile == "workflow-core"
             else "all manifest resources except Qt5 UI and installer tooling"
         ),
@@ -610,26 +611,24 @@ def select_application_entries(entries: Iterable[tuple[str, str]]):
         target_path = PurePosixPath(target)
         suffix = source_path.suffix.casefold()
         wanted = False
-        if source.startswith("src/"):
-            if suffix == ".py":
-                wanted = True
-            elif source.startswith("src/quick_ui/") or target.startswith("quick_ui/"):
-                wanted = True
+        if source == "src/launch.py" or source.startswith(("src/vwa/", "src/quick_ui/")):
+            if target != source:
+                raise CandidateError(f"Application source must retain its relative path: {source}")
+            wanted = True
         if source.startswith("assets/") or source.startswith("components/"):
             wanted = True
         if target in {"config.json", "dependencies/manifest.json", "version.json"}:
             wanted = True
-        if target in {"packaging/requirements-pedalboard.lock.txt", "tools/install_pedalboard_component.py"}:
+        if target in {"packaging/requirements-pedalboard.lock.txt", "packaging/migration-rules.json",
+                      "tools/install_pedalboard_component.py"}:
             wanted = True
         upper_name = target_path.name.upper()
         if upper_name.startswith(("LICENSE", "NOTICE", "COPYING", "THIRD_PARTY")):
             wanted = True
         if wanted:
             selected[target] = source
-    if "launch.py" not in selected:
-        raise CandidateError("portable-files.json must map src/launch.py to launch.py")
-    if selected["launch.py"].casefold() != "src/launch.py":
-        raise CandidateError("launch.py must map the real src/launch.py")
+    if "src/launch.py" not in selected:
+        raise CandidateError("portable-files.json must contain src/launch.py")
     if "config.json" not in selected:
         raise CandidateError("portable-files.json must provide the default config.json mapping")
     if "dependencies/manifest.json" not in selected:
@@ -1123,7 +1122,7 @@ def add_start_launcher(payload: Payload, source_root: Path, entries):
     source = mapping.get(target, "tools/portable/Start-Quick.bat")
     path = checked_source(source_root, source)
     text = path.read_text(encoding="utf-8-sig")
-    if "launch.py" not in text:
+    if r"src\launch.py" not in text:
         raise CandidateError("Start-Quick.bat must call the real launch.py")
     payload.copy_path(path, target, f"portable-files:{source}" if target in mapping else source)
 
@@ -1220,7 +1219,7 @@ def write_manifest(stage: Path, source_manifest: Path, lock_path: Path, selected
         "candidate_kind": candidate_kind,
         "accepted_release": False,
         "notice": notice,
-        "entrypoint": {"launcher": "Start-Quick.bat", "python": f"{PYTHON_TARGET}/python.exe", "command": "launch.py"},
+        "entrypoint": {"launcher": "Start-Quick.bat", "python": f"{PYTHON_TARGET}/python.exe", "command": "src/launch.py"},
         "source_manifest": {"path": SOURCE_MANIFEST, "sha256": digest(source_manifest)},
         "requirements_lock": {"path": LOCK_FILE, "sha256": digest(lock_path)},
         "application": {
@@ -1308,9 +1307,11 @@ def build(args):
 
     source_manifest, entries = load_source_inventory(source_root)
     selected, quick_apps, qml = select_application_entries(entries)
-    launch_source = checked_source(source_root, selected["launch.py"])
-    if "from quick_app import main" not in launch_source.read_text(encoding="utf-8-sig"):
-        raise CandidateError("The real launch.py does not start the Qt Quick frontend")
+    launch_source = checked_source(source_root, selected["src/launch.py"])
+    launch_impl = checked_source(source_root, selected["src/vwa/app/launch.py"])
+    if ("from vwa.app.launch import run" not in launch_source.read_text(encoding="utf-8-sig")
+            or "from vwa.ui.quick_app import main" not in launch_impl.read_text(encoding="utf-8-sig")):
+        raise CandidateError("The packaged launcher does not start the Qt Quick frontend")
     lock_path, lock = load_lock(source_root)
     wheels = verify_wheels(wheel_dir, lock)
 

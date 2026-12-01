@@ -11,12 +11,14 @@ Item {
     required property QtObject theme
     required property QtObject controller
 
+    property string trackId: ""
     property var bands: []
     property var eqCurve: []
     property var spectrum: ({})
     property real maxHz: 20000
     property bool showBandDetails: true
     property bool showPlotHeader: true
+    property bool showSpectrumStatus: true
     property int minimumPlotHeight: Math.round(230 * theme.scale)
 
     property int selectedBand: 0
@@ -40,7 +42,7 @@ Item {
 
     readonly property real expectedMaxHz: Math.max(30, safeNumber(maxHz, 20000))
     readonly property int availableBands: Math.min(4, bands ? bands.length : 0)
-    readonly property bool hasSpectrum: spectrum && spectrum.freqs && spectrum.before && spectrum.freqs.length > 0 && spectrum.before.length > 0
+    readonly property bool hasSpectrum: !!(spectrum && spectrum.freqs && spectrum.before && spectrum.freqs.length > 0 && spectrum.before.length > 0)
     readonly property string spectrumSource: spectrum && spectrum.source ? String(spectrum.source) : ""
     readonly property string currentType: activeBand >= 0 ? String(bandValue(activeBand, "type", "bell")) : "bell"
 
@@ -55,6 +57,19 @@ Item {
         id: dragPublish
         interval: 16
         onTriggered: root.flushDrag()
+    }
+
+    function setBand(index, field, value) {
+        if (trackId) controller.setStudioBand(trackId, index, field, value)
+        else controller.setBand(index, field, value)
+    }
+    function moveBand(index, hz, gain) {
+        if (trackId) controller.moveStudioBand(trackId, index, hz, gain)
+        else controller.moveBand(index, hz, gain)
+    }
+    function resetBand(index) {
+        if (trackId) controller.resetStudioBand(trackId, index)
+        else controller.resetBand(index)
     }
 
     function safeNumber(value, fallback) {
@@ -139,15 +154,15 @@ Item {
     function typeLabel(kind) {
         switch (String(kind || "").toLowerCase()) {
         case "highpass":
-            return "高通";
+            return root.vwaTr("高通");
         case "lowshelf":
-            return "低架";
+            return root.vwaTr("低架");
         case "highshelf":
-            return "高架";
+            return root.vwaTr("高架");
         case "bell":
-            return "峰值";
+            return root.vwaTr("峰值");
         default:
-            return String(kind || "类型");
+            return kind ? String(kind) : root.vwaTr("类型");
         }
     }
 
@@ -206,7 +221,7 @@ Item {
             root.ensureEqEnabled()
             root.dragEqEnabled = true
         }
-        root.controller.moveBand(root.dragBand, root.dragFrequency, root.dragGain)
+        root.moveBand(root.dragBand, root.dragFrequency, root.dragGain)
     }
 
     function nearestBand(x, y, geometry) {
@@ -236,7 +251,7 @@ Item {
         if (index !== root.activeBand || index < 0)
             return;
         root.ensureEqEnabled();
-        root.controller.setBand(index, key, value);
+        root.setBand(index, key, value);
     }
 
     function editBandWithKey(event) {
@@ -249,19 +264,19 @@ Item {
         const locked = root.bandValue(index, "type", "") === "highpass";
         const key = event.key;
         if (key === Qt.Key_Space) {
-            root.controller.setBand(index, "enabled", !root.isBandEnabled(index));
+            root.setBand(index, "enabled", !root.isBandEnabled(index));
         } else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-            root.controller.resetBand(index);
+            root.resetBand(index);
         } else if (!ctrl && (key === Qt.Key_Left || key === Qt.Key_Right)) {
             const ratio = Math.pow(2, (key === Qt.Key_Right ? 1 : -1) / (fine ? 240 : 24));
-            root.controller.setBand(index, "freq_hz", root.bandFrequency(index) * ratio);
+            root.setBand(index, "freq_hz", root.bandFrequency(index) * ratio);
         } else if (key === Qt.Key_PageUp || key === Qt.Key_PageDown || (ctrl && (key === Qt.Key_Up || key === Qt.Key_Down))) {
             const direction = key === Qt.Key_PageUp || key === Qt.Key_Up ? 1 : -1;
             if (!locked)
-                root.controller.setBand(index, "q", root.qValue(index) * Math.pow(fine ? 1.01 : 1.06, direction));
+                root.setBand(index, "q", root.qValue(index) * Math.pow(fine ? 1.01 : 1.06, direction));
         } else if (!ctrl && (key === Qt.Key_Up || key === Qt.Key_Down)) {
             if (!locked)
-                root.controller.setBand(index, "gain_db", root.bandGain(index) + (key === Qt.Key_Up ? 1 : -1) * (fine ? 0.1 : 0.5));
+                root.setBand(index, "gain_db", root.bandGain(index) + (key === Qt.Key_Up ? 1 : -1) * (fine ? 0.1 : 0.5));
         } else {
             return;
         }
@@ -367,7 +382,7 @@ Item {
                     const geometry = chartFrame.plotBounds;
                     const scale = root.theme.scale;
                     ctx.lineWidth = Math.max(1, scale);
-                    ctx.font = Math.round(10 * scale) + "px sans-serif";
+                    ctx.font = Math.round(12 * scale) + "px '" + root.theme.uiFont + "'";
                     ctx.textBaseline = "middle";
 
                     const frequencyTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
@@ -539,7 +554,7 @@ Item {
             }
 
             Text {
-                visible: !root.hasSpectrum
+                visible: root.showSpectrumStatus && !root.hasSpectrum
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: chartFrame.plotBounds.top + chartFrame.plotBounds.height * 0.17
                 text: root.vwaTr("等待真实频谱")
@@ -566,7 +581,7 @@ Item {
                     }
                     root.controller.selectEqBand(hit);
                     if ((mouse.modifiers & Qt.AltModifier) !== 0) {
-                        root.controller.setBand(hit, "enabled", !root.isBandEnabled(hit));
+                        root.setBand(hit, "enabled", !root.isBandEnabled(hit));
                         return;
                     }
                     // Snapshot the actual node before switching the drawing to
@@ -608,7 +623,7 @@ Item {
                         root.dragPending = false
                         root.dragging = false;
                         root.dragBand = -1;
-                        root.controller.resetBand(hit);
+                        root.resetBand(hit);
                     }
                 }
                 onWheel: function (wheel) {
@@ -622,7 +637,7 @@ Item {
                     if (root.bandValue(hit, "type", "") !== "highpass") {
                         const delta = wheel.angleDelta.y || wheel.pixelDelta.y * 8;
                         const fine = (wheel.modifiers & Qt.ShiftModifier) !== 0;
-                        root.controller.setBand(hit, "q", root.qValue(hit) * Math.pow(fine ? 1.035 : 1.18, delta / 120));
+                        root.setBand(hit, "q", root.qValue(hit) * Math.pow(fine ? 1.035 : 1.18, delta / 120));
                     }
                     wheel.accepted = true;
                 }
@@ -756,7 +771,7 @@ Item {
                     onActivated: {
                         if (root.activeBand >= 0 && currentValue)
                             root.ensureEqEnabled();
-                        root.controller.setBand(root.activeBand, "type", currentValue);
+                        root.setBand(root.activeBand, "type", currentValue);
                     }
                 }
 
@@ -818,7 +833,7 @@ Item {
                         const turnOn = !root.isBandEnabled(root.activeBand)
                         if (turnOn)
                             root.ensureEqEnabled()
-                        root.controller.setBand(root.activeBand, "enabled", turnOn)
+                        root.setBand(root.activeBand, "enabled", turnOn)
                     }
                     Accessible.name: root.activeBandName + " · " + text
                     Accessible.checkable: true

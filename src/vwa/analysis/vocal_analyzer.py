@@ -1,0 +1,495 @@
+"""Shared acoustic features and content-addressed vocal pitch analysis."""
+from __future__ import annotations
+
+if __package__ in (None, ''):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
+import json
+import math
+import os
+import sys
+from zipfile import BadZipFile
+
+from vwa.app.vwa_io import cached_file_hash, exclusive_sidecar
+from vwa.app.vwa_paths import ROOT, native_path
+
+if TYPE_CHECKING:
+    import numpy as np
+
+FORMAT_VERSION = 1
+FRAME = .01
+ENERGY_HOP = .02
+ENERGY_WINDOW = .06
+FEATURE_RATE = 8000
+
+
+@dataclass
+class PitchResult:
+    time_step_seconds: float
+    midi_pitch: np.ndarray
+    voiced_mask: np.ndarray
+
+
+def cache_directory(path):
+    explicit = os.environ.get('VWA_CAS_CACHE_DIR', '').strip()
+    if explicit:
+        return Path(explicit) / 'analysis'
+    if any(os.environ.get(flag) == '1' for flag in ('BVWA_TESTING', 'VWA_TESTING')):
+        return None
+    for parent in Path(path).resolve().parents:
+        if (parent / 'project.vwa.json').is_file():
+            return parent / 'cache/analysis'
+    return ROOT / 'cache/analysis'
+
+
+def _identity(path, check):
+    import soundfile as sf
+
+    path = Path(path).resolve()
+    info = sf.info(native_path(path))
+    if not info.frames or not info.samplerate:
+        raise ValueError('音频没有可读取的采样。')
+    sha = cached_file_hash(path, check=lambda: (check(), False)[1])
+    return path, info, sha
+
+
+def _target(identity, cache):
+    path, info, sha = identity
+    folder = Path(cache) if cache is not None else cache_directory(path)
+    return folder / f'{sha[:16]}-{info.samplerate}.npz' if folder is not None else None
+
+
+def _read(target, identity):
+    import numpy as np
+
+    if target is None or not target.is_file():
+        return {}
+    try:
+        with np.load(native_path(target), allow_pickle=False) as archive:
+            if (archive['format_version'].item(), archive['sha256'].item()) == (FORMAT_VERSION, identity[2]):
+                return {key: archive[key] for key in archive.files}
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile):
+        pass
+    return {}
+
+
+@contextmanager
+def _acquire(target, suffix, check):
+    if target is None:
+        yield
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_sidecar(target.with_suffix(suffix), blocking=True, cancel=check):
+        yield
+
+
+def _publish(target, identity, features):
+    import numpy as np
+
+    if target is None:
+        return
+    name = None
+    try:
+        with NamedTemporaryFile(dir=native_path(target.parent), suffix='.npz', delete=False) as stream:
+            name = stream.name
+            np.savez_compressed(stream, format_version=FORMAT_VERSION, sha256=identity[2],
+                                **{k: v for k, v in features.items() if k not in ('format_version', 'sha256')})
+        os.replace(name, native_path(target))
+    finally:
+        if name:
+            Path(name).unlink(missing_ok=True)
+
+
+def _mono(samples):
+    import numpy as np
+
+    if samples.shape[1] == 1:
+        return samples[:, 0]
+    mean = samples.mean(axis=1)
+    powers = np.mean(samples * samples, axis=0)
+    return samples[:, int(np.argmax(powers))] if np.mean(mean * mean) < max(powers) * .2 else mean
+
+
+def _smooth(values, radius):
+    import numpy as np
+
+    x = np.arange(-radius, radius + 1)
+    kernel = np.exp(-.5 * (x / (radius / 2)) ** 2)
+    return np.convolve(np.pad(values, radius, mode='edge'), kernel / kernel.sum(), mode='valid')
+
+
+def _loudness(audio, rate, check):
+    import numpy as np
+
+    length, channels = audio.shape
+    hop = max(1, round(rate * ENERGY_HOP))
+    half = max(1, round(rate * ENERGY_WINDOW / 2))
+    centers = np.arange(0, length, hop, dtype=np.int64)
+    batch = max(1, round(10 * rate / hop))
+    levels = []
+    for i in range(0, len(centers), batch):
+        check()
+        current = centers[i:i + batch]
+        left, right = max(0, int(current[0]) - half), min(length, int(current[-1]) + half + 1)
+        block = np.asarray(audio[left:right], dtype=np.float64)
+        sums = np.vstack([np.zeros((1, channels)), np.cumsum(block, axis=0)])
+        squares = np.vstack([np.zeros((1, channels)), np.cumsum(block * block, axis=0)])
+        start = np.maximum(current - half, 0) - left
+        end = np.minimum(current + half + 1, length) - left
+        counts = (end - start)[:, None]
+        means = (sums[end] - sums[start]) / counts
+        power = np.maximum(0, (squares[end] - squares[start]) / counts - means * means).mean(axis=1)
+        levels.append(10 * np.log10(np.maximum(power, 1e-24)))
+    return centers / rate, np.concatenate(levels)
+
+
+def _wetness(audio):
+    import numpy as np
+
+    if audio.shape[1] < 2:
+        return -120.
+    stride = max(1, len(audio) // 160000)
+    stereo = audio[::stride, :2].astype(np.float64)
+    mid = .5 * (stereo[:, 0] + stereo[:, 1])
+    side = .5 * (stereo[:, 0] - stereo[:, 1])
+    voiced = np.abs(mid) > max(1e-4, float(np.percentile(np.abs(mid), 90)) * .08)
+    if np.count_nonzero(voiced) < 64:
+        return -120.
+    middle = float(np.sqrt(np.mean(mid[voiced] ** 2)))
+    sides = float(np.sqrt(np.mean(side[voiced] ** 2)))
+    return round(20. * float(np.log10(max(sides, 1e-12) / max(middle, 1e-12))), 1)
+
+
+def _activity_boundaries(active):
+    import numpy as np
+
+    changes = np.flatnonzero(np.diff(np.r_[False, active, False])).reshape(-1, 2)
+    return changes * FRAME
+
+
+def _measure(path, info, check):
+    import numpy as np
+    import soundfile as sf
+    import soxr
+
+    audio, rate = sf.read(native_path(path), dtype='float64', always_2d=True)
+    if rate != info.samplerate or len(audio) != info.frames or not np.isfinite(audio).all():
+        raise ValueError('音频包含无效采样，或读取时文件发生变化。')
+    times, db = _loudness(audio, rate, check)
+    side_mid_db = _wetness(audio)
+    audio = audio.astype(np.float32)
+    bins = min(3000, max(24, round(len(audio) / rate * 35)))
+    chunk = (len(audio) + bins - 1) // bins
+    edges = np.arange(0, len(audio), chunk)
+    peaks = np.maximum(np.abs(np.maximum.reduceat(audio, edges, axis=0)),
+                       np.abs(np.minimum.reduceat(audio, edges, axis=0))).max(axis=1)
+    mono = soxr.resample(_mono(audio), rate, FEATURE_RATE)
+    check()
+    size, hop = 320, 80
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(mono, (size // 2, size // 2)), size)[::hop]
+    energy = np.sqrt(np.mean(windows * windows, axis=1))
+    spectrum = np.abs(np.fft.rfft(windows * np.hanning(size), axis=1))
+    bands = np.column_stack((spectrum[:, 3:20].mean(axis=1),
+                             spectrum[:, 20:65].mean(axis=1), spectrum[:, 65:].mean(axis=1)))
+    power = float(np.percentile(energy, 90))
+    level = np.log1p(energy * 5 / max(.0005, power))
+    edge = np.maximum(0., np.diff(_smooth(level, 2), prepend=0.))
+    scaled = np.log1p(bands / np.maximum(np.percentile(bands, 90, axis=0), .001))
+    shape = np.column_stack((_smooth(level, 3), _smooth(edge, 4),
+                             _smooth(scaled[:, 1], 3), _smooth(scaled[:, 2], 3)))
+    active = _smooth(energy, 4) > max(.00035, power * .08)
+    return dict(time=times, rms_db=db, energy=energy, shape=shape, active=active,
+                peaks=peaks.round(4), side_mid_db=side_mid_db, syllable_bounds=_activity_boundaries(active))
+
+
+def analyze(path, cancel=lambda: None, *, cache=None):
+    """Load or compute the relative loudness, timing cues and stereo wetness once."""
+    cancel()
+    identity = _identity(path, cancel)
+    target = _target(identity, cache)
+    data = _read(target, identity)
+    if 'rms_db' not in data:
+        with _acquire(target, '.lock', cancel):
+            data = _read(target, identity)
+            if 'rms_db' not in data:
+                data.update(_measure(identity[0], identity[1], cancel))
+                _unchanged(identity, cancel)
+                _publish(target, identity, data)
+    return data, identity[1]
+
+
+def energy_frames(path, cancel=lambda: None, *, window=None):
+    """Expose the shared loudness envelope on the established 20 ms grid."""
+    import numpy as np
+
+    data, info = analyze(path, cancel)
+    rate, length = info.samplerate, info.frames
+    times, db = data['time'], data['rms_db']
+    hop = max(1, round(rate * ENERGY_HOP))
+    half = max(1, round(rate * ENERGY_WINDOW / 2))
+    if window is not None:
+        start = max(0, math.floor(window[0] * rate / hop) * hop)
+        end = min(length, math.ceil(window[1] * rate / hop) * hop + 1)
+        if start >= end:
+            raise ValueError('所选时间不在参考干声内。')
+        first, last = np.searchsorted(times, (start / rate, end / rate))
+        times, db = times[first:last], db[first:last]
+    return times, db, {'samplerate': rate, 'channels': info.channels, 'duration_seconds': length / rate,
+                       'hop_seconds': hop / rate, 'window_seconds': (2 * half + 1) / rate}
+
+
+def _unchanged(identity, check):
+    if cached_file_hash(identity[0], check=lambda: (check(), False)[1]) != identity[2]:
+        raise ValueError('分析期间音频文件发生变化，请重新选择。')
+
+
+def _model_key(model):
+    return cached_file_hash(Path(model))
+
+
+def _pitch_item(target, identity, key):
+    import numpy as np
+
+    data = _read(target, identity)
+    try:
+        if data['pitch_model'].item() != key:
+            return None
+        midi, voiced = data['midi'], np.asarray(data['voiced'], dtype=bool)
+        step = float(data['step'].item())
+    except (KeyError, ValueError, TypeError):
+        return None
+    if midi.ndim != 1 or midi.shape != voiced.shape or not .001 <= step <= .1 or not np.isfinite(midi[voiced]).all():
+        return None
+    return PitchResult(step, midi, voiced)
+
+
+def _save_pitch(target, identity, key, result, check):
+    import numpy as np
+
+    if target is None:
+        return
+    _unchanged(identity, check)
+    with _acquire(target, '.lock', check):
+        data = _read(target, identity)
+        midi, voiced = result.midi_pitch, result.voiced_mask
+        step = result.time_step_seconds
+        hz = np.where(voiced, 440. * np.exp2((midi - 69.) / 12.), 0.)
+        semitones = np.rint(np.nan_to_num(midi, nan=-128.))
+        edges = np.flatnonzero(np.r_[True, semitones[1:] != semitones[:-1], True]) if len(midi) else np.array([0])
+        bounds = np.column_stack((edges[:-1], edges[1:]))
+        data.update(pitch_model=key, midi=midi, voiced=voiced, f0=hz, step=step,
+                    confidence=np.asarray(voiced, dtype=np.float32),
+                    note_bounds=bounds[voiced[bounds[:, 0]]] * step)
+        _publish(target, identity, data)
+
+
+def prepared_pitch(path, waveform, rate, runner, infer, cancel_checker):
+    """Reuse analysis of the same full recording in the preparation worker."""
+    def check():
+        if cancel_checker and cancel_checker():
+            raise InterruptedError('音高提取已取消。')
+
+    check()
+    if path is None or not getattr(runner, 'model_path', None) or cache_directory(path) is None:
+        return supported_pitch(infer(runner, prepare_audio(waveform, rate), 16000, cancel_checker=cancel_checker))
+    identity = _identity(path, check)
+    info = identity[1]
+    if abs(len(waveform) / rate - info.duration) > .05:
+        return supported_pitch(infer(runner, prepare_audio(waveform, rate), 16000, cancel_checker=cancel_checker))
+    target = _target(identity, None)
+    key = _model_key(runner.model_path)
+    with _acquire(target, '.pitch.lock', check):
+        found = _pitch_item(target, identity, key)
+        if found is not None:
+            return found
+        import soundfile as sf
+
+        pcm, original_rate = sf.read(native_path(identity[0]), dtype='float32', always_2d=True)
+        result = supported_pitch(infer(runner, prepare_audio(pcm, original_rate), 16000, cancel_checker=cancel_checker))
+        _save_pitch(target, identity, key, result, check)
+        return result
+
+
+def _estimate(paths, work, check, progress):
+    import numpy as np
+    from contextlib import ExitStack
+    from vwa.chorus.chorus_model_worker import model_batch
+
+    model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
+    runtime = ROOT / 'dependencies/vocal2midi2'
+    if not model.is_file() or not runtime.is_dir():
+        raise FileNotFoundError('找不到音高分析模型。请安装所需组件后重试。')
+    key = _model_key(model)
+    identities = {source: _identity(source, check) for source in paths}
+    groups = {}
+    for source, entry in identities.items():
+        groups.setdefault((entry[2], entry[1].samplerate, _target(entry, None)), []).append(source)
+    results, missing = {}, []
+    with ExitStack() as locks:
+        for group_key, group in sorted(groups.items(), key=lambda item: str(item[0])):
+            identity = identities[group[0]]
+            target = group_key[2]
+            locks.enter_context(_acquire(target, '.pitch.lock', check))
+            result = _pitch_item(target, identity, key)
+            if result is None:
+                missing.append((group, identity, target))
+            else:
+                results.update(dict.fromkeys(group, result))
+        if missing:
+            spec = {'model': str(model), 'runtime': str(runtime),
+                    'paths': [str(identity[0]) for _, identity, _ in missing]}
+            with model_batch(__file__, spec, work, check, progress, [paths[group[0]] for group, _, _ in missing],
+                             '音高分析失败') as folder:
+                for index, (group, identity, target) in enumerate(missing):
+                    with np.load(folder / f'{index}.npz', allow_pickle=False) as item:
+                        result = PitchResult(float(item['step'].item()), item['midi'], item['voiced'])
+                    _save_pitch(target, identity, key, result, check)
+                    results.update(dict.fromkeys(group, result))
+    return results
+
+
+def estimate_many(tracks, work, check, progress):
+    tracks = tuple(tracks)
+    paths = {}
+    for track in tracks:
+        check()
+        track.check_source()
+        paths[track.path] = f'提取音高 · {track.name}'
+    results = _estimate(paths, work, check, progress) if paths else {}
+    curves = {}
+    for track in tracks:
+        track.check_source()
+        result = results[track.path]
+        curves[track.id] = (result.midi_pitch, result.time_step_seconds)
+    return curves
+
+
+def infer_pitch(path, cancel, progress, *, window=None):
+    """Read a local slice of the shared full-length pitch track."""
+    import numpy as np
+
+    path = Path(path).resolve()
+    work = ROOT / 'cache/analysis-work'
+    result = _estimate({path: '正在提取参考人声的音高…'}, work, cancel, lambda _i, text: progress(text))[path]
+    if window is None or not len(result.midi_pitch):
+        return result
+    step = result.time_step_seconds
+    grid = window[0] + np.arange(max(0, math.ceil((window[1] - window[0]) / step))) * step
+    midi = np.interp(grid, np.arange(len(result.midi_pitch)) * step, result.midi_pitch, left=np.nan, right=np.nan)
+    return PitchResult(step, midi, np.isfinite(midi))
+
+
+def prepare_audio(waveform, sample_rate):
+    """Avoid stereo cancellation and hard clipping before the pitch model."""
+    import numpy as np
+    import librosa
+    if type(sample_rate) not in (int, float) or not math.isfinite(sample_rate) or sample_rate < 8000:
+        raise ValueError('音高提取需要有效的音频采样率。')
+    x = np.asarray(waveform, dtype=np.float32)
+    if x.ndim not in (1, 2) or not np.isfinite(x).all():
+        raise ValueError('音高提取音频包含无效采样或声道。')
+    if not len(x):
+        return np.empty(0, dtype=np.float32)
+    x = x - np.mean(x, axis=0)
+    if x.ndim == 2:
+        powers = np.mean(x * x, axis=0)
+        average = x.mean(axis=1)
+        x = average if np.mean(average * average) >= np.max(powers) * .2 else x[:, np.argmax(powers)]
+    if sample_rate != 16000:
+        x = librosa.resample(x, orig_sr=sample_rate, target_sr=16000)
+    peak = float(np.max(abs(x), initial=0))
+    if peak > .98:
+        x = x * (.98 / peak)
+    return np.ascontiguousarray(x, dtype=np.float32)
+
+
+def supported_pitch(result):
+    """Honor voicing and repair only isolated octave jumps lasting at most 20 ms."""
+    import numpy as np
+    from dataclasses import replace
+    pitch = np.asarray(result.midi_pitch, dtype=np.float32).copy()
+    step = result.time_step_seconds
+    if pitch.ndim != 1 or not math.isfinite(step) or not .001 <= step <= .1:
+        raise ValueError('音高数据或时间步长无效。')
+    valid = np.isfinite(pitch) & (pitch >= 0) & (pitch <= 127)
+    if result.voiced_mask is not None:
+        mask = np.asarray(result.voiced_mask, dtype=bool)
+        if mask.shape != pitch.shape:
+            raise ValueError('音高与有声标记长度不一致。')
+        valid &= mask
+    pitch[~valid] = np.nan
+    original = pitch.copy()
+    for length in range(1, min(2, math.floor(.0200001/step))+1):
+        for left in range(1, len(pitch) - length):
+            right = left + length
+            local = original[left-1:right+1]
+            if not np.isfinite(local).all() or abs(local[-1] - local[0]) > .4:
+                continue
+            reference = np.linspace(local[0], local[-1], length+2)[1:-1]
+            delta = local[1:-1] - reference
+            # A whole sustained shifted note, semitone ornament or vibrato is
+            # not an isolated octave inference error and must remain intact.
+            octaves = np.rint(abs(delta) / 12)
+            if (np.all((octaves >= 1) & (octaves <= 2)) and np.all(octaves == octaves[0])
+                    and np.all(abs(abs(delta) - octaves * 12) < .45)
+                    and np.all(np.sign(delta) == np.sign(delta[0]))):
+                pitch[left:right] = reference
+    return replace(result, midi_pitch=pitch, voiced_mask=valid)
+
+
+def verify_acoustic_pitch(path, start, end, expected):
+    """Check large disagreements with an independent, weight-free YIN estimate."""
+    import numpy as np
+    import soundfile as sf
+    import librosa
+    duration = min(1., end-start)
+    if duration < .16:
+        return False
+    center = (start+end)/2
+    with sf.SoundFile(str(path)) as audio:
+        audio.seek(max(0,round((center-duration/2)*audio.samplerate)))
+        samples=audio.read(round(duration*audio.samplerate),dtype='float32',always_2d=True)
+        rate=audio.samplerate
+    x=prepare_audio(samples,rate)
+    if len(x)<2560:
+        return False
+    f0=librosa.yin(x,sr=16000,fmin=65,fmax=1400,frame_length=2048,hop_length=160)
+    values=69+12*np.log2(np.maximum(f0[3:-3],1e-12)/440)
+    return bool(len(values)>=5 and abs(float(np.median(values))-expected)<.45
+                and np.percentile(values,90)-np.percentile(values,10)<1.)
+
+
+def _run(request):
+    import numpy as np
+    import soundfile as sf
+
+    from vwa.app.runtime_devices import prepare_environment
+    from vwa.app.v2m_runtime import configure
+
+    spec = json.loads(request.read_text(encoding='utf-8'))
+    configure(Path(spec['runtime']), pitch_only=True)
+    prepare_environment({'midi_device': 'cpu', 'cpu_threads': 4, 'dml_adapter': 'auto'})
+    from inference.API.rmvpe_api import RmvpeTranscriber
+
+    runner = RmvpeTranscriber(Path(spec['model']), device='cpu', batch_size=1)
+    try:
+        for index, source in enumerate(spec['paths']):
+            (request.parent / 'progress.txt').write_text(str(index), encoding='utf-8')
+            audio, rate = sf.read(native_path(source), dtype='float32', always_2d=True)
+            result = supported_pitch(runner.infer(prepare_audio(audio, rate), 16000))
+            np.savez(request.parent / f'{index}.npz', midi=result.midi_pitch, voiced=result.voiced_mask,
+                     step=result.time_step_seconds)
+    finally:
+        runner.shutdown()
+
+
+if __name__ == '__main__':
+    _run(Path(sys.argv[1]))

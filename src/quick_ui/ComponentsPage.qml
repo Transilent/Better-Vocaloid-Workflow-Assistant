@@ -1,752 +1,520 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
-ScrollView {
+Rectangle {
     id: page
     objectName: "componentsPage"
     required property QtObject theme
     required property QtObject controller
-    contentWidth: availableWidth
-    clip: true
-    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-    ScrollBar.vertical: UiScrollBar { theme: page.theme }
-
-    readonly property bool stacked: availableWidth < (theme.scale > 1.2 ? 1050 : 875)
-    readonly property var component: controller.selected || ({})
-    readonly property var health: component.health || ({})
-    readonly property var volume: health.volume || ({})
-    readonly property var lastCheck: component.last_check || ({})
-    readonly property var taskPlan: controller.componentTaskPlan || ({})
-    readonly property var missingIds: taskPlan.missingIds || []
-    readonly property var planComponents: taskPlan.components || []
-    readonly property bool planLoaded: taskPlan.ready === true
-    readonly property bool planComplete: planLoaded && missingIds.length === 0
-    readonly property bool builtinFallbackAvailable: planLoaded && taskPlan.builtinReady === true
-        && (missingIds.indexOf("roformer") >= 0 || missingIds.indexOf("roformer_onnx") >= 0)
-    readonly property real reserveBytes: typeof health.reserve_bytes === "number" && health.reserve_bytes >= 0
-        ? health.reserve_bytes : 0
-    readonly property real freeBytes: typeof volume.free_bytes === "number" ? volume.free_bytes : -1
-    readonly property bool lowSpace: reserveBytes > 0 && freeBytes >= 0 && freeBytes < reserveBytes
-    readonly property bool usesPlannedRoformer: planComponents.indexOf("roformer") >= 0
-    readonly property bool activeInPlan: !!component.id && planComponents.indexOf(component.id) >= 0
+    property string category: "all"
+    property string removeId: ""
     readonly property bool idle: !controller.workBusy && !controller.loading
-    readonly property var sourceChoices: controller.downloadSources
-    readonly property string sourceHint: controller.downloadSource === "direct" ? ""
-        : component.id === "roformer" ? controller.text(
-            controller.downloadSource === "modelscope" || controller.downloadSource === "github-release"
-            ? "所选方案不经过 Hugging Face；Python 和 PyTorch 依赖由各自的镜像提供。"
-            : "PyPI 只用于普通依赖，SJTU 只用于 PyTorch。连不上 Hugging Face 时可直接选魔搭或 GitHub。")
-        : component.id === "roformer_onnx" ? controller.text(
-            "ONNX 权重支持直连或加速源下载；隔离 onnxruntime-webgpu 1.27.0 仍单独保存。")
-        : component.id === "chinese" ? controller.text(
-            "HF-Mirror 可能跳回 Hugging Face；暂无核验通过的独立来源。")
-        : ""
-    readonly property string planBadgeText: !planLoaded
-        ? controller.text(controller.loading ? "目录状态获取中" : "目录状态未知")
-        : planComplete ? controller.text("当前方案组件已齐备") : controller.text("当前方案缺 {0} 项").replace("{0}", missingIds.length)
-    readonly property color planBadgeColor: !planLoaded ? theme.muted
-        : planComplete ? theme.success : theme.attention
-
-    property bool showCheckIssues: false
-
-    function sizeLabel(bytes) {
-        if (typeof bytes !== "number" || !isFinite(bytes) || bytes < 0)
-            return controller.text("未知")
-        const units = ["B", "KiB", "MiB", "GiB"]
-        let unit = 0
-        while (bytes >= 1024 && unit < units.length - 1) {
-            bytes /= 1024
-            unit += 1
-        }
-        return bytes.toFixed(unit === 0 ? 0 : 2) + " " + units[unit]
+    readonly property var hardware: controller.componentHardware
+    readonly property var inUse: controller.componentTaskPlan.components || []
+    readonly property var operation: controller.activeOperations.find(row => row.kind === "component") || ({})
+    readonly property var categories: [
+        {label: t("全部"), value: "all"},
+        {label: t("人声分离"), value: "separation"},
+        {label: t("歌词与语言"), value: "lyrics"},
+        {label: t("扒谱与对齐"), value: "analysis"},
+        {label: t("基础引擎"), value: "runtime"}
+    ]
+    readonly property var cards: {
+        const rows = controller.componentCards.slice().sort((a, b) =>
+            Number(b.managed_kind === "builtin_core") - Number(a.managed_kind === "builtin_core"))
+        if (category !== "all")
+            return rows.filter(row => row.category === category)
+        return categories.slice(1).reduce((ordered, item) =>
+            ordered.concat(rows.filter(row => row.category === item.value)), [])
     }
+    readonly property var categoryCounts: cards.reduce((counts, row) => {
+        counts[row.category] = (counts[row.category] || 0) + 1
+        return counts
+    }, ({}))
+    readonly property var current: cards.find(row => row.id === controller.selectedId) || cards[0] || ({})
+    readonly property var facts: descriptions[current.id] || []
+    readonly property var descriptions: ({
+        builtin: [page.t("把主唱与伴唱分开，便于单独扒谱、修音或混音。"),
+            page.t("在准备页选内置分离方案并需要分出主唱和伴唱时使用。"),
+            page.t("无需专用显卡，也可随本机支持的显卡加速。")],
+        roformer: [page.t("从歌曲中分离主唱与和声，适合密集乐器或多层叠唱。"),
+            page.t("内置方案留下明显串音时，可用这一版分离后对听比较。"),
+            page.t("兼容的 NVIDIA 显卡可用 CUDA 加速。没有兼容显卡时可用 CPU，两个版本能同时保留。")],
+        roformer_onnx: [page.t("用 AMD 显卡加速分离，适合希望保留更多演唱细节的歌曲。"),
+            page.t("10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。"),
+            page.t("无需 CUDA。显存紧张时先选 10 秒，仍吃紧时可改用内置分离。")],
+        chinese: [page.t("识别人声里的中英文歌词，供你校对并写入虚拟歌手工程。"),
+            page.t("在准备页开启中英文歌词识别时使用。已有歌词时可直接提供参考。"),
+            page.t("按设置中的本机算力运行。模型体积较大，安装前请确认磁盘空间。")],
+        expression: [page.t("分析参考人声的张力、气声与强弱，供调音时借用原演唱的唱腔细节。"),
+            page.t("在虚拟歌手调音中借用参考唱法时使用。清晰干声更容易分析。"),
+            page.t("可用 CPU 分析，安装后仍可按每首歌决定是否使用。")],
+        uvr_inst: [page.t("将整首歌拆成人声和伴奏，以便分别编辑，或保留伴奏用于混音。"),
+            page.t("在准备页导入整首歌并提取人声或伴奏时使用。"),
+            page.t("可用 CPU 运行，无需单独下载。")],
+        romaji_asr: [page.t("按音拍听写日语演唱，用于核对歌词与音符的对应关系。"),
+            page.t("在准备页选日语并开启歌词识别时使用。"),
+            page.t("可用 CPU 运行，不需要另装显卡组件。")],
+        kashi_g2p: [page.t("结合前后文判断日语汉字怎么唱，也能把假名切成适合填到音符上的音拍。"),
+            page.t("准备页处理日语歌词，或在虚拟歌手调音里用日语音拍整句贴词时使用。"),
+            page.t("在本机运行，无需联网或专用显卡。")],
+        tifa: [page.t("找出每个字或音节实际唱出的时间，把歌词贴到演唱上。"),
+            page.t("准备页写入歌词、人声修音对齐中文、日语、英语或粤语时使用。"),
+            page.t("可在 CPU 上运行，清晰的干声和准确的歌词有助于对齐。")],
+        game: [page.t("把演唱转换成音符与节奏，作为导出工程前可继续修改的曲谱。"),
+            page.t("准备页从录音提取音符并生成虚拟歌手工程时使用。"),
+            page.t("无需专用显卡。较长或含多个声部的歌曲会花更多时间。")],
+        rmvpe: [page.t("提取连续的演唱音高，保留滑音和颤音等细节。"),
+            page.t("准备页导出音高或创作台分析参考人声时使用。"),
+            page.t("可以用 CPU，软件会按本机设置选择可用的算力。")],
+        ffmpeg: [page.t("读取音乐和视频、转换音频，以及保留原画质封装 MP4。"),
+            page.t("导入素材、分析响度或在交付页封装视频时自动使用。"),
+            page.t("在 CPU 上运行，保留原画质封装时无需重新编码视频。")],
+        export_engine: [page.t("在 SVP、USTX、VPR、VSQX 等虚拟歌手工程格式之间转换。"),
+            page.t("使用格式互转，或导出需要由 LibreSVIP 处理的工程格式时使用。"),
+            page.t("在本机用 CPU 转换，无需安装原厂编辑器。")]
+    })
+    color: "transparent"
 
-    function componentTitle(componentId) {
-        return componentId === "builtin" ? controller.text("内置 Karaoke 2")
-            : componentId === "roformer" ? "BS-RoFormer"
-            : componentId === "roformer_onnx" ? controller.text("BS-RoFormer ONNX（实验性）")
-            : componentId === "chinese" ? controller.text("中文 / 英文歌词识别")
-            : componentId === "expression" ? controller.text("参考演唱音色")
-            : componentId
+    function t(text) { return text ? controller.text(text) : "" }
+    function name(row) { return row.id === "chinese" ? "Qwen3-ASR 1.7B" : t(row.title) }
+    function summary(row) { return t(row.summary) }
+    function size(bytes) {
+        const value = Number(bytes || 0)
+        return value >= 1073741824 ? (value / 1073741824).toFixed(2) + " GB"
+            : value >= 1048576 ? (value / 1048576).toFixed(1) + " MB" : Math.ceil(value / 1024) + " KB"
     }
-
-    function groupLabel(group) {
-        return group === "missing" ? controller.text("当前方案缺项")
-            : group === "ready" ? controller.text("已就绪")
-            : controller.text("其他可选")
+    function failedCheck(row) { return row.last_check && ["corrupt", "failed"].includes(row.last_check.state) }
+    function stateText(row) {
+        if (row.id && row.id === operation.component)
+            return t("处理中")
+        return failedCheck(row) ? t("未通过校验") : t(row.status_text)
     }
-
-    function targetTierSuffix() {
-        if (component.id === "roformer")
-            return controller.runtime === "cuda" ? " · GPU (CUDA)" : " · CPU"
-        if (component.id === "roformer_onnx")
-            return controller.onnxPrecision === "fp16" ? " · 20s FP16" : " · 10s FP16"
-        return ""
+    function stateColor(row) {
+        if (row.id && row.id === operation.component)
+            return theme.accent
+        if (failedCheck(row) || ["error", "damaged"].includes(row.status))
+            return theme.error
+        return row.status === "ready" ? theme.success : theme.warning
     }
-    function healthText() {
-        const rows = []
-        const installedList = health.installed_runtimes
-        const installedPrecs = health.installed_precisions
-        if (Array.isArray(installedList) && installedList.length > 0) {
-            rows.push(controller.text("已装运行库") + "  " + installedList.map(rt => rt === "cuda" ? "GPU (CUDA)" : "CPU").join(" + "))
-        } else if (Array.isArray(installedPrecs) && installedPrecs.length > 0) {
-            rows.push(controller.text("已装档位") + "  " + installedPrecs.map(p => p === "fp16" ? "20s FP16" : "10s FP16").join(" + "))
-        } else if (health.runtime) {
-            rows.push(controller.text("已装运行库") + "  " + health.runtime.toUpperCase())
-        }
-        if (component.installed_bytes > 0)
-            rows.push(controller.text(health.installed_estimate ? "安装体积（清单估算）" : "已安装") + "  " + sizeLabel(component.installed_bytes))
-        if (health.expected_files > 0)
-            rows.push(controller.text("完整文件") + "  " + health.complete_files + " / " + health.expected_files)
-        if (health.source)
-            rows.push(controller.text("来源依据") + "  " + controller.text(health.source) + (health.version ? " · " + health.version : ""))
-        if (health.scope)
-            rows.push(controller.text(health.scope))
-        return rows.join("\n")
-    }
-    function lastCheckText() {
-        const parts = []
-        if (lastCheck.message) parts.push(lastCheck.message)
-        if (typeof lastCheck.checked === "number")
-            parts.push(typeof lastCheck.expected === "number" && lastCheck.expected > 0
-                ? controller.text("已核对 {0} / {1} 个文件").replace("{0}", lastCheck.checked).replace("{1}", lastCheck.expected)
-                : controller.text("已核对 {0} 个文件").replace("{0}", lastCheck.checked))
-        if (lastCheck.verified === true) parts.push(controller.text("结果：通过"))
-        else if (lastCheck.state === "cancelled") parts.push(controller.text("校验已取消。"))
-        else if (lastCheck.state) parts.push(controller.text("结果：未通过"))
-        return parts.length > 0 ? parts.join(" · ") : controller.text("尚未执行完整校验")
-    }
-    function installActionText() {
-        const base = component.status === "ready" ? "修复 / 重新安装"
-            : component.status === "damaged" ? "修复安装"
-            : component.status === "partial" ? "继续下载 / 修复" : "下载并安装"
-        return controller.text(base) + targetTierSuffix()
-    }
+    function kindText(row) { return row.managed_kind === "builtin_core" ? t("内置核心") : t("可选组件") }
+    function groupLabel(category) { return (categories.find(item => item.value === category) || {}).label || "" }
+    function selectCurrent() { controller.selectComponent(current.id) }
 
-    component CatalogEntry: ItemDelegate {
-        id: entry
-        required property string componentId
-        required property string title
-        required property string summary
-        required property string status
-        required property string statusText
-        required property string componentGroup
-
-        objectName: "component_" + componentId
-        width: ListView.view ? ListView.view.width : 0
-        height: Math.round(50 * page.theme.scale)
-        Accessible.name: title + " · " + page.groupLabel(componentGroup) + " · " + statusText
-        highlighted: page.controller.selectedId === componentId
-        focusPolicy: Qt.StrongFocus
-        hoverEnabled: true
-        padding: 0
-        onClicked: page.controller.selectComponent(componentId)
-
-        background: Rectangle {
-            color: entry.highlighted ? page.theme.selected : entry.hovered ? page.theme.hover : "transparent"
-            border.color: entry.visualFocus ? page.theme.accent : "transparent"
-            Rectangle {
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: entry.highlighted ? Math.round(3 * page.theme.scale) : 0
-                color: page.theme.accent
-            }
-            Rectangle { anchors.bottom: parent.bottom; height: 1; width: parent.width; color: page.theme.line }
-        }
-
-        contentItem: Item {
-            RowLayout {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                anchors.leftMargin: Math.round(12 * page.theme.scale)
-                anchors.rightMargin: Math.round(12 * page.theme.scale)
-                spacing: Math.round(8 * page.theme.scale)
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: Math.round(2 * page.theme.scale)
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Math.round(5 * page.theme.scale)
-                        Text {
-                            Layout.fillWidth: true
-                            text: page.controller.text(entry.title)
-                            color: page.theme.text
-                            font.pixelSize: Math.round(13 * page.theme.scale)
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                        }
-                        Rectangle {
-                            visible: page.planComponents.indexOf(entry.componentId) >= 0
-                            Layout.preferredHeight: Math.round(17 * page.theme.scale)
-                            Layout.preferredWidth: inUseText.implicitWidth + Math.round(8 * page.theme.scale)
-                            radius: height / 2
-                            color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.20 : 0.14)
-                            Text {
-                                id: inUseText
-                                anchors.centerIn: parent
-                                text: page.controller.text("使用中")
-                                color: page.theme.accent
-                                font.pixelSize: Math.round(9 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                            }
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: page.controller.text(entry.summary)
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(10 * page.theme.scale)
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                    }
-                }
-                Rectangle {
-                    Layout.preferredWidth: Math.round(6 * page.theme.scale)
-                    Layout.preferredHeight: Layout.preferredWidth
-                    radius: width / 2
-                    color: entry.status === "ready" ? page.theme.success
-                        : entry.status === "error" ? page.theme.error : page.theme.attention
-                }
-                Text {
-                    text: page.controller.text(entry.statusText)
-                    color: page.theme.muted
-                    font.pixelSize: Math.round(11 * page.theme.scale)
-                    textFormat: Text.PlainText
-                }
-            }
-        }
+    component Action: UiButton { theme: page.theme; explainTruncation: true }
+    component Section: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
+    component Caption: Label {
+        Layout.fillWidth: true
+        color: page.theme.muted
+        font.pixelSize: page.theme.fontSm
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
     }
 
     ColumnLayout {
-        width: page.availableWidth
-        spacing: 10
-
+        anchors.fill: parent
+        spacing: 0
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            color: page.theme.bgSurface
+            RowLayout {
+                anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16
+                spacing: 10
+                Action {
+                    objectName: "shellToolBack"
+                    quiet: true; leadingGlyph: "arrow_left"
+                    text: page.t("返回当前工作区")
+                    helpText: text + " (Esc)"
+                    onClicked: page.controller.returnToPreparation()
+                }
+                Label {
+                    text: page.t("模型与组件管理")
+                    color: page.theme.text; font.pixelSize: page.theme.fontDisplay; font.bold: true
+                }
+                Item { Layout.fillWidth: true }
+                Caption {
+                    Layout.fillWidth: false; Layout.maximumWidth: 180
+                    text: page.t("下载源") + " · " + page.controller.sharedDownloadSourceLabel
+                    elide: Text.ElideRight; wrapMode: Text.NoWrap
+                    HoverHandler { id: sourceHover }
+                    ToolTip.visible: sourceHover.hovered; ToolTip.delay: 500; ToolTip.text: text
+                }
+                Action {
+                    quiet: true; trailingGlyph: "external"
+                    text: page.t("更改下载源"); helpText: page.t("在设置中选择模型的默认下载源。")
+                    onClicked: page.controller.openSettingsTab("storage")
+                }
+            }
+            UiDivider { theme: page.theme; anchors.bottom: parent.bottom; width: parent.width }
+        }
+        UiCard {
+            objectName: "componentHardwareBanner"
+            theme: page.theme
+            Layout.fillWidth: true
+            Layout.margins: 16
+            implicitHeight: hardwareLine.implicitHeight + 24
+            RowLayout {
+                id: hardwareLine
+                anchors.fill: parent; anchors.margins: 12
+                spacing: 10
+                UiIcon { Layout.preferredWidth: 21; Layout.preferredHeight: 21; glyph: "info_circle"; tint: page.theme.accent }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Label {
+                        text: page.t("本机硬件与推荐方案")
+                        color: page.theme.text; font.pixelSize: page.theme.fontTitle; font.bold: true
+                    }
+                    Caption {
+                        text: {
+                            const gpu = page.hardware.gpu_name || (page.hardware.recommend_onnx ? "AMD" : "")
+                            const vram = page.hardware.vram_gib ?? page.hardware.max_dedicated_vram_gib
+                            const rec = page.hardware.recommend_onnx
+                                ? page.t(page.hardware.recommended_precision === "fp16" ? "推荐 AMD WebGPU 20 秒版" : "推荐 AMD WebGPU 10 秒版")
+                                : page.hardware.has_nvidia_discrete ? page.t("推荐 BS-RoFormer CUDA 版")
+                                : page.t("推荐先用内置 Karaoke 2，需要高精度时可用 CPU 版")
+                            return [gpu, vram > 0 ? vram + " GB " + page.t("独立显存") : "", rec].filter(Boolean).join(" · ")
+                        }
+                    }
+                }
+                Action {
+                    objectName: "componentBuiltinFallback"
+                    visible: page.controller.componentTaskPlan.builtinReady
+                        && (page.controller.componentTaskPlan.missingIds || []).some(id => ["roformer", "roformer_onnx"].includes(id))
+                    enabled: page.idle
+                    text: page.t("改用内置分离"); helpText: page.t("保留现有素材和设置，使用内置引擎继续。")
+                    onClicked: page.controller.useBuiltinComponent()
+                }
+                Action {
+                    objectName: "refreshComponents"
+                    quiet: true; glyph: "refresh"; enabled: page.idle
+                    text: page.t("重新检查"); helpText: page.t("重新检查显卡、已安装模型和可用空间。")
+                    onClicked: page.controller.refresh()
+                }
+            }
+        }
         RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 14
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            spacing: 8
-            Text {
-                text: page.controller.text("模型与组件")
-                font.pixelSize: Math.round(18 * page.theme.scale)
-                font.weight: Font.DemiBold
-                color: page.theme.text
-            }
-            TextField {
-                id: search
-                objectName: "componentSearch"
-                Layout.fillWidth: true
-                Layout.maximumWidth: 340
-                Layout.preferredHeight: Math.round(30 * page.theme.scale)
-                placeholderText: page.controller.text("查找组件…")
-                text: page.controller.query
-                font.pixelSize: Math.round(12 * page.theme.scale)
-                color: page.theme.text
-                placeholderTextColor: page.theme.muted
-                Accessible.name: placeholderText
-                selectByMouse: true
-                onTextEdited: page.controller.setQuery(text)
-                background: Rectangle {
-                    radius: 6
-                    color: page.theme.surface
-                    border.color: search.activeFocus ? page.theme.accent : page.theme.line
-                }
-            }
-            Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
-            UiButton {
-                objectName: "refreshComponents"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 16
+            spacing: 16
+            UiCard {
+                objectName: "componentList"
                 theme: page.theme
-                implicitHeight: Math.round(30 * page.theme.scale)
-                quiet: true
-                text: page.controller.text(page.controller.loading ? "正在检查…" : "刷新状态")
-                leadingGlyph: "refresh"
-                leadingIconSize: 14
-                enabled: page.idle
-                onClicked: page.controller.refresh()
-            }
-            UiButton {
-                objectName: "returnToPreparation"
-                theme: page.theme
-                implicitHeight: Math.round(30 * page.theme.scale)
-                text: page.controller.text("返回准备")
-                leadingGlyph: "arrow_left"
-                leadingIconSize: 14
-                onClicked: page.controller.returnToPreparation()
-            }
-        }
-
-        GridLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            Layout.bottomMargin: 16
-            columns: page.stacked ? 1 : 2
-            columnSpacing: 14
-            rowSpacing: 12
-
-            Rectangle {
-                objectName: "componentTable"
-                Layout.fillWidth: page.stacked
-                Layout.preferredWidth: Math.round(284 * page.theme.scale)
-                Layout.alignment: Qt.AlignTop
-                Layout.preferredHeight: Math.round(440 * page.theme.scale)
-                color: page.theme.surface
-                radius: page.theme.radiusLg !== undefined ? page.theme.radiusLg : Math.round(11 * page.theme.scale)
-                border.color: page.theme.lineSubtle !== undefined ? page.theme.lineSubtle : page.theme.line
-                clip: true
-
-                Rectangle {
-                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius
-                    height: 1; color: page.theme.highlightTop !== undefined ? page.theme.highlightTop : "transparent"
-                }
-
+                Layout.preferredWidth: 330; Layout.minimumWidth: 320; Layout.maximumWidth: 330
+                Layout.fillHeight: true
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: Math.round(11 * page.theme.scale)
-                    spacing: Math.round(7 * page.theme.scale)
-
+                    anchors.fill: parent; anchors.margins: 10
+                    spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Math.round(7 * page.theme.scale)
-                        Text {
+                        UiTextField {
+                            objectName: "componentSearch"
+                            theme: page.theme
                             Layout.fillWidth: true
-                            text: page.controller.text("目录")
-                            color: page.theme.text
-                            font.pixelSize: Math.round(14 * page.theme.scale)
-                            font.weight: Font.DemiBold
+                            leadingGlyph: "search"
+                            placeholderText: page.t("查找组件…")
+                            hoverEnabled: true
+                            ToolTip.visible: hovered && !!text; ToolTip.delay: 500; ToolTip.text: text
+                            text: page.controller.query
+                            onTextEdited: page.controller.setQuery(text)
                         }
-                        Rectangle {
-                            Layout.preferredHeight: Math.round(25 * page.theme.scale)
-                            Layout.preferredWidth: planBadge.width + Math.round(16 * page.theme.scale)
-                            radius: height / 2
-                            color: Qt.rgba(page.planBadgeColor.r, page.planBadgeColor.g, page.planBadgeColor.b, page.theme.dark ? 0.18 : 0.13)
-                            border.color: Qt.rgba(page.planBadgeColor.r, page.planBadgeColor.g, page.planBadgeColor.b, page.theme.dark ? 0.55 : 0.45)
-                            Text {
-                                id: planBadge
-                                anchors.centerIn: parent
-                                text: page.planBadgeText
-                                color: page.planBadgeColor
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                            }
+                        UiComboBox {
+                            objectName: "componentCategory"
+                            theme: page.theme
+                            Layout.preferredWidth: 166
+                            fieldLabel: page.t("按用途筛选组件")
+                            model: page.categories
+                            currentIndex: Math.max(0, page.categories.findIndex(item => item.value === page.category))
+                            onActivated: index => page.category = page.categories[index].value
+                            ToolTip.visible: hovered || visualFocus; ToolTip.delay: 500; ToolTip.text: fieldLabel
                         }
                     }
-
-                    Text {
-                        objectName: "componentTaskPlan"
-                        Layout.fillWidth: true
-                        text: page.planLoaded
-                            ? page.controller.text("当前准备") + " · " + (page.taskPlan.summary || page.controller.text("未选择组件"))
-                              + (page.missingIds.length > 0
-                                 ? "  ·  " + page.controller.text("缺项") + " "
-                                   + page.missingIds.map(page.componentTitle).join(" · ")
-                                 : "")
-                            : page.controller.text("当前准备") + " · " + page.controller.text("目录读取完成后显示缺项")
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(11 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                    }
-
                     ListView {
-                        id: catalogList
-                        objectName: "componentList"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        model: page.controller.componentModel
-                        delegate: CatalogEntry {}
-                        section.property: "componentGroup"
-                        section.delegate: Rectangle {
-                            required property string section
-                            width: catalogList.width
-                            height: Math.round(25 * page.theme.scale)
-                            color: page.theme.raised
-                            Text {
-                                anchors.left: parent.left
-                                anchors.leftMargin: Math.round(12 * page.theme.scale)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: page.groupLabel(parent.section)
-                                color: parent.section === "missing" ? page.theme.attention : page.theme.muted
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                font.weight: Font.DemiBold
+                        id: rail
+                        objectName: "componentEntries"
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true; spacing: 3
+                        model: page.cards
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        delegate: ColumnLayout {
+                            id: groupEntry
+                            required property var modelData
+                            required property int index
+                            readonly property var row: modelData
+                            width: rail.width - 5
+                            spacing: 2
+                            RowLayout {
+                                objectName: "componentGroup_" + groupEntry.row.category
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 8; Layout.rightMargin: 7
+                                Layout.topMargin: 5
+                                visible: page.category === "all" && (groupEntry.index === 0
+                                    || (page.cards[groupEntry.index - 1] || {}).category !== groupEntry.row.category)
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: page.groupLabel(groupEntry.row.category)
+                                    color: page.theme.muted; font.pixelSize: page.theme.fontSm
+                                    font.weight: Font.DemiBold
+                                }
+                                Caption {
+                                    Layout.fillWidth: false
+                                    text: String(page.categoryCounts[groupEntry.row.category] || 0)
+                                    font.family: page.theme.monoFont
+                                }
+                            }
+                            Action {
+                                id: entry
+                                readonly property var row: groupEntry.row
+                                readonly property bool used: page.inUse.includes(row.id) && row.status === "ready"
+                                objectName: "componentRow_" + row.id
+                                Layout.fillWidth: true
+                                quiet: true; navIndicator: true
+                                selected: page.current.id === row.id
+                                text: page.name(row)
+                                helpText: [text, page.summary(row), page.stateText(row), page.kindText(row)].join("
+")
+                                onClicked: page.controller.selectComponent(row.id)
+                                contentItem: ColumnLayout {
+                                    spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 7
+                                        UiIcon {
+                                            Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                                            glyph: entry.row.category === "runtime" ? "nav_components"
+                                                : entry.row.category === "lyrics" ? "file" : "waveform"
+                                            tint: entry.selected ? page.theme.accent : page.theme.muted
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.text
+                                            color: page.theme.text; font.pixelSize: page.theme.fontBody
+                                            font.weight: Font.DemiBold; elide: Text.ElideRight
+                                        }
+                                    }
+                                    Caption { text: page.summary(entry.row) }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+                                        UiBadge { theme: page.theme; text: page.stateText(entry.row); ink: page.stateColor(entry.row) }
+                                        UiBadge {
+                                            theme: page.theme
+                                            text: entry.used ? page.t("使用中") : page.kindText(entry.row)
+                                            ink: entry.used ? page.theme.accent : page.theme.muted
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Caption {
+                                            Layout.fillWidth: false
+                                            objectName: "componentRowBytes_" + entry.row.id
+                                            visible: entry.row.disk_bytes > 0
+                                            text: page.size(entry.row.disk_bytes)
+                                            font.family: page.theme.monoFont
+                                        }
+                                    }
+                                }
                             }
                         }
-                        ScrollBar.vertical: UiScrollBar { theme: page.theme }
-                        Text {
-                            anchors.centerIn: parent
-                            width: Math.max(0, parent.width - 24)
-                            visible: catalogList.count === 0
-                            text: page.controller.text(page.controller.loading ? "正在读取组件状态…" : "没有匹配的组件")
-                            color: page.theme.muted
-                            font.pixelSize: Math.round(12 * page.theme.scale)
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                        }
+                    }
+                    Caption {
+                        objectName: "componentInstalledTotal"
+                        Layout.leftMargin: 6
+                        text: page.category === "all"
+                            ? page.t("全部已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes.all))
+                            : page.t("此类已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes[page.category]))
                     }
                 }
             }
-
-            Rectangle {
-                objectName: "componentDetail"
-                Layout.fillWidth: true
-                Layout.preferredWidth: Math.round(525 * page.theme.scale)
-                Layout.alignment: Qt.AlignTop
-                Layout.preferredHeight: details.implicitHeight + Math.round(30 * page.theme.scale)
-                color: page.theme.surface
-                radius: page.theme.radiusLg !== undefined ? page.theme.radiusLg : Math.round(11 * page.theme.scale)
-                border.color: page.theme.lineSubtle !== undefined ? page.theme.lineSubtle : page.theme.line
-
-                Rectangle {
-                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius
-                    height: 1; color: page.theme.highlightTop !== undefined ? page.theme.highlightTop : "transparent"
+            Item {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                UiEmptyState {
+                    anchors.centerIn: parent
+                    visible: !page.current.id
+                    theme: page.theme; glyph: "nav_components"
+                    title: page.t(page.controller.loading ? "正在检查组件…" : "没有符合条件的组件")
                 }
-
-                ColumnLayout {
+                ScrollView {
                     id: details
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Math.round(15 * page.theme.scale)
-                    spacing: Math.round(9 * page.theme.scale)
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Math.round(8 * page.theme.scale)
-                        Text {
-                            Layout.fillWidth: true
-                            text: page.component.title || page.controller.text("选择组件")
-                            color: page.theme.text
-                            font.pixelSize: Math.round(18 * page.theme.scale)
-                            font.weight: Font.DemiBold
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                        }
-                        Rectangle {
-                            visible: page.activeInPlan
-                            Layout.preferredHeight: Math.round(25 * page.theme.scale)
-                            Layout.preferredWidth: activeBadge.width + Math.round(14 * page.theme.scale)
-                            radius: height / 2
-                            color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.18 : 0.12)
-                            border.color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.55 : 0.45)
-                            Text {
-                                id: activeBadge
-                                anchors.centerIn: parent
-                                text: page.controller.text("当前已选用")
-                                color: page.theme.accent
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                            }
-                        }
-                        Rectangle {
-                            visible: !!page.component.id
-                            readonly property color statusColor: page.component.status === "ready"
-                                ? page.theme.success : page.component.status === "error"
-                                    ? page.theme.error : page.theme.attention
-                            Layout.preferredHeight: Math.round(25 * page.theme.scale)
-                            Layout.preferredWidth: selectedBadge.width + Math.round(16 * page.theme.scale)
-                            radius: height / 2
-                            color: Qt.rgba(statusColor.r, statusColor.g, statusColor.b, page.theme.dark ? 0.18 : 0.12)
-                            border.color: Qt.rgba(statusColor.r, statusColor.g, statusColor.b, page.theme.dark ? 0.55 : 0.45)
-                            Text {
-                                id: selectedBadge
-                                anchors.centerIn: parent
-                                text: page.controller.text(page.component.status_text || "")
-                                color: parent.statusColor
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                font.weight: Font.DemiBold
-                                textFormat: Text.PlainText
-                            }
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: text.length > 0
-                        text: page.component.detail || ""
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(12 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-
-                    RoformerRuntimeBar {
-                        visible: page.component.id === "roformer"
-                        theme: page.theme
-                        controller: page.controller
-                        health: page.health
-                        idle: page.idle
-                    }
-
-                    RoformerOnnxBar {
-                        visible: page.component.id === "roformer_onnx"
-                        theme: page.theme
-                        controller: page.controller
-                        health: page.health
-                        idle: page.idle
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: page.component.id === "roformer" && page.usesPlannedRoformer
-                        text: page.controller.text("缺项与已就绪分组按当前准备方案；安装和校验仍以右侧 CPU/CUDA 档为准。")
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(11 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-
-                    ComponentPlanCard {
-                        theme: page.theme
-                        controller: page.controller
-                        component: page.component
-                        health: page.health
-                        volume: page.volume
-                        reserveBytes: page.reserveBytes
-                        freeBytes: page.freeBytes
-                        lowSpace: page.lowSpace
-                        sizeLabelFn: page.sizeLabel
-                    }
-
-                    Text {
-                        objectName: "componentSpaceWarning"
-                        Layout.fillWidth: true
-                        visible: page.lowSpace
-                        text: page.controller.text("可用空间低于建议预留；安装前会重新检查。")
-                        color: page.theme.attention
-                        font.pixelSize: Math.round(12 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: page.component.id === "roformer" || !!page.component.can_install
-                        spacing: Math.round(12 * page.theme.scale)
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: page.component.id === "roformer"
-                            Text {
-                                text: page.controller.text("目标运行库（GPU / CPU 独立共存）")
-                                color: page.theme.muted
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                            }
-                            UiComboBox {
-                                objectName: "runtimeChoice"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                enabled: page.idle
-                                Accessible.name: page.controller.text("运行库")
-                                model: [{ label: page.controller.text("仅 CPU"), value: "cpu" },
-                                        { label: page.controller.text("NVIDIA GPU / CUDA"), value: "cuda" }]
-                                currentIndex: page.controller.runtime === "cuda" ? 1 : 0
-                                onActivated: page.controller.setRuntime(currentValue)
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: page.sourceChoices.length > 0
-                            Text {
-                                text: page.controller.text("下载来源")
-                                color: page.theme.muted
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                            }
-                            UiComboBox {
-                                id: sourceCombo
-                                objectName: "downloadSourceChoice"
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                enabled: page.idle
-                                Accessible.name: page.controller.text("下载来源")
-                                readonly property var sourceModel: page.sourceChoices
-                                model: sourceModel
-                                currentIndex: sourceModel.findIndex(option => option.value === page.controller.downloadSource)
-                                onActivated: page.controller.setDownloadSource(currentValue)
-                            }
-                        }
-                        Item { Layout.fillWidth: true; Layout.preferredWidth: 80 }
-                    }
-
-                    Text {
-                        objectName: "componentSourceHint"
-                        Layout.fillWidth: true
-                        visible: page.sourceChoices.length > 0 && text.length > 0
-                        text: page.sourceHint
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(11 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-
-                    Text {
-                        objectName: "componentHealth"
-                        Layout.fillWidth: true
-                        visible: !!page.component.id && text.length > 0
-                        color: page.theme.muted
-                        font.pixelSize: Math.round(11 * page.theme.scale)
-                        wrapMode: Text.WrapAnywhere
-                        textFormat: Text.PlainText
-                        text: page.healthText()
-                    }
-
-                    Text {
-                        objectName: "componentLastVerification"
-                        Layout.fillWidth: true
-                        visible: !!page.component.id
-                        text: page.controller.text("最近一次完整校验") + " · " + page.lastCheckText()
-                        color: page.lastCheck.verified === true ? page.theme.success
-                            : (page.lastCheck.message || page.lastCheck.state) ? page.theme.attention : page.theme.muted
-                        font.pixelSize: Math.round(12 * page.theme.scale)
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-
-                    UiButton {
-                        objectName: "componentVerificationIssues"
-                        theme: page.theme
-                        quiet: true
-                        visible: page.lastCheck.issue_count > 0
-                        text: page.controller.text(page.showCheckIssues ? "收起检查详情" : "查看检查详情")
-                            + " (" + (page.lastCheck.issue_count || 0) + ")"
-                        onClicked: page.showCheckIssues = !page.showCheckIssues
-                    }
-
-                    Repeater {
-                        model: page.showCheckIssues ? page.lastCheck.issues || [] : []
-                        delegate: Text {
-                            required property string modelData
-                            Layout.fillWidth: true
-                            text: modelData
-                            color: page.theme.muted
-                            font.pixelSize: Math.round(11 * page.theme.scale)
-                            wrapMode: Text.WrapAnywhere
-                            textFormat: Text.PlainText
-                        }
-                    }
-
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: Math.round(6 * page.theme.scale)
-                        UiButton {
-                            objectName: "installComponent"
-                            theme: page.theme
-                            visible: !!page.component.can_install
-                            enabled: page.idle
-                            primary: !page.component.can_use
-                            text: page.installActionText()
-                            onClicked: page.controller.installSelected()
-                        }
-                        UiButton {
-                            objectName: "verifyComponent"
-                            theme: page.theme
-                            visible: !!page.component.can_verify
-                            enabled: page.idle
-                            text: page.controller.text("完整校验") + page.targetTierSuffix()
-                            onClicked: page.controller.verifySelected()
-                        }
-                        UiButton {
-                            objectName: "useComponent"
-                            theme: page.theme
-                            visible: !!page.component.model && !!page.component.can_use
-                            enabled: page.idle && !page.activeInPlan
-                            primary: !page.activeInPlan
-                            text: page.controller.text(page.activeInPlan ? "当前已选用" : "使用此方案")
-                            onClicked: page.controller.useComponent()
-                        }
-                    }
-
-                    Rectangle {
-                        objectName: "builtinFallback"
-                        Layout.fillWidth: true
-                        visible: page.builtinFallbackAvailable
-                        Layout.preferredHeight: builtinFallbackBody.implicitHeight + Math.round(20 * page.theme.scale)
-                        radius: Math.round(7 * page.theme.scale)
-                        color: Qt.rgba(page.theme.success.r, page.theme.success.g, page.theme.success.b, 0.07)
-                        border.color: page.theme.line
-                        RowLayout {
-                            id: builtinFallbackBody
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Math.round(10 * page.theme.scale)
-                            spacing: Math.round(7 * page.theme.scale)
-                            Text {
-                                Layout.fillWidth: true
-                                text: page.missingIds.length === 1
-                                    ? page.controller.text("可改用内置 Karaoke 2，无需安装 BS-RoFormer。")
-                                    : page.controller.text("可改用内置 Karaoke 2；其他缺项仍需处理。")
-                                color: page.theme.text
-                                font.pixelSize: Math.round(12 * page.theme.scale)
-                                wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
-                            }
-                            UiButton {
-                                objectName: "useBuiltinComponent"
-                                theme: page.theme
-                                visible: page.builtinFallbackAvailable
-                                enabled: page.idle
-                                text: page.controller.text("改用内置方案")
-                                onClicked: page.controller.useBuiltinComponent()
-                            }
-                        }
-                    }
-
+                    objectName: "componentDetail"
+                    anchors.fill: parent
+                    visible: !!page.current.id
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: page.controller.operation.state !== "idle"
-                        spacing: Math.round(5 * page.theme.scale)
-                        UiProgressBar {
-                            Layout.fillWidth: true
-                            theme: page.theme
-                            visible: page.controller.busy
-                            indeterminate: !(page.controller.operation.total > 0)
-                            value: page.controller.operation.total > 0
-                                ? Math.min(1, page.controller.operation.done / page.controller.operation.total) : 0
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Math.round(8 * page.theme.scale)
-                            Text {
-                                Layout.fillWidth: true
-                                text: (page.controller.operation.component ? page.controller.operation.component + " · " : "")
-                                    + page.controller.text(page.controller.operation.message || "组件任务进行中")
-                                    + (page.controller.operation.total > 0 && page.controller.busy
-                                       ? " · " + (page.controller.operation.total > 100000
-                                           ? page.sizeLabel(page.controller.operation.done) + " / " + page.sizeLabel(page.controller.operation.total)
-                                           : page.controller.operation.done + " / " + page.controller.operation.total) : "")
-                                color: page.theme.muted
-                                font.pixelSize: Math.round(11 * page.theme.scale)
-                                wrapMode: page.controller.operation.state === "failed" ? Text.WrapAnywhere : Text.NoWrap
-                                elide: page.controller.operation.state === "failed" ? Text.ElideNone : Text.ElideRight
-                                textFormat: Text.PlainText
+                        width: details.availableWidth - 5
+                        spacing: 14
+                        Section {
+                            ColumnLayout {
+                                Layout.fillWidth: true; Layout.margins: 13
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: page.name(page.current)
+                                        color: page.theme.text; font.pixelSize: page.theme.fontDisplay
+                                        font.bold: true; wrapMode: Text.Wrap
+                                    }
+                                    UiBadge { theme: page.theme; text: page.kindText(page.current); ink: page.theme.muted }
+                                    UiBadge { theme: page.theme; text: page.stateText(page.current); ink: page.stateColor(page.current) }
+                                }
+                                Caption {
+                                    text: page.t("占用空间") + " · " + page.size(page.current.disk_bytes)
+                                        + (page.current.download_bytes ? "  /  " + page.t("下载大小") + " · " + page.size(page.current.download_bytes) : "")
+                                }
+                                Flow {
+                                    Layout.fillWidth: true; Layout.preferredHeight: implicitHeight
+                                    spacing: 6
+                                    Action {
+                                        visible: !!page.current.can_install && page.current.status !== "ready"
+                                        enabled: page.idle; primary: true
+                                        text: page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
+                                        onClicked: { page.selectCurrent(); page.controller.installSelected() }
+                                    }
+                                    Action {
+                                        visible: page.current.managed_kind === "optional" && !!page.current.can_use
+                                            && !!page.current.model && !page.inUse.includes(page.current.id)
+                                        enabled: page.idle; primary: page.current.status === "ready"
+                                        text: page.t("设为默认"); helpText: page.t("在准备页默认使用这套分离方案。")
+                                        onClicked: { page.selectCurrent(); page.controller.setSelectedDefault() }
+                                    }
+                                    Action {
+                                        visible: !!page.current.can_install
+                                        enabled: page.idle; quiet: true; trailingGlyph: "chevron_down"
+                                        text: page.t("换源重试"); helpText: page.t("换一个下载源，保留可继续下载的部分。")
+                                        onClicked: { page.selectCurrent(); sourceMenu.popup() }
+                                    }
+                                    Action {
+                                        objectName: "componentVerify"
+                                        visible: !!page.current.can_verify
+                                        enabled: page.idle; quiet: true
+                                        text: page.t("校验完整性"); helpText: page.t("逐份核对组件文件是否完整。")
+                                        onClicked: { page.selectCurrent(); page.controller.verifySelected() }
+                                    }
+                                    Action {
+                                        objectName: "componentOpenDirectory"
+                                        visible: !!page.current.install_path
+                                        enabled: !!page.current.can_open; quiet: true; leadingGlyph: "folder"
+                                        text: page.t("打开目录"); helpText: page.t("在文件管理器中查看此组件。")
+                                        onClicked: page.controller.openComponentDirectory(page.current.id)
+                                    }
+                                    Action {
+                                        objectName: "componentUninstall"
+                                        visible: !!page.current.can_remove
+                                        enabled: page.idle; quiet: true
+                                        text: page.t("卸载"); helpText: page.t("释放当前版本占用的空间，保留歌曲工程。")
+                                        onClicked: { page.removeId = page.current.id; removeDialog.open() }
+                                    }
+                                }
                             }
-                            UiButton {
-                                objectName: "componentPlanCancel"
-                                theme: page.theme
-                                quiet: true
-                                visible: page.controller.busy
-                                enabled: page.controller.operation.state === "running"
-                                text: page.controller.text("取消")
-                                onClicked: page.controller.cancelOperation()
+                        }
+                        Section {
+                            title: page.t("用途、效果与区别")
+                            UiSettingRow {
+                                theme: page.theme; Layout.fillWidth: true; explainTruncation: true
+                                title: page.t("能做什么"); detail: page.facts[0] || ""
+                            }
+                            UiSettingRow {
+                                theme: page.theme; Layout.fillWidth: true; explainTruncation: true
+                                title: page.t("什么时候选它"); detail: page.facts[1] || ""
+                            }
+                        }
+                        Section {
+                            title: page.t("硬件、版本与安装")
+                            ColumnLayout {
+                                Layout.fillWidth: true; Layout.margins: 13
+                                spacing: 9
+                                Caption { text: page.facts[2] || "" }
+                                Loader {
+                                    Layout.fillWidth: true
+                                    active: page.current.id === "roformer" || page.current.id === "roformer_onnx"
+                                    visible: active
+                                    sourceComponent: page.current.id === "roformer" ? runtimeOptions : webGpuOptions
+                                    Component {
+                                        id: runtimeOptions
+                                        RoformerRuntimeBar {
+                                            theme: page.theme; controller: page.controller
+                                            health: page.current.health || ({}); idle: page.idle
+                                        }
+                                    }
+                                    Component {
+                                        id: webGpuOptions
+                                        RoformerOnnxBar {
+                                            theme: page.theme; controller: page.controller
+                                            health: page.current.health || ({}); idle: page.idle
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    objectName: "componentDiskWarning_" + (page.current.id || "")
+                                    visible: !!page.current.low_space && !!page.current.can_install
+                                    color: page.theme.warning
+                                    text: page.t("安装空间不足，还剩 {0}，预计需要 {1}。")
+                                        .replace("{0}", page.size(page.current.free_space)).replace("{1}", page.size(page.current.reserve_space))
+                                }
+                                Caption {
+                                    objectName: "componentCheckResult"
+                                    readonly property var check: page.current.last_check || ({})
+                                    visible: page.current.id !== page.operation.component && !!page.current.can_verify
+                                    color: check.verified ? page.theme.success : check.state ? page.theme.warning : page.theme.muted
+                                    text: {
+                                        if (!check.state)
+                                            return page.t("尚未检查文件完整性")
+                                        const notice = check.verified ? page.t("文件完整性检查通过")
+                                            : check.state === "cancelled" ? page.t("已取消文件检查")
+                                            : page.current.managed_kind === "optional" ? page.t("有文件未通过检查，可重新下载安装")
+                                            : page.t("有文件未通过检查，请查看下方清单。")
+                                        return check.expected > 0
+                                            ? notice + " · " + page.t("已核对 {0} / {1} 个文件")
+                                                .replace("{0}", check.checked || 0).replace("{1}", check.expected)
+                                            : notice
+                                    }
+                                }
+                                Repeater {
+                                    model: (page.current.last_check || {}).issue_rows || []
+                                    delegate: Caption {
+                                        required property var modelData
+                                        text: [modelData.path, page.t(modelData.reason)].filter(Boolean).join(" · ")
+                                        visible: page.current.id !== page.operation.component
+                                    }
+                                }
+                                Caption {
+                                    objectName: "componentInstallPath"
+                                    visible: !!page.current.install_path
+                                    text: page.t("安装位置") + " · " + (page.current.install_path || "")
+                                    elide: Text.ElideMiddle; wrapMode: Text.NoWrap
+                                    HoverHandler { id: pathHover }
+                                    ToolTip.visible: pathHover.hovered && visible; ToolTip.delay: 500
+                                    ToolTip.text: page.current.install_path || ""
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+    UiMenu {
+        id: sourceMenu
+        theme: page.theme
+        Repeater {
+            model: page.controller.downloadSources
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.label
+                onTriggered: page.controller.retryComponentFrom(modelData.value)
+            }
+        }
+    }
+    UiDialog {
+        id: removeDialog
+        theme: page.theme
+        title: page.t("卸载组件")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Caption { width: 360; text: page.t("卸载后可重新下载，歌曲工程会保留。") }
+        onAccepted: page.controller.uninstallComponent(page.removeId)
     }
 }

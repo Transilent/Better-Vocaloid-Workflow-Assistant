@@ -19,8 +19,8 @@ sys.path.insert(1, str(APP))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['BVWA_TESTING'] = '1'
 
-import component_health
-import optional_components as components
+from vwa.app import component_health, component_operations
+from vwa.app import optional_components as components
 
 
 def digest(value):
@@ -369,5 +369,42 @@ with tempfile.TemporaryDirectory(prefix='component-health-', dir=APP / 'work') a
     passed.append('installer-writes-critical-sha-and-status-compatible')
 
 # ComponentsPage lifecycle is covered by the Quick component workspace.
+with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+    root = Path(temp).resolve()
+    pinned = root / 'dependencies/ffmpeg/ffmpeg.exe'
+    pinned.parent.mkdir(parents=True)
+    pinned.write_bytes(b'ffmpeg-fixture')
+    second = pinned.with_name('LICENSE')
+    second.write_bytes(b'valid-license')
+    entries = [{'file': item.relative_to(root).as_posix(), 'bytes': item.stat().st_size,
+                'sha256': digest(item.read_bytes())} for item in (pinned, second)]
+    with patch.object(component_operations, 'ROOT', root), patch.object(
+            component_operations, 'dependency_manifest', return_value={'entries': entries}):
+        row = component_operations._core_row('ffmpeg')
+        assert row['status'] == 'ready' and row['disk_bytes'] == 27
+        assert component_operations.component_directory('ffmpeg', [row]) == pinned.parent
+        verify = component_operations.verify('ffmpeg')
+        assert verify['verified'] and verify['progress'] == {'files_expected': 2, 'sha256_checked': 2}
+        pinned.write_bytes(b'x' * pinned.stat().st_size)
+        assert component_operations._core_row('ffmpeg')['status'] == 'ready'
+        verify = component_operations.verify('ffmpeg')
+        assert not verify['verified'] and verify['errors'] == [{'path': entries[0]['file'], 'reason': 'SHA-256 不符'}]
+        assert component_operations.verification_summary(verify)['issue_rows'] == verify['errors']
+        pinned.write_bytes(b'short')
+        assert component_operations._core_row('ffmpeg')['status'] == 'damaged'
+        assert component_operations._core_row('ffmpeg')['disk_bytes'] == 18
+        pinned.unlink()
+        assert component_operations._core_row('ffmpeg')['status'] == 'partial'
+        with patch.object(component_operations, 'file_hash', side_effect=InterruptedError):
+            try:
+                component_operations.verify('ffmpeg')
+            except InterruptedError:
+                pass
+            else:
+                raise AssertionError('Cancellation during hashing must propagate')
+        second.unlink()
+        assert component_operations._core_row('ffmpeg')['status'] == 'missing'
+    passed.append('pinned-core-presence-hash-cancellation-directory')
+
 print(json.dumps({'state': 'passed', 'checks': passed}, ensure_ascii=False))
 print('PASS: component metadata/full verification, corruption, cancellation, install receipt and path boundaries')

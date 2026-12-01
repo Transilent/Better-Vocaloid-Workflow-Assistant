@@ -12,10 +12,9 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
 
-import agent_style
-from tuning_timeline import ProjectNotes, freeze_plan
-from tuning_workflow import create_session, export_verified_copy, read_session, run_session, verified_result
-from ustx_tuning import Layout, encode, process_project, read
+from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan
+from vwa.tuning.tuning_workflow import create_session, export_verified_copy, read_session, run_session, verified_result
+from vwa.formats.ustx_tuning import Layout, encode, process_project, read
 
 
 def project():
@@ -157,7 +156,15 @@ class UstxTuningTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ustx-session-', dir=APP) as root:
             source = write_source(root, original)
             self.assertEqual(read(source.read_bytes()), original)
-            before = sha256(source.read_bytes()).hexdigest()
+            from vwa.formats.project_io import read_source
+
+            source_bytes = source.read_bytes()
+            score = read_source(source).score
+            self.assertEqual(score.format_id, 'ustx')
+            self.assertEqual((score.tracks[0].notes[0].start_sec, score.tracks[0].notes[0].lyric), (.625, 'no'))
+            self.assertTrue(score.tracks[0].dynamics_points)
+            self.assertEqual(encode(original, source_bytes), source_bytes)
+            before = sha256(source_bytes).hexdigest()
             notes = ProjectNotes.load(source)
             lead, harmony = notes.editable
             self.assertEqual([row['noteCount'] for row in notes.tracks.values()], [3, 1])
@@ -199,24 +206,6 @@ class UstxTuningTest(unittest.TestCase):
             self.assertEqual(actual, original)
             self.assertEqual(len(ProjectNotes.load(saved).notes), len(notes.notes))
             self.assertTrue(run_session(session, opts)['cached'])
-
-    def test_agent_note_identity_routes_to_second_part(self):
-        with tempfile.TemporaryDirectory(prefix='ustx-agent-', dir=APP) as root:
-            source = write_source(root, project())
-            context = agent_style.read_context(source)
-            note = next(n for n in context['notes'] if n['lyric'] == '春')
-            plan = agent_style.plan_style(source, {
-                'track_indices': [0], 'brief': '保留同轨其他片段',
-                'regions': [{'start_note_id': note['note_id'], 'end_note_id': note['note_id'],
-                             'preset': 'gentle', 'strength': .8, 'style_pitch': False,
-                             'rationale': 'fixture', 'evidence_refs': []}],
-            })
-            result = agent_style.render_style(source, plan, Path(root) / 'output')
-            self.assertTrue(result['receipt_verified'])
-            self.assertTrue(result['candidate_path'].endswith('.ustx'))
-            self.assertEqual(result['report']['curve_changes'],
-                             [{'track_index': 0, 'group_placement': 'part:1', 'parameter': 'dyn'}])
-            self.assertFalse(result['media_relocation']['audio_copied'])
 
     def test_legacy_constant_tempo_can_preview_without_claiming_write_support(self):
         data = project()

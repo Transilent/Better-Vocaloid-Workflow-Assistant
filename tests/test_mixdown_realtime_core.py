@@ -14,7 +14,7 @@ SRC = ROOT / 'src'
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from mixdown_realtime_core import PlaybackState, RealtimePreviewPlayerCore
+from vwa.mixdown.mixdown_realtime_core import PlaybackState, RealtimePreviewPlayerCore
 
 
 class Service:
@@ -93,7 +93,7 @@ class CoreTests(unittest.TestCase):
 
     def test_import_does_not_load_a_qt_binding(self):
         code = (
-            f"import sys; sys.path.insert(0, {str(SRC)!r}); import mixdown_realtime_core; "
+            f"import sys; sys.path.insert(0, {str(SRC)!r}); import vwa.mixdown.mixdown_realtime_core; "
             "loaded=[n for n in sys.modules if n=='PyQt5' or n.startswith('PyQt5.') "
             "or n=='PySide6' or n.startswith('PySide6.')]; "
             "assert not loaded, loaded"

@@ -49,9 +49,10 @@ def _seed_old_install(root: Path, version: str = '2.1.0') -> None:
     (q_dir / 'qwen3_asr_encoder_frontend.fp16.onnx').write_bytes(b'qwen-fe-bytes')
 
 
-def _seed_new_install(root: Path, version: str = '3.0.0', *, preinstall_qwen_llm: bool = False) -> None:
+def _seed_new_install(root: Path, version: str = '4.0.0', *, preinstall_qwen_llm: bool = False) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    (root / 'VWA.exe').write_bytes(b'MZ-new-vwa-3.0.0')
+    (root / 'VWA.exe').write_bytes(b'MZ-new-vwa-4.0.0')
+    (root / 'release-inventory.json').write_text('{"variant":"core"}', encoding='utf-8')
     (root / 'version.json').write_text(json.dumps({'version': version, 'desktop_frontend': 'quick'}), encoding='utf-8')
     (root / 'config.json').write_text(json.dumps({
         'python': '@/dependencies/vocal2midi/python/python.exe',
@@ -80,7 +81,7 @@ class DataMigratorTests(unittest.TestCase):
             ps_bin = str(ps_exe) if ps_exe.is_file() else 'powershell.exe'
             res = subprocess.run(
                 [ps_bin, '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                 '-File', str(BUILD_SCRIPT), '-OutputPath', str(cls.exe_path), '-Version', '3.0.0'],
+                 '-File', str(BUILD_SCRIPT), '-OutputPath', str(cls.exe_path), '-Version', '4.0.0'],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
             )
             if res.returncode != 0:
@@ -111,9 +112,9 @@ class DataMigratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
             old_dir = base / '旧版 VWA 2.1.0'
-            new_dir = base / '新版 VWA 3.0.0'
+            new_dir = base / '新版 VWA 4.0.0'
             _seed_old_install(old_dir, '2.1.0')
-            _seed_new_install(new_dir, '3.0.0', preinstall_qwen_llm=True)
+            _seed_new_install(new_dir, '4.0.0', preinstall_qwen_llm=True)
 
             r = subprocess.run(
                 [str(self.exe_path), '--headless', '--source', str(old_dir), '--target', str(new_dir),
@@ -156,7 +157,9 @@ class DataMigratorTests(unittest.TestCase):
             self.assertTrue((old_dir / 'jobs/song_alpha/audio/lead.wav').is_file())
             receipt = json.loads((new_dir / 'cache/updates/migration-receipt.json').read_text(encoding='utf-8'))
             self.assertEqual(receipt['source_version'], '2.1.0')
-            self.assertEqual(receipt['target_version'], '3.0.0')
+            self.assertEqual(receipt['target_version'], '4.0.0')
+            self.assertEqual(receipt['migration_policy_target'], '4.0.0')
+            self.assertEqual(receipt['target_variant'], 'core')
             self.assertEqual(receipt['mode'], 'copy')
 
     def test_03_same_drive_move_and_safety_guards(self):
@@ -168,7 +171,7 @@ class DataMigratorTests(unittest.TestCase):
             old_dir = base / 'OldVWA'
             new_dir = base / 'NewVWA'
             _seed_old_install(old_dir, '1.1.0')
-            _seed_new_install(new_dir, '3.0.0')
+            _seed_new_install(new_dir, '4.0.0')
 
             # Guard 1: same directory rejected
             r_same = subprocess.run(

@@ -11,10 +11,10 @@ import numpy as np
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'src'))
-from calibration_refinement import finalize_expression
-from style_presets import apply_style,apply_style_svp
-from tuning_engine import process_project
-from vocal_expression import SV_QUARTER as Q,TempoMap,automation
+from vwa.tuning.tuning_expression_helpers import finalize_expression
+from vwa.tuning.style_presets import apply_style,apply_style_svp
+from vwa.tuning.tuning_engine import process_project
+from vwa.tuning.vocal_expression import SV_QUARTER as Q,TempoMap,automation
 
 TEST_TEMP=Path(os.environ.get('BVWA_CURVES_TMP',str(APP/'work/test-temp'))).resolve()
 

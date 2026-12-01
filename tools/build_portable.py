@@ -11,12 +11,27 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from common import native_path
+sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
+from vwa.app.common import native_path
+from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_MODEL, ROMAJI_MODEL, TIFA_MODEL
+
 BLOCK = 4 * 1024**2
+SEPARATION_NOTICE = 'models/来源说明.md'
+MODEL_GROUPS = {
+    'separation': ('dependencies/models/', 'models/'),
+    'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',
+                 'dependencies/vocal2midi2/' + KASHI_G2P_MODEL + '/'),
+    'alignment': ('dependencies/vocal2midi2/' + TIFA_MODEL + '/',),
+    'transcription': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/',),
+    'pitch': ('dependencies/vocal2midi/experiments/RMVPE/',),
+    'chinese': ('dependencies/vocal2midi/' + QWEN_MODEL + '/',),
+}
+
 FORBIDDEN = {'cache', 'jobs', 'publish-packages', 'user-presets', 'quality-test', 'work', '.git'}
-LAYOUT_ROOTS = ('VWA', 'BVWA')
+LAYOUT_ROOTS = ('VWA',)
 DEFAULT_LAYOUT_ROOT = 'VWA'
+RELEASE_POLICY = json.loads((ROOT / 'packaging/migration-rules.json').read_text(encoding='utf-8'))
+PORTABLE_VARIANTS = RELEASE_POLICY['portable_variants']
 
 
 def _layout_root(value):
@@ -27,10 +42,10 @@ def _layout_root(value):
 
 def portable_archive_name(variant='full', layout_root=DEFAULT_LAYOUT_ROOT):
     """Return the canonical archive name for a portable variant."""
-    if variant not in ('full', 'jpn'):
+    if variant not in PORTABLE_VARIANTS:
         raise ValueError('Unknown portable variant: ' + str(variant))
     layout_root = _layout_root(layout_root)
-    suffix = '-JPN' if variant == 'jpn' else ''
+    suffix = PORTABLE_VARIANTS[variant]['archive_suffix']
     return f'{layout_root}-Windows-x64{suffix}.zip'
 
 def digest(path):
@@ -55,6 +70,10 @@ def package_sources():
     for entry in entries:
         checked_path(ROOT, entry['file'])
         checked_path(ROOT, entry['source'])
+        name, source = entry['file'], entry['source']
+        if source == 'src/launch.py' or source.startswith(('src/vwa/', 'src/quick_ui/')):
+            if name != source:
+                raise ValueError('Application source must retain its relative path: ' + source)
     return {entry['file']: entry['source'] for entry in entries}
 
 
@@ -94,13 +113,23 @@ def release_notes(version):
             return notes.strip()
     raise ValueError('Missing changelog section for release ' + version)
 
+def model_group(name):
+    if name == SEPARATION_NOTICE:
+        return None
+    return next((group for group, prefixes in MODEL_GROUPS.items() if name.startswith(prefixes)), None)
+
+
+def variant_budget(variant):
+    return PORTABLE_VARIANTS[variant]['max_uncompressed_mib'] * 1024**2
+
+
 def package_selection(variant='full'):
     """Select payloads without changing the installed or shipped runtime manifest.
 
     The manifest remains complete so the pinned Chinese model can be installed
     later and program-only updates retain the same runtime identity.
     """
-    if variant not in ('full', 'jpn'):
+    if variant not in PORTABLE_VARIANTS:
         raise ValueError('Unknown portable variant: ' + str(variant))
     sources = package_sources()
     dependency = json.loads((ROOT / 'dependencies/manifest.json').read_text(encoding='utf-8'))
@@ -109,29 +138,31 @@ def package_selection(variant='full'):
     if len(expected) != len(entries):
         raise ValueError('Duplicate dependency destination')
     if _desktop_identity():
-        from quick_runtime import legacy_widget_runtime_file
+        from vwa.ui.quick_runtime import legacy_widget_runtime_file
         expected = {name: entry for name, entry in expected.items() if not legacy_widget_runtime_file(name)}
         sources = {name: source for name, source in sources.items() if not legacy_widget_runtime_file(name)}
-    omitted = {}
-    if variant == 'jpn':
-        specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
-        prefix = 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/'
-        for entry in specification['files']:
-            name = entry['file']
-            pinned = expected.get(name)
-            if (not name.startswith(prefix) or name in omitted or not pinned
-                    or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
-                raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
-            omitted[name] = pinned
-        if not omitted or specification['bytes'] != sum(item['bytes'] for item in omitted.values()):
-            raise ValueError('Incomplete Chinese feature inventory')
-        if any(name.startswith(prefix) and name not in omitted for name in set(sources) | set(expected)):
-            raise ValueError('Unreviewed Qwen files in portable inputs')
-        for name, source in sources.items():
-            if source.startswith(prefix) and name not in omitted:
-                raise ValueError('Qwen payload aliased by portable mapping: ' + name)
-        sources = {name: source for name, source in sources.items() if name not in omitted}
-        expected = {name: entry for name, entry in expected.items() if name not in omitted}
+    specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
+    chinese = {}
+    for entry in specification['files']:
+        name = entry['file']
+        pinned = expected.get(name)
+        if (model_group(name) != 'chinese' or name in chinese or not pinned
+                or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
+            raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
+        chinese[name] = pinned
+    if not chinese or specification['bytes'] != sum(item['bytes'] for item in chinese.values()):
+        raise ValueError('Incomplete Chinese feature inventory')
+    if any(model_group(name) == 'chinese' and name not in chinese for name in set(sources) | set(expected)):
+        raise ValueError('Unreviewed Qwen files in portable inputs')
+
+    for name, source in sources.items():
+        if model_group(source) is not None and source != name:
+            raise ValueError('Model payload aliased by portable mapping: ' + name)
+    groups = PORTABLE_VARIANTS[variant]['model_groups']
+    omitted = {name: entry for name, entry in expected.items()
+               if (group := model_group(name)) is not None and group not in groups}
+    sources = {name: source for name, source in sources.items() if name not in omitted}
+    expected = {name: entry for name, entry in expected.items() if name not in omitted}
     return sources, expected, list(omitted.values())
 
 
@@ -150,16 +181,21 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
         if not path.is_file():
             raise FileNotFoundError(name)
         entries.append({'file': name, 'source': sources.get(name, name), 'bytes': path.stat().st_size})
+    size = sum(item['bytes'] for item in entries)
+    budget = variant_budget(variant)
+    if size > budget:
+        raise ValueError(f'{variant} uncompressed budget exceeded: {size} bytes > {budget}')
     return {'variant': variant, 'layout_root': layout_root, 'files': len(entries),
-            'bytes': sum(item['bytes'] for item in entries),
+            'bytes': size, 'budget_bytes': budget,
             'runtime_sha256': digest(ROOT / 'dependencies/manifest.json'),
             'omitted': omitted, 'omitted_bytes': sum(item['bytes'] for item in omitted), 'entries': entries}
 
 
 def _check_output_variant(output, variant, layout_root=DEFAULT_LAYOUT_ROOT):
     _layout_root(layout_root)
-    if variant == 'jpn' and (output.suffix.lower() != '.zip' or not output.stem.upper().endswith('-JPN')):
-        raise ValueError('The JPN archive filename must end with -JPN.zip')
+    suffix = PORTABLE_VARIANTS[variant]['archive_suffix']
+    if output.suffix.lower() != '.zip' or (suffix and not output.stem.casefold().endswith(suffix.casefold())):
+        raise ValueError('Portable archive must have the edition-specific ZIP name: ' + portable_archive_name(variant))
 
 
 def _normalize_sha256(value, label='--base-sha256'):
@@ -217,18 +253,25 @@ def write_candidate_marker(report, output, base_sha256=None):
 
 def _portable_inventory(entries, variant, omitted, layout_root=DEFAULT_LAYOUT_ROOT):
     result = {'format': 1, 'layout_root': _layout_root(layout_root), 'entries': entries}
-    if variant != 'full':
-        result.update(variant=variant, omitted=omitted)
+    result.update(variant=variant, omitted=omitted)
     return result
+
+
+def _delivery_routes(report):
+    from vwa.preparation.download_sources import mirror_records, mirrored_asset
+    for asset in (report['archive'], *report.get('parts', ())):
+        mirrored_asset(asset)
+    return {'mirror_bases': mirror_records(report['mirror_bases'], base=True)} if 'mirror_bases' in report else {}
 
 
 def _portable_metadata(report):
     variant = report.get('variant', 'full')
     layout_root = _layout_root(report.get('layout_root', DEFAULT_LAYOUT_ROOT))
     release = {'variant': variant, 'layout_root': layout_root}
-    result = {'variant': variant, 'archive': report['archive'],
+    version = json.loads(inventory_path('version.json').read_text(encoding='utf-8-sig'))['version']
+    result = {'version': version, 'variant': variant, 'archive': report['archive'],
               'parts': report.get('parts', []), 'portable_release': release,
-              'layout_root': layout_root}
+              'layout_root': layout_root, **_delivery_routes(report)}
     if 'runtime_sha256' in report:
         result['runtime_sha256'] = report['runtime_sha256']
     for key in ('build_kind', 'candidate', 'notice'):
@@ -253,11 +296,17 @@ def write_portable_metadata(report, target):
     return data
 
 
+def _require_packaging_safety(variant, *, runtime=None, base=None, base_sha256=None):
+    from tools.verify_packaging_safety import require_safe
+    require_safe(variant, runtime=runtime, base=base, base_sha256=base_sha256)
+
+
 def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LAYOUT_ROOT):
     layout_root = _layout_root(layout_root)
     from tools.verify_source_layout import verify
     verify(ROOT)
     _check_output_variant(output, variant, layout_root)
+    _require_packaging_safety(variant, runtime=runtime)
     source_names, expected, omitted = package_selection(variant)
     qt = _quick_runtime_files(runtime)
     names = sorted(set(source_names) | set(expected) | set(qt))
@@ -344,11 +393,11 @@ DEFAULT_FULL_PACKAGE_NOTICE = (
 )
 
 
-def write_release_metadata(report, folder, migration=None, *, full_package_required=False,
+def write_release_metadata(report, folder, *, full_package_required=False,
                            full_package_notice='', min_inplace_version='', runtime_patches=None):
     """Finalize existing archives without rebuilding the large portable ZIP."""
     if report.get('variant', 'full') != 'full':
-        raise ValueError('JPN portable metadata must stay separate from the full update catalog')
+        raise ValueError('Core and JPN metadata stay separate from the full update catalog')
     folder = Path(folder).resolve()
     version = json.loads(inventory_path('version.json').read_text(encoding='utf-8'))['version']
     runtime_sha = digest(ROOT / 'dependencies/manifest.json')
@@ -360,103 +409,61 @@ def write_release_metadata(report, folder, migration=None, *, full_package_requi
         if not notes.startswith('【重要'):
             notes = banner + notes
     public = {'version': version, 'archive': report['archive'], 'parts': report['parts'],
-              'release_notes': notes, 'layout_root': report.get('layout_root', DEFAULT_LAYOUT_ROOT)}
+              'release_notes': notes, 'layout_root': report.get('layout_root', DEFAULT_LAYOUT_ROOT),
+              **_delivery_routes(report)}
     if full_package_required:
         public['full_package_required'] = True
         public['full_package_notice'] = notice
         public['min_inplace_version'] = str(min_inplace_version or version)
-    elif min_inplace_version:
-        public['min_inplace_version'] = str(min_inplace_version)
+    else:
+        public['min_inplace_version'] = str(min_inplace_version or RELEASE_POLICY['v3_to_v4']['target_version'])
     from tools.update_apply import validate_destination
     destination = validate_destination(folder, 'release-assets.json')
-    existing = json.loads(destination.read_text(encoding='utf-8')) if destination.is_file() else None
     identity = _desktop_identity()
-    if identity:
-        if migration or (existing is not None and 'updates' in existing):
-            raise ValueError('Publish Quick releases separately from historical Widgets runtime migration catalogs.')
-        from tools.build_app_update import build as build_app_update
-        from tools.update_apply import desktop_identity, runtime_patch_name, validate_quick_program
-        from common import atomic_json
-        public.update(**identity)
-        if not full_package_required:
-            program = folder / 'VWA-Program-Update.zip'
-            if program.is_file():
-                with zipfile.ZipFile(program) as zipped:
-                    inventory = json.loads(zipped.read('update-inventory.json'))
-                if (inventory['version'] != version or inventory['runtime_sha256'] != runtime_sha
-                        or desktop_identity(inventory) != identity):
-                    raise ValueError('Existing Quick program archive does not match this release.')
-                validate_quick_program(item['file'] for item in inventory['entries'])
-                update = {'name': program.name, 'bytes': program.stat().st_size, 'sha256': digest(program),
-                          'runtime_sha256': runtime_sha, **identity}
-            else:
-                update = build_app_update(program)
-            public['program_update'] = update
-            if runtime_patches:
-                verified_patches = []
-                for patch_path in runtime_patches:
-                    p = Path(patch_path).resolve()
-                    runtime_patch_name({'name': p.name})
-                    with zipfile.ZipFile(p) as zipped:
-                        pdoc = json.loads(zipped.read('runtime-patch.json'))
-                    if (pdoc.get('version') != version or desktop_identity(pdoc) != identity
-                            or pdoc.get('target_runtime_sha256') != runtime_sha):
-                        raise ValueError('Runtime patch does not match this release: ' + p.name)
-                    verified_patches.append({
-                        'name': p.name,
-                        'bytes': p.stat().st_size,
-                        'sha256': digest(p),
-                        'source_runtime_sha256': pdoc['source_runtime_sha256'],
-                        'target_runtime_sha256': runtime_sha,
-                        **identity,
-                    })
-                public['runtime_patches'] = verified_patches
-        atomic_json(destination, public)
-        from tools.generate_sbom import write_release_supply_chain
-        write_release_supply_chain(ROOT, folder)
-        return public
-    if isinstance(existing, dict) and 'updates' in existing:
-        # Adding portable downloads must not silently replace a verified
-        # multi-runtime catalog with the older two-slot format.
-        from tools.build_update_catalog import verify_catalog_assets
-        if existing.get('version') != version or existing.get('target_runtime_sha256') != runtime_sha:
-            raise ValueError('Existing update catalog does not match this release.')
-        verify_catalog_assets(existing, folder)
-        if migration:
-            data = json.loads(Path(migration).read_text(encoding='utf-8'))
-            if not any(data.get('update') == route['update'] and data.get('runtime_upgrade') == route['runtime_upgrade']
-                       for route in existing['updates']):
-                raise ValueError('Migration metadata is absent from the verified update catalog.')
-        combined = dict(existing, **public)
-        from common import atomic_json
-        atomic_json(destination, combined)
-        return combined
+    if not identity:
+        raise ValueError('VWA portable metadata must declare its Quick runtime identity.')
     from tools.build_app_update import build as build_app_update
-    if migration:
-        data = json.loads(Path(migration).read_text(encoding='utf-8'))
-        item = data['runtime_upgrade']
-        if item['version'] != version or item['target_runtime_sha256'] != runtime_sha:
-            raise ValueError('Runtime migration does not match this release.')
-        for asset in (data['update'], item):
-            path = folder / asset['name']
-            if path.stat().st_size != asset['bytes'] or digest(path) != asset['sha256']:
-                raise ValueError('Migration archive checksum mismatch: ' + asset['name'])
-        public.update(update=data['update'], runtime_upgrade=item)
-        name = 'BVWA-Program-Update.zip'
-    else:
-        name = 'BVWA-App-Update.zip'
-    program = folder / name
-    if program.is_file():
-        with zipfile.ZipFile(program) as zipped:
-            inventory = json.loads(zipped.read('update-inventory.json'))
-        if inventory['version'] != version or inventory['runtime_sha256'] != runtime_sha:
-            raise ValueError('Existing program archive does not match this release.')
-        update = {'name':name,'bytes':program.stat().st_size,'sha256':digest(program),'runtime_sha256':runtime_sha}
-    else:
-        update = build_app_update(program)
-    public['program_update' if migration else 'update'] = update
-    from common import atomic_json
+    from tools.update_apply import desktop_identity, runtime_patch_name, validate_quick_program
+    from vwa.app.common import atomic_json
+    public.update(**identity)
+    if not full_package_required:
+        program = folder / 'VWA-Program-Update.zip'
+        if program.is_file():
+            with zipfile.ZipFile(program) as zipped:
+                inventory = json.loads(zipped.read('update-inventory.json'))
+            if (inventory['version'] != version or inventory['runtime_sha256'] != runtime_sha
+                    or desktop_identity(inventory) != identity):
+                raise ValueError('Existing Quick program archive does not match this release.')
+            validate_quick_program(item['file'] for item in inventory['entries'])
+            update = {'name': program.name, 'bytes': program.stat().st_size, 'sha256': digest(program),
+                      'runtime_sha256': runtime_sha, **identity}
+        else:
+            update = build_app_update(program)
+        public['program_update'] = update
+        if runtime_patches:
+            verified_patches = []
+            for patch_path in runtime_patches:
+                p = Path(patch_path).resolve()
+                runtime_patch_name({'name': p.name})
+                with zipfile.ZipFile(p) as zipped:
+                    pdoc = json.loads(zipped.read('runtime-patch.json'))
+                if (pdoc.get('version') != version or desktop_identity(pdoc) != identity
+                        or pdoc.get('target_runtime_sha256') != runtime_sha):
+                    raise ValueError('Runtime patch does not match this release: ' + p.name)
+                verified_patches.append({
+                    'name': p.name,
+                    'bytes': p.stat().st_size,
+                    'sha256': digest(p),
+                    'source_runtime_sha256': pdoc['source_runtime_sha256'],
+                    'target_runtime_sha256': runtime_sha,
+                    **identity,
+                })
+            public['runtime_patches'] = verified_patches
+    from tools.build_update_catalog import verify_catalog_assets
+    verify_catalog_assets(public, folder)
     atomic_json(destination, public)
+    from tools.generate_sbom import write_release_supply_chain
+    write_release_supply_chain(ROOT, folder)
     return public
 
 
@@ -512,7 +519,7 @@ def _read_portable_base(original):
         if matches:
             found.append((root, member))
     if len(found) != 1:
-        raise ValueError('Base ZIP must contain exactly one VWA or BVWA portable root')
+        raise ValueError('Base ZIP must contain the canonical VWA portable root')
     root, member = found[0]
     data = json.loads(original.read(member))
     if data.get('format') != 1 or not isinstance(data.get('entries'), list):
@@ -610,9 +617,8 @@ def _copy_compressed_record(original, destination, source_info, record_end, new_
 def update_from_zip(output, base, compression=1, variant='full', layout_root=DEFAULT_LAYOUT_ROOT, *, base_layout_root=None, base_sha256=None):
     """Reuse verified compressed runtime members when only source changes.
 
-    Compressed data and data descriptors are copied byte-for-byte. Local and
-    central filename records are rebuilt when the VWA/BVWA root changes so the
-    archive remains valid for UTF-8 names and ZIP64 offsets.
+    Compressed data and data descriptors are copied byte-for-byte after
+    validating the VWA layout, source version and runtime identity.
     """
     if base_layout_root is not None:
         _layout_root(base_layout_root)
@@ -624,17 +630,17 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
         expected_base = base.with_suffix(base.suffix + '.sha256').read_text(encoding='ascii').split()[0]
     else:
         expected_base = _normalize_sha256(base_sha256)
-    if digest(base) != expected_base:
-        raise ValueError('Base ZIP checksum mismatch')
+    _require_packaging_safety(variant, base=base, base_sha256=expected_base)
     source_names, dependencies, omitted = package_selection(variant)
     identity = _desktop_identity()
     if identity:
         from tools.build_quick_candidate import REQUIRED_QT_FILES
-        from tools.update_apply import desktop_identity
+        from tools.update_apply import desktop_identity, require_inplace_versions
         # Inspect the already checksum-verified base before creating output.
         with zipfile.ZipFile(base) as archive:
             base_root, base_entries = _read_portable_base(archive)
             version = json.loads(archive.read(base_root + '/version.json'))
+            require_inplace_versions(version['version'], RELEASE_POLICY['v3_to_v4']['target_version'])
             wheel_receipt = base_root + '/runtime/qt6/WHEELS.json'
             if (desktop_identity(version) != identity or wheel_receipt not in archive.namelist()
                     or json.loads(archive.read(wheel_receipt)).get('version') != identity['qt_version']):
@@ -697,22 +703,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--plan-profile',choices=('complete','music','japanese'),help='Inspect dependency space without creating an archive')
-    parser.add_argument('--variant', choices=('full', 'jpn'), default='full')
+    parser.add_argument('--variant', choices=PORTABLE_VARIANTS, default='full')
     parser.add_argument('--layout-root', choices=LAYOUT_ROOTS, default=DEFAULT_LAYOUT_ROOT)
     parser.add_argument('--print-default-name', action='store_true',
                         help='Print the default archive name for the selected variant and layout root')
     parser.add_argument('--default-name', choices=tuple(LAYOUT_ROOTS), help=argparse.SUPPRESS)
     parser.add_argument('--plan-only', action='store_true', help='Print exact portable inputs without creating an archive')
+    parser.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     parser.add_argument('--portable-metadata', type=Path, help='Write separate portable metadata; never build a program update implicitly')
     parser.add_argument('--runtime-dir', type=Path, default=ROOT)
     parser.add_argument('--base-zip', type=Path, help='Reuse unchanged members from a checksum-verified previous ZIP')
     parser.add_argument('--base-sha256', type=_sha256_argument,
                         help='Expected SHA-256 of --base-zip; avoids requiring its .sha256 sidecar')
     parser.add_argument('--base-layout-root', choices=LAYOUT_ROOTS,
-                        help='Require the base ZIP to use this VWA or BVWA root')
+                        help='Require the base ZIP to use the canonical VWA root')
     parser.add_argument('--compression', type=int, choices=range(10), default=6)
     parser.add_argument('--split-mib', type=int, default=0)
-    parser.add_argument('--migration-metadata', type=Path, help='Verified runtime-upgrade.build.json for legacy online upgrades')
     parser.add_argument('--full-package-required', action='store_true',
                         help='Push a universal full-package update notice to all existing clients (omit in-place update assets)')
     parser.add_argument('--full-package-notice', default='',
@@ -720,7 +726,7 @@ def main(argv=None):
     parser.add_argument('--min-inplace-version', default='',
                         help='Minimum installed version eligible for in-place updates; older clients are guided to full package')
     parser.add_argument('--runtime-patch', dest='runtime_patches', type=Path, action='append', default=[],
-                        help='Verified VWA-Runtime-Patch*.zip archive(s) to advertise for 2.x clients')
+                        help='Verified VWA-Runtime-Patch*.zip archive(s) to advertise for VWA 4.x clients')
     parser.add_argument('--user-test-confirmed', action='store_true', help='Use only after explicit user testing confirmation')
     parser.add_argument('--candidate-build', action='store_true',
                         help='Build an explicitly unaccepted local candidate under a candidates directory')
@@ -733,7 +739,7 @@ def main(argv=None):
         print(json.dumps(portable_plan(args.variant, args.layout_root, args.runtime_dir), ensure_ascii=False, indent=2))
         return 0
     if args.plan_profile:
-        from dependency_profiles import installation_plan
+        from vwa.app.dependency_profiles import installation_plan
         print(json.dumps(installation_plan(args.plan_profile),indent=2))
         return 0
     if args.candidate_build and args.user_test_confirmed:
@@ -745,8 +751,6 @@ def main(argv=None):
             args.output = _candidate_output(args.output)
         except ValueError as exc:
             parser.error(str(exc))
-        if args.migration_metadata:
-            parser.error('--migration-metadata is only valid for a formal release build')
     elif args.output is None:
         args.output = ROOT / portable_archive_name(args.variant, args.layout_root)
     if not (args.candidate_build or args.user_test_confirmed):
@@ -756,8 +760,8 @@ def main(argv=None):
         parser.error('--base-sha256 requires --base-zip')
     if args.split_mib and not 1 <= args.split_mib < 2048:
         parser.error('Release parts must be between 1 and 2047 MiB')
-    if args.variant == 'jpn' and args.split_mib and not args.portable_metadata:
-        parser.error('Split JPN archives require separate --portable-metadata')
+    if args.variant != 'full' and args.split_mib and not args.portable_metadata:
+        parser.error('Split Core and JPN archives require separate --portable-metadata')
     if args.portable_metadata:
         if args.candidate_build:
             try:
@@ -766,17 +770,23 @@ def main(argv=None):
                 parser.error('Candidate portable metadata must stay inside the candidate output directory')
         if args.portable_metadata.name.casefold() == 'release-assets.json' or args.portable_metadata.exists():
             parser.error('Choose a new portable metadata file distinct from release-assets.json')
+    mirror_bases = None
+    if args.mirror_bases:
+        from vwa.preparation.download_sources import mirror_records
+        mirror_bases = mirror_records(json.loads(args.mirror_bases.read_text(encoding='utf-8')), base=True)
     _check_output_variant(args.output, args.variant, args.layout_root)
     report = (update_from_zip(args.output.resolve(), args.base_zip.resolve(), args.compression, args.variant,
                                   args.layout_root, base_layout_root=args.base_layout_root,
                                   base_sha256=args.base_sha256)
               if args.base_zip else build(args.output, args.runtime_dir.resolve(), args.compression, args.variant, args.layout_root))
     report['layout_root'] = args.layout_root
+    if mirror_bases is not None:
+        report['mirror_bases'] = mirror_bases
     if args.split_mib:
         report['parts'] = split(args.output.resolve(), args.split_mib)
         if not args.candidate_build and not args.portable_metadata:
             write_release_metadata(
-                report, args.output.resolve().parent, args.migration_metadata,
+                report, args.output.resolve().parent,
                 full_package_required=args.full_package_required,
                 full_package_notice=args.full_package_notice,
                 min_inplace_version=args.min_inplace_version,

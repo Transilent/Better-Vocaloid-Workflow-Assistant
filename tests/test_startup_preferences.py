@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-import startup_preferences as state
+from vwa.app import vwa_config as state
 
 
 class PreferencesTests(unittest.TestCase):
@@ -16,6 +16,11 @@ class PreferencesTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         (self.root/'config.json').write_text(json.dumps({'python':'keep.exe','theme':'dark','other':{'x':1}}),encoding='utf-8')
     def tearDown(self):self.temp.cleanup()
+    def test_saved_theme_is_available_before_settings_open(self):
+        self.assertEqual(state.load_appearance(self.root)['theme'], 'dark')
+        state.save_config_changes({'theme': 'light'}, self.root)
+        self.assertEqual(state.load_appearance(self.root)['theme'], 'light')
+
     def test_first_open_skip_and_completed_persist(self):
         self.assertTrue(state.tour_due(state.load_preferences(self.root)))
         state.finish_tour(self.root,'closed')

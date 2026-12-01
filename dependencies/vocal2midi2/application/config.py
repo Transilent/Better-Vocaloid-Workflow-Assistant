@@ -43,7 +43,6 @@ class PipelineConfig:
     output_filename: str
     output_dir: Path
     game_model_dir: str
-    hfa_model_dir: str
     asr_model_path: str
     device: str
     language: str
@@ -77,11 +76,7 @@ class PipelineConfig:
     # "romaji"|"qwen" for Japanese.
     chinese_asr_engine: str = "qwen"
     japanese_asr_engine: str = "romaji"
-    # Forced-alignment engine: "tifa" (default) or "hfa".
-    alignment_engine: str = "tifa"
     tifa_model_path: str = ""
-    # Japanese G2P engine: "kashi-g2p-onnx" (default) or "pyopenjtalk"
-    japanese_g2p_engine: str = "kashi-g2p-onnx"
     kashi_g2p_model_path: str = ""
     output_pitch_curve: bool = False
     # Runtime handles (like cancel_checker): an optional shared ASR
@@ -97,7 +92,6 @@ class PipelineConfig:
             "output_filename": self.output_filename,
             "output_dir": self.output_dir,
             "game_model_dir": self.game_model_dir,
-            "hfa_model_dir": self.hfa_model_dir,
             "asr_model_path": self.asr_model_path,
             "device": self.device,
             "language": self.language,
@@ -125,9 +119,7 @@ class PipelineConfig:
             "pinyin_asr_model_path": self.pinyin_asr_model_path,
             "chinese_asr_engine": self.chinese_asr_engine,
             "japanese_asr_engine": self.japanese_asr_engine,
-            "alignment_engine": self.alignment_engine,
             "tifa_model_path": self.tifa_model_path,
-            "japanese_g2p_engine": self.japanese_g2p_engine,
             "kashi_g2p_model_path": self.kashi_g2p_model_path,
             "asr_session": self.asr_session,
             "output_pitch_curve": self.output_pitch_curve,

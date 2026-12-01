@@ -1,10 +1,4 @@
-"""Tier 3 user-facing UX infrastructure regression suite (L0).
-
-Covers T3-M1 (and grows with M2-M5):
-  1. tutorial_catalog single source of truth covers all 11 workspaces (incl. chorus,
-     project_convert, tuning_workshop, results) + 4 scenario cards + What's New + shortcuts.
-  2. startup_preferences What's New & page-tip persistence without disturbing legacy tour state.
-"""
+"""Compatibility and workspace infrastructure regression suite (L0)."""
 import json
 import os
 from pathlib import Path
@@ -15,36 +9,23 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 assert os.environ.get("BVWA_TESTING") == "1"
 
-import startup_preferences as sp
-import tutorial_catalog as tc
-
-# --- T3-M1: Tutorial catalog & What's New preferences ---
-step_ids = [row["pageId"] for row in tc.TOUR_STEPS]
-assert len(step_ids) == 11 and len(set(step_ids)) == 11
-for must_have in ("processing", "results", "tuning", "tuning_workshop", "chorus", "project_convert", "audio_mixdown", "video_mixdown", "publishing", "components", "updates"):
-    assert must_have in step_ids, f"Missing workspace in tour catalog: {must_have}"
-
-assert len(tc.SCENARIO_CARDS) == 4
-assert {c["pageId"] for c in tc.SCENARIO_CARDS} == {"processing", "chorus", "tuning", "project_convert"}
-assert len(tc.WHATS_NEW_HIGHLIGHTS) >= 3
-assert len(tc.SHORTCUT_GROUPS) >= 4
-
+from vwa.app import vwa_config as sp
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
     root = Path(tmp)
     (root / "config.json").write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
     prefs = sp.load_preferences(root)
     # New users see onboarding tour first, NOT What's New simultaneously
     assert sp.tour_due(prefs) is True
-    assert sp.whats_new_due(tc.FEATURE_HIGHLIGHTS_VERSION, prefs) is False
+    assert sp.whats_new_due("3.0.0", prefs) is False
 
     # Existing users who already completed tour see What's New once per feature version
     sp.finish_tour(root, "completed")
     prefs2 = sp.load_preferences(root)
     assert sp.tour_due(prefs2) is False
-    assert sp.whats_new_due(tc.FEATURE_HIGHLIGHTS_VERSION, prefs2) is True
-    sp.dismiss_whats_new(root, tc.FEATURE_HIGHLIGHTS_VERSION)
+    assert sp.whats_new_due("3.0.0", prefs2) is True
+    sp.dismiss_whats_new(root, "3.0.0")
     prefs3 = sp.load_preferences(root)
-    assert sp.whats_new_due(tc.FEATURE_HIGHLIGHTS_VERSION, prefs3) is False
+    assert sp.whats_new_due("3.0.0", prefs3) is False
     assert sp.whats_new_due("9.9.9", prefs3) is True
 
     # Per-page micro-tips persistence & reset
@@ -54,8 +35,8 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
     sp.reset_page_tips(root)
     assert sp.page_tip_seen(sp.load_preferences(root), "chorus") is False
 
-# --- T3-M2: Multi-monitor-safe window geometry & route persistence + WorkspaceStage LRU ---
-import workspace_ui_state as ui_state
+# --- T3-M2: Multi-monitor-safe window geometry & route persistence ---
+from vwa.state import ui_state as ui_state
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-") as tmp:
     root = Path(tmp)
@@ -77,14 +58,11 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-") as tmp:
     clamped = ui_state.clamp_window_geometry({"x": 50, "y": 50, "width": 2560, "height": 1440}, screens)
     assert clamped is not None and clamped["width"] == 1920 and clamped["height"] == 1080
 
-ws_stage = (APP / "src/quick_ui/WorkspaceStage.qml").read_text(encoding="utf-8")
-assert 'objectName: "pageLoader"' in ws_stage and "maxCachedPages" in ws_stage and "lruRoutes" in ws_stage
-
 # --- T3-M3: Crash-safe draft recovery, Windows taskbar progress & Toast stack ---
-import draft_recovery as dr
-import win_taskbar as wt
-from chorus_project import ChorusProject
-from mixdown_workspace_state import MixdownWorkspaceState
+from vwa.state import draft_recovery as dr
+from vwa.ui import win_taskbar as wt
+from vwa.chorus.chorus_project import ChorusProject
+from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m3-") as tmp:
     root = Path(tmp)
@@ -140,7 +118,7 @@ banner_qml = (APP / "src/quick_ui/RecoveryBanner.qml").read_text(encoding="utf-8
 assert 'objectName: "recoveryBanner"' in banner_qml and "restoreChorusDraft" in banner_qml and "restoreMixdownDraft" in banner_qml
 
 # --- T3-M4: Global MRU, window-level smart drop & full Ctrl+K palette ---
-import recent_items as ri
+from vwa.state import ui_state as ri
 
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m4-") as tmp:
     root = Path(tmp)
@@ -175,16 +153,14 @@ assert d_wav["category"] == "audio" and {t["id"] for t in d_wav["targets"]} == {
 d_mp4 = ri.classify_dropped_files(["/tmp/pv.mp4"])
 assert d_mp4["category"] == "video" and {t["id"] for t in d_mp4["targets"]} == {"video_source", "prep_audio"}
 
-pal_qml = (APP / "src/quick_ui/UiCommandPalette.qml").read_text(encoding="utf-8")
-assert "project_convert:" in pal_qml and "recentItems" in pal_qml and "mixdown:toggle-ab" in pal_qml
 drop_qml = (APP / "src/quick_ui/GlobalDropOverlay.qml").read_text(encoding="utf-8")
 assert 'objectName: "globalDropOverlay"' in drop_qml and "inspectDropUrls" in drop_qml
 
 # --- T3-M5: WASAPI device recovery, 60fps Canvas overlays, Happy Eyeballs mirror race & Prep queue ---
-import audio_device_recovery as adr
-import download_sources as ds
-import mirror_probe as mp
-from preparation_queue import PrepQueueStore
+from vwa.mixdown import audio_device_recovery as adr
+from vwa.preparation import download_sources as ds
+from vwa.app import mirror_probe as mp
+from vwa.preparation.preparation_queue import PrepQueueStore
 
 # 1. WASAPI reconnect guard (bounded 1-shot + cooldown)
 now_box = [100.0]
@@ -222,11 +198,12 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-mirror-") as
         return latencies[urlsplit(url).hostname]
 
     import time as _t
+    from urllib.parse import urlsplit as _urlsplit
     ranked = mp.rank_candidates(cands, root=root, allow_probe=True, probe_fn=fake_probe, now=_t.time())
-    assert "gh-proxy.com" in ranked[0] and "api.gitproxy.dev" in ranked[1] and "github.com" in ranked[2]
+    assert [_urlsplit(u).hostname for u in ranked] == ["gh-proxy.com", "api.gitproxy.dev", "github.com"]
     # Cached hit works without re-probing
     ranked_cached = ds.ranked_download_urls(cands[0], "auto", allow_probe=False, root=root)
-    assert "gh-proxy.com" in ranked_cached[0] and ranked_cached[-1].startswith("https://github.com/")
+    assert _urlsplit(ranked_cached[0]).hostname == "gh-proxy.com" and _urlsplit(ranked_cached[-1]).hostname == "github.com"
 
 # 3. Multi-song Preparation Queue persistence
 with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-queue-") as tmp:

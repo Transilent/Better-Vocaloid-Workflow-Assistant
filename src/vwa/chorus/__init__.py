@@ -1,0 +1,1 @@
+"""VWA chorus package."""

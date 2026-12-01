@@ -88,6 +88,7 @@ class RmvpeTranscriber:
         sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_options.enable_mem_pattern = False
         sess_options.enable_cpu_mem_arena = False
+        sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         if isinstance(device_or_providers, list):
             return ort.InferenceSession(str(self.model_path), sess_options=sess_options, providers=device_or_providers)
         return create_onnx_session(self.model_path, sess_options, device_or_providers, label="RMVPE ONNX")

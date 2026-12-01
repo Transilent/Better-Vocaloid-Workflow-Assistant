@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import threading
 from pathlib import Path
 from types import ModuleType
@@ -25,6 +26,7 @@ _lock = threading.Lock()
 _runtime = None
 _runtime_module: ModuleType | None = None
 _runtime_dir: Path | None = None
+_runtime_prefer_dml: bool | None = None
 
 
 def _load_runtime_module(model_dir: Path | None = None) -> ModuleType:
@@ -61,7 +63,8 @@ def get_ja_onnx_runtime(model_dir: str | Path | None = None):
     Loading the bundle takes a few seconds (one-time per process); failures
     are logged once and the caller falls back to its legacy G2P path.
     """
-    global _runtime, _runtime_module, _runtime_dir
+    global _runtime, _runtime_module, _runtime_dir, _runtime_prefer_dml
+    prefer_dml = os.environ.get("VWA_MIDI_DEVICE", "").strip().lower() != "cpu"
     if model_dir:
         resolved = Path(model_dir)
     elif DEFAULT_MODEL_DIR.exists():
@@ -70,23 +73,31 @@ def get_ja_onnx_runtime(model_dir: str | Path | None = None):
         resolved = LEGACY_MODEL_DIR
     else:
         resolved = DEFAULT_MODEL_DIR
-    if _runtime is not None and _runtime_dir == resolved:
+    if _runtime is not None and _runtime_dir == resolved and _runtime_prefer_dml == prefer_dml:
         return _runtime
     with _lock:
-        if _runtime is not None and _runtime_dir == resolved:
+        if _runtime is not None and _runtime_dir == resolved and _runtime_prefer_dml == prefer_dml:
             return _runtime
         if not (resolved / "model.onnx").is_file():
             return None
         try:
             module = _load_runtime_module(resolved)
-            runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=True)
+            try:
+                runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=prefer_dml)
+            except Exception as dml_exc:
+                if prefer_dml:
+                    logger.warning(f"[JaG2P-ONNX] DirectML init failed ({dml_exc}); retrying on CPU.")
+                    runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=False)
+                else:
+                    raise
         except Exception as e:
-            logger.warning(f"kashi-g2p-onnx runtime unavailable ({e}); using legacy Japanese G2P")
+            logger.warning(f"kashi-g2p-onnx runtime unavailable ({e}); Japanese reading model unavailable")
             return None
         logger.info(f"[JaG2P-ONNX] loaded from {resolved} ({runtime.provider_name})")
         _runtime = runtime
         _runtime_module = module
         _runtime_dir = resolved
+        _runtime_prefer_dml = prefer_dml
         return _runtime
 
 

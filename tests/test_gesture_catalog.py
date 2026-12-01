@@ -8,7 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from gesture_catalog import (  # noqa: E402
+from vwa.tuning.gesture_catalog import (  # noqa: E402
     DIRECTION_KEYS,
     EVIDENCE_LEVELS,
     FEATURE_VOCABULARY,

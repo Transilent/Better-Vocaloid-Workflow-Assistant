@@ -114,26 +114,6 @@ if(WIN32)
     target_link_libraries(vwa_native_output PRIVATE ole32 uuid user32)
 endif()
 
-# --- Target 2: vwa_limiter.dll ---
-add_library(vwa_limiter SHARED
-    vwa_limiter.c
-    vwa_limiter.h
-)
-set_target_properties(vwa_limiter PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED ON
-    C_EXTENSIONS OFF
-    PREFIX ""
-)
-target_compile_definitions(vwa_limiter PRIVATE VWA_LIMITER_BUILD_DLL)
-target_include_directories(vwa_limiter PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-if(MINGW)
-    target_compile_options(vwa_limiter PRIVATE -O2 -Wall -Wextra -Wpedantic -Wno-unused-function)
-    target_link_options(vwa_limiter PRIVATE -static-libgcc -Wl,--strip-all)
-elseif(MSVC)
-    target_compile_options(vwa_limiter PRIVATE /O2 /W3)
-endif()
-
 # --- Target 3: vwa_chorus_pitch.dll ---
 add_library(vwa_chorus_pitch SHARED
     vwa_chorus_pitch.cpp

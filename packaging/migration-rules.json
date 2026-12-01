@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "version_probe": {
+    "file": "version.json",
+    "key": "version"
+  },
+  "qwen_weight_files": [
+    "dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_encoder_backend.fp16.onnx",
+    "dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_encoder_frontend.fp16.onnx",
+    "dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf"
+  ],
+  "directories": {
+    "jobs": "jobs",
+    "presets": "user-presets",
+    "publish": "publish-packages",
+    "accounts": "cache/accounts",
+    "optional": "dependencies/optional"
+  },
+  "state_json": [
+    "cache/workspace.json",
+    "cache/appearance.json",
+    "cache/ui-state.json",
+    "cache/recent-items.json"
+  ],
+  "config": {
+    "file": "config.json",
+    "example_file": "config.example.json",
+    "protected_keys": [
+      "python",
+      "vocal2midi",
+      "ffmpeg",
+      "mdx_model",
+      "mdx_metadata",
+      "chorus_model",
+      "chorus_metadata"
+    ],
+    "rewrite_mode": "source_rooted_absolute_paths",
+    "relative_prefix": "@/"
+  },
+  "v3_to_v4": {
+    "source_version": "3.0.0",
+    "target_version": "4.0.0",
+    "project": {
+      "target": "jobs/{song}/project.vwa.json",
+      "read_candidates": [
+        "jobs/{song}/status.json",
+        "jobs/{song}/task.json",
+        "jobs/{song}/request.json"
+      ]
+    },
+    "ui_state": {
+      "target": "cache/ui-state.json",
+      "read_candidates": [
+        "cache/workspace.json",
+        "cache/appearance.json",
+        "cache/recent-items.json"
+      ]
+    }
+  },
+  "portable_variants": {
+    "core": {
+      "metadata": "portable-metadata-core.json",
+      "archive_suffix": "-Core",
+      "include_qwen": false,
+      "model_groups": [],
+      "max_uncompressed_mib": 1536
+    },
+    "jpn": {
+      "metadata": "portable-metadata-jpn.json",
+      "archive_suffix": "-JPN",
+      "include_qwen": false,
+      "model_groups": [
+        "separation",
+        "japanese",
+        "alignment",
+        "transcription",
+        "pitch"
+      ],
+      "max_uncompressed_mib": 3072
+    },
+    "full": {
+      "metadata": "portable-metadata-full.json",
+      "archive_suffix": "",
+      "include_qwen": true,
+      "model_groups": [
+        "separation",
+        "japanese",
+        "alignment",
+        "transcription",
+        "pitch",
+        "chinese"
+      ],
+      "max_uncompressed_mib": 7680
+    }
+  }
+}

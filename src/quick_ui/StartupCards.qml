@@ -1,0 +1,117 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "core"
+
+Item {
+    id: cards
+    required property QtObject theme
+    required property QtObject controller
+    readonly property var update: updateCard.visible ? controller.support.startup : ({})
+    property bool updateQueued: false
+    function t(value) { return controller.text(value) }
+    function openGuide() { if (!guide.visible) guide.open() }
+    function openUpdate() {
+        if (guide.visible) updateQueued = true
+        else if (!updateCard.visible) updateCard.open()
+    }
+
+    UiDialog {
+        id: guide
+        objectName: "quickWelcomeGuide"
+        theme: cards.theme
+        width: Math.min(655, parent.width - 48)
+        title: cards.t("欢迎使用 VWA 4.0")
+        property bool choseScene: false
+        onAboutToShow: choseScene = false
+        onClosed: {
+            cards.controller.finishQuickGuide(choseScene)
+            if (cards.updateQueued) {
+                cards.updateQueued = false
+                cards.openUpdate()
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: cards.t("从今天要做的事开始。")
+                color: cards.theme.muted
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: [
+                        {label:"我要翻唱", detail:"导入歌曲，分出人声与伴奏。", icon:"nav_processing", route:"processing"},
+                        {label:"我要修音", detail:"调整录音的音高、节奏与力度。", icon:"nav_chorus", route:"chorus"},
+                        {label:"我要混音", detail:"平衡人声与伴奏，导出成品。", icon:"nav_mixdown", route:"audio_mixdown"}
+                    ]
+                    delegate: UiButton {
+                        required property var modelData
+                        theme: cards.theme
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: 68
+                        leftAligned: true
+                        centerDetail: true
+                        leadingGlyph: modelData.icon
+                        text: cards.t(modelData.label)
+                        detail: cards.t(modelData.detail)
+                        onClicked: {
+                            guide.choseScene = true
+                            guide.close()
+                            cards.controller.navigate(modelData.route)
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                UiButton {
+                    theme: cards.theme; quiet: true
+                    text: cards.t("复制交流 QQ 群号") + " · 490619616"
+                    onClicked: {
+                        cards.controller.support.copyCommunity()
+                        cards.controller.pushToast(cards.t("已复制 QQ 群号"), "success")
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                UiButton { theme: cards.theme; primary: true; text: cards.t("开始创作"); onClicked: guide.close() }
+            }
+        }
+    }
+    UiDialog {
+        id: updateCard
+        objectName: "quickUpdateReminder"
+        theme: cards.theme
+        width: Math.min(495, parent.width - 48)
+        title: cards.t("发现新版本")
+        onRejected: cards.controller.support.deferUpdate(86400)
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: cards.t("可以在设置中查看更新内容。") + " " + (cards.update.version || "")
+                color: cards.theme.text
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    objectName: "updateRemindTomorrow"
+                    theme: cards.theme
+                    text: cards.t("明天提醒")
+                    onClicked: { cards.controller.support.deferUpdate(86400); updateCard.close() }
+                }
+                UiButton {
+                    theme: cards.theme; primary: true
+                    text: cards.t("查看更新")
+                    onClicked: { cards.controller.support.dismissUpdate(); updateCard.close(); cards.controller.openSettingsTab("about") }
+                }
+            }
+        }
+    }
+}

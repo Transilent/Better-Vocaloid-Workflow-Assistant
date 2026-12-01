@@ -5,7 +5,7 @@ import sys
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import workspace_routes
+from vwa.state import workspace_routes
 
 assert not any(name == 'PyQt5' or name.startswith('PyQt5.')
                or name == 'PySide6' or name.startswith('PySide6.')

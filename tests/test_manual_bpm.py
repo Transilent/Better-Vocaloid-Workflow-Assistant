@@ -1,4 +1,5 @@
 """Exercise fractional tempo through the real bridge, merge and editor exporters."""
+import os
 import json,sys,tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,17 +10,18 @@ sys.path[:0]=[str(APP),str(APP/'tools/research')]
 import numpy as np
 import soundfile as sf
 import mido
-from common import atomic_json,file_hash,midi_signature
-from music_timing import validate_bpm,effective_bpm
-from pipeline import create_job
-from workflow import validate_options
-from midi_bridge import run
-from midi_merge import merge_voices
-from project_exports import export_job,library
+from vwa.app.common import atomic_json,file_hash,midi_signature
+from vwa.formats.music_timing import validate_bpm,effective_bpm
+from vwa.preparation.pipeline import create_job
+from vwa.preparation.workflow import validate_options
+from vwa.formats.midi_bridge import run
+from vwa.formats.midi_io import merge_voices
+from vwa.formats.project_exports import export_job,library
 from note_benchmark import read_midi
-from subtitles import midi_cues
-from v2m_runtime import configure
-configure(APP/'dependencies/vocal2midi2')
+from vwa.formats.lyrics_io import midi_cues
+from vwa.app.v2m_runtime import configure
+runtime = os.environ.get('VWA_TEST_V2M_ROOT', str(APP / 'dependencies/vocal2midi2'))
+configure(runtime)
 
 assert validate_bpm(None) is None and effective_bpm({})==120.
 for value in (True,False,'120',0,-1,19.99,400.01,float('nan'),float('inf'),[],{}):
@@ -46,6 +48,8 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
             project_formats=['ustx','vsqx','svp'],export_pitch=True)
         request=json.loads((job/'request.json').read_text(encoding='utf-8'))
         assert request['bpm']==chosen
+        request['tools']['vocal2midi'] = runtime
+        atomic_json(job / 'request.json', request)
         tempo=effective_bpm(request)
         (job/'audio').mkdir()
         for voice in ('lead','backing','instrumental'):
@@ -59,7 +63,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
             from inference.API.ustx_api import save_ustx
             from inference.API.vsqx_api import save_vsqx
             from inference.API.rmvpe_api import RmvpeResult
-            from pitch_accuracy import save_pitch
+            from vwa.analysis.pitch_accuracy import save_pitch
             assert cfg.tempo==tempo
             voice=Path(cfg.output_filename).stem
             base=60 if voice=='lead' else 64

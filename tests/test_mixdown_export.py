@@ -13,9 +13,9 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
-import mixdown_export as export
-import mixdown_runtime as runtime
-from audio_mixdown import MixdownCancelled
+from vwa.mixdown import mixdown_export as export
+from vwa.mixdown import mixdown_runtime as runtime
+from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled
 
 
 def digest(path):
@@ -161,19 +161,6 @@ with tempfile.TemporaryDirectory(
         expect(FileExistsError, lambda: export.execute(plan, lambda: False))
     assert plan.destination.read_bytes() == b'created-by-someone-else'
     assert not plan.temporary.exists()
-
-    # Only an explicit module double without __file__ bypasses the worker.
-    injected = types.ModuleType('audio_mixdown')
-    def injected_render(request, cancel=None, progress=None):
-        if progress:
-            progress({'phase': 'mix', 'fraction': .5})
-        return report_for(request)
-    injected.render = injected_render
-    with patch.dict(sys.modules, {'audio_mixdown': injected}):
-        injected_parameters = make_request(root / 'injected')
-        preview_request = dict(injected_parameters, output_path=str(Path(root / 'injected') / 'injected.wav'))
-        result = export.render_once(preview_request, lambda: False)
-    assert Path(result['output_path']).is_file()
 
     # Runtime package caching happens only after a successful import check.
     package = root / 'pedalboard-packages'

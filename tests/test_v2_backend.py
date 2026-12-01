@@ -1,21 +1,24 @@
 """V2 import isolation and the Japanese gap safeguard without model inference."""
+import os
 import sys
+from unittest.mock import patch
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from v2m_runtime import configure
-configure(ROOT/'dependencies/vocal2midi2')
-from inference.API.hfa_api import _repair_short_word_boundaries
-from inference.HubertFA.tools.align_word import Word
+from vwa.app.v2m_runtime import configure
+from vwa.formats import midi_bridge
+runtime = str(Path(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2')).resolve())
+configure(runtime, pitch_only=True)
+midi_bridge.configure = lambda path: configure(path, pitch_only=True)
+from inference.TiFA.align_word import _repair_short_word_boundaries
+from inference.TiFA.align_word import Word
 from inference.io.audio_io import _find_ffmpeg
 from application.config import PipelineConfig
 from application.pipeline import run_auto_lyric_job
 import json
 import tempfile
-from unittest.mock import patch
-import midi_bridge
-import pipeline as assistant_pipeline
-from common import atomic_json
+from vwa.preparation import pipeline as assistant_pipeline
+from vwa.app.common import atomic_json
 assert not any(name.startswith(('PySide6','qfluentwidgets')) for name in sys.modules)
 words=[Word(0,.8,'a',init_phoneme=True),Word(.8,.81,'i',init_phoneme=True),
        Word(.81,5,'SP',init_phoneme=True),Word(5,5.8,'u',init_phoneme=True)]
@@ -29,7 +32,7 @@ assert PipelineConfig.__dataclass_fields__['output_pitch_curve'].default is Fals
 with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as temporary:
     job = Path(temporary)
     request = {'language':'zh', 'midi_backend':'v2', 'recognize_lyrics':True,
-               'tools':{'vocal2midi':str(ROOT/'dependencies/vocal2midi2'), 'midi_device':'cpu'}}
+               'tools':{'vocal2midi':runtime, 'midi_device':'cpu'}}
     atomic_json(job/'request.json', request)
     session = type('Session', (), {'close': lambda self: setattr(self, 'closed', True)})()
     session.closed = False
@@ -37,7 +40,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
     def voice_run(path, voice, asr_session=None):
         assert path == job
         received.append((voice, asr_session))
-    with patch('runtime_devices.available_memory', return_value=20*1024**3), \
+    with patch('vwa.app.runtime_devices.available_memory', return_value=20*1024**3), \
          patch('application.pipeline.open_asr_session', return_value=session) as opened, \
          patch.object(midi_bridge, 'run', side_effect=voice_run):
         midi_bridge.run_many(job, ['lead','backing'])
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
     assert worker['asr_reused'] and set(worker['seconds']) == {'lead','backing'}
 
     received.clear()
-    with patch('runtime_devices.available_memory', return_value=4*1024**3), \
+    with patch('vwa.app.runtime_devices.available_memory', return_value=4*1024**3), \
          patch('application.pipeline.open_asr_session') as opened, \
          patch.object(midi_bridge, 'run', side_effect=voice_run):
         midi_bridge.run_many(job, ['lead','backing'])
@@ -60,7 +63,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
                 (job/'cancel.flag').touch()
             if voice == 'backing':
                 raise RuntimeError('recognizer failure')
-        with patch('runtime_devices.available_memory', return_value=20*1024**3), \
+        with patch('vwa.app.runtime_devices.available_memory', return_value=20*1024**3), \
              patch('application.pipeline.open_asr_session', return_value=session), \
              patch.object(midi_bridge, 'run', side_effect=failing_run):
             try:
@@ -75,12 +78,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
 
     class CapturedCommand(Exception):
         pass
-    # Chinese GPU keeps isolated voices; Japanese and CPU can reuse native
-    # sessions. Capture dispatch before any model loads or output writes.
+    # GPU runs isolate lead/backing workers to avoid DirectML multi-session AVs;
+    # CPU runs still batch voices sequentially in one worker.
     for language, device, backend, lyrics, batch in [
         ('zh','dml','v2',True,False), ('zh','cpu','v2',True,True),
-        ('ja','dml','v2',True,True), ('zh','dml','v2',False,True),
-        ('ja','dml','v1',True,False),
+        ('ja','dml','v2',True,False), ('ja','cpu','v2',True,True),
+        ('zh','dml','v2',False,False),
+        ('ja','dml','v1',True,False),  # Historical requests now use the v2 route.
     ]:
         case = dict(request, language=language, midi_backend=backend, recognize_lyrics=lyrics,
                     voice_mode='dual', tools={'python':sys.executable,'midi_device':device})
@@ -95,7 +99,30 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
                 raise AssertionError('The dispatcher did not start a voice')
             except CapturedCommand:
                 pass
-        assert ('--voices' in commands[0]) is batch, (language,device,backend,lyrics)
+        assert ('--voices' in commands[0]) == batch, (language, device, backend, lyrics, commands[0])
+
+    # Native DirectML crash (0xC0000005 / 3221225477) auto-retries that voice on CPU.
+    calls = []
+    def crash_then_succeed(command, job_arg, label, cooperative=False):
+        calls.append((list(command), label))
+        if len(calls) == 1:
+            raise RuntimeError('midi_backing 失败（退出码 3221225477）；详情见 midi_backing.log。')
+    with patch.object(assistant_pipeline, 'run_process', side_effect=crash_then_succeed):
+        assistant_pipeline._run_midi_worker(['python', 'midi_bridge.py', str(job), 'backing'], job, 'midi_backing', 'dml')
+    assert len(calls) == 2
+    assert calls[1][0][-2:] == ['--device', 'cpu'] and calls[1][1] == 'midi_backing_cpu'
+
+    # Already on CPU must not loop on native crash.
+    with patch.object(assistant_pipeline, 'run_process', side_effect=RuntimeError('midi_backing 失败（退出码 3221225477）；详情见 midi_backing.log。')):
+        try:
+            assistant_pipeline._run_midi_worker(['python', 'midi_bridge.py', str(job), 'backing'], job, 'midi_backing', 'cpu')
+            raise AssertionError('CPU native crash must propagate')
+        except RuntimeError:
+            pass
+
+    assert midi_bridge._parse_cli_args(['jobdir', '--device', 'cpu']) == ('jobdir', ['vocals'], False, 'cpu')
+    assert midi_bridge._parse_cli_args(['jobdir', 'backing', '--device', 'cpu']) == ('jobdir', ['backing'], False, 'cpu')
+    assert midi_bridge._parse_cli_args(['jobdir', '--voices', 'lead', 'backing', '--device', 'cpu']) == ('jobdir', ['lead', 'backing'], True, 'cpu')
 
 # Run the real bridge/commit path with a deterministic native-engine fixture;
 # preserve a MIDI edited in place without loading large models in this test.
@@ -103,12 +130,12 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-') as tempo
     import numpy as np
     import soundfile as sf
     import mido
-    from common import load_config
+    from vwa.app.common import load_config
     job=Path(temporary)
     (job/'audio').mkdir()
     sf.write(job/'audio/vocals.wav',np.full(44100,.1,dtype='float32'),44100,subtype='FLOAT')
     tools=load_config(False)
-    tools.update(vocal2midi='dependencies/vocal2midi2',midi_device='cpu',cpu_threads=4)
+    tools.update(vocal2midi=runtime,midi_device='cpu',cpu_threads=4)
     request={'language':'zh','midi_backend':'v2','recognize_lyrics':True,'project_formats':[],
              'tools':tools,'midi_steps':8,'zh_lyric_mode':'hanzi'}
     atomic_json(job/'request.json',request)

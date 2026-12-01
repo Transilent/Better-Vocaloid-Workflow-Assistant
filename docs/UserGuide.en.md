@@ -144,9 +144,7 @@ Run from the extracted folder:
 The standalone `separate_audio.py` helper is available in the source repository.
 For portable CLI separation, use `pipeline.py --until separation`.
 
-Diagnostic batch files are under `tools/`. `Check-Dependencies.bat` verifies fixed dependencies.
-Startup errors appear in `launcher.log`. `Use-CPU.bat` and `Use-GPU.bat` change
-base CPU/DirectML device settings; restart afterward.
+Startup errors appear in `launcher.log`. Use Settings to choose hardware acceleration and Models and Components to check installed components.
 
 `cache/` holds temporary files and dedicated sign-in profiles, `jobs/` holds audio/MIDI, and `publish-packages/` holds cover assets, publication text and a verified reference to the finished video. The complete finished video is not copied. Keep it in place until upload; regenerate publication assets after moving or changing it. These private runtime directories are excluded from Git and clean releases. Sign in again on each new computer.
 

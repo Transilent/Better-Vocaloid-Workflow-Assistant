@@ -23,10 +23,10 @@ TEST_WORK = APP / "work"
 SRC = APP / "src"
 sys.path.insert(0, str(SRC))
 
-import preset_library as library
-from common import exclusive_sidecar, native_path
-from preset_builtin_documents import builtin_documents, example_documents
-from preset_documents import (
+from vwa.state import preset_store as library
+from vwa.app.common import exclusive_sidecar, native_path
+from vwa.state.preset_store import builtin_documents, example_documents
+from vwa.tuning.preset_documents import (
     MAX_DOCUMENT_BYTES,
     PresetError,
     encode_document,
@@ -55,7 +55,7 @@ class PresetLibraryTests(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self.base = Path(self._temporary.name)
         self.root = self.base / "library"
-        self.lib = library.PresetLibrary(self.root)
+        self.lib = library.PresetStore(self.root)
         self.examples = example_documents()
         self.by_type = {document["type"]: document for document in self.examples}
         self._source_number = 0
@@ -71,7 +71,7 @@ class PresetLibraryTests(unittest.TestCase):
 
     def import_raw(
         self,
-        target: library.PresetLibrary,
+        target: library.PresetStore,
         raw: bytes,
         expected_revision,
         *,
@@ -99,7 +99,7 @@ class PresetLibraryTests(unittest.TestCase):
     @staticmethod
     def document_files(root: Path) -> list[Path]:
         directory = root / "documents"
-        return sorted(directory.rglob("*.json")) if directory.exists() else []
+        return sorted(x for x in directory.rglob("*") if x.suffix in (".json", ".vwastyle")) if directory.exists() else []
 
     def test_snapshot_is_read_only_and_lists_generated_builtins(self):
         self.assertFalse(self.root.exists())
@@ -306,7 +306,7 @@ class PresetLibraryTests(unittest.TestCase):
         document = self.example("tuning")
         raw = encode_document(document)
         source = self.source_file(raw)
-        preview_lib = library.PresetLibrary(self.base / "as-copy-preview")
+        preview_lib = library.PresetStore(self.base / "as-copy-preview")
         with self.assertRaises(PresetError) as raised:
             preview_lib.import_file(
                 source,
@@ -437,7 +437,7 @@ class PresetLibraryTests(unittest.TestCase):
         put_document = self.example("style_recipe")
         put_document["id"] = "user.example.put_style"
         put_document["version"] = "0.1.1"
-        put_raw = encode_document(put_document)
+        put_raw = encode_document(put_document, style_patch=True)
         put = self.lib.put_document(
             put_document,
             expected_revision=second["revision"],
@@ -445,7 +445,7 @@ class PresetLibraryTests(unittest.TestCase):
         put_files = [
             path
             for path in self.document_files(self.root)
-            if path.name == digest(put_raw) + ".json"
+            if path.name == digest(put_raw) + ".vwastyle"
         ]
         self.assertEqual(len(put_files), 1)
         self.assertEqual(put_files[0].read_bytes(), put_raw)
@@ -798,7 +798,7 @@ class PresetLibraryTests(unittest.TestCase):
         self.assertFalse(self.lib.history_path.exists())
 
     def test_strict_index_and_missing_document_fail_closed(self):
-        strict_lib = library.PresetLibrary(self.base / "strict-index")
+        strict_lib = library.PresetStore(self.base / "strict-index")
         document = self.example("mixdown")
         first = strict_lib.import_file(
             self.source_file(encode_document(document)), expected_revision=None
@@ -821,7 +821,7 @@ class PresetLibraryTests(unittest.TestCase):
         self.assertEqual(raised.exception.details["id"], document["id"])
         self.assertGreater(len(first["revision"]), 0)
 
-        missing_lib = library.PresetLibrary(self.base / "missing-document")
+        missing_lib = library.PresetStore(self.base / "missing-document")
         imported = missing_lib.import_file(
             self.source_file(encode_document(self.example("preparation"))),
             expected_revision=None,
@@ -842,7 +842,7 @@ class PresetLibraryTests(unittest.TestCase):
         raw_a = encode_document(self.example("mixdown"))
         raw_b = encode_document(self.example("preparation"))
 
-        count_lib = library.PresetLibrary(self.base / "bounded-count")
+        count_lib = library.PresetStore(self.base / "bounded-count")
         with patch.object(library, "MAX_LIBRARY_ENTRIES", 1):
             seed = count_lib.import_file(self.source_file(raw_a), expected_revision=None)
             with self.assertRaises(PresetError) as raised:
@@ -852,7 +852,7 @@ class PresetLibraryTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "library_full")
             self.assertEqual(len(self.document_files(count_lib.root)), 1)
 
-        storage_lib = library.PresetLibrary(self.base / "bounded-storage")
+        storage_lib = library.PresetStore(self.base / "bounded-storage")
         storage_limit = len(raw_a) + 10
         with patch.object(library, "MAX_LIBRARY_BYTES", storage_limit):
             seed = storage_lib.import_file(
@@ -883,11 +883,11 @@ class PresetLibraryTests(unittest.TestCase):
 
         with patch.object(library, "_is_reparse", side_effect=fake_root_reparse):
             with self.assertRaises(PresetError) as raised:
-                library.PresetLibrary(reparse_root).snapshot()
+                library.PresetStore(reparse_root).snapshot()
         self.assertEqual(raised.exception.code, "library_unsafe_path")
         self.assertFalse((reparse_root / library.LOCK_FILENAME).exists())
 
-        export_lib = library.PresetLibrary(self.base / "export-library")
+        export_lib = library.PresetStore(self.base / "export-library")
         export_doc = self.example("mixdown")
         export_revision = export_lib.import_file(
             self.source_file(encode_document(export_doc)), expected_revision=None
@@ -1021,22 +1021,7 @@ class PresetLibraryTests(unittest.TestCase):
             document["id"] = identifier
             document["version"] = "0.1.0"
             documents.append(document)
-        worker = r'''
-import json, sys
-config = json.loads(sys.argv[1])
-sys.path.insert(0, config["src"])
-from preset_library import PresetLibrary
-from preset_documents import PresetError
-try:
-    result = PresetLibrary(config["root"]).put_document(
-        config["document"], expected_revision=config["revision"]
-    )
-    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
-except PresetError as error:
-    print(json.dumps({"ok": False, "code": error.code, "details": error.details}, ensure_ascii=False))
-except BaseException as error:
-    print(json.dumps({"ok": False, "code": "raw_error", "reason": repr(error)}))
-'''
+        worker = '\nimport json, sys\nconfig = json.loads(sys.argv[1])\nsys.path.insert(0, config["src"])\nfrom vwa.state.preset_store import PresetStore\nfrom vwa.tuning.preset_documents import PresetError\ntry:\n    result = PresetStore(config["root"]).put_document(\n        config["document"], expected_revision=config["revision"]\n    )\n    print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))\nexcept PresetError as error:\n    print(json.dumps({"ok": False, "code": error.code, "details": error.details}, ensure_ascii=False))\nexcept BaseException as error:\n    print(json.dumps({"ok": False, "code": "raw_error", "reason": repr(error)}))\n'
         processes = []
         for document in documents:
             config = {

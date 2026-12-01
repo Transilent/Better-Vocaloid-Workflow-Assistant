@@ -34,6 +34,7 @@ if (-not (Test-Path -LiteralPath $Csc)) {
 }
 
 $Sources = @(
+    (Join-Path $RepoRoot 'packaging\MigrationRules.cs'),
     (Join-Path $SrcDir 'I18n.cs'),
     (Join-Path $SrcDir 'ReleaseCatalog.cs'),
     (Join-Path $SrcDir 'DownloadEngine.cs'),
@@ -59,6 +60,7 @@ $ArgsList = @(
     '/platform:x64',
     '/optimize+',
     '/warn:4',
+    ('/resource:{0},VwaMigration.Rules.json' -f (Join-Path $RepoRoot 'packaging\migration-rules.json')),
     "/out:$OutputPath",
     "/win32manifest:$ManifestPath"
 )

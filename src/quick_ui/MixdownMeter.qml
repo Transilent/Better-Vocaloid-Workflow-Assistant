@@ -1,101 +1,107 @@
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "core"
 
-Item {
+RowLayout {
     id: meter
-    function vwaTr(message) {
-        return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
-    }
+    objectName: "mixStereoMeter"
     required property QtObject theme
-    property real rms: NaN
-    property real peak: NaN
+    property real peakLeft: NaN
+    property real peakRight: NaN
     property color accentColor: theme.accent
     property string accessibleLabel: ""
-
-    implicitWidth: Math.round(34 * theme.scale)
-    implicitHeight: Math.round(116 * theme.scale)
+    property bool clipped: false
+    signal resetRequested()
+    implicitWidth: 126
+    implicitHeight: 40
+    spacing: 4
     Accessible.role: Accessible.ProgressBar
     Accessible.name: accessibleLabel
-    Accessible.description: validRms ? rmsText(rms) + " dBFS" : meter.vwaTr("等待真实电平")
 
-    readonly property bool validRms: meter.safeLevel(rms) === meter.safeLevel(rms)
-    readonly property bool validPeak: meter.safeLevel(peak) === meter.safeLevel(peak)
+    function ratio(db) { return isFinite(db) ? Math.max(0, Math.min(1, (db + 60) / 60)) : 0 }
+    function display(db) { return isFinite(db) ? db.toFixed(1) : "—" }
 
-    function safeLevel(value) {
-        const number = Number(value);
-        return isFinite(number) ? Math.max(-60, Math.min(0, number)) : NaN;
+    UiButton {
+        Layout.preferredWidth: 19
+        Layout.preferredHeight: 22
+        padding: 0
+        theme: meter.theme
+        quiet: true
+        glyph: meter.clipped ? "issues" : "activity"
+        text: meter.clipped ? qsTr("重置削波提示") : qsTr("当前未削波")
+        selected: meter.clipped
+        selectedTint: meter.theme.error
+        onClicked: meter.resetRequested()
     }
 
-    function normalized(value) {
-        const level = safeLevel(value);
-        return isFinite(level) ? (level + 60) / 60 : NaN;
-    }
-
-    function rmsText(value) {
-        const level = Number(value);
-        return isFinite(level) ? level.toFixed(1) : "—";
-    }
-
-    Rectangle {
-        id: trough
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.max(8, Math.round(9 * meter.theme.scale))
-        height: Math.max(0, readout.y - Math.round(3 * meter.theme.scale))
-        radius: width / 2
-        color: meter.theme.base
-        border.width: 1
-        border.color: meter.theme.line
-        clip: true
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: parent.height * (meter.validRms ? meter.normalized(meter.rms) : 0)
-            radius: parent.radius
-            color: meter.accentColor
-            opacity: meter.validRms ? 0.88 : 0
-
-            Behavior on height {
-                enabled: !meter.theme.reduceMotion && meter.validRms
-                NumberAnimation {
-                    duration: 55
-                    easing.type: Easing.OutQuad
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 1
+        Repeater {
+            model: ["L", "R"]
+            delegate: RowLayout {
+                id: channel
+                required property int index
+                required property string modelData
+                readonly property real peak: index === 0 ? meter.peakLeft : meter.peakRight
+                property real hold: NaN
+                Layout.fillWidth: true
+                spacing: 3
+                onPeakChanged: {
+                    if (!isFinite(peak)) { hold = NaN; release.stop() }
+                    else if (!isFinite(hold) || peak >= hold) { hold = peak; release.restart() }
+                    else if (!release.running) release.start()
+                }
+                Timer { id: release; interval: 950; onTriggered: channel.hold = channel.peak }
+                Text {
+                    text: channel.modelData
+                    color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 10
+                }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.minimumWidth: 16; Layout.preferredHeight: 6
+                    radius: 2; color: meter.theme.bgBase
+                    Rectangle {
+                        width: parent.width * meter.ratio(channel.peak)
+                        height: parent.height; radius: parent.radius
+                        color: channel.peak >= 0 ? meter.theme.error : meter.accentColor
+                        Behavior on width {
+                            enabled: !meter.theme.reduceMotion
+                            NumberAnimation { duration: 75; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Repeater {
+                        model: [0, .25, .5, .75, 1]
+                        Rectangle {
+                            required property real modelData
+                            x: Math.max(0, Math.round((parent.width - 1) * modelData))
+                            width: 1; height: parent.height
+                            color: meter.theme.line
+                        }
+                    }
+                    Rectangle {
+                        visible: isFinite(channel.hold)
+                        x: Math.max(0, Math.round((parent.width - 2) * meter.ratio(channel.hold)))
+                        width: 2; height: parent.height; color: meter.theme.text
+                    }
+                }
+                Text {
+                    Layout.preferredWidth: 34
+                    text: meter.display(channel.peak)
+                    horizontalAlignment: Text.AlignRight
+                    color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 10
                 }
             }
         }
-
-        Rectangle {
-            visible: meter.validPeak
-            anchors.left: parent.left
-            anchors.right: parent.right
-            y: Math.max(0, Math.min(parent.height - height, parent.height * (1 - meter.normalized(meter.peak)) - height / 2))
-            height: Math.max(2, Math.round(2 * meter.theme.scale))
-            color: meter.theme.text
-            opacity: meter.validPeak ? 0.92 : 0
+        Text {
+            Layout.alignment: Qt.AlignRight
+            text: "−60   −30    0 dB"
+            color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 9
         }
     }
-
-    Repeater {
-        model: 5
-        Rectangle {
-            required property int index
-            x: trough.x - Math.round(2 * meter.theme.scale)
-            y: Math.round(trough.height * index / 4)
-            width: Math.round(4 * meter.theme.scale)
-            height: 1
-            color: meter.theme.line
-            opacity: index === 2 ? 0 : 0.7
-        }
-    }
-
-    Text {
-        id: readout
-        objectName: "mixdownMeterReadout"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        text: meter.validRms ? meter.rmsText(meter.rms) : "—"
-        color: meter.theme.muted
-        font.pixelSize: Math.round(9 * meter.theme.scale)
-        textFormat: Text.PlainText
-    }
+    HoverHandler { id: hover }
+    ToolTip.visible: hover.hovered
+    ToolTip.delay: 500
+    ToolTip.text: accessibleLabel + " · L " + display(peakLeft) + " dB / R " + display(peakRight) + " dB"
+        + "\n" + qsTr("短线标记最近的峰值。点击削波灯可清除提醒。")
 }

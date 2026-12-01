@@ -56,9 +56,7 @@ dependencies/vocal2midi/experiments/
 !/dependencies/vocal2midi2/LICENSE
 !/dependencies/vocal2midi2/NOTICE
 
-# Generated development layout; canonical sources are in src/ and packaging/.
-/*.py
-/quick_ui/
+# Local desktop runtime, settings and older development metadata.
 /runtime/qt6/
 /config.json
 /source-files.json

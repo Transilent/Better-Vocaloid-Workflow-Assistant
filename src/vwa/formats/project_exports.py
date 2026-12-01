@@ -1,0 +1,902 @@
+"""Merge vocal projects with LibreSVIP and export separated audio with FFmpeg."""
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+from vwa import APP_ROOT as ROOT
+
+from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
+from vwa.preparation.artifact_cache import fingerprint
+from vwa.preparation.preparation_languages import lyric_continuation
+
+SVP_LANGUAGES = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
+# Bank and program from Yamaha's English CYBER DIVA demonstration project.
+ENGLISH_VSQX_VOICE = {'default_lang_id': 1, 'default_comp_id': 'BCLPDYL3MBTL2CD5',
+                      'default_singer_name': 'CYBER_DIVA'}
+ENGLISH_VSQX_PROGRAM = 4
+JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N675365',
+                       'default_singer_name': 'VY1V4'}
+
+
+from vwa.formats.export_receipts import cached_output, commit_receipt, project_input, project_signatures, read_receipts
+from vwa.formats.project_io import (
+    AUDIO_FORMATS,
+    PROJECT_FORMATS,
+    library,
+    read_ustx,
+    validate_export_options as validate_options,
+    voices_for,
+)
+
+
+def _style_target(job, request, baseline):
+    from vwa.tuning.style_presets import settings,detail_settings
+    from vwa.tuning.style_pitch import enabled
+    preset,strength,scope=settings(request)
+    signature=fingerprint(['style-candidate-v3',baseline['sha256'],preset,strength,scope,enabled(request),detail_settings(request.get('style_detail')),
+        request.get('expression_density','dense'),
+        [file_hash(ROOT / name) for name in
+         ('src/vwa/tuning/tuning_engine.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_pitch.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/vocal_expression.py')]])
+    return job/'exports'/f'voices-style-{preset}-{signature[:10]}.svp',signature
+
+
+def _style_active(request):
+    from vwa.tuning.style_presets import settings
+    preset,strength,_=settings(request)
+    return preset!='none' and strength>0 and 'svp' in request.get('project_formats',[])
+
+
+def _style_intact(job, request, receipts):
+    active={name:item for name,item in receipts.items() if isinstance(item,dict)
+        and item.get('kind')=='style_candidate' and item.get('active',True)}
+    if not _style_active(request):
+        return not active
+    signature=project_signatures(job,request)['svp']
+    baseline=cached_output(job,job/'exports/voices.svp',signature,receipts)
+    if not baseline:return False
+    path,signature=_style_target(job,request,baseline)
+    return bool(cached_output(job,path,signature,receipts)) and set(active)=={path.relative_to(job).as_posix()}
+
+
+def export_style(job, request):
+    """Keep baseline SVP and style candidates separate, including on cache reuse."""
+    from vwa.tuning.style_presets import settings,track_indices_for,detail_settings
+    from vwa.tuning.tuning_engine import process_project
+    from vwa.tuning.style_pitch import enabled
+    preset,strength,scope=settings(request)
+    job=Path(job).resolve();receipts=read_receipts(job)
+    previous=[name for name,item in receipts.items() if isinstance(item,dict)
+              and item.get('kind')=='style_candidate' and item.get('active',True)]
+    def retire(keep=None):
+        old=[name for name in previous if name!=keep]
+        if old:
+            for name in old:receipts[name]['active']=False
+            atomic_json(job/'exports/receipts.json',receipts)
+            from vwa.state.task_contract import retire_exports
+            retire_exports(job,old)
+    if not _style_active(request):
+        retire()
+        return {'status':'not_selected','preset':preset,'strength':strength,'scope':scope,'outputs':[]}
+    baseline=cached_output(job,job/'exports/voices.svp',project_signatures(job,request)['svp'],receipts)
+    if not baseline:raise ValueError('风格预设需要本次有效的原表现 SVP。')
+    path,signature=_style_target(job,request,baseline)
+    item=cached_output(job,path,signature,receipts)
+    if item:
+        from vwa.state.task_contract import index_export
+        index_export(job,item,replace=True)
+    else:
+        source=job/'exports/voices.svp';original_hash=baseline['sha256']
+        data=json.loads(source.read_text(encoding='utf-8-sig').rstrip('\x00'))
+        result,transaction=process_project(data,{'performance_style':preset,'style_strength':strength,
+            'track_indices':track_indices_for(data,scope),'expression_density':request.get('expression_density','dense'),
+            'style_pitch':enabled(request),'style_detail':detail_settings(request.get('style_detail'))},cancel=lambda:cancelled(job))
+        adaptation=dict(transaction['style'])
+        adaptation['transaction']={key:value for key,value in transaction.items() if key!='style'}
+        adaptation['expression_density']=transaction['expression_density']
+        adaptation['stage_output_content_sha256']=adaptation.get('output_content_sha256')
+        adaptation['output_content_sha256']=transaction['output_content_sha256']
+        if adaptation['status']=='skipped':
+            raise ValueError('本次风格没有可应用的参数通道，原表现工程已保留；请检查风格回执或目标曲线。')
+        pending=path.with_name(path.stem+'.pending.svp')
+        try:
+            atomic_json(pending,result)
+            decoded=json.loads(pending.read_text(encoding='utf-8-sig'))
+            if decoded!=result:raise ValueError('风格工程序列化回读不一致。')
+            if file_hash(source)!=original_hash:raise ValueError('生成风格期间原表现工程发生变化。')
+            if _style_target(job,request,baseline)[1]!=signature:raise ValueError('风格预设代码发生变化，请重试。')
+            cancelled(job)
+            preserved=preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
+            pending.replace(path)
+            item=commit_receipt(job,path,signature,receipts,kind='style_candidate',active=True,
+                preset=preset,strength=strength,scope=scope,style_pitch=enabled(request),
+                style_detail=detail_settings(request.get('style_detail')),baseline_sha256=original_hash,
+                adaptation=adaptation,verified_notes=sum(len(t.get('mainGroup',{}).get('notes',[])) for t in result['tracks']))
+            if preserved:
+                item['preserved_copy']=preserved;atomic_json(job/'exports/receipts.json',receipts)
+        finally:pending.unlink(missing_ok=True)
+    retire(item['file'])
+    status=item['adaptation']['status']
+    print('已生成独立风格候选：'+item['adaptation']['label']+'，状态 '+status+'；原表现 SVP 已保留。',flush=True)
+    if status=='partial':print('提示：部分参数通道保持原样，原因已记入风格回执。',flush=True)
+    return {'status':status,'preset':preset,'strength':strength,'scope':scope,'outputs':[item]}
+
+
+def audio_inputs(job, request, receipts):
+    """One bounded peak scan per input revision; all compressed stems share gain."""
+    sources = {voice: job/'audio'/(voice+'.wav') for voice in (*voices_for(request),'instrumental')}
+    hashes = {voice: file_hash(path) for voice, path in sources.items()}
+    if not any(fmt != 'wav' for fmt in request.get('audio_formats',['wav'])):
+        return hashes, 1.0, None
+    import numpy as np
+    import soundfile as sf
+    saved = receipts.get('_audio_peaks', {})
+    if not isinstance(saved,dict): saved = {}
+    peaks = {}
+    for voice, source in sources.items():
+        item = saved.get(voice, {})
+        peak = item.get('peak') if isinstance(item,dict) else None
+        valid = (isinstance(item,dict) and item.get('sha256') == hashes[voice]
+                 and type(peak) in (int,float) and math.isfinite(peak) and peak >= 0)
+        if not valid:
+            peak, frames = 0.0, 0
+            for block in sf.blocks(str(source),blocksize=65536,dtype='float32',always_2d=True):
+                cancelled(job)
+                if not np.isfinite(block).all():
+                    raise ValueError('音频包含无效采样，无法导出：'+source.name)
+                frames += len(block)
+                peak = max(peak,float(np.max(np.abs(block),initial=0)))
+            if not frames: raise ValueError('音频没有有效采样：'+source.name)
+            if file_hash(source) != hashes[voice]:
+                raise ValueError('导出期间音频发生变化，请重试：'+source.name)
+        peaks[voice] = {'sha256':hashes[voice], 'peak':peak}
+    maximum = max(item['peak'] for item in peaks.values())
+    gain = .95 / maximum if maximum > 1 else 1.0
+    return hashes, gain, peaks
+
+
+def audio_signature(source_hash, fmt, gain):
+    return fingerprint([1,source_hash,fmt] if fmt=='wav' else [2,source_hash,fmt,gain])
+
+
+def outputs_intact(job, request):
+    """Check selected outputs and their own inputs, rather than a stale format list."""
+    job = Path(job)
+    receipts = read_receipts(job)
+    try:
+        if request.get('project_formats'):
+            if vsqx_audio_required(job, request) and not cached_output(job, vsqx_audio_path(job), vsqx_audio_signature(job), receipts):
+                return False
+            signatures = project_signatures(job, request)
+            for fmt in request['project_formats']:
+                if not cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts):
+                    return False
+        if not _style_intact(job,request,receipts):
+            return False
+        if not request.get('audio_formats', ['wav']):
+            return True
+        hashes, gain, _ = audio_inputs(job, request, receipts)
+        for voice in (*voices_for(request), 'instrumental'):
+            source = job / 'audio' / (voice + '.wav')
+            source_hash = hashes[voice]
+            for fmt in request.get('audio_formats', ['wav']):
+                path = source if fmt == 'wav' else job / 'exports/audio' / (voice + '.' + fmt)
+                if not cached_output(job, path, audio_signature(source_hash, fmt, gain), receipts):
+                    return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def project_output_options(fmt, language):
+    if fmt == 'svp':
+        return {'down_sample': 0, 'language_override': SVP_LANGUAGES[language]}
+    if fmt == 'vsqx' and language == 'en':
+        return ENGLISH_VSQX_VOICE.copy()
+    if fmt == 'vsqx' and language == 'ja':
+        return JAPANESE_VSQX_VOICE.copy()
+    return {}
+
+
+def _note_key(note):
+    return note.start_pos, note.length, note.key_number
+
+
+def _vsqx_export_rows(root, project):
+    """Match native note identities before restoring or verifying lyric data."""
+    from vwa.formats.vsqx_adapter import _NAMES
+
+    version = 3 if root.tag.endswith('}vsq3') else 4
+    names = _NAMES[version]
+    space = root.tag.split('}')[0] + '}'
+    tracks = root.findall(space + 'vsTrack')
+    singing = [track for track in project.track_list if hasattr(track, 'note_list')]
+    if len(tracks) != len(singing):
+        raise ValueError('VSQX 导出声部数量不一致。')
+    # The pinned exporter starts its generated parts after a single pre-measure.
+    origin = round(project.time_signature_list[0].bar_length())
+    for track, reference in zip(tracks, singing):
+        expected = {_note_key(note): note for note in reference.note_list}
+        if len(expected) != len(reference.note_list):
+            raise ValueError('VSQX 含重复音符，无法匹配歌词。')
+        rows = []
+        for part in track.findall(space + names['part']):
+            offset = int(part.findtext(space + names['tick'])) - origin
+            for element in part.findall(space + 'note'):
+                key = (offset + int(element.findtext(space + names['tick'])),
+                       int(element.findtext(space + names['duration'])),
+                       int(element.findtext(space + names['pitch'])))
+                lyric = element.find(space + names['lyric'])
+                phones = element.find(space + names['phoneme'])
+                if key not in expected or lyric is None or phones is None:
+                    raise ValueError('VSQX 导出音符位置、歌词或音素节点不一致。')
+                rows.append((expected.pop(key), lyric, phones))
+        if expected:
+            raise ValueError('VSQX 导出漏写音符。')
+        yield rows
+
+
+def restore_vsqx_lyrics(path, project, language):
+    """Keep exact lyrics and populate the native English singer and phonemes."""
+    tree = ET.parse(path)
+    root = tree.getroot()
+    namespace = root.tag.partition('}')[0].removeprefix('{')
+    ET.register_namespace('', namespace)
+    reviews, count = [], 0
+    if language == 'en':
+        from vwa.formats.vocaloid_english import pronounce_notes
+        voices = root.findall('./{*}vVoiceTable/{*}vVoice')
+        singers = root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
+        if len(voices) != 1:
+            raise ValueError('VSQX 导出缺少英文声库声明。')
+        for element in voices + singers:
+            element.find('{*}bs').text = str(ENGLISH_VSQX_VOICE['default_lang_id'])
+            element.find('{*}pc').text = str(ENGLISH_VSQX_PROGRAM)
+    elif language == 'ja':
+        voices = root.findall('./{*}vVoiceTable/{*}vVoice')
+        singers = root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
+        for element in voices + singers:
+            bs = element.find('{*}bs')
+            if bs is not None:
+                bs.text = str(JAPANESE_VSQX_VOICE['default_lang_id'])
+    for index, rows in enumerate(_vsqx_export_rows(root, project)):
+        for note, lyric, _ in rows:
+            lyric.text = note.lyric
+        count += len(rows)
+        if language == 'en':
+            phonemes, issues = pronounce_notes([(note.start_pos, note.length, note.lyric) for note, _, _ in rows])
+            for (_, _, field), text in zip(rows, phonemes, strict=True):
+                field.text = text
+            reviews.extend({'track': index, **issue} for issue in issues)
+    tree.write(path, encoding='utf-8', xml_declaration=True)
+    if language == 'en':
+        return {'notes': count, 'review_count': len(reviews), 'reviews': reviews[:128]}
+
+
+def read_vsqx_export_lyrics(path, project, *, english=False):
+    """Recover raw lyrics and verify the native English voice and phone fields."""
+    root = ET.parse(path).getroot()
+    rows = list(_vsqx_export_rows(root, project))
+    if english:
+        voice = root.find('./{*}vVoiceTable/{*}vVoice')
+        singers = root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
+        if (voice is None or voice.findtext('{*}id') != ENGLISH_VSQX_VOICE['default_comp_id']
+                or len(singers) != sum(bool(track) for track in rows)
+                or any((record.findtext('{*}bs'), record.findtext('{*}pc')) != ('1', str(ENGLISH_VSQX_PROGRAM))
+                       for record in [voice, *singers])):
+            raise ValueError('VSQX 英文声库声明回读不一致。')
+        from vwa.formats.vocaloid_english import pronounce_notes
+        for track in rows:
+            lyrics = [(note.start_pos, note.length, lyric.text or '') for note, lyric, _ in track]
+            phones, _ = pronounce_notes(lyrics)
+            if [field.text for _, _, field in track] != phones:
+                raise ValueError('VSQX 英文音素回读不一致。')
+    for track in rows:
+        for note, lyric, _ in track:
+            note.lyric = lyric.text or ''
+
+
+def svp_continuation_marker(text):
+    """Recognize standalone holds and syllable markers without changing words."""
+    token = text.strip()
+    if token in ('-', '－', '−', '—', '―', '–'):
+        return '-'
+    return '+' if token == '+' else None
+
+
+def protect_svp_continuations():
+    """Preserve tied notes when LibreSVIP serializes a Synthesizer V project."""
+    from libresvip.plugins.svp import phoneme_utils, synthv_generator
+    from libresvip.plugins.svp.model import SVNote
+
+    if getattr(phoneme_utils.sv_g2p, '_vwa_preserves_continuations', False):
+        return
+    base_g2p = phoneme_utils.sv_g2p
+    base_normalize = SVNote.normalize_phoneme
+
+    def normalize_phoneme(cls, note):
+        marker = svp_continuation_marker(note.lyric)
+        return marker if marker and not note.pronunciation else base_normalize(note)
+
+    def sv_g2p(lyrics, languages):
+        # Feed the original converter contiguous sung words. A tied note has
+        # no new syllable or phoneme timing of its own.
+        phonemes, words, locales = [], [], []
+        for lyric, language in zip(lyrics, languages):
+            if svp_continuation_marker(lyric):
+                phonemes.extend(base_g2p(words, locales))
+                words.clear()
+                locales.clear()
+                phonemes.append('-')
+            else:
+                words.append(lyric)
+                locales.append(language)
+        phonemes.extend(base_g2p(words, locales))
+        return phonemes
+
+    sv_g2p._vwa_preserves_continuations = True
+    phoneme_utils.sv_g2p = synthv_generator.sv_g2p = sv_g2p
+    SVNote.normalize_phoneme = classmethod(normalize_phoneme)
+
+
+def adapt_midi_svp_lyrics(project):
+    tracks = []
+    for track in project.track_list:
+        if not hasattr(track, 'note_list'):
+            tracks.append(track)
+            continue
+        notes = []
+        for note in track.note_list:
+            marker = svp_continuation_marker(note.lyric)
+            notes.append(note.model_copy(update={'lyric': marker}) if marker and marker != note.lyric else note)
+        tracks.append(track.model_copy(update={'note_list': notes}))
+    return project.model_copy(update={'track_list': tracks})
+
+
+def english_project_lyric(fmt, text):
+    if fmt == 'ustx' and text == '-':
+        return '+~'
+    if fmt == 'svp':
+        if marker := svp_continuation_marker(text):
+            return marker
+        if marker := lyric_continuation(text):
+            return '-' if marker == 'hold' else '+'
+    return text
+
+
+def english_svp_project(project):
+    """Use Synthesizer V's syllable and sustain markers on a separate draft."""
+    tracks, numbered = [], []
+    for index, track in enumerate(project.track_list):
+        if not hasattr(track, 'note_list'):
+            tracks.append(track)
+            continue
+        notes = []
+        for note in track.note_list:
+            text = english_project_lyric('svp', note.lyric)
+            if lyric_continuation(note.lyric) == 'anchor':
+                numbered.append({'track': index, 'tick': note.start_pos, 'lyric': note.lyric})
+            notes.append(note.model_copy(update={'lyric': text}) if text != note.lyric else note)
+        tracks.append(track.model_copy(update={'note_list': notes}))
+    return project.model_copy(update={'track_list': tracks}), numbered
+
+
+def read_english_svp_lyrics(path, project):
+    from vwa.tuning.vocal_expression import SV_QUARTER
+
+    factor = SV_QUARTER // 480
+    data = json.loads(path.read_bytes().removesuffix(b'\x00').decode('utf-8-sig'))
+    native_tracks = []
+    for track in data['tracks']:
+        ref = track['mainRef']
+        if not ref.get('isInstrumental'):
+            database = ref.get('database', {})
+            if (database.get('languageOverride'), database.get('phonesetOverride')) != ('english', 'arpabet'):
+                raise ValueError('SVP 导出未写入英文发音设置。')
+            notes = {}
+            for note in track['mainGroup']['notes']:
+                key = note['onset'] // factor, note['duration'] // factor, note['pitch']
+                if key in notes:
+                    raise ValueError('SVP 含重复音符，无法回读英文歌词。')
+                notes[key] = note['lyrics']
+            native_tracks.append(notes)
+    _read_native_lyrics(project, native_tracks, 'SVP')
+
+
+def remove_pitch_data(path, fmt):
+    """Remove explicit tuning data while retaining editor structure and notes."""
+    if fmt == 'ustx':
+        import yaml
+        data = read_ustx(path)
+        for part in data.get('voice_parts', []):
+            part['curves'] = [curve for curve in part.get('curves', []) if curve.get('abbr') not in ('pitd','pbs')]
+            for note in part.get('notes', []):
+                note.pop('pitch', None)
+                # Keep vibrato disabled without injecting depth/period presets.
+                note['vibrato'] = {'length': 0}
+        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+    elif fmt == 'svp':
+        from vwa.analysis.pitch_accuracy import clear_explicit_pitch_scaffolding
+        raw = path.read_bytes()
+        data = json.loads(raw.removesuffix(b'\x00').decode('utf-8-sig'))
+        groups = list(data.get('library', [])) + [track.get('mainGroup', {}) for track in data.get('tracks', [])]
+        for group in groups:
+            clear_explicit_pitch_scaffolding(group)
+            parameters = group.get('parameters', {})
+            parameters.pop('pitchDelta', None)
+            for note in group.get('notes', []):
+                attributes = note.get('attributes', {})
+                for key in list(attributes):
+                    if key.startswith(('tF0','dF0','pF0')):
+                        attributes.pop(key)
+        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',', ':')).encode('utf-8')
+                         + (b'\x00' if raw.endswith(b'\x00') else b''))
+    elif fmt == 'vsqx':
+        tree = ET.parse(path)
+        root = tree.getroot()
+        namespace = root.tag.partition('}')[0].removeprefix('{')
+        ET.register_namespace('',namespace)
+        for parent in root.iter():
+            for child in list(parent):
+                if child.tag.rsplit('}',1)[-1] in ('cc','mCtrl') and any(
+                    element.get('id') in ('P','S','PIT','PBS','pit','pbs') for element in child.iter()
+                ):
+                    parent.remove(child)
+        tree.write(path,encoding='utf-8',xml_declaration=True)
+
+
+def vsqx_audio_path(job):
+    return job/'exports/voices.wavparts/instrumental.wav'
+
+
+def vsqx_audio_required(job, request):
+    return ('vsqx' in request.get('project_formats',[]) and request.get('include_instrumental',True)
+            and (job/'audio/instrumental.wav').is_file())
+
+
+def vsqx_audio_signature(job):
+    return fingerprint([1, file_hash(job/'audio/instrumental.wav'), 'pcm_s16le', 44100, 2])
+
+
+def prepare_vsqx_audio(job, request, receipts):
+    """VSQX accepts only 44.1-kHz 16-bit WAV. Preserve the original float stem."""
+    import numpy as np
+    import soundfile as sf
+    from vwa.app.process_control import run_process
+    source, destination = job/'audio/instrumental.wav', vsqx_audio_path(job)
+    signature = vsqx_audio_signature(job)
+    if saved := cached_output(job, destination, signature, receipts):
+        from vwa.state.task_contract import index_export
+        index_export(job, saved, replace=True)
+        return saved
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    pending = destination.with_name('instrumental.pending.wav')
+    peak = 0.
+    for block in sf.blocks(str(source),blocksize=65536,dtype='float32',always_2d=True):
+        cancelled(job)
+        if not np.isfinite(block).all(): raise ValueError('伴奏包含无效采样，无法导出 VSQX。')
+        peak = max(peak,float(np.max(np.abs(block),initial=0)))
+    gain = .95/peak if peak>1 else 1.
+    tools = resolve_tools(request.get('tools',{}))
+    command = [tools['ffmpeg'],'-hide_banner','-loglevel','error','-y','-i',str(source),
+               '-map','0:a:0','-vn','-af',f'volume={gain:.12g}','-ar','44100','-ac','2','-c:a','pcm_s16le',str(pending)]
+    try:
+        run_process(command,job,'export_vsqx_audio')
+        info, original = sf.info(str(pending)), sf.info(str(source))
+        if (info.samplerate!=44100 or info.channels!=2 or info.subtype!='PCM_16'
+                or abs(info.duration-original.duration)>1/44100):
+            raise ValueError('VSQX 伴奏转换后的格式或时长不一致。')
+        if vsqx_audio_signature(job)!=signature: raise ValueError('导出期间伴奏发生变化，请重试。')
+        cancelled(job)
+        preserved = preserve_changed_file(job,destination,receipts.get(destination.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
+        pending.replace(destination)
+        result = commit_receipt(job,destination,signature,receipts,gain=gain)
+        if preserved:
+            result['preserved_copy']=preserved
+            atomic_json(job/'exports/receipts.json',receipts)
+        return result
+    finally: pending.unlink(missing_ok=True)
+
+
+# read_ustx re-exported from project_io above.
+
+
+def english_ustx_input_options(language):
+    if language != 'en':
+        return {}
+    return {'plus_handling_mode': 'polysyllabic', 'breath_lyrics': '', 'silence_lyrics': ''}
+
+
+def _read_native_lyrics(project, native_tracks, label):
+    singing = [track for track in project.track_list if hasattr(track, 'note_list')]
+    if len(native_tracks) != len(singing):
+        raise ValueError(label + ' 英文工程的声部回读不一致。')
+    for native, track in zip(native_tracks, singing):
+        for note in track.note_list:
+            key = _note_key(note)
+            if key not in native:
+                raise ValueError(label + ' 英文工程的音符位置回读不一致。')
+            note.lyric = native.pop(key)
+        if native:
+            raise ValueError(label + ' 英文工程还有未匹配音符。')
+
+
+def read_english_ustx_lyrics(path, project):
+    """Recover USTX markers that the generic reader collapses to + or -."""
+    tracks = {}
+    for part in read_ustx(path).get('voice_parts', []):
+        for note in part['notes']:
+            rows = tracks.setdefault(part['track_no'], {})
+            key = (part['position'] + note['position'], note['duration'], note['tone'])
+            if key in rows:
+                raise ValueError('USTX 含重复音符，无法回读英文歌词。')
+            rows[key] = note['lyric']
+    _read_native_lyrics(project, [tracks[index] for index in sorted(tracks)], 'USTX')
+
+
+def restore_english_ustx_lyrics(path, project):
+    """Keep exact words and both continuation markers through LibreSVIP."""
+    import yaml
+
+    data = read_ustx(path)
+    expected = {}
+    for track_index, track in enumerate(project.track_list):
+        for note in getattr(track, 'note_list', ()):
+            key = (track_index, note.start_pos, note.length, note.key_number)
+            if key in expected:
+                raise ValueError('USTX 导出包含重复音符，无法匹配英文歌词。')
+            expected[key] = english_project_lyric('ustx', note.lyric)
+    restored = len(expected)
+    for part in data.get('voice_parts', []):
+        for note in part['notes']:
+            key = (part['track_no'], part['position'] + note['position'], note['duration'], note['tone'])
+            if key not in expected:
+                raise ValueError('USTX 导出音符位置或时长与英文歌词来源不一致。')
+            note['lyric'] = expected.pop(key)
+    if expected:
+        raise ValueError('USTX 导出漏写音符，无法保留完整的英文歌词。')
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding='utf-8')
+    return restored
+
+
+def portable_audio_reference(path, fmt, source):
+    """Resolve probes absolutely, then serialize an editor-relative audio link."""
+    base = path.parent/ 'voices.wavparts' if fmt=='vsqx' else path.parent
+    relative = Path(os.path.relpath(source,base)).as_posix()
+    count=0
+    if fmt=='svp':
+        raw=path.read_bytes();data=json.loads(raw.removesuffix(b'\x00').decode('utf-8-sig'))
+        for track in data.get('tracks',[]):
+            ref=track.get('mainRef',{})
+            if ref.get('isInstrumental') and ref.get('audio'):
+                ref['audio']['filename']=relative
+                count+=1
+        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8')+(b'\x00' if raw.endswith(b'\x00') else b''))
+    elif fmt=='ustx':
+        import yaml
+        data=read_ustx(path)
+        for part in data.get('wave_parts',[]): part['relative_path']=relative;count+=1
+        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+    elif fmt=='vsqx':
+        tree=ET.parse(path);root=tree.getroot()
+        ET.register_namespace('',root.tag.partition('}')[0].removeprefix('{'))
+        for element in root.iter():
+            if element.tag.rsplit('}',1)[-1]=='filePath': element.text=relative;count+=1
+        tree.write(path,encoding='utf-8',xml_declaration=True)
+    if count!=1: raise ValueError(fmt.upper()+' 导出未保留伴奏，请检查导出日志。')
+
+
+def _ustx_playback(project):
+    # LibreSVIP's USTX reader pads tempo events by a fixed four beats.
+    from libresvip.core.tick_counter import skip_tempo_list
+    return project.model_copy(update={'song_tempo_list': skip_tempo_list(project.song_tempo_list, 1920)})
+
+
+def _vsqx_pitch_draft(project, generated_tracks):
+    """Leave generated tracks to the native PIT/PBS writer."""
+    from libresvip.core.tick_counter import shift_tempo_list
+    from libresvip.model.base import ParamCurve
+
+    tracks, index = [], 0
+    for track in project.track_list:
+        if hasattr(track, 'note_list'):
+            if index in generated_tracks:
+                params = track.edited_params.model_copy(update={'pitch': ParamCurve()})
+                track = track.model_copy(update={'edited_params': params})
+            index += 1
+        tracks.append(track)
+    # The converter removes one bar on write; the file also has one pre-measure.
+    first_bar = round(project.time_signature_list[0].bar_length())
+    return project.model_copy(update={'track_list': tracks,
+        'song_tempo_list': shift_tempo_list(project.song_tempo_list, 2 * first_bar)})
+
+
+def export_projects(job, request):
+    job=Path(job).resolve()
+    formats=request.get('project_formats',[])
+    if not formats:
+        return {'outputs':[], 'tracks':[]}
+    validate_options(formats, [])
+    english = request['language'] == 'en'
+    english_options = english_ustx_input_options(request['language'])
+    receipts = read_receipts(job)
+    signatures = project_signatures(job, request)
+    companion = prepare_vsqx_audio(job,request,receipts) if vsqx_audio_required(job,request) else None
+    existing = {fmt: cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts)
+                for fmt in formats}
+    from vwa.state.task_contract import index_export
+    for item in existing.values():
+        if item: index_export(job, item, replace=True)
+    if all(existing.values()):
+        previous = json.loads((job / 'exports/report.json').read_text(encoding='utf-8')) if (job / 'exports/report.json').is_file() else {}
+        return {**previous.get('projects', {}), 'outputs': [existing[fmt] for fmt in formats], 'vsqx_audio':companion}
+    converters,Project,SingingTrack,InstrumentalTrack=library()
+    voices=voices_for(request)
+    projects=[]
+    tracks=[]
+    generated_tracks = {}
+    pitch_requested = bool(request.get('export_pitch',False))
+    for voice in voices:
+        cancelled(job)
+        folder=job/'midi' if voice=='vocals' else job/'midi'/voice
+        path=folder/(voice+'.ustx')
+        if not path.is_file():
+            raise FileNotFoundError('缺少声部工程，请启用工程导出后重新提取 MIDI：'+str(path.name))
+        absolute = folder/(voice+'.pitch.npz')
+        metadata_path = folder/'report.json'
+        metadata = json.loads(metadata_path.read_text(encoding='utf-8')) if metadata_path.is_file() else {}
+        pitch_hash = file_hash(absolute) if pitch_requested and absolute.is_file() else None
+        expected_pitch_hash = metadata.get('output_sha256',{}).get('pitch.npz')
+        if pitch_requested and metadata.get('pitch_source')=='absolute_rmvpe' and (
+                pitch_hash is None or expected_pitch_hash != pitch_hash):
+            raise ValueError('连续音高缓存缺失或已改变，请重新提取 MIDI。')
+        # A manually edited native score retains its own tuning. New unedited
+        # results use the measured f0 instead of a simulated USTX base curve.
+        unchanged = pitch_requested and metadata.get('native_sha256',{}).get('ustx') == file_hash(path)
+        raw_pitch = unchanged and pitch_hash is not None and expected_pitch_hash == pitch_hash
+        project=converters['ustx'].load(path, {'import_pitch':pitch_requested and not raw_pitch,'import_instrumental_track':False,
+            'plus_handling_mode':'monosyllabic' if request['language']=='zh' else 'polysyllabic', **english_options})
+        if english:
+            read_english_ustx_lyrics(path, project)
+        vocal=[track for track in project.track_list if isinstance(track,SingingTrack)]
+        if not vocal:
+            vocal=[SingingTrack(title=voice)]
+        if raw_pitch:
+            from vwa.analysis.pitch_accuracy import load_pitch, absolute_curve
+            if len(vocal) != 1:
+                raise ValueError('连续音高缓存与声部无法一一对应，请重新提取 MIDI。')
+            measure = load_pitch(absolute)
+            if measure.source_sha256 != expected_pitch_hash:
+                raise ValueError('导出期间连续音高缓存已改变，请重试。')
+            playback = _ustx_playback(project)
+        for track in vocal:
+            pitch_source = None
+            if raw_pitch:
+                pitch_source = absolute_curve(track,playback,measure)
+            if unchanged and (raw_pitch or metadata.get('pitch_curve_requested') is True):
+                generated_tracks[len(tracks)] = measure if raw_pitch else None
+            if not pitch_requested:
+                track.edited_params.pitch.points.root.clear()
+            for note in track.note_list:
+                note.pronunciation=None
+            track.title={'lead':'Lead Vocal','backing':'Backing Vocal','vocals':'Vocals'}[voice]
+            tracks.append({'voice':voice,'notes':len(track.note_list),
+                           'pitch_source':pitch_source,
+                           'pitch_points':sum(point.y!=-100 for point in track.edited_params.pitch.points.root)})
+        project.track_list=vocal
+        projects.append(project)
+    merged=Project.merge_projects(projects) if len(projects)>1 else projects[0]
+    destination=job/'exports'
+    destination.mkdir(exist_ok=True)
+    instrumental=job/'audio/instrumental.wav'
+    if request.get('include_instrumental',True) and instrumental.is_file():
+        merged.track_list.append(InstrumentalTrack(title='Instrumental',audio_file_path=str(instrumental),offset=0))
+    outputs=[]
+    for fmt in formats:
+        cancelled(job)
+        if existing[fmt]:
+            outputs.append(existing[fmt])
+            continue
+        path=destination/('voices.'+fmt)
+        pending=path.with_name('voices.pending.' + fmt)
+        options = project_output_options(fmt, request['language'])
+        audio_source = vsqx_audio_path(job) if fmt=='vsqx' and companion else instrumental
+        for track in merged.track_list:
+            if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
+        try:
+            protected_vsqx = fmt=='vsqx' and bool(generated_tracks)
+            playback = _ustx_playback(merged) if protected_vsqx else None
+            draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else merged
+            details = {}
+            if english and fmt == 'svp':
+                draft, numbered = english_svp_project(draft)
+                if numbered:
+                    details['numbered_continuations'] = numbered
+            if fmt == 'svp':
+                protect_svp_continuations()
+            converters[fmt].dump(pending,draft,options)
+            if request.get('include_instrumental',True) and instrumental.is_file():
+                portable_audio_reference(pending,fmt,audio_source)
+            if english and fmt == 'ustx':
+                details['english_lyric_notes'] = restore_english_ustx_lyrics(pending, merged)
+            if fmt=='vsqx':
+                pronunciation = restore_vsqx_lyrics(pending, merged, request['language'])
+                if pronunciation:
+                    details['english_pronunciation'] = pronunciation
+                    if pronunciation['review_count']:
+                        print(f"VSQX 英文发音需核对 {pronunciation['review_count']} 处，位置见导出回执。", flush=True)
+                if protected_vsqx:
+                    from vwa.formats.vocaloid_pitch import write_vsqx_pitch
+                    details['pitch_protection'] = write_vsqx_pitch(
+                        pending, playback, generated_tracks, cancel=lambda:cancelled(job))
+                    if any(row['status']=='partial' for row in details['pitch_protection']['tracks']):
+                        print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
+            if not pitch_requested:
+                remove_pitch_data(pending,fmt)
+            if fmt=='svp':
+                from vwa.tuning.tuning_engine import legacy_export
+                original=pending.read_bytes()
+                data=json.loads(original.decode('utf-8-sig').rstrip('\x00'))
+                data, expression_details = legacy_export(data,job,request,tracks,cancel=lambda:cancelled(job))
+                details.update(expression_details)
+                if project_signatures(job,request)['svp']!=signatures['svp']:
+                    raise ValueError('调音处理期间来源或配置发生变化，请重试。')
+                pending.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')+
+                                    (b'\x00' if original.endswith(b'\x00') else b''))
+                density=details['expression_density']
+                print('SVP 参数采样：'+density['status']+'，新增 '+str(density['added_points'])+' 个点。',flush=True)
+                if density['unsupported_nonlinear_controls']:
+                    print('提示：已有非线性编辑器曲线保持原样，回执已记录未加密通道。',flush=True)
+            loaded=converters[fmt].load(pending,{'import_pitch':not protected_vsqx,'import_instrumental_track':False,
+                                               **(english_options if fmt == 'ustx' else {})})
+            expected=sum(item['notes'] for item in tracks)
+            actual=sum(len(track.note_list) for track in loaded.track_list if isinstance(track,SingingTrack))
+            if expected!=actual:
+                raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致，请查看导出日志。')
+            if english:
+                if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
+                elif fmt == 'svp': read_english_svp_lyrics(pending, loaded)
+                else: read_vsqx_export_lyrics(pending, loaded, english=True)
+                actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
+                expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
+                if actual_lyrics != expected_lyrics or project_signatures(job, request)[fmt] != signatures[fmt]:
+                    raise ValueError(fmt.upper() + ' 英文歌词回读与来源不一致，请重新导出。')
+            elif fmt == 'vsqx' and request['language'] == 'ja':
+                vroot = ET.parse(pending).getroot()
+                if any(el.findtext('{*}bs') != str(JAPANESE_VSQX_VOICE['default_lang_id'])
+                       for el in vroot.findall('./{*}vVoiceTable/{*}vVoice') + vroot.findall('./{*}vsTrack/{*}vsPart/{*}singer')):
+                    raise ValueError('VSQX 日文声库声明回读不一致。')
+            if protected_vsqx:
+                clock = [(tempo.position, tempo.bpm) for tempo in playback.song_tempo_list]
+                read_clock = [(tempo.position, tempo.bpm) for tempo in loaded.song_tempo_list]
+                if len(clock) != len(read_clock) or any(t != rt or abs(bpm - rbpm) > .011
+                        for (t,bpm),(rt,rbpm) in zip(clock,read_clock)):
+                    raise ValueError('VSQX 音高保护的导出速度与来源不一致。')
+                if project_signatures(job,request)['vsqx'] != signatures['vsqx']:
+                    raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
+            cancelled(job)
+            preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
+            pending.replace(path)
+            outputs.append(commit_receipt(job, path, signatures[fmt], receipts, verified_notes=actual, **details))
+            if preserved:
+                receipts[path.relative_to(job).as_posix()]['preserved_copy'] = preserved
+                atomic_json(job/'exports/receipts.json',receipts)
+        finally:
+            pending.unlink(missing_ok=True)
+    return {'outputs':outputs,'tracks':tracks,'engine':'LibreSVIP','pitch_requested':request.get('export_pitch',False),
+            'vsqx_audio':companion}
+
+
+def export_audio(job, request):
+    from vwa.app.process_control import run_process
+    formats=request.get('audio_formats',['wav'])
+    if not formats:
+        return []
+    destination=job/'exports/audio'
+    destination.mkdir(parents=True,exist_ok=True)
+    voices=(*voices_for(request),'instrumental')
+    codec={'flac':['-c:a','flac','-sample_fmt','s32','-compression_level','8'],
+           'mp3':['-c:a','libmp3lame','-q:a','2'], 'ogg':['-c:a','libvorbis','-q:a','5']}
+    outputs=[]
+    receipts=read_receipts(job)
+    hashes, gain, peaks = audio_inputs(job, request, receipts)
+    if peaks is not None and receipts.get('_audio_peaks') != peaks:
+        receipts['_audio_peaks'] = peaks
+        atomic_json(job/'exports/receipts.json',receipts)
+    gain_db = 20 * math.log10(gain)
+    if gain < 1:
+        print(f'压缩分轨统一应用 {gain_db:.2f} dB 峰值衰减，保持声部之间的音量关系。增益已记录在导出报告中。',flush=True)
+    for voice in voices:
+        source=job/'audio'/(voice+'.wav')
+        source_hash=hashes[voice]
+        missing=[]
+        selected={}
+        for fmt in formats:
+            cancelled(job)
+            path=source if fmt=='wav' else destination/(voice+'.'+fmt)
+            signature=audio_signature(source_hash,fmt,gain)
+            selected[fmt]=cached_output(job,path,signature,receipts)
+            if selected[fmt]:
+                from vwa.state.task_contract import index_export
+                index_export(job, selected[fmt], replace=True)
+                continue
+            if fmt=='wav':
+                selected[fmt]=commit_receipt(job,path,signature,receipts)
+            else:
+                missing.append((fmt,path,path.with_name(voice+'.pending.'+fmt),signature))
+        if missing:
+            # One decode per stem; each encoder receives the same original PCM.
+            command=[resolve_tools(request['tools'])['ffmpeg'],'-hide_banner','-loglevel','error','-y','-i',str(source)]
+            for fmt,path,pending,signature in missing:
+                command.extend(['-map','0:a:0','-vn'])
+                if gain < 1: command.extend(['-af',f'volume={gain:.17g}:precision=double'])
+                command.extend([*codec[fmt],str(pending)])
+            try:
+                run_process(command,job,'export_'+voice)
+                import soundfile as sf
+                source_info=sf.info(str(source))
+                for fmt,path,pending,signature in missing:
+                    info=sf.info(str(pending))
+                    tolerance=0 if fmt=='flac' else 4096
+                    if info.samplerate!=source_info.samplerate or info.channels!=source_info.channels or abs(info.frames-source_info.frames)>tolerance:
+                        raise ValueError('音频导出的采样率、声道或时长不一致：'+path.name)
+                    cancelled(job)
+                    preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
+                    pending.replace(path)
+                    selected[fmt]=commit_receipt(job,path,signature,receipts,gain=gain,gain_db=gain_db)
+                    if preserved:
+                        selected[fmt]['preserved_copy'] = preserved
+                        atomic_json(job/'exports/receipts.json',receipts)
+            finally:
+                for fmt,path,pending,signature in missing:
+                    pending.unlink(missing_ok=True)
+        for fmt in formats:
+            path=source if fmt=='wav' else destination/(voice+'.'+fmt)
+            if not path.is_file() or path.stat().st_size==0:
+                raise ValueError('音频导出未生成有效文件：'+path.name)
+            outputs.append(selected[fmt])
+    return outputs
+
+
+def export_job(job, request):
+    job=Path(job).resolve()
+    validate_options(request.get('project_formats',[]),request.get('audio_formats',['wav']))
+    from vwa.state.task_contract import register_calibration
+    register_calibration(job, request)
+    project=export_projects(job,request)
+    styles=export_style(job,request)
+    audio=export_audio(job,request)
+    (job/'exports').mkdir(exist_ok=True)
+    compressed = [item for item in audio if item['file'].rsplit('.',1)[-1]!='wav']
+    gain = compressed[0].get('gain',1.) if compressed else 1.
+    report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':2,
+            'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
+                              'policy':'shared_peak_headroom','original_wav_preserved':True}}
+    atomic_json(job/'exports/report.json',report)
+    print('工程与分轨音频导出完成。',flush=True)
+    return report
+
+
+if __name__=='__main__':
+    from vwa.tuning.style_presets import PRESETS
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--job',required=True,type=Path)
+    parser.add_argument('--performance-style',choices=tuple(PRESETS))
+    parser.add_argument('--style-strength',type=float)
+    parser.add_argument('--style-scope',choices=('lead','all_vocals'))
+    parser.add_argument('--style-pitch',action=argparse.BooleanOptionalAction,default=None)
+    parser.add_argument('--style-detail',type=json.loads)
+    args=parser.parse_args()
+    options=json.loads((args.job/'request.json').read_text(encoding='utf-8'))
+    for key in ('performance_style','style_strength','style_scope','style_pitch','style_detail'):
+        if getattr(args,key) is not None:options[key]=getattr(args,key)
+    export_job(args.job,options)

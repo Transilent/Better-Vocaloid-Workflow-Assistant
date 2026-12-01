@@ -58,7 +58,7 @@ internal static class Launcher
             if (File.Exists(Path.Combine(root, "cache", "runtime-install-in-progress")))
                 throw new InvalidOperationException("此目录的运行库不完整。请另行解压完整的 Qt Quick 便携包。\n\nThe runtime in this folder is incomplete. Extract a complete Qt Quick portable package to a separate folder.");
             var arguments = new StringBuilder("-B -u ");
-            arguments.Append(Quote(Path.Combine(root, "launch.py")));
+            arguments.Append(Quote(Path.Combine(root, "src", "launch.py")));
             arguments.Append(" --desktop");
             foreach (string arg in args) { arguments.Append(' '); arguments.Append(Quote(arg)); }
             var start = new ProcessStartInfo(python, arguments.ToString());

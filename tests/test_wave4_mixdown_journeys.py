@@ -2,7 +2,7 @@
 
 Covers W4-BUG-01..03 and full Audio Mixdown user journeys:
 1. Pure-Python hermetic tier (always executed, including minimal GitHub CI):
-   - W4-01: MixdownWorkspaceState 16-vocal cap & EQ/option state machine,
+   - W4-01: MixdownWorkspaceState unbounded vocals & EQ/option state machine,
      clean_local_path \\\\?\\ stripping, DeviceReconnectGuard 1-shot helper,
      and MixdownRealtimeService._default_output_factory_factory WASAPI device_index
      forwarding (locks W4-BUG-01).
@@ -41,12 +41,11 @@ os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
 import numpy as np
-from mixdown_contract import MAX_VOCALS
-import mixdown_handoff_service as handoff_svc
-import mixdown_limiter as limiter
-import mixdown_realtime_service as rt_svc
-from mixdown_workspace_state import MixdownWorkspaceState
-import vwa_io
+from vwa.mixdown import mixdown_handoff_service as handoff_svc
+from vwa.mixdown import mixdown_nodes as limiter
+from vwa.mixdown import mixdown_realtime_service as rt_svc
+from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
+from vwa.app import vwa_io
 
 
 def _has_soundfile() -> bool:
@@ -95,15 +94,13 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
         self.work = Path(self._tmp_ctx.__enter__())
         self.addCleanup(self._tmp_ctx.__exit__, None, None, None)
 
-    def test_w4_01_state_cap_wasapi_device_routing_and_helpers(self):
-        """W4-01 (locks W4-BUG-01): 16-vocal cap, EQ edits, clean_local_path, reconnect guard, WASAPI device_index."""
-        # 1) MixdownWorkspaceState 16-vocal cap + EQ/option mutations
+    def test_w4_01_state_wasapi_device_routing_and_helpers(self):
+        """W4-01 (locks W4-BUG-01): unbounded vocals, EQ edits, clean_local_path, reconnect guard, WASAPI device_index."""
+        # 1) MixdownWorkspaceState unbounded vocals + EQ/option mutations
         st = MixdownWorkspaceState(output=self.work / 'mix.wav')
-        for _ in range(MAX_VOCALS - 1):
+        for _ in range(23):
             st.add_vocal()
-        self.assertEqual(len([t for t in st.tracks if t['id'].startswith('vocal-')]), MAX_VOCALS)
-        with self.assertRaises(ValueError):
-            st.add_vocal()
+        self.assertEqual(len([t for t in st.tracks if t['id'].startswith('vocal-')]), 24)
         bell_idx = next(i for i, b in enumerate(st.bands) if b.get('type') not in ('highpass', 'lowpass'))
         st.move_band(bell_idx, 180.0, -3.5)
         self.assertAlmostEqual(st.bands[bell_idx]['gain_db'], -3.5, places=2)
@@ -116,7 +113,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
 
         # 3) try_schedule_device_reconnect 1-shot budget & cooldown semantics
         now = [100.0]
-        from audio_device_recovery import DeviceReconnectGuard
+        from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard
         guard = DeviceReconnectGuard(max_attempts=1, cooldown_seconds=2.0, backoff_ms=10, clock=lambda: now[0])
         self.assertIsNone(handoff_svc.try_schedule_device_reconnect(
             guard, was_playing=False, message='AUDCLNT_E_DEVICE_INVALIDATED'))
@@ -148,7 +145,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
         graph = types.SimpleNamespace(sample_rate=44100, channels=2)
         spec = types.SimpleNamespace(dll_path='C:/fake/vwa_output.dll')
 
-        import audio_device_recovery as adr
+        from vwa.mixdown import audio_device_recovery as adr
         with mock.patch.object(rt_svc, '_RUNTIME_NATIVE_OUTPUT', fake_mod):
             with mock.patch.object(adr, 'resolve_device_index', return_value=2):
                 factory = service._default_output_factory_factory(graph, spec)
@@ -166,26 +163,15 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
     def test_w4_02a_limiter_contract_and_native_streaming_ceiling(self):
         """W4-02a: Limiter ceiling contract + native StreamingLimiter on 0.1s silence & +12 dB hot stereo signal."""
         self.assertLessEqual(limiter.PEAK_CEILING_DBFS, -0.95)
-        self.assertIn('alimiter', limiter.ffmpeg_filter())
-        dll = None
-        for cand in (
-            APP / 'runtime/native/vwa_limiter.dll',
-            Path('C:/vwa/workspace/preview/vwa/runtime/native/vwa_limiter.dll'),
-        ):
-            if cand.is_file():
-                dll = cand
-                break
-        if dll is None:
-            return
         sr = 44100
         # 0.1s pure silence
-        with limiter.StreamingLimiter(dll, sample_rate=sr, channels=2) as lim_sil:
+        if (lim_sil := limiter.PeakGuard(sr)):
             sil = np.zeros((4410, 2), dtype=np.float32)
             out_sil = lim_sil.process(sil)
             self.assertTrue(np.isfinite(out_sil).all())
             self.assertEqual(float(np.max(np.abs(out_sil))), 0.0)
         # Extreme +12 dB hot stereo signal
-        with limiter.StreamingLimiter(dll, sample_rate=sr, channels=2) as lim_hot:
+        if (lim_hot := limiter.PeakGuard(sr)):
             t = np.arange(sr, dtype=np.float64) / sr
             hot = np.column_stack([
                 (4.0 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32),
@@ -199,37 +185,19 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
 
     @unittest.skipUnless(_has_soundfile(), 'soundfile not available in minimal CI')
     def test_w4_02b_full_fx_chain_render_silence_and_hot_signal(self):
-        """W4-02b: Full audio_mixdown.render() FX chain on 0.1s silence and +12 dB hot vocal+backing."""
+        """W4-02b: Unified graph export with the full FX chain on 0.1s silence and +12 dB hot vocal+backing."""
         import soundfile as sf
-        import audio_mixdown as am
+        from vwa.mixdown import mixdown_export as am
 
-        ffmpeg_path = None
-        for cand in (
-            APP / 'dependencies/ffmpeg/ffmpeg.exe',
-            Path('C:/vwa/workspace/preview/vwa/dependencies/ffmpeg/ffmpeg.exe'),
-        ):
-            if cand.is_file():
-                ffmpeg_path = cand
-                break
-        if ffmpeg_path is None:
-            self.skipTest('FFmpeg binary not available')
-        for pb_dir in (
-            APP / 'dependencies/optional/pedalboard/current/packages',
-            Path('C:/vwa/workspace/preview/vwa/dependencies/optional/pedalboard/current/packages'),
-        ):
-            if pb_dir.is_dir() and str(pb_dir) not in sys.path:
-                sys.path.insert(0, str(pb_dir))
-        try:
-            import pedalboard  # noqa: F401
-        except ImportError:
-            self.skipTest('Pedalboard optional package not available')
+        ffmpeg_path = Path(os.environ.get('VWA_TEST_FFMPEG') or APP / 'dependencies/ffmpeg/ffmpeg.exe')
+        self.assertTrue(ffmpeg_path.is_file(), 'Provision FFmpeg or set VWA_TEST_FFMPEG')
 
         sil_v = _write_wav(self.work / 'sil_v.wav', freq=0.0, dur=0.1, amp=0.0)
         sil_b = _write_wav(self.work / 'sil_b.wav', freq=0.0, dur=0.1, amp=0.0, stereo=True)
         hot_v = _write_wav(self.work / 'hot_v.wav', freq=440.0, dur=1.2, amp=0.85)
         hot_b = _write_wav(self.work / 'hot_b.wav', freq=220.0, dur=1.2, amp=0.85, stereo=True)
 
-        with mock.patch.object(am, '_ffmpeg_executable', return_value=ffmpeg_path):
+        with mock.patch.dict(os.environ, {'VWA_MIXDOWN_FFMPEG': str(ffmpeg_path)}):
             # 1) 0.1s pure silence through full FX chain
             out_sil = self.work / 'out_sil.wav'
             st_sil = MixdownWorkspaceState(output=out_sil)
@@ -239,7 +207,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
             st_sil.set_option('eq_enabled', True)
             st_sil.set_option('compression_enabled', True)
             st_sil.set_option('reverb_enabled', True)
-            rep_sil = am.render(st_sil.request(out_sil))
+            rep_sil = am.render_wav(st_sil.request(out_sil))
             self.assertIsInstance(rep_sil, dict)
             self.assertTrue(out_sil.is_file())
             data_sil, _ = sf.read(out_sil)
@@ -256,7 +224,7 @@ class Wave4PurePythonJourneysTests(unittest.TestCase):
             st_hot.set_option('eq_enabled', True)
             st_hot.set_option('compression_enabled', True)
             st_hot.set_option('reverb_enabled', True)
-            rep_hot = am.render(st_hot.request(out_hot))
+            rep_hot = am.render_wav(st_hot.request(out_hot))
             self.assertIsInstance(rep_hot, dict)
             self.assertTrue(out_hot.is_file())
             data_hot, _ = sf.read(out_hot)
@@ -304,7 +272,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
         """W4-03..W4-05: A/B & de-esser listen, preset lifecycle, WASAPI hot-swap reconnect, \\\\?\\ open, video handoff."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
@@ -426,7 +394,7 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
             self.assertEqual(Path(opened_urls[1].toLocalFile()), out_wav.parent)
 
             # Video handoff via composeVideo() with verified export receipt SHA-256
-            from common import file_hash
+            from vwa.app.common import file_hash
             sha = file_hash(out_wav)
             mx._state.result = str(out_wav)
             mx._export_receipt = {'output': {'path': str(out_wav), 'sha256': sha}}
@@ -435,14 +403,103 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                 mx.composeVideo()
                 self.app.processEvents()
                 spy_video.assert_called_once_with(str(out_wav), sha)
+                deadline = time.monotonic() + 6
+                while bridge.route != 'video_mixdown' and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(.01)
+                self.assertEqual(bridge.route, 'video_mixdown', bridge.notice)
+                self.assertEqual(bridge.delivery.view['mix_audio_path'], str(out_wav))
         finally:
             self._teardown_workspace(engine_qml, window, bridge)
 
+    def test_v400_vocal_only_studio_export_room_curve_and_track_preset(self):
+        import time
+        import soundfile as sf
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtTest import QTest
+        from vwa.app.common import file_hash
+        from vwa.ui.quick_app import create_workspace
+
+        source = _write_wav(self.work / 'only-vocal.wav', freq=261.63, dur=3.2, amp=.16)
+        target = self.work / 'only-vocal-mix.wav'
+        source_hash = file_hash(source)
+        engine, window, bridge, modes = create_workspace(self.app, viewport=(1440, 900), scale=100)
+        try:
+            bridge.navigate('audio_mixdown')
+            mixer = bridge.mixdown
+            page = window.findChild(QObject, 'mixdownPage')
+            self.assertTrue(page.isVisible())
+            mixer.chooseSource('vocal-1', QUrl.fromLocalFile(str(source)))
+            mixer.selectMix('B')
+            mixer.selectStudioTrack('vocal-1')
+            self.assertFalse(mixer._state.instrumental()['path'])
+
+            def ready(predicate, label):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if predicate():
+                        return
+                    QTest.qWait(20)
+                self.fail(f'{label}: {mixer.view["message"]}')
+
+            def vocal_fx():
+                return next(row['fx'] for row in mixer.tracks if row['id'] == 'vocal-1')
+
+            effects = {'compression': True, 'threshold': -26.0, 'ratio': 3.5, 'room': 'plate', 'wet': .3}
+            for key, value in effects.items():
+                mixer.setStudioTrack('vocal-1', key, value)
+            self.assertEqual({key: vocal_fx()[key] for key in effects}, effects)
+            label = f'Track FX {self.work.name}'
+            self.assertTrue(mixer.savePreset(label, False), mixer.view['message'])
+            preset = next(row for row in mixer.presets if row.get('label') == label or row.get('name') == label)
+            document, _ = mixer._resolve_preset(preset['key'])
+            saved_fx = document['payload']['track_fx']['vocals'][0]
+            self.assertEqual({key: saved_fx[key] for key in effects}, effects)
+            mixer.resetStudioTrack('vocal-1')
+            before = vocal_fx()
+            self.assertNotEqual(before['threshold'], effects['threshold'])
+            mixer.applyStudioPreset(preset['key'])
+            self.assertEqual({key: vocal_fx()[key] for key in effects}, effects)
+            self.assertTrue(mixer.undoPreset())
+            self.assertEqual(vocal_fx(), before)
+            mixer.applyStudioPreset(preset['key'])
+
+            self.assertTrue(mixer.setPreviewRange(.25, 2.0))
+            mixer.setLoop(True)
+            self.assertEqual(mixer._preview_loop_range_ms(3200), (250, 2250))
+            self.assertTrue(mixer.setPreviewRange(0, 12))
+            self.assertEqual((mixer.view['previewStart'], mixer.view['previewDuration']), (0, 12))
+            self.assertEqual(mixer._preview_loop_range_ms(3200), (0, 3200))
+
+            page.setTab(2)
+            canvas = page.findChild(QObject, 'mixReverbCurve')
+            ready(lambda: canvas.property('visible') and len(mixer.reverbCurve) > 2, 'measured room curve')
+            curve = canvas.property('points')
+            if hasattr(curve, 'toVariant'):
+                curve = curve.toVariant()
+            self.assertEqual(curve, mixer.reverbCurve)
+            self.assertNotEqual(curve[0], curve[-1])
+
+            mixer.exportStudioMix(QUrl.fromLocalFile(str(target)), 24, False)
+            ready(lambda: target.is_file() and mixer.view.get('result'), 'vocal-only WAV export')
+            pcm, rate = sf.read(target, always_2d=True)
+            self.assertEqual(pcm.shape[1], 2)
+            self.assertGreaterEqual(len(pcm), int(3.2 * rate))
+            self.assertTrue(np.isfinite(pcm).all())
+            self.assertGreater(float(np.max(np.abs(pcm))), .01)
+            self.assertEqual(file_hash(source), source_hash)
+        finally:
+            modes.close()
+            bridge.close()
+            window.close()
+            self.app.processEvents()
+
     def test_w4_06_qml_offscreen_multi_dpi_compact_and_theme_zero_overflow(self):
         """W4-06: Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
-        from PySide6.QtCore import QPointF, QUrl
+        from PySide6.QtCore import QObject, QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
-        from quick_app import create_workspace
+        from PySide6.QtTest import QTest
+        from vwa.ui.quick_app import create_workspace
 
         v1 = _write_wav(self.work / 'vis1.wav', freq=261.63, dur=1.2, amp=0.20)
         v2 = _write_wav(self.work / 'vis2.wav', freq=329.63, dur=1.2, amp=0.18)
@@ -477,11 +534,10 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
             before_warn = len(self.warnings)
             engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(vw, vh), scale=scale)
             try:
-                if hasattr(bridge, 'setThemeMode'):
-                    bridge.setThemeMode('dark' if dark else 'light')
+                bridge.support.setSetting('reduce_motion', True)
+                bridge.support.setSetting('theme', 'dark' if dark else 'light')
                 bridge.navigate('audio_mixdown')
-                for _ in range(10):
-                    self.app.processEvents()
+                QTest.qWait(35)
                 win_w = float(window.width())
                 self.assertEqual(collect_overflows(window.contentItem(), win_w), [],
                                  f'Empty MixdownPage overflow at {vw}x{vh}@{scale}% dark={dark}')
@@ -491,20 +547,32 @@ class Wave4Qt6InteractiveJourneysTests(unittest.TestCase):
                 mx.addTrack()
                 mx.chooseSource('vocal-2', QUrl.fromLocalFile(str(v2)))
                 mx.chooseSource('instrumental', QUrl.fromLocalFile(str(bg)))
-                for _ in range(10):
-                    self.app.processEvents()
+                QTest.qWait(35)
 
                 for expanded in (False, True):
                     mx.setExpanded(expanded)
                     for analysis in ('', 'eq', 'alignment', 'loudness'):
                         mx.setAnalysis(analysis)
-                        for _ in range(6):
-                            self.app.processEvents()
+                        # The visible activity row is measured on a Qt Quick polish pass.
+                        window.update()
+                        QTest.qWait(35)
                         over = collect_overflows(window.contentItem(), win_w)
                         self.assertEqual(
                             over, [],
                             f'Mixdown overflow exp={expanded} an={analysis} at {vw}x{vh}@{scale}% dark={dark}: {over[:4]}',
                         )
+
+                page = window.findChild(QObject, 'mixdownPage')
+                page.setTab(1)
+                QTest.qWait(45)
+                split, compression, deesser = (page.findChild(QObject, name) for name in
+                    ('mixDynamicsSplit', 'mixCompressionCard', 'mixDeesserCard'))
+                self.assertTrue(all(card.isVisible() for card in (split, compression, deesser)))
+                self.assertAlmostEqual(compression.width(), deesser.width(), delta=2)
+                self.assertGreaterEqual(deesser.x(), compression.x() + compression.width())
+                self.assertLessEqual(deesser.x() + deesser.width(), split.width() + 1)
+                self.assertEqual(collect_overflows(window.contentItem(), win_w), [],
+                                 f'Dynamics cards overflow at {vw}x{vh}@{scale}%')
 
                 new_warnings = [w for w in self.warnings[before_warn:]
                                 if any(k in w for k in ('QML', 'TypeError', 'ReferenceError', 'Binding loop'))]

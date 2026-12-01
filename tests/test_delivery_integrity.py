@@ -17,7 +17,8 @@ from tools import build_windows_launcher as launcher
 from tools.build_update_catalog import build as build_catalog
 
 VERSION = '9.9.9'
-RUNTIME = 'dependencies/runtime/engine.txt'
+RUNTIME = 'dependencies/export/libresvip/__init__.py'
+IDENTITY = {'desktop_frontend': 'quick', 'qt_version': '6.10.3'}
 
 
 def record(name, data):
@@ -29,143 +30,64 @@ def write(path, data):
     path.write_bytes(data)
 
 
-def make_bootstrap(folder, item, name):
-    members = {
-        'app.py': b'# first hop',
-        'version.json': json.dumps({
-            'version': VERSION, 'channel': 'stable', 'upgrade_pending': True,
-            'runtime_upgrade': item,
-        }).encode(),
-        'tools/update_apply.py': (APP / 'tools/update_apply.py').read_bytes(),
-    }
-    inventory = {
-        'version': VERSION,
-        'runtime_sha256': item['source_runtime_sha256'],
-        'entries': [record(path, data) for path, data in members.items()],
-    }
-    target = folder / name
-    with zipfile.ZipFile(target, 'x', compression=zipfile.ZIP_DEFLATED) as zipped:
-        for path, data in members.items():
-            zipped.writestr(path, data)
-        zipped.writestr('update-inventory.json', json.dumps(inventory).encode())
-    return {
-        'name': target.name, 'bytes': target.stat().st_size,
-        'sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
-        'runtime_sha256': item['source_runtime_sha256'],
-    }
-
-
-def make_migrations(scratch, label, target_data, case=None):
-    base = scratch / label
-    assets = base / 'assets'
-    assets.mkdir(parents=True)
-    target_path = base / 'target-manifest.json'
-    target_path.write_bytes(target_data)
-    target_sha = hashlib.sha256(target_data).hexdigest()
-    payload = {
-        'app.py': b'# app',
-        'version.json': json.dumps({'version': VERSION, 'channel': 'stable'}).encode(),
-        'tools/update_apply.py': (APP / 'tools/update_apply.py').read_bytes(),
-        'pitch_accuracy.py': b'# pitch',
-        'dependencies/manifest.json': target_data,
-        RUNTIME: b'new engine',
-    }
-    migrations = []
-    for source, name in (('0.4.0', 'BVWA-Program-Update.zip'),
-                         ('0.4.1', 'BVWA-App-Update.zip')):
-        source_sha = hashlib.sha256(source.encode()).hexdigest()
-        plan = {
-            'format': 1, 'version': VERSION,
-            'source_runtime_sha256': source_sha,
-            'target_runtime_sha256': target_sha,
-            'entries': [record(path, data) for path, data in payload.items()],
-            'removed': [],
-        }
-        archive_entries = dict(payload)
-        extra_members = []
-        plan_target = target_sha
-        if case == 'missing-member':
-            archive_entries.pop(RUNTIME)
-        elif case == 'extra-member':
-            extra_members.append(('dependencies/runtime/evil.txt', b'evil'))
-        elif case == 'tampered-bytes':
-            archive_entries[RUNTIME] = b'other engine'
-        elif case == 'removed-target':
-            plan['removed'] = [record('models/keep.bin', b'kept')]
-        elif case == 'removed-traversal':
-            plan['removed'] = [record('../outside.bin', b'outside')]
-        elif case == 'removed-bad-hash':
-            plan['removed'] = [dict(record('models/removed.bin', b'old'), sha256='x' * 64)]
-        elif case == 'target-not-bound':
-            plan_target = 'c' * 64
-            plan['target_runtime_sha256'] = plan_target
-        runtime = assets / ('BVWA-Runtime-Upgrade-v' + source + '.zip')
-        with zipfile.ZipFile(runtime, 'x', compression=zipfile.ZIP_DEFLATED) as zipped:
-            for path, data in archive_entries.items():
-                zipped.writestr(path, data)
-            if case == 'duplicate-member':
-                zipped.writestr('app.py', payload['app.py'])
-            for path, data in extra_members:
-                zipped.writestr(path, data)
-            zipped.writestr('runtime-upgrade.json', json.dumps(plan).encode())
-        item = {
-            'name': runtime.name, 'version': VERSION,
-            'bytes': runtime.stat().st_size,
-            'sha256': hashlib.sha256(runtime.read_bytes()).hexdigest(),
-            'source_runtime_sha256': source_sha,
-            'target_runtime_sha256': plan_target,
-        }
-        migrations.append({
-            'source_version': source,
-            'update': make_bootstrap(assets, item, name),
-            'runtime_upgrade': item,
-        })
-    return assets, migrations, target_path
-
-
 def test_catalog_binding_and_archive_fail_closed():
     with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-catalog-') as directory:
-        scratch = Path(directory)
-        probe_root = scratch / 'probe-root'
-        target_data = json.dumps({
-            'format': 1,
-            'entries': [record(RUNTIME, b'new engine'), record('models/keep.bin', b'kept')],
-        }).encode()
-        write(probe_root / 'dependencies/manifest.json', target_data)
-        original_root = build_update_catalog.ROOT
-        build_update_catalog.ROOT = probe_root
-        try:
-            assets, migrations, _ = make_migrations(scratch, 'default', target_data)
-            catalog = build_catalog(
-                assets, VERSION, migrations, legacy_update='0.4.1', legacy_program='0.4.0')
-            assert catalog['target_runtime_sha256'] == hashlib.sha256(target_data).hexdigest()
-            assert 'target_runtime_manifest' not in catalog
-
-            write(probe_root / 'dependencies/manifest.json', json.dumps({
-                'entries': [record('models/old.bin', b'old')],
-            }).encode())
-            assets, migrations, target_path = make_migrations(scratch, 'external', target_data)
-            catalog = build_catalog(
-                assets, VERSION, migrations, legacy_update='0.4.1', legacy_program='0.4.0',
-                target_manifest=target_path, external_reason='fixture external checkout')
-            assert catalog['target_runtime_manifest']['external_build_reason'] == 'fixture external checkout'
-
-            for case in (
-                'missing-member', 'extra-member', 'duplicate-member', 'tampered-bytes',
-                'removed-target', 'removed-traversal', 'removed-bad-hash', 'target-not-bound',
-            ):
-                assets, migrations, target_path = make_migrations(scratch, 'bad-' + case, target_data, case)
+        root = Path(directory)
+        target_data = json.dumps({'format': 1, 'entries': [record(RUNTIME, b'new engine')]}).encode()
+        target = root / 'verified-manifest.json'
+        target.write_bytes(target_data)
+        target_sha = hashlib.sha256(target_data).hexdigest()
+        for case in ('valid', 'missing-member', 'extra-member', 'duplicate-member', 'tampered-bytes',
+                     'removed-target', 'removed-traversal', 'removed-bad-hash', 'target-not-bound'):
+            folder = root / case
+            folder.mkdir()
+            files = {
+                'version.json': json.dumps({'version': VERSION, **IDENTITY}).encode(),
+                'dependencies/manifest.json': target_data,
+                RUNTIME: b'new engine',
+            }
+            source_sha = 'b' * 64
+            plan = {'version': VERSION, **IDENTITY, 'entries': [record(k, v) for k, v in files.items()],
+                    'source_runtime_sha256': source_sha, 'target_runtime_sha256': target_sha, 'removed': []}
+            if case == 'missing-member':
+                files.pop(RUNTIME)
+            elif case == 'extra-member':
+                files['src/vwa/app/extra.py'] = b'extra'
+            elif case == 'tampered-bytes':
+                files[RUNTIME] = b'bad engine'
+            elif case == 'removed-target':
+                plan['removed'] = [record(RUNTIME, b'new engine')]
+            elif case == 'removed-traversal':
+                plan['removed'] = [record('../outside.bin', b'outside')]
+            elif case == 'removed-bad-hash':
+                plan['removed'] = [dict(record('src/vwa/app/retired.py', b'old'), sha256='x' * 64)]
+            elif case == 'target-not-bound':
+                plan['target_runtime_sha256'] = 'c' * 64
+            archive = folder / 'VWA-Runtime-Patch.zip'
+            with zipfile.ZipFile(archive, 'w') as zipped:
+                for name, data in files.items():
+                    zipped.writestr(name, data)
+                if case == 'duplicate-member':
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter('ignore', UserWarning)
+                        zipped.writestr(RUNTIME, files[RUNTIME])
+                zipped.writestr('runtime-patch.json', json.dumps(plan))
+            item = record(archive.name, archive.read_bytes())
+            item['name'] = item.pop('file')
+            item.update(IDENTITY, source_runtime_sha256=source_sha, target_runtime_sha256=target_sha)
+            if case == 'valid':
+                catalog = build_catalog(folder, VERSION, runtime_patches=[item], target_manifest=target)
+                assert catalog['target_runtime_sha256'] == target_sha
+                assert catalog['runtime_patches'] == [item]
+            else:
                 try:
-                    build_catalog(
-                        assets, VERSION, migrations, legacy_update='0.4.1', legacy_program='0.4.0',
-                        target_manifest=target_path, external_reason='fixture negative')
-                except Exception:
+                    build_catalog(folder, VERSION, runtime_patches=[item], target_manifest=target)
+                except (ValueError, KeyError):
                     pass
                 else:
                     raise AssertionError('Catalog accepted malformed case: ' + case)
-                assert not (assets / 'release-assets.json').exists()
-        finally:
-            build_update_catalog.ROOT = original_root
+                assert not (folder / 'release-assets.json').exists()
 
 
 def test_launcher_metadata_is_rendered_from_version_json():

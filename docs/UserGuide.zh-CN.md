@@ -141,8 +141,7 @@
 `pipeline.py --until separation`。
 
 诊断批处理位于 `tools/`。
-`Check-Dependencies.bat` 校验依赖；启动错误见 `launcher.log`。
-CPU/GPU 切换脚本修改基础 CPU / DirectML 设置，重启后生效。
+启动错误见 `launcher.log`。在设置中选择显卡加速方式，在模型与组件中检查安装情况。
 
 `cache/` 保存临时文件和专用登录会话，`jobs/` 保存音频和 MIDI，`publish-packages/` 保存封面、发布文本及成品视频的路径与哈希，不复制完整成品。上传前请保留成品文件；移动或修改后需重新生成发布资料。这些目录不进入 Git 或干净发行包。每台新电脑需重新登录。
 

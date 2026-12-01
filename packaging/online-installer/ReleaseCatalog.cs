@@ -1,3 +1,4 @@
+using VwaMigration;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -18,6 +19,8 @@ namespace VwaOnlineInstaller
         public long Bytes;
         public string Sha256;
         public string Url;
+        public List<string> MirrorUrls = new List<string>();
+        public Dictionary<string, string> MirrorIds = new Dictionary<string, string>(StringComparer.Ordinal);
     }
 
     internal sealed class PortableVariantPlan
@@ -37,6 +40,14 @@ namespace VwaOnlineInstaller
         public string Notes;
         public PortableVariantPlan FullPlan;
         public PortableVariantPlan JpnPlan;
+        public PortableVariantPlan CorePlan;
+
+        public PortableVariantPlan Plan(string variant)
+        {
+            if (variant == "core") return CorePlan;
+            if (variant == "jpn") return JpnPlan;
+            return variant == "full" ? FullPlan : null;
+        }
     }
 
     internal static class ReleaseCatalog
@@ -44,7 +55,7 @@ namespace VwaOnlineInstaller
         public const string Repo = "Transilent/Better-Vocaloid-Workflow-Assistant";
         public const string ReleasesBase = "https://github.com/" + Repo + "/releases";
         public const string ApiLatest = "https://api.github.com/repos/" + Repo + "/releases/latest";
-        public const string UserAgent = "VWA-OnlineInstaller/3.0";
+        public static readonly string UserAgent = "VWA-OnlineInstaller/" + MigrationRules.TargetVersion;
 
         private static readonly Regex Sha256Regex = new Regex("^[a-f0-9]{64}$", RegexOptions.Compiled);
 
@@ -85,8 +96,173 @@ namespace VwaOnlineInstaller
             return list;
         }
 
-        public static string RouteLabel(string url)
+        public static List<string> CandidateUrls(AssetPart part, string source, bool isLocalOverride)
         {
+            var legacy = CandidateUrls(part.Url, source, isLocalOverride);
+            if (part.MirrorUrls.Count == 0 || source == "direct") return legacy;
+            var result = new List<string>();
+            if (source == null || source == "auto" || source == "mirror")
+            {
+                foreach (string url in part.MirrorUrls)
+                    if (MirrorTier(part.MirrorIds[url]) < 3) result.Add(url);
+                if (!result.Contains(part.Url)) result.Add(part.Url);
+                foreach (string url in part.MirrorUrls)
+                    if (!result.Contains(url)) result.Add(url);
+                legacy = CandidateUrls(part.Url, "auto", isLocalOverride);
+            }
+            else
+            {
+                foreach (string url in part.MirrorUrls)
+                    if (part.MirrorIds[url] == source) result.Add(url);
+            }
+            foreach (string url in legacy)
+                if (!result.Contains(url)) result.Add(url);
+            return result;
+        }
+
+        private static int MirrorTier(string id)
+        {
+            return id == "modelscope" ? 0 : id == "r2" ? 1 : id == "github-release" ? 2 : 3;
+        }
+
+        private static string PublicMirror(string url, bool isBase)
+        {
+            Uri uri;
+            if (string.IsNullOrEmpty(url) || Regex.IsMatch(url, @"[\\#?\x00-\x20\x7f]")
+                || !Uri.TryCreate(url, UriKind.Absolute, out uri)
+                || uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443
+                || uri.HostNameType != UriHostNameType.Dns || !string.IsNullOrEmpty(uri.UserInfo))
+                throw new InvalidDataException("Invalid public HTTPS mirror URL.");
+            string host = uri.Host;
+            var hostPattern = @"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$";
+            if (!Regex.IsMatch(host, hostPattern) || host.StartsWith("localhost.", StringComparison.Ordinal)
+                || Regex.IsMatch(host, @"\.(localhost|local|internal|lan|home|corp|onion)$"))
+                throw new InvalidDataException("Invalid public HTTPS mirror host.");
+            // Check the raw path before Uri normalizes dot segments.
+            int authority = url.IndexOf("://", StringComparison.Ordinal) + 3;
+            int slash = url.IndexOf('/', authority);
+            if (url.Substring(authority, (slash < 0 ? url.Length : slash) - authority).Contains("@"))
+                throw new InvalidDataException("Invalid public HTTPS mirror authority.");
+            if ((slash < 0 || slash + 1 == url.Length) && !isBase)
+                throw new InvalidDataException("Mirror URL must point to a file.");
+            string path = slash < 0 ? "" : url.Substring(slash + 1);
+            if (isBase) path = path.TrimEnd('/');
+            if (path.Length > 0)
+            {
+                foreach (string piece in path.Split('/'))
+                {
+                    string decoded = Uri.UnescapeDataString(piece);
+                    if (decoded.Length == 0 || decoded == "." || decoded == ".."
+                        || Regex.IsMatch(decoded, @"[/\\%\x00-\x1f\x7f]"))
+                        throw new InvalidDataException("Invalid mirror URL path.");
+                }
+            }
+            return isBase ? url.TrimEnd('/') : url;
+        }
+
+        internal static async Task<HttpResponseMessage> SendPublicAsync(HttpClient client,
+            HttpRequestMessage request, HttpCompletionOption completion, CancellationToken ct)
+        {
+            Uri origin = request.RequestUri;
+            Uri target = origin;
+            for (int hop = 0; hop <= 8; hop++)
+            {
+                using (var current = new HttpRequestMessage(request.Method, target))
+                {
+                    foreach (var header in request.Headers)
+                        current.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    var response = await client.SendAsync(current, completion, ct).ConfigureAwait(false);
+                    int status = (int)response.StatusCode;
+                    if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
+                        return response;
+                    using (response)
+                    {
+                        Uri location = response.Headers.Location;
+                        if (location == null) throw new InvalidDataException("Missing download redirect location.");
+                        target = new Uri(target, location);
+                        if (!(origin.IsLoopback && target.IsLoopback && target.Scheme == origin.Scheme &&
+                              target.Authority == origin.Authority))
+                        {
+                            if (!string.IsNullOrEmpty(target.UserInfo) || !string.IsNullOrEmpty(target.Fragment))
+                                throw new InvalidDataException("Unsafe download redirect.");
+                            // Signed public CDN query parameters are not catalog URLs or diagnostics.
+                            PublicMirror(target.GetLeftPart(UriPartial.Path), false);
+                        }
+                    }
+                }
+            }
+            throw new IOException("Too many download redirects.");
+        }
+
+        private static void ReadMirrors(AssetPart part, Dictionary<string, object> data, string key,
+            List<Tuple<int, int, string, string>> routes)
+        {
+            object raw;
+            if (data == null || !data.TryGetValue(key, out raw)) return;
+            var rows = raw as IList;
+            if (rows == null || rows.Count > 16) throw new InvalidDataException("Invalid mirror list.");
+            bool basis = key == "mirror_bases";
+            string field = basis ? "base_url" : "url";
+            foreach (object row in rows)
+            {
+                var entry = row as Dictionary<string, object>;
+                if (entry == null) throw new InvalidDataException("Invalid mirror record.");
+                foreach (string name in entry.Keys)
+                    if (name != "id" && name != field && name != "region" && name != "priority")
+                        throw new InvalidDataException("Invalid mirror record field.");
+                string id = GetString(entry, "id");
+                string region = entry.ContainsKey("region") ? GetString(entry, "region") : "global";
+                object priority;
+                if (!entry.TryGetValue("priority", out priority)) priority = 100;
+                if (!Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,31}$") || !Regex.IsMatch(region, "^[a-zA-Z0-9-]{1,16}$")
+                    || !(priority is int) || (int)priority < 0 || (int)priority > 1000)
+                    throw new InvalidDataException("Invalid mirror metadata.");
+                string url = PublicMirror(GetString(entry, field), basis);
+                string host = new Uri(url).Host;
+                if ((id == "modelscope" && host != "modelscope.cn" && !host.EndsWith(".modelscope.cn", StringComparison.Ordinal))
+                    || (id == "github-release" && host != "github.com"))
+                    throw new InvalidDataException("Mirror provider does not match its public host.");
+                if (basis) url = PublicMirror(url + "/" + Uri.EscapeDataString(part.Name), false);
+                routes.Add(Tuple.Create(MirrorTier(id), (int)priority, url, id));
+            }
+        }
+
+        private static AssetPart MakePart(string name, long bytes, string sha, string version,
+            string manifestBaseOverride, Dictionary<string, object> asset, Dictionary<string, object> meta,
+            Dictionary<string, object> catalog)
+        {
+            var part = new AssetPart { Name = name, Bytes = bytes, Sha256 = sha,
+                                       Url = AssetUrl(version, name, manifestBaseOverride) };
+            var routes = new List<Tuple<int, int, string, string>>();
+            ReadMirrors(part, asset, "mirrors", routes);
+            ReadMirrors(part, asset, "mirror_bases", routes);
+            ReadMirrors(part, meta, "mirror_bases", routes);
+            if (!Object.ReferenceEquals(catalog, meta)) ReadMirrors(part, catalog, "mirror_bases", routes);
+            // Stable ordering preserves explicit asset entries on equal priority.
+            foreach (var route in System.Linq.Enumerable.ThenBy(
+                System.Linq.Enumerable.OrderBy(routes, x => x.Item1), x => x.Item2))
+            {
+                if (part.MirrorIds.ContainsKey(route.Item3)) continue;
+                part.MirrorUrls.Add(route.Item3);
+                part.MirrorIds.Add(route.Item3, route.Item4);
+            }
+            return part;
+        }
+
+        public static string RouteLabel(string url, AssetPart part = null)
+        {
+            string id;
+            if (part != null && url != null && part.MirrorIds.TryGetValue(url, out id))
+            {
+                if (id == "modelscope") return "ModelScope";
+                if (id == "r2") return "Cloudflare R2";
+            }
+            Uri uri;
+            if (Uri.TryCreate(url, UriKind.Absolute, out uri))
+            {
+                if (uri.Host == "modelscope.cn" || uri.Host.EndsWith(".modelscope.cn")) return "ModelScope";
+                if (uri.Host.EndsWith(".r2.dev") || uri.Host.EndsWith(".r2.cloudflarestorage.com")) return "Cloudflare R2";
+            }
             string lower = (url ?? "").ToLowerInvariant();
             if (lower.Contains("gitproxy")) return "GitProxy";
             if (lower.Contains("gh-proxy")) return "GH-Proxy";
@@ -157,12 +333,14 @@ namespace VwaOnlineInstaller
 
             Task<PortableVariantPlan> fullTask = TryFetchVariantAsync(client, version, "full", routeSource, manifestBaseOverride, releaseAssets, ct);
             Task<PortableVariantPlan> jpnTask = TryFetchVariantAsync(client, version, "jpn", routeSource, manifestBaseOverride, releaseAssets, ct);
-            await Task.WhenAll(fullTask, jpnTask).ConfigureAwait(false);
+            Task<PortableVariantPlan> coreTask = TryFetchVariantAsync(client, version, "core", routeSource, manifestBaseOverride, releaseAssets, ct);
+            await Task.WhenAll(fullTask, jpnTask, coreTask).ConfigureAwait(false);
             info.FullPlan = fullTask.Result;
             info.JpnPlan = jpnTask.Result;
+            info.CorePlan = coreTask.Result;
 
-            if (info.FullPlan == null && info.JpnPlan == null)
-                throw new InvalidOperationException("No valid Full or JPN portable metadata found for v" + version + ".");
+            if (info.FullPlan == null && info.JpnPlan == null && info.CorePlan == null)
+                throw new InvalidOperationException("No valid Core, JPN or Full portable metadata found for v" + version + ".");
 
             return info;
         }
@@ -172,18 +350,20 @@ namespace VwaOnlineInstaller
             string manifestBaseOverride, Dictionary<string, object> releaseAssets, CancellationToken ct)
         {
             bool local = !string.IsNullOrEmpty(manifestBaseOverride);
-            string metaName = "portable-metadata-" + variant + ".json";
-            Dictionary<string, object> meta = null;
+            string metaName = MigrationRules.VariantMetadata(variant);
+            var meta = ExtractVariantFromInventory(releaseAssets, variant);
+            if (meta != null)
+            {
+                try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets); }
+                catch (InvalidDataException) { }
+            }
             try
             {
-                meta = await FetchJsonAsync(client, AssetUrl(version, metaName, manifestBaseOverride), routeSource, local, ct).ConfigureAwait(false);
+                meta = await FetchJsonAsync(client, AssetUrl(version, metaName, manifestBaseOverride),
+                    routeSource, local, ct).ConfigureAwait(false);
+                return meta == null ? null : ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets);
             }
-            catch (Exception)
-            {
-                meta = ExtractVariantFromInventory(releaseAssets, variant);
-            }
-            if (meta == null) return null;
-            try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride); }
+            catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); return null; }
             catch (Exception) { return null; }
         }
 
@@ -204,8 +384,14 @@ namespace VwaOnlineInstaller
         }
 
         public static PortableVariantPlan ParseVariantPlan(
-            Dictionary<string, object> meta, string version, string variant, string manifestBaseOverride)
+            Dictionary<string, object> meta, string version, string variant, string manifestBaseOverride,
+            Dictionary<string, object> catalog = null)
         {
+            string declared = GetString(meta, "variant");
+            string declaredVersion = GetString(meta, MigrationRules.VersionKey);
+            if (!MigrationRules.KnownVariant(variant) || (!string.IsNullOrEmpty(declared) && declared != variant) ||
+                (!string.IsNullOrEmpty(declaredVersion) && declaredVersion.TrimStart('v', 'V') != version))
+                throw new InvalidDataException("Portable release metadata does not match the selected edition or version.");
             object rawArch;
             if (!meta.TryGetValue("archive", out rawArch) || !(rawArch is Dictionary<string, object>))
                 throw new InvalidDataException("Missing archive metadata.");
@@ -213,7 +399,7 @@ namespace VwaOnlineInstaller
             string archName = GetString(arch, "name");
             long totalBytes = GetLong(arch, "bytes");
             string archSha = GetString(arch, "sha256").ToLowerInvariant();
-            if (!archName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || totalBytes <= 0 || !Sha256Regex.IsMatch(archSha))
+            if (!SafeAssetName(archName) || !archName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || totalBytes <= 0 || !Sha256Regex.IsMatch(archSha))
                 throw new InvalidDataException("Invalid archive metadata.");
 
             var plan = new PortableVariantPlan
@@ -226,27 +412,22 @@ namespace VwaOnlineInstaller
             };
 
             object rawParts;
+            var partNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (meta.TryGetValue("parts", out rawParts) && rawParts is IEnumerable && !(rawParts is string))
             {
                 long sum = 0;
                 foreach (object item in (IEnumerable)rawParts)
                 {
                     var d = item as Dictionary<string, object>;
-                    if (d == null) continue;
+                    if (d == null) throw new InvalidDataException("Invalid part metadata.");
                     string pName = GetString(d, "name");
                     long pBytes = GetLong(d, "bytes");
                     string pSha = GetString(d, "sha256").ToLowerInvariant();
-                    if (string.IsNullOrEmpty(pName) || pName.Contains("/") || pName.Contains("\\") || pName.Contains("..")
-                        || pBytes <= 0 || !Sha256Regex.IsMatch(pSha))
-                        throw new InvalidDataException("Invalid part metadata: " + pName);
+                    if (!SafeAssetName(pName) || pBytes <= 0 || !Sha256Regex.IsMatch(pSha)
+                        || !partNames.Add(pName) || pBytes > totalBytes - sum)
+                        throw new InvalidDataException("Invalid part metadata.");
                     sum += pBytes;
-                    plan.Parts.Add(new AssetPart
-                    {
-                        Name = pName,
-                        Bytes = pBytes,
-                        Sha256 = pSha,
-                        Url = AssetUrl(version, pName, manifestBaseOverride)
-                    });
+                    plan.Parts.Add(MakePart(pName, pBytes, pSha, version, manifestBaseOverride, d, meta, catalog));
                 }
                 if (plan.Parts.Count > 0 && sum != totalBytes)
                     throw new InvalidDataException("Part byte sum does not match archive total bytes.");
@@ -254,15 +435,16 @@ namespace VwaOnlineInstaller
 
             if (plan.Parts.Count == 0)
             {
-                plan.Parts.Add(new AssetPart
-                {
-                    Name = archName,
-                    Bytes = totalBytes,
-                    Sha256 = archSha,
-                    Url = AssetUrl(version, archName, manifestBaseOverride)
-                });
+                plan.Parts.Add(MakePart(archName, totalBytes, archSha, version, manifestBaseOverride, arch, meta, catalog));
             }
             return plan;
+        }
+
+        private static bool SafeAssetName(string name)
+        {
+            return !string.IsNullOrWhiteSpace(name) && name != "." && name != ".."
+                && !name.EndsWith(".") && !name.EndsWith(" ")
+                && !Regex.IsMatch(name, @"[<>:""/\\|?*\x00-\x1f\x7f]");
         }
 
         private static async Task<Dictionary<string, object>> FetchJsonAsync(
@@ -281,7 +463,7 @@ namespace VwaOnlineInstaller
                         using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                         {
                             cts.CancelAfter(TimeSpan.FromSeconds(18));
-                            using (HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
+                            using (HttpResponseMessage resp = await SendPublicAsync(client, req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
                             {
                                 resp.EnsureSuccessStatusCode();
                                 string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);

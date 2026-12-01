@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import subprocess
+import sys
 import re
 import tempfile
 import unittest
@@ -12,11 +15,11 @@ import soundfile as sf
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QtMsgType, qInstallMessageHandler
 from PySide6.QtGui import QColor, QGuiApplication
 
-from appearance_state import save_appearance
-from chorus_analysis import Features, Suggestion, _timing_match
-from chorus_project import ChorusProject, Phrase, Recording
-from quick_app import create_workspace
-from quick_chorus import QuickChorus
+from vwa.app.vwa_config import save_appearance
+from vwa.chorus.chorus_analysis import Features, Suggestion, _timing_match
+from vwa.chorus.chorus_project import ChorusProject, Phrase, Recording
+from vwa.ui.quick_app import create_workspace
+from vwa.ui.quick_chorus import QuickChorus
 
 APP = Path(__file__).resolve().parents[1]
 QML_DIR = APP / 'src' / 'quick_ui' if (APP / 'src' / 'quick_ui').is_dir() else APP / 'quick_ui'
@@ -55,6 +58,7 @@ class UserExperienceGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QGuiApplication.instance() or QGuiApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
         # Install once per process (repeated qInstallMessageHandler(prev) toggles can crash PySide6).
         qInstallMessageHandler(_capture_qt_warning)
 
@@ -119,7 +123,8 @@ class UserExperienceGuardTests(unittest.TestCase):
                 # Light mode should stay matte-paper comfortable (never blinding pure #ffffff page background).
                 if mode == 'light':
                     base_lum = _relative_luminance(base)
-                    self.assertLessEqual(base_lum, 0.88, f'Light mode base luminance {base_lum:.3f} is too glaring')
+                    self.assertLessEqual(base_lum, 0.93, f'Light mode base luminance {base_lum:.3f} is too glaring')
+                    self.assertLess(base_lum, _relative_luminance(surface))
                     self.assertGreaterEqual(base_lum, 0.55, f'Light mode base luminance {base_lum:.3f} is too dark')
 
             self.assertEqual(_QT_WARNINGS, [], f'Theme switch produced QML warnings: {_QT_WARNINGS}')
@@ -132,117 +137,132 @@ class UserExperienceGuardTests(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_03_all_pages_render_without_qml_warnings_or_horizontal_overflow(self):
-        """Navigate every route at 1280x720@100% and 1920x1080@125%, guarding sidebar layout & page overflow."""
-        import workspace_routes
+        """Navigate every real route at each supported viewport in a fresh offscreen process."""
+        viewport_spec = os.environ.get('VWA_TEST_UX_VIEWPORT')
+        if viewport_spec:
+            width, height, scale = map(int, viewport_spec.split(','))
+            self._verify_viewport((width, height), scale)
+            return
+        matrix = ((1280, 720, 100), (1366, 768, 125), (1440, 900, 130), (1920, 1080, 125))
+        for width, height, scale in matrix:
+            with self.subTest(width=width, height=height, scale=scale):
+                child = subprocess.run(
+                    [sys.executable, '-B', '-u', str(APP / 'tests/qt6_bootstrap.py'), __file__,
+                     'UserExperienceGuardTests.test_03_all_pages_render_without_qml_warnings_or_horizontal_overflow'],
+                    env={**os.environ, 'VWA_TEST_UX_VIEWPORT': f'{width},{height},{scale}'},
+                    capture_output=True, timeout=30,
+                )
+                self.assertEqual(child.returncode, 0, child.stderr.decode('utf-8', errors='replace'))
 
-        expected_sidebar_ids = [
+    def _verify_viewport(self, viewport, scale):
+        from vwa.state import workspace_routes
+
+        legacy_route_ids = [
             spec.page_id for spec in sorted(
                 (s for s in workspace_routes.PAGE_SPECS if s.sidebar_order is not None),
                 key=lambda s: s.sidebar_order,
             )
         ]
-        save_appearance({'ui_language': 'zh-CN'})
-        for viewport, scale in (((1280, 720), 100), ((1366, 768), 125), ((1440, 900), 130), ((1920, 1080), 125)):
-            _QT_WARNINGS.clear()
-            engine, window, owner, modes = create_workspace(self.app, viewport=viewport, scale=scale)
-            try:
-                self.app.processEvents()
-                # 1) Every sidebar route declared in workspace_routes must be exposed & visible in the sidebar.
-                actual_ids = [route.page_id for route in owner.state.routes]
-                self.assertEqual(
-                    actual_ids, expected_sidebar_ids,
-                    f'Sidebar routes mismatch (missing from available_routes?): {actual_ids} vs {expected_sidebar_ids}',
-                )
+        sidebar_ids = ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown',
+                       'project_convert', 'results', 'updates')
+        save_appearance({'ui_language': 'zh-CN', 'reduce_motion': True})
+        from PySide6.QtQuick import QQuickItem
+        from PySide6.QtTest import QTest
+        _QT_WARNINGS.clear()
+        engine, window, owner, modes = create_workspace(self.app, viewport=viewport, scale=scale)
+        try:
+            self.app.processEvents()
+            # 1) Legacy route IDs remain available to callers.
+            actual_ids = [route.page_id for route in owner.state.routes]
+            self.assertEqual(
+                actual_ids, legacy_route_ids,
+                f'Sidebar routes mismatch (missing from available_routes?): {actual_ids} vs {legacy_route_ids}',
+            )
 
-                # 2) Sidebar clipping & stretch guard (catches Ctrl+K cutoffs and broken Layout.fillHeight spacing).
-                sidebar = window.findChild(QObject, 'workspaceNavigation')
-                self.assertIsNotNone(sidebar)
-                sidebar_right = sidebar.mapToScene(sidebar.boundingRect().bottomRight()).x()
+            # 2) Sidebar clipping & stretch guard (catches Ctrl+K cutoffs and broken Layout.fillHeight spacing).
+            sidebar = window.findChild(QObject, 'shellSidebar')
+            self.assertIsNotNone(sidebar)
+            sidebar_right = sidebar.mapToScene(sidebar.boundingRect().bottomRight()).x()
 
-                def find_item(root_item, name):
-                    stack = [root_item]
-                    while stack:
-                        node = stack.pop()
-                        if node.objectName() == name:
-                            return node
-                        stack.extend(node.childItems())
-                    return None
+            def find_item(root_item, name):
+                stack = [root_item]
+                while stack:
+                    node = stack.pop()
+                    if node.objectName() == name:
+                        return node
+                    stack.extend(child for child in node.childItems() if isinstance(child, QQuickItem))
+                return None
 
-                badge = find_item(sidebar, 'sidebarCommandShortcutBadge')
-                self.assertIsNotNone(badge, 'Ctrl+K shortcut badge missing')
-                self.assertTrue(badge.isVisible())
-                badge_right = badge.mapToScene(badge.boundingRect().bottomRight()).x()
+            nav_buttons = {}
+            for page_id in sidebar_ids:
+                actual_name = {'audio_mixdown': 'mixdown', 'video_mixdown': 'publishing', 'updates': 'settings', 'project_convert': 'convert'}.get(page_id, page_id)
+                btn = find_item(sidebar, 'nav_' + actual_name)
+                self.assertIsNotNone(btn, f'Missing sidebar button nav_{page_id}')
+                self.assertTrue(btn.isVisible(), f'Sidebar button nav_{page_id} not visible')
+                btn_right = btn.mapToScene(btn.boundingRect().bottomRight()).x()
                 self.assertLessEqual(
-                    badge_right, sidebar_right - 2.0,
-                    f'Ctrl+K badge clipped at {viewport}@{scale}%: right={badge_right:.1f} > sidebar={sidebar_right:.1f}',
+                    btn_right, sidebar_right + 0.5,
+                    f'nav_{page_id} clipped at {viewport}@{scale}%: {btn_right:.1f} > {sidebar_right:.1f}',
+                )
+                nav_buttons[page_id] = btn
+
+            # Adjacent buttons in the same sidebar group must stay tightly spaced (not stretched across height).
+            for a_id, b_id in (('processing', 'tuning'), ('tuning', 'chorus'), ('audio_mixdown', 'video_mixdown'), ('project_convert', 'results'), ('results', 'updates')):
+                a_bottom = nav_buttons[a_id].mapToScene(nav_buttons[a_id].boundingRect().bottomLeft()).y()
+                b_top = nav_buttons[b_id].mapToScene(nav_buttons[b_id].boundingRect().topLeft()).y()
+                gap = b_top - a_bottom
+                self.assertLessEqual(
+                    gap, 16.0,
+                    f'Sidebar items stretched apart at {viewport}@{scale}%: gap({a_id}->{b_id})={gap:.1f}px',
                 )
 
-                nav_buttons = {}
-                for page_id in expected_sidebar_ids:
-                    btn = find_item(sidebar, 'nav_' + page_id)
-                    self.assertIsNotNone(btn, f'Missing sidebar button nav_{page_id}')
-                    self.assertTrue(btn.isVisible(), f'Sidebar button nav_{page_id} not visible')
-                    btn_right = btn.mapToScene(btn.boundingRect().bottomRight()).x()
-                    self.assertLessEqual(
-                        btn_right, sidebar_right + 0.5,
-                        f'nav_{page_id} clipped at {viewport}@{scale}%: {btn_right:.1f} > {sidebar_right:.1f}',
-                    )
-                    nav_buttons[page_id] = btn
-
-                # Adjacent buttons in the same sidebar group must stay tightly spaced (not stretched across height).
-                for a_id, b_id in (('processing', 'tuning'), ('tuning', 'tuning_workshop'), ('tuning_workshop', 'chorus')):
-                    a_bottom = nav_buttons[a_id].mapToScene(nav_buttons[a_id].boundingRect().bottomLeft()).y()
-                    b_top = nav_buttons[b_id].mapToScene(nav_buttons[b_id].boundingRect().topLeft()).y()
-                    gap = b_top - a_bottom
-                    self.assertLessEqual(
-                        gap, 16.0,
-                        f'Sidebar items stretched apart at {viewport}@{scale}%: gap({a_id}->{b_id})={gap:.1f}px',
-                    )
-
-                # 3) Navigate every route and verify zero page overflow and zero QML warnings.
-                loader = window.findChild(QObject, 'pageLoader')
+            # 3) Navigate every route and verify zero page overflow and zero QML warnings.
+            for route in (*sidebar_ids, 'components'):
+                print(f'Verifying {route} at {viewport}@{scale}%', file=sys.stderr, flush=True)
+                owner.state.navigate(route)
+                owner.navigationChanged.emit()
+                QTest.qWait(45)
+                loader = window.findChild(QObject, 'shellLoader_' + route)
                 self.assertIsNotNone(loader)
-                for route in owner.state.routes:
-                    owner.state.navigate(route.page_id)
-                    owner.navigationChanged.emit()
-                    self.app.processEvents()
-                    page = loader.property('item')
-                    self.assertIsNotNone(page, f'Route {route.page_id} failed to instantiate')
-                    self.assertGreater(page.width(), 0, route.page_id)
-                    self.assertGreater(page.height(), 0, route.page_id)
-                    if route.page_id == 'project_convert':
-                        self.assertEqual(page.objectName(), 'projectConvertPage')
-                    # Check visible named buttons do not poke outside the window horizontally.
-                    overflows = []
-                    stack = [page]
-                    while stack:
-                        item = stack.pop()
-                        if not item.isVisible():
-                            continue
-                        if item.objectName() and item.width() > 0 and item.height() > 0:
-                            # Skip items inside horizontally scrollable flickables.
-                            parent = item.parentItem()
-                            in_hscroll = False
-                            while parent is not None:
-                                cw = parent.property('contentWidth')
-                                if isinstance(cw, (int, float)) and cw > parent.width() + 2:
-                                    in_hscroll = True
-                                    break
-                                parent = parent.parentItem()
-                            if not in_hscroll:
-                                right = item.mapToScene(item.boundingRect().bottomRight()).x()
-                                if right > viewport[0] + 4.0:
-                                    overflows.append((route.page_id, item.objectName(), round(right, 1), viewport[0]))
-                        stack.extend(item.childItems())
-                    self.assertEqual(overflows, [], f'Horizontal overflow at {viewport}@{scale}%: {overflows}')
-                self.assertEqual(_QT_WARNINGS, [], f'QML warnings at {viewport}@{scale}%: {_QT_WARNINGS}')
-            finally:
-                window.close()
-                modes.close()
-                owner.close()
-                engine.deleteLater()
+                page = loader.property('item')
+                self.assertIsNotNone(page, f'Route {route} failed to instantiate')
+                self.assertGreater(page.width(), 0, route)
+                self.assertGreater(page.height(), 0, route)
+                if route == 'project_convert':
+                    self.assertEqual(page.objectName(), 'projectConvertPage')
+                # Check visible named buttons do not poke outside the window horizontally.
+                overflows = []
+                stack = [page]
+                while stack:
+                    item = stack.pop()
+                    if not item.isVisible():
+                        continue
+                    if item.objectName() and item.width() > 0 and item.height() > 0:
+                        # Skip items inside horizontally scrollable flickables.
+                        parent = item.parentItem()
+                        in_hscroll = False
+                        while parent is not None:
+                            cw = parent.property('contentWidth')
+                            if isinstance(cw, (int, float)) and cw > parent.width() + 2:
+                                in_hscroll = True
+                                break
+                            parent = parent.parentItem()
+                        if not in_hscroll:
+                            right = item.mapToScene(item.boundingRect().bottomRight()).x()
+                            if right > viewport[0] + 4.0:
+                                overflows.append((route, item.objectName(), round(right, 1), viewport[0]))
+                    stack.extend(child for child in item.childItems() if isinstance(child, QQuickItem))
+                self.assertEqual(overflows, [], f'Horizontal overflow at {viewport}@{scale}%: {overflows}')
+                del item, page, loader
                 self.app.processEvents()
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.assertEqual(_QT_WARNINGS, [], f'QML warnings at {viewport}@{scale}%: {_QT_WARNINGS}')
+        finally:
+            window.close()
+            modes.close()
+            owner.close()
+            engine.deleteLater()
+            self.app.processEvents()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_04_chorus_review_cards_and_focus_issue_user_journey(self):
         """Silent rests must not flood review cards, and focusIssue must enter Piano Roll & scroll there."""

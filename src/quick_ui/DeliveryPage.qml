@@ -1,0 +1,614 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import "core"
+
+Item {
+    id: page
+    objectName: "deliveryPage"
+    required property QtObject theme
+    required property QtObject controller
+    readonly property var draft: controller ? controller.view : ({})
+    readonly property bool busy: !!draft.busy
+    readonly property bool hasVideo: !!draft.video_path
+    readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy
+    readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
+    readonly property var formats: ["MP4", "MKV", "MOV"]
+    readonly property var audio: (draft.audio_options || []).concat(
+        draft.mix_audio_path && !(draft.audio_options || []).some(row => row.value === draft.mix_audio_path)
+        ? [{value: draft.mix_audio_path, label: fileName(draft.mix_audio_path)}] : [])
+    readonly property real offset: draft.offset_ms || 0
+
+    function fileName(path) { return String(path || "").split(/[\\/]/).pop() }
+    function fileUrl(path) {
+        const value = String(path || "").replace(/\\/g, "/")
+        if (!value) return ""
+        return (value.startsWith("//") ? "file:" : (value.startsWith("/") ? "file://" : "file:///"))
+            + value.split("/").map(encodeURIComponent).join("/").replace(/%3A/i, ":")
+    }
+    function addTag() {
+        const label = tagInput.text.trim().replace(/^#+/, "").trim()
+        if (label) {
+            controller.edit("tags", (draft.tags || []).concat([label]))
+            tagInput.clear()
+        }
+    }
+    function insertCredits(template) {
+        const description = staff.text.trim()
+        controller.edit("description", description ? description + "\n\n" + template : template)
+    }
+    onVisibleChanged: if (visible && controller) controller.inspect()
+    Component.onCompleted: if (visible) controller.inspect()
+
+    component Caption: Label {
+        id: caption
+        property string fullPath: ""
+        font.pixelSize: 12
+        HoverHandler { id: captionHover; enabled: caption.truncated || !!caption.fullPath }
+        ToolTip.visible: captionHover.hovered && !!ToolTip.text
+        ToolTip.delay: 500
+        ToolTip.text: fullPath || text
+        color: page.theme.muted
+        textFormat: Text.PlainText
+    }
+    component Heading: Label {
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
+        color: page.theme.text
+    }
+    component Action: UiButton {
+        theme: page.theme
+        explainTruncation: true
+        helpText: leadingGlyph || trailingGlyph || glyph ? text : ""
+    }
+    component MediaDrop: DropArea {
+        required property string purpose
+        keys: ["text/uri-list"]
+        enabled: !page.busy
+        onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropMedia(purpose, drag.urls)
+        onDropped: event => {
+            if (event.hasUrls && page.controller.canDropMedia(purpose, event.urls)) {
+                page.controller.pick(purpose, event.urls[0])
+                event.acceptProposedAction()
+            }
+        }
+    }
+    component Panel: UiCard {
+        theme: page.theme
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 20; anchors.rightMargin: 20
+                spacing: 12
+                Label {
+                    text: qsTr("交付")
+                    font.pixelSize: 18
+                    font.bold: true
+                    color: page.theme.text
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: qsTr("对齐成品混音与原视频，整理发布资料。")
+                }
+            }
+        }
+        UiDivider { theme: page.theme; Layout.fillWidth: true }
+        RowLayout {
+            Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.margins: 16
+            spacing: 16
+            Panel {
+                objectName: "deliveryVideoPanel"
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+                    Heading { text: qsTr("音视频对齐与合成") }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    ScrollView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        clip: true
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 12
+                            Heading { text: qsTr("成品混音音频") }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: audioSelector.implicitHeight + 18
+                                color: audioDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                                border.color: audioDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                radius: page.theme.radiusMd
+                                MediaDrop {
+                                    id: audioDrop
+                                    objectName: "deliveryAudioDrop"
+                                    anchors.fill: parent
+                                    purpose: "mix_audio_path"
+                                }
+                                RowLayout {
+                                    id: audioSelector
+                                    anchors.fill: parent; anchors.margins: 9
+                                    UiComboBox {
+                                        objectName: "deliveryMixAudio"
+                                        theme: page.theme
+                                        Layout.fillWidth: true
+                                        model: page.audio
+                                        currentIndex: page.audio.findIndex(row => row.value === page.draft.mix_audio_path)
+                                        displayText: currentIndex < 0 ? qsTr("拖入或选择成品混音") : currentText
+                                        ToolTip.visible: (hovered || visualFocus) && !!ToolTip.text
+                                        ToolTip.delay: 500
+                                        ToolTip.text: page.draft.mix_audio_path || qsTr("可从桌面或产物栏拖入音频。")
+                                        enabled: !page.busy && count > 0
+                                        onActivated: page.controller.pick("mix_audio_path", page.fileUrl(currentValue))
+                                    }
+                                    Action {
+                                        text: qsTr("选择本地音频…")
+                                        enabled: !page.busy
+                                        onClicked: audioFile.open()
+                                    }
+                                }
+                            }
+
+                            Heading { text: qsTr("原 PV 视频") }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 105
+                                radius: page.theme.radiusMd
+                                color: videoDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                                border.color: videoDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                MediaDrop {
+                                    id: videoDrop
+                                    anchors.fill: parent
+                                    purpose: "video_path"
+                                }
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 3
+                                    Action {
+                                        Layout.fillWidth: true
+                                        quiet: true; leadingGlyph: "nav_video"
+                                        text: page.hasVideo ? page.fileName(page.draft.video_path) : qsTr("拖入原视频，或点此选择")
+                                        helpText: page.draft.video_path || qsTr("可从桌面或产物栏拖入原视频。")
+                                        enabled: !page.busy
+                                        onClicked: videoFile.open()
+                                    }
+                                    Caption {
+                                        readonly property var info: page.draft.video_info || ({})
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: info.duration ? (info.width && info.height ? info.width + " x " + info.height + " · " : "")
+                                            + (info.fps ? info.fps + " fps · " : "") + info.duration.toFixed(1) + " s"
+                                            : page.formats.join(" / ")
+                                    }
+                                    Action {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        quiet: true
+                                        text: qsTr("复用准备阶段原视频")
+                                        visible: !!page.draft.prepared_video
+                                        enabled: !page.busy && page.draft.video_path !== page.draft.prepared_video
+                                        onClicked: page.controller.pick("video_path", page.fileUrl(page.draft.prepared_video))
+                                    }
+                                }
+                            }
+
+                            Heading { text: qsTr("音画偏移对齐") }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                spacing: 6
+                                Action {
+                                    leadingGlyph: "sparkles"
+                                    text: qsTr("自动计算对齐")
+                                    enabled: page.canProcess
+                                    onClicked: page.controller.align()
+                                }
+                                Action {
+                                    text: "-10 ms"
+                                    helpText: qsTr("让混音提前 10 毫秒。")
+                                    enabled: !page.busy
+                                    onClicked: page.controller.edit("offset_ms", page.offset - 10)
+                                }
+                                UiTextField {
+                                    theme: page.theme
+                                    width: 75
+                                    text: page.offset.toString()
+                                    enabled: !page.busy
+                                    Accessible.name: qsTr("音画偏移（毫秒）")
+                                    hoverEnabled: true
+                                    ToolTip.visible: hovered || activeFocus
+                                    ToolTip.delay: 500
+                                    ToolTip.text: qsTr("正值延后混音，负值提前混音。")
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    font.family: page.theme.monoFont
+                                    validator: IntValidator { bottom: -3600000; top: 3600000 }
+                                    onEditingFinished: if (acceptableInput) page.controller.edit("offset_ms", Number(text))
+                                }
+                                Action {
+                                    text: "+10 ms"
+                                    helpText: qsTr("让混音延后 10 毫秒。")
+                                    enabled: !page.busy
+                                    onClicked: page.controller.edit("offset_ms", page.offset + 10)
+                                }
+                                Action {
+                                    leadingGlyph: "play"
+                                    text: qsTr("试看对齐片段 5 秒")
+                                    enabled: page.canProcess
+                                    onClicked: page.controller.preview()
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: qsTr("正值延后混音，负值提前混音。")
+                            }
+                            UiDivider { theme: page.theme; Layout.fillWidth: true }
+                            Heading { text: qsTr("视频封面") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Rectangle {
+                                    Layout.preferredWidth: 142; Layout.preferredHeight: 80
+                                    radius: page.theme.radiusMd
+                                    color: coverDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                                    border.color: coverDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                    clip: true
+                                    HoverHandler { id: coverHover }
+                                    ToolTip.visible: coverHover.hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: page.draft.cover_path || qsTr("可从桌面或产物栏拖入封面图片。")
+                                    MediaDrop {
+                                        id: coverDrop
+                                        objectName: "deliveryCoverDrop"
+                                        anchors.fill: parent
+                                        purpose: "cover_path"
+                                    }
+                                    UiIcon {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.top: parent.top; anchors.topMargin: 14
+                                        width: 24; height: 24
+                                        glyph: "nav_video"; tint: page.theme.muted
+                                        visible: !coverImage.source.toString()
+                                    }
+                                    Caption {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.bottom: parent.bottom; anchors.bottomMargin: 14
+                                        text: qsTr("拖入封面图片")
+                                        visible: !coverImage.source.toString()
+                                    }
+                                    Image {
+                                        id: coverImage
+                                        anchors.fill: parent
+                                        source: page.draft.cover_preview || page.fileUrl(page.draft.cover_path)
+                                        asynchronous: true
+                                        cache: false
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Action {
+                                        objectName: "deliveryOriginalCover"
+                                        text: qsTr("获取本家原始封面")
+                                        enabled: !!reference.text.trim() && !page.busy
+                                        onClicked: page.controller.fetchOriginalCover(reference.text)
+                                    }
+                                    Action {
+                                        text: qsTr("从原视频取帧")
+                                        enabled: page.hasVideo && !page.busy
+                                        onClicked: {
+                                            frameTime.value = 0
+                                            framePicker.open()
+                                            page.controller.frame(0, false)
+                                        }
+                                    }
+                                    Action {
+                                        text: qsTr("选择本地图片…")
+                                        enabled: !page.busy
+                                        onClicked: coverFile.open()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: implicitHeight
+                        spacing: 6
+                        Action {
+                            objectName: "deliveryExportMp4"
+                            leadingGlyph: "nav_video"
+                            text: qsTr("封装导出 MP4")
+                            enabled: page.canProcess
+                            primary: !page.draft.last_mp4_path
+                            onClicked: page.draft.job ? page.controller.export("") : outputFile.open()
+                        }
+                        Action {
+                            text: qsTr("用外部播放器检查")
+                            enabled: !!page.draft.last_mp4_path
+                            onClicked: page.controller.openResult(false)
+                        }
+                        Action {
+                            quiet: true; glyph: "folder"
+                            text: qsTr("打开输出目录")
+                            enabled: !!page.draft.last_mp4_path
+                            onClicked: page.controller.openResult(true)
+                        }
+                    }
+                }
+            }
+            Panel {
+                objectName: "deliveryPublicationPanel"
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+                    Heading { text: qsTr("发布资料包") }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    ScrollView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        clip: true
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 10
+                            Heading { text: qsTr("本家参考") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                UiTextField {
+                                    id: reference
+                                    objectName: "deliveryReference"
+                                    theme: page.theme
+                                    Layout.fillWidth: true
+                                    leadingGlyph: "link"
+                                    placeholderText: qsTr("粘贴本家 BV 号或链接")
+                                    text: page.draft.reference_bv || ""
+                                    onAccepted: readReference.clicked()
+                                }
+                                Action {
+                                    objectName: "deliveryPasteLink"
+                                    glyph: "clipboard"; text: qsTr("粘贴")
+                                    enabled: !page.busy && reference.canPaste
+                                    onClicked: reference.paste()
+                                }
+                                Action {
+                                    id: readReference
+                                    objectName: "deliveryReadReference"
+                                    text: quickTranslation.text("读取本家资料")
+                                    enabled: !!reference.text.trim() && !page.busy
+                                    onClicked: if (enabled) page.controller.readReference(reference.text)
+                                }
+                            }
+                            Heading { text: qsTr("目标平台") }
+                            UiSegmentedControl {
+                                objectName: "deliveryPlatforms"
+                                theme: page.theme
+                                labels: [qsTr("B站"), qsTr("小红书"), qsTr("通用")]
+                                currentIndex: Math.max(0, page.platforms.indexOf(page.draft.platform))
+                                onActivated: index => page.controller.edit("platform", page.platforms[index])
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; Layout.topMargin: 5
+                                Heading { text: qsTr("作品标题") }
+                                Item { Layout.fillWidth: true }
+                                Caption {
+                                    font.family: page.theme.monoFont
+                                    color: title.text.length > page.draft.title_limit ? page.theme.error : page.theme.muted
+                                    text: title.text.length + " / " + (page.draft.title_limit || 80) + qsTr(" 字")
+                                }
+                            }
+                            UiTextField {
+                                id: title
+                                objectName: "deliveryTitle"
+                                theme: page.theme
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("填写作品标题")
+                                text: page.draft.title || ""
+                                onTextEdited: page.controller.edit("title", text)
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Heading { text: qsTr("简介与 Staff") }
+                                Item { Layout.fillWidth: true }
+                                Action {
+                                    text: qsTr("插入常用模板")
+                                    trailingGlyph: "chevron_down"
+                                    onClicked: templates.open()
+                                    Menu {
+                                        id: templates
+                                        MenuItem {
+                                            text: qsTr("翻唱制作")
+                                            onTriggered: page.insertCredits(qsTr("原唱：\n作词 / 作曲：\n翻唱：\n混音：\n视频："))
+                                        }
+                                        MenuItem {
+                                            text: qsTr("虚拟歌手翻唱")
+                                            onTriggered: page.insertCredits(qsTr("原曲：\n演唱：\n调校：\n混音：\n视频："))
+                                        }
+                                    }
+                                }
+                            }
+                            ScrollView {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 145
+                                clip: true
+                                UiTextArea {
+                                    theme: page.theme
+                                    id: staff
+                                    objectName: "deliveryStaff"
+                                    text: page.draft.description || ""
+                                    placeholderText: qsTr("介绍作品，并写下参与制作的伙伴。")
+                                    wrapMode: TextEdit.Wrap
+                                    color: page.theme.text
+                                    placeholderTextColor: page.theme.muted
+                                    font.pixelSize: page.theme.fontBody
+                                    padding: 10
+                                    onTextChanged: if (activeFocus && text !== page.draft.description)
+                                        page.controller.edit("description", text)
+                                    background: Rectangle {
+                                        radius: page.theme.radiusMd
+                                        color: page.theme.bgRaised
+                                        border.width: staff.activeFocus ? 2 : 1
+                                        border.color: staff.activeFocus ? page.theme.accent : page.theme.line
+                                    }
+                                }
+                            }
+                            Heading { text: qsTr("标签") }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                visible: (page.draft.tags || []).length > 0
+                                spacing: 6
+                                Repeater {
+                                    model: page.draft.tags || []
+                                    delegate: Action {
+                                        required property string modelData
+                                        required property int index
+                                        leadingGlyph: "close"
+                                        text: modelData
+                                        implicitHeight: 27
+                                        Accessible.name: qsTr("移除标签") + " " + modelData
+                                        onClicked: page.controller.edit("tags", page.draft.tags.filter((_tag, i) => i !== index))
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                UiTextField {
+                                    id: tagInput
+                                    theme: page.theme
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("添加标签")
+                                    onAccepted: page.addTag()
+                                }
+                                Action {
+                                    leadingGlyph: "plus"; text: qsTr("添加标签")
+                                    enabled: !!tagInput.text.trim()
+                                    onClicked: page.addTag()
+                                }
+                            }
+                            UiCheckBox {
+                                theme: page.theme
+                                text: qsTr("自动附带 AI 歌声合成内容声明")
+                                checked: page.draft.ai_declaration !== false
+                                onToggled: page.controller.edit("ai_declaration", checked)
+                            }
+                        }
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Item { Layout.fillWidth: true }
+                        Action {
+                            leadingGlyph: "copy"; text: qsTr("一键复制全部文案")
+                            enabled: !!title.text.trim()
+                            onClicked: page.controller.copy()
+                        }
+                        Action {
+                            objectName: "deliveryBuildPack"
+                            text: qsTr("生成并打开发布包")
+                            primary: !!page.draft.last_mp4_path
+                            enabled: !page.busy && !!page.draft.job && !!page.draft.last_mp4_path
+                                && !!title.text.trim() && title.text.length <= page.draft.title_limit
+                            onClicked: page.controller.pack()
+                        }
+                    }
+                }
+            }
+        }
+        Caption {
+            objectName: "deliveryMessage"
+            Layout.fillWidth: true
+            Layout.leftMargin: 20; Layout.rightMargin: 20
+            Layout.bottomMargin: 10
+            visible: !!page.draft.message && !page.busy
+            text: page.draft.message || ""
+            wrapMode: Text.Wrap
+        }
+    }
+
+    UiDialog {
+        id: framePicker
+        theme: page.theme
+        title: qsTr("从原视频取帧")
+        width: 460
+        contentItem: ColumnLayout {
+            spacing: 12
+            Image {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 218
+                fillMode: Image.PreserveAspectFit
+                source: page.draft.cover_preview || ""
+                cache: false
+                asynchronous: true
+            }
+            UiSlider {
+                id: frameTime
+                theme: page.theme
+                Layout.fillWidth: true
+                fieldLabel: qsTr("取帧时间")
+                hoverEnabled: true
+                ToolTip.visible: hovered || activeFocus
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("拖动选择要用作封面的视频画面。")
+                from: 0
+                to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
+                stepSize: 0.01
+                valueText: value.toFixed(2) + " s"
+                onMoved: if (!pressed && framePicker.visible && !page.busy)
+                    page.controller.frame(value, false)
+                onPressedChanged: if (!pressed && framePicker.visible && !page.busy)
+                    page.controller.frame(value, false)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Action { text: qsTr("取消"); onClicked: framePicker.close() }
+                Action {
+                    text: qsTr("保存为封面")
+                    primary: true; enabled: !page.busy
+                    onClicked: { page.controller.frame(frameTime.value, true); framePicker.close() }
+                }
+            }
+        }
+    }
+    FileDialog {
+        id: videoFile
+        title: qsTr("选择原 PV 视频")
+        nameFilters: [qsTr("视频文件 (*.mp4 *.mkv *.mov)")]
+        onAccepted: page.controller.pick("video_path", selectedFile)
+    }
+    FileDialog {
+        id: audioFile
+        title: qsTr("选择本地音频")
+        nameFilters: [qsTr("音频文件 (*.wav *.flac *.mp3 *.m4a *.aac *.ogg)")]
+        onAccepted: page.controller.pick("mix_audio_path", selectedFile)
+    }
+    FileDialog {
+        id: coverFile
+        title: qsTr("选择封面图片")
+        nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp)")]
+        onAccepted: page.controller.pick("cover_path", selectedFile)
+    }
+    FileDialog {
+        id: outputFile
+        title: qsTr("封装导出 MP4")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "mp4"
+        nameFilters: ["MP4 (*.mp4)"]
+        onAccepted: page.controller.export(selectedFile)
+    }
+}

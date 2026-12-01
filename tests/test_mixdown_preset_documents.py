@@ -6,9 +6,9 @@ import unittest
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
-from mixdown_preset_documents import make_document, plan_application
-from preset_builtin_documents import builtin_documents, example_documents
-from preset_documents import PresetError
+from vwa.mixdown.mixdown_preset_documents import make_document, plan_application
+from vwa.state.preset_store import builtin_documents, example_documents
+from vwa.tuning.preset_documents import PresetError
 
 
 def snapshot():
@@ -21,6 +21,25 @@ def snapshot():
 
 
 class MixingPlans(unittest.TestCase):
+    def test_saved_track_effects_roundtrip_and_old_presets_keep_overrides(self):
+        from vwa.mixdown.mixdown_handoff_service import build_saved_preset_document
+        from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
+
+        source = MixdownWorkspaceState()
+        source.set_track_effect('instrumental', 'wet', .23)
+        source.set_track_effect('vocal-1', 'compression', True)
+        source.set_track_effect('vocal-1', 'threshold', -22.)
+        source.set_track('vocal-1', 'deess_enabled', True)
+        source.set_track_band('vocal-1', 2, {'gain_db': 3.})
+        document = build_saved_preset_document(source.preset_state(), 'Voice', include_width=False)
+        target = MixdownWorkspaceState()
+        plan = plan_application(document, target.preset_state(), include_tracks=True)
+        target.write_preset_state(plan['after'])
+        self.assertEqual(target.preset_state()['tracks'], source.preset_state()['tracks'])
+        self.assertEqual(target.preset_state()['backing_fx'], source.preset_state()['backing_fx'])
+        old = plan_application(builtin_documents()[0], target.preset_state())
+        self.assertEqual(old['after']['tracks'], target.preset_state()['tracks'])
+
     def test_save_appends_identity_and_retains_bypassed_values(self):
         payload = snapshot()['processing']
         first = make_document(payload, 'My mix')

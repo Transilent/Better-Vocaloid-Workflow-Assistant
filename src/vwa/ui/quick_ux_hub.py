@@ -1,0 +1,629 @@
+"""Qt UX hub for global MRU recent items and window-level smart file routing."""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Property, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QKeySequence
+
+from vwa.mixdown import audio_device_recovery as _audio_rec
+from vwa.app.i18n import tr
+from vwa.preparation.preparation_queue import PrepQueueStore
+from vwa.state import ui_state as recent_items
+from vwa.app import vwa_config
+from vwa.app.vwa_paths import ROOT
+
+_LOG = logging.getLogger(__name__)
+
+
+_SHORTCUTS = {
+    '全局': {
+        'spotlight': ('搜索歌曲与操作', 'Ctrl+K'),
+        'artifacts': ('显示或收起产物栏', 'Ctrl+B'),
+        'help': ('查看快捷键', 'F1', 'Ctrl+/'),
+        'nav_processing': ('去准备', 'Alt+1'),
+        'nav_tuning': ('去虚拟歌手调音', 'Alt+2'),
+        'nav_chorus': ('去人声修音', 'Alt+3'),
+        'nav_mixdown': ('去混音', 'Alt+4'),
+        'nav_delivery': ('去交付', 'Alt+5'),
+    },
+    '虚拟歌手调音': {
+        'tuning_open': ('打开虚拟歌手工程', 'Ctrl+O'),
+        'tuning_export': ('导出虚拟歌手工程', 'Ctrl+E'),
+        'tuning_lyrics': ('批量贴词', 'Ctrl+L'),
+        'tuning_find': ('搜索歌词', 'Ctrl+F'),
+        'tuning_select': ('指针', 'V', '1'),
+        'tuning_draw': ('画笔', 'B', '2'),
+        'tuning_erase': ('橡皮', 'E', '3'),
+        'tuning_undo': ('撤销', 'Ctrl+Z'),
+        'tuning_redo': ('重做', 'Ctrl+Y', 'Ctrl+Shift+Z'),
+        'tuning_delete': ('删除所选片段', 'Del'),
+        'tuning_parameters': ('显示或隐藏参数轨', 'P'),
+    },
+    '人声修音': {
+        'chorus_pitch': ('音高', 'Alt+Q'),
+        'chorus_timing': ('节奏', 'Alt+W'),
+        'chorus_gain': ('力度', 'Alt+E'),
+        'chorus_export': ('导出修后分轨 WAV', 'Ctrl+E'),
+        'chorus_save': ('保存修音工程', 'Ctrl+S'),
+        'chorus_tool_1': ('选择第一个工具', '1'),
+        'chorus_tool_2': ('选择第二个工具', '2'),
+        'chorus_tool_3': ('选择第三个工具', '3'),
+        'chorus_review': ('跳到下一处待核对', 'N'),
+        'chorus_loop': ('开启或关闭循环试听', 'L'),
+        'chorus_follow': ('跟随播放位置', 'F'),
+        'chorus_play': ('播放或暂停', 'Space'),
+        'chorus_find': ('搜索歌词', 'Ctrl+F'),
+        'chorus_delete': ('删除所选修改', 'Del', 'Backspace'),
+        'chorus_undo': ('撤销', 'Ctrl+Z'),
+        'chorus_redo': ('重做', 'Ctrl+Y', 'Ctrl+Shift+Z'),
+    },
+    '混音': {
+        'mix_eq': ('打开均衡器', 'Alt+1'),
+        'mix_dynamics': ('打开动态与去齿音', 'Alt+2'),
+        'mix_reverb': ('打开混响', 'Alt+3'),
+        'mix_alignment': ('打开波形对齐', 'Alt+4'),
+        'mix_play': ('播放或暂停', 'Space'),
+        'mix_undo': ('撤销', 'Ctrl+Z'),
+        'mix_export': ('导出混音 WAV', 'Ctrl+E'),
+    },
+}
+_SHORTCUT_DEFAULTS = {key: list(row[1:]) for entries in _SHORTCUTS.values() for key, row in entries.items()}
+_SHORTCUT_LABELS = {key: row[0] for entries in _SHORTCUTS.values() for key, row in entries.items()}
+_SHORTCUT_GROUP = {key: group for group, entries in _SHORTCUTS.items() for key in entries}
+_NAV_WITH_MIX_TABS = {'nav_processing', 'nav_tuning', 'nav_chorus', 'nav_mixdown'}
+_RESERVED_SHORTCUTS = {'Esc', 'Tab', 'Shift+Tab', 'Backtab', 'Alt+F4'}
+
+
+def _overlap(first, second):
+    a, b = _SHORTCUT_GROUP[first], _SHORTCUT_GROUP[second]
+    if ((a == '混音' and second in _NAV_WITH_MIX_TABS)
+            or (b == '混音' and first in _NAV_WITH_MIX_TABS)):
+        return False
+    return a == b or '全局' in (a, b)
+
+
+def _portable_key(value):
+    if not isinstance(value, str) or not value or len(value) > 48:
+        return ''
+    seq = QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText)
+    if seq.count() != 1 or seq[0].key() == Qt.Key.Key_unknown:
+        return ''
+    return seq.toString(QKeySequence.SequenceFormat.PortableText)
+
+
+def _to_local_path(value) -> str:
+    if isinstance(value, QUrl):
+        return value.toLocalFile() if value.isLocalFile() else ''
+    text = str(value or '').strip()
+    if text.startswith('file:///'):
+        return QUrl(text).toLocalFile()
+    return text
+
+
+class QuickUxHub(QObject):
+    recentChanged = Signal()
+    audioDevicesChanged = Signal()
+    prepQueueChanged = Signal()
+    shortcutsChanged = Signal()
+    shortcutRecordingChanged = Signal()
+
+    def __init__(self, bridge, *, root: Path = ROOT):
+        super().__init__(bridge)
+        self._bridge = bridge
+        self._root = Path(root).resolve()
+        self._shortcut_overrides = {}
+        self._shortcut_recording = False
+        config, _ = vwa_config.load_validated_config(self._root)
+        saved = config.get('keyboard_shortcuts', {})
+        if isinstance(saved, dict):
+            self._shortcut_overrides = {
+                identity: key for identity, value in saved.items()
+                if identity in _SHORTCUT_DEFAULTS and identity != 'help'
+                and (key := _portable_key(value)) and key not in _RESERVED_SHORTCUTS
+            }
+            while invalid := [identity for identity, key in self._shortcut_overrides.items()
+                              if self._shortcut_collision(identity, key)]:
+                for identity in invalid:
+                    self._shortcut_overrides.pop(identity)
+        self._last_recorded: dict[str, str] = {}
+        self._prep_queue = PrepQueueStore(self._root)
+        self._was_prep_busy = False
+        self._queue_running = False
+        self._reconnect_guard = _audio_rec.DeviceReconnectGuard(max_attempts=1, cooldown_seconds=2.0, backoff_ms=300)
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        self._reconnect_timer.setInterval(self._reconnect_guard.backoff_ms)
+        self._reconnect_timer.timeout.connect(self._execute_mixdown_reconnect)
+        self._audio_devices_cache: list[dict] | None = None
+        if hasattr(self._bridge, 'activityChanged'):
+            self._bridge.activityChanged.connect(self._watch_preparation_queue)
+        for name in ('chorus', 'tuning', 'converter', 'mixdown'):
+            if (panel := self._panel(name)) is not None:
+                self.observe_panel(name, panel)
+
+    @Slot(str, result=str)
+    def text(self, label):
+        return tr(label)
+
+    @Property('QVariantMap', notify=shortcutsChanged)
+    def shortcutKeys(self):
+        return {identity: [self._shortcut_overrides[identity]] if identity in self._shortcut_overrides else keys
+                for identity, keys in _SHORTCUT_DEFAULTS.items()}
+
+    @Property('QVariantList', notify=shortcutsChanged)
+    def shortcutGroups(self):
+        keys = self.shortcutKeys
+        return [{'group': tr(group), 'items': [
+            {'id': identity, 'desc': tr(entry[0]), 'keys': ' / '.join(keys[identity]), 'editable': identity != 'help'}
+            for identity, entry in entries.items()]} for group, entries in _SHORTCUTS.items()]
+
+    @Property(bool, notify=shortcutRecordingChanged)
+    def shortcutRecording(self):
+        return self._shortcut_recording
+
+    @Slot(bool)
+    def setShortcutRecording(self, enabled):
+        if enabled != self._shortcut_recording:
+            self._shortcut_recording = enabled
+            self.shortcutRecordingChanged.emit()
+
+    def _shortcut_collision(self, identity, key):
+        return next((other for other, keys in self.shortcutKeys.items()
+                     if other != identity and key in keys and _overlap(identity, other)), '')
+
+    def _save_shortcuts(self, overrides):
+        try:
+            vwa_config.save_config_changes({'keyboard_shortcuts': overrides}, self._root)
+        except (OSError, ValueError):
+            return tr('快捷键未保存。请检查设置目录是否可写。')
+        self._shortcut_overrides = overrides
+        QTimer.singleShot(0, self.shortcutsChanged.emit)
+        return ''
+
+    @Slot(str, int, int, result=str)
+    def recordShortcut(self, identity, key, modifiers):
+        if key in (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Meta, Qt.Key.Key_AltGr):
+            return tr('请再按一个键完成组合。')
+        combo = QKeySequence(key | modifiers).toString(QKeySequence.SequenceFormat.PortableText)
+        combo = _portable_key(combo)
+        if not combo or combo in _RESERVED_SHORTCUTS or identity not in _SHORTCUT_DEFAULTS or identity == 'help':
+            return tr('这个按键组合不能分配，请换一个。')
+        if collision := self._shortcut_collision(identity, combo):
+            return tr('与“{0}”的快捷键冲突。', tr(_SHORTCUT_LABELS[collision]))
+        changed = dict(self._shortcut_overrides)
+        if [combo] == _SHORTCUT_DEFAULTS[identity]:
+            changed.pop(identity, None)
+        else:
+            changed[identity] = combo
+        return self._save_shortcuts(changed)
+
+    @Slot(result=str)
+    def resetShortcuts(self):
+        return self._save_shortcuts({})
+
+    def _panel(self, name):
+        lookup = getattr(self._bridge, 'loaded_panel', None)
+        return lookup(name) if lookup else getattr(self._bridge, '_' + name, None)
+
+    def observe_panel(self, name, panel):
+        if name == 'chorus':
+            panel.changed.connect(self._watch_chorus)
+        elif name == 'tuning':
+            panel.changed.connect(self._watch_tuning)
+        elif name == 'converter':
+            panel.changed.connect(self._watch_converter)
+        elif name == 'mixdown':
+            panel.tracksChanged.connect(self._watch_mixdown)
+            panel.viewChanged.connect(self._watch_mixdown_device)
+
+    def _auto_record(self, slot_key: str, path: str, kind: str, title: str = '', fmt: str = ''):
+        if os.environ.get('VWA_TESTING') == '1':
+            return
+        clean = str(path or '').strip()
+        if not clean or self._last_recorded.get(slot_key) == clean:
+            return
+        if not Path(clean).is_file():
+            return
+        self._last_recorded[slot_key] = clean
+        try:
+            recent_items.record_recent(clean, kind, title=title, fmt=fmt, root=self._root)
+            self.recentChanged.emit()
+        except (OSError, ValueError) as exc:
+            _LOG.debug('MRU auto-record skipped: %s', exc)
+
+    def _watch_chorus(self):
+        chorus = self._panel('chorus')
+        path = getattr(chorus, '_path', None)
+        if path:
+            title = getattr(getattr(chorus, 'project', None), 'title', '')
+            self._auto_record('chorus', str(path), 'chorus', title=str(title or ''), fmt='VWACHORUS')
+
+    def _watch_tuning(self):
+        tuning = self._panel('tuning')
+        proj = getattr(tuning, 'project', None)
+        raw = proj.project if proj is not None and hasattr(proj, 'project') else None
+        if isinstance(raw, dict) and raw.get('path'):
+            self._auto_record(
+                'tuning',
+                str(raw['path']),
+                'tuning',
+                title=Path(str(raw['path'])).stem,
+                fmt=str(raw.get('format') or ''),
+            )
+
+    def _watch_converter(self):
+        conv = self._panel('converter')
+        info = getattr(conv, '_inspection', None)
+        if isinstance(info, dict) and info.get('path'):
+            self._auto_record(
+                'converter',
+                str(info['path']),
+                'project_convert',
+                title=Path(str(info['path'])).stem,
+                fmt=str(info.get('formatShort') or info.get('format') or ''),
+            )
+
+    def _watch_mixdown(self):
+        mixdown = self._panel('mixdown')
+        state = getattr(mixdown, '_state', None)
+        if state is None:
+            return
+        for row in state.tracks:
+            if row.get('id') == 'vocal-1' and row.get('path'):
+                self._auto_record('mixdown', str(row['path']), 'mixdown', title=Path(str(row['path'])).stem)
+                break
+
+    @Property('QVariantList', notify=recentChanged)
+    def recentItems(self):
+        rows = recent_items.list_recent(root=self._root, prune_missing=True)
+        return [
+            {
+                **row,
+                'kindLabel': tr(row['kindLabel']),
+            }
+            for row in rows
+        ]
+
+    @Slot(str, str)
+    @Slot(str, str, str, str)
+    def recordRecent(self, path, kind, title='', fmt=''):
+        local = _to_local_path(path)
+        if not local or not Path(local).is_file():
+            return
+        try:
+            recent_items.record_recent(local, str(kind), title=str(title), fmt=str(fmt), root=self._root)
+            self.recentChanged.emit()
+        except (OSError, ValueError) as exc:
+            _LOG.debug('recordRecent skipped: %s', exc)
+
+    @Slot()
+    def clearRecentItems(self):
+        recent_items.clear_recent(self._root)
+        self._last_recorded.clear()
+        self.recentChanged.emit()
+        self._bridge.pushToast('已清空最近使用记录', 'info')
+
+    @Slot(str, str)
+    def openRecentItem(self, path, kind):
+        local = _to_local_path(path)
+        if not local or not Path(local).is_file():
+            self._bridge.pushToast('文件已不存在，已从最近列表中移除', 'warning')
+            self.recentChanged.emit()
+            return
+        url = QUrl.fromLocalFile(local)
+        k = str(kind or '').strip()
+        if k == 'chorus':
+            chorus = self._bridge._chorus
+            if getattr(chorus, 'dirty', False):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台有未保存修改，请先保存或放弃后再打开其他工程', 'warning')
+                return
+            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                return
+            self._bridge.navigate('chorus')
+            chorus.openProject(url, False)
+        elif k == 'tuning':
+            self._bridge.navigate('tuning')
+            self._bridge._tuning.chooseProject(url)
+        elif k == 'project_convert':
+            conv = self._bridge._converter
+            if getattr(getattr(conv, 'worker', None), 'kind', ''):
+                self._bridge.navigate('project_convert')
+                self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
+                return
+            self._bridge.navigate('project_convert')
+            conv.loadSource(url)
+        elif k == 'mixdown':
+            self._bridge.navigate('audio_mixdown')
+            self._bridge._mixdown.chooseSource('vocal-1', url)
+        elif k == 'video':
+            self._bridge.navigate('video_mixdown')
+            self._bridge.delivery.pick('video_path', url)
+        else:
+            self._bridge.navigate('processing')
+            self._bridge.chooseMusic(url)
+        self._bridge.pushToast(f'已打开：{Path(local).name}', 'info')
+
+    @Slot('QVariantList', result='QVariantMap')
+    def inspectDropUrls(self, urls):
+        paths = [p for p in (_to_local_path(u) for u in (urls or ())) if p]
+        if paths and all(Path(path).suffix.casefold() == '.vwastyle' for path in paths):
+            return {'category': 'singing_style', 'paths': paths, 'primaryName': Path(paths[0]).name,
+                    'targets': [{'id': 'style_import', 'label': tr('导入唱腔风格')}]}
+        info = recent_items.classify_dropped_files(paths)
+        preferred = {'processing': 'prep_audio', 'chorus': 'chorus_audio',
+                     'audio_mixdown': 'mixdown_vocal', 'video_mixdown': 'video_source',
+                     'publishing': 'video_source'}.get(getattr(self._bridge, 'route', ''))
+        if info['category'] in ('audio', 'video') and any(row['id'] == preferred for row in info['targets']):
+            info['defaultTarget'] = preferred
+        return info
+
+    def _import_chorus_audio_and_score(self, audio_paths: list[str], score_path: str):
+        chorus = self._bridge._chorus
+        if not audio_paths:
+            if score_path:
+                chorus.importScore(QUrl.fromLocalFile(score_path))
+            return
+        if score_path:
+            pending = {'done': False}
+
+            def _after_audio():
+                if pending['done'] or getattr(chorus.worker, 'kind', ''):
+                    return
+                pending['done'] = True
+                try:
+                    chorus.worker.changed.disconnect(_after_audio)
+                except (RuntimeError, TypeError):
+                    pass
+                if not getattr(chorus, '_closed', False):
+                    chorus.importScore(QUrl.fromLocalFile(score_path))
+
+            chorus.worker.changed.connect(_after_audio)
+        chorus.importAudio('vocal', [QUrl.fromLocalFile(p) for p in audio_paths])
+
+    @Slot(str, 'QVariantList')
+    def routeDroppedFiles(self, target_id, paths):
+        clean = [p for p in (_to_local_path(v) for v in (paths or ())) if p and Path(p).is_file()]
+        if not clean:
+            return
+        first_url = QUrl.fromLocalFile(clean[0])
+        tid = str(target_id or '').strip()
+        if tid == 'style_import':
+            self._bridge.setTuningTab(1)
+            self._bridge.navigate('tuning')
+            self._bridge.tuning.styleBoard.importBoardStyle(first_url)
+        elif tid == 'chorus_project':
+            chorus = self._bridge._chorus
+            if getattr(chorus, 'dirty', False):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台有未保存修改，请先保存或放弃后再打开其他工程', 'warning')
+                return
+            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                return
+            self._bridge.navigate('chorus')
+            chorus.openProject(first_url, False)
+            self.recordRecent(clean[0], 'chorus')
+        elif tid == 'chorus_audio':
+            chorus = self._bridge._chorus
+            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                return
+            self._bridge.navigate('chorus')
+            chorus.importAudio('vocal', [QUrl.fromLocalFile(p) for p in clean])
+        elif tid == 'chorus_audio_and_score':
+            chorus = self._bridge._chorus
+            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                return
+            audio_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.AUDIO_EXTS]
+            midi_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.MIDI_EXTS]
+            self._bridge.navigate('chorus')
+            self._import_chorus_audio_and_score(audio_paths, midi_paths[0] if midi_paths else '')
+        elif tid == 'chorus_score':
+            chorus = self._bridge._chorus
+            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
+                self._bridge.navigate('chorus')
+                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                return
+            midi_or_proj = next(
+                (p for p in clean if Path(p).suffix.lower() in (recent_items.MIDI_EXTS | recent_items.VOCAL_PROJECT_EXTS)),
+                clean[0],
+            )
+            self._bridge.navigate('chorus')
+            chorus.importScore(QUrl.fromLocalFile(midi_or_proj))
+        elif tid == 'tuning_project':
+            self._bridge.navigate('tuning')
+            self._bridge._tuning.chooseProject(first_url)
+            self.recordRecent(clean[0], 'tuning')
+        elif tid == 'convert_project':
+            conv = self._bridge._converter
+            if getattr(getattr(conv, 'worker', None), 'kind', ''):
+                self._bridge.navigate('project_convert')
+                self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
+                return
+            self._bridge.navigate('project_convert')
+            conv.loadSource(first_url)
+            self.recordRecent(clean[0], 'project_convert')
+        elif tid == 'prep_audio':
+            self._bridge.navigate('processing')
+            self._bridge.acceptPreparationFiles(clean)
+            self.recordRecent(clean[0], 'preparation')
+        elif tid == 'mixdown_vocal':
+            self._bridge.navigate('audio_mixdown')
+            self._bridge._mixdown.chooseSource('vocal-1', first_url)
+            self.recordRecent(clean[0], 'mixdown')
+        elif tid == 'video_source':
+            self._bridge.navigate('video_mixdown')
+            self._bridge.delivery.pick('video_path', first_url)
+            self.recordRecent(clean[0], 'video')
+        else:
+            return
+        self._bridge.pushToast(f'已导入：{Path(clean[0]).name}', 'success')
+
+    # --- T3-M5: WASAPI device enumeration, hot-swap reconnect & multi-song prep queue ---
+
+    def _watch_mixdown_device(self):
+        if os.environ.get('VWA_TESTING') == '1':
+            return
+        mixdown = self._panel('mixdown')
+        if mixdown is None or getattr(mixdown, '_closed', False):
+            return
+        player = getattr(mixdown, '_player', None)
+        state = getattr(mixdown, '_state', None)
+        if player is None or state is None:
+            return
+        if not getattr(player, 'failed', False):
+            if getattr(player, 'ready', False):
+                self._reconnect_guard.reset()
+            return
+        msg = str(getattr(state, 'message', '') or '')
+        if not self._reconnect_timer.isActive() and self._reconnect_guard.should_attempt(msg):
+            self._reconnect_guard.mark_attempt()
+            self._reconnect_timer.start()
+
+    def _execute_mixdown_reconnect(self):
+        mixdown = self._panel('mixdown')
+        if mixdown is None or getattr(mixdown, '_closed', False):
+            return
+        replace_fn = getattr(mixdown, '_replace_player', None)
+        if callable(replace_fn):
+            replace_fn()
+            self._bridge.pushToast('音频输出设备已变动，已自动切换并恢复试听', 'info')
+
+    @Property('QVariantList', notify=audioDevicesChanged)
+    def audioOutputDevices(self):
+        if self._audio_devices_cache is None:
+            if os.environ.get('VWA_TESTING') == '1':
+                self._audio_devices_cache = []
+            else:
+                self._audio_devices_cache = _audio_rec.list_wasapi_devices(root=self._root)
+        return [
+            {'index': -1, 'name': '', 'label': tr('跟随系统默认'), 'is_default': True},
+            *[
+                {
+                    'index': int(row.get('index', idx)),
+                    'name': str(row.get('name') or ''),
+                    'label': str(row.get('name') or ''),
+                    'is_default': bool(row.get('is_default', False)),
+                }
+                for idx, row in enumerate(self._audio_devices_cache)
+                if row.get('name')
+            ],
+        ]
+
+    @Property(str, notify=audioDevicesChanged)
+    def selectedAudioOutputDevice(self) -> str:
+        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
+        return str(cfg.get('audio_output_device') or '')
+
+    @Slot()
+    def refreshAudioDevices(self):
+        self._audio_devices_cache = _audio_rec.list_wasapi_devices(root=self._root)
+        self.audioDevicesChanged.emit()
+
+    @Slot(str)
+    def selectAudioOutputDevice(self, device_name: str):
+        from vwa.app.vwa_io import atomic_json
+        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
+        clean = str(device_name or '').strip()
+        if str(cfg.get('audio_output_device') or '') == clean:
+            return
+        cfg['audio_output_device'] = clean
+        atomic_json(self._root / 'config.json', cfg)
+        self.audioDevicesChanged.emit()
+        self._bridge.pushToast(tr('音频输出设备已更新'), 'success')
+
+    @Property('QVariantList', notify=prepQueueChanged)
+    def prepQueue(self):
+        return self._prep_queue.list_items()
+
+    @Slot('QVariant')
+    def enqueuePreparation(self, path_or_url):
+        local = _to_local_path(path_or_url)
+        if not local or not Path(local).is_file():
+            return
+        try:
+            item = self._prep_queue.enqueue(local)
+        except (OSError, ValueError) as exc:
+            self._bridge.pushToast(str(exc), 'warning')
+            return
+        self.prepQueueChanged.emit()
+        self._bridge.pushToast(tr('已加入准备队列') + f'：{item["title"]}', 'info')
+
+    @Slot(result=bool)
+    def startPrepQueue(self):
+        if self._bridge.workBusy:
+            return False
+        self._queue_running = self._advance_preparation_queue()
+        return self._queue_running
+
+    @Slot(str)
+    def removeQueuedPreparation(self, item_id: str):
+        if self._prep_queue.remove(str(item_id)):
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
+
+    @Slot(str, int)
+    def moveQueuedPreparation(self, item_id: str, delta: int):
+        if self._prep_queue.move(str(item_id), int(delta)):
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
+
+    @Slot()
+    def clearPrepQueue(self):
+        if self._prep_queue.clear() > 0:
+            QTimer.singleShot(0, self.prepQueueChanged.emit)
+            self._bridge.pushToast(tr('已清空准备队列'), 'info')
+
+    def _watch_preparation_queue(self):
+        busy = bool(getattr(self._bridge, 'preparationBusy', False))
+        finished = self._was_prep_busy and not busy
+        self._was_prep_busy = busy
+        if not finished or getattr(self._bridge, '_closed', False):
+            return
+        task_state = str(getattr(self._bridge, 'preparationTask', {}).get('state') or '')
+        if not self._queue_running:
+            return
+        if task_state != 'done':
+            if self._prep_queue.list_items():
+                notice = '已安全暂停当前任务，批量队列已同步暂停' if task_state == 'paused' else '已取消当前任务，批量队列已暂停'
+                self._bridge.pushToast(tr(notice), 'info')
+            self._queue_running = False
+            return
+        self._queue_running = self._advance_preparation_queue()
+
+    def _advance_preparation_queue(self) -> bool:
+        if getattr(self._bridge, '_closed', False) or getattr(self._bridge, 'preparationBusy', False):
+            return False
+        skipped: list[str] = []
+        while True:
+            nxt = self._prep_queue.dequeue()
+            if nxt is None:
+                self.prepQueueChanged.emit()
+                if skipped:
+                    self._bridge.pushToast(tr('已跳过缺失的队列文件') + f'：{"、".join(skipped[:3])}', 'warning')
+                return False
+            music_path = str(nxt.get('music_path') or '')
+            if music_path and Path(music_path).is_file():
+                self.prepQueueChanged.emit()
+                if skipped:
+                    self._bridge.pushToast(tr('已跳过缺失的队列文件') + f'：{"、".join(skipped[:3])}', 'warning')
+                opts = nxt.get('options') if isinstance(nxt.get('options'), dict) else {}
+                if hasattr(self._bridge, 'setPreparationField'):
+                    self._bridge.setPreparationField('input_mode', 'local')
+                    self._bridge.setPreparationField('lyrics', str(opts.get('lyrics') or ''))
+                    self._bridge.setPreparationField('backing_lyrics', str(opts.get('backing_lyrics') or ''))
+                    if opts.get('language') in ('zh', 'ja', 'en'):
+                        self._bridge.setPreparationField('language', opts['language'])
+                self._bridge.chooseMusic(QUrl.fromLocalFile(music_path))
+                if hasattr(self._bridge, 'startPreparation'):
+                    self._bridge.startPreparation()
+                return True
+            skipped.append(str(nxt.get('fileName') or nxt.get('title') or Path(music_path).name))

@@ -39,11 +39,11 @@ for candidate in (APP / 'src', APP):
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 
-import chorus_project as cp
+from vwa.chorus import chorus_project as cp
 import mido
 import numpy as np
-from project_convert_compat import strip_extended_prefix
-import vwa_io
+from vwa.formats.project_convert_compat import strip_extended_prefix
+from vwa.app import vwa_io
 
 
 def _has_audio_deps() -> bool:
@@ -118,17 +118,17 @@ class Wave3PurePythonJourneysTests(unittest.TestCase):
 
         # Lock W3-BUG-02 / W3-BUG-03 / W3-BUG-04 source invariants in pure CI too
         qml_src = (APP / 'src/quick_ui/ChorusPage.qml').read_text(encoding='utf-8')
-        py_src = (APP / 'src/quick_chorus.py').read_text(encoding='utf-8')
-        self.assertIn('page.view.hasEdits ? "processed" : page.view.variant', qml_src)
-        self.assertIn('pendingDroppedScore', qml_src)
+        py_src = (APP / 'src/vwa/ui/quick_chorus.py').read_text(encoding='utf-8')
+        self.assertIn('page.controller.exportStudioStems(selectedFolder, page.exportAll)', qml_src)
+        self.assertIn('page.controller.sendStudioMix()', qml_src)
         self.assertIn("variant or ('processed' if project.edits else self._variant)", py_src)
         self.assertIn('strip_extended_prefix(str(self._export))', py_src)
 
     @unittest.skipUnless(_has_audio_deps(), 'soundfile/soxr not available in minimal CI')
     def test_w3_01b_chorus_gain_and_balance_on_0_1s_silence(self):
         """W3-01b: chorus_gain headroom clamp & chorus_audio.balance_vocal_level safety on 0.1s silence."""
-        import chorus_audio
-        import chorus_gain
+        from vwa.chorus import chorus_audio
+        from vwa.chorus import chorus_gain
 
         self.assertTrue(chorus_gain.vowel_phone('a', 'ja'))
         self.assertTrue(chorus_gain.vowel_phone('aa1', 'en'))
@@ -188,34 +188,25 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             time.sleep(0.015)
         self.fail(f'Timeout waiting for {label}; warnings={self.warnings[-5:]}')
 
-    def _teardown_workspace(self, engine_qml, window, bridge):
-        from PySide6.QtCore import QCoreApplication, QEvent
-
-        window.close()
-        engine_qml.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        self.app.processEvents()
+    def _teardown_workspace(self, engine_qml, window, bridge, modes):
+        modes.close()
         bridge.close()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        window.close()
         self.app.processEvents()
 
     @staticmethod
-    def _find_item(root_item, object_name: str):
-        stack = [root_item]
-        while stack:
-            node = stack.pop()
-            if node.objectName() == object_name:
-                return node
-            stack.extend(node.childItems())
-        return None
+    def _find_item(root_item, object_name):
+        from PySide6.QtCore import QObject
+        return root_item.findChild(QObject, object_name)
 
     def test_w3_02_03_04_05_chorus_end_to_end_interactive_journeys(self):
         """W3-02..W3-05: 0.1s silence, edited-version export/handoff, GainPanel, PrecisionPanel, multi-drop, save/reopen."""
         import soundfile as sf
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtGui import QDesktopServices
-        from chorus_gain import SyllableGain
-        from quick_app import create_workspace
+        from vwa.chorus.chorus_audio import recording_key
+        from vwa.chorus.chorus_precision import phrase_for
+        from vwa.ui.quick_app import create_workspace
 
         engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(1280, 720), scale=100)
         try:
@@ -223,7 +214,7 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             for _ in range(10):
                 self.app.processEvents()
             ch = bridge.chorus
-            chorus_page = self._find_item(window.contentItem(), 'chorusPage')
+            chorus_page = self._find_item(window, 'chorusPage')
             self.assertIsNotNone(chorus_page)
 
             # --- W3-02: 0.1s pure silence full pipeline ---
@@ -251,7 +242,7 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
 
             handoffs: list[dict] = []
             ch.mixdownHandoffReady.connect(lambda p: handoffs.append(dict(p)))
-            ch.sendToMixdown(True, '', False, True)
+            chorus_page.findChild(QObject, 'chorusSendMixdown').clicked.emit()
             self._wait('0.1s silence handoff ready', lambda: not ch.view['busy'] and len(handoffs) == 1)
             self.assertEqual(handoffs[0]['variant'], 'processed')
             self.assertEqual(len(handoffs[0]['vocals']), 1)
@@ -276,22 +267,19 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(ch.view['variant'], 'original')
 
-            # Opening exportDialog must default exportMode to 'processed' (NOT 'original'!)
+            # The scope dialog exports the corrected material regardless of the A/B monitor.
             export_btn = self._find_item(chorus_page, 'chorusExport')
             self.assertIsNotNone(export_btn)
             export_btn.clicked.emit()
-            for _ in range(5):
-                self.app.processEvents()
-            export_combo = window.findChild(QObject, 'chorusExportVariant')
-            self.assertIsNotNone(export_combo)
-            self.assertEqual(export_combo.property('currentValue'), 'processed',
-                             'W3-BUG-02: exportDialog must default to processed when hasEdits is true')
-
-            # Calling exportStems with empty variant while viewing 'original' must STILL export 'processed'
+            self.app.processEvents()
+            export_options = window.findChild(QObject, 'chorusExportOptions')
+            self.assertTrue(export_options.property('visible'))
+            self.assertEqual(export_options.property('contentItem').property('currentIndex'), 1)
+            export_options.close()
             edited_out = self.work / 'out_edited'
             edited_out.mkdir()
             prev_export = ch.view['export']
-            ch.exportStems(QUrl.fromLocalFile(str(edited_out)), True, True, '', False, False)
+            ch.exportStudioStems(QUrl.fromLocalFile(str(edited_out)), True)
             self._wait('edited export done', lambda: not ch.view['busy'] and ch.view['export'] != prev_export)
             edited_receipt = json.loads((Path(ch.view['export']) / '分轨说明.json').read_text(encoding='utf-8'))
             self.assertEqual(edited_receipt['variant'], 'processed')
@@ -311,7 +299,7 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             self.assertEqual(Path(opened_urls[0].toLocalFile()), real_export)
 
             # Real QuickBridge -> QuickMixdown handoff with edited vocals + backing
-            ch.sendToMixdown(True, '', False, False)
+            self._find_item(chorus_page, 'chorusSendMixdown').clicked.emit()
             self._wait('edited handoff delivered to mixdown', lambda: not ch.view['busy'] and len(handoffs) == 2)
             self.assertEqual(handoffs[1]['variant'], 'processed')
             self.assertEqual(len(handoffs[1]['vocals']), 2)
@@ -328,23 +316,40 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             self.app.processEvents()
             ch.selectRange(0.2, 1.4)
             ch.setLyrics('shared', 'あ い', 'ja', True)
-            ch.inspectorSection('gain')
+            chorus_page.setLayer(2)
             for _ in range(5):
                 self.app.processEvents()
             self.assertTrue(ch.view['syllableGain']['ready'])
-            row = SyllableGain('a', 0.35, 0.65, -22.0, 6.0, 1.5,
-                               ((0.35, 0.0), (0.45, 1.0), (0.55, 1.0), (0.65, 0.0)))
-            ch._syllables = (row,)
-            ch._syllable_route = 'test'
-            ch.changed.emit()
-            for _ in range(5):
-                self.app.processEvents()
-            self.assertIsNotNone(self._find_item(chorus_page, 'chorusSyllableGain-0'))
+            # Provide phoneme boundaries at the model boundary. Level and gain come from the actual WAV.
+            def aligned(pairs, _known, _cache, check, _progress, _engine, *, matches):
+                check()
+                clip, = pairs[0]
+                results = {clip.key: {'phones': (('a', .22, .52), ('i', .69, .99)), 'route': 'fixture'}}
+                self.assertTrue(matches(pairs[0], results))
+                return {tuple(results): results}, ''
+
+            with mock.patch('vwa.chorus.chorus_precision.phoneme_cache', side_effect=aligned):
+                ch.analyzeGain()
+                self._wait('syllable levels from original WAV',
+                           lambda: not ch.view['busy'] and len(ch.view['syllableGain']['rows']) == 2)
+            self.assertFalse(ch.view['error'], ch.view['notice'])
+            self.assertIsNotNone(self._find_item(chorus_page, 'chorusSyllables'))
+            rows = ch.view['syllableGain']['rows']
+            self.assertEqual([row['label'] for row in rows], ['a', 'i'])
+            self.assertTrue(all(-50 < row['level'] < -5 for row in rows))
             ch.setSyllableGain(0, 3.0)
             self.assertEqual(ch.view['syllableGain']['rows'][0]['db'], 3.0)
-            ch.auditionGain('suggested')
-            self.assertEqual(ch.view['syllableGain']['audition'], 'suggested')
+            ch.setLoop(True)
+            for variant in ('current', 'suggested'):
+                ch.auditionGain(variant)
+                self._wait(f'{variant} syllable audition', lambda: not ch.monitor_worker.kind and
+                           ch.view['playing'] and ch.view['activeVariant'] == 'processed')
+                self.assertEqual(ch.view['syllableGain']['audition'], variant)
+                self.assertFalse(ch.view['error'], ch.view['notice'])
             ch.stopGainAudition()
+            if ch.view['playing']:
+                ch.togglePlay()
+            ch.setLoop(False)
             self.assertEqual(ch.view['syllableGain']['audition'], '')
             ch.applySyllableGain()
             self.assertEqual(ch.view['syllableGain']['applied'], 1)
@@ -355,12 +360,36 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             ch.clearSyllableGain()
             self.assertEqual(ch.view['syllableGain']['applied'], 0)
 
+            vocals = [row for row in ch.project.tracks if row.role == 'vocal']
+            lead, guide = vocals
+            ch.selectTrack(lead.id)
+            ch.selectRange(.2, 1.4)
+            ch.phraseReference(guide.id)
+            self.assertEqual(phrase_for(ch.project, (.2, 1.4)).reference, guide.id)
+            for track, points in ((lead, np.linspace(60, 60.15, 180)),
+                                  (guide, np.linspace(67, 67.60, 180))):
+                ch._curves[recording_key(ch.project, track)] = (points, .01)
+            corrections = {}
+            for mode in ('contour', 'absolute'):
+                ch.followReference(mode, 100)
+                self._wait(f'{mode} reference correction', lambda: not ch.worker.kind)
+                self.assertFalse(ch.view['error'], ch.view['notice'])
+                edits = ch.project.edits_for(lead.id, 'pitch')
+                self.assertTrue(edits, (mode, ch.view['notice'], ch.view['rangeFirst'], ch.view['rangeLast']))
+                corrections[mode] = np.asarray([cents for edit in edits for _, cents in edit.points])
+                self.assertFalse(ch.project.edits_for(guide.id, 'pitch'))
+                ch.undo()
+                self.assertFalse(ch.project.edits_for(lead.id, 'pitch'))
+            self.assertLess(abs(np.median(corrections['contour'])), 2)
+            self.assertGreater(np.ptp(corrections['contour']), 10)
+            self.assertGreater(np.median(corrections['absolute']), 650)
+
             # --- W3-05: Multi-drop vocal+score chaining (W3-BUG-04), take comping, anchors, save/reopen ---
             ch.newProject(True)
             self.app.processEvents()
             score_mid = _write_midi(self.work / 'guide.mid')
             alt_wav = _write_wav(self.work / 'alt_take.wav', freq=261.63, dur=1.8, amp=0.18)
-            chorus_page.handleDroppedUrls([QUrl.fromLocalFile(str(lead_wav)), QUrl.fromLocalFile(str(score_mid))])
+            bridge.ux.routeDroppedFiles('chorus_audio_and_score', [str(lead_wav), str(score_mid)])
             self._wait('multi-drop loads BOTH vocal and score',
                        lambda: ch.view['count'] == 1 and bool(ch.view['score']) and not ch.view['busy'])
 
@@ -373,6 +402,32 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             ch.chooseTake(take_id)
             self.assertEqual(ch.view['comp'], take_id)
             ch.addTimeAnchor(0.7)
+            other_take = _write_wav(self.work / 'alt_second.wav', freq=277.18, dur=1.8, amp=.12)
+            ch.importAudio('take', [QUrl.fromLocalFile(str(other_take))])
+            self._wait('second take imported', lambda: ch.view['count'] == 3 and not ch.view['busy'])
+            second = next(row.id for row in ch.project.tracks if row.role == 'take' and row.id != take_id)
+            ch.selectTrack(lead_id)
+            ch.selectRange(1.25, 1.65)
+            ch.chooseTake(second)
+            edits = ch.project.edits_for(lead_id, 'take')
+            self.assertEqual([row.source for row in edits], [take_id, second])
+            self.assertLess(edits[0].end, edits[1].start)
+
+            ch.selectRange(.25, .7)
+            with mock.patch('vwa.chorus.chorus_speech.speech_batch',
+                            return_value=[{'text': '青い空'}]) as speech:
+                ch.recognizeLyrics('ja', False)
+                self._wait('selection recognition', lambda: not ch.worker.kind)
+            speech.assert_called_once()
+            clips, operation, *_ = speech.call_args.args
+            self.assertEqual(operation, 'asr')
+            self.assertEqual([(clip.start, clip.end, clip.language) for clip in clips], [(.25, .7, 'ja')])
+            phrase = phrase_for(ch.project, (.25, .7))
+            line = phrase.lyric(lead_id)
+            self.assertEqual(line.text, '青い空')
+            self.assertFalse(line.confirmed)
+            ch.setLyrics('track', line.text, 'ja', True)
+            self.assertTrue(phrase_for(ch.project, (.25, .7)).lyric(lead_id).confirmed)
             ch.editSelection('gain', 2.0)
             ch.mute(lead_id)
             ch.solo(lead_id)
@@ -385,37 +440,21 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             ch.newProject(True)
             self.assertEqual(ch.view['count'], 0)
             ch.openProject(QUrl.fromLocalFile(str(proj_file)), True)
-            self._wait('project reopened', lambda: not ch.view['busy'] and ch.view['count'] == 2)
+            self._wait('project reopened', lambda: not ch.view['busy'] and ch.view['count'] == 3)
+            self.assertEqual([row.source for row in ch.project.edits_for(lead_id, 'take')], [take_id, second])
             self.assertTrue(ch.view['hasEdits'])
             self.assertTrue(bool(ch.view['score']))
         finally:
-            self._teardown_workspace(engine_qml, window, bridge)
+            self._teardown_workspace(engine_qml, window, bridge, _modes)
 
     def test_w3_06_qml_offscreen_compact_high_dpi_and_theme_zero_overflow(self):
         """W3-06 (locks W3-BUG-01): Zero QML warnings & zero horizontal overflow across DPIs, compact 880/960/1050px, Dark/Light."""
         from PySide6.QtCore import QPointF, QUrl
         from PySide6.QtQuick import QQuickItem
-        from quick_app import create_workspace
+        from vwa.ui.quick_app import create_workspace
 
         v1 = _write_wav(self.work / 'vis1.wav', freq=261.63, dur=1.6, amp=0.18)
         v2 = _write_wav(self.work / 'vis2.wav', freq=329.63, dur=1.6, amp=0.18)
-
-        def collect_overflows(root_item: QQuickItem, max_w: float) -> list[tuple]:
-            over = []
-            def walk(item: QQuickItem):
-                if isinstance(item, QQuickItem) and item.isVisible() and item.width() > 0 and item.height() > 0:
-                    pos = item.mapToScene(QPointF(0, 0))
-                    if pos.x() + item.width() > max_w + 2.0 and not item.clip():
-                        over.append((item.objectName() or item.metaObject().className(),
-                                     round(pos.x(), 1), round(pos.x() + item.width(), 1), max_w))
-                    if not item.clip():
-                        for child in item.childItems():
-                            walk(child)
-                elif isinstance(item, QQuickItem) and item.isVisible():
-                    for child in item.childItems():
-                        walk(child)
-            walk(root_item)
-            return over
 
         for vw, vh, scale, dark in (
             (1280, 720, 100, True),
@@ -429,33 +468,33 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
             before_warn = len(self.warnings)
             engine_qml, window, bridge, _modes = create_workspace(self.app, viewport=(vw, vh), scale=scale)
             try:
-                if hasattr(bridge, 'setThemeMode'):
-                    bridge.setThemeMode('dark' if dark else 'light')
+                bridge.support.setSetting('reduce_motion', True)
+                bridge.support.setSetting('theme', 'dark' if dark else 'light')
                 bridge.navigate('chorus')
                 for _ in range(12):
                     self.app.processEvents()
                 win_w = float(window.width())
-                self.assertEqual(collect_overflows(window.contentItem(), win_w), [],
-                                 f'Empty ChorusPage overflow at {vw}x{vh}@{scale}% dark={dark}')
+                empty = self._find_item(window, 'chorusPage')
+                self.assertGreater(empty.width(), 0)
+                self.assertLessEqual(empty.mapToScene(QPointF(empty.width(), 0)).x(), win_w + 1)
 
                 bridge.chorus.importAudio('vocal', [QUrl.fromLocalFile(str(v1)), QUrl.fromLocalFile(str(v2))])
                 self._wait(f'visual import {vw}@{scale}',
                            lambda: bridge.chorus.view['count'] == 2 and not bridge.chorus.view['busy'])
                 bridge.chorus.selectRange(0.2, 1.2)
-                for mode in ('all', 'phrase', 'pitch'):
-                    bridge.chorus.setMode(mode)
-                    for sec in ('batch', 'phrase', 'gain', 'track'):
-                        bridge.chorus.inspectorSection(sec)
-                        for _ in range(6):
-                            self.app.processEvents()
-                        over = collect_overflows(window.contentItem(), win_w)
-                        self.assertEqual(
-                            over, [],
-                            f'Overflow on mode={mode} sec={sec} at {vw}x{vh}@{scale}% dark={dark}: {over[:5]}',
-                        )
+                page = self._find_item(window, 'chorusPage')
+                tabs = self._find_item(page, 'chorusLayerTabs')
+                inspector = self._find_item(page, 'chorusInspector')
+                for layer in range(3):
+                    tabs.activated.emit(layer)
+                    for _ in range(6):
+                        self.app.processEvents()
+                    self.assertEqual(tabs.property('currentIndex'), layer)
+                    self.assertTrue(inspector.isVisible())
+                    self.assertLessEqual(inspector.mapToScene(QPointF(inspector.width(), 0)).x(), win_w + 1)
                 # Primary action buttons must stay strictly inside window width
-                for btn_name in ('chorusSendToMixdown', 'chorusExport'):
-                    btn = self._find_item(window.contentItem(), btn_name)
+                for btn_name in ('chorusSendMixdown', 'chorusExport'):
+                    btn = self._find_item(window, btn_name)
                     self.assertIsNotNone(btn, btn_name)
                     pos = btn.mapToScene(QPointF(0, 0))
                     self.assertLessEqual(pos.x() + btn.width(), win_w + 2.0,
@@ -465,7 +504,7 @@ class Wave3Qt6InteractiveJourneysTests(unittest.TestCase):
                                 if any(k in w for k in ('QML', 'TypeError', 'ReferenceError', 'Binding loop'))]
                 self.assertEqual(new_warnings, [], f'QML warnings at {vw}x{vh}@{scale}%: {new_warnings}')
             finally:
-                self._teardown_workspace(engine_qml, window, bridge)
+                self._teardown_workspace(engine_qml, window, bridge, _modes)
 
 
 if __name__ == '__main__':

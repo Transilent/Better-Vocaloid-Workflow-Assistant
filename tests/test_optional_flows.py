@@ -8,9 +8,9 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import numpy as np
 import soundfile as sf
-from common import ROOT,atomic_json,load_config
-from roformer import combine_independent
-import pipeline
+from vwa.app.common import ROOT,atomic_json,load_config
+from vwa.preparation.roformer import combine_independent
+from vwa.preparation import pipeline
 
 with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='independent-') as folder:
     job=Path(folder);(job/'audio').mkdir()
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='independent-') as folde
             calls.append((source,input_kind));Path(directory).mkdir(parents=True,exist_ok=True)
             for name,wave in [('lead',lead),('backing',backing)]: sf.write(Path(directory)/(name+'.wav'),wave,44100,subtype='FLOAT')
             return {'input_kind':input_kind}
-        with patch('mdx.separate',return_value={'model':'fixture'}),patch('roformer.separate_vocals',side_effect=predictor):
+        with patch('vwa.preparation.mdx.separate',return_value={'model':'fixture'}),patch('vwa.preparation.roformer.separate_vocals',side_effect=predictor):
             pipeline.separate(job,{'voice_mode':'roformer','separation_flow':flow,'tools':load_config(False)})
         saved=json.loads((job/'separation-report.json').read_text(encoding='utf-8'))
         assert calls==[(job/('audio/source.wav' if kind=='mix' else 'audio/vocals.wav'),kind)]

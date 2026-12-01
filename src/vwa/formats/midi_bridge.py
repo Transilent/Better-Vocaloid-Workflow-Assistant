@@ -1,0 +1,454 @@
+"""Call the bundled Vocal2Midi application layer with portable runtime paths."""
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature, file_hash, resolve_tools, app_path, preserve_changed_file
+from vwa.app.common import cancellation_requested, inference_model_path
+from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
+from vwa.preparation.preparation_languages import (
+    KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL,
+    ROMAJI_MODEL, TIFA_MODEL, load_preparation_request, lyric_output_mode,
+)
+from vwa.app.v2m_runtime import configure
+
+_QSETTINGS_SIMPLE_ESCAPES = {
+    "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r",
+    "t": "\t", "v": "\v", "\\": "\\", '"': '"',
+}
+
+
+def _decode_qsettings_value(raw):
+    """Decode one scalar value as written by QSettings IniFormat."""
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        raw = raw[1:-1]
+    if raw.startswith("@@"):
+        raw = raw[1:]
+    result = []
+    index = 0
+    while index < len(raw):
+        if raw[index] != "\\" or index + 1 >= len(raw):
+            result.append(raw[index])
+            index += 1
+            continue
+        marker = raw[index + 1]
+        if marker == "x" and re.fullmatch(r"[0-9a-fA-F]{4}", raw[index + 2:index + 6]):
+            code = int(raw[index + 2:index + 6], 16)
+            index += 6
+            if (0xD800 <= code <= 0xDBFF
+                    and raw[index:index + 2] == "\\x"
+                    and re.fullmatch(r"[0-9a-fA-F]{4}", raw[index + 2:index + 6])):
+                low = int(raw[index + 2:index + 6], 16)
+                if 0xDC00 <= low <= 0xDFFF:
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                    index += 6
+            result.append(chr(code))
+            continue
+        if marker in _QSETTINGS_SIMPLE_ESCAPES:
+            result.append(_QSETTINGS_SIMPLE_ESCAPES[marker])
+            index += 2
+            continue
+        # Preserve an unknown escape instead of silently deleting data.
+        result.append("\\" + marker)
+        index += 2
+    return "".join(result)
+
+
+def _read_qsettings_ini(path):
+    """Read the top-level [General] scalar keys consumed by this bridge."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {}
+    values = {}
+    section = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith((";", "#")):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1]
+            continue
+        if section not in (None, "General") or "=" not in line:
+            continue
+        key, raw = line.split("=", 1)
+        key = key.strip()
+        if key:
+            values[key] = raw.strip()
+    return values
+
+
+def _qsettings_typed_value(values, key, default):
+    raw = values.get(key)
+    if raw is None:
+        return default
+    text = _decode_qsettings_value(raw)
+    expected = type(default)
+    if expected is str:
+        return text
+    if "," in text:
+        raise ValueError(
+            f"Vocal2Midi setting {key!r} uses a QSettings list; this bridge accepts scalars only"
+        )
+    if expected is bool:
+        lowered = text.strip().lower()
+        if lowered in ("true", "yes", "on", "1"):
+            return True
+        if lowered in ("false", "no", "off", "0"):
+            return False
+        try:
+            return int(lowered, 10) != 0
+        except ValueError as error:
+            raise ValueError(f"Vocal2Midi setting {key!r} is not a boolean: {text!r}") from error
+    if expected in (int, float):
+        try:
+            return expected(text.strip())
+        except ValueError as error:
+            raise ValueError(
+                f"Vocal2Midi setting {key!r} is not a valid {expected.__name__}: {text!r}"
+            ) from error
+    raise TypeError(f"Unsupported Vocal2Midi setting type for {key!r}: {expected.__name__}")
+
+
+def lead_check_context(job, request):
+    """Only consume the current, hash-verified lead analysis from this task."""
+    from vwa.app.common import completed_voice
+    from vwa.analysis.pitch_accuracy import load_pitch
+    if not completed_voice(job,request,'lead'):
+        return None
+    separation=job/'separation-report.json'
+    if not separation.is_file():return None
+    report=json.loads(separation.read_text(encoding='utf-8')).get('partition',{})
+    if report.get('method')!='coherent_shared_components' or not report.get('intervals'):return None
+    sidecar=job/'midi/lead/lead.pitch.npz'
+    if not sidecar.is_file():return None
+    receipt=json.loads((job/'midi/lead/report.json').read_text(encoding='utf-8'))
+    if (receipt.get('pitch_source')!='absolute_rmvpe'
+            or receipt.get('output_sha256',{}).get('pitch.npz')!=file_hash(sidecar)):return None
+    return {'pitch':load_pitch(sidecar),'audio':job/'audio/lead.wav','intervals':report['intervals']}
+
+# Windows spawn executes this module in each ASR/slicer worker. Apply the
+# runtime paths there too, before the worker target starts loading models.
+if os.environ.get("VOCALFLOW_V2M_ROOT"):
+    configure(os.environ["VOCALFLOW_V2M_ROOT"])
+
+
+_DIRECTML_USED = False
+
+
+def run(job, voice="vocals", asr_session=None, *, device_override=None):
+    global _DIRECTML_USED
+    if voice not in ("vocals", "lead", "backing"):
+        raise ValueError("声部名称无效。")
+    job = app_path(job)
+    request = load_preparation_request(job)
+    language = request["language"]
+    recognize_lyrics = request.get('recognize_lyrics', True)
+    reference_lyrics = (clean_lyrics(request.get('backing_lyrics' if voice == 'backing' else 'lyrics', ''),
+                                     language=language) if recognize_lyrics else '')
+    active_device = str(device_override or request["tools"].get("midi_device", "dml") or "dml").strip().lower()
+    os.environ["VWA_MIDI_DEVICE"] = active_device
+    if active_device not in ("cpu", "metal"):
+        _DIRECTML_USED = True
+    root = Path(resolve_tools(request["tools"])["vocal2midi"]).resolve()
+    from vwa.app.runtime_devices import prepare_environment
+    prepare_environment(request['tools'])
+    configure(root)
+    if (root/'backend-version.json').is_file():
+        from vwa.app.v2m_runtime import validate_backend_contract
+        validate_backend_contract()
+        from vwa.analysis.pitch_accuracy import install as install_pitch_guards
+        install_pitch_guards(job/'temp/midi-output'/voice/(voice+'.pitch.npz'),
+                             source=job/'audio'/(voice+'.wav'))
+        from vwa.analysis.transcription_quality import install as install_transcription_guards
+        install_transcription_guards(language,job/'audio'/(voice+'.wav'),
+            job/'temp/midi-output'/voice/(voice+'.quality.json'),
+            reference_lyrics,
+            pitch_available=True,
+            peer=lead_check_context(job,request) if voice=='backing' else None)
+    # ONNX and llama native libraries use the same locations as run.bat.
+    os.environ["PATH"] = os.pathsep.join([str(root / "python"), str(root / "python/DLLs"),
+                                         str(root / "inference/qwen3asr_dml/bin"), os.environ.get("PATH", "")])
+    from application.config import PipelineConfig
+    from application.pipeline import run_auto_lyric_job
+    import mido
+
+    # QSettings fallbacks were disabled. This reader keeps that boundary while
+    # avoiding a Qt binding import in the native worker; it accepts the scalar
+    # types used by this bridge and rejects unsupported QSettings collections.
+    settings = _read_qsettings_ini(root / "settings/vocal2midi.ini")
+
+    def value(key, default):
+        return _qsettings_typed_value(settings, key, default)
+
+    def model(key, default):
+        return str(inference_model_path(root, value(key, default)))
+
+    def is_cancelled():
+        return cancellation_requested(job)
+
+    from vwa.formats.music_timing import effective_bpm, install_midi_tempo
+    tempo = effective_bpm(request)
+    install_midi_tempo(tempo)
+    mode = lyric_output_mode(request, value)
+    t0, nsteps = value("t0", 0.0), request.get("midi_steps", value("nsteps", 8))
+    if not 0 <= t0 < 1 or nsteps < 1:
+        raise ValueError("Vocal2Midi 的 t0/nsteps 设置无效。")
+    out = job / "midi" if voice == "vocals" else job / "midi" / voice
+    out.mkdir(parents=True, exist_ok=True)
+    pending = job / "temp/midi-output" / voice
+    pending.mkdir(parents=True, exist_ok=True)
+    signature = midi_signature(job, request, voice)
+    alignment_file = pending / (voice + "_alignment.json")
+    alignment_file.unlink(missing_ok=True)
+    for suffix in ('pitch.npz','quality.json'):
+        (pending/(voice+'.'+suffix)).unlink(missing_ok=True)
+    formats=['mid','csv','txt']
+    if request.get('project_formats'):
+        formats.append('ustx')
+        if language != 'en' and (root/'backend-version.json').is_file():
+            formats.append('vsqx')
+    config_values = dict(
+        audio_path=str(job / "audio" / (voice + ".wav")),
+        output_filename=voice + ".wav", output_dir=pending,
+        game_model_dir=model("game_model", "experiments/GAME-1.0.3-medium-onnx"),
+        asr_model_path=model("asr_model", QWEN_MODEL),
+        device=active_device, language=language,
+        ts=[t0 + i * (1 - t0) / nsteps for i in range(nsteps)],
+        lyric_output_mode=mode, original_lyrics=reference_lyrics,
+        output_formats=formats,
+        output_lyrics=recognize_lyrics, output_pitch_curve=bool(request.get('export_pitch') and request.get('project_formats')),
+        slicing_method='smart' if (root/'backend-version.json').is_file() else '智能切片', slice_min_sec=value("slice_min_sec", 5.0),
+        slice_max_sec=value("slice_max_sec", 10.0), tempo=tempo,
+        quantization_step=0, quantization_mode="simple", pitch_format="name",
+        round_pitch=value("round_pitch", True),
+        seg_threshold=value("seg_thresh", 0.2), seg_radius=value("seg_rad", 0.02),
+        est_threshold=value("est_thresh", 0.2), batch_size=value("batch_size", 1),
+        asr_batch_size=value("asr_batch", 2),
+        rmvpe_model_path=model("rmvpe_model", "experiments/RMVPE/rmvpe.onnx"),
+        phoneme_asr_model_path=model("phoneme_asr_model", ROMAJI_MODEL),
+        cancel_checker=is_cancelled,
+    )
+    config_values.update(
+        chinese_asr_engine='qwen', japanese_asr_engine='romaji',
+        tifa_model_path=str(root / TIFA_MODEL),
+        kashi_g2p_model_path=str(root / KASHI_G2P_MODEL),
+    )
+    if asr_session is not None:
+        config_values['asr_session'] = asr_session
+    import inspect
+    cfg=PipelineConfig(**{key:value for key,value in config_values.items() if key in inspect.signature(PipelineConfig).parameters})
+    cancelled(job)
+    print(f"开始提取 {voice}：GAME 推理 {nsteps} 步。", flush=True)
+    print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'音符 / 歌词提取','done':0,'total':1}), flush=True)
+    import logging
+    warnings=[]
+    class AlignmentMessages(logging.Handler):
+        def emit(self,record):
+            message=record.getMessage()
+            if 'pitch-only GAME fallback for ' in message:
+                count=re.search(r'fallback for\s+(\d+)',message)
+                if count: warnings.append(int(count[1]))
+    listener=AlignmentMessages()
+    silent = silent_audio(cfg.audio_path)
+    if silent:
+        empty = new_midi()
+        empty.tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(tempo))]))
+        write_midi(empty, pending / (voice+'.mid'))
+        for suffix in ("csv", "txt"):
+            (pending / (voice+'.'+suffix)).write_text("", encoding="utf-8")
+        if 'ustx' in formats:
+            from inference.API.ustx_api import save_ustx
+            save_ustx([],pending/(voice+'.ustx'),tempo=tempo)
+            if 'vsqx' in formats:
+                from inference.API.vsqx_api import save_vsqx
+                save_vsqx([],pending/(voice+'.vsqx'),tempo=tempo,language=language)
+        print('未检测到该声部的有效人声，已保留空轨道。',flush=True)
+    else:
+        logger = logging.getLogger()
+        logger.addHandler(listener)
+        try:
+            run_auto_lyric_job(cfg)
+        finally:
+            logger.removeHandler(listener)
+    cancelled(job)
+    if not cfg.output_pitch_curve:
+        from vwa.formats.project_exports import remove_pitch_data
+        for suffix in ('ustx','vsqx'):
+            if suffix in formats:
+                remove_pitch_data(pending/(voice+'.'+suffix),suffix)
+    report = inspect_midi(pending / (voice + ".mid"), allow_empty=voice == "backing" or silent, language=language)
+    print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
+    alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None
+    quality_path = pending / (voice + '.quality.json')
+    if language == 'en':
+        word_events = report['word_events']
+        quality = json.loads(quality_path.read_text(encoding='utf-8')) if quality_path.is_file() else {}
+        english = quality.get('english_alignment', {})
+        fallback = english.get('fallback', [])
+        pitch_only = max(len(fallback), sum(warnings))
+        state = ('disabled' if not cfg.output_lyrics else 'no_vocals' if not report['notes']
+                 else 'unavailable' if not word_events else 'partial' if pitch_only else 'aligned')
+        alignment = {**english, 'requested_lyrics': cfg.output_lyrics, 'state': state,
+                     'pitch_only_chunks': pitch_only, 'word_events': word_events}
+        atomic_json(alignment_file, alignment)
+    elif alignment is None and warnings:
+        alignment={'requested_lyrics':cfg.output_lyrics,'pitch_only_chunks':sum(warnings)}
+        atomic_json(alignment_file,alignment)
+    if (pending/(voice+'.pitch.npz')).is_file():
+        formats.append('pitch.npz')
+    if quality_path.is_file():
+        formats.append('quality.json')
+    try:
+        old = json.loads((out/'report.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        old = {}
+    preserved = {}
+    for suffix in formats:
+        expected = old.get('output_sha256',{}).get(suffix) or old.get('native_sha256',{}).get(suffix)
+        if suffix == 'mid': expected = expected or old.get('midi_sha256')
+        saved = preserve_changed_file(job,out/(voice+'.'+suffix),expected,file_hash(pending/(voice+'.'+suffix)))
+        if saved: preserved[suffix] = saved
+        (pending / (voice + "." + suffix)).replace(out / (voice + "." + suffix))
+    if alignment_file.exists():
+        alignment_file.replace(out / alignment_file.name)
+    else:
+        (out / alignment_file.name).unlink(missing_ok=True)
+    report.update({
+        "alignment": alignment,
+        "language": language, "reference_lyrics_used": bool(cfg.original_lyrics),
+        "recognize_lyrics": cfg.output_lyrics,
+        "lyric_output_mode": mode,
+        'project_formats':formats, 'pitch_curve_requested':cfg.output_pitch_curve,
+        'native_sha256':{suffix:file_hash(out/(voice+'.'+suffix)) for suffix in formats if suffix in ('ustx','vsqx')},
+        'output_sha256':{suffix:file_hash(out/(voice+'.'+suffix)) for suffix in formats},
+        'pitch_source': 'absolute_rmvpe' if 'pitch.npz' in formats else None,
+        'preserved_copies':preserved,
+        "voice": voice, "inference_steps": nsteps,
+        "input_signature": signature, "midi_sha256": file_hash(out / (voice + ".mid")),
+        'cache_schema': 6,
+        "silent_input": silent,
+        "tempo": tempo, "tempo_source": "manual" if request.get('bpm') is not None else "time_reference",
+        "quantization": "disabled",
+        "note": "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。",
+    })
+    atomic_json(out / "report.json", report)
+    from vwa.state.task_contract import index_voice
+    index_voice(job, voice, replace=True)
+    print(f"MIDI 验证通过：{report['notes']} 个音符，{report['lyrics_events']} 个歌词事件。", flush=True)
+    if alignment and alignment["requested_lyrics"] and alignment["pitch_only_chunks"]:
+        print(f"提示：{alignment['pitch_only_chunks']} 个片段保留音符但没有可靠歌词对齐；"
+              f"详情见 {alignment_file.name}。", flush=True)
+    if language == 'en' and alignment['state'] == 'unavailable':
+        print('英文歌词未能对齐，已保留 MIDI 音符。请核对人声、语言和参考歌词。', flush=True)
+
+
+def run_many(job, voices, *, device_override=None):
+    """Reuse sequential native sessions for one job; never issue concurrent DML Run calls."""
+    import time
+    request = load_preparation_request(app_path(job))
+    root = Path(resolve_tools(request['tools'])['vocal2midi'])
+    from vwa.app.runtime_devices import prepare_environment
+    prepare_environment(request['tools'])
+    configure(root)
+    session = None
+    midi_device = str(device_override or request['tools'].get('midi_device', 'dml') or 'dml').strip().lower()
+    os.environ['VWA_MIDI_DEVICE'] = midi_device
+    if (len(voices) > 1
+            and PROFILES[request['language']].asr_feature == QWEN_FEATURE
+            and request.get('recognize_lyrics', True)):
+        # Retain the multi-GB text model across lead/backing only when host RAM
+        # (>= 16 GiB) and, for GPU runs, dedicated VRAM (>= 12 GiB) have ample margin.
+        from vwa.app.runtime_devices import available_memory, preferred_gpu_adapter
+        has_host_margin = available_memory() >= 16 * 1024**3
+        if midi_device == 'cpu':
+            can_reuse = has_host_margin
+        else:
+            adapter = preferred_gpu_adapter()
+            vram = int(getattr(adapter, 'dedicated_vram_bytes', 0) or 0) if adapter is not None else 0
+            can_reuse = has_host_margin and vram >= 12 * 1024**3
+        if can_reuse:
+            from application.pipeline import open_asr_session
+            session = open_asr_session()
+    durations = {}
+    try:
+        for voice in voices:
+            cancelled(job)
+            print('[VWA Voice] ' + voice, flush=True)
+            started = time.monotonic()
+            if device_override is not None:
+                run(job, voice, asr_session=session, device_override=device_override)
+            else:
+                run(job, voice, asr_session=session)
+            durations[voice] = round(time.monotonic() - started, 3)
+            # A completed voice is committed before starting the next one, so a
+            # later error/cancel does not discard useful work.
+            atomic_json(app_path(job) / 'midi/worker-report.json',
+                        {'sequential_reuse': True, 'asr_reused': session is not None, 'seconds': durations})
+    finally:
+        if session is not None:
+            session.close()
+
+
+def silent_audio(path, threshold=1e-6):
+    """Bounded-memory silence scan; nonfinite input is an error, not silence."""
+    import numpy as np
+    import soundfile as sf
+    frames = 0
+    silent = True
+    for block in sf.blocks(str(path), blocksize=65536, dtype='float32', always_2d=True):
+        frames += len(block)
+        if not np.isfinite(block).all():
+            raise ValueError('音频包含无效数值，请重新导入或分离音频。')
+        if float(np.max(np.abs(block), initial=0)) >= threshold:
+            silent = False
+    if not frames:
+        raise ValueError('音频没有有效采样，请重新导入。')
+    return silent
+
+
+def _parse_cli_args(argv):
+    args = list(argv)
+    device_override = None
+    if '--device' in args:
+        idx = args.index('--device')
+        if idx + 1 >= len(args):
+            raise ValueError('Missing value for --device')
+        device_override = args[idx + 1]
+        del args[idx:idx + 2]
+    if not args:
+        raise ValueError('Missing job directory')
+    job_arg = args[0]
+    rest = args[1:]
+    if rest and rest[0] == '--voices':
+        return job_arg, rest[1:], True, device_override
+    return job_arg, [rest[0] if rest else "vocals"], False, device_override
+
+
+if __name__ == "__main__":
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    _job_arg, _voices_arg, _multi, _device_override = _parse_cli_args(sys.argv[1:])
+    if _multi:
+        run_many(_job_arg, _voices_arg, device_override=_device_override)
+    else:
+        run(_job_arg, _voices_arg[0], device_override=_device_override)
+    # DirectML sessions held in process-wide caches can trigger 0xC0000005 during
+    # Py_FinalizeEx / DLL unload after all outputs are already atomically saved.
+    if os.name == "nt" and _DIRECTML_USED:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)

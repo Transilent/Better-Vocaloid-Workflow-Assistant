@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import numpy as np
-from mixdown_realtime_session import RealtimeAuditionSession, RealtimeSessionError, _copy_state
+from vwa.mixdown.mixdown_realtime_session import RealtimeAuditionSession, RealtimeSessionError, _copy_state
 
 
 class Renderer:
@@ -22,7 +22,7 @@ class Renderer:
         self.closed = 0
         self.loud = loud
 
-    def render(self, frames):
+    def render_block(self, frames):
         start = self.position_frame
         self.position_frame += frames
         data = ((np.arange(start, start + frames, dtype=np.float32) % 1000) * .0001 * self.gain)

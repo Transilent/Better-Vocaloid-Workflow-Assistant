@@ -31,7 +31,7 @@ GitHub Source code archives and bridge ZIPs (`VWA-Program-Update.zip`, `VWA-App-
 
 - **Appearance & language**: Configure Light/Dark theme, Moonlight glass/solid surfaces, UI scaling, and English / 简体中文 / 日本語 under **Settings & support → Appearance** (applies on next launch). Lyric recognition language is configured independently in Preparation.
 - **Optional separation models**: Install PyTorch BS-RoFormer (coexisting CUDA and CPU runtimes sharing weights) under **Models & components**; AMD and other non-NVIDIA GPUs can also opt into the experimental isolated **BS-RoFormer ONNX (WebGPU, `10s` / `20s FP16`)** component (`onnxruntime-webgpu 1.27.0`).
-- **Agent / MCP (optional)**: Separate technical preview exposing 12 typed top-level tools without an arbitrary command executor. See [MCP tool reference (ZH)](docs/AgentMCPStandard.zh-CN.md).
+- **Agent / MCP (optional)**: Separate technical preview exposing eight tools without an arbitrary command executor. See [MCP setup](tools/Setup-AgentMCP.ps1).
 - **Download sources & cache**: Pick Auto Race, GitHub Direct, or accelerated mirrors in Settings or Components (see [download sources](docs/DownloadSources.en.md)). Ordinary cache cleanup protects task outputs, models, presets, and sign-in sessions. User QQ group: `490619616`.
 
 ## Simple mixing & audition
@@ -42,6 +42,6 @@ Simple mixing uses a **16-track native continuous PCM audio engine** supporting 
 
 - **Upgrading to 3.0.0**: Existing `v2.0.0`, `v2.1.0`, `v1.0.0`, `v1.1.0`, and `v0.4.0` installs can check for updates in-app to enter the zero-dependency local Web UI full-package auto-migrator, which downloads and verifies 3.0.0 and copies `config.json`, `jobs/`, `user-presets/`, `cache/accounts/`, `publish-packages/`, `dependencies/optional/`, and downloaded Qwen weights into the new folder while leaving the old folder untouched. For `v0.3.x` / `v0.4.1`, run `VWA-Online-Installer-3.0.0-x64.exe` pointed at your existing folder for non-destructive upgrade.
 - **Folder integrity**: Keep `dependencies`, `runtime/qt6`, `models`, `assets`, `components`, and `vendor` beside `VWA.exe`.
-- **Diagnostics**: Check `launcher.log` for startup errors, run `tools/Start-Diagnostics.bat` for startup diagnostics or `tools/Check-Dependencies.bat` to verify runtime files, and use **Settings & support → Local Diagnostics → Copy summary** when reporting issues.
+- **Diagnostics**: Check `launcher.log` for startup errors, run `tools/Start-Diagnostics.bat` for startup diagnostics, and use **Settings & support → Local Diagnostics → Copy summary** when reporting issues.
 
-Project code: [MIT license](LICENSE). Third-party terms: [notices](THIRD_PARTY_NOTICES.md) and [v3.0.0 runtime notices](docs/ThirdPartyRuntime.md). [Project repository](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant).
+Project code: [MIT license](LICENSE). Third-party terms: [notices](THIRD_PARTY_NOTICES.md). [Project repository](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant).

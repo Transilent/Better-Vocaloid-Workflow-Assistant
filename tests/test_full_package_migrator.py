@@ -19,8 +19,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-import full_package_migrator as migrator
-import full_package_migrator_ui as migrator_ui
+from vwa.app import full_package_migrator as migrator
+from vwa.ui import full_package_migrator_ui as migrator_ui
 from tools import build_migrator_bridge as bridge_builder
 from tools import update_apply
 
@@ -314,20 +314,10 @@ class FullPackageMigratorTests(unittest.TestCase):
             self.assertEqual(route['update']['name'], 'VWA-App-Update-v3.0.0.zip')
             self.assertEqual(route['runtime_upgrade']['name'], 'VWA-Runtime-Upgrade-v3.0.0.zip')
             self.assertEqual(route['runtime_upgrade']['target_runtime_sha256'], target_sha)
-            # Frozen select_update_route() compatibility check
-            inv_doc = {
-                'version': '3.0.0', 'update_format': 2, 'target_runtime_sha256': target_sha,
-                'updates': manifest['updates'],
-            }
-            selected = update_apply.select_update_route(inv_doc, bridge_builder.LEGACY_RUNTIME_SHAS['1.x'])
-            self.assertIsNotNone(selected)
-            self.assertEqual(selected['update']['name'], 'VWA-App-Update-v3.0.0.zip')
-
+            # The historical bridge belongs to its original clients, not the v4 updater.
+            with self.assertRaises(ValueError):
+                update_apply.require_inplace_versions('1.0.0', '4.0.0')
             with zipfile.ZipFile(base / 'VWA-Program-Update.zip') as zf:
-                inv = json.loads(zf.read('update-inventory.json'))
-                update_apply.validate_quick_program([e['file'] for e in inv['entries']])
-                for entry in inv['entries']:
-                    update_apply.validate_file(entry)
                 launch_src = zf.read('launch.py').decode('utf-8')
                 self.assertNotIn('import tkinter', launch_src)
                 compile(launch_src, 'launch.py', 'exec')
