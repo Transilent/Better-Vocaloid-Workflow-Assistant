@@ -73,7 +73,7 @@ jobs:
       - name: Run L0 pure-Python tests and architecture guards
         shell: pwsh
         run: |
-          $env:PYTHONPATH = (Resolve-Path src).Path
+          $env:PYTHONPATH = "$((Resolve-Path src).Path);$((Resolve-Path .).Path)"
           $tests = @(
             'tests/test_source_layout.py',
             'tests/test_packaging_safety.py',

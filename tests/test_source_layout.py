@@ -4,14 +4,17 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+
+APP = Path(__file__).resolve().parents[1]
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
 
 from tools.build_portable import package_sources
 from tools.build_quick_candidate import load_source_inventory, select_application_entries
 from tools.update_apply import validate_file, validate_quick_program
 from tools.verify_source_layout import verify
-
-APP = Path(__file__).resolve().parents[1]
 shell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
 catalog = json.loads((APP / 'packaging/source-files.json').read_text(encoding='utf-8'))['files']
 portable = json.loads((APP / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
