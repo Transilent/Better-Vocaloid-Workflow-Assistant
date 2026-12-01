@@ -66,12 +66,12 @@ Rectangle {
         if (step.state === "done") return "ready"
         if (step.state === "failed") return "error"
         if (step.key === task.current && busy) return "running"
-        if (step.state === "skipped" || step.state === "cancelled") return "warning"
+        if (step.state === "skipped" || step.state === "cancelled" || step.state === "paused") return "warning"
         return "idle"
     }
     function stepStatus(step) {
         const label = ({ready:"已完成", error:"未完成", running:"正在处理", idle:"等待中",
-            warning: step.state === "skipped" ? "已跳过" : "已停止"})[stepState(step)]
+            warning: step.state === "skipped" ? "已跳过" : step.state === "paused" ? "已暂停" : "已停止"})[stepState(step)]
         return t(label)
     }
 
@@ -363,8 +363,33 @@ Rectangle {
                             UiBadge {
                                 theme: page.theme
                                 text: page.stepStatus(parent.modelData)
-                                ink: parent.tone === "error" ? page.theme.error : parent.tone === "ready" ? page.theme.success : page.theme.muted
+                                ink: parent.tone === "error" ? page.theme.error : parent.tone === "ready" ? page.theme.success : parent.tone === "warning" ? page.theme.warning : page.theme.muted
                             }
+                        }
+                    }
+                    RowLayout {
+                        visible: page.busy
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8; Layout.topMargin: 2
+                        spacing: 7
+                        Caption {
+                            text: page.task.state === "pausing" ? page.t("正在等待当前安全断点并暂停，已完成步骤将保留…")
+                                : page.task.state === "cancelling" ? page.t("正在取消，已完成步骤将保留…")
+                                : page.t("可随时安全暂停并保留中间结果，稍后从断点继续。")
+                        }
+                        Action {
+                            objectName: "pausePreparation"
+                            enabled: page.task.state === "running"
+                            text: page.task.state === "pausing" ? page.t("正在暂停…") : page.t("安全暂停")
+                            helpText: page.t("在当前安全断点暂停并保留已完成步骤，后续可直接继续处理。")
+                            onClicked: page.controller.pausePreparation()
+                        }
+                        Action {
+                            objectName: "cancelPreparation"
+                            quiet: true
+                            enabled: page.task.state === "running" || page.task.state === "pausing"
+                            text: page.t("取消")
+                            onClicked: page.controller.cancelPreparation()
                         }
                     }
                 }
@@ -626,10 +651,19 @@ Rectangle {
                             title: page.t("本次单独指定输出目录")
                             helpText: page.draft.output_directory || ""
                             detail: page.draft.output_directory || page.t("使用设置中的默认工程目录")
-                            action: Action {
-                                leadingGlyph: "folder"; enabled: !page.locked
-                                text: page.t("更改目录…")
-                                onClicked: output.open()
+                            action: RowLayout {
+                                spacing: 6
+                                Action {
+                                    visible: !!page.draft.output_directory
+                                    quiet: true; enabled: !page.locked
+                                    text: page.t("恢复默认")
+                                    onClicked: page.controller.resetPreparationOutput()
+                                }
+                                Action {
+                                    leadingGlyph: "folder"; enabled: !page.locked
+                                    text: page.t("更改目录…")
+                                    onClicked: output.open()
+                                }
                             }
                         }
                     }
@@ -648,8 +682,12 @@ Rectangle {
                 spacing: 7
                 Caption {
                     Layout.fillWidth: true
-                    color: page.done ? page.theme.success : page.task.state === "failed" ? page.theme.error : page.theme.text
+                    color: page.done ? page.theme.success
+                        : page.task.state === "failed" ? page.theme.error
+                        : page.task.state === "paused" ? page.theme.warning
+                        : page.theme.text
                     text: page.done ? page.t("已完成")
+                        : page.task.state === "paused" ? page.t("已安全暂停，已完成的中间步骤已保留，可随时继续。")
                         : page.task.state === "failed" ? (page.task.recovery_message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
                         : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
@@ -704,7 +742,8 @@ Rectangle {
                     primary: true
                     enabled: !page.locked && (page.task.can_retry || page.hasInput || page.queue.length > 0)
                     leadingGlyph: "play"
-                    text: page.task.can_retry ? page.t("重新准备")
+                    text: page.task.can_retry
+                        ? (["paused", "partial", "cancelled"].includes(page.task.state) ? page.t("继续处理") : page.t("重新准备"))
                         : page.queue.length ? page.t("开始排队处理（{0} 首）").replace("{0}", page.queue.length) : page.t("开始准备")
                     onClicked: if (page.task.can_retry) page.controller.retryPreparation(false); else page.begin()
                 }

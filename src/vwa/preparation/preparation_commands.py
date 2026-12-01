@@ -535,13 +535,14 @@ def read_log_tail(path, size=16384):
     return data.decode('utf-8', errors='replace').replace('\x00', '')
 
 
-def run_process(job, *, stop=None, on_progress=None, on_line=None, retry_cpu=False):
-    """Run the established pipeline in a child, with a cancellation flag unique to it."""
+def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, retry_cpu=False):
+    """Run the established pipeline in a child, with cancel/pause flags unique to it."""
     from vwa.app.process_control import terminate_tree
 
     job = app_path(job)
-    token = uuid4().hex if stop is not None else None
+    token = uuid4().hex if (stop is not None or pause is not None) else None
     marker = Path(native_path(job / f'.cancel-{token}.flag')) if token else None
+    pause_marker = Path(native_path(job / f'.pause-{token}.flag')) if token else None
     argv = [load_config()['python'], '-B', '-u', str(ROOT / 'src/vwa/preparation/pipeline.py'), '--job', str(job)]
     if token:
         argv.extend(('--cancel-token', token))
@@ -551,11 +552,15 @@ def run_process(job, *, stop=None, on_progress=None, on_line=None, retry_cpu=Fal
     env.pop('VWA_RUN_CANCEL_TOKEN', None)
     path = Path(native_path(job / 'pipeline.log'))
     requested = False
+    pause_sent = False
     last_read = 0.
     try:
-        if marker is not None and stop.is_set():
+        if marker is not None and stop is not None and stop.is_set():
             marker.touch()
             requested = True
+        elif pause_marker is not None and pause is not None and pause.is_set():
+            pause_marker.touch()
+            pause_sent = True
         with path.open('ab', buffering=0) as log:
             offset = log.tell()
             with path.open('rb') as reader:
@@ -582,6 +587,9 @@ def run_process(job, *, stop=None, on_progress=None, on_line=None, retry_cpu=Fal
                             if stop is not None and stop.is_set() and not requested:
                                 marker.touch()
                                 requested = True
+                            if pause is not None and pause.is_set() and not pause_sent:
+                                pause_marker.touch()
+                                pause_sent = True
                             continue
                         if on_line:
                             for line in reader:
@@ -594,3 +602,5 @@ def run_process(job, *, stop=None, on_progress=None, on_line=None, retry_cpu=Fal
     finally:
         if marker is not None:
             marker.unlink(missing_ok=True)
+        if pause_marker is not None:
+            pause_marker.unlink(missing_ok=True)

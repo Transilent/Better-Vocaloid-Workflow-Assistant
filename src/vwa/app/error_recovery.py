@@ -6,9 +6,11 @@ from vwa.app.common import atomic_json
 from vwa.state.project_state import read_preparation_status
 
 
-def explain(error, stage='', cancelled=False):
+def explain(error, stage='', cancelled=False, paused=False):
     raw = str(error)
     text = raw.casefold()
+    if paused:
+        return {'title': '任务已暂停', 'message': '已完成的中间步骤已安全保留，可随时继续处理。', 'action': 'resume'}
     if cancelled:
         return {'title': '任务已停止', 'message': '已完成的阶段已保留，可以继续处理。', 'action': 'resume'}
     rules = [
@@ -88,14 +90,16 @@ def failure(job):
     # Child-process failures use a short outer message; classify the actual cause.
     cause = ''
     label = re.search(r'([a-zA-Z_][a-zA-Z_0-9]*) 失败（退出码', raw)
-    if state.get('state') != 'cancelled' and label:
+    state_name = state.get('state', '')
+    if state_name not in ('cancelled', 'paused') and label:
         for name in (label[1]+'.log',):
             path = job / name
             if path.is_file():
                 with path.open('rb') as stream:
                     stream.seek(max(0, path.stat().st_size - 16000))
                     cause = _log_cause(stream.read().decode('utf-8', errors='replace'))
-    return {**explain(cause or raw, state.get('current_step', ''), state.get('state') == 'cancelled'),
+    return {**explain(cause or raw, state.get('current_step', ''),
+                      cancelled=(state_name == 'cancelled'), paused=(state_name == 'paused')),
             'raw': cause + '\n' + raw if cause else raw, 'summary': raw,
             'stage': state.get('current_step', '')}
 

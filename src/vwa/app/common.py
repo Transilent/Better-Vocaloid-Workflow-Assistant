@@ -18,8 +18,10 @@ from vwa.app.vwa_paths import (
     legacy_tool_paths,
     native_path,
     saved_path,
+    strip_extended_prefix,
 )
 from vwa.app.vwa_io import (
+    PausedError,
     SidecarBusy,
     _write_json,
     atomic_json,
@@ -30,7 +32,9 @@ from vwa.app.vwa_io import (
     exclusive_sidecar,
     file_hash,
     fingerprint,
+    hard_cancellation_requested,
     locked,
+    pause_requested,
     preserve_changed_file,
 )
 from vwa.app import vwa_net
@@ -57,6 +61,93 @@ def workspace_state():
     return load_ui_state(ROOT)
 
 
+_FORBIDDEN_JOB_ROOT_DIRS = frozenset({
+    'src', 'dependencies', 'cache', 'packaging', 'vendor', 'components', 'models', '.git', 'scripts', 'tests',
+})
+
+
+_LINK_REPARSE_TAGS = frozenset((0xA000000C, 0xA0000003))
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(os.path, 'isjunction') and os.path.isjunction(native_path(path)):
+            return True
+        info = os.lstat(native_path(path))
+        tag = getattr(info, 'st_reparse_tag', None)
+        if tag is not None:
+            return tag in _LINK_REPARSE_TAGS
+        return bool(getattr(info, 'st_file_attributes', 0) & 1024)
+    except OSError:
+        return False
+
+
+def _has_reparse_ancestor(path: Path) -> bool:
+    current = Path(os.path.abspath(os.fspath(path)))
+    for candidate in (current, *current.parents):
+        if _is_reparse_or_symlink(candidate):
+            return True
+    return False
+
+
+def _legacy_install_roots() -> list[Path]:
+    roots: list[Path] = []
+    manifest_legacy = dependency_manifest().get('legacy_application_root')
+    for candidate in (manifest_legacy, environment_value('VWA_LEGACY_INSTALL')):
+        if isinstance(candidate, str) and candidate.strip():
+            try:
+                roots.append(Path(candidate).expanduser().resolve())
+            except OSError:
+                continue
+    return roots
+
+
+def validate_job_root(value) -> Path:
+    """Validate that a folder is safe to use as a custom task storage root."""
+    directory = output_directory(value)
+    if directory.exists() and not directory.is_dir():
+        raise ValueError('保存位置是文件，请选择用于存放任务的文件夹。')
+    if _has_reparse_ancestor(directory):
+        raise ValueError('任务目录不能使用符号链接或目录联接，请选择普通本地文件夹。')
+    root_resolved = ROOT.resolve()
+    if directory == root_resolved:
+        raise ValueError('不能将程序根目录直接设为任务目录，请选择独立文件夹。')
+    if directory.is_relative_to(root_resolved):
+        rel = directory.relative_to(root_resolved)
+        if rel.parts and rel.parts[0].casefold() in _FORBIDDEN_JOB_ROOT_DIRS:
+            raise ValueError('不能将程序内部目录设为任务保存位置，请选择独立文件夹。')
+    for legacy_root in _legacy_install_roots():
+        if legacy_root != root_resolved and (directory == legacy_root or directory.is_relative_to(legacy_root)):
+            raise ValueError('不能将旧版只读安装目录设为任务保存位置，请选择独立文件夹。')
+    return directory
+
+
+def validate_job_folder(value) -> Path:
+    """Validate a single existing task folder for registration."""
+    folder = validate_job_root(value)
+    if not folder.is_dir():
+        raise ValueError('所选任务目录不存在。')
+    if not any((folder / name).is_file() for name in ('request.json', 'project.vwa.json')):
+        raise ValueError('所选目录不是有效的任务目录（缺少 request.json 或 project.vwa.json）。')
+    return folder
+
+
+def _saved_root_list(config=None, state=None) -> list[str]:
+    cfg = config if isinstance(config, dict) else load_config(False)
+    ui = state if isinstance(state, dict) else workspace_state()
+    raw_cfg = cfg.get('registered_job_roots', [])
+    raw_ui = ui.get('job_roots', [])
+    items = []
+    for source in (raw_cfg, raw_ui):
+        if isinstance(source, list):
+            for value in source:
+                if isinstance(value, str) and value.strip():
+                    items.append(value.strip())
+    return list(dict.fromkeys(items))
+
+
 def output_directory(value=None):
     """Resolve the chosen output parent; an empty field uses the bundled jobs folder."""
     if value is None:
@@ -65,7 +156,7 @@ def output_directory(value=None):
             value = ''
     text = str(value).strip().strip('"')
     if not text:
-        return ROOT / 'jobs'
+        return (ROOT / 'jobs').resolve()
     if text.startswith('@/'):
         return app_path(text)
     path = Path(text).expanduser()
@@ -76,54 +167,198 @@ def save_output_directory(value):
     from vwa.app.vwa_config import save_config_changes
     from vwa.state.ui_state import save_ui_state
 
-    directory = output_directory(value)
+    directory = validate_job_root(value)
     old = saved_path(output_directory())
-    save_config_changes({'output_directory': saved_path(directory)}, ROOT)
-    roots = workspace_state().get('job_roots', [])
-    roots = [r for r in roots if isinstance(r, str)] if isinstance(roots, list) else []
-    save_ui_state({'job_roots': list(dict.fromkeys([*roots, old, saved_path(directory)]))}, ROOT)
+    new_saved = saved_path(directory)
+    roots = list(dict.fromkeys([*_saved_root_list(), old, new_saved]))
+    save_config_changes({'output_directory': new_saved, 'registered_job_roots': roots}, ROOT)
+    save_ui_state({'job_roots': roots}, ROOT)
+    return directory
+
+
+def reset_output_directory():
+    """Restore the default bundled jobs folder while keeping prior custom roots registered."""
+    from vwa.app.vwa_config import save_config_changes
+    from vwa.state.ui_state import save_ui_state
+
+    old = saved_path(output_directory())
+    default_dir = (ROOT / 'jobs').resolve()
+    roots = list(dict.fromkeys([*_saved_root_list(), old, saved_path(default_dir)]))
+    save_config_changes({'output_directory': '', 'registered_job_roots': roots}, ROOT)
+    save_ui_state({'job_roots': roots}, ROOT)
+    return default_dir
+
+
+def register_job_folder(value):
+    """Durably register either a single task folder or a parent folder containing tasks."""
+    from vwa.app.vwa_config import save_config_changes
+    from vwa.state.ui_state import save_ui_state
+
+    folder = validate_job_root(value)
+    if not folder.is_dir():
+        raise ValueError('请选择已存在的文件夹。')
+    cfg = load_config(False)
+    is_single_job = any((folder / name).is_file() for name in ('request.json', 'project.vwa.json'))
+    if is_single_job:
+        saved_job = saved_path(folder)
+        jobs = list(dict.fromkeys([*(cfg.get('registered_jobs') or []), saved_job]))
+        roots = list(dict.fromkeys([*_saved_root_list(cfg), saved_path(folder.parent)]))
+        save_config_changes({'registered_jobs': jobs, 'registered_job_roots': roots}, ROOT)
+        save_ui_state({'job_roots': roots}, ROOT)
+        return {'kind': 'job', 'path': str(folder), 'found': 1}
+    saved_root = saved_path(folder)
+    roots = list(dict.fromkeys([*_saved_root_list(cfg), saved_root]))
+    save_config_changes({'registered_job_roots': roots}, ROOT)
+    save_ui_state({'job_roots': roots}, ROOT)
+    found = 0
+    try:
+        with os.scandir(native_path(folder)) as entries:
+            for entry in entries:
+                if (entry.is_dir(follow_symlinks=False) and not entry.is_symlink()
+                        and not getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0) & 1024
+                        and any((Path(entry.path) / name).is_file() for name in ('request.json', 'project.vwa.json'))):
+                    found += 1
+    except OSError:
+        found = 0
+    return {'kind': 'root', 'path': str(folder), 'found': found}
+
+
+def unregister_job_root(value) -> bool:
+    """Remove a custom registered root from config/ui-state without deleting files on disk."""
+    from vwa.app.vwa_config import save_config_changes
+    from vwa.state.ui_state import save_ui_state
+
+    target = output_directory(value)
+    default_dir = (ROOT / 'jobs').resolve()
+    active_dir = output_directory().resolve()
+    if target in (default_dir, active_dir):
+        raise ValueError('默认目录和当前生效的输出目录不可移除。')
+    target_key = str(target).casefold()
+    cfg = load_config(False)
+    old_roots = _saved_root_list(cfg)
+    kept_roots = []
+    removed = False
+    for raw in old_roots:
+        try:
+            resolved = output_directory(raw)
+            if str(resolved).casefold() == target_key:
+                removed = True
+                continue
+        except (OSError, ValueError):
+            if raw.strip().casefold() == str(value).strip().casefold():
+                removed = True
+                continue
+        kept_roots.append(raw)
+    old_jobs = [item for item in (cfg.get('registered_jobs') or []) if isinstance(item, str)]
+    kept_jobs = []
+    for raw in old_jobs:
+        try:
+            resolved = app_path(raw)
+            if str(resolved).casefold() == target_key or str(resolved.parent).casefold() == target_key:
+                removed = True
+                continue
+        except (OSError, ValueError):
+            pass
+        kept_jobs.append(raw)
+    if removed:
+        save_config_changes({'registered_job_roots': kept_roots, 'registered_jobs': kept_jobs}, ROOT)
+        save_ui_state({'job_roots': kept_roots}, ROOT)
+    return removed
+
+
+def registered_job_roots() -> list[dict]:
+    """Return all default, active, and durably registered task root folders for UI display."""
+    default_dir = (ROOT / 'jobs').resolve()
+    active_dir = output_directory().resolve()
+    candidates = [saved_path(default_dir), saved_path(active_dir), *_saved_root_list()]
+    rows = []
+    seen = set()
+    for raw in candidates:
+        try:
+            resolved = output_directory(raw)
+            key = str(resolved).casefold()
+        except (OSError, ValueError):
+            resolved = None
+            key = raw.strip().casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        exists = False
+        if resolved is not None:
+            try:
+                exists = resolved.is_dir()
+            except OSError:
+                exists = False
+        is_default = resolved == default_dir
+        is_active = resolved == active_dir
+        rows.append({
+            'raw': raw,
+            'path': str(resolved) if resolved is not None else raw,
+            'exists': exists,
+            'isDefault': is_default,
+            'isActive': is_active,
+            'removable': not is_default and not is_active,
+        })
+    return rows
 
 
 def remember_job(job):
+    from vwa.app.vwa_config import save_config_changes
     from vwa.state.ui_state import save_ui_state
 
     job = app_path(job)
-    roots = workspace_state().get('job_roots', [])
-    roots = [r for r in roots if isinstance(r, str)] if isinstance(roots, list) else []
-    save_ui_state({'job_roots': list(dict.fromkeys([*roots, saved_path(job.parent)])),
+    parent_saved = saved_path(job.parent)
+    cfg = load_config(False)
+    roots = list(dict.fromkeys([*_saved_root_list(cfg), parent_saved]))
+    if parent_saved not in (cfg.get('registered_job_roots') or []):
+        try:
+            save_config_changes({'registered_job_roots': roots}, ROOT)
+        except (OSError, ValueError):
+            pass
+    save_ui_state({'job_roots': roots,
                    'last_song_id': job.name, 'last_song_path': saved_path(job)}, ROOT)
 
 
 def job_directories():
-    """Read immediate task folders from the default and remembered output parents."""
+    """Read immediate task folders from default, active, and durably registered locations."""
+    cfg = load_config(False)
     state = workspace_state()
-    roots = {ROOT / 'jobs', output_directory()}
-    history = state.get('job_roots', [])
-    for value in history if isinstance(history, list) else []:
-        if isinstance(value, str):
-            try:
-                roots.add(output_directory(value))
-            except (OSError, ValueError):
-                continue
+    roots = {(ROOT / 'jobs').resolve(), output_directory().resolve()}
+    for value in _saved_root_list(cfg, state):
+        try:
+            roots.add(output_directory(value).resolve())
+        except (OSError, ValueError):
+            continue
     try:
         last = state.get('last_song_path')
         if last is None:
             last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
         if last:
-            roots.add(app_path(last).parent)
+            roots.add(app_path(last).parent.resolve())
     except (OSError, ValueError):
         pass
     jobs = set()
-    import os
     for directory in roots:
         try:
-            with os.scandir(directory) as entries:
+            if _has_reparse_ancestor(directory):
+                continue
+            with os.scandir(native_path(directory)) as entries:
                 for entry in entries:
                     if (entry.is_dir(follow_symlinks=False) and not entry.is_symlink()
                             and not getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0) & 1024
                             and any((Path(entry.path) / name).is_file() for name in ('request.json', 'project.vwa.json'))):
-                        jobs.add(Path(entry.path).absolute())
+                        jobs.add(Path(strip_extended_prefix(entry.path)).resolve())
         except OSError:
+            continue
+    for raw in cfg.get('registered_jobs', []) if isinstance(cfg.get('registered_jobs'), list) else []:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            folder = app_path(raw)
+            if (folder.is_dir() and not _has_reparse_ancestor(folder)
+                    and any((folder / name).is_file() for name in ('request.json', 'project.vwa.json'))):
+                jobs.add(folder.resolve())
+        except (OSError, ValueError):
             continue
     return sorted(jobs, key=lambda p: p.name, reverse=True)
 

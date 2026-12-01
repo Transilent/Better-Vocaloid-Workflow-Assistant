@@ -15,6 +15,7 @@ from vwa.app.i18n import tr
 class _Job:
     kind: str
     stop: Event
+    pause: Event
     finish: object
     progress: object
     future: object = None
@@ -31,6 +32,7 @@ class _Job:
     measure: dict = None
     public: dict = None
     outcome: object = None
+    supports_pause: bool = False
 
 
 def _activity(value, kind):
@@ -87,18 +89,20 @@ class WorkerLane(QObject):
         return {**job.operation, **job.public, **job.measure, 'detail': job.detail, 'phase': job.stage,
                 'elapsed': int(now - job.started), 'stageElapsed': int(now - job.stage_started),
                 'quiet': int(now - job.last_progress),
-                'cancelling': job.stop.is_set(), 'label': describe(job.operation['kind'])[0]}
+                'cancelling': job.stop.is_set(), 'pausing': job.pause.is_set() and not job.stop.is_set(),
+                'canPause': bool(job.supports_pause),
+                'label': describe(job.operation['kind'])[0]}
 
-    def start(self, kind, work, finish, progress=None, *, label='', route='', facts=None, outcome=None):
+    def start(self, kind, work, finish, progress=None, *, label='', route='', facts=None, outcome=None, supports_pause=False):
         if self._closed or self._job is not None:
             return False
         observed_kind = self._namespace + kind
         stamp = monotonic()
         operation = {'id': uuid4().hex[:12], 'kind': observed_kind,
                      'route': route or describe(observed_kind)[1]}
-        job = _Job(kind, Event(), finish, progress, operation=operation, started=stamp,
+        job = _Job(kind, Event(), Event(), finish, progress, operation=operation, started=stamp,
                    stage_started=stamp, last_progress=stamp, last_event=stamp, detail=label, measure={}, public=dict(facts or {}),
-                   outcome=outcome)
+                   outcome=outcome, supports_pause=bool(supports_pause))
         if self._journal is not None:
             self._journal.event('started', operation=operation, **job.public)
 
@@ -109,6 +113,8 @@ class WorkerLane(QObject):
         def run():
             token = bind(self._journal, operation)
             try:
+                if job.supports_pause:
+                    return work(job.stop, send, job.pause)
                 return work(job.stop, send)
             finally:
                 unbind(token)
@@ -119,6 +125,15 @@ class WorkerLane(QObject):
         self.changed.emit()
         self.activityChanged.emit()
         return True
+
+    def pause(self):
+        job = self._job
+        if job is not None and job.supports_pause and not job.stop.is_set() and not job.pause.is_set():
+            job.pause.set()
+            if self._journal is not None:
+                self._journal.event('pause_requested', operation=job.operation, elapsed=self.activity['elapsed'],
+                                    phase=job.stage, **job.measure)
+            self.activityChanged.emit()
 
     def cancel(self):
         job = self._job
@@ -192,7 +207,8 @@ class WorkerLane(QObject):
             self.completing_failure = error is not None
             job.finish(value, error)
             if isinstance(error, InterruptedError):
-                self._record_end(job, 'cancelled')
+                from vwa.app.vwa_io import PausedError
+                self._record_end(job, 'paused' if isinstance(error, PausedError) else 'cancelled')
             elif error is not None:
                 self._record_end(job, 'failed', error)
             elif job.outcome is not None:

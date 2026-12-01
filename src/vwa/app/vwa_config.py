@@ -73,7 +73,8 @@ _SECTIONS = {
                  'qt_graphics_api': 'auto', 'chorus_pitch_engine': 'signalsmith_8khz',
                  'alignment_engine': 'tifa'},
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
-                        'max_parallel_downloads': 2, 'default_jobs_dir': ''},
+                        'max_parallel_downloads': 2, 'default_jobs_dir': '',
+                        'registered_job_roots': [], 'registered_jobs': []},
     'updates': {'auto_check': True, 'channel': 'stable'},
 }
 _ALIASES = {
@@ -84,6 +85,8 @@ _ALIASES = {
     'download_source': ('network_storage', 'preferred_mirror'),
     'download_workers': ('network_storage', 'max_parallel_downloads'),
     'output_directory': ('network_storage', 'default_jobs_dir'),
+    'registered_job_roots': ('network_storage', 'registered_job_roots'),
+    'registered_jobs': ('network_storage', 'registered_jobs'),
     'check_for_updates': ('updates', 'auto_check'), 'update_channel': ('updates', 'channel'),
     'proxy_url': ('network_storage', 'proxy_url'), 'gpu_backend': ('hardware', 'gpu_backend'),
     'cpu_threads': ('hardware', 'cpu_threads'), 'chorus_pitch_engine': ('hardware', 'chorus_pitch_engine'),
@@ -217,6 +220,19 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
         result["mdx_overlap"] = 0.5
     else:
         result["mdx_overlap"] = float(overlap)
+
+    # Validate registered job paths lists
+    for key in ("registered_job_roots", "registered_jobs"):
+        raw_list = result.get(key)
+        if not isinstance(raw_list, list):
+            if raw_list is not None:
+                warnings.append(f"config_invalid_{key}: reset to empty list")
+            result[key] = []
+        else:
+            cleaned = list(dict.fromkeys(
+                item.strip() for item in raw_list if isinstance(item, str) and item.strip()
+            ))
+            result[key] = cleaned
 
     return _compat_view(_canonical(result, override_flat=True)), warnings, migrated
 

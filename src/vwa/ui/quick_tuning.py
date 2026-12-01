@@ -425,8 +425,11 @@ class QuickTuning(QObject):
             candidate_stale=self._candidate_stale,
             saved_copy=self._saved_copy,
             summary=self._summary,
-            drafts_root=(song_directory(self._display_source, self.root / "jobs", job=self.job)
-                         if self._display_source else self.root / "jobs"),
+            drafts_root=(song_directory(
+                self._display_source,
+                output_directory() if self.root.resolve() == ROOT.resolve() else self.root / "jobs",
+                job=self.job,
+            ) if self._display_source else (output_directory() if self.root.resolve() == ROOT.resolve() else self.root / "jobs")),
             preset_review=self._preset_review,
             file_url_fn=QUrl.fromLocalFile,
         )

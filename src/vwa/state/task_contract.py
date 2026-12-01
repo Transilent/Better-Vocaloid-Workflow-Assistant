@@ -152,7 +152,7 @@ def read(job, *, _resolved_cache=None):
         if _resolved_cache is not None:
             _resolved_cache[key] = resolved
     if any(key not in STAGES or not isinstance(value, dict)
-           or value.get('state') not in ('ready', 'running', 'failed', 'cancelled', 'invalidated')
+           or value.get('state') not in ('ready', 'running', 'paused', 'failed', 'cancelled', 'invalidated')
            or (value.get('generation') is not None and not _sha(value['generation']))
            for key, value in stages.items()):
         raise ContractError('产物阶段记录无效。')
@@ -284,7 +284,7 @@ def register(job, specs, producer, *, signature=None, replace=True, parents=None
                 data['entries'][key] = row
         if state and producer in STAGES:
             previous = data['stages'].get(producer, {})
-            if replace or previous.get('state') not in ('invalidated', 'failed', 'cancelled'):
+            if replace or previous.get('state') not in ('invalidated', 'failed', 'cancelled', 'paused'):
                 data['stages'][producer] = {'state': state, 'updated_at': time.time(),
                                            'generation': previous.get('generation')}
         _write(job, data)
@@ -779,6 +779,8 @@ def handoff(job, *, verify=False, rows=None):
     state = status.get('state', 'ready')
     if state == 'running':
         return 'processing' if locked(job) else 'retry'
+    if state == 'paused':
+        return 'continue'
     if state in ('failed', 'cancelled', 'interrupted'): return 'retry'
     rows = inspect(job, verify=verify) if rows is None else rows
     meta = _metadata(job)

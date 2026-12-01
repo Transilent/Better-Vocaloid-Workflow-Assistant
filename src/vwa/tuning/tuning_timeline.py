@@ -587,9 +587,13 @@ class TuningState:
     def __init__(self, root):
         self.root = Path(root)
 
+    def _jobs_dir(self):
+        from vwa.app.common import ROOT, output_directory
+        return output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
+
     def read(self, project, job='', *, source=None):
         identity = project.sha256
-        song = song_directory(source or project.project['path'], self.root / 'jobs', job=job)
+        song = song_directory(source or project.project['path'], self._jobs_dir(), job=job)
         path = song / PROJECT_FILE
         if path.is_file():
             tuning = resolve_paths(song, read_project(song)['tuning'])
@@ -605,7 +609,7 @@ class TuningState:
 
     def write(self, project, data, job='', *, source=None):
         source = source or project.project['path']
-        song = song_directory(source, self.root / 'jobs', job=job)
+        song = song_directory(source, self._jobs_dir(), job=job)
         data = normalize_timeline_draft(project.sha256, data)
         options = data['options']
         refs = options.get('reference_sources', [])

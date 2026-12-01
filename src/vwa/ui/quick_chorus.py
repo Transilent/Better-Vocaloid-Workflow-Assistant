@@ -566,7 +566,8 @@ class QuickChorus(QObject):
             from vwa.chorus.chorus_analysis import feature_track
             check = lambda: _check(stop)
             progress = lambda name: send(f'核对素材 · {name}')
-            song = song_directory(path, ROOT / 'jobs')
+            from vwa.app.common import output_directory
+            song = song_directory(path, output_directory())
             saved = resolve_paths(song, read_project(song)['chorus']) if not mark_dirty else {}
             if saved.get('source_path') == str(path) and saved.get('editor'):
                 job = ChorusProject.from_document(saved['editor'], check, progress)

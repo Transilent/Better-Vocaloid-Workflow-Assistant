@@ -9,7 +9,18 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Q
 from PySide6.QtGui import QDesktopServices
 
 from vwa.app import component_operations as components
-from vwa.app.common import ROOT, load_config, output_directory, remember_job, save_output_directory
+from vwa.app.common import (
+    ROOT,
+    load_config,
+    output_directory,
+    register_job_folder,
+    registered_job_roots,
+    remember_job,
+    reset_output_directory,
+    save_output_directory,
+    unregister_job_root,
+    validate_job_root,
+)
 from vwa.preparation.download_sources import update_source_options
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import clock_text, describe, error_text, journal_for, operation_event
@@ -46,7 +57,7 @@ _ACTIVITY_LABELS = {
 
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
-_PENDING_TASK_STATES = frozenset(('ready', 'partial', 'cancelled', 'interrupted'))
+_PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
 
 
 class RowsModel(QAbstractListModel):
@@ -122,7 +133,7 @@ def _qurl_to_local(value):
 
 
 def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
-def _run_preparation(draft, existing, retry_cpu, stop, send, *, reuse_job='', reprocess=''): return _task_actions.run_preparation(draft, existing, retry_cpu, stop, send, reuse_job=reuse_job, reprocess=reprocess)
+def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''): return _task_actions.run_preparation(draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess)
 def _controller_view(controller): return _task_actions.controller_view(controller)
 def _reference_paths(values): return _task_actions.reference_paths(values, url_to_local_fn=_qurl_to_local)
 def _task_reference_groups(**kwargs): return _task_actions.task_reference_groups(**kwargs, url_to_local_fn=_qurl_to_local)
@@ -495,6 +506,16 @@ class QuickBridge(QObject):
         self.operationActivityChanged.emit()
 
     @Slot(str)
+    def pauseActiveOperation(self, identifier):
+        for lane in self._activities:
+            row = lane.activity
+            if row.get('id') != identifier:
+                continue
+            if row.get('kind') == 'preparation' and row.get('canPause') and not row.get('pausing') and not row.get('cancelling'):
+                self.pausePreparation()
+            return
+
+    @Slot(str)
     def cancelActiveOperation(self, identifier):
         for lane in self._activities:
             row = lane.activity
@@ -549,9 +570,12 @@ class QuickBridge(QObject):
                     row['stepCount'] = f'{index}/{len(stages)}'
                     row['stepTitle'] = tr(_PREPARATION_STEP_LABELS.get(current, step.get('label', '')))
             row['canCancel'] = _can_cancel(kind)
+            row['canPause'] = bool(row.get('canPause') and kind == 'preparation')
             row['timing'] = tr('已用时 {0}', clock_text(row['elapsed']))
             if row['cancelling']:
                 row['detail'] = tr('正在取消，等待安全收尾…')
+            elif row.get('pausing'):
+                row['detail'] = tr('正在等待安全断点并暂停…')
             elif row['quiet'] >= 15 and row['phase'] == 'waiting':
                 row['timing'] = tr('正在等外部编辑器导出 · 已等待 {0}', clock_text(row['elapsed']))
             elif row['quiet'] >= 15:
@@ -1135,18 +1159,72 @@ class QuickBridge(QObject):
 
     @Slot(QUrl)
     def chooseOutput(self, url):
-        if url.isLocalFile():
-            self.setPreparationField('output_directory', str(output_directory(url.toLocalFile())))
+        if not url.isLocalFile():
+            return
+        try:
+            directory = validate_job_root(url.toLocalFile())
+            self.setPreparationField('output_directory', str(directory))
+        except (OSError, ValueError) as exc:
+            self._error(exc)
+
+    @Slot()
+    def resetPreparationOutput(self):
+        if self.state.draft.view.get('output_directory'):
+            self.setPreparationField('output_directory', '')
 
     def set_default_output_directory(self, url):
         if not url.isLocalFile():
             return
         try:
-            path = output_directory(url.toLocalFile())
+            path = validate_job_root(url.toLocalFile())
             if not path.is_dir():
                 raise ValueError('请选择存在的任务目录。')
             save_output_directory(path)
             self._support.set_output(str(path))
+            if not self._exit_when_idle:
+                self.refreshTasks()
+            self.pushToast(tr('默认工程目录已更新，历史目录仍保留在登记列表中。'), 'success')
+        except (OSError, ValueError) as exc:
+            self._error(exc)
+
+    @Slot()
+    def resetDefaultOutputDirectory(self):
+        try:
+            path = reset_output_directory()
+            self._support.set_output(str(path))
+            if not self._exit_when_idle:
+                self.refreshTasks()
+            self.pushToast(tr('已恢复默认工程目录；此前自定义目录中的任务仍保留可见。'), 'info')
+        except (OSError, ValueError) as exc:
+            self._error(exc)
+
+    @Slot(QUrl)
+    def registerJobFolder(self, url):
+        if not url.isLocalFile():
+            return
+        try:
+            info = register_job_folder(url.toLocalFile())
+            if (support := self.loaded_panel('support')) is not None:
+                support.settingsChanged.emit()
+            if not self._exit_when_idle:
+                self.refreshTasks()
+            if info['kind'] == 'job':
+                self.pushToast(tr('已登记任务目录，已加入任务列表。'), 'success')
+            else:
+                self.pushToast(tr('已登记工程目录，发现 {0} 个任务。', info['found']), 'success')
+        except (OSError, ValueError) as exc:
+            self._error(exc)
+
+    @Slot(str)
+    def unregisterJobRoot(self, path):
+        try:
+            removed = unregister_job_root(path)
+            if (support := self.loaded_panel('support')) is not None:
+                support.settingsChanged.emit()
+            if removed and not self._exit_when_idle:
+                self.refreshTasks()
+            if removed:
+                self.pushToast(tr('已从登记列表移除（未删除磁盘上的任何文件）。'), 'info')
         except (OSError, ValueError) as exc:
             self._error(exc)
 
@@ -1404,7 +1482,7 @@ class QuickBridge(QObject):
         def progress(value):
             if task['id'] != key:
                 return
-            if task['state'] == 'cancelling':
+            if task['state'] in ('cancelling', 'pausing'):
                 value = {name: value[name] for name in ('job', 'completed', 'total', 'elapsed') if name in value}
             else:
                 value = {**value, 'state': 'running'}
@@ -1422,10 +1500,11 @@ class QuickBridge(QObject):
             if task['id'] != key:
                 return
             if error is not None:
-                state = 'cancelled' if isinstance(error, InterruptedError) else 'failed'
+                from vwa.app.vwa_io import PausedError
+                state = 'paused' if isinstance(error, PausedError) else ('cancelled' if isinstance(error, InterruptedError) else 'failed')
                 value = {'state': state, 'message': str(error)[:1600]}
             task.update(value)
-            task['can_retry'] = bool(task['job'] and task['state'] in ('failed', 'cancelled', 'partial', 'interrupted'))
+            task['can_retry'] = bool(task['job'] and task['state'] in ('failed', 'cancelled', 'paused', 'partial', 'interrupted'))
             register_job()
             self.preparationTaskChanged.emit()
             if not self._exit_when_idle and self.state.route == 'results':
@@ -1435,15 +1514,22 @@ class QuickBridge(QObject):
             state = value.get('state')
             return ('succeeded' if state == 'done' else state or 'failed', value.get('message', ''))
 
-        started = self._work.start('preparation', lambda stop, send: _run_preparation(
-            draft, existing, retry_cpu, stop, send, reuse_job=reuse_job, reprocess=reprocess), finish, progress,
-            label='正在准备任务…', outcome=outcome)
+        started = self._work.start('preparation', lambda stop, send, pause: _run_preparation(
+            draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess), finish, progress,
+            label='正在准备任务…', outcome=outcome, supports_pause=True)
         if not started:
             self._clear_work_task_lock()
 
     @Slot()
-    def cancelPreparation(self):
+    def pausePreparation(self):
         if self.preparationBusy and self.state.preparation_task['state'] == 'running':
+            self.state.preparation_task.update(state='pausing', message='正在等待安全断点并暂停，已完成的中间步骤会保留。')
+            self._work.pause()
+            self.preparationTaskChanged.emit()
+
+    @Slot()
+    def cancelPreparation(self):
+        if self.preparationBusy and self.state.preparation_task['state'] in ('running', 'pausing'):
             self.state.preparation_task.update(state='cancelling', message='正在取消，已完成的阶段会保留。')
             self._work.cancel()
             self.preparationTaskChanged.emit()

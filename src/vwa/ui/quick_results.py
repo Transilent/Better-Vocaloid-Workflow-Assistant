@@ -20,6 +20,7 @@ TASK_STATES = {
     'done': '已完成',
     'completed': '已完成',
     'partial': '阶段完成',
+    'paused': '已暂停',
     'failed': '失败',
     'running': '处理中',
     'cancelled': '已停止',
@@ -507,6 +508,12 @@ def _historical_rows(job, rows, check):
 
 
 def _creator_error(state, status):
+    if state == 'paused':
+        return tr('已安全暂停，已完成的中间步骤已保留，可随时从断点继续。')
+    if state == 'cancelled':
+        return tr('任务已停止，已完成的阶段已保留，可以继续处理。')
+    if state == 'partial':
+        return tr('本轮阶段已完成，可继续后续步骤。')
     if state == 'interrupted':
         return tr('上次处理未完成，可以接着处理。')
     if state != 'failed':

@@ -29,6 +29,7 @@ Item {
     readonly property bool busy: controller && (controller.workBusy || controller.taskMutationBusy)
     readonly property bool isRunning: !!active.id || detail.state === "running"
     readonly property bool isFailed: ["failed", "interrupted"].indexOf(detail.state) >= 0
+    readonly property bool isResumableStopped: ["paused", "cancelled", "partial"].indexOf(detail.state) >= 0
     readonly property var statusKeys: ["all", "running", "done", "failed"]
     property var checked: []
     property string order: "recent"
@@ -120,6 +121,13 @@ Item {
                     ]
                     currentIndex: ["recent", "size", "title"].indexOf(page.order)
                     onActivated: { page.order = currentValue; page.history.sort(currentValue) }
+                }
+                Action {
+                    objectName: "registerExternalJobFolder"
+                    leadingGlyph: "folder"
+                    text: qsTr("登记目录…")
+                    quiet: true
+                    onClicked: registerFolderDialog.open()
                 }
                 Action {
                     glyph: "refresh"
@@ -334,7 +342,7 @@ Item {
                     UiCard {
                         Layout.fillWidth: true
                         Layout.preferredHeight: activityContents.implicitHeight + 20
-                        visible: page.isRunning || page.isFailed
+                        visible: page.isRunning || page.isFailed || page.isResumableStopped
                         theme: page.theme
                         ColumnLayout {
                             id: activityContents
@@ -343,7 +351,10 @@ Item {
                             spacing: 8
                             RowLayout {
                                 Layout.fillWidth: true
-                                UiStatusDot { theme: page.theme; state: page.isRunning ? "running" : "error" }
+                                UiStatusDot {
+                                    theme: page.theme
+                                    state: page.isRunning ? "running" : page.isFailed ? "error" : "warning"
+                                }
                                 TextNote {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
@@ -359,14 +370,20 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Action {
+                                    text: page.active.pausing ? qsTr("正在暂停…") : qsTr("安全暂停")
+                                    visible: page.isRunning && !!page.active.canPause
+                                    enabled: !page.active.pausing && !page.active.cancelling
+                                    onClicked: page.controller.pauseActiveOperation(page.active.id)
+                                }
+                                Action {
                                     text: qsTr("取消任务")
                                     visible: page.isRunning && !!page.active.canCancel
                                     enabled: !page.active.cancelling
                                     onClicked: page.controller.cancelActiveOperation(page.active.id)
                                 }
                                 Action {
-                                    text: qsTr("一键重试")
-                                    visible: page.isFailed && !!page.detail.canResume
+                                    text: page.isResumableStopped ? qsTr("继续处理") : qsTr("一键重试")
+                                    visible: (page.isFailed || page.isResumableStopped) && !!page.detail.canResume
                                     enabled: !page.busy
                                     onClicked: page.controller.resumeSelectedTask()
                                 }
@@ -552,6 +569,7 @@ Item {
                 contentWidth: availableWidth
                 clip: true
                 UiTextArea {
+                    id: detailsLogArea
                     theme: page.theme
                     text: detailsLog.body
                     readOnly: true
@@ -561,10 +579,24 @@ Item {
                     font.pixelSize: 12
                 }
             }
-            Action {
+            RowLayout {
                 Layout.alignment: Qt.AlignRight
-                text: qsTr("关闭")
-                onClicked: detailsLog.close()
+                spacing: 8
+                Action {
+                    objectName: "copyDetailsLog"
+                    quiet: true
+                    text: qsTr("复制日志")
+                    enabled: detailsLogArea.length > 0
+                    onClicked: {
+                        detailsLogArea.selectAll()
+                        detailsLogArea.copy()
+                        detailsLogArea.deselect()
+                    }
+                }
+                Action {
+                    text: qsTr("关闭")
+                    onClicked: detailsLog.close()
+                }
             }
         }
     }
@@ -629,5 +661,10 @@ Item {
                 }
             }
         }
+    }
+    FolderDialog {
+        id: registerFolderDialog
+        title: qsTr("登记已有工程目录")
+        onAccepted: page.controller.registerJobFolder(selectedFolder)
     }
 }

@@ -92,7 +92,8 @@ class QuickRecoveryBridge(QObject):
             return
         try:
             project = self._chorus.project
-            jobs = self._root / 'jobs'
+            from vwa.app.common import output_directory
+            jobs = output_directory() if self._root.resolve() == ROOT.resolve() else self._root / 'jobs'
             source = getattr(self._chorus, '_path', None) or project.tracks[0].path
             job = song_directory(source, jobs)
             document = project.to_document()
@@ -112,7 +113,9 @@ class QuickRecoveryBridge(QObject):
         try:
             payload = draft_recovery.mixdown_state_to_draft(state)
             source = next(track['path'] for track in payload['tracks'] if track.get('path'))
-            job = song_directory(source, self._root / 'jobs', job=state.job)
+            from vwa.app.common import output_directory
+            jobs = output_directory() if self._root.resolve() == ROOT.resolve() else self._root / 'jobs'
+            job = song_directory(source, jobs, job=state.job)
             update_project(job, {'mixdown': {**payload, 'last_export_path': state.result or ''}})
         except (OSError, ValueError, StopIteration) as exc:
             _LOG.debug('Mixdown autosave failed: %s', exc)

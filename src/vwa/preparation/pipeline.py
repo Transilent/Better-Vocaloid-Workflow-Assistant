@@ -25,7 +25,7 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-from vwa.app.common import ROOT, BV_PATTERN, atomic_json, cancelled, clean_lyrics, extract_bv, load_config, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job
+from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job, validate_job_root
 from vwa.state.project_state import read_preparation_status, save_preparation_status, update_project
 from vwa.app.common import direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
@@ -178,9 +178,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         if 'backing' not in imported_stems:
             voice_mode = 'single'
     timestamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
-    destination = output_directory(parent or ROOT / 'jobs')
-    if destination.exists() and not destination.is_dir():
-        raise ValueError('保存位置是文件，请选择用于存放任务的文件夹。')
+    destination = validate_job_root(parent)
     job = destination / f"{bv or 'Local'}_{timestamp}"
     try:
         Path(native_path(job)).mkdir(parents=True)
@@ -829,6 +827,69 @@ def audio_and_cover(job, request):
     print(f"已提取完整音频：{info.duration:.3f} 秒；已保存本家原始封面。", flush=True)
 
 
+def _read_sep_checkpoints(job):
+    path = Path(job) / "separation-checkpoints.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _valid_sep_checkpoint(job, checkpoints, key, signature, files, source_frames):
+    entry = checkpoints.get(key)
+    if not isinstance(entry, dict) or entry.get("signature") != signature:
+        return False
+    hashes = entry.get("sha256")
+    if not isinstance(hashes, dict):
+        return False
+    for name in files:
+        path = Path(job) / "audio" / name
+        if not path.is_file() or path.stat().st_size <= 0:
+            return False
+        try:
+            if check_audio(path).frames != source_frames:
+                return False
+        except Exception:
+            return False
+        if hashes.get(name) != file_hash(path):
+            return False
+    return True
+
+
+def _save_sep_checkpoint(job, checkpoints, key, signature, files, report_payload):
+    checkpoints[key] = {
+        "signature": signature,
+        "sha256": {name: file_hash(Path(job) / "audio" / name) for name in files},
+        "report": copy.deepcopy(report_payload),
+        "saved_at": time.time(),
+    }
+    atomic_json(Path(job) / "separation-checkpoints.json", checkpoints)
+
+
+def _sep_pass1_signature(source_sha, config):
+    return fingerprint({
+        "source_sha": source_sha,
+        "mdx_model": str(Path(config["mdx_model"]).name),
+        "mdx_metadata": str(Path(config["mdx_metadata"]).name),
+        "mdx_overlap": float(config.get("mdx_overlap", 0.5)),
+        "mdx_denoise": bool(config.get("mdx_denoise", True)),
+    })
+
+
+def _sep_pass2_signature(vocals_sha, mode, request, config):
+    return fingerprint({
+        "vocals_sha": vocals_sha,
+        "mode": mode,
+        "single_separator": request.get("single_separator") or "",
+        "separation_flow": request.get("separation_flow", "cascade"),
+        "chorus_model": str(Path(config.get("chorus_model", "")).name) if config.get("chorus_model") else "",
+        "chorus_metadata": str(Path(config.get("chorus_metadata", "")).name) if config.get("chorus_metadata") else "",
+    })
+
+
 def separate(job, request):
     mode = request.get("voice_mode", "single")
     if request.get("imported_stems"):
@@ -891,19 +952,54 @@ def separate(job, request):
         return
     from vwa.preparation.mdx import separate as separate_mdx
     config = resolve_tools(request["tools"])
-    report = separate_mdx(job / "audio/source.wav", job / "audio", config, job)
+    original = check_audio(job / "audio/source.wav")
+    source_sha = file_hash(job / "audio/source.wav")
+    checkpoints = _read_sep_checkpoints(job)
+    pass1_files = ("vocals.wav", "instrumental.wav")
+    pass1_sig = _sep_pass1_signature(source_sha, config)
+    cancelled(job)
+    if _valid_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, original.frames):
+        report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
+        print("已保留上一轮人声 / 伴奏分离结果，跳过重复计算。", flush=True)
+    else:
+        report = separate_mdx(job / "audio/source.wav", job / "audio", config, job)
+        _save_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, report)
+    cancelled(job)
+    vocals_sha = file_hash(job / "audio/vocals.wav")
+    pass2_sig = _sep_pass2_signature(vocals_sha, mode, request, config)
     if mode == 'single' and request.get('single_separator'):
-        from vwa.preparation.roformer_onnx import run_pipeline_separation
-        run_pipeline_separation(request['single_separator'], job, request, report, merge=True)
+        pass2_files = ("vocals.wav", "instrumental.wav")
+        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+            report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+            print("已保留上一轮人声精修结果，跳过重复计算。", flush=True)
+        else:
+            from vwa.preparation.roformer_onnx import run_pipeline_separation
+            run_pipeline_separation(request['single_separator'], job, request, report, merge=True)
+            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
     elif mode == "dual":
-        config["mdx_model"] = str(ROOT / config["chorus_model"])
-        config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
-        print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
-        report["chorus"] = separate_mdx(job / "audio/vocals.wav", job / "audio", config, job,
-                                         output_names=("lead.wav", "backing.wav"))
+        pass2_files = ("lead.wav", "backing.wav")
+        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+            saved_p2 = checkpoints["pass2"].get("report") or {}
+            if "chorus" in saved_p2:
+                report["chorus"] = copy.deepcopy(saved_p2["chorus"])
+            print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
+        else:
+            config["mdx_model"] = str(ROOT / config["chorus_model"])
+            config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
+            print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
+            report["chorus"] = separate_mdx(job / "audio/vocals.wav", job / "audio", config, job,
+                                             output_names=("lead.wav", "backing.wav"))
+            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, {"chorus": report["chorus"]})
     elif mode in ('roformer', 'roformer_onnx'):
-        from vwa.preparation.roformer_onnx import run_pipeline_separation
-        run_pipeline_separation(mode, job, request, report)
+        pass2_files = ("lead.wav", "backing.wav")
+        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+            report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+            print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
+        else:
+            from vwa.preparation.roformer_onnx import run_pipeline_separation
+            run_pipeline_separation(mode, job, request, report)
+            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
+    cancelled(job)
     if mode in ('dual', 'roformer', 'roformer_onnx'):
         from vwa.tuning.vocal_partition import repair
         from vwa.state.progress_state import publish
@@ -911,11 +1007,11 @@ def separate(job, request):
         report['partition'] = repair(job/'audio',job,
             progress=lambda done,total:publish(job,'separation','检查声部串音',done,total))
         print('声部检查完成：已保留时间轴和总人声。',flush=True)
-    original = check_audio(job / "audio/source.wav")
     for name in (("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav") if mode in ("dual", "roformer", "roformer_onnx") else ("vocals.wav", "instrumental.wav")):
         if check_audio(job / "audio" / name).frames != original.frames:
             raise RuntimeError("分离输出长度与原音频不一致。")
     atomic_json(job / "separation-report.json", report)
+    (Path(job) / "separation-checkpoints.json").unlink(missing_ok=True)
     print("人声、伴奏验证通过，采样数与原音频一致。", flush=True)
 
 
@@ -935,15 +1031,39 @@ def _native_crash_exit_code(error):
     return code if code in _NATIVE_CRASH_EXIT_CODES else None
 
 
+def _worker_gpu_fault_reason(job, label, error):
+    code = _native_crash_exit_code(error)
+    if code is not None:
+        return f"退出码 {code} / 0x{code & 0xFFFFFFFF:08X}"
+    log_path = Path(job) / f"{label}.log"
+    if not log_path.is_file():
+        return None
+    try:
+        with log_path.open('rb') as stream:
+            stream.seek(max(0, log_path.stat().st_size - 16000))
+            tail = stream.read().decode('utf-8', errors='replace')
+    except OSError:
+        return None
+    from vwa.app.error_recovery import _log_cause, explain
+    cause = _log_cause(tail)
+    if not cause:
+        return None
+    classified = explain(cause, stage='midi')
+    if classified.get('action') == 'cpu':
+        return cause[:200]
+    return None
+
+
 def _run_midi_worker(argv, job, label, midi_device):
     try:
         run_process(argv, job, label, cooperative=True)
     except RuntimeError as error:
-        code = _native_crash_exit_code(error)
-        if code is None or str(midi_device or '').strip().lower() == 'cpu' or cancellation_requested(job):
+        if str(midi_device or '').strip().lower() == 'cpu' or cancellation_requested(job):
             raise
-        hex_code = code & 0xFFFFFFFF
-        print(f"检测到 GPU 推理进程异常退出（退出码 {code} / 0x{hex_code:08X}），自动切换 CPU 重试当前声部……", flush=True)
+        reason = _worker_gpu_fault_reason(job, label, error)
+        if not reason:
+            raise
+        print(f"检测到 GPU 推理进程异常退出（{reason}），自动切换 CPU 重试当前声部……", flush=True)
         run_process([*argv, '--device', 'cpu'], job, label + '_cpu', cooperative=True)
 
 
@@ -1005,7 +1125,10 @@ def subtitles(job, request):
 
 
 def exports(job, request):
-    run_process([resolve_tools(request['tools'])['python'],'-B','-u',str(ROOT/'src/vwa/formats/project_exports.py'),'--job',str(job)],job,'exports')
+    run_process(
+        [resolve_tools(request['tools'])['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/project_exports.py'), '--job', str(job)],
+        job, 'exports', cooperative=True,
+    )
 
 
 STEPS = [("metadata", "抓取简介与来源", prepare_metadata), ("download", "下载原视频", download),
@@ -1014,7 +1137,7 @@ STEPS = [("metadata", "抓取简介与来源", prepare_metadata), ("download", "
 from vwa.state.task_contract import REQUIRED, requirements
 
 
-_TERMINAL_STATUS_STATES = frozenset({'done', 'partial', 'cancelled', 'failed', 'interrupted'})
+_TERMINAL_STATUS_STATES = frozenset({'done', 'partial', 'paused', 'cancelled', 'failed', 'interrupted'})
 
 
 def _restore_cancel_claim(flag, claim):
@@ -1040,27 +1163,19 @@ def _restore_cancel_claim(flag, claim):
         return True
 
 
-def discard_obsolete_cancel_request(job):
-    """Claim and remove only a cancel request older than terminal status.
-
-    The existing flag is first renamed to a unique owned name. Any GUI stop
-    created during inspection therefore lands on the released cancel.flag path
-    and cannot be deleted by cleanup of the captured request. Uncertain state
-    restores an equivalent flag without overwriting a newer one.
-    """
+def _discard_obsolete_flag(job, filename):
+    """Claim and remove one legacy flag only when older than terminal status."""
     job = Path(native_path(Path(job)))
-    flag = job / 'cancel.flag'
+    flag = job / filename
     status_file = job / 'project.vwa.json'
     if not status_file.is_file():
         status_file = job / 'status.json'
-    claim = job / f'cancel.claim-{uuid.uuid4().hex}.flag'
+    claim = job / f'{Path(filename).stem}.claim-{uuid.uuid4().hex}.flag'
     try:
         flag.rename(claim)
     except FileNotFoundError:
         return False
     except OSError:
-        # If another owner holds the flag open, leaving it in place is safer;
-        # the first cancelled() check will still observe the request.
         return False
     try:
         try:
@@ -1076,14 +1191,18 @@ def discard_obsolete_cancel_request(job):
             claim.unlink(missing_ok=True)
             return True
         if not flag.exists() and not _restore_cancel_claim(flag, claim):
-            # A newer request won the exclusive restore race.
             pass
         return False
     finally:
-        # Safe only once either the original request or a newer cancel flag is
-        # present. A failed restore deliberately leaves the claim as evidence.
         if claim.exists() and flag.exists():
             claim.unlink(missing_ok=True)
+
+
+def discard_obsolete_cancel_request(job):
+    """Claim and remove only cancel/pause requests older than terminal status."""
+    removed_cancel = _discard_obsolete_flag(job, 'cancel.flag')
+    removed_pause = _discard_obsolete_flag(job, 'pause.flag')
+    return removed_cancel or removed_pause
 
 
 def run(job, until=None, *, retry_cpu=False):
@@ -1258,6 +1377,23 @@ def _run(job, until):
         reconcile(job)
         print(f"\n本轮处理完成：{job}", flush=True)
     except BaseException as exc:
+        if isinstance(exc, PausedError):
+            status["state"] = "paused"
+            status.pop("error", None)
+            status.pop("error_details", None)
+            current = status.get('current_step')
+            if current and isinstance(status.get('steps', {}).get(current), dict):
+                status['steps'][current]['state'] = 'paused'
+                status['steps'][current].pop('error', None)
+                status['steps'][current].pop('error_details', None)
+            save_preparation_status(job, status)
+            if current:
+                try:
+                    fail_stage(job, current, 'paused', exc)
+                except Exception as record_error:
+                    status['artifact_error'] = str(record_error)
+                    save_preparation_status(job, status)
+            raise
         status["state"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
         status["error"] = str(exc)
         if isinstance(exc, Exception):
@@ -1365,6 +1501,9 @@ def main():
             run(job, args.until, retry_cpu=True)
         else:
             run(job, args.until)
+    except PausedError as exc:
+        print(f"\n{exc}", flush=True)
+        return 2
     except (ValueError, FileNotFoundError) as exc:
         print(f"处理失败：{exc}", file=sys.stderr, flush=True)
         return 1

@@ -114,32 +114,39 @@ def component_result(request, stop, send):
     return 'failed', f"未通过完整校验：{report.get('message') or detail or report.get('state', '未知状态')}", report
 
 
-def run_preparation(draft, existing, retry_cpu, stop, send, *, reuse_job='', reprocess=''):
+def run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''):
+    from vwa.app.vwa_io import PausedError
     from vwa.state.task_store import known_job
 
     if stop.is_set():
         raise InterruptedError('已取消任务。')
+    if pause is not None and pause.is_set():
+        raise PausedError('已安全暂停任务。')
     job = (known_job(existing) if existing else preparation.reprocess_task(draft, reprocess) if reprocess else
            preparation.create_from_draft(draft, reuse_job=reuse_job) if reuse_job else preparation.create_from_draft(draft))
     send({'state': 'running', 'job': str(job), 'message': '正在启动准备任务…'})
     try:
-        code = preparation.run_process(job, stop=stop, on_progress=send, retry_cpu=retry_cpu)
-        if code:
+        code = preparation.run_process(job, stop=stop, pause=pause, on_progress=send, retry_cpu=retry_cpu)
+        if code and code != 2:
             operation_event('progress', exit_code=code & 0xffffffff)
         view = preparation.progress_view(job)
-        if code and view['state'] not in ('cancelled', 'failed'):
+        if code and view['state'] not in ('cancelled', 'paused', 'failed'):
             view.update(state='failed', message=f'准备进程退出（{code}）。请查看任务日志。')
         if view['state'] == 'failed':
             recovery = preparation.recovery_view(job)
             if code and recovery['message'] == '处理进程提前结束，请查看 pipeline.log。':
                 recovery['message'] = view['message']
             view.update(recovery)
+        elif view['state'] == 'paused':
+            view['message'] = '已安全暂停，已完成的中间步骤已保留，可随时继续。'
         elif view['state'] == 'cancelled':
             view['message'] = '准备已取消，可以继续此任务。'
         elif view['state'] in ('done', 'partial'):
             view['message'] = '准备完成。' if view['state'] == 'done' else '本轮阶段完成，可以继续。'
         return view
     except Exception as exc:
+        if isinstance(exc, PausedError):
+            return {'job': str(job), 'state': 'paused', 'message': tr('已安全暂停，已完成的中间步骤已保留，可随时继续。')}
         if isinstance(exc, InterruptedError):
             return {'job': str(job), 'state': 'cancelled', 'message': tr('任务已停止')}
         from vwa.app.error_recovery import explain

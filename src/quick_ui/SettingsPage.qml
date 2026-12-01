@@ -302,9 +302,46 @@ Rectangle {
                     helpText: detail
                     detail: String(page.settings.output_directory || "")
                     action: RowLayout {
-                        implicitWidth: 220
+                        implicitWidth: 310
                         Action { text: page.t("更改目录…"); onClicked: outputDialog.open() }
+                        Action { text: page.t("恢复默认"); quiet: true; onClicked: page.controller.resetOutputDirectory() }
                         Action { text: page.t("打开目录"); onClicked: page.controller.openOutputDirectory() }
+                    }
+                }
+                Setting {
+                    title: page.t("已登记工程目录")
+                    detail: page.t("任务列表会自动扫描默认目录与所有已登记目录；移除登记不会删除磁盘文件。")
+                    action: Action {
+                        objectName: "registerJobFolderButton"
+                        leadingGlyph: "folder"
+                        text: page.t("登记目录…")
+                        onClicked: registerJobDialog.open()
+                    }
+                }
+                Repeater {
+                    model: page.controller.registeredJobRoots || []
+                    Setting {
+                        id: rootRow
+                        required property var modelData
+                        title: modelData.isActive ? page.t("当前默认目录")
+                            : modelData.isDefault ? page.t("程序内置目录") : page.t("自定义登记目录")
+                        detail: modelData.path
+                        helpText: modelData.path
+                        action: RowLayout {
+                            spacing: 6
+                            UiBadge {
+                                visible: !rootRow.modelData.exists || rootRow.modelData.isActive
+                                theme: page.theme
+                                ink: !rootRow.modelData.exists ? page.theme.warning : page.theme.success
+                                text: !rootRow.modelData.exists ? page.t("目录暂不可访问") : page.t("默认保存")
+                            }
+                            Action {
+                                visible: !!rootRow.modelData.removable
+                                quiet: true
+                                text: page.t("移除登记")
+                                onClicked: page.controller.unregisterJobRoot(rootRow.modelData.raw)
+                            }
+                        }
                     }
                 }
                 Setting {
@@ -424,6 +461,7 @@ Rectangle {
     }
 
     FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: page.controller.chooseOutput(selectedFolder) }
+    FolderDialog { id: registerJobDialog; title: page.t("登记已有工程目录"); onAccepted: page.controller.registerJobFolder(selectedFolder) }
     UiDialog {
         id: cleanDialog
         theme: page.theme

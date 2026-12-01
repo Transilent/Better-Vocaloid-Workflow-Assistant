@@ -10,7 +10,16 @@ import re
 import subprocess
 import time
 
-from vwa.app.common import ROOT, SidecarBusy, cancellation_requested, cancelled, exclusive_sidecar, native_path
+from vwa.app.common import (
+    ROOT,
+    SidecarBusy,
+    cancellation_requested,
+    cancelled,
+    exclusive_sidecar,
+    hard_cancellation_requested,
+    native_path,
+    pause_requested,
+)
 
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -283,7 +292,9 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
                         break
                     if cancellation_requested(job):
                         stop_started = stop_started or time.monotonic()
-                        if not cooperative or time.monotonic() - stop_started > 30:
+                        pausing_only = pause_requested(job) and not hard_cancellation_requested(job)
+                        grace_seconds = 60 if (cooperative and pausing_only) else 30
+                        if not cooperative or time.monotonic() - stop_started > grace_seconds:
                             if job_obj.assigned:
                                 job_obj.terminate(1)
                             else:

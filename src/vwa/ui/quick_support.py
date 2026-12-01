@@ -1008,6 +1008,23 @@ class QuickSupport(QObject):
     def chooseOutput(self, url):
         self.owner.set_default_output_directory(url)
 
+    @Slot()
+    def resetOutputDirectory(self):
+        self.owner.resetDefaultOutputDirectory()
+
+    @Slot(QUrl)
+    def registerJobFolder(self, url):
+        self.owner.registerJobFolder(url)
+
+    @Slot(str)
+    def unregisterJobRoot(self, path):
+        self.owner.unregisterJobRoot(path)
+
+    @Property('QVariantList', notify=settingsChanged)
+    def registeredJobRoots(self):
+        from vwa.app.common import registered_job_roots
+        return registered_job_roots()
+
     def set_output(self, path):
         self.state.values['output_directory'] = path
         self.settingsChanged.emit()

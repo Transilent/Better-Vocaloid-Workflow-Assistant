@@ -225,7 +225,11 @@ def _write_json(path, data) -> None:
             Path(name).unlink(missing_ok=True)
 
 
-def cancellation_requested(job) -> bool:
+class PausedError(InterruptedError):
+    """Raised when a preparation task is safely paused at a resumable checkpoint."""
+
+
+def hard_cancellation_requested(job) -> bool:
     job = Path(job)
     if Path(native_path(job / "cancel.flag")).exists():
         return True
@@ -233,9 +237,23 @@ def cancellation_requested(job) -> bool:
     return bool(re.fullmatch(r"[a-f0-9]{32}", token) and Path(native_path(job / f".cancel-{token}.flag")).exists())
 
 
+def pause_requested(job) -> bool:
+    job = Path(job)
+    if Path(native_path(job / "pause.flag")).exists():
+        return True
+    token = os.environ.get("VWA_RUN_CANCEL_TOKEN", "")
+    return bool(re.fullmatch(r"[a-f0-9]{32}", token) and Path(native_path(job / f".pause-{token}.flag")).exists())
+
+
+def cancellation_requested(job) -> bool:
+    return hard_cancellation_requested(job) or pause_requested(job)
+
+
 def cancelled(job) -> None:
-    if cancellation_requested(job):
+    if hard_cancellation_requested(job):
         raise InterruptedError("已取消任务；已完成的步骤可以继续使用。")
+    if pause_requested(job):
+        raise PausedError("已安全暂停任务；已完成的中间步骤已保留，可随时继续。")
 
 
 def preserve_changed_file(job, path, expected_sha256=None, replacement_sha256=None):

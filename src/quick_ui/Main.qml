@@ -862,7 +862,7 @@ ApplicationWindow {
                 visible: !!task.id
                 controlPrefix: "operation"
                 title: [task.label, task.stepCount ? window.t("步骤 {0}").replace("{0}", task.stepCount) : "",
-                        task.cancelling ? task.detail : (task.stepTitle || task.detail) === task.label
+                        (task.cancelling || task.pausing) ? task.detail : (task.stepTitle || task.detail) === task.label
                             ? "" : task.stepTitle || task.detail].filter(Boolean).join(" · ")
                 detail: [task.timing, task.stepCount || (task.unit !== "fraction" ? task.count : ""),
                          task.total ? Math.round(100 * task.fraction) + "%" : "", task.remaining]
@@ -871,10 +871,13 @@ ApplicationWindow {
                 showProgress: true
                 fraction: task.total ? task.fraction : -1
                 diagnosticLabel: window.diagnosticsLabel()
+                pauseLabel: task.canPause ? window.t("安全暂停") : ""
+                pauseEnabled: !task.pausing && !task.cancelling
                 primaryLabel: task.route && !window.sameSection(task.route, window.controller.route)
                     ? window.t("查看进度") : ""
                 secondaryLabel: task.canCancel ? window.t("取消") : ""
                 secondaryEnabled: !task.cancelling
+                onPause: window.controller.pauseActiveOperation(task.id)
                 onPrimary: window.openProgress(task)
                 onSecondary: window.controller.cancelActiveOperation(task.id)
             }
@@ -915,11 +918,14 @@ ApplicationWindow {
         property string tone
         property string controlPrefix: ""
         property string diagnosticLabel: ""
+        property string pauseLabel: ""
+        property bool pauseEnabled: true
         property string primaryLabel
         property string secondaryLabel
         property bool secondaryEnabled: true
         property bool showProgress: false
         property real fraction: -1
+        signal pause()
         signal primary()
         signal secondary()
         Layout.fillWidth: true
@@ -966,6 +972,12 @@ ApplicationWindow {
             visible: !!text
             theme: window.tokens; quiet: true; leadingGlyph: "activity"; text: islandRow.diagnosticLabel
             onClicked: window.controller.support.showDiagnostics()
+        }
+        UiButton {
+            objectName: islandRow.controlPrefix + "Pause"
+            visible: !!text; enabled: islandRow.pauseEnabled
+            theme: window.tokens; quiet: true; text: islandRow.pauseLabel
+            onClicked: islandRow.pause()
         }
         UiButton {
             objectName: islandRow.controlPrefix + "Secondary"
