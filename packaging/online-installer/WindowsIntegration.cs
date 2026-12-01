@@ -50,12 +50,24 @@ namespace VwaOnlineInstaller
         {
             try
             {
+                if (string.IsNullOrEmpty(path)) return -1;
                 string root = Path.GetPathRoot(Path.GetFullPath(path));
                 if (string.IsNullOrEmpty(root)) return -1;
                 var drive = new DriveInfo(root);
                 return drive.IsReady ? drive.AvailableFreeSpace : -1;
             }
             catch (Exception) { return -1; }
+        }
+
+        public static bool IsSameDrive(string pathA, string pathB)
+        {
+            try
+            {
+                string rA = Path.GetPathRoot(Path.GetFullPath(pathA)) ?? "";
+                string rB = Path.GetPathRoot(Path.GetFullPath(pathB)) ?? "";
+                return !string.IsNullOrEmpty(rA) && string.Equals(rA, rB, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         public static string DetectExistingVersion(string dir)
@@ -196,6 +208,11 @@ namespace VwaOnlineInstaller
         // --- Modern Vista+ Explorer Folder Picker (COM IFileOpenDialog) ---
         public static string PickFolder(Window owner, string initialDir)
         {
+            return PickFolder(owner, I18n.T("install_dir"), initialDir);
+        }
+
+        public static string PickFolder(Window owner, string title, string initialDir)
+        {
             try
             {
                 var dialog = (IFileOpenDialog)new FileOpenDialogClass();
@@ -204,7 +221,7 @@ namespace VwaOnlineInstaller
                     uint options;
                     dialog.GetOptions(out options);
                     dialog.SetOptions(options | 0x00000020u | 0x00000040u); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
-                    dialog.SetTitle(I18n.T("install_dir"));
+                    dialog.SetTitle(title ?? "");
                     if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir))
                     {
                         IShellItem initItem;

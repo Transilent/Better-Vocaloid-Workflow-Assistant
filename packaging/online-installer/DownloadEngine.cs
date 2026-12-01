@@ -810,8 +810,8 @@ namespace VwaOnlineInstaller
                 return;
             }
 
-            // Non-destructive in-place upgrade: copy user data from existing targetDir into stagingDir, then swap cleanly.
-            MigrateExistingUserData(targetDir, stagingDir, ct);
+            // Non-destructive in-place upgrade: copy user data & models from existing targetDir into stagingDir via unified MigrationEngine, then swap cleanly.
+            MigrationEngine.MigrateForUpgrade(targetDir, stagingDir, targetDir, ct);
             string backupDir = targetDir + ".old-" + Process.GetCurrentProcess().Id;
             if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true);
             try
@@ -833,70 +833,6 @@ namespace VwaOnlineInstaller
                 throw;
             }
             try { Directory.Delete(backupDir, true); } catch (Exception) { }
-        }
-
-        private static void MigrateExistingUserData(string oldRoot, string newRoot, CancellationToken ct)
-        {
-            string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
-            string newCfgPath = Path.Combine(newRoot, MigrationRules.ConfigFile);
-            string newExamplePath = Path.Combine(newRoot, MigrationRules.ConfigExampleFile);
-            if (File.Exists(oldCfgPath))
-            {
-                try
-                {
-                    var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
-                    var oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
-                    string baseSrc = File.Exists(newExamplePath) ? newExamplePath : (File.Exists(newCfgPath) ? newCfgPath : null);
-                    var merged = baseSrc != null
-                        ? (ser.DeserializeObject(File.ReadAllText(baseSrc, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object> ?? new Dictionary<string, object>())
-                        : new Dictionary<string, object>();
-                    if (oldCfg != null)
-                    {
-                        foreach (var kv in oldCfg)
-                        {
-                            if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
-                                merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, newRoot);
-                        }
-                        File.WriteAllText(newCfgPath, ser.Serialize(merged), new UTF8Encoding(false));
-                    }
-                }
-                catch (Exception) { }
-            }
-
-            foreach (string rel in MigrationRules.UserDataDirectories)
-            {
-                string src = Path.Combine(oldRoot, rel);
-                if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(newRoot, rel), ct);
-            }
-
-            MigrationRules.MigrateStateFiles(oldRoot, newRoot);
-
-            foreach (string rel in MigrationRules.QwenWeightFiles)
-            {
-                string src = Path.Combine(oldRoot, rel);
-                string dst = Path.Combine(newRoot, rel);
-                if (File.Exists(src) && !File.Exists(dst))
-                {
-                    string d = Path.GetDirectoryName(dst);
-                    if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(d);
-                    File.Copy(src, dst, false);
-                }
-            }
-        }
-
-        private static void CopyTreeMerge(string srcDir, string dstDir, CancellationToken ct)
-        {
-            Directory.CreateDirectory(dstDir);
-            foreach (string file in Directory.GetFiles(srcDir))
-            {
-                ct.ThrowIfCancellationRequested();
-                string dst = Path.Combine(dstDir, Path.GetFileName(file));
-                if (!File.Exists(dst)) File.Copy(file, dst, false);
-            }
-            foreach (string sub in Directory.GetDirectories(srcDir))
-            {
-                CopyTreeMerge(sub, Path.Combine(dstDir, Path.GetFileName(sub)), ct);
-            }
         }
     }
 }

@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-Compile the standalone zero-dependency VWA Online Bootstrapper Installer (.NET Framework 4.8 WPF).
-Requires only built-in Windows csc.exe (present on every Windows 10/11 & GitHub Actions windows-latest).
+Compile the unified zero-dependency VWA Setup & Maintenance Assistant (.NET Framework 4.8 WPF).
+Combines Online Installer / Emergency Repair Updater and Offline Cross-Version Data & Model Migrator
+into one standalone executable (VWA-Setup.exe). Requires only built-in Windows csc.exe.
 #>
 param(
     [string]$OutputPath = "",
@@ -19,9 +20,9 @@ if (-not $Version) {
     $Version = [string]$verJson.version
 }
 if (-not $OutputPath) {
-    $outDir = Join-Path $RepoRoot 'dist\installer'
+    $outDir = Join-Path $RepoRoot 'dist\setup'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-    $OutputPath = Join-Path $outDir "VWA-Online-Installer-$Version-x64.exe"
+    $OutputPath = Join-Path $outDir "VWA-Setup-$Version-x64.exe"
 } else {
     $parent = Split-Path -Parent $OutputPath
     if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -38,8 +39,10 @@ $Sources = @(
     (Join-Path $SrcDir 'I18n.cs'),
     (Join-Path $SrcDir 'ReleaseCatalog.cs'),
     (Join-Path $SrcDir 'DownloadEngine.cs'),
+    (Join-Path $SrcDir 'MigrationEngine.cs'),
     (Join-Path $SrcDir 'WindowsIntegration.cs'),
     (Join-Path $SrcDir 'InstallerWindow.cs'),
+    (Join-Path $SrcDir 'InstallerWindow.Migration.cs'),
     (Join-Path $SrcDir 'Program.cs')
 )
 
@@ -86,4 +89,4 @@ try {
     $stream.Dispose()
     $shaAlgo.Dispose()
 }
-Write-Host ("BUILT_ONLINE_INSTALLER path={0} bytes={1} sha256={2}" -f $info.FullName, $info.Length, $sha)
+Write-Host ("BUILT_VWA_SETUP path={0} bytes={1} sha256={2}" -f $info.FullName, $info.Length, $sha)

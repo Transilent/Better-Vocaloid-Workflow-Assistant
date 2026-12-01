@@ -58,6 +58,7 @@ def _load_migration_rules():
 
 MIGRATION_RULES = _load_migration_rules()
 QWEN_WEIGHT_FILES = tuple(MIGRATION_RULES['qwen_weight_files'])
+BASE_MODEL_DIRS = tuple(MIGRATION_RULES.get('base_model_directories', ()))
 MIGRATED_DIRS = tuple(MIGRATION_RULES['directories'].values())
 _INTERNAL_CONFIG_KEYS = frozenset(MIGRATION_RULES['config']['protected_keys'])
 
@@ -664,7 +665,6 @@ def migrate_user_data(
     old_root, dst_root = Path(source_root).resolve(), Path(new_root).resolve()
     migrated: dict[str, object] = {'directories': {}, 'config_migrated': False, 'qwen_weights_migrated': 0}
     total_steps, step = len(MIGRATED_DIRS) + 2, 0
-
     config = MIGRATION_RULES['config']
     old_cfg_path, new_cfg_path = (root / config['file'] for root in (old_root, dst_root))
     new_example = dst_root / config['example_file']
@@ -718,8 +718,10 @@ def migrate_user_data(
         state_files += 1
     migrated['state_files_migrated'] = state_files
 
+    migrated['base_model_files_migrated'] = sum(_copy_tree_merge(old_root / r, dst_root / r, check_cancel)
+        for r in (BASE_MODEL_DIRS if include_models else ()) if (old_root / r).is_dir())
     qwen_copied = 0
-    for rel in QWEN_WEIGHT_FILES if include_models else ():
+    for rel in (QWEN_WEIGHT_FILES if include_models else ()):
         src_w, dst_w = old_root / rel, dst_root / rel
         if src_w.is_file() and not dst_w.is_file():
             dst_w.parent.mkdir(parents=True, exist_ok=True)
@@ -727,12 +729,10 @@ def migrate_user_data(
             qwen_copied += 1
     migrated['qwen_weights_migrated'] = qwen_copied
     progress(total_steps, total_steps, '用户数据迁移完成')
-
     receipt = {
         'schema_version': 1, 'migrated_at': datetime.now(timezone.utc).isoformat(),
         'source_root': str(old_root), 'source_version': installed_version(old_root),
-        'target_root': str(dst_root), 'target_version': installed_version(dst_root), 'summary': migrated,
-    }
+        'target_root': str(dst_root), 'target_version': installed_version(dst_root), 'summary': migrated}
     receipt_path = dst_root / RECEIPT_REL
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

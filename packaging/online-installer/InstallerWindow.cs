@@ -64,12 +64,14 @@ namespace VwaOnlineInstaller
         }
     }
 
-    internal sealed class InstallerWindow : Window
+    internal sealed partial class InstallerWindow : Window
     {
         private readonly string _pinnedVersion;
         private readonly string _manifestBase;
         private bool _dark = true;
         private ThemePalette _pal = ThemePalette.Create(true);
+        private int _activeTab; // 0 = Online Install / Repair Update, 1 = Offline Data & Model Migration
+        private bool _releaseFetchStarted;
         private string _selectedVariant = "core";
         private ReleaseInfo _release;
         private bool _installing;
@@ -78,7 +80,8 @@ namespace VwaOnlineInstaller
         private CancellationTokenSource _cts;
 
         // UI controls kept as fields for instant i18n & theme updates
-        private Border _rootBorder, _headerBar, _footerBar, _fullCard, _jpnCard, _coreCard, _configCard, _progressCard;
+        private Border _rootBorder, _headerBar, _tabBar, _footerBar, _fullCard, _jpnCard, _coreCard, _configCard, _progressCard;
+        private StackPanel _installPane;
         private Border _releasePill, _fullBadgeBox, _jpnBadgeBox, _fullSizeBox, _jpnSizeBox, _coreBadgeBox, _coreSizeBox, _freeSpacePill, _upgradeBanner;
         private Ellipse _fullDotOuter, _fullDotInner, _jpnDotOuter, _jpnDotInner, _coreDotOuter, _coreDotInner;
         private TextBlock _lblAppName, _lblSubtitle, _lblReleasePill, _lblChoose;
@@ -90,7 +93,8 @@ namespace VwaOnlineInstaller
         private TextBox _txtTargetDir, _txtProxyUrl;
         private ComboBox _cmbRoute, _cmbProxy;
         private CheckBox _chkStartMenu, _chkDesktop, _chkLaunch;
-        private Button _btnTheme, _btnLang, _btnRefresh, _btnBrowse, _btnCancel, _btnOpenDir, _btnPrimary, _btnReleases;
+        private Button _btnTabInstall, _btnTabMigrate;
+        private Button _btnRefresh, _btnMigRescan, _btnTheme, _btnLang, _btnBrowse, _btnCancel, _btnOpenDir, _btnPrimary, _btnReleases;
         private Border _progressTrack, _progressFill;
         private Border[] _stagePills = new Border[4];
         private TextBlock[] _stageLabels = new TextBlock[4];
@@ -101,37 +105,54 @@ namespace VwaOnlineInstaller
         private static readonly string[] ProxyKeys = { "system", "direct", "custom" };
         private static readonly string[] ProxyI18n = { "proxy_system", "proxy_direct", "proxy_custom" };
 
-        public InstallerWindow(string pinnedVersion, string manifestBase)
+        public InstallerWindow(
+            string pinnedVersion, string manifestBase,
+            string initialTab = "install", string migSource = "", string migTarget = "")
         {
             _pinnedVersion = pinnedVersion ?? "";
             _manifestBase = manifestBase ?? "";
-            Width = 790;
-            Height = 740;
-            MinWidth = 720;
-            MinHeight = 680;
+            _activeTab = string.Equals(initialTab, "migrate", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            Width = 820;
+            Height = 790;
+            MinWidth = 750;
+            MinHeight = 700;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI, Yu Gothic UI");
             FontSize = 13;
 
-            BuildUi();
+            BuildUi(migSource, migTarget);
             ApplyTheme();
             ApplyLanguage();
             UpdateVariantCards();
             RefreshDirMeta();
+            SwitchTab(_activeTab);
 
             SourceInitialized += delegate { WindowsIntegration.ApplyTitlebarTheme(this, _dark); };
-            Loaded += delegate { var _ = RefreshReleaseAsync(); };
+            Loaded += delegate
+            {
+                if (_activeTab == 0)
+                {
+                    _releaseFetchStarted = true;
+                    var _ = RefreshReleaseAsync();
+                }
+                else
+                {
+                    TriggerMigScan();
+                }
+            };
             Closing += delegate (object s, System.ComponentModel.CancelEventArgs e)
             {
                 if (_installing && _cts != null) _cts.Cancel();
+                if (_migrating && _migCts != null) _migCts.Cancel();
             };
         }
 
-        private void BuildUi()
+        private void BuildUi(string migSource, string migTarget)
         {
             _rootBorder = new Border();
             var mainGrid = new Grid();
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
+            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Mode Tab Bar
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
             _rootBorder.Child = mainGrid;
@@ -174,11 +195,14 @@ namespace VwaOnlineInstaller
 
             var hdrActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _btnRefresh = MakePillButton(delegate { var _ = RefreshReleaseAsync(); });
+            _btnMigRescan = MakePillButton(TriggerMigScan);
             _btnTheme = MakePillButton(delegate { _dark = !_dark; ApplyTheme(); WindowsIntegration.ApplyTitlebarTheme(this, _dark); });
             _btnLang = MakePillButton(CycleLanguage);
             _btnRefresh.Margin = new Thickness(0, 0, 6, 0);
+            _btnMigRescan.Margin = new Thickness(0, 0, 6, 0);
             _btnTheme.Margin = new Thickness(0, 0, 6, 0);
             hdrActions.Children.Add(_btnRefresh);
+            hdrActions.Children.Add(_btnMigRescan);
             hdrActions.Children.Add(_btnTheme);
             hdrActions.Children.Add(_btnLang);
             Grid.SetColumn(hdrActions, 2);
@@ -187,11 +211,35 @@ namespace VwaOnlineInstaller
             _headerBar.Child = hdrGrid;
             mainGrid.Children.Add(_headerBar);
 
+            // --- Mode Tab Bar (Online Install / Repair Update vs Local Data & Model Migration) ---
+            _tabBar = new Border { Padding = new Thickness(22, 8, 22, 8), BorderThickness = new Thickness(0, 0, 0, 1) };
+            var tabGrid = new Grid();
+            tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _btnTabInstall = MakePillButton(delegate { SwitchTab(0); });
+            _btnTabMigrate = MakePillButton(delegate { SwitchTab(1); });
+            _btnTabInstall.Padding = new Thickness(14, 7, 14, 7);
+            _btnTabMigrate.Padding = new Thickness(14, 7, 14, 7);
+            _btnTabInstall.FontWeight = FontWeights.SemiBold;
+            _btnTabMigrate.FontWeight = FontWeights.SemiBold;
+            Grid.SetColumn(_btnTabInstall, 0);
+            Grid.SetColumn(_btnTabMigrate, 2);
+            tabGrid.Children.Add(_btnTabInstall);
+            tabGrid.Children.Add(_btnTabMigrate);
+            _tabBar.Child = tabGrid;
+            Grid.SetRow(_tabBar, 1);
+            mainGrid.Children.Add(_tabBar);
+
             // --- Scrollable Body ---
-            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(22, 16, 22, 14) };
-            var body = new StackPanel();
-            scroll.Content = body;
-            Grid.SetRow(scroll, 1);
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(22, 14, 22, 14) };
+            var bodyHost = new Grid();
+            _installPane = new StackPanel();
+            var body = _installPane;
+            bodyHost.Children.Add(_installPane);
+            bodyHost.Children.Add(BuildMigrationPane(migSource, migTarget));
+            scroll.Content = bodyHost;
+            Grid.SetRow(scroll, 2);
             mainGrid.Children.Add(scroll);
 
             // Section 1: Edition cards
@@ -357,13 +405,25 @@ namespace VwaOnlineInstaller
             ftrGrid.Children.Add(ftrLeft);
 
             var ftrRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            _btnOpenDir = MakePillButton(delegate { WindowsIntegration.OpenFolder(_txtTargetDir.Text.Trim()); });
+            _btnOpenDir = MakePillButton(delegate
+            {
+                string dir = _activeTab == 1 ? _txtMigNewDir.Text.Trim() : _txtTargetDir.Text.Trim();
+                WindowsIntegration.OpenFolder(dir);
+            });
             _btnOpenDir.Visibility = Visibility.Collapsed;
             _btnOpenDir.Margin = new Thickness(0, 0, 8, 0);
-            _btnCancel = MakePillButton(OnCancelClicked);
+            _btnCancel = MakePillButton(delegate
+            {
+                if (_activeTab == 1) OnMigCancelClicked();
+                else OnCancelClicked();
+            });
             _btnCancel.Visibility = Visibility.Collapsed;
             _btnCancel.Margin = new Thickness(0, 0, 8, 0);
-            _btnPrimary = MakePrimaryButton(OnPrimaryClicked);
+            _btnPrimary = MakePrimaryButton(delegate
+            {
+                if (_activeTab == 1) OnMigPrimaryClicked();
+                else OnPrimaryClicked();
+            });
             ftrRight.Children.Add(_btnOpenDir);
             ftrRight.Children.Add(_btnCancel);
             ftrRight.Children.Add(_btnPrimary);
@@ -371,7 +431,7 @@ namespace VwaOnlineInstaller
             ftrGrid.Children.Add(ftrRight);
 
             _footerBar.Child = ftrGrid;
-            Grid.SetRow(_footerBar, 2);
+            Grid.SetRow(_footerBar, 3);
             mainGrid.Children.Add(_footerBar);
 
             Content = _rootBorder;
@@ -503,6 +563,45 @@ namespace VwaOnlineInstaller
             return btn;
         }
 
+        private void SwitchTab(int tab)
+        {
+            if (_installing || _migrating) return;
+            _activeTab = (tab == 1) ? 1 : 0;
+            _installPane.Visibility = (_activeTab == 0) ? Visibility.Visible : Visibility.Collapsed;
+            _migratePane.Visibility = (_activeTab == 1) ? Visibility.Visible : Visibility.Collapsed;
+            _releasePill.Visibility = (_activeTab == 0) ? Visibility.Visible : Visibility.Collapsed;
+            _btnRefresh.Visibility = (_activeTab == 0) ? Visibility.Visible : Visibility.Collapsed;
+            _btnMigRescan.Visibility = (_activeTab == 1) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateTabBarState();
+            UpdatePrimaryButtonState();
+            if (_activeTab == 0 && !_releaseFetchStarted && IsLoaded)
+            {
+                _releaseFetchStarted = true;
+                var _ = RefreshReleaseAsync();
+            }
+            else if (_activeTab == 1)
+            {
+                TriggerMigScan();
+            }
+        }
+
+        private void UpdateTabBarState()
+        {
+            bool busy = _installing || _migrating;
+            _btnTabInstall.IsEnabled = !busy;
+            _btnTabMigrate.IsEnabled = !busy;
+            _btnMigRescan.IsEnabled = !busy;
+            StyleTabButton(_btnTabInstall, _activeTab == 0);
+            StyleTabButton(_btnTabMigrate, _activeTab == 1);
+        }
+
+        private void StyleTabButton(Button btn, bool active)
+        {
+            btn.Background = active ? _pal.AccentSoft : _pal.InputBg;
+            btn.Foreground = active ? _pal.Accent : _pal.Muted;
+            btn.BorderBrush = active ? _pal.Accent : _pal.Border;
+        }
+
         private void CycleLanguage()
         {
             if (I18n.CurrentLanguage == "zh-CN") I18n.CurrentLanguage = "en";
@@ -511,6 +610,7 @@ namespace VwaOnlineInstaller
             ApplyLanguage();
             UpdateReleaseDisplay();
             RefreshDirMeta();
+            RenderMigScanSummary();
         }
 
         private void ApplyTheme()
@@ -521,6 +621,8 @@ namespace VwaOnlineInstaller
             _rootBorder.Background = _pal.Base;
             _headerBar.Background = _pal.Surface;
             _headerBar.BorderBrush = _pal.Border;
+            _tabBar.Background = _pal.Base;
+            _tabBar.BorderBrush = _pal.Border;
             _footerBar.Background = _pal.Surface;
             _footerBar.BorderBrush = _pal.Border;
             _configCard.Background = _pal.Surface;
@@ -547,13 +649,13 @@ namespace VwaOnlineInstaller
             StyleTextBox(_txtTargetDir);
             StyleTextBox(_txtProxyUrl);
             StylePillButton(_btnRefresh);
+            StylePillButton(_btnMigRescan);
             StylePillButton(_btnTheme);
             StylePillButton(_btnLang);
             StylePillButton(_btnBrowse);
             StylePillButton(_btnCancel);
             StylePillButton(_btnOpenDir);
 
-            _btnPrimary.Background = _installed ? _pal.Success : _pal.Accent;
             _btnPrimary.Foreground = _pal.AccentInk;
             _btnReleases.Foreground = _pal.Accent;
             _lblFooterInfo.Foreground = _pal.Muted;
@@ -570,8 +672,11 @@ namespace VwaOnlineInstaller
             _lblStatus.Foreground = _hadError ? _pal.Error : (_installed ? _pal.Success : _pal.Text);
 
             _btnTheme.Content = _dark ? "☀" : "☾";
+            ApplyMigrationTheme();
+            UpdateTabBarState();
             UpdateVariantCards();
             UpdateStagePills(_currentStage);
+            UpdatePrimaryButtonState();
         }
 
         private void StyleTextBox(TextBox tb)
@@ -697,6 +802,8 @@ namespace VwaOnlineInstaller
             Title = I18n.T("window_title");
             _lblAppName.Text = I18n.T("app_name");
             _lblSubtitle.Text = I18n.T("subtitle");
+            _btnTabInstall.Content = I18n.T("tab_install");
+            _btnTabMigrate.Content = I18n.T("tab_migrate");
             _lblChoose.Text = I18n.T("step_choose");
             _lblFullTitle.Text = I18n.T("full_title");
             _lblFullBadge.Text = I18n.T("full_badge");
@@ -720,6 +827,7 @@ namespace VwaOnlineInstaller
             _stageLabels[2].Text = I18n.T("stage_extract");
             _stageLabels[3].Text = I18n.T("stage_finish");
             _btnRefresh.Content = I18n.T("btn_refresh");
+            _btnMigRescan.Content = I18n.T("mig_btn_rescan");
             _btnLang.Content = I18n.CurrentLanguage == "zh-CN" ? "中 / EN" : (I18n.CurrentLanguage == "en" ? "EN / 日" : "日 / 中");
             _btnCancel.Content = I18n.T("btn_cancel");
             _btnOpenDir.Content = I18n.T("btn_open_dir");
@@ -738,11 +846,42 @@ namespace VwaOnlineInstaller
 
             if (!_installing && !_installed && !_hadError)
                 _lblStatus.Text = I18n.T("status_ready");
+            ApplyMigrationLanguage();
             UpdatePrimaryButtonState();
         }
 
         private void UpdatePrimaryButtonState()
         {
+            if (_activeTab == 1)
+            {
+                if (_migDone)
+                {
+                    _btnPrimary.Content = I18n.T("mig_btn_launch");
+                    _btnPrimary.Background = _pal.Success;
+                    _btnPrimary.IsEnabled = true;
+                    _btnOpenDir.Visibility = Visibility.Visible;
+                    _btnCancel.Visibility = Visibility.Collapsed;
+                }
+                else if (_migrating)
+                {
+                    _btnPrimary.Content = I18n.T("mig_btn_start");
+                    _btnPrimary.Background = _pal.Accent;
+                    _btnPrimary.IsEnabled = false;
+                    _btnCancel.Visibility = Visibility.Visible;
+                    _btnCancel.IsEnabled = true;
+                    _btnOpenDir.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    _btnPrimary.Content = _migHadError ? I18n.T("mig_btn_retry") : I18n.T("mig_btn_start");
+                    _btnPrimary.Background = _pal.Accent;
+                    _btnPrimary.IsEnabled = true;
+                    _btnCancel.Visibility = Visibility.Collapsed;
+                    _btnOpenDir.Visibility = Visibility.Collapsed;
+                }
+                return;
+            }
+
             if (_installed)
             {
                 _btnPrimary.Content = I18n.T("btn_launch");
@@ -754,6 +893,7 @@ namespace VwaOnlineInstaller
             else if (_installing)
             {
                 _btnPrimary.Content = I18n.T("btn_install");
+                _btnPrimary.Background = _pal.Accent;
                 _btnPrimary.IsEnabled = false;
                 _btnCancel.Visibility = Visibility.Visible;
                 _btnCancel.IsEnabled = true;
@@ -908,6 +1048,7 @@ namespace VwaOnlineInstaller
             _hadError = false;
             _cts = new CancellationTokenSource();
             SetInputsEnabled(false);
+            UpdateTabBarState();
             UpdatePrimaryButtonState();
             _progressFill.Background = _pal.Accent;
             _lblStatus.Foreground = _pal.Text;
@@ -940,6 +1081,7 @@ namespace VwaOnlineInstaller
                 _lblStatus.Foreground = _pal.Success;
                 _lblStatus.Text = I18n.F("status_done", plan.Version);
                 _lblSpeed.Text = "";
+                UpdateTabBarState();
                 UpdatePrimaryButtonState();
                 RefreshDirMeta();
                 if (opts.LaunchAfter)
@@ -955,6 +1097,7 @@ namespace VwaOnlineInstaller
                 _lblStatus.Foreground = _pal.Muted;
                 _lblSpeed.Text = "";
                 SetInputsEnabled(true);
+                UpdateTabBarState();
                 UpdatePrimaryButtonState();
             }
             catch (Exception ex)
@@ -966,6 +1109,7 @@ namespace VwaOnlineInstaller
                 _lblStatus.Text = I18n.F("status_error", ex.Message);
                 _lblSpeed.Text = "";
                 SetInputsEnabled(true);
+                UpdateTabBarState();
                 UpdatePrimaryButtonState();
             }
         }

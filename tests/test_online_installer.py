@@ -17,7 +17,7 @@ import zipfile
 from mirror_http_fixture import backup_bytes, serve
 
 APP = Path(__file__).resolve().parents[1]
-BUILD_SCRIPT = APP / 'tools/build_online_installer.ps1'
+BUILD_SCRIPT = APP / 'tools/build_setup.ps1'
 CSC_PATH = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
 
 
@@ -209,13 +209,15 @@ class OnlineInstallerTests(unittest.TestCase):
             'packaging/online-installer/I18n.cs',
             'packaging/online-installer/ReleaseCatalog.cs',
             'packaging/online-installer/DownloadEngine.cs',
+            'packaging/online-installer/MigrationEngine.cs',
             'packaging/online-installer/WindowsIntegration.cs',
             'packaging/online-installer/InstallerWindow.cs',
+            'packaging/online-installer/InstallerWindow.Migration.cs',
             'packaging/online-installer/Program.cs',
-            'tools/build_online_installer.ps1',
+            'tools/build_setup.ps1',
         )
         for rel in required:
-            self.assertTrue((APP / rel).is_file(), f'Missing online installer file: {rel}')
+            self.assertTrue((APP / rel).is_file(), f'Missing unified setup file: {rel}')
 
     def test_02_e2e_split_full_range_install_and_jpn_upgrade_preserves_user_data(self):
         if self.exe_path is None:
