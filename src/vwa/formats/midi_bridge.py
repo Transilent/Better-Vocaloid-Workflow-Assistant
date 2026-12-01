@@ -146,7 +146,11 @@ if os.environ.get("VOCALFLOW_V2M_ROOT"):
     configure(os.environ["VOCALFLOW_V2M_ROOT"])
 
 
-def run(job, voice="vocals", asr_session=None):
+_DIRECTML_USED = False
+
+
+def run(job, voice="vocals", asr_session=None, *, device_override=None):
+    global _DIRECTML_USED
     if voice not in ("vocals", "lead", "backing"):
         raise ValueError("声部名称无效。")
     job = app_path(job)
@@ -155,6 +159,10 @@ def run(job, voice="vocals", asr_session=None):
     recognize_lyrics = request.get('recognize_lyrics', True)
     reference_lyrics = (clean_lyrics(request.get('backing_lyrics' if voice == 'backing' else 'lyrics', ''),
                                      language=language) if recognize_lyrics else '')
+    active_device = str(device_override or request["tools"].get("midi_device", "dml") or "dml").strip().lower()
+    os.environ["VWA_MIDI_DEVICE"] = active_device
+    if active_device not in ("cpu", "metal"):
+        _DIRECTML_USED = True
     root = Path(resolve_tools(request["tools"])["vocal2midi"]).resolve()
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])
@@ -218,7 +226,7 @@ def run(job, voice="vocals", asr_session=None):
         output_filename=voice + ".wav", output_dir=pending,
         game_model_dir=model("game_model", "experiments/GAME-1.0.3-medium-onnx"),
         asr_model_path=model("asr_model", QWEN_MODEL),
-        device=request["tools"].get("midi_device", "dml"), language=language,
+        device=active_device, language=language,
         ts=[t0 + i * (1 - t0) / nsteps for i in range(nsteps)],
         lyric_output_mode=mode, original_lyrics=reference_lyrics,
         output_formats=formats,
@@ -348,7 +356,7 @@ def run(job, voice="vocals", asr_session=None):
         print('英文歌词未能对齐，已保留 MIDI 音符。请核对人声、语言和参考歌词。', flush=True)
 
 
-def run_many(job, voices):
+def run_many(job, voices, *, device_override=None):
     """Reuse sequential native sessions for one job; never issue concurrent DML Run calls."""
     import time
     request = load_preparation_request(app_path(job))
@@ -357,7 +365,8 @@ def run_many(job, voices):
     prepare_environment(request['tools'])
     configure(root)
     session = None
-    midi_device = str(request['tools'].get('midi_device', 'dml') or 'dml').strip().lower()
+    midi_device = str(device_override or request['tools'].get('midi_device', 'dml') or 'dml').strip().lower()
+    os.environ['VWA_MIDI_DEVICE'] = midi_device
     if (len(voices) > 1
             and PROFILES[request['language']].asr_feature == QWEN_FEATURE
             and request.get('recognize_lyrics', True)):
@@ -380,7 +389,10 @@ def run_many(job, voices):
             cancelled(job)
             print('[VWA Voice] ' + voice, flush=True)
             started = time.monotonic()
-            run(job, voice, asr_session=session)
+            if device_override is not None:
+                run(job, voice, asr_session=session, device_override=device_override)
+            else:
+                run(job, voice, asr_session=session)
             durations[voice] = round(time.monotonic() - started, 3)
             # A completed voice is committed before starting the next one, so a
             # later error/cancel does not discard useful work.
@@ -408,10 +420,35 @@ def silent_audio(path, threshold=1e-6):
     return silent
 
 
+def _parse_cli_args(argv):
+    args = list(argv)
+    device_override = None
+    if '--device' in args:
+        idx = args.index('--device')
+        if idx + 1 >= len(args):
+            raise ValueError('Missing value for --device')
+        device_override = args[idx + 1]
+        del args[idx:idx + 2]
+    if not args:
+        raise ValueError('Missing job directory')
+    job_arg = args[0]
+    rest = args[1:]
+    if rest and rest[0] == '--voices':
+        return job_arg, rest[1:], True, device_override
+    return job_arg, [rest[0] if rest else "vocals"], False, device_override
+
+
 if __name__ == "__main__":
     import logging
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
-    if len(sys.argv) > 2 and sys.argv[2] == '--voices':
-        run_many(sys.argv[1], sys.argv[3:])
+    _job_arg, _voices_arg, _multi, _device_override = _parse_cli_args(sys.argv[1:])
+    if _multi:
+        run_many(_job_arg, _voices_arg, device_override=_device_override)
     else:
-        run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "vocals")
+        run(_job_arg, _voices_arg[0], device_override=_device_override)
+    # DirectML sessions held in process-wide caches can trigger 0xC0000005 during
+    # Py_FinalizeEx / DLL unload after all outputs are already atomically saved.
+    if os.name == "nt" and _DIRECTML_USED:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)

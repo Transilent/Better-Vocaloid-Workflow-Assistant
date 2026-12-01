@@ -36,6 +36,7 @@ class GameOnnxModel:
         sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_options.enable_mem_pattern = False
         sess_options.enable_cpu_mem_arena = False
+        sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
 
         filenames = {
             "encoder": "encoder.onnx",

@@ -253,7 +253,8 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 job_obj.assign(process)
                 pending = b""
-                active_voice = {'midi_lead': '主唱', 'midi_backing': '和声'}.get(label, '人声')
+                active_voice = ('主唱' if label.startswith('midi_lead')
+                                else '和声' if label.startswith('midi_backing') else '人声')
                 stop_started = None
                 while True:
                     more = reader.read(65536)

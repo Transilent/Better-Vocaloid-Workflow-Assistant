@@ -901,12 +901,25 @@ class G2POnnxRuntime:
             self.vocab[line.rstrip("\r")] = index
         self.unk_id = int(self.vocab.get("[UNK]", 1))
         self.lexicon = UnifiedLexicon(self.table, use_rules=True, use_copy=False)
-        providers = ort.get_available_providers()
-        use = ["DmlExecutionProvider", "CPUExecutionProvider"] \
-            if prefer_dml and "DmlExecutionProvider" in providers \
-            else ["CPUExecutionProvider"]
+        sess_options = ort.SessionOptions()
+        try:
+            from inference.device_utils import configure_onnx_threads, resolve_onnx_providers
+            configure_onnx_threads(sess_options)
+            provider_name, use = resolve_onnx_providers(
+                "dml" if prefer_dml else "cpu", label="kashi-g2p ONNX"
+            )
+        except Exception:
+            providers = ort.get_available_providers()
+            provider_name = "dml" if prefer_dml and "DmlExecutionProvider" in providers else "cpu"
+            use = ["DmlExecutionProvider", "CPUExecutionProvider"] \
+                if provider_name == "dml" \
+                else ["CPUExecutionProvider"]
+        if provider_name == "dml":
+            sess_options.enable_mem_pattern = False
+            sess_options.enable_cpu_mem_arena = False
+            sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         model_path = resolved_dir / model_file
-        self.session = ort.InferenceSession(str(model_path), providers=use)
+        self.session = ort.InferenceSession(str(model_path), sess_options=sess_options, providers=use)
         self.provider_name = self.session.get_providers()[0]
         self.input_names = [i.name for i in self.session.get_inputs()]
         self._reading_cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}

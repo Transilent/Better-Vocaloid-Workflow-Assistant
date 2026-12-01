@@ -78,12 +78,13 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
 
     class CapturedCommand(Exception):
         pass
-    # Chinese GPU keeps isolated voices; Japanese and CPU can reuse native
-    # sessions. Capture dispatch before any model loads or output writes.
+    # GPU runs isolate lead/backing workers to avoid DirectML multi-session AVs;
+    # CPU runs still batch voices sequentially in one worker.
     for language, device, backend, lyrics, batch in [
         ('zh','dml','v2',True,False), ('zh','cpu','v2',True,True),
-        ('ja','dml','v2',True,True), ('zh','dml','v2',False,True),
-        ('ja','dml','v1',True,True),  # Historical requests now use the v2 route.
+        ('ja','dml','v2',True,False), ('ja','cpu','v2',True,True),
+        ('zh','dml','v2',False,False),
+        ('ja','dml','v1',True,False),  # Historical requests now use the v2 route.
     ]:
         case = dict(request, language=language, midi_backend=backend, recognize_lyrics=lyrics,
                     voice_mode='dual', tools={'python':sys.executable,'midi_device':device})
@@ -98,7 +99,30 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
                 raise AssertionError('The dispatcher did not start a voice')
             except CapturedCommand:
                 pass
-        assert ('--voices' in commands[0]) is batch, (language,device,backend,lyrics)
+        assert ('--voices' in commands[0]) == batch, (language, device, backend, lyrics, commands[0])
+
+    # Native DirectML crash (0xC0000005 / 3221225477) auto-retries that voice on CPU.
+    calls = []
+    def crash_then_succeed(command, job_arg, label, cooperative=False):
+        calls.append((list(command), label))
+        if len(calls) == 1:
+            raise RuntimeError('midi_backing 失败（退出码 3221225477）；详情见 midi_backing.log。')
+    with patch.object(assistant_pipeline, 'run_process', side_effect=crash_then_succeed):
+        assistant_pipeline._run_midi_worker(['python', 'midi_bridge.py', str(job), 'backing'], job, 'midi_backing', 'dml')
+    assert len(calls) == 2
+    assert calls[1][0][-2:] == ['--device', 'cpu'] and calls[1][1] == 'midi_backing_cpu'
+
+    # Already on CPU must not loop on native crash.
+    with patch.object(assistant_pipeline, 'run_process', side_effect=RuntimeError('midi_backing 失败（退出码 3221225477）；详情见 midi_backing.log。')):
+        try:
+            assistant_pipeline._run_midi_worker(['python', 'midi_bridge.py', str(job), 'backing'], job, 'midi_backing', 'cpu')
+            raise AssertionError('CPU native crash must propagate')
+        except RuntimeError:
+            pass
+
+    assert midi_bridge._parse_cli_args(['jobdir', '--device', 'cpu']) == ('jobdir', ['vocals'], False, 'cpu')
+    assert midi_bridge._parse_cli_args(['jobdir', 'backing', '--device', 'cpu']) == ('jobdir', ['backing'], False, 'cpu')
+    assert midi_bridge._parse_cli_args(['jobdir', '--voices', 'lead', 'backing', '--device', 'cpu']) == ('jobdir', ['lead', 'backing'], True, 'cpu')
 
 # Run the real bridge/commit path with a deterministic native-engine fixture;
 # preserve a MIDI edited in place without loading large models in this test.

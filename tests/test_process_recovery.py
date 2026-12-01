@@ -127,6 +127,12 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
     assert failure(job)['action']=='components'
     (job/'midi_voices.log').write_text("UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb2\n",encoding='utf-8')
     assert failure(job)['action']=='resume', 'An encoding failure alone does not establish a GPU error'
+    # Windows native access violation (0xC0000005 / 3221225477) leaves no Python traceback.
+    atomic_json(job/'status.json',{'state':'failed','current_step':'midi',
+        'error':'midi_voices 失败（退出码 3221225477）；详情见 midi_voices.log。'})
+    (job/'midi_voices.log').write_text('[TiFA ONNX] Using DirectML adapter 0: GPU\n',encoding='utf-8')
+    av_recovery=failure(job)
+    assert av_recovery['title']=='显卡推理被中断' and av_recovery['action']=='cpu'
     from vwa.app.common import preserve_changed_file,file_hash
     edited=job/'edited.mid'
     edited.write_bytes(b'generated MIDI')

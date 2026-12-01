@@ -919,11 +919,40 @@ def separate(job, request):
     print("人声、伴奏验证通过，采样数与原音频一致。", flush=True)
 
 
+_NATIVE_CRASH_EXIT_CODES = frozenset({
+    3221225477,   # 0xC0000005 STATUS_ACCESS_VIOLATION (unsigned)
+    -1073741819,  # 0xC0000005 STATUS_ACCESS_VIOLATION (signed)
+    3221226505,   # 0xC0000409 STATUS_STACK_BUFFER_OVERRUN (unsigned)
+    -1073740791,  # 0xC0000409 STATUS_STACK_BUFFER_OVERRUN (signed)
+})
+
+
+def _native_crash_exit_code(error):
+    match = re.search(r'失败（退出码\s*(-?\d+)）', str(error))
+    if not match:
+        return None
+    code = int(match.group(1))
+    return code if code in _NATIVE_CRASH_EXIT_CODES else None
+
+
+def _run_midi_worker(argv, job, label, midi_device):
+    try:
+        run_process(argv, job, label, cooperative=True)
+    except RuntimeError as error:
+        code = _native_crash_exit_code(error)
+        if code is None or str(midi_device or '').strip().lower() == 'cpu' or cancellation_requested(job):
+            raise
+        hex_code = code & 0xFFFFFFFF
+        print(f"检测到 GPU 推理进程异常退出（退出码 {code} / 0x{hex_code:08X}），自动切换 CPU 重试当前声部……", flush=True)
+        run_process([*argv, '--device', 'cpu'], job, label + '_cpu', cooperative=True)
+
+
 def midi(job, request):
     config = resolve_tools(request["tools"])
+    midi_device = str(config.get('midi_device', 'dml') or 'dml').strip().lower()
     if request.get("voice_mode", "single") == "single":
-        run_process([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job)],
-                    job, "midi", cooperative=True)
+        _run_midi_worker([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job)],
+                         job, "midi", midi_device)
         return
     pending = []
     for voice in ("lead", "backing"):
@@ -935,18 +964,18 @@ def midi(job, request):
             print(f"已完成，跳过 {voice} 的提取。", flush=True)
             continue
         pending.append(voice)
-    # Qwen GPU ASR must not coexist with the previous voice's resident GAME,
-    # TiFA and RMVPE sessions on a small GPU. Preserve isolated workers there.
-    reuse = (PROFILES[request['language']].asr_feature != QWEN_FEATURE
-        or config.get('midi_device') == 'cpu' or not request.get('recognize_lyrics', True))
+    # Under DirectML/GPU, keeping 10+ ONNX sessions resident across lead and
+    # backing in one process can trigger native 0xC0000005 access violations
+    # on 8 GiB laptops. Isolate GPU voices into separate workers; reuse only on CPU.
+    reuse = (midi_device == 'cpu')
     if pending and reuse:
-        run_process([config['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), '--voices', *pending],
-                    job, 'midi_voices', cooperative=True)
+        _run_midi_worker([config['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), '--voices', *pending],
+                         job, 'midi_voices', midi_device)
     for voice in ([] if reuse else pending):
         from vwa.state.progress_state import publish
         publish(job, 'midi', ('主唱' if voice == 'lead' else '和声')+' · 准备模型')
-        run_process([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), voice],
-                    job, "midi_" + voice, cooperative=True)
+        _run_midi_worker([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), voice],
+                         job, "midi_" + voice, midi_device)
     from vwa.formats.midi_io import merge_voices
     try:
         previous_merge = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))

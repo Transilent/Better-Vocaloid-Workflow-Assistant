@@ -28,6 +28,10 @@ class TifaModel:
         provider_name, providers = resolve_onnx_providers(device, label="TiFA ONNX")
         options = configure_onnx_threads(ort.SessionOptions())
         options.log_severity_level = 3
+        if provider_name == "dml":
+            options.enable_mem_pattern = False
+            options.enable_cpu_mem_arena = False
+            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         self.sessions: dict[str, ort.InferenceSession] = {
             name: ort.InferenceSession(
                 str(self.model_dir / f"{name}.onnx"), options, providers=providers
