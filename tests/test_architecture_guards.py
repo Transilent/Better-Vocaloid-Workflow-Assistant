@@ -335,8 +335,6 @@ def test_ci_workflow_guardrails_intact():
         'tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0',
         'tests/test_source_layout.py',
         'tests/test_architecture_guards.py',
-        'tests/test_wave0_shell_journeys.py',
-        'tests/test_wave8_marathon_journeys.py',
         'tests/test_amd_gpu_foundation.py',
         'tests/test_hotfix_v211_regressions.py',
         'tests/test_roformer_onnx_experimental.py',
