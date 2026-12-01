@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
+if str(APP / 'src') not in sys.path:
+    sys.path.insert(0, str(APP / 'src'))
 UI = APP / 'src' / 'quick_ui'
 
 # Section 0.3. Short names in compact controls and diagnostic log details have

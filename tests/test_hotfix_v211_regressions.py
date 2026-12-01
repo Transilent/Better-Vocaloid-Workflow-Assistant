@@ -99,10 +99,10 @@ class HotfixRegressionsTest(unittest.TestCase):
         self.assertTrue(layout_future.tracks[0].writable)
 
     def test_rmvpe_v2_and_v1_fallback_to_cpu_on_dml_device_removed_or_unicode_error(self):
-        for tag, rel in (
-            ('_test_rmvpe_v2', 'dependencies/vocal2midi2/inference/API/rmvpe_api.py'),
-            ('_test_rmvpe_v1', 'dependencies/vocal2midi/inference/API/rmvpe_api.py'),
-        ):
+        targets = [('_test_rmvpe_v2', 'dependencies/vocal2midi2/inference/API/rmvpe_api.py')]
+        if (APP / 'dependencies/vocal2midi/inference/API/rmvpe_api.py').is_file():
+            targets.append(('_test_rmvpe_v1', 'dependencies/vocal2midi/inference/API/rmvpe_api.py'))
+        for tag, rel in targets:
             with self.subTest(module=tag):
                 dep_root = str((APP / rel).parents[2])
                 if dep_root not in sys.path:

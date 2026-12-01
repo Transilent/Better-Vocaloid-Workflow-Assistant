@@ -4,7 +4,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import copy
 import math
-from typing import Any, Optional
+from typing import Any, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from vwa.mixdown.mixdown_ffmpeg import MixdownError
 
@@ -371,7 +374,7 @@ def _reverb_tail_budget_frames(predelay_ms: float, sample_rate: int) -> int:
             + _predelay_frames(predelay_ms, sample_rate))
 
 
-def _make_reverb(pedalboard: Any, settings: _Settings) -> Any | None:
+def _make_reverb(pedalboard: Any, settings: Any) -> Any | None:
     if not settings.reverb_enabled:
         return None
     room_size, damping = {

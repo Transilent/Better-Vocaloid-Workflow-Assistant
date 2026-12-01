@@ -1735,7 +1735,7 @@ class QuickChorus(QObject):
                 evidence, failure = phoneme_cache([(clip,)], known, cache, check, progress,
                                                   project.alignment_engine)
                 result = evidence.get((clip.key,), {}).get(clip.key, {})
-                if not has_vowels((clip,), {clip.key: result}):
+                if not any(vowel_phone(label, lyric.language) for label, _, _ in result.get('phones', ())):
                     detail = failure or result.get('detail')
                     raise RuntimeError(detail or '没有可用的音节边界。请核对选区和歌词读音。')
                 check()
