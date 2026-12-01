@@ -166,6 +166,10 @@ class SettingsState:
             'version': self.release.get('version') or '',
             'notes': _bounded_text(self.release.get('notes')),
             'url': self.release.get('url') or '',
+            'installed_channel': self.release.get('installed_channel') or updater.current_channel(),
+            'requested_channel': self.release.get('requested_channel') or self.values.get('update_channel', 'stable'),
+            'release_channel': self.release.get('channel') or '',
+            'awaiting_stable_graduation': bool(self.release.get('awaiting_stable_graduation')),
             'can_update': bool(self.release.get('update')),
             'can_full_migrate': bool(
                 self.release.get('available')
@@ -339,14 +343,28 @@ class SettingsState:
         if not self.installed_quick_frontend():
             self.release['update'] = None
         full_notice = str(self.release.get('full_package_notice') or '').strip()
+        target_channel = str(self.release.get('channel') or 'stable')
+        installed_channel = str(self.release.get('installed_channel') or updater.current_channel())
+        requested_channel = str(self.release.get('requested_channel') or self.values.get('update_channel', 'stable'))
+        awaiting_graduation = bool(self.release.get('awaiting_stable_graduation'))
         if available:
+            if target_channel == 'beta':
+                heading = f'发现内测版 {version}'
+            elif installed_channel == 'beta' and target_channel == 'stable':
+                heading = f'发现正式版 {version}（升级后自动并轨回正式版）'
+            else:
+                heading = f'发现新版本 {version}'
             if self.release.get('update'):
                 kind_label = '（含运行库增量补丁）' if self.release['update'].get('kind') == 'runtime_patch' else ''
-                msg = f'发现新版本 {version}{kind_label}。'
+                msg = f'{heading}{kind_label}。'
             elif self.release.get('full_package_required') and full_notice:
-                msg = f'发现新版本 {version}（需要全量更新）：{full_notice}'
+                msg = f'{heading}（需要全量更新）：{full_notice}'
             else:
-                msg = f'发现新版本 {version}，请从发布页面获取适用的完整包。'
+                msg = f'{heading}，请从发布页面获取适用的完整包。'
+        elif awaiting_graduation:
+            msg = '当前已安装内测版，已切换至正式版频道；待下一更高正式版发布后将自动并轨，不再推送后续内测版。'
+        elif requested_channel == 'beta':
+            msg = '当前已是最新内测版。'
         else:
             msg = '暂无可用更新。'
         self.update.update(

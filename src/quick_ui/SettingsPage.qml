@@ -398,11 +398,15 @@ Rectangle {
                 title: page.t("软件更新")
                 Setting {
                     title: page.t("当前版本")
-                    detail: page.controller.currentVersion
+                    detail: page.controller.currentVersionDisplay
                     action: Action { text: page.t("检查更新"); onClicked: page.controller.checkForUpdates() }
                 }
                 Setting { title: page.t("启动时自动检查更新"); action: Check { key: "check_for_updates"; Accessible.name: page.t("启动时自动检查更新") } }
-                Setting { title: page.t("更新频道"); action: Choice { key: "update_channel"; model: page.options(["正式版", "尝鲜测试版"], ["stable", "beta"]) } }
+                Setting {
+                    title: page.t("更新频道")
+                    detail: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
+                    action: Choice { key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
+                }
                 Hint { visible: !!page.update.message; text: String(page.update.message || "") }
                 UiProgressBar {
                     Layout.fillWidth: true; Layout.margins: 12

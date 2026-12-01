@@ -233,6 +233,12 @@ class QuickSupport(QObject):
     def qqGroup(self): return QQ_GROUP
     @Property(str, constant=True)
     def currentVersion(self): return self.version
+    @Property(str, constant=True)
+    def currentChannel(self): return updater.current_channel()
+    @Property(str, constant=True)
+    def currentVersionDisplay(self):
+        label = tr('内测版') if updater.current_channel() == 'beta' else tr('正式版')
+        return f'{self.version} · {label}'
     @Property(bool, constant=True)
     def canApplyProgramUpdates(self): return self._can_apply_updates
     @Property(bool, notify=workChanged)
@@ -1001,6 +1007,11 @@ class QuickSupport(QObject):
                     self.state.defer_auto_restart('已关闭自动重启。')
                     self.startupChanged.emit()
                 self.settingsChanged.emit()
+                if (name == 'update_channel'
+                        and environment_value('VWA_TESTING') != '1'
+                        and not self.discovery.kind
+                        and self.worker.kind != 'update-download'):
+                    self.checkForUpdates()
         except (OSError, ValueError, TypeError) as exc:
             self._error(exc)
 

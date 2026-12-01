@@ -16,6 +16,9 @@ from vwa.preparation.download_sources import mirrored_asset, normalize_source, r
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES = 'https://github.com/' + REPO + '/releases'
 API = 'https://api.github.com/repos/' + REPO + '/releases/latest'
+CHANNELS_TAG = 'channels'
+CHANNELS_NAME = 'channels.json'
+CHANNELS_URL = RELEASES + '/download/' + CHANNELS_TAG + '/' + CHANNELS_NAME
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2
@@ -31,11 +34,24 @@ def current_version():
     return json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8'))['version']
 
 
+def normalize_channel(value):
+    text = str(value or 'stable').strip().lower()
+    return 'beta' if text in ('beta', 'prerelease') else 'stable'
+
+
+def infer_release_channel(version, declared=None):
+    if isinstance(declared, str) and declared.strip().lower() in ('stable', 'beta', 'prerelease'):
+        return normalize_channel(declared)
+    if isinstance(version, str) and '-' in version:
+        return 'beta'
+    return 'stable'
+
+
 def current_channel():
     try:
         data = json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8-sig'))
-        value = str(data.get('channel') or 'stable').strip().lower()
-        return value if value in ('stable', 'beta', 'prerelease') else 'stable'
+        declared = data.get('channel')
+        return infer_release_channel(data.get('version'), declared)
     except (OSError, ValueError, TypeError):
         return 'stable'
 
@@ -106,7 +122,65 @@ def compatible_update(inventory, *, root=None):
     return None
 
 
-def _release_from_inventory(inventory):
+def _channel_metadata(version, target_channel, requested_channel):
+    installed_ch = current_channel()
+    awaiting_graduation = False
+    if version and requested_channel == 'stable' and installed_ch == 'beta':
+        try:
+            awaiting_graduation = version_key(version) < version_key(current_version())
+        except (OSError, KeyError, ValueError, TypeError):
+            awaiting_graduation = False
+    return {
+        'channel': infer_release_channel(version, target_channel),
+        'requested_channel': requested_channel,
+        'installed_channel': installed_ch,
+        'awaiting_stable_graduation': awaiting_graduation,
+    }
+
+
+def _select_channel_entry(manifest, requested_channel):
+    """Select the forward-only target entry from a static channels.json manifest."""
+    if not isinstance(manifest, dict) or manifest.get('schema') != 1:
+        return None
+    channels = manifest.get('channels')
+    if not isinstance(channels, dict):
+        return None
+
+    def clean(name):
+        row = channels.get(name)
+        if not isinstance(row, dict):
+            return None
+        ver = row.get('version')
+        if not isinstance(ver, str) or not ver.strip():
+            return None
+        ver = ver.strip().removeprefix('v')
+        try:
+            key = version_key(ver)
+        except ValueError:
+            return None
+        if name == 'stable' and key[3] == 0:
+            # Stable slot must never point at a prerelease version.
+            return None
+        return {
+            'version': ver,
+            'channel': 'stable' if name == 'stable' else infer_release_channel(ver, row.get('channel')),
+            'notes': str(row.get('notes') or ''),
+            'assets_url': str(row.get('assets_url') or '').strip(),
+        }
+
+    stable_entry = clean('stable')
+    if requested_channel == 'stable':
+        return stable_entry
+    beta_entry = clean('beta')
+    candidates = [item for item in (stable_entry, beta_entry) if item is not None]
+    if not candidates:
+        return None
+    # Strategy 1 (natural forward graduation): beta subscribers also graduate
+    # to stable whenever stable has a higher SemVer than the latest beta.
+    return max(candidates, key=lambda item: version_key(item['version']))
+
+
+def _release_from_inventory(inventory, *, requested_channel='stable'):
     version = inventory.get('version')
     if not version:
         return legacy_release(inventory)
@@ -119,24 +193,78 @@ def _release_from_inventory(inventory):
             'url': RELEASES + '/tag/v' + version, 'available': is_newer(version),
             'update': compatible_update(inventory),
             'full_package_required': full_required,
-            'full_package_notice': full_notice}
+            'full_package_notice': full_notice,
+            **_channel_metadata(version, inventory.get('channel'), requested_channel)}
+
+
+def _release_from_channel_entry(entry, source, reader, requested_channel):
+    version = entry['version']
+    available = is_newer(version)
+    result = {
+        'version': version,
+        'notes': entry.get('notes', ''),
+        'url': RELEASES + '/tag/v' + version,
+        'available': available,
+        'update': None,
+        'full_package_required': False,
+        'full_package_notice': '',
+        **_channel_metadata(version, entry.get('channel'), requested_channel),
+    }
+    if not available:
+        return result
+    inventory_url = asset_url(version, 'release-assets.json')
+    try:
+        inventory = json.loads(reader(inventory_url, source))
+    except InterruptedError:
+        raise
+    except (OSError, json.JSONDecodeError):
+        return result
+    if not isinstance(inventory, dict):
+        return result
+    if inventory.get('version') and inventory['version'] != version:
+        raise ValueError('更新清单与发布版本不一致。')
+    if inventory.get('release_notes') and not result['notes']:
+        result['notes'] = inventory['release_notes']
+    result['update'] = compatible_update(inventory)
+    if inventory.get('full_package_required') is True:
+        result['full_package_required'] = True
+        result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
+    return result
 
 
 def check_release(source='auto', reader=read_small, *, channel=None):
-    """Read release metadata, preferring static release-assets.json to avoid GitHub API rate limits.
+    """Read release metadata using static manifests first to avoid GitHub API rate limits.
 
-    Static ``release-assets.json`` works across direct, system-proxy, and approved
-    GitHub release accelerators without hitting the 60 req/hr unauthenticated REST
-    API limit. Falls back to the official REST API only if the static manifest is
-    unavailable or lacks a release version.
+    - ``beta`` prefers the static dual-channel ``channels/channels.json`` manifest
+      (routed through normal release mirrors with zero REST API rate limit) and
+      falls back to ``releases/latest`` + REST API if the static manifest is not
+      yet published.
+    - ``stable`` prefers static ``releases/latest/download/release-assets.json``,
+      falling back to REST API and finally static ``channels/channels.json``.
+    - Forward-only Strategy 1: channel switches never downgrade; beta installs
+      switched back to ``stable`` report ``awaiting_stable_graduation=True`` until
+      a higher stable release ships.
     """
     source = normalize_source(source)
-    allow_pre = (channel or current_channel()) != 'stable'
+    requested_channel = normalize_channel(channel if channel is not None else current_channel())
+    allow_pre = requested_channel != 'stable'
+
+    if allow_pre:
+        try:
+            manifest = json.loads(reader(CHANNELS_URL, source))
+            selected = _select_channel_entry(manifest, requested_channel)
+            if selected is not None:
+                return _release_from_channel_entry(selected, source, reader, requested_channel)
+        except InterruptedError:
+            raise
+        except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+
     inventory_url = RELEASES + '/latest/download/release-assets.json'
     parsed = {}
     try:
         inventory = json.loads(reader(inventory_url, source))
-        parsed = _release_from_inventory(inventory)
+        parsed = _release_from_inventory(inventory, requested_channel=requested_channel)
         if not allow_pre and (parsed.get('version') or parsed.get('legacy')):
             return parsed
     except InterruptedError:
@@ -156,14 +284,30 @@ def check_release(source='auto', reader=read_small, *, channel=None):
                 raise
             return parsed
     else:
-        release = json.loads(reader(API, source))
+        try:
+            release = json.loads(reader(API, source))
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, json.JSONDecodeError):
+            try:
+                manifest = json.loads(reader(CHANNELS_URL, source))
+                selected = _select_channel_entry(manifest, requested_channel)
+                if selected is not None:
+                    return _release_from_channel_entry(selected, source, reader, requested_channel)
+            except InterruptedError:
+                raise
+            except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
+                pass
+            raise
     if release.get('draft') or (release.get('prerelease') and not allow_pre):
         raise ValueError('没有可用的正式版本。')
     version = release['tag_name'].removeprefix('v')
     version_key(version)
+    target_ch = 'beta' if release.get('prerelease') else infer_release_channel(version)
     result = {'version': version, 'notes': release.get('body', ''),
               'url': RELEASES + '/tag/v' + version, 'available': is_newer(version),
-              'update': None, 'full_package_required': False, 'full_package_notice': ''}
+              'update': None, 'full_package_required': False, 'full_package_notice': '',
+              **_channel_metadata(version, target_ch, requested_channel)}
     if result['available']:
         try:
             inventory = json.loads(reader(asset_url(version, 'release-assets.json'), source))

@@ -233,11 +233,74 @@ def verify_catalog_assets(catalog, folder, *, target_manifest=None):
     return catalog
 
 
+def _infer_channel(version, channel=None):
+    if channel is not None:
+        clean = str(channel).strip().lower()
+        if clean not in ('stable', 'beta'):
+            raise ValueError('Release channel must be stable or beta')
+        if clean == 'stable' and '-' in version:
+            raise ValueError('Stable channel version cannot carry a prerelease suffix')
+        return clean
+    return 'beta' if '-' in version else 'stable'
+
+
+def verify_channels_manifest(manifest):
+    from vwa.app.updater import version_key
+    if not isinstance(manifest, dict) or manifest.get('schema') != 1:
+        raise ValueError('Invalid channels manifest schema')
+    channels = manifest.get('channels')
+    if not isinstance(channels, dict) or not channels or set(channels) - {'stable', 'beta'}:
+        raise ValueError('Channels manifest must declare stable and/or beta entries')
+    for name, row in channels.items():
+        if not isinstance(row, dict):
+            raise ValueError('Invalid channel entry: ' + name)
+        ver = row.get('version')
+        if not isinstance(ver, str) or not ver.strip():
+            raise ValueError('Missing version in channel entry: ' + name)
+        key = version_key(ver)
+        if name == 'stable' and key[3] == 0:
+            raise ValueError('Stable channel cannot point to prerelease: ' + ver)
+        require_inplace_versions(ver, ver)
+        if row.get('channel') not in (None, name):
+            raise ValueError('Channel entry mismatch: ' + name)
+        if 'mirror_bases' in row:
+            mirror_records(row['mirror_bases'], base=True)
+    return manifest
+
+
+def update_channels_manifest(path, *, version, channel=None, notes='', mirror_bases=None):
+    """Create or update the static dual-channel manifest (channels.json)."""
+    from vwa.app.updater import asset_url
+    target_path = Path(path).resolve()
+    resolved_channel = _infer_channel(version, channel)
+    if target_path.is_file():
+        manifest = json.loads(target_path.read_text(encoding='utf-8-sig'))
+        if not isinstance(manifest, dict) or manifest.get('schema') != 1 or not isinstance(manifest.get('channels'), dict):
+            raise ValueError('Existing channels manifest has invalid structure')
+    else:
+        manifest = {'schema': 1, 'channels': {}}
+    entry = {
+        'version': version,
+        'tag': 'v' + version.removeprefix('v'),
+        'channel': resolved_channel,
+        'notes': notes,
+        'assets_url': asset_url(version, 'release-assets.json'),
+    }
+    if mirror_bases is not None:
+        entry['mirror_bases'] = mirror_records(mirror_bases, base=True)
+    manifest['channels'][resolved_channel] = entry
+    verify_channels_manifest(manifest)
+    atomic_json(target_path, manifest)
+    return manifest
+
+
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
-          notes='', output='release-assets.json', target_manifest=None, mirror_bases=None):
+          notes='', output='release-assets.json', target_manifest=None, mirror_bases=None,
+          channel=None, channels_manifest=None):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
-    result = {'version': version, 'release_notes': notes, **desktop_identity(metadata),
+    resolved_channel = _infer_channel(version, channel)
+    result = {'version': version, 'channel': resolved_channel, 'release_notes': notes, **desktop_identity(metadata),
               'min_inplace_version': '4.0.0',
               'target_runtime_sha256': digest(Path(target_manifest or ROOT / 'dependencies/manifest.json'))}
     if mirror_bases is not None:
@@ -250,6 +313,14 @@ def build(folder, version, *, program_update=None, runtime_patches=(), portable_
         result['portable_variants'] = portable_variants
     verify_catalog_assets(result, folder, target_manifest=target_manifest)
     atomic_json(validate_destination(folder, output), result)
+    if channels_manifest is not None:
+        update_channels_manifest(
+            channels_manifest,
+            version=version,
+            channel=resolved_channel,
+            notes=notes,
+            mirror_bases=result.get('mirror_bases'),
+        )
     return result
 
 
@@ -257,6 +328,8 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('folder', type=Path)
     cli.add_argument('--version', required=True)
+    cli.add_argument('--channel', choices=('stable', 'beta'), help='Release channel; inferred from version suffix if omitted')
+    cli.add_argument('--channels-manifest', type=Path, help='Optional static channels.json to create or update')
     cli.add_argument('--program', type=Path, help='Program update asset record in JSON')
     cli.add_argument('--runtime-patch', type=Path, action='append', default=[])
     cli.add_argument('--portable', nargs=2, metavar=('VARIANT', 'METADATA'), action='append', default=[])
@@ -272,7 +345,8 @@ def main(argv=None):
     result = build(args.folder, args.version, program_update=load(args.program) if args.program else None,
                    runtime_patches=[load(path) for path in args.runtime_patch],
                    portable_variants=variants, target_manifest=args.target_manifest, output=args.output,
-                   mirror_bases=load(args.mirror_bases) if args.mirror_bases else None)
+                   mirror_bases=load(args.mirror_bases) if args.mirror_bases else None,
+                   channel=args.channel, channels_manifest=args.channels_manifest)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
