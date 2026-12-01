@@ -4747,7 +4747,8 @@
     "已恢复默认工程目录；此前自定义目录中的任务仍保留可见。": "Restored default project folder; tasks in earlier custom folders remain visible.",
     "已登记任务目录，已加入任务列表。": "Task folder registered and added to the task list.",
     "已登记工程目录，发现 {0} 个任务。": "Project folder registered ({0} tasks found).",
-    "已从登记列表移除（未删除磁盘上的任何文件）。": "Removed from registered folders (no files on disk were deleted)."
+    "已从登记列表移除（未删除磁盘上的任何文件）。": "Removed from registered folders (no files on disk were deleted).",
+    "点击输入数值 · 按住 Shift/Alt 滚轮微调": "Click to enter value · Hold Shift/Alt + wheel to fine-tune"
   },
   "ja": {
     "歌词切分方式": "歌詞の区切り方",
@@ -9497,6 +9498,7 @@
     "已恢复默认工程目录；此前自定义目录中的任务仍保留可见。": "既定のプロジェクトフォルダを復元しました。以前のカスタムフォルダのタスクも引き続き表示されます。",
     "已登记任务目录，已加入任务列表。": "タスクフォルダを登録し、タスク一覧に追加しました。",
     "已登记工程目录，发现 {0} 个任务。": "プロジェクトフォルダを登録しました（{0} 件のタスクを検出）。",
-    "已从登记列表移除（未删除磁盘上的任何文件）。": "登録一覧から削除しました（ディスク上のファイルは削除されていません）。"
+    "已从登记列表移除（未删除磁盘上的任何文件）。": "登録一覧から削除しました（ディスク上のファイルは削除されていません）。",
+    "点击输入数值 · 按住 Shift/Alt 滚轮微调": "クリックで数値入力 · Shift/Alt + ホイールで微調整"
   }
 }

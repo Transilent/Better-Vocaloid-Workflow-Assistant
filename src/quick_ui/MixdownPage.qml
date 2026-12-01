@@ -289,15 +289,11 @@ Rectangle {
                                         theme: page.theme; Layout.fillWidth: true; compact: true
                                         from: -60; to: 12; stepSize: .2; resetValue: 0
                                         value: strip.modelData.gain
+                                        valueText: Number(strip.modelData.gain).toFixed(1) + " dB"
+                                        readoutMinWidth: 57
                                         Accessible.name: page.t("音量推子")
                                         helpText: page.t("调节这一轨音量，双击复位，按住 Alt 微调。")
                                         onMoved: page.controller.setTrack(strip.modelData.id, "gain", value)
-                                    }
-                                    Small {
-                                        Layout.preferredWidth: 57
-                                        horizontalAlignment: Text.AlignRight
-                                        font.family: page.theme.monoFont
-                                        text: Number(strip.modelData.gain).toFixed(1) + " dB"
                                     }
                                 }
                                 RowLayout {
@@ -318,6 +314,16 @@ Rectangle {
                                         from: -1; to: 1; stepSize: .01; resetValue: 0
                                         value: strip.modelData.pan
                                         valueText: Math.abs(value) < .01 ? page.t("中") : (value < 0 ? "L" : "R") + Math.round(Math.abs(value) * 100)
+                                        inputScale: 100
+                                        inputDecimals: 0
+                                        inputParser: text => {
+                                            const s = String(text || "").trim().toUpperCase()
+                                            if (s === "C" || s === "中" || s === "CENTER") return 0
+                                            const m = s.match(/^([LR])\s*(\d+(?:\.\d+)?)$/)
+                                            if (m) return (m[1] === "L" ? -1 : 1) * Number(m[2]) / 100
+                                            const n = Number(s.replace(/%$/, ""))
+                                            return isFinite(n) ? n / 100 : NaN
+                                        }
                                         onMoved: page.controller.setTrack(strip.modelData.id, "pan", value)
                                     }
                                 }
@@ -645,6 +651,7 @@ Rectangle {
                     objectName: "mixSeek"
                     hoverFormatter: ms => page.playTime(ms) + " · " + page.t("回开头") + " (Home)"
                     theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 40; compact: true
+                    wheelStepEnabled: false
                     from: 0; to: Math.max(1, page.view.duration)
                     value: page.controller.position
                     enabled: page.view.canPlay

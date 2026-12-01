@@ -9,18 +9,19 @@ class Detail:
     minimum: int
     maximum: int
     decimals: int = 0
+    default: int = 0
 
 
 DETAILS = {
-    'fine_tune': Detail('微调音高', '¢', -100, 100, 1),
-    'velocity': Detail('辅音力度', 'VEL', 0, 127),
-    'vibrato_length': Detail('颤音范围', '%', 0, 100, 1),
-    'vibrato_depth': Detail('颤音深度', '¢', 5, 200, 1),
-    'vibrato_period': Detail('颤音周期', 'ms', 5, 500, 1),
-    'vibrato_in': Detail('颤音渐入', '%', 0, 100, 1),
-    'vibrato_out': Detail('颤音渐出', '%', 0, 100, 1),
-    'vibrato_shift': Detail('颤音相位', '%', 0, 100, 1),
-    'vibrato_drift': Detail('颤音中心', '%', -100, 100, 1),
+    'fine_tune': Detail('微调音高', '¢', -100, 100, 1, 0),
+    'velocity': Detail('辅音力度', 'VEL', 0, 127, 0, 64),
+    'vibrato_length': Detail('颤音范围', '%', 0, 100, 1, 0),
+    'vibrato_depth': Detail('颤音深度', '¢', 5, 200, 1, 50),
+    'vibrato_period': Detail('颤音周期', 'ms', 5, 500, 1, 180),
+    'vibrato_in': Detail('颤音渐入', '%', 0, 100, 1, 20),
+    'vibrato_out': Detail('颤音渐出', '%', 0, 100, 1, 20),
+    'vibrato_shift': Detail('颤音相位', '%', 0, 100, 1, 0),
+    'vibrato_drift': Detail('颤音中心', '%', -100, 100, 1, 0),
 }
 VIBRATO_PATHS = {
     'vibrato_' + key: ('vibrato', key)
@@ -71,6 +72,6 @@ def field_views(fields, values):
         maximum = (100 - values.get(other, 0) if field in ('vibrato_in', 'vibrato_out')
                    else spec.maximum)
         result.append({'key': field, 'label': spec.label, 'unit': spec.unit, 'value': values[field],
-                       'minimum': spec.minimum, 'maximum': maximum,
+                       'default': spec.default, 'minimum': spec.minimum, 'maximum': maximum,
                        'decimals': 0 if integer_field(field, fields[field]) else spec.decimals})
     return result

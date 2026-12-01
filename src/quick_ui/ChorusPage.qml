@@ -877,6 +877,7 @@ Rectangle {
                     objectName: "chorusSeek"
                     hoverFormatter: seconds => page.preciseClock(seconds - page.view.first) + " · " + page.t("回开头") + " (Home)"
                     theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 45; compact: true
+                    wheelStepEnabled: false
                     from: page.view.first; to: Math.max(from + .01, page.view.last)
                     enabled: page.ready
                     value: page.controller.position

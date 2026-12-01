@@ -568,6 +568,8 @@ Item {
                 to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
                 stepSize: 0.01
                 valueText: value.toFixed(2) + " s"
+                onMoved: if (!pressed && framePicker.visible && !page.busy)
+                    page.controller.frame(value, false)
                 onPressedChanged: if (!pressed && framePicker.visible && !page.busy)
                     page.controller.frame(value, false)
             }

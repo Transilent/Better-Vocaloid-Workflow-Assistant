@@ -635,7 +635,8 @@ Rectangle {
                                 theme: page.theme; compact: true
                                 fieldLabel: page.t(modelData.label)
                                 from: modelData.minimum; to: modelData.maximum
-                                value: modelData.value; resetValue: modelData.value
+                                value: modelData.value
+                                resetValue: modelData.default !== undefined ? modelData.default : modelData.value
                                 stepSize: modelData.decimals ? .1 : 1
                                 valueText: value.toFixed(modelData.decimals) + modelData.unit
                                 onMoved: page.controller.editNoteDetail(page.note.id, modelData.key, value)
