@@ -133,15 +133,27 @@ class QwenAudioEncoder:
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
         requested_device = "dml" if use_dml else "cpu"
-        _, providers = resolve_onnx_providers(requested_device, label="Qwen3 Encoder ONNX")
+        resolved_provider, providers = resolve_onnx_providers(requested_device, label="Qwen3 Encoder ONNX")
+        if resolved_provider == "dml":
+            sess_opts.enable_mem_pattern = False
+            sess_opts.enable_cpu_mem_arena = False
+            sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
 
         if self.verbose:
             logger.info(f"--- [Encoder] Loading split ONNX models (DML: {use_dml}) ---")
             logger.info(f"    Frontend: {os.path.basename(frontend_path)}")
             logger.info(f"    Backend:  {os.path.basename(backend_path)}")
 
-        self.sess_fe = ort.InferenceSession(frontend_path, sess_options=sess_opts, providers=providers)
-        self.sess_be = ort.InferenceSession(backend_path, sess_options=sess_opts, providers=providers)
+        try:
+            self.sess_fe = ort.InferenceSession(frontend_path, sess_options=sess_opts, providers=providers)
+            self.sess_be = ort.InferenceSession(backend_path, sess_options=sess_opts, providers=providers)
+        except Exception as exc:
+            if resolved_provider != "cpu":
+                logger.warning(f"[Qwen3 Encoder ONNX] {resolved_provider.upper()} init failed ({exc}); falling back to CPUExecutionProvider.")
+                self.sess_fe = ort.InferenceSession(frontend_path, sess_options=sess_opts, providers=["CPUExecutionProvider"])
+                self.sess_be = ort.InferenceSession(backend_path, sess_options=sess_opts, providers=["CPUExecutionProvider"])
+            else:
+                raise
         self.frontend_providers = list(self.sess_fe.get_providers())
         self.backend_providers = list(self.sess_be.get_providers())
         self.provider_name = (

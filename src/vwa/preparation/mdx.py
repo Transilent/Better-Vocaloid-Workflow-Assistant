@@ -83,11 +83,20 @@ def separate(source, directory, config, job, log=print,
     transform = Transform(n_fft)
     options = ort.SessionOptions()
     options.enable_mem_pattern = False
+    options.enable_cpu_mem_arena = False
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     from vwa.app.runtime_devices import providers, session_threads
     effective_device, selected = providers(config, config.get('separation_device', 'cpu'))
     session_threads(options, default=4)
-    session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=selected)
+    try:
+        session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=selected)
+    except Exception as exc:
+        if effective_device != 'cpu':
+            log(f"DirectML 分离会话初始化失败（{exc}），自动切换 CPU 继续。", flush=True)
+            effective_device = 'cpu'
+            session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=['CPUExecutionProvider'])
+        else:
+            raise
     shape = session.get_inputs()[0].shape
     if shape[1:] != [4, bins, frames]:
         raise ValueError(f"模型输入尺寸与 UVR 参数不匹配：{shape}")
@@ -117,11 +126,25 @@ def separate(source, directory, config, job, log=print,
         wave = np.pad(padded[:, start:start + size], ((0, 0), (0, chunk - size)))
         tensor = transform.forward(wave, bins)
         tensor[:, :, :3, :] = 0
-        predicted = session.run(None, {session.get_inputs()[0].name: tensor})[0]
-        if denoise:
-            # UVR's polarity averaging suppresses model bias/artifacts.
-            negative = session.run(None, {session.get_inputs()[0].name: -tensor})[0]
-            predicted = (predicted - negative) * 0.5
+        input_name = session.get_inputs()[0].name
+        try:
+            predicted = session.run(None, {input_name: tensor})[0]
+            if denoise:
+                # UVR's polarity averaging suppresses model bias/artifacts.
+                negative = session.run(None, {input_name: -tensor})[0]
+                predicted = (predicted - negative) * 0.5
+        except Exception as exc:
+            if effective_device != 'cpu':
+                log(f"DirectML 分离推理中断（{exc}），自动切换 CPU 继续当前片段。", flush=True)
+                effective_device = 'cpu'
+                session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=['CPUExecutionProvider'])
+                input_name = session.get_inputs()[0].name
+                predicted = session.run(None, {input_name: tensor})[0]
+                if denoise:
+                    negative = session.run(None, {input_name: -tensor})[0]
+                    predicted = (predicted - negative) * 0.5
+            else:
+                raise
         estimate = transform.inverse(predicted)[:, :size]
         window = np.hanning(size).astype(np.float32)
         result[:, start:start + size] += estimate * window

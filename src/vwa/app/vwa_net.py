@@ -2,10 +2,49 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from vwa.app.vwa_paths import ROOT
+
+_PUBLIC_HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}')
+
+
+def _safe_parts(path):
+    if not isinstance(path, str) or not path.startswith('/') or path == '/':
+        return None
+    parts = path[1:].split('/')
+    if any(not part for part in parts):
+        return None
+    for raw in parts:
+        decoded = unquote(raw)
+        if (decoded in ('.', '..') or '/' in decoded or '\\' in decoded
+                or any(ord(char) < 32 or ord(char) == 127 for char in decoded)):
+            return None
+    return parts
+
+
+def public_mirror_url(url, *, base=False):
+    """Validate a public manifest URL. Do not include untrusted URLs in errors."""
+    message = 'Invalid public HTTPS mirror URL'
+    if (not isinstance(url, str) or not url or url != url.strip() or
+            any(ord(c) <= 32 or ord(c) == 127 for c in url) or any(c in url for c in '\\?#')):
+        raise ValueError(message)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(message) from None
+    host = parsed.hostname or ''
+    if (parsed.scheme != 'https' or not _PUBLIC_HOST.fullmatch(host)
+            or host.startswith('localhost.') or host.endswith(('.localhost', '.local', '.internal', '.lan', '.home', '.corp', '.onion'))
+            or '@' in parsed.netloc or port not in (None, 443)):
+        raise ValueError(message)
+    path = parsed.path.rstrip('/') if base else parsed.path
+    if path and not _safe_parts(path) or not path and not base or '%' in unquote(path):
+        raise ValueError(message)
+    return urlunsplit(('https', parsed.netloc, path, '', ''))
 
 
 def _proxy_preferences(root=None):
@@ -26,7 +65,6 @@ def network_proxy_mode(root=None) -> str:
 
 class _PublicDownloadRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        from vwa.preparation.download_sources import public_mirror_url
         try:
             parts = urlsplit(newurl)
             if parts.fragment:

@@ -130,7 +130,7 @@ Rectangle {
         onActivated: page.controller.seek(page.view.first)
     }
     Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
-    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
+    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -180,6 +180,8 @@ Rectangle {
                         Popup {
                             id: scope
                             y: parent.height + 4; width: 264; padding: 12
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                             background: UiCard { theme: page.theme }
                             contentItem: ColumnLayout {
                                 spacing: 6
@@ -915,6 +917,8 @@ Rectangle {
     Popup {
         id: trackSettings
         parent: page; width: 264; padding: 10
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: UiCard { theme: page.theme }
         contentItem: ColumnLayout {
             spacing: 7

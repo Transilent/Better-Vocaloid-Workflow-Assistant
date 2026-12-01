@@ -195,4 +195,8 @@ Button {
             sourceComponent: UiIcon { glyph: "chevron"; tint: control.theme.muted }
         }
     }
+    HoverHandler {
+        enabled: control.enabled
+        cursorShape: Qt.PointingHandCursor
+    }
 }

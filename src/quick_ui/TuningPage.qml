@@ -829,11 +829,12 @@ Rectangle {
         }
     }
 
+    readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: roll.activeFocus; onActivated: page.tool("note") }
     Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: roll.activeFocus; onActivated: page.tool("draw") }
     Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
-    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: roll.activeFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: roll.activeFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
     Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.view.selectedRegion; onActivated: page.controller.removeSelectedRegion() }
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {

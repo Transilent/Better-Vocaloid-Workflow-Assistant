@@ -15,6 +15,11 @@ ComboBox {
     implicitHeight: Math.max(Math.round(34 * theme.scale), implicitContentHeight + Math.round(12 * theme.scale))
     focusPolicy: Qt.StrongFocus
     hoverEnabled: true
+    wheelEnabled: false
+    HoverHandler {
+        enabled: combo.enabled
+        cursorShape: Qt.PointingHandCursor
+    }
     ToolTip.visible: (hovered || visualFocus) && !!(fieldLabel || currentText)
     ToolTip.delay: 500
     ToolTip.text: [fieldLabel, currentText].filter(Boolean).join(" · ")

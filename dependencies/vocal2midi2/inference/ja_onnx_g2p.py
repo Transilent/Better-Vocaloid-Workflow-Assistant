@@ -82,7 +82,14 @@ def get_ja_onnx_runtime(model_dir: str | Path | None = None):
             return None
         try:
             module = _load_runtime_module(resolved)
-            runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=prefer_dml)
+            try:
+                runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=prefer_dml)
+            except Exception as dml_exc:
+                if prefer_dml:
+                    logger.warning(f"[JaG2P-ONNX] DirectML init failed ({dml_exc}); retrying on CPU.")
+                    runtime = module.G2POnnxRuntime(model_dir=resolved, prefer_dml=False)
+                else:
+                    raise
         except Exception as e:
             logger.warning(f"kashi-g2p-onnx runtime unavailable ({e}); Japanese reading model unavailable")
             return None

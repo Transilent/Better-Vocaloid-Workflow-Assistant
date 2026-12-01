@@ -57,5 +57,18 @@ Item {
             enabled: !context.editor.readOnly && context.editor.length > 0
             onTriggered: context.editor.remove(0, context.editor.length)
         }
+        MenuSeparator {}
+        Action {
+            objectName: "textEditUndo"
+            text: qsTr("撤销")
+            enabled: !context.editor.readOnly && !!context.editor.canUndo
+            onTriggered: context.editor.undo()
+        }
+        Action {
+            objectName: "textEditRedo"
+            text: qsTr("重做")
+            enabled: !context.editor.readOnly && !!context.editor.canRedo
+            onTriggered: context.editor.redo()
+        }
     }
 }

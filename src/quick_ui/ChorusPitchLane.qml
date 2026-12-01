@@ -72,15 +72,21 @@ CoreTimelineCanvas {
         selectedKeys = []
         controller.selectPitchNotes([])
     }
-    ComboBox {
+    UiComboBox {
         id: gridChoice
+        theme: lane.theme
         visible: lane.externalSnap < 0
         z: 4
         width: Math.min(94, lane.headerWidth)
         height: 32
         font.pixelSize: Math.max(12, lane.theme.fontSm)
-        Accessible.name: lane.t("网格吸附")
-        model: [lane.t("关闭吸附"), "1/4", "1/8", "1/16"]
+        fieldLabel: lane.t("网格吸附")
+        model: [
+            { label: lane.t("关闭吸附"), value: 0 },
+            { label: "1/4", value: 4 },
+            { label: "1/8", value: 8 },
+            { label: "1/16", value: 16 }
+        ]
     }
     UiSpinBox {
         id: gridTempo

@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 from vwa.app.common import direct_urlopen
+from vwa.app.vwa_net import _PUBLIC_HOST, _safe_parts, public_mirror_url
 
 
 # Public routing IDs also consumed by the frozen update/bootstrap tools.
@@ -171,20 +172,6 @@ def _public_query(query):
     return key.casefold() in _PUBLIC_QUERY_KEYS and value.casefold() in _PUBLIC_DOWNLOAD_VALUES
 
 
-def _safe_parts(path):
-    if not isinstance(path, str) or not path.startswith('/') or path == '/':
-        return None
-    parts = path[1:].split('/')
-    if any(not part for part in parts):
-        return None
-    for raw in parts:
-        decoded = unquote(raw)
-        if (decoded in ('.', '..') or '/' in decoded or '\\' in decoded
-                or any(ord(char) < 32 or ord(char) == 127 for char in decoded)):
-            return None
-    return parts
-
-
 def _public_download(url):
     """Return ``(kind, fragmentless_url)`` for an allowlisted public file."""
     if not isinstance(url, str) or url != url.strip():
@@ -309,29 +296,6 @@ def _unique(values):
 
 _ROUTE_TIERS = {'modelscope': 0, 'r2': 1, 'github-release': 2}
 _MIRROR_ID = re.compile(r'[a-z][a-z0-9-]{0,31}')
-_PUBLIC_HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}')
-
-
-def public_mirror_url(url, *, base=False):
-    """Validate a public manifest URL. Do not include untrusted URLs in errors."""
-    message = 'Invalid public HTTPS mirror URL'
-    if (not isinstance(url, str) or not url or url != url.strip() or
-            any(ord(c) <= 32 or ord(c) == 127 for c in url) or any(c in url for c in '\\?#')):
-        raise ValueError(message)
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except ValueError:
-        raise ValueError(message) from None
-    host = parsed.hostname or ''
-    if (parsed.scheme != 'https' or not _PUBLIC_HOST.fullmatch(host)
-            or host.startswith('localhost.') or host.endswith(('.localhost', '.local', '.internal', '.lan', '.home', '.corp', '.onion'))
-            or '@' in parsed.netloc or port not in (None, 443)):
-        raise ValueError(message)
-    path = parsed.path.rstrip('/') if base else parsed.path
-    if path and not _safe_parts(path) or not path and not base or '%' in unquote(path):
-        raise ValueError(message)
-    return urlunsplit(('https', parsed.netloc, path, '', ''))
 
 
 def mirror_records(rows, *, base=False):

@@ -58,7 +58,7 @@ _SHORTCUTS = {
         'chorus_find': ('搜索歌词', 'Ctrl+F'),
         'chorus_delete': ('删除所选修改', 'Del', 'Backspace'),
         'chorus_undo': ('撤销', 'Ctrl+Z'),
-        'chorus_redo': ('重做', 'Ctrl+Y'),
+        'chorus_redo': ('重做', 'Ctrl+Y', 'Ctrl+Shift+Z'),
     },
     '混音': {
         'mix_eq': ('打开均衡器', 'Alt+1'),
@@ -66,6 +66,7 @@ _SHORTCUTS = {
         'mix_reverb': ('打开混响', 'Alt+3'),
         'mix_alignment': ('打开波形对齐', 'Alt+4'),
         'mix_play': ('播放或暂停', 'Space'),
+        'mix_undo': ('撤销', 'Ctrl+Z'),
         'mix_export': ('导出混音 WAV', 'Ctrl+E'),
     },
 }
@@ -592,7 +593,8 @@ class QuickUxHub(QObject):
             return
         if task_state != 'done':
             if self._prep_queue.list_items():
-                self._bridge.pushToast(tr('已取消当前任务，批量队列已暂停'), 'info')
+                notice = '已安全暂停当前任务，批量队列已同步暂停' if task_state == 'paused' else '已取消当前任务，批量队列已暂停'
+                self._bridge.pushToast(tr(notice), 'info')
             self._queue_running = False
             return
         self._queue_running = self._advance_preparation_queue()

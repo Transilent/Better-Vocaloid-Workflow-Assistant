@@ -179,6 +179,7 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
     requested = 'cpu' if device == 'cpu' else 'webgpu'
     options = ort.SessionOptions()
     options.enable_mem_pattern = False
+    options.enable_cpu_mem_arena = False
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     session_threads(options, default=6)

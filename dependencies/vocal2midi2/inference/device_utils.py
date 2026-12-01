@@ -401,6 +401,10 @@ def create_onnx_session(
 
     options = sess_options if sess_options is not None else ort.SessionOptions()
     provider_name, providers = resolve_onnx_providers(device, label=label)
+    if provider_name == "dml":
+        options.enable_mem_pattern = False
+        options.enable_cpu_mem_arena = False
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     if provider_name == "webgpu" and hasattr(options, "add_provider_for_devices"):
         adapter = select_preferred_gpu_adapter(MIN_GPU_DEDICATED_VRAM_BYTES) if sys.platform == "win32" else None
         ep_dev = _match_webgpu_ep_device(ort, adapter)
@@ -414,7 +418,13 @@ def create_onnx_session(
                 return provider_name, ort.InferenceSession(str(model_path), sess_options=options)
             except Exception as exc:
                 logger.warning(f"[{label}] Explicit WebGPU device binding failed ({exc}); retrying with provider list.")
-    return provider_name, ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
+    try:
+        return provider_name, ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
+    except Exception as exc:
+        if provider_name != "cpu" and normalize_runtime_device(device) != "webgpu":
+            logger.warning(f"[{label}] {provider_name.upper()} session init failed ({exc}); falling back to CPUExecutionProvider.")
+            return "cpu", ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
+        raise
 
 
 def should_cache_onnx_session(device: str | None = None) -> bool:

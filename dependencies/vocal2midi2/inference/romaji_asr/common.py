@@ -40,7 +40,7 @@ def create_session(model_path: Path, provider: str | None = None) -> ort.Inferen
     configure_onnx_threads(sess_options)
     sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
-    if provider == "dml":
+    if provider in {"dml", "webgpu"}:
         sess_options.enable_mem_pattern = False
         sess_options.enable_cpu_mem_arena = False
         sess_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -52,7 +52,13 @@ def create_session(model_path: Path, provider: str | None = None) -> ort.Inferen
     else:
         raise ValueError(f"Unsupported provider: {provider}")
 
-    return ort.InferenceSession(str(model_path), sess_options=sess_options, providers=providers)
+    try:
+        return ort.InferenceSession(str(model_path), sess_options=sess_options, providers=providers)
+    except Exception as exc:
+        if providers != ["CPUExecutionProvider"]:
+            logger.warning(f"[Romaji ASR ONNX] GPU session init failed ({exc}); falling back to CPUExecutionProvider.")
+            return ort.InferenceSession(str(model_path), sess_options=sess_options, providers=["CPUExecutionProvider"])
+        raise
 
 
 def get_fixed_batch_size(session: ort.InferenceSession) -> int | None:

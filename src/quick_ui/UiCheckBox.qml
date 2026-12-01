@@ -12,6 +12,10 @@ CheckBox {
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: text
+    HoverHandler {
+        enabled: control.enabled
+        cursorShape: Qt.PointingHandCursor
+    }
 
     indicator: Rectangle {
         implicitWidth: Math.round(16 * control.theme.scale)

@@ -37,6 +37,7 @@ Slider {
 
     implicitHeight: Math.round((compact ? 24 : 28) * theme.scale)
     hoverEnabled: true
+    wheelEnabled: false
     focusPolicy: Qt.StrongFocus
     leftPadding: fieldLabel ? labelText.implicitWidth + 12 : 0
     rightPadding: valueText ? readout.implicitWidth + 12 : 0

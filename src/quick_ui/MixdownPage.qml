@@ -103,6 +103,7 @@ Rectangle {
     Shortcut { sequences: page.shortcut("mix_alignment", ["Alt+4"]); enabled: page.visible; onActivated: page.setTab(3) }
     Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
     Shortcut { sequence: "Home"; enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
+    Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
     Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: page.visible && page.view.canExport; onActivated: page.exportDialog() }
 
     ColumnLayout {
