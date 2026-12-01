@@ -150,3 +150,49 @@ for mode in ('slow', 'drop', 'corrupt', 'dirty-drop'):
             'demoted': health.get('127.0.0.1', {}).get('demoted', False),
             'slow_bytes_per_second': health.get('127.0.0.1', {}).get('throughput_bps'),
         }), flush=True)
+
+# Last/single route must tolerate slow throughput rather than aborting a user's only connection.
+from vwa.app import optional_components as opt_dl
+small_material = bytes(range(256)) * 64
+small_pin = hashlib.sha256(small_material).hexdigest()
+with serve(small_material) as (slow_port, slow_reqs), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+    folder = Path(temp)
+    only_slow = f'http://127.0.0.1:{slow_port}/slow'
+    small_item = {'name': 'small.bin', 'bytes': len(small_material), 'sha256': small_pin, 'url': only_slow}
+    res_parallel = downloader.download(
+        small_item, folder / 'par', lambda *args: None, workers=2, segment_bytes=8192,
+        routes=[only_slow], health_root=folder / 'h1',
+        min_rate_bytes_per_sec=128 * 1024, slow_grace_seconds=.10, slow_window_seconds=.20,
+    )
+    assert res_parallel.read_bytes() == small_material
+    assert downloader.mirror_probe.load_health_cache(root=folder / 'h1') == {}
+    res_single = opt_dl.download(
+        small_item, folder / 'single', lambda *args: None, workers=1, source='direct',
+        min_rate_bytes_per_sec=128 * 1024, slow_grace_seconds=.10, slow_window_seconds=.20,
+        health_root=folder / 'h2',
+    )
+    assert res_single.read_bytes() == small_material
+    assert downloader.mirror_probe.load_health_cache(root=folder / 'h2') == {}
+
+# Single-connection stalled socket TimeoutError must demote host and switch to backup.
+with serve(small_material, '127.0.0.2') as (good_port, _good_reqs), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+    folder = Path(temp)
+    stalled_url = 'http://127.0.0.1:9/stalled'
+    good_url = f'http://127.0.0.2:{good_port}/good'
+    stalled_item = {'name': 'stalled.bin', 'bytes': len(small_material), 'sha256': small_pin, 'url': stalled_url}
+    real_open = opt_dl.direct_urlopen
+    def stalling_opener(req, timeout=30):
+        if '127.0.0.1:9' in req.full_url:
+            time.sleep(.25)
+            raise TimeoutError('stalled socket')
+        return real_open(req, timeout=timeout)
+    with patch.object(opt_dl, 'component_download_urls', return_value=[stalled_url, good_url]):
+        res = opt_dl.download(
+            stalled_item, folder / 'dl', lambda *args: None, workers=1, source='AUTO',
+            opener=stalling_opener, min_rate_bytes_per_sec=128 * 1024,
+            slow_grace_seconds=.05, slow_window_seconds=.10, health_root=folder,
+        )
+    assert res.read_bytes() == small_material
+    health = downloader.mirror_probe.load_health_cache(root=folder)
+    assert health.get('127.0.0.1', {}).get('demoted') is True
+print('PASS: last-route slow tolerance and single-connection stalled-socket demotion')

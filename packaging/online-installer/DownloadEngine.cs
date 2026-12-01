@@ -290,14 +290,15 @@ namespace VwaOnlineInstaller
             private long newlyRead;
             private double failure = -1;
 
-            public RouteWatchdog(InstallOptions opts, CancellationToken ct)
+            public RouteWatchdog(InstallOptions opts, CancellationToken ct, bool allowSlowAbort = true)
             {
-                minimum = opts.MinRateBytesPerSecond;
+                long configuredMinimum = opts.MinRateBytesPerSecond;
                 edge = opts.SlowGraceSeconds;
                 window = opts.SlowWindowSeconds;
-                if (minimum < 0 || edge < 0 || window <= 0 || double.IsNaN(edge + window) ||
+                if (configuredMinimum < 0 || edge < 0 || window <= 0 || double.IsNaN(edge + window) ||
                     double.IsInfinity(edge + window))
                     throw new ArgumentException("Invalid download speed policy.");
+                minimum = allowSlowAbort ? configuredMinimum : 0;
                 stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 int tick = (int)Math.Max(15, Math.Min(250, window * 250));
                 if (minimum > 0) timer = new Timer(Check, null, tick, tick);
@@ -565,8 +566,9 @@ namespace VwaOnlineInstaller
                 string url = routes[index];
                 ct.ThrowIfCancellationRequested();
                 bool resumed = File.Exists(partial) && new FileInfo(partial).Length > 0;
+                bool hasAlternate = index + 1 < routes.Count;
                 if (onRoute != null) onRoute(url);
-                using (var watchdog = new RouteWatchdog(opts, ct))
+                using (var watchdog = new RouteWatchdog(opts, ct, allowSlowAbort: hasAlternate))
                 {
                     try
                     {

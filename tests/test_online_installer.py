@@ -545,6 +545,18 @@ class OnlineInstallerTests(unittest.TestCase):
                     'demoted': bool(outcome['demoted']),
                 }), flush=True)
 
+    def test_07_single_slow_route_completes_without_slow_abort(self):
+        payload = bytes(range(256)) * 64
+        pin = _sha256(payload)
+        with serve(payload) as (port, requests), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+            target = Path(temp) / 'single_slow.bin'
+            result = self.run_harness('download', target, len(payload), pin, f'http://127.0.0.1:{port}/slow')
+            self.assertEqual(result.returncode, 0, (result.stderr, requests))
+            outcome = json.loads(result.stdout)
+            self.assertEqual(outcome['routes'], ['/slow'])
+            self.assertEqual(outcome['demoted'], [])
+            self.assertEqual(target.read_bytes(), payload)
+
 
 if __name__ == '__main__':
     unittest.main()

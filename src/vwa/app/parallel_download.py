@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 from vwa.app.common import atomic_json, direct_urlopen, file_hash
-from vwa.preparation.download_sources import component_download_urls, source_name
+from vwa.preparation.download_sources import component_download_urls, normalize_component_source, source_name
 from vwa.app.operation_diagnostics import DownloadTrace
 from vwa.app import mirror_probe
 
@@ -114,6 +114,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
     total = item['bytes']
     if not isinstance(total, int) or total < 1 or not re.fullmatch('[a-f0-9]{64}', item['sha256']):
         raise ValueError('下载清单无效。')
+    source = normalize_component_source(source)
     if routes is None:
         routes = component_download_urls(item, source)
     if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
@@ -180,7 +181,9 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         route = pending_routes.popleft()
         trace = DownloadTrace(opener, route, item, 'parallel')
         abort = threading.Event()
-        watchdog = TransferWatchdog(min_rate_bytes_per_sec, slow_grace_seconds, slow_window_seconds)
+        # Only abort a slow route when another backup candidate remains.
+        effective_min_rate = min_rate_bytes_per_sec if pending_routes else 0
+        watchdog = TransferWatchdog(effective_min_rate, slow_grace_seconds, slow_window_seconds)
         def cancelled():
             if check and check():
                 raise InterruptedError('已取消下载，分段缓存已保留。')
