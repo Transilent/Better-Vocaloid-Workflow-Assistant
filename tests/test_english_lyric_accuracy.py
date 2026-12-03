@@ -69,8 +69,8 @@ assert all(duration > 0 for duration in durations)
 assert abs(sum(durations) - .8) < 1e-8
 assert [lyric for flag, lyric in zip(flags, lyrics) if flag] == ['start', 'echo']
 
-# English native product intentionally writes USTX only; combined VSQX gets
-# built by the project exporter and is not required to resume MIDI.
+# The native worker writes USTX; the product exporter, not the extraction
+# cache, owns final VSQX. Legacy per-voice VSQX previews aren't required.
 from unittest.mock import patch
 with tempfile.TemporaryDirectory() as folder:
     job = Path(folder)
@@ -85,11 +85,10 @@ with tempfile.TemporaryDirectory() as folder:
     })
     request = {'language': 'en', 'project_formats': ['ustx', 'vsqx', 'svp'], 'midi_backend': 'v2'}
     with patch.object(common, 'midi_signature', return_value='fixture'):
-        assert common.completed_voice(job, request, 'vocals')
-        for language in ('ja', 'zh'):
-            assert not common.completed_voice(job, dict(request, language=language), 'vocals')
-        vsqx.write_bytes(b'VSQX fixture')
-        for language in ('ja', 'zh'):
+        for language in ('en', 'ja', 'zh'):
+            assert common.completed_voice(job, dict(request, language=language), 'vocals')
+        vsqx.write_bytes(b'legacy preview')
+        for language in ('en', 'ja', 'zh'):
             assert common.completed_voice(job, dict(request, language=language), 'vocals')
         ustx.write_bytes(b'corrupted')
         assert not common.completed_voice(job, request, 'vocals')
