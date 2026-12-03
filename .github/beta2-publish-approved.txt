@@ -1,1 +1,1 @@
-Retry once with byte-safe Git blob transport. Publish pinned Beta 2 and bridge only; leave channels untouched.
+Publish the reviewed Beta 2 and bridge after byte-for-byte verification; leave channels untouched for the separate activation step.
