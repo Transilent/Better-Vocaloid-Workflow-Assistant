@@ -19,3 +19,7 @@
 用真 Beta 1 Core → 本地候选、Core 目标无 Full/JPN 元数据、非默认路径、含中文空格与深层老工程、可选模型与设置、重复迁移及已有目标冲突；断网重试、损坏包、低磁盘、启动失败旧版可用；对正式包另跑真 Windows 的应用内按钮与重启。反馈修复的 VSQX 同句 VOCALOID 4 试听另行验收，不用程序 XML 回读替代。
 
 参考：[TUF 威胁模型](https://theupdateframework.io/docs/security/)、[微软 Authenticode 验证文档](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)。
+
+## Core 首轮实现边界
+
+4.x 版本按 GitHub 官方 `release-assets.json` 选取 Windows x64 整包，镜像仅提供按官方 SHA-256 核验的包字节。应用中的迁移页先展示实际包型、下载大小和目标盘预留空间。安装与数据复制在目标盘独立目录内暂存；通过打包 Python/Qt 的离屏启动检查后才放到并排安装位置。失败保留旧版和下载缓存，启动老 VWA 不再被 4.x “待迁移”标记拦住。第一版使用现有 HTTPS 官方来源，尚未接入独立签名元数据，不作为静默发布机制。正式发行仍须另行构建、验收和授权。
