@@ -27,7 +27,7 @@ jobs:
           work="$(mktemp -d)"
           cd "$work"
           mkdir beta2 bridge
-          gh api "repos/$GH_REPO/contents/.github/beta2-release-transfer.zip?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > transfer.zip
+          gh api "repos/$GH_REPO/git/blobs/19654b7bc50a4a58070263987801ea4b82c70fbb" --jq .content | base64 -d > transfer.zip
           printf '%s  %s\n' 02ef6c66e497e1b031645e9d447e110cc09aed8a78125fcaf5ebf55731c4eeea transfer.zip | sha256sum -c -
           unzip -q transfer.zip -d bridge
           mv bridge/Beta2-open-source-refs.bundle "$work/source.bundle"
