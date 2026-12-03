@@ -1,0 +1,35 @@
+name: Push verified Beta 2 source
+on:
+  push:
+    branches: [delivery/beta2-release-20261203]
+    paths: [.github/beta2-source-approved.txt]
+permissions:
+  contents: write
+jobs:
+  source:
+    if: github.repository == 'Transilent/Better-Vocaloid-Workflow-Assistant' && github.ref == 'refs/heads/delivery/beta2-release-20261203'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Transilent/Better-Vocaloid-Workflow-Assistant
+    steps:
+      - name: Push the exact reviewed source refs
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          gh api "repos/$GH_REPO/git/blobs/19654b7bc50a4a58070263987801ea4b82c70fbb" --jq .content | base64 -d > transfer.zip
+          printf '%s  %s\n' 02ef6c66e497e1b031645e9d447e110cc09aed8a78125fcaf5ebf55731c4eeea transfer.zip | sha256sum -c -
+          unzip -p transfer.zip Beta2-open-source-refs.bundle > source.bundle
+          printf '%s  %s\n' 9f66c75675896b13c095b56cb6689280856cb631a14aecc5c5622ffc776e6114 source.bundle | sha256sum -c -
+          gh auth setup-git --hostname github.com
+          git clone --no-checkout --single-branch --branch main "https://github.com/$GH_REPO.git" source
+          cd source
+          git bundle verify "$work/source.bundle"
+          git fetch --no-tags "$work/source.bundle" refs/heads/release/beta2-20261203:refs/heads/verified-beta2 refs/heads/release/beta1-core-bridge-20261203:refs/heads/verified-bridge
+          beta=99c46a9b92d015364d905a215baf4c639f1ed559
+          bridge=8f27f367eaf3c9db90efd059c6088b24cc5ebe4e
+          test "$(git rev-parse verified-beta2)" = "$beta"
+          test "$(git rev-parse verified-bridge)" = "$bridge"
+          git push --atomic origin "$beta:refs/heads/release/beta2-20261203" "$bridge:refs/heads/release/beta1-core-bridge-20261203"
