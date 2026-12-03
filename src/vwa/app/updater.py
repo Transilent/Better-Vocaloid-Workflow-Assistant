@@ -253,6 +253,19 @@ def check_release(source='auto', reader=read_small, *, channel=None):
         try:
             manifest = json.loads(reader(CHANNELS_URL, source))
             selected = _select_channel_entry(manifest, requested_channel)
+            if (selected is not None and selected["version"] == "4.0.0-beta.1.1"
+                    and current_version() == "4.0.0-beta.1.1"):
+                target = "4.0.0-beta.2"
+                try:
+                    doc = json.loads(reader(asset_url(target, "release-assets.json"), source))
+                    if (isinstance(doc, dict) and doc.get("version") == target
+                            and doc.get("full_package_required") is True
+                            and "core" in (doc.get("portable_variants") or {})):
+                        return _release_from_inventory(doc, requested_channel=requested_channel)
+                except InterruptedError:
+                    raise
+                except (OSError, KeyError, ValueError, TypeError):
+                    pass  # Bridge can still start and use its existing runtime.
             if selected is not None:
                 return _release_from_channel_entry(selected, source, reader, requested_channel)
         except InterruptedError:
