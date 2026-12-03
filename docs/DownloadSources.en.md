@@ -7,11 +7,11 @@ Select the item to install in **Models & components**, then choose **Download so
 | Component | Available sources |
 | --- | --- |
 | FFmpeg, LibreSVIP, kashi-g2p, TiFA | If the installed file pins match the published Core package, restore missing or damaged files from the ModelScope Core mirror. The complete verified archive is cached and reused; only the requested files are restored. |
-| Karaoke 2 and UVR Inst HQ 3 | Verified ModelScope ONNX weights. Requires the pinned VWA configuration to be present; if it is also missing, use a matching package that includes the component. |
+| Karaoke 2 and UVR Inst HQ 3 | Verified ModelScope weights and the matching VWA configs. A clean installation can repair both missing files. |
 | RomajiASR, GAME, RMVPE | Not in the published Core mirror. The app only offers the individual download action when every needed file has a verified source. Otherwise use a matching package containing the component. |
 | BS-RoFormer (CPU / CUDA) | Verified ModelScope weights; GitHub for config; PyPI mirrors and SJTU for their respective dependencies. |
 | BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config and PyPI wheel. No verified ModelScope copy yet. |
-| Chinese / English lyric recognition (Qwen3-ASR DML) | Hugging Face and HF-Mirror today; both may end at the same HF CDN. A ModelScope option needs all three exact pinned DML assets. The official Qwen formats on ModelScope are not a substitute. |
+| Chinese / English lyric recognition (Qwen3-ASR DML) | The VWA ModelScope mirror hosts all three exact DML artifacts. Hugging Face and HF-Mirror remain fallback routes. Other ModelScope Qwen3-ASR formats are not interchangeable. |
 | Reference vocal timbre (WORLD) and Pedalboard | PyPI and package mirrors; ModelScope is not treated as a PyPI index. |
 
 **Automatic** tries official addresses first and falls back to matching alternatives. **Official direct** uses only official addresses. A named provider changes the order for the files it serves; other files use their own providers. If Hugging Face is unreachable, select either BS‑RoFormer alternative. Neither option uses Hugging Face. ModelScope serves the weights only; the config comes from the pinned GitHub release asset or its verified backup route. For offline installation, use a pinned package containing the exact model weights; the Core package does not contain Qwen3-ASR.
@@ -27,3 +27,9 @@ The BS‑RoFormer and Pedalboard installers support `--download-source`. New IDs
 Core may bundle commonly used components, but a new Core release must not require the full archive for component repair. Prefer exact individual files, then standalone component ZIPs. Previously released Core archives may remain as a legacy fallback.
 
 Use `tools/build_core_repair_packs.py --core <Core.zip> --out <dir> --component <ID>` (repeat `--component` as needed). Review redistribution terms before publishing the ZIPs under `components/core-repair` in the ModelScope dataset. Rerun with `--verify-public <immutable-commit>` to verify anonymous metadata, exact size and SHA-256, and first/last Range responses. Merge only the verified `PUBLIC-ROUTES.json` entries into the runtime manifest. Before releasing Core, test each repair from the component manager with no Core ZIP or download cache, then verify the restored files and component functionality.
+
+### Maintaining the ModelScope mirror
+
+Use the official [`ms-hub` CLI](https://github.com/modelscope/modelscope_hub), pinned independently of the app to `modelscope-hub==0.7.2`, for `Transilent/vwa-release-mirror`. Use interactive `ms-hub --endpoint https://www.modelscope.cn login` and `whoami` before an authorized write. Never send tokens through chat, arguments, or logs. Public verification uses no credentials.
+
+Verify staged paths, size, SHA-256, license and the existing remote inventory. Upload only those reviewed files to the explicit dataset, folder and revision with `--use-cache`; do not use `--sync`. Verify large files with anonymous Range requests and small configs with complete hashes at an immutable commit before editing the runtime manifest.

@@ -80,6 +80,66 @@
           "priority": 2
         }
       ]
+    },
+    {
+      "bytes": 611548981,
+      "sha256": "dce32f4d7f7679b5a9e7359d881a3d57763cd91dd1023a3dcbab15f64d59d325",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_encoder_backend.fp16.onnx",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 27112576,
+      "sha256": "ac8deb4e34e6d0cc4b4aec164d8a848c1de3fc9e2b4dc8e81243ba8c18666ce3",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_encoder_frontend.fp16.onnx",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 4069674560,
+      "sha256": "0e1c4916952c169d3198fd078b1e92acf173b2863017e657c03dd01d63164d01",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_llm.f16.gguf",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 10672,
+      "sha256": "74f018ab75f92afab4f41316c42f2d32330c31b9834f5a312fc45cebb2bf190f",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/uvr-config/karaoke2/74f018ab75f92afab4f41316c42f2d32330c31b9834f5a312fc45cebb2bf190f/mdx-model-data.json",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 15350,
+      "sha256": "5cfe9fabba5320f1f9f756686f8daccd2c4b427f8137884a03cec1d429377b88",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/uvr-config/inst-hq-3/5cfe9fabba5320f1f9f756686f8daccd2c4b427f8137884a03cec1d429377b88/mdx-model-data.json",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
     }
   ]
 }

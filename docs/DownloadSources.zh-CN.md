@@ -7,11 +7,11 @@
 | 组件 | 补全来源 |
 | --- | --- |
 | FFmpeg、LibreSVIP、kashi-g2p、TiFA | 本机文件清单与正式 Core 一致时，可从魔搭 Core 安装包补齐。完整包校验后可复用，仅替换需要修复的文件。 |
-| Karaoke 2、UVR Inst HQ 3 | ONNX 权重已核验可从魔搭下载；需要本机保留配套的 VWA 固定版本配置。两者都缺失时仍用含有该组件的匹配安装包，不混用仓库里的其他配置。 |
+| Karaoke 2、UVR Inst HQ 3 | 权重及两份固定版本的 VWA 配置都有已验证的魔搭来源，干净安装缺少两者时也可补齐。 |
 | RomajiASR、GAME、RMVPE | 正式 Core 镜像未包含这些文件。只有缺失文件都有已校验来源时才展示单独补全入口，否则使用含该组件的匹配安装包。 |
 | BS-RoFormer（CPU/CUDA） | 魔搭权重、GitHub 配置；Python 依赖走 PyPI 镜像，固定 PyTorch wheel 可走上交镜像。 |
 | BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置，运行库 wheel 走 PyPI；暂未确认魔搭副本。 |
-| 中英歌词识别（Qwen3-ASR DML） | Hugging Face / HF-Mirror 可能最终连接到同一 Hugging Face CDN。魔搭入口须确认 3 个精确 DML 文件；Qwen 官方仓库其他格式不能混用。 |
+| 中英文识别（Qwen3-ASR DML） | 魔搭自建镜像提供同版本的三个 DML 文件；Hugging Face 和 HF-Mirror 保留为备用。魔搭上的其他 Qwen3-ASR 格式不是可替换的权重。 |
 | 参考人声音色（WORLD）、Pedalboard | 官方 PyPI 和包镜像，不把魔搭当 PyPI 镜像使用。 |
 
 **自动选择**按文件切换到已核验备用源。**官方源直连**只用原始地址。指定魔搭只改变它实际托管的文件；其余文件继续使用各自的来源。Qwen 的离线安装必须使用包含固定版本权重的包，Core 包不带这些权重。
@@ -30,3 +30,9 @@ BS‑RoFormer 与 Pedalboard 的命令行安装支持 `--download-source`。BS �
 Core 可以预装常用组件；「内置」不代表只能靠安装包修复。发布新 Core 时，从最终 Core ZIP 按该版 `dependencies/manifest.json` 生成组件修复 ZIP，或为组件的全部文件提供准确的独立下载地址。不要把下载全量 Core 当作新发版的唯一修复方式。应用优先直补缺失文件，其次用独立修复 ZIP；已发布的整包仍可为旧版本兜底。
 
 用 `tools/build_core_repair_packs.py --core <Core.zip> --out <目录> --component <ID>` 生成独立包，可重复传入 `--component`。发布前审核再分发条件，上传到魔搭数据集的 `components/core-repair`，按固定提交执行 `--verify-public <提交>` 验证匿名元数据、大小、SHA-256 和首尾 Range 响应。只有验证产出的 `PUBLIC-ROUTES.json` 才可并入 `components/runtime-features.json`。最后用没有 Core ZIP 和缓存的干净目录，走应用「组件管理」逐个补装，核验组件文件及实际功能，再发布 Core。
+
+### 维护魔搭镜像
+
+使用魔搭官方 [`ms-hub`](https://github.com/modelscope/modelscope_hub) 管理 `Transilent/vwa-release-mirror`，不用网页上传。维护端单独安装 `modelscope-hub==0.7.2`，不加入 VWA 运行时。需要写入时，在自己的终端执行 `ms-hub --endpoint https://www.modelscope.cn login`，在隐藏输入提示中输入具有所需仓库写权限的令牌，再用同一端点的 `whoami` 核对账号。令牌不要进入聊天、命令参数、日志或仓库。公开验收无需登录。
+
+上传前准备只包含获准公开文件的暂存目录，核对每项的目标路径、体积、SHA-256、许可和当前远端路径是否已存在；已存在同哈希的文件跳过，已有不同内容则换新路径。用 `ms-hub --endpoint https://www.modelscope.cn upload Transilent/vwa-release-mirror <staged-dir> <remote-dir> --repo-type dataset --revision master --use-cache --commit-message "<message>"`，只允许增量上传，不用 `--sync`。成功后从固定提交匿名验证大文件 Range 响应以及小配置的完整 SHA-256，再更新运行时清单。
