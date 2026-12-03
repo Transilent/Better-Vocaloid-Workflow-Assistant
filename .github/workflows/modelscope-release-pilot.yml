@@ -1,0 +1,92 @@
+name: ModelScope Release pilot (read only)
+on:
+  push:
+    branches: [pilot/modelscope-release-readonly-20261203]
+    paths:
+      - .github/workflows/modelscope-release-pilot.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify GitHub Release and anonymous ModelScope traffic
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, time
+          from pathlib import Path
+          from urllib.request import build_opener, ProxyHandler, Request
+          from urllib.error import HTTPError
+          
+          repo = 'Transilent/Better-Vocaloid-Workflow-Assistant'
+          name = 'VWA-Program-Update.zip'
+          tag = 'v3.0.0'
+          expected = (52279, '139e7fc7cb20e52c172359e8d9a9f90119c367480930b58ca68276d4c2acda0a', 803566120)
+          base = f'https://api.github.com/repos/{repo}'
+          opener = build_opener(ProxyHandler({}))
+          out = Path(os.environ['RUNNER_TEMP']) / 'verified-pilot'
+          out.mkdir()
+          report = {'asset': name, 'tag': tag, 'transport': 'HTTP without proxy', 'auth_modelscope': 'none'}
+          def fetch(url, headers=None):
+              return opener.open(Request(url, headers={'User-Agent':'VWA-release-mirror-readonly', 'Accept-Encoding':'identity', **(headers or {})}),timeout=25)
+          def measure_asset(asset, cap):
+              started=time.monotonic()
+              with fetch(asset['browser_download_url']) as r: blob=r.read(cap+1)
+              if len(blob)!=asset['size'] or len(blob)>cap or 'sha256:'+hashlib.sha256(blob).hexdigest()!=asset['digest']:
+                  raise RuntimeError('Release asset integrity mismatch.')
+              return blob, round(time.monotonic()-started,3)
+          def pin_values(node):
+              if isinstance(node,dict):
+                  if node.get('name')==name and 'bytes' in node and 'sha256' in node: yield (node['bytes'],node['sha256'])
+                  for v in node.values(): yield from pin_values(v)
+              elif isinstance(node,list):
+                  for v in node: yield from pin_values(v)
+          with fetch(f'{base}/releases/tags/{tag}',{'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}) as q:
+              rel=json.load(q)
+          if rel['draft'] or rel['tag_name']!=tag: raise RuntimeError('Release did not resolve.')
+          files={a['name']:a for a in rel['assets'] if a['state']=='uploaded'}
+          item=files[name]
+          if (item['size'],item['digest'].removeprefix('sha256:'),item['id'])!=expected:
+              raise RuntimeError('Release asset pin changed.')
+          manifest,_=measure_asset(files['release-assets.json'],65536)
+          if hashlib.sha256(manifest).hexdigest()!='b7678190a77f2dda7923c1f266cb594172b38ad391c28b0f80813af7af98b1e5':
+              raise RuntimeError('Release manifest digest changed.')
+          catalog=json.loads(manifest)
+          if catalog['version']!=tag[1:] or set(pin_values(catalog))!={expected[:2]}: raise RuntimeError('Release manifest pin mismatch.')
+          blob,elapsed=measure_asset(item,65536)
+          (out/name).write_bytes(blob)
+          report['github']={'bytes':len(blob),'sha256':expected[1],'seconds':elapsed}
+          try:
+              large=next(v for v in files.values() if v['size']==1992294400)
+              with fetch(large['browser_download_url'],{'Range':'bytes=1048576-1049599'}) as response:
+                  expected_range='bytes 1048576-1049599/1992294400'
+                  if response.status!=206 or response.headers.get('Content-Range')!=expected_range or len(response.read(1025))!=1024:
+                      raise RuntimeError('Large-file Range response did not match.')
+              report['github_large_probe']={'size':large['size'],'content_range':expected_range}
+          except Exception as e:
+              report['github_large_probe']={'status':'failed','exception':type(e).__name__, 'http_status':getattr(e,'code',None)}
+          try:
+              url='https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/wheels/world/59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b/pyworld-0.3.5-cp312-cp312-win_amd64.whl'
+              with fetch(url) as q: mirror=q.read(222701)
+              if len(mirror)!=222700 or hashlib.sha256(mirror).hexdigest()!='59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b':
+                  raise RuntimeError('ModelScope integrity mismatch.')
+              report['modelscope_public_read']={'bytes':len(mirror),'sha256_verified':True}
+          except Exception as e:
+              report['modelscope_public_read']={'status':'failed','exception':type(e).__name__,'http_status':getattr(e,'code',None)}
+          summary=json.dumps(report,indent=2)
+          (out/'runner-receipt.json').write_text(summary+'\n',encoding='utf8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf8') as fd: fd.write('### ModelScope read-only pilot\n\n    '+summary.replace('\n','\n    ')+'\n')
+          print(summary)
+          PY
+      - name: Retain public verified bytes and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vwa-modelscope-readonly-pilot
+          path: ${{ runner.temp }}/verified-pilot/
+          if-no-files-found: error
+          retention-days: 1
