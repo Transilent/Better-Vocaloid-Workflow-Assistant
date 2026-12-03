@@ -100,7 +100,10 @@ np.testing.assert_array_equal(item['waveform'], snapshot[start:start+len(item['w
 np.testing.assert_array_equal(samples, snapshot)
 spikes = np.zeros_like(mask)
 spikes[160:230:4] = True
-for data, flags in ((samples, spikes), (samples * .01, mask), (samples * 0, mask)):
+# A long F0 run plus scattered short audible peaks still does not qualify.
+tonal_bleed = samples * .05
+tonal_bleed[1900:1920] = .003
+for data, flags in ((samples, spikes), (samples * .01, mask), (samples * 0, mask), (tonal_bleed, mask)):
     assert not slicer_v2.pitch_based_slice(
         data, sample_rate, voiced_flag_override=flags, voiced_flag_override_step_sec=.01,
     )

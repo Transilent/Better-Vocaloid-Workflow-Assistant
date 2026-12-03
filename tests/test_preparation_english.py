@@ -84,7 +84,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     document = make_preset_document(draft, 'English fixture')
     assert document['payload']['options']['project_formats'] == ['ustx', 'vsqx', 'svp']
     assert 'lyrics' not in document['payload']['options']
-    with patch('vwa.app.feature_components.status', return_value={'ready': False}):
+    with (patch('vwa.app.feature_components.status', return_value={'ready': False}),
+          patch('vwa.preparation.preparation_commands.ROOT', root)):
         assert 'Qwen3-ASR' in selected_component_issues(draft)[0]
         assert not selected_component_issues(draft.edit('recognize_lyrics', False))
         assert any('日语读音模型' in issue for issue in selected_component_issues(draft.edit('language', 'ja')))

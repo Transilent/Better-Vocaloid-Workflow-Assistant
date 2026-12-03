@@ -93,7 +93,14 @@ class Slicer:
                     scale = voiced_step_sec * self.sr / self.hop_size
                     begin, end = int(np.ceil(first * scale)), int(np.ceil(last * scale))
                     protected[begin:end] = True
-                protected &= rms_list >= 1e-3  # -60 dBFS; keep the noise floor
+                # Apply the duration check to the *intersection*, not merely
+                # the F0 run: brief audible peaks inside quiet tonal bleed
+                # should not revive a slice.
+                protected &= rms_list >= 10 ** (-58 / 20)
+                changes = np.diff(np.r_[False, protected, False].astype(np.int8))
+                for first, last in zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)):
+                    if (last - first) * self.hop_size / self.sr < .1 - 1e-9:
+                        protected[first:last] = False
         cut_rms = np.where(protected, np.inf, rms_list) if protected.any() else rms_list
         sil_tags = []
         silence_start = None
