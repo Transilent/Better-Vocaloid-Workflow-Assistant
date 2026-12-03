@@ -21,6 +21,46 @@ class ProcessResult:
     reason: str
 
 
+def _match_english_reference(query, reference, display):
+    """Correct only a unique, tightly anchored edit within supplied lyrics.
+
+    A similarity score over the whole song can substitute words from another
+    verse on the strength of a few common English words. Prefer exact matches,
+    otherwise require two unchanged words on both sides of one interior edit.
+    Spacing/joiner variants (e.g. 'on to' versus 'onto') may span two tokens.
+    """
+    n = len(query)
+    if not n or len(reference) != len(display):
+        return "", "", "Missing English ASR or reference words"
+    edits = {}
+    for start, first in enumerate(reference):
+        if first != query[0]:
+            continue
+        if reference[start:start + n] == query:
+            return " ".join(display[start:start + n]), " ".join(query), ""
+        if n < 5 or reference[start:start + 2] != query[:2]:
+            continue
+        for width in (n - 1, n, n + 1):
+            candidate = reference[start:start + width]
+            if len(candidate) != width or candidate[-2:] != query[-2:]:
+                continue
+            left = 2
+            while left < min(n, width) - 2 and query[left] == candidate[left]:
+                left += 1
+            right = 2
+            while right < min(n, width) - left and query[-right - 1] == candidate[-right - 1]:
+                right += 1
+            old, new = query[left:n - right], candidate[left:width - right]
+            same_words = (max(len(old), len(new)) <= 2
+                          and "".join(old).replace("-", "") == "".join(new).replace("-", ""))
+            if max(len(old), len(new)) <= 1 or same_words:
+                edits.setdefault(tuple(candidate), display[start:start + width])
+    if len(edits) == 1:
+        candidate, tokens = edits.popitem()
+        return " ".join(tokens), " ".join(candidate), "Unique English reference edit with two anchors on each side"
+    return "", "", "No unambiguous anchored English reference match"
+
+
 class LyricMatcher:
     def __init__(self, language: str, **kwargs) -> None:
         self.language = language.lower()
@@ -64,6 +104,8 @@ class LyricMatcher:
             lyric_text: List[str],
             lyric_phonetic: List[str]
     ) -> Tuple[str, str, str]:
+        if self.language == "en":
+            return _match_english_reference(asr_phonetic, lyric_phonetic, lyric_text)
         matched_text, matched_phonetic, _, _, reason = self.aligner.find_best_match_and_return_lyrics(
             input_pronunciation=asr_phonetic,
             reference_text=lyric_text,

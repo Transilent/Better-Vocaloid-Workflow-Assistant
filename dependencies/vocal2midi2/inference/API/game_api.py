@@ -160,20 +160,23 @@ def _extract_vowel_boundaries_english(result_word, original_chars: list[str]):
                 note_end = max(note_end, float(next_nucleus))
         chunks[-1] = (chunks[-1][0], note_end)
 
-        if chunks[0][0] > last_end + 0.005:
-            word_durs.append(chunks[0][0] - last_end)
-            word_vuvs.append(0)
-            lyrics.append("")
-        elif chunks[0][0] < last_end:
-            chunks[0] = (last_end, max(chunks[0][1], last_end + 0.001))
-
-        for k, (chunk_start, chunk_end) in enumerate(chunks):
+        # Use one cursor for intervals actually emitted. A forced alignment
+        # can collapse the first syllable, or put its start inside a prior
+        # word. Do not fabricate a 1ms note or emit an orphan '+'.
+        emitted = False
+        for chunk_start, chunk_end in chunks:
+            chunk_start = max(last_end, chunk_start)
             if chunk_end <= chunk_start:
                 continue
+            if chunk_start > last_end:
+                word_durs.append(chunk_start - last_end)
+                word_vuvs.append(0)
+                lyrics.append("")
             word_durs.append(chunk_end - chunk_start)
             word_vuvs.append(1)
-            lyrics.append(lyric if k == 0 else "+")
-        last_end = chunks[-1][1]
+            lyrics.append("+" if emitted else lyric)
+            emitted = True
+            last_end = chunk_end
 
     return word_durs, word_vuvs, lyrics
 

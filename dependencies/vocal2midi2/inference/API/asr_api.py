@@ -9,6 +9,7 @@ import time
 import soundfile as sf
 
 from inference.device_utils import normalize_runtime_device
+from inference.LyricFA.tools import english_words
 from inference.pinyin_asr.runtime import PinyinASROnnxModel, resolve_model_dir as resolve_pinyin_model_dir
 from inference.qwen3asr_dml.runtime import Qwen3ASRDmlModel
 from inference.romaji_asr.runtime import RomajiASROnnxModel, resolve_model_dir
@@ -36,11 +37,6 @@ DEFAULT_QWEN_ASR_PROMPT_EN = (
 _ASCII_WORD_RE = re.compile(r"[A-Za-z]+(?:['’\-][A-Za-z]+)*")
 _ASCII_PUNCT_RE = re.compile(r"[!\"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]+")
 _CJK_KANA_SPACE_RE = re.compile(r"(?<=[\u3400-\u9fff\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f])\s+(?=[\u3400-\u9fff\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f])")
-# English words for the HFA CMU dictionary: letters joined by apostrophes/hyphens
-# (e.g. don't, world-class). Curly apostrophes are normalized to straight ones.
-_ENGLISH_DICT_WORD_RE = re.compile(r"[A-Za-z]+(?:['\-][A-Za-z]+)*")
-
-
 def _normalize_lyric_language(language: str | None) -> str:
     value = str(language or "").strip().lower()
     if value in {"ja", "japanese"}:
@@ -71,7 +67,7 @@ def _filter_qwen_asr_text_for_lyric_flow(text: str, language: str | None) -> str
     if normalized_language == "en":
         # Keep only dictionary-friendly English words: drops CJK bleed-over,
         # digits, and punctuation that would break CMU dict lookups.
-        return " ".join(_ENGLISH_DICT_WORD_RE.findall(cleaned.replace("’", "'")))
+        return " ".join(english_words(cleaned))
     if normalized_language not in {"zh", "ja", "yue"}:
         return cleaned
 

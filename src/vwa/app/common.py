@@ -553,7 +553,10 @@ def completed_voice(job, request, voice):
     try:
         report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
         if request.get('project_formats'):
-            for suffix in (('ustx','vsqx') if request.get('midi_backend')=='v2' else ('ustx',)):
+            # English VSQX is produced by VWA's project export, not by the
+            # per-voice backend. Require the artifacts that extraction writes.
+            native_vsqx = request.get('midi_backend') == 'v2' and request.get('language') != 'en'
+            for suffix in (('ustx', 'vsqx') if native_vsqx else ('ustx',)):
                 artifact = folder / (voice + '.' + suffix)
                 if not artifact.is_file() or artifact.stat().st_size == 0:
                     return False

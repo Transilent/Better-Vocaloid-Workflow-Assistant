@@ -5,6 +5,7 @@ from typing import List, Dict, Type, Optional
 
 from .ZhG2p import ZhG2p, split_string as zh_split_string
 from .JaG2p import JaG2p
+from . import english_words
 
 
 class LanguageProcessor(ABC):
@@ -45,8 +46,11 @@ class EnglishProcessor(LanguageProcessor):
     def __init__(self) -> None:
         super().__init__('en', self._ALLOWED_CHARS)
 
+    def clean_text(self, text: str) -> str:
+        return ' '.join(english_words(text))
+
     def split_text(self, text: str) -> List[str]:
-        return zh_split_string(text.lower())
+        return [word.lower() for word in english_words(text)]
 
     def get_phonetic_list(self, text_list: List[str]) -> List[str]:
         return text_list
