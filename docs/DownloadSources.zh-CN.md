@@ -6,13 +6,13 @@
 
 | 组件 | 补全来源 |
 | --- | --- |
-| FFmpeg、LibreSVIP、kashi-g2p、TiFA | 本机文件清单与正式 Core 一致时，可从魔搭 Core 安装包补齐。完整包校验后可复用，仅替换需要修复的文件。 |
+| FFmpeg、LibreSVIP、kashi-g2p、TiFA | 兼容版本的 LibreSVIP 和 kashi-g2p 优先从魔搭下载独立修复包；FFmpeg、TiFA 暂保留正式 Core 兜底。 |
 | Karaoke 2、UVR Inst HQ 3 | 权重及两份固定版本的 VWA 配置都有已验证的魔搭来源，干净安装缺少两者时也可补齐。 |
 | RomajiASR、GAME、RMVPE | 正式 Core 镜像未包含这些文件。只有缺失文件都有已校验来源时才展示单独补全入口，否则使用含该组件的匹配安装包。 |
 | BS-RoFormer（CPU/CUDA） | 魔搭权重、GitHub 配置；Python 依赖走 PyPI 镜像，固定 PyTorch wheel 可走上交镜像。 |
-| BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置，运行库 wheel 走 PyPI；暂未确认魔搭副本。 |
+| BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置继续使用原渠道；WebGPU wheel 有已验证的魔搭镜像和 PyPI 备用。 |
 | 中英文识别（Qwen3-ASR DML） | 魔搭自建镜像提供同版本的三个 DML 文件；Hugging Face 和 HF-Mirror 保留为备用。魔搭上的其他 Qwen3-ASR 格式不是可替换的权重。 |
-| 参考人声音色（WORLD）、Pedalboard | 官方 PyPI 和包镜像，不把魔搭当 PyPI 镜像使用。 |
+| 参考人声音色（WORLD）和 Pedalboard | WORLD 固定 wheel 提供魔搭和 PyPI 两种来源；Pedalboard 继续用固定 PyPI 渠道。 |
 
 **自动选择**按文件切换到已核验备用源。**官方源直连**只用原始地址。指定魔搭只改变它实际托管的文件；其余文件继续使用各自的来源。Qwen 的离线安装必须使用包含固定版本权重的包，Core 包不带这些权重。
 

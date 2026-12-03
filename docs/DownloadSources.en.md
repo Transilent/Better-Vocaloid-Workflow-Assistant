@@ -6,13 +6,13 @@ Select the item to install in **Models & components**, then choose **Download so
 
 | Component | Available sources |
 | --- | --- |
-| FFmpeg, LibreSVIP, kashi-g2p, TiFA | If the installed file pins match the published Core package, restore missing or damaged files from the ModelScope Core mirror. The complete verified archive is cached and reused; only the requested files are restored. |
+| FFmpeg, LibreSVIP, kashi-g2p, TiFA | Exact LibreSVIP and kashi-g2p inventories have standalone ModelScope repair packs. FFmpeg and TiFA retain the verified full Core fallback for matching versions. |
 | Karaoke 2 and UVR Inst HQ 3 | Verified ModelScope weights and the matching VWA configs. A clean installation can repair both missing files. |
 | RomajiASR, GAME, RMVPE | Not in the published Core mirror. The app only offers the individual download action when every needed file has a verified source. Otherwise use a matching package containing the component. |
 | BS-RoFormer (CPU / CUDA) | Verified ModelScope weights; GitHub for config; PyPI mirrors and SJTU for their respective dependencies. |
-| BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config and PyPI wheel. No verified ModelScope copy yet. |
+| BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config; the extracted WebGPU wheel has a verified ModelScope route with PyPI fallback. |
 | Chinese / English lyric recognition (Qwen3-ASR DML) | The VWA ModelScope mirror hosts all three exact DML artifacts. Hugging Face and HF-Mirror remain fallback routes. Other ModelScope Qwen3-ASR formats are not interchangeable. |
-| Reference vocal timbre (WORLD) and Pedalboard | PyPI and package mirrors; ModelScope is not treated as a PyPI index. |
+| Reference vocal timbre (WORLD) and Pedalboard | The pinned WORLD wheel is available from ModelScope or PyPI. Pedalboard retains its pinned PyPI source. |
 
 **Automatic** tries official addresses first and falls back to matching alternatives. **Official direct** uses only official addresses. A named provider changes the order for the files it serves; other files use their own providers. If Hugging Face is unreachable, select either BS‑RoFormer alternative. Neither option uses Hugging Face. ModelScope serves the weights only; the config comes from the pinned GitHub release asset or its verified backup route. For offline installation, use a pinned package containing the exact model weights; the Core package does not contain Qwen3-ASR.
 

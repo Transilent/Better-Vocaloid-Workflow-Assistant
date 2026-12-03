@@ -8,17 +8,19 @@
 |---|---|
 | Qwen3-ASR DML | 三个固定文件已自建；保留 HF 备用。 |
 | Karaoke 2、UVR Inst HQ 3 | 魔搭现有的精确权重及自建配置已接入；两者干净安装通过。权重未重新声明许可或重复发布。 |
-| kashi-g2p | 独立修复包已暂存，保留 LICENSE、词典署名和再分发条件。 |
-| LibreSVIP | 独立修复包已暂存，保留运行环境中的第三方许可证文件。 |
-| WORLD/PyWORLD | 已暂存固定 Windows/Python wheel，保留 PyWORLD 与 WORLD 许可证。 |
-| BS-RoFormer ONNX/WebGPU | 已暂存固定 WebGPU wheel；两份 ONNX 权重和配置保留固定 GitHub 源，模型再分发条件另核。 |
+| kashi-g2p | 独立修复包已发布并通过公开校验，保留 LICENSE、词典署名和再分发条件。 |
+| LibreSVIP | 独立修复包已发布并通过公开校验，保留运行环境中的第三方许可证文件。 |
+| WORLD/PyWORLD | 固定 Windows/Python wheel 已发布并通过公开校验，保留 PyWORLD 与 WORLD 许可证。 |
+| BS-RoFormer ONNX/WebGPU | 固定 WebGPU wheel 已发布并通过公开校验；两份 ONNX 权重和配置保留固定 GitHub 源，模型再分发条件另核。 |
 | BS-RoFormer CPU/CUDA | 已有公开精确权重、固定 GitHub 配置、PyPI 与 PyTorch 上游；不把未知许可权重或 CUDA 二进制成套搬入公共仓库。 |
 | TiFA、GAME | 权重为 CC BY-NC-SA 4.0。需针对实际衍生 ONNX 审核非商业、署名和相同方式分享条件，不能按项目代码许可证处理。 |
 | RomajiASR、RMVPE | 缺少 VWA 所用精确导出权重的再分发依据，不能因上游代码可用而推定权重可再托管。 |
 | FFmpeg | 精确 Jellyfin Windows 构建启用了 GPL/v3；需准备对应源码、构建配置与公告后才作为独立镜像发布。 |
 | Pedalboard | 保留固定 PyPI 安装与校验入口；整理 GPL 对应源码及第三方公告后再镜像。 |
 
-Windows 上传使用 `tools/modelscope_direct_cli.py` 的独立进程，忽略系统和环境 HTTP 代理，不允许同步删除，默认对实际连接 IP 逐一做物理路由检查。若维护者使用已确认命中 DIRECT 的 Clash TUN 模式，仍须关闭客户端 HTTP 代理继承，并先验证当前规则及实际存储域名的出站结果，不能以「网页访问成功」替代核验。
+Windows 上传使用 `tools/modelscope_direct_cli.py` 的独立进程，忽略系统和环境 HTTP 代理，不允许同步删除，默认对实际连接 IP 逐一做物理路由检查。若维护者使用已确认命中 DIRECT 的 Clash TUN 模式，CLI 仍禁用 HTTP 代理继承，并逐个请求检查实际主机命中内核前置 DIRECT 域名规则，不能以「网页访问成功」替代核验。
+
+魔搭已验收的首批新增资产固定提交：`761128adc171b92df632ba92e9d32e06e1bbe5ef`；含四份安装资产和两份许可说明，本轮没有启用自动上传。
 
 ## GitHub Actions：建议先手动试点，不立即自动发布
 

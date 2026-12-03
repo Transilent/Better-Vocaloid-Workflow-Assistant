@@ -140,6 +140,66 @@
           "priority": 5
         }
       ]
+    },
+    {
+      "bytes": 222700,
+      "sha256": "59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/wheels/world/59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b/pyworld-0.3.5-cp312-cp312-win_amd64.whl",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 27226899,
+      "sha256": "7ef99275b13e8cb9584bd0db7a6f00ebf76095601eeccf7d34749b89ee991c19",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/wheels/onnxruntime-webgpu/7ef99275b13e8cb9584bd0db7a6f00ebf76095601eeccf7d34749b89ee991c19/onnxruntime_webgpu-1.27.0-cp312-cp312-win_amd64.whl",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
     }
-  ]
+  ],
+  "core_repair_packs": {
+    "kashi_g2p": {
+      "inventory_sha256": "31b5cd2c6c11c256696958f5400b00225a2749a48ad58ed3328115ce74e2d4f6",
+      "asset": {
+        "name": "VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+        "bytes": 132059612,
+        "sha256": "903e6a8b467bccf7a47a1310e005ef03e015880e199c16b08ef4126fdfe5b0f5",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "export_engine": {
+      "inventory_sha256": "840fa88902e0a7ef8845953500f667470b4f4dca8a8eb24b61d3dc08a4d4f341",
+      "asset": {
+        "name": "VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+        "bytes": 12569687,
+        "sha256": "d0b245511b22aefcd17148793c287c5ac667cb432e53a85aafd60dc12a5b9081",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    }
+  }
 }
