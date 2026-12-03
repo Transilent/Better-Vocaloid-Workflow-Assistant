@@ -31,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(503)
             return
         offset = int(header.split('=')[1].split('-')[0]) if header else 0
-        if self.path == '/ignore':
+        if self.path in ('/ignore', '/ignore-drop'):
             offset = 0
         self.send_response(206 if offset else 200)
         if offset:
@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Range', f'bytes {actual}-{len(DATA)-1}/{len(DATA)}')
         self.send_header('Content-Length', str(len(DATA) - offset))
         self.end_headers()
-        self.wfile.write(DATA[offset:])
+        self.wfile.write(DATA[:8192] if self.path == '/ignore-drop' else DATA[offset:])
 
     def log_message(self, *args):
         pass
@@ -98,7 +98,17 @@ try:
     assert ('/unavailable', 'bytes=123456-') in ranges
     assert ('/resume', 'bytes=123456-') in ranges
     passed.append('alternate-source-preserves-range-and-hash')
+    item = {'name': 'ignore-drop.whl', 'url': base + '/ignore-drop',
+            'sha256': hashlib.sha256(DATA).hexdigest(), 'bytes': len(DATA)}
+    (SCRATCH / (item['name'] + '.partial')).write_bytes(DATA[:123456])
+    with patch.object(components, 'component_download_urls', return_value=[base + '/ignore-drop', base + '/resume']):
+        assert components.download(item, SCRATCH, lambda *args: None).read_bytes() == DATA
+    assert ('/resume', 'bytes=123456-') in ranges
+    assert not (SCRATCH / (item['name'] + '.restart.partial')).exists()
+    passed.append('range-ignoring-disconnect-keeps-longer-prefix')
+
     item['name'] = 'unavailable.whl'
+    item['url'] = base + '/unavailable'
     try:
         components.download(item, SCRATCH, lambda *args: None)
         raise AssertionError('Network failure was accepted')

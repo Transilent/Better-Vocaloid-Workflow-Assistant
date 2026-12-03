@@ -597,6 +597,7 @@
     "tools/set_device.py",
     "tools/Start-Diagnostics.bat",
     "tools/update_apply.py",
+    "tools/prepare_qwen_modelscope.py",
     "tools/sync_modelscope_mirror.py",
     "tools/verify_packaging_safety.py",
     "tools/verify_portable_layout.py",

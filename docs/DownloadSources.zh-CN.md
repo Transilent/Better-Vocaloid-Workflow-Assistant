@@ -4,18 +4,22 @@
 
 在 **模型与组件** 选中要安装的项目，再选 **下载来源**。每个组件各自记住选择。**设置与支持 → 下载与存储** 单独控制程序更新的来源，并行下载数由两者共用。
 
-| 组件 | 可选来源 |
+| 组件 | 补全来源 |
 | --- | --- |
-| 内置 Karaoke 2、日语识别 | 随安装包提供，不需要选择下载站。文件缺失时恢复对应安装包。 |
-| BS‑RoFormer（CPU / CUDA） | **魔搭权重 + GitHub 配置** 或 **GitHub Release（权重和配置）**。清华、中科大、阿里云 PyPI 仅用于 Python 依赖，交大 PyTorch 仅用于对应的 CPU / CUDA 运行库。 |
-| 中文 / 英文歌词识别（Qwen3‑ASR） | Hugging Face 官方源、HF‑Mirror。HF‑Mirror 可能跳回 Hugging Face；目前没有通过完整核验的独立来源。 |
-| 参考演唱音色（WORLD） | 官方 PyPI、清华、中科大、阿里云 PyPI。 |
-| 混音 Pedalboard（命令行安装） | 官方 PyPI、清华、中科大、阿里云 PyPI。图形界面仍可选择已下载的 wheel 离线安装。 |
+| FFmpeg、LibreSVIP、kashi-g2p、TiFA | 本机文件清单与正式 Core 一致时，可从魔搭 Core 安装包补齐。完整包校验后可复用，仅替换需要修复的文件。 |
+| Karaoke 2、UVR Inst HQ 3、RomajiASR、GAME、RMVPE | 正式 Core 镜像未包含这些文件。只有缺失文件都有已校验来源时才展示单独补全入口，否则使用含该组件的匹配安装包。 |
+| BS-RoFormer（CPU/CUDA） | 魔搭权重、GitHub 配置；Python 依赖走 PyPI 镜像，固定 PyTorch wheel 可走上交镜像。 |
+| BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置，运行库 wheel 走 PyPI；暂未确认魔搭副本。 |
+| 中英歌词识别（Qwen3-ASR DML） | Hugging Face / HF-Mirror 可能最终连接到同一 Hugging Face CDN。魔搭入口须确认 3 个精确 DML 文件；Qwen 官方仓库其他格式不能混用。 |
+| 参考人声音色（WORLD）、Pedalboard | 官方 PyPI 和包镜像，不把魔搭当 PyPI 镜像使用。 |
 
-**自动选择**先访问官方地址，失败时切到适用的备用源；**官方源直连**只用官方地址。指定站点只改变它能提供的文件；其他文件各走自己的来源。BS‑RoFormer 如果连不上 Hugging Face，选 **魔搭权重 + GitHub 配置** 或 **GitHub Release（权重和配置）**，两种模式都不访问 Hugging Face。魔搭没有匹配的配置文件；配置优先从 GitHub Release 获取，必要时走已校验的 GitHub 备用地址。无法访问 Hugging Face 又需要中文识别时，可选用自带 Qwen 权重的普通版安装包。
+**自动选择**按文件切换到已核验备用源。**官方源直连**只用原始地址。指定魔搭只改变它实际托管的文件；其余文件继续使用各自的来源。Qwen 的离线安装必须使用包含固定版本权重的包，Core 包不带这些权重。
 
 模型与运行库使用同一版本、大小和 SHA‑256。下载可取消、继续，完整校验通过后才会启用文件。下载字节数达到总量后，状态会切换到解包或校验，直到组件可用。下载报错时，从底部或「设置与支持 → 支持与日志」打开本机诊断并复制摘要，注明组件及 CPU / CUDA。摘要会记录失败文件、站点和跳转域名、错误码与已保留的字节数。**中文 / 英文歌词识别**的正常刷新检查文件存在及大小，完整校验可在组件卡片执行。
 
 程序更新仍支持自动、官方、优先加速及 GitProxy、GH‑Proxy、ghfast.top。第三方加速仅用于公开文件，登录、上传及带签名的请求不改道。
 
 BS‑RoFormer 与 Pedalboard 的命令行安装支持 `--download-source`。BS 新增 ID `modelscope`、`github-release`；PyPI 依赖新增 `pypi-ustc`。已有 `mirror` 命令仍可用，图形界面可直接选择实际站点。
+
+
+网络中断可重试；分段缓存不会因备用线路不支持 Range 而丢弃。暂存文件通过固定大小和 SHA-256 后才会安装。

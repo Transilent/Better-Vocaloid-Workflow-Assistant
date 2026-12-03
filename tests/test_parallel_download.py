@@ -24,6 +24,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
         global active,peak
+        if self.path=='/no-range':
+            self.send_response(200)
+            self.end_headers()
+            return
         if self.path=='/missing':
             self.send_error(503)
             return
@@ -46,6 +50,9 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.003)
                 block=payload[position:min(position+65536,end+1)]
                 self.wfile.write(bytes(b^1 for b in block) if self.path=='/corrupt' else block)
+                if self.path=='/drop-range' and end>0:
+                    self.close_connection=True
+                    return
         except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
             pass
         finally:
@@ -89,6 +96,19 @@ try:
         with patch.object(downloader,'component_download_urls',return_value=[url+'/corrupt',url+'/asset']):
             result=downloader.download(item,folder/'bad-mirror',lambda *args:None,workers=2,segment_bytes=1024**2)
             assert result.read_bytes()==payload, 'A corrupt mirror must not stop a verified alternate route'
+        requests = []
+        def progress_retained(done, *args):
+            requests.append(done)
+        try:
+            downloader.download(item, folder/'retain-on-drop', progress_retained, workers=2,
+                                segment_bytes=1024**2, routes=[url+'/drop-range', url+'/no-range'])
+            raise AssertionError('Interrupted transfer appeared complete')
+        except downloader.TransferInterrupted:
+            saved = json.loads((folder/'retain-on-drop/asset.bin.segments/segments.json').read_text())
+            assert 0 < sum(saved['lengths']) < len(payload)
+        result = downloader.download(item, folder/'retain-on-drop', lambda *args:None, workers=2,
+                                     segment_bytes=1024**2, routes=[url+'/asset'])
+        assert result.read_bytes()==payload
         # Migrate a historical part-based download while retaining its prefix.
         legacy=folder/'legacy/asset.bin.segments';legacy.mkdir(parents=True)
         (legacy/'segments.json').write_text(json.dumps({'bytes':len(payload),'sha256':item['sha256'],'segment_bytes':1024**2}))

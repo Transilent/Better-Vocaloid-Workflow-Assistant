@@ -6,13 +6,14 @@ Select the item to install in **Models & components**, then choose **Download so
 
 | Component | Available sources |
 | --- | --- |
-| Built-in Karaoke 2 and Japanese recognition | Included with the application. Restore the matching installation files if they are missing. |
-| BS‑RoFormer (CPU / CUDA) | **ModelScope weights + GitHub config** or **GitHub Release (weights and config)**. TUNA, USTC, and Aliyun PyPI serve the Python dependencies. SJTU serves the pinned CPU or CUDA PyTorch wheel. |
-| Chinese lyric recognition (Qwen3‑ASR) | Official Hugging Face and HF‑Mirror. HF‑Mirror may redirect to Hugging Face. No independent source has passed verification. |
-| Reference vocal timbre (WORLD) | Official PyPI, TUNA, USTC, and Aliyun PyPI. |
-| Pedalboard (command-line installation) | Official PyPI, TUNA, USTC, and Aliyun PyPI. The graphical interface can still install from a local wheel. |
+| FFmpeg, LibreSVIP, kashi-g2p, TiFA | If the installed file pins match the published Core package, restore missing or damaged files from the ModelScope Core mirror. The complete verified archive is cached and reused; only the requested files are restored. |
+| Karaoke 2, UVR Inst HQ 3, RomajiASR, GAME, RMVPE | Not in the published Core mirror. The app only offers the individual download action when every needed file has a verified source. Otherwise use a matching package containing the component. |
+| BS-RoFormer (CPU / CUDA) | Verified ModelScope weights; GitHub for config; PyPI mirrors and SJTU for their respective dependencies. |
+| BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config and PyPI wheel. No verified ModelScope copy yet. |
+| Chinese / English lyric recognition (Qwen3-ASR DML) | Hugging Face and HF-Mirror today; both may end at the same HF CDN. A ModelScope option needs all three exact pinned DML assets. The official Qwen formats on ModelScope are not a substitute. |
+| Reference vocal timbre (WORLD) and Pedalboard | PyPI and package mirrors; ModelScope is not treated as a PyPI index. |
 
-**Automatic** tries official addresses first and falls back to matching alternatives. **Official direct** uses only official addresses. A named provider changes the order for the files it serves; other files use their own providers. If Hugging Face is unreachable, select either BS‑RoFormer alternative. Neither option uses Hugging Face. ModelScope serves the weights only; the config comes from the pinned GitHub release asset or its verified backup route. If you need Chinese recognition without access to Hugging Face, the standard VWA package includes the Qwen weights.
+**Automatic** tries official addresses first and falls back to matching alternatives. **Official direct** uses only official addresses. A named provider changes the order for the files it serves; other files use their own providers. If Hugging Face is unreachable, select either BS‑RoFormer alternative. Neither option uses Hugging Face. ModelScope serves the weights only; the config comes from the pinned GitHub release asset or its verified backup route. For offline installation, use a pinned package containing the exact model weights; the Core package does not contain Qwen3-ASR.
 
 Every route uses the same file versions, sizes and SHA‑256 values. Downloads can be cancelled and resumed. When the transfer is complete, the status switches to extraction or verification until the component is ready. To report a failure, copy the Local Diagnostics summary from the status bar or **Settings & Support → Support & Logs**, and include the component and runtime (CPU or CUDA). The summary records the failed file, route and redirect hosts, error codes and retained bytes. Normal refresh in **Chinese lyric recognition** checks presence and size; run the full check separately from the component card.
 

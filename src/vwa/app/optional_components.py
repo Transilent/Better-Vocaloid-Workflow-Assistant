@@ -25,7 +25,7 @@ import zipfile
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app import component_health
-from vwa.preparation.download_sources import component_download_urls, normalize_component_source, source_name
+from vwa.preparation.download_sources import component_download_urls, normalize_component_source, pinned_component_item, source_name
 from vwa.app.operation_diagnostics import DownloadTrace, download_file, operation_event
 
 COMPONENT = ROOT / 'dependencies/optional/bs-roformer'
@@ -227,6 +227,7 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
     partial = folder / (name + '.partial')
     from vwa.app import mirror_probe
     source = normalize_component_source(source)
+    item = pinned_component_item(item)
     routes = component_download_urls(item, source)
     if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
         from functools import partial as bind
@@ -269,6 +270,7 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         routes = mirror_probe.demoted_last(routes, **health_kwargs)
     attempts = max(3, len(routes))
     failures = {}
+    restart = folder / (name + '.restart.partial')
     for attempt in range(attempts):
         cancelled(check)
         offset = partial.stat().st_size if partial.exists() else 0
@@ -288,6 +290,7 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         request = urllib.request.Request(route, headers=headers)
         progress(offset, item['bytes'], '连接' + source_name(route))
         endpoint = urlsplit(route).hostname
+        transfer = partial
         trace = DownloadTrace(opener, route, item, 'single')
         has_alternate = attempt + 1 < len(routes)
         watchdog = TransferWatchdog(min_rate if has_alternate else 0, grace, window)
@@ -300,10 +303,16 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                     if content_range != f"bytes {offset}-{item['bytes'] - 1}/{item['bytes']}":
                         raise ValueError('服务器返回了错误的下载续传范围。')
                 elif code == 200:
-                    offset = 0  # Server ignored Range: replace the partial, never append.
+                    if offset:
+                        # A fallback returning 200 must not erase accumulated bytes.
+                        # Try from zero separately, retaining whichever prefix is longer.
+                        transfer = restart
+                        if transfer.is_symlink() or (transfer.exists() and getattr(transfer.lstat(), 'st_file_attributes', 0) & 1024):
+                            raise ValueError('下载缓存不能是链接。')
+                        offset = 0
                 else:
                     raise ValueError(f'下载服务器返回状态 {code}')
-                with partial.open('ab' if offset else 'wb') as writer:
+                with transfer.open('ab' if offset else 'wb') as writer:
                     progress(offset, item['bytes'], '正在下载 · ' + source_name(route))
                     while block := read_available(response, 256 * 1024):
                         cancelled(check)
@@ -317,10 +326,12 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
             if offset != item['bytes']:
                 raise OSError('下载未完成，正在重试。')
             progress(item['bytes'], item['bytes'], '正在校验下载文件')
-            if file_hash(partial, check=check) != item['sha256']:
-                partial.unlink()
+            if file_hash(transfer, check=check) != item['sha256']:
+                transfer.unlink()
                 raise ChecksumMismatch('下载文件 SHA-256 校验失败，请重试。')
-            partial.replace(target)
+            transfer.replace(target)
+            if transfer == restart:
+                partial.unlink(missing_ok=True)
             segments=folder/(name+'.segments')
             if segments.exists():
                 from vwa.app.vwa_io import checked_tree
@@ -359,6 +370,14 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                      '当前下载源速度过低，保留进度并切换下载源' if isinstance(exc, SlowRouteError) else '连接中断，正在重连')
             if attempt + 1 >= len(routes):
                 time.sleep(attempt + 1)
+        finally:
+            if transfer == restart and restart.exists() and not restart.is_symlink():
+                # Keep the old verified-by-identity prefix until there is strictly more data.
+                if (not partial.exists() or restart.stat().st_size > partial.stat().st_size):
+                    restart.replace(partial)
+                else:
+                    restart.unlink()
+
     raise RuntimeError('Download failed')
 
 

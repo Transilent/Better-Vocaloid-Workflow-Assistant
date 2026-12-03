@@ -8,6 +8,9 @@ respective services.
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import json
+import zipfile
 import os
 import shutil
 from stat import S_ISDIR, S_ISREG
@@ -307,6 +310,115 @@ def _core_report(component_id, check=None, progress=None):
     }
 
 
+def _archive_item(component_id, items):
+    """Use an existing Core mirror only for the exact file set in that release."""
+    path = ROOT / 'components/runtime-features.json'
+    try:
+        registry = json.loads(path.read_text(encoding='utf-8-sig'))['core_repair_archive']
+        digest = hashlib.sha256(''.join(
+            f"{row['file']}|{row['bytes']}|{row['sha256']}\n"
+            for row in sorted(items, key=lambda item: item['file'])
+        ).encode('utf-8')).hexdigest()
+        if registry['component_pins'].get(component_id) != digest:
+            return None
+        item = download_sources.mirrored_asset(registry['asset'])
+        if not any(row['id'] == 'modelscope' for row in item['mirrors']):
+            return None
+        return item
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _core_download_items(report):
+    """A repair is offered only if every file needed by this installation is published."""
+    missing = {row['path'] for row in report['errors']}
+    items = [
+        download_sources.pinned_component_item({**item, 'name': Path(item['file']).name}, root=ROOT)
+        for item in report['items'] if item['file'] in missing
+    ]
+    if any('modelscope' not in download_sources.component_stations(item) or not item.get('url') for item in items):
+        return ()
+    return items
+
+
+def _repair_core(component_id, source, progress, check):
+    from vwa.app.process_control import job_lock
+    from vwa.app.vwa_io import checked_tree
+    from vwa.app.feature_components import _safe_target, resumable_cache_bytes
+    root = Path(ROOT).resolve()
+    folder = root / 'cache/feature-downloads' / ('core-' + component_id)
+    checked_tree(folder, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    checked_tree(folder, root)
+    with job_lock(folder):
+        report = _core_report(component_id, check, progress)
+        if not report['errors']:
+            return {'ready': True, 'component': component_id}
+        items = _core_download_items(report)
+        staged = []
+        if not items:
+            asset = _archive_item(component_id, report['items'])
+            if not asset:
+                raise ValueError('缺失文件没有完整、已校验的魔搭副本；请用匹配的安装包修复。')
+            archive_cache = folder.parent / 'core-archive' / asset['sha256']
+            checked_tree(archive_cache, root)
+            archive_cache.mkdir(parents=True, exist_ok=True)
+            missing = {row['path'] for row in report['errors']}
+            items = [item for item in report['items'] if item['file'] in missing]
+            needed = sum(item['bytes'] for item in items) + 32 * 1024**2 + asset['bytes'] - resumable_cache_bytes(archive_cache, asset)
+            if shutil.disk_usage(root).free < needed:
+                raise OSError('空间不足，已下载的文件会保留。')
+            with job_lock(archive_cache):
+                archive = optional_components.download(asset, archive_cache, progress, check, source=source)
+            with zipfile.ZipFile(archive) as zf:
+                for index, item in enumerate(items, 1):
+                    target = _safe_target(root, item)
+                    member = zf.getinfo('VWA/' + item['file'])
+                    if member.file_size != item['bytes']:
+                        raise ValueError('Core 包内的文件不符合本机清单。')
+                    cache = folder / item['sha256']
+                    checked_tree(cache, root)
+                    cache.mkdir(exist_ok=True)
+                    got = cache / f'verified-content-{index}'
+                    if got.is_symlink() or (got.exists() and getattr(got.lstat(), 'st_file_attributes', 0) & 1024):
+                        raise ValueError('修复缓存不能是链接。')
+                    digest = hashlib.sha256()
+                    with zf.open(member) as inp, got.open('wb') as out:
+                        for block in iter(lambda: inp.read(1024**2), b''):
+                            if check is not None and check():
+                                raise InterruptedError('解包已取消，安装包仍保留。')
+                            out.write(block)
+                            digest.update(block)
+                    if digest.hexdigest() != item['sha256']:
+                        raise ValueError('Core 包内文件 SHA-256 不符。')
+                    progress(index, len(items), '正在逐项校验 Core 安装包中的文件。')
+                    staged.append((item, got, target))
+        else:
+            done = 0
+            total = sum(item['bytes'] for item in items)
+            caches = [folder / f"{item['sha256']}-{index}" for index, item in enumerate(items)]
+            needed = sum(item['bytes'] - resumable_cache_bytes(cache, item) for item, cache in zip(items, caches))
+            if shutil.disk_usage(root).free < needed + 32 * 1024**2:
+                raise OSError('空间不足，已下载的文件会保留。')
+            for item, cache in zip(items, caches):
+                target = _safe_target(root, item)
+                checked_tree(cache, root)
+                got = optional_components.download(
+                    item, cache, lambda n, t, message: progress(done + n, total, message),
+                    check, source=source,
+                )
+                staged.append((item, got, target))
+                done += item['bytes']
+        if check is not None and check():
+            raise InterruptedError('修复已取消；已下载文件仍可使用。')
+        for item, got, target in staged:
+            target = _safe_target(root, item)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _safe_target(root, item)
+            got.replace(target)
+        return {'ready': True, 'component': component_id}
+
+
 def _core_row(component_id, check=None):
     try:
         report = _core_report(component_id, check)
@@ -318,6 +430,10 @@ def _core_row(component_id, check=None):
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return _error_row(component_id, exc)
     items, issues = report['items'], report['errors']
+    download_items = _core_download_items(report)
+    from_archive = _archive_item(component_id, items) if issues and not download_items else None
+    if from_archive:
+        download_items = (from_archive,)
     if not issues:
         status, detail = 'ready', '文件已就绪，可以检查完整性。'
     elif any(issue['reason'] != '文件缺失' for issue in issues):
@@ -326,9 +442,13 @@ def _core_row(component_id, check=None):
         status, detail = 'partial', '部分组件文件缺失。'
     else:
         status, detail = 'missing', '此安装目录缺少组件文件。'
+    if from_archive:
+        detail += ' 可用魔搭上的 Core 正式安装包补齐，仅替换需修复的文件。'
     return {
         **_row(component_id, status, detail=detail, installed=report['installed'],
-               required=sum(item['bytes'] for item in items), can_verify=True),
+               required=sum(item['bytes'] for item in items), can_verify=True,
+               can_install=bool(download_items), download=sum(item['bytes'] for item in download_items),
+               download_items=download_items),
         **fields, 'disk_bytes': report['installed'],
         'search_files': ' '.join(Path(item['file']).name for item in items),
     }
@@ -513,7 +633,10 @@ def _roformer_row(runtime):
 def _chinese_row():
     try:
         state = feature_components.status('chinese')
-        download_items = () if state.get('state') == 'error' else feature_components.specification('chinese')['files']
+        download_items = () if state.get('state') == 'error' else tuple(
+            download_sources.pinned_component_item({**item, 'name': Path(item['file']).name}, root=ROOT)
+            for item in feature_components.specification('chinese')['files']
+        )
     except Exception as exc:
         return _error_row('chinese', exc)
     status = state.get('state')
@@ -754,7 +877,7 @@ def install(component_id, *, runtime=None, precision=None, source='auto', progre
             callback, check, source=source,
         )
     if component_id in _CORE_FILES:
-        raise ValueError('内置核心组件不能单独下载。')
+        return _repair_core(component_id, source, callback, check)
     raise ValueError('未知的组件标识。')
 
 
