@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -56,6 +57,46 @@ class ModelScopeComponentsTests(unittest.TestCase):
             (self.root / self.item['file']).unlink()
             with patch.object(ops, 'dependency_manifest', return_value={'entries':[dict(self.item, sha256='0' * 64)]}):
                 self.assertFalse(ops._core_row('uvr_inst')['can_install'])
+
+    def test_standalone_pack_repairs_without_core_or_private_cache(self):
+        good = self.root / 'component-only.zip'
+        with zipfile.ZipFile(good, 'w') as archive:
+            archive.writestr('VWA/' + self.item['file'], self.payload)
+        contents = good.read_bytes()
+        sha = hashlib.sha256(contents).hexdigest()
+        pack = {'name': good.name, 'url': self.mirror, 'bytes': len(contents), 'sha256': sha,
+                'mirrors': [{'id': 'modelscope', 'url': self.mirror}]}
+        reg = self.root / 'components/runtime-features.json'
+        inventory = ops._core_inventory_pin([self.item])
+        legacy = {**pack, 'name': 'full-core.zip', 'bytes': len(contents) * 50}
+        legacy_row = {'asset': legacy, 'component_pins': {'ffmpeg': inventory}}
+        reg.write_text(json.dumps({
+            'core_repair_packs': {'ffmpeg': {'asset': pack, 'inventory_sha256': inventory}},
+            'core_repair_archive': legacy_row,
+        }), encoding='utf8')
+
+        def download(asset, cache, *args, **kwargs):
+            self.assertEqual(asset['name'], good.name)
+            self.assertTrue(asset['standalone_repair'])
+            target = cache / asset['name']
+            target.write_bytes(contents)
+            return target
+
+        with patch.object(ops, 'ROOT', self.root), \
+                patch.dict(ops._CORE_FILES, {'ffmpeg': (self.item['file'],)}), \
+                patch.object(ops, 'dependency_manifest', return_value={'entries': [self.item]}), \
+                patch.object(ops.optional_components, 'download', side_effect=download) as mocked:
+            row = ops._core_row('ffmpeg')
+            self.assertTrue(row['can_install'])
+            self.assertEqual(row['download_bytes'], len(contents))
+            self.assertTrue(ops.install('ffmpeg', source='modelscope')['ready'])
+            mocked.assert_called_once()
+            self.assertEqual((self.root / self.item['file']).read_bytes(), self.payload)
+            self.assertFalse(ops._core_row('ffmpeg')['can_install'])
+            self.assertIsNone(ops._archive_item('ffmpeg', [dict(self.item, sha256='0' * 64)]))
+            reg.write_text(json.dumps({'core_repair_archive': legacy_row}), encoding='utf8')
+            self.assertFalse(ops._archive_item('ffmpeg', [self.item])['standalone_repair'])
+
 
 
 if __name__ == '__main__':

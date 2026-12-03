@@ -310,23 +310,40 @@ def _core_report(component_id, check=None, progress=None):
     }
 
 
+def _core_inventory_pin(items):
+    return hashlib.sha256(''.join(
+        f"{row['file']}|{row['bytes']}|{row['sha256']}\n"
+        for row in sorted(items, key=lambda item: item['file'])
+    ).encode('utf-8')).hexdigest()
+
+
 def _archive_item(component_id, items):
-    """Use an existing Core mirror only for the exact file set in that release."""
+    """Prefer a standalone repair pack; keep the old full Core as a fallback."""
     path = ROOT / 'components/runtime-features.json'
     try:
-        registry = json.loads(path.read_text(encoding='utf-8-sig'))['core_repair_archive']
-        digest = hashlib.sha256(''.join(
-            f"{row['file']}|{row['bytes']}|{row['sha256']}\n"
-            for row in sorted(items, key=lambda item: item['file'])
-        ).encode('utf-8')).hexdigest()
-        if registry['component_pins'].get(component_id) != digest:
-            return None
-        item = download_sources.mirrored_asset(registry['asset'])
-        if not any(row['id'] == 'modelscope' for row in item['mirrors']):
-            return None
-        return item
+        registry = json.loads(path.read_text(encoding='utf-8-sig'))
+        digest = _core_inventory_pin(items)
+        standalone = registry.get('core_repair_packs', {}).get(component_id, {})
+        legacy = registry.get('core_repair_archive', {})
+        fallbacks = (
+            (standalone.get('inventory_sha256'), standalone.get('asset'), True),
+            (legacy.get('component_pins', {}).get(component_id), legacy.get('asset'), False),
+        )
+        for pin, asset, standalone_pack in fallbacks:
+            if pin != digest or not isinstance(asset, dict):
+                continue
+            try:
+                item = download_sources.mirrored_asset(asset)
+                if not any(row['id'] == 'modelscope' for row in item['mirrors']):
+                    continue
+                if not item.get('url'):
+                    continue
+                return {**item, 'standalone_repair': standalone_pack}
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return None
+        pass
+    return None
 
 
 def _core_download_items(report):
@@ -443,7 +460,9 @@ def _core_row(component_id, check=None):
     else:
         status, detail = 'missing', '此安装目录缺少组件文件。'
     if from_archive:
-        detail += ' 可用魔搭上的 Core 正式安装包补齐，仅替换需修复的文件。'
+        detail += (' 从魔搭下载独立组件修复包，不需要重新下载 Core。'
+                   if from_archive['standalone_repair']
+                   else ' 此版本暂用魔搭 Core 整包修复，只替换需修复的文件。')
     return {
         **_row(component_id, status, detail=detail, installed=report['installed'],
                required=sum(item['bytes'] for item in items), can_verify=True,

@@ -24,3 +24,9 @@ BS‑RoFormer 与 Pedalboard 的命令行安装支持 `--download-source`。BS �
 
 
 网络中断可重试；分段缓存不会因备用线路不支持 Range 而丢弃。暂存文件通过固定大小和 SHA-256 后才会安装。
+
+### Core 内置组件的独立补装
+
+Core 可以预装常用组件；「内置」不代表只能靠安装包修复。发布新 Core 时，从最终 Core ZIP 按该版 `dependencies/manifest.json` 生成组件修复 ZIP，或为组件的全部文件提供准确的独立下载地址。不要把下载全量 Core 当作新发版的唯一修复方式。应用优先直补缺失文件，其次用独立修复 ZIP；已发布的整包仍可为旧版本兜底。
+
+用 `tools/build_core_repair_packs.py --core <Core.zip> --out <目录> --component <ID>` 生成独立包，可重复传入 `--component`。发布前审核再分发条件，上传到魔搭数据集的 `components/core-repair`，按固定提交执行 `--verify-public <提交>` 验证匿名元数据、大小、SHA-256 和首尾 Range 响应。只有验证产出的 `PUBLIC-ROUTES.json` 才可并入 `components/runtime-features.json`。最后用没有 Core ZIP 和缓存的干净目录，走应用「组件管理」逐个补装，核验组件文件及实际功能，再发布 Core。
