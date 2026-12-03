@@ -36,9 +36,23 @@ jobs:
           jq -e '.version == "4.0.0-beta.1.1" and .program_update.sha256 == "7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e" and .program_update.bytes == 80113' bridge/release-assets.json >/dev/null
 
           base=https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/fb796dacf9b635daf6dff2137ee60655bcccc83c/v4.0.0-beta.2
-          for name in VWA-Setup-4.0.0-beta.2-x64.exe VWA-Windows-x64-Core.zip release-assets.json portable-metadata-core.json README.md SHA256SUMS.txt; do
+          for name in VWA-Setup-4.0.0-beta.2-x64.exe release-assets.json portable-metadata-core.json README.md SHA256SUMS.txt; do
             curl --noproxy '*' --proto '=https' --proto-redir '=https' -fLsS --retry 3 --retry-all-errors --connect-timeout 20 --max-time 250 "$base/$name" -o "beta2/$name"
           done
+          mkdir parts
+          export CORE_URL="$base/VWA-Windows-x64-Core.zip"
+          seq 0 9 | xargs -n1 -P5 bash -euc '
+            part="$1"
+            total=639025932
+            from=$((part*64000000))
+            to=$((from+63999999))
+            if ((to>=total)); then to=$((total-1)); fi
+            code=$(curl --noproxy "*" --proto "=https" --proto-redir "=https" -fLsS --retry 2 --retry-all-errors --connect-timeout 15 --max-time 210 -r "$from-$to" "$CORE_URL" -o "parts/$part" -w "%{http_code}")
+            test "$code" = 206
+            test "$(stat -c%s "parts/$part")" = "$((to-from+1))"
+            echo "Verified Range segment $part ($from-$to)"
+          ' segment
+          cat parts/{0,1,2,3,4,5,6,7,8,9} > beta2/VWA-Windows-x64-Core.zip
           (
             cd beta2
             tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict -
