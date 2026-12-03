@@ -29,7 +29,7 @@ STAGES = {
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'last_export_paths', 'projects', 'stems', 'imported_stems'}
-PREPARATION_SCORE_SUFFIXES = frozenset({'.svp', '.vpr', '.vsqx', '.ustx', '.acep'})
+PREPARATION_SCORE_SUFFIXES = frozenset({'.svp', '.vpr', '.vprx', '.vsqx', '.ustx', '.acep'})
 
 
 def _merge(base, changes):
@@ -55,6 +55,19 @@ def song_directory(source, jobs, *, job=None):
             return directory
     digest = hashlib.sha256(str(source).casefold().encode()).hexdigest()[:12]
     return Path(jobs) / (source.stem[:60].strip(' .') + '-' + digest)
+
+
+def existing_song_directory(source=None, *, job=None):
+    candidates = []
+    if job:
+        candidates.append(Path(job).resolve())
+    if source:
+        path = Path(source).resolve()
+        if path.is_dir():
+            candidates.append(path)
+        candidates.extend(path.parents)
+    return next((path for path in candidates if
+                 (path / PROJECT_FILE).is_file() or (path / 'request.json').is_file()), None)
 
 
 def _paths(value, job, *, absolute=False, key='', path_group=False):
@@ -138,7 +151,11 @@ def update_project(job, changes, *, replace=()):
     with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
         data = _merge(read_project(job), changes)
         for key in replace:
-            data[key] = deepcopy(changes[key])
+            parts = (key,) if isinstance(key, str) else key
+            target, incoming = data, changes
+            for part in parts[:-1]:
+                target, incoming = target[part], incoming[part]
+            target[parts[-1]] = deepcopy(incoming[parts[-1]])
         now = datetime.now().astimezone().isoformat(timespec='seconds')
         data.update(schema_version=SCHEMA_VERSION, created_at=data.get('created_at') or now, updated_at=now)
         data = _paths(data, job)

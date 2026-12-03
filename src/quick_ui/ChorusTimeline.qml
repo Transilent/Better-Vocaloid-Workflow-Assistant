@@ -14,8 +14,8 @@ Rectangle {
     readonly property int headerWidth: customHeaderWidth > 0 ? customHeaderWidth
         : Math.round((width < 690 ? 126 : 169) * theme.scale)
     readonly property real plotWidth: Math.max(1, width - headerWidth - 2)
-    readonly property real leftTime: view.viewFirst
-    readonly property real span: Math.max(.01, view.viewSpan)
+    readonly property real leftTime: controller && controller.viewFirst !== undefined ? controller.viewFirst : view.viewFirst
+    readonly property real span: Math.max(.01, controller && controller.viewSpan !== undefined ? controller.viewSpan : view.viewSpan)
     readonly property bool movedWave: (view.playing ? view.activeVariant : view.variant) === "timing"
         || (view.playing ? view.activeVariant : view.variant) === "processed"
     property bool dragging: false

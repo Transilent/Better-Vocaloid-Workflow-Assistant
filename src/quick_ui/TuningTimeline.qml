@@ -62,9 +62,9 @@ CoreTimelineCanvas {
     readonly property real origin: numberOr(view.timelineStart, 0)
     readonly property real fullSpan: Math.max(0.001, numberOr(view.duration, 1))
     readonly property real fullEnd: origin + fullSpan
-    readonly property real visibleSpan: clamp(numberOr(view.viewportSpan, fullSpan),
+    readonly property real visibleSpan: clamp(numberOr(controller && controller.viewportSpan !== undefined ? controller.viewportSpan : view.viewportSpan, fullSpan),
         Math.min(fullSpan, 0.5), fullSpan)
-    readonly property real visibleStart: clamp(numberOr(view.viewportStart, origin),
+    readonly property real visibleStart: clamp(numberOr(controller && controller.viewportStart !== undefined ? controller.viewportStart : view.viewportStart, origin),
         origin, fullEnd - visibleSpan)
     readonly property real visibleEnd: visibleStart + visibleSpan
     readonly property real selectionStart: numberOr(view.start, Number.NaN)
@@ -172,10 +172,13 @@ CoreTimelineCanvas {
 
     function collectNotes(trackIds) {
         const wanted = new Set((trackIds || []).map(String))
+        const laneMap = Object.create(null)
+        for (let i = 0; i < laneTracks.length; ++i)
+            laneMap[String(laneTracks[i].track.id)] = laneTracks[i]
         const result = []
         for (const note of notes) {
             const trackId = String(note.trackId)
-            const lane = laneTracks.find(entry => String(entry.track.id) === trackId)
+            const lane = laneMap[trackId]
             if (!wanted.has(trackId) || (lane === undefined && trackId !== activeTrack))
                 continue
             const start = numberOr(note.start, Number.NaN)
@@ -305,7 +308,7 @@ CoreTimelineCanvas {
     }
 
     function pitchName(pitch) {
-        const names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+        const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
         return names[pitch % 12] + String(Math.floor(pitch / 12) - 1)
     }
 
@@ -376,6 +379,8 @@ CoreTimelineCanvas {
     function fittedText(context, value, maxWidth) {
         if (!value || maxWidth <= 0)
             return ""
+        if (value.length * 14 * scale <= maxWidth)
+            return value
         if (context.measureText(value).width <= maxWidth)
             return value
         const characters = Array.from(value)
@@ -616,10 +621,13 @@ CoreTimelineCanvas {
         }
     }
 
-    function clearSelection() {
+    function clearSelection(keepRange) {
         focusedNoteId = ""
         focusedTrackId = ""
-        controller.clearSelection()
+        if (keepRange)
+            controller.selectSpan(view.start, view.end)
+        else
+            controller.clearSelection()
     }
 
     function openLyric(note) {
@@ -736,66 +744,38 @@ CoreTimelineCanvas {
         panGesture = null
     }
 
+    property bool _scorePaintQueued: false
+    function scheduleScorePaint() {
+        if (!_scorePaintQueued) { _scorePaintQueued = true; Qt.callLater(() => { _scorePaintQueued = false; score.requestPaint() }) }
+    }
+
     function emptyMessage() {
-        if (!hasSource)
-            return vwaTr("载入调音工程后显示钢琴卷帘")
+        if (!hasSource) return ""
         if (!visibleNoteCount)
             return multi ? vwaTr("焦点轨在当前时间没有音符；点击泳道切换焦点，或勾选批量目标")
                 : vwaTr("当前时间没有音符，可搜索歌词或平移")
         return ""
     }
 
-    onSourceKeyChanged: {
-        closeLyric()
-        clearGesture()
-        focusedTrackId = ""
-        focusedNoteId = ""
-        centerOnSource = true
-        pitchSuggestion.restart()
-    }
-    onTargetKeyChanged: score.requestPaint()
-    onVisibleNotesChanged: {
-        pitchSuggestion.restart()
-        score.requestPaint()
-    }
-    onLaneNotesChanged: score.requestPaint()
-    onLaneTracksChanged: score.requestPaint()
-    onNoteRectsChanged: score.requestPaint()
-    onStyleSpansChanged: score.requestPaint()
-    onActiveTrackChanged: {
-        closeLyric()
-        clearGesture()
-        score.requestPaint()
-    }
+    onSourceKeyChanged: { closeLyric(); clearGesture(); focusedTrackId = ""; focusedNoteId = ""; centerOnSource = true; pitchSuggestion.restart() }
+    onTargetKeyChanged: scheduleScorePaint()
+    onVisibleNotesChanged: { if (!panGesture) pitchSuggestion.restart(); scheduleScorePaint() }
+    onLaneNotesChanged: scheduleScorePaint(); onLaneTracksChanged: scheduleScorePaint()
+    onNoteRectsChanged: scheduleScorePaint(); onStyleSpansChanged: scheduleScorePaint()
+    onActiveTrackChanged: { closeLyric(); clearGesture(); scheduleScorePaint() }
     onScoreEditableChanged: if (!scoreEditable) closeLyric()
-    onNoteToolChanged: {
-        clearGesture()
-        score.requestPaint()
-    }
-    onPitchToolChanged: clearGesture()
-    onStyleToolChanged: clearGesture()
+    onNoteToolChanged: { clearGesture(); scheduleScorePaint() }
+    onPitchToolChanged: clearGesture(); onStyleToolChanged: clearGesture()
     onVisibleChanged: if (!visible) { closeLyric(); clearGesture() }
-    onVisibleStartChanged: score.requestPaint()
-    onVisibleSpanChanged: score.requestPaint()
-    onPitchOffsetChanged: score.requestPaint()
-    onPitchRowHeightChanged: score.requestPaint()
-    onSelectionStartChanged: score.requestPaint()
-    onSelectionEndChanged: score.requestPaint()
-    onBeatMarksChanged: score.requestPaint()
-    onDragTimeChanged: score.requestPaint()
-    onFocusedNoteChanged: score.requestPaint()
-    onSelectedNoteSetChanged: score.requestPaint()
-    onNoteGhostChanged: score.requestPaint()
-    onHoveredNoteChanged: score.requestPaint()
-    onHoveredLaneNoteChanged: score.requestPaint()
-    onActiveFocusChanged: score.requestPaint()
-    onDarkChanged: score.requestPaint()
-    onWidthChanged: score.requestPaint()
-    onHeightChanged: score.requestPaint()
-    Component.onCompleted: {
-        pitchSuggestion.restart()
-        score.requestPaint()
-    }
+    onVisibleStartChanged: scheduleScorePaint(); onVisibleSpanChanged: scheduleScorePaint()
+    onPitchOffsetChanged: scheduleScorePaint(); onPitchRowHeightChanged: scheduleScorePaint()
+    onSelectionStartChanged: scheduleScorePaint(); onSelectionEndChanged: scheduleScorePaint()
+    onBeatMarksChanged: scheduleScorePaint(); onDragTimeChanged: scheduleScorePaint()
+    onFocusedNoteChanged: scheduleScorePaint(); onSelectedNoteSetChanged: scheduleScorePaint()
+    onNoteGhostChanged: scheduleScorePaint(); onHoveredNoteChanged: scheduleScorePaint()
+    onHoveredLaneNoteChanged: scheduleScorePaint(); onActiveFocusChanged: scheduleScorePaint()
+    onDarkChanged: scheduleScorePaint(); onWidthChanged: scheduleScorePaint(); onHeightChanged: scheduleScorePaint()
+    Component.onCompleted: { pitchSuggestion.restart(); scheduleScorePaint() }
 
     Connections {
         target: timeline.controller
@@ -1519,6 +1499,7 @@ CoreTimelineCanvas {
     Canvas {
         id: pitchInk
         objectName: "tuningHandPitchInk"
+        renderTarget: Canvas.FramebufferObject
         x: timeline.plotLeft
         y: timeline.plotTop
         width: timeline.plotWidth
@@ -1527,18 +1508,19 @@ CoreTimelineCanvas {
         readonly property real timeSpan: timeline.visibleSpan
         readonly property real firstRow: timeline.pitchOffset
         readonly property int semitone: timeline.pitchRowHeight
-        onLeftTimeChanged: requestPaint()
-        onTimeSpanChanged: requestPaint()
-        onFirstRowChanged: requestPaint()
-        onSemitoneChanged: requestPaint()
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        property bool _paintQueued: false
+        function schedulePaint() {
+            if (!_paintQueued) { _paintQueued = true; Qt.callLater(() => { _paintQueued = false; pitchInk.requestPaint() }) }
+        }
+        onLeftTimeChanged: schedulePaint(); onTimeSpanChanged: schedulePaint()
+        onFirstRowChanged: schedulePaint(); onSemitoneChanged: schedulePaint()
+        onWidthChanged: schedulePaint(); onHeightChanged: schedulePaint()
         Connections {
             target: timeline
-            function onManualCurvesChanged() { pitchInk.requestPaint() }
-            function onPitchPlotChanged() { pitchInk.requestPaint() }
-            function onReferencePitchChanged() { pitchInk.requestPaint() }
-            function onDarkChanged() { pitchInk.requestPaint() }
+            function onManualCurvesChanged() { pitchInk.schedulePaint() }
+            function onPitchPlotChanged() { pitchInk.schedulePaint() }
+            function onReferencePitchChanged() { pitchInk.schedulePaint() }
+            function onDarkChanged() { pitchInk.schedulePaint() }
         }
 
         function line(ctx, points, pitch, ink, dash = [], edge = true) {

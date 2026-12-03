@@ -755,11 +755,13 @@ class MixdownWorkspaceState:
             })
         vocals = [row for row in rows if row['id'] != 'instrumental']
         backing = [row for row in rows if row['id'] == 'instrumental']
-        if not vocals or len(backing) != 1:
+        if not vocals:
+            raise ValueError('请至少选择一路歌声干声 WAV。')
+        if len(backing) > 1:
             raise ValueError('请选择一路伴奏和至少一路人声。')
         replacement = type(self)()
         replacement.job = str(job_path)
-        replacement._tracks = vocals + backing
+        replacement._tracks = vocals + (backing or [replacement.instrumental()])
         replacement.message = '已载入任务原分轨；它们不是调音后或合成歌声。'
         self.__dict__.clear()
         self.__dict__.update(replacement.__dict__)

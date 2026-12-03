@@ -72,7 +72,7 @@ Item {
                 }
                 Label {
                     Layout.alignment: Qt.AlignHCenter
-                    text: overlay.t("支持 .vwachorus / .svp / .ustx / .vpr / .vsqx / .acep / .wav / .mp4")
+                    text: overlay.t("支持 .vwachorus / .svp / .ustx / .vpr / .vprx / .vsqx / .acep / .wav / .mp4")
                     color: overlay.theme.muted
                     font.pixelSize: overlay.theme.fontSm
                     horizontalAlignment: Text.AlignHCenter

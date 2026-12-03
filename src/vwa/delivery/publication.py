@@ -143,33 +143,56 @@ def publication_text(draft):
     return '\n\n'.join(filter(None, (title, description, tag_line)))
 
 
+def pack_blocker(draft):
+    title = str(draft.get('title') or '').strip()
+    platform = draft.get('platform') or 'bilibili'
+    if not title:
+        return '请先填写作品标题。'
+    if len(title) > DELIVERY_TITLE_LIMITS.get(platform, 80):
+        return '作品标题超过当前平台的字数限制。'
+    video, cover = (str(draft.get(key) or '').strip() for key in ('last_mp4_path', 'cover_path'))
+    if video and not Path(video).is_file():
+        return '成品 MP4 已移动，请重新封装导出 MP4。'
+    if cover and not Path(cover).is_file():
+        return '封面已移动，请重新选择图片。'
+    if not (video or cover or str(draft.get('description') or '').strip()):
+        return '请先封装导出 MP4、获取封面或填写简介后再生成发布包。'
+    return ''
+
+
 def build_pack(job, draft, stop):
-    video = Path(draft['last_mp4_path'])
-    cover = Path(draft['cover_path']) if draft['cover_path'] else None
-    title = draft['title'].strip()
-    if not title or len(title) > DELIVERY_TITLE_LIMITS[draft['platform']]:
-        raise ValueError('请填写长度符合当前平台要求的作品标题。')
-    if not video.is_file():
-        raise ValueError('请先封装导出 MP4。')
-    if cover and not cover.is_file():
-        raise ValueError('封面已移动，请重新选择图片。')
+    if reason := pack_blocker(draft):
+        raise ValueError(reason)
+    video, cover = (Path(raw) if (raw := str(draft.get(key) or '').strip()) else None
+                    for key in ('last_mp4_path', 'cover_path'))
+    platform = draft.get('platform') or 'bilibili'
     if stop.is_set():
         raise InterruptedError
-    parent = Path(job)
+    if job and Path(job).is_dir():
+        parent = Path(job)
+    elif video is not None:
+        parent = video.parent
+    elif cover is not None:
+        parent = cover.parent
+    else:
+        parent = ROOT / 'publish-packages'
+    parent.mkdir(parents=True, exist_ok=True)
     bundle = parent / '交付发布包'
     if bundle.exists():
         bundle = parent / f'交付发布包-{uuid4().hex[:8]}'
     with resilient_tempdir(parent, '.delivery-') as staging:
         contents = staging / 'pack'
         contents.mkdir()
-        shutil.copy2(video, contents / video.name)
-        if cover:
+        if video is not None:
+            shutil.copy2(video, contents / video.name)
+        image = None
+        if cover is not None:
             image = contents / ('cover' + cover.suffix.lower())
             shutil.copy2(cover, image)
-        else:
+        elif video is not None:
             image = contents / 'cover.jpg'
             extract_cover(video, image, 0, require_audio=False)
-        if draft['platform'] == 'bilibili':
+        if image is not None and platform == 'bilibili':
             prepare_bilibili_covers(contents, image=image, named_variants=True)
         (contents / '发布文案.txt').write_text(publication_text(draft) + '\n', encoding='utf-8-sig')
         if stop.is_set():

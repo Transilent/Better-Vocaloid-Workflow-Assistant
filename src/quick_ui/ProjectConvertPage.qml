@@ -12,7 +12,6 @@ Rectangle {
     readonly property var view: controller.view
     readonly property var catalog: controller.catalog
     readonly property var source: view.source || ({})
-    property bool moreFormats: false
     property bool moreOptions: false
     color: theme.pageBackground ?? theme.bgBase
     function t(text) { return quickTranslation.text(text) }
@@ -51,7 +50,7 @@ Rectangle {
                 Label { text: page.t("虚拟歌手工程格式互转"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption {
                     Layout.fillWidth: true
-                    text: page.t("支持 SVP、USTX、VPR、VSQX、ACEP、MIDI 等 12 种以上格式")
+                    text: page.t("支持 SVP、USTX、VPR、VPRX、VSQX、ACEP、MIDI 等格式")
                     color: page.theme.muted; font.pixelSize: 12; elide: Text.ElideRight
                 }
                 Action {
@@ -74,28 +73,9 @@ Rectangle {
                     if (event.hasUrls && event.urls.length) page.controller.loadSource(event.urls[0])
                 }
             }
-            UiCard {
-                width: Math.min(590, parent.width - 48)
-                height: empty.implicitHeight + 64
-                anchors.centerIn: parent
-                visible: !page.view.hasSource
-                theme: page.theme
-                UiEmptyState {
-                    id: empty
-                    width: parent.width - 64
-                    anchors.centerIn: parent
-                    theme: page.theme
-                    glyph: "nav_convert"
-                    title: page.t(page.view.busy ? "正在读取工程…" : "拖入虚拟歌手工程文件")
-                    detail: page.t("选择要转换的轨道，另存为新格式。原文件会保留。")
-                    actionText: page.view.busy ? "" : page.t("选择工程文件…")
-                    onTriggered: sourceFileDialog.open()
-                }
-            }
             Flickable {
                 id: scroll
                 anchors.fill: parent
-                visible: !!page.view.hasSource
                 contentWidth: width
                 contentHeight: form.implicitHeight + 36
                 clip: true
@@ -110,8 +90,46 @@ Rectangle {
                     UiGroupedSection {
                         Layout.fillWidth: true
                         theme: page.theme
-                        title: page.t("工程体检")
+                        title: page.t(page.view.hasSource ? "源工程体检" : "源工程文件")
+                        Rectangle {
+                            visible: !page.view.hasSource
+                            Layout.fillWidth: true
+                            Layout.margins: 10
+                            Layout.preferredHeight: 68
+                            radius: page.theme.radiusMd
+                            color: drop.containsDrag ? page.theme.selected : page.theme.bgRaised
+                            border.color: drop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 10
+                                UiIcon {
+                                    Layout.preferredWidth: 24; Layout.preferredHeight: 24
+                                    glyph: "nav_convert"; tint: page.theme.accent
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        text: page.t(page.view.busy ? "正在读取工程…" : "拖入虚拟歌手工程文件")
+                                        color: page.theme.text; font.pixelSize: 14; font.bold: true
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: page.t("选择要转换的轨道，另存为新格式。原文件会保留。")
+                                        color: page.theme.muted; font.pixelSize: 12; elide: Text.ElideRight
+                                    }
+                                }
+                                Action {
+                                    theme: page.theme; primary: true; leadingGlyph: "folder"
+                                    enabled: !page.view.busy
+                                    text: page.t("选择工程文件…")
+                                    onClicked: sourceFileDialog.open()
+                                }
+                            }
+                        }
                         Setting {
+                            visible: !!page.view.hasSource
                             Layout.fillWidth: true
                             theme: page.theme
                             title: String(page.source.fileName || "")
@@ -121,6 +139,20 @@ Rectangle {
                                 page.t("{0} 条轨道").replace("{0}", (page.source.vocalTrackCount || 0) + (page.source.instrumentalTrackCount || 0)),
                                 page.t("{0} 个音符").replace("{0}", page.source.totalNotes || 0)
                             ].filter(Boolean).join(" · ")
+                            action: RowLayout {
+                                Action {
+                                    theme: page.theme; quiet: true; leadingGlyph: "folder"
+                                    enabled: !page.view.busy
+                                    text: page.t("更换工程")
+                                    onClicked: sourceFileDialog.open()
+                                }
+                                Action {
+                                    theme: page.theme; quiet: true
+                                    enabled: !page.view.busy
+                                    text: page.t("清除")
+                                    onClicked: page.controller.clearSource()
+                                }
+                            }
                         }
                         Repeater {
                             model: page.view.warnings || []
@@ -143,7 +175,14 @@ Rectangle {
                             Layout.alignment: Qt.AlignTop
                             theme: page.theme
                             title: page.t("转换哪些轨道")
+                            Label {
+                                visible: !page.view.hasSource
+                                Layout.fillWidth: true; Layout.margins: 12
+                                color: page.theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+                                text: page.t("放入或选择源工程后，可在此勾选需要转换的人声轨与伴奏轨。")
+                            }
                             Setting {
+                                visible: !!page.view.hasSource
                                 Layout.fillWidth: true
                                 theme: page.theme
                                 title: page.t("已选 {0} 条人声轨").replace("{0}", page.view.selectedVocalCount || 0)
@@ -164,19 +203,8 @@ Rectangle {
                                     }
                                 }
                             }
-                            Setting {
-                                Layout.fillWidth: true
-                                theme: page.theme
-                                title: page.t("更换来源")
-                                action: Action {
-                                    theme: page.theme; quiet: true
-                                    text: page.t("清除当前文件")
-                                    enabled: !page.view.busy
-                                    onClicked: page.controller.clearSource()
-                                }
-                            }
                             Repeater {
-                                model: page.view.tracks
+                                model: page.view.hasSource ? page.view.tracks : []
                                 delegate: Setting {
                                     required property var modelData
                                     Layout.fillWidth: true
@@ -207,23 +235,9 @@ Rectangle {
                             Flow {
                                 Layout.fillWidth: true; Layout.margins: 10; spacing: 6
                                 Repeater {
-                                    model: (page.catalog.outputCoreFormats || []).filter(item => ["svp", "ustx", "vsqx", "vpr", "acep", "midi"].includes(item.id))
-                                    delegate: FormatButton {}
-                                }
-                            }
-                            Action {
-                                Layout.leftMargin: 10
-                                theme: page.theme; quiet: true
-                                disclosure: page.moreFormats ? 1 : 0
-                                text: page.t("更多格式")
-                                onClicked: page.moreFormats = !page.moreFormats
-                            }
-                            Flow {
-                                visible: page.moreFormats
-                                Layout.fillWidth: true; Layout.margins: 10; spacing: 6
-                                Repeater {
-                                    model: (page.catalog.outputCoreFormats || []).filter(item => !["svp", "ustx", "vsqx", "vpr", "acep", "midi"].includes(item.id))
-                                        .concat(page.catalog.outputExtendedFormats || [], page.catalog.outputLyricsFormats || [])
+                                    model: (page.catalog.outputCoreFormats || []).concat(
+                                        page.catalog.outputExtendedFormats || [],
+                                        page.catalog.outputLyricsFormats || [])
                                     delegate: FormatButton {}
                                 }
                             }
@@ -301,9 +315,16 @@ Rectangle {
                     font.pixelSize: 12; elide: Text.ElideRight
                     textFormat: Text.PlainText
                     objectName: "convertFooterNotice"
-                    text: !page.view.runtimeAvailable ? page.t("完整安装后即可转换工程。")
+                    text: !page.view.runtimeAvailable ? page.t("缺少 LibreSVIP 工程互转运行库。请用 VWA 安装程序修复当前安装。")
                         : page.view.busy ? page.t("正在处理工程…")
                         : page.view.error ? page.t("未能处理此工程，请检查文件格式后重试。") : String(page.view.notice || "")
+                }
+                Action {
+                    objectName: "convertRuntimeSupport"
+                    theme: page.theme; quiet: true
+                    visible: !page.view.runtimeAvailable
+                    text: page.t("打开支持与诊断")
+                    onClicked: page.controller.openRuntimeSupport()
                 }
                 Action { theme: page.theme; visible: page.view.busy; text: page.t("取消"); onClicked: page.controller.cancel() }
                 Action {
@@ -331,7 +352,11 @@ Rectangle {
         id: sourceFileDialog
         title: page.t("选择虚拟歌手工程")
         nameFilters: [page.catalog.openFileFilter, page.t("所有文件 (*)")]
-        onAccepted: page.controller.loadSource(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.loadSource(f)) }
     }
-    FolderDialog { id: outputFolderDialog; title: page.t("更改输出目录"); onAccepted: page.controller.setOutputDir(selectedFolder) }
+    FolderDialog {
+        id: outputFolderDialog
+        title: page.t("更改输出目录")
+        onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.setOutputDir(d)) }
+    }
 }

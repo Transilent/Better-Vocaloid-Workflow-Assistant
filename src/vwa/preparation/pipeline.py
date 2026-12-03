@@ -1439,7 +1439,8 @@ def main():
     parser.add_argument("--midi-steps", type=int, choices=(8, 16, 32), default=16)
     parser.add_argument('--bpm', type=float, help='Constant export tempo, 20–400 BPM; omitted: 120 BPM time reference')
     parser.add_argument('--midi-backend',choices=(DEFAULT_MIDI_BACKEND,),default=DEFAULT_MIDI_BACKEND)
-    parser.add_argument('--project-formats',nargs='+',choices=('ustx','vsqx','svp'),default=[])
+    from vwa.formats.project_io import PROJECT_FORMATS
+    parser.add_argument('--project-formats',nargs='+',choices=PROJECT_FORMATS,default=[])
     audio_export = parser.add_mutually_exclusive_group()
     audio_export.add_argument('--audio-formats',nargs='+',choices=('wav','flac','mp3','ogg'),default=['wav'])
     audio_export.add_argument('--no-audio-export',action='store_true',help='Keep internal WAV stems without selecting audio exports')

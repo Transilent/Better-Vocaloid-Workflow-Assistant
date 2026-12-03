@@ -25,6 +25,7 @@ Rectangle {
     readonly property var layers: ["pitch", "timing", "gain"]
     readonly property var actions: [t("自动修正音高"), t("自动对齐节奏"), t("自动均衡力度")]
     readonly property var issues: (view.issues || []).filter(row => row.kind === layers[currentLayer])
+    readonly property int processTrackCount: inspectAll ? (view.vocals || 0) : (view.take.role === "vocal" ? 1 : 0)
     readonly property var editedTrack: controller.tracks.find(row => row.id === settingsTrack) || ({})
     readonly property bool shortcutReady: {
         const focus = Window.activeFocusItem
@@ -106,7 +107,7 @@ Rectangle {
         required property string key
         theme: page.theme; Layout.fillWidth: true; compact: true
         value: page.studio[key]
-        helpText: page.t(({pitch:"控制音高向目标音靠近多少。", smooth:"让音符之间的过渡更平滑。",
+        helpText: page.t(({pitch:"控制音高向目标音靠近多少。", smooth:"控制长音内缓慢偏移的修正量，0% 保留原漂移。",
             timing:"控制录音向参考拍点靠近多少。", gainTarget:"选择希望人声靠近的响度。",
             gainSmooth:"让响度改变自然衔接。"})[key] || fieldLabel)
         onMoved: page.controller.setStudioAmount(key, value)
@@ -200,6 +201,13 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                Tool {
+                    objectName: "chorusOpenExport"
+                    visible: !!page.view.export
+                    glyph: "folder"
+                    text: page.t("打开导出目录")
+                    onClicked: page.controller.openExport()
+                }
                 Action {
                     objectName: "chorusSendMixdown"
                     text: page.t("送入混音"); trailingGlyph: "arrow_right"
@@ -328,6 +336,14 @@ Rectangle {
                                 onClicked: page.chooseTool(index)
                             }
                         }
+                        Tool {
+                            objectName: "chorusSplitAtPlayhead"
+                            visible: page.currentLayer === 0
+                            text: page.t("播放头拆分")
+                            enabled: page.canProcess && page.controller.canSplitAtPlayhead
+                            helpText: page.t("在当前播放头位置将所选人声音符一分为二。")
+                            onClicked: page.controller.splitSelectedNoteAtPlayhead()
+                        }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
                             text: page.t("吸附"); trailingGlyph: "chevron_down"
@@ -374,6 +390,22 @@ Rectangle {
                                     }
                                 }
                                 MenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
+                                MenuSeparator {}
+                                MenuItem {
+                                    text: page.t("自动对齐参考谱")
+                                    enabled: !!page.view.score && page.canProcess
+                                    onTriggered: page.controller.autoAlignScore()
+                                }
+                                MenuItem {
+                                    text: page.t("按参考谱修音高")
+                                    enabled: !!page.view.score && page.canProcess
+                                    onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "pitch")
+                                }
+                                MenuItem {
+                                    text: page.t("按参考谱修音高与节奏")
+                                    enabled: !!page.view.score && page.canProcess
+                                    onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "both")
+                                }
                             }
                         }
                         Tool {
@@ -436,7 +468,8 @@ Rectangle {
                     transportEnabled: page.shortcutReady && activeFocus
                     renderPianoGrid: false
                     timeInset: 58
-                    timeStart: page.view.viewFirst; timeSpan: page.view.viewSpan
+                    timeStart: page.controller && page.controller.viewFirst !== undefined ? page.controller.viewFirst : page.view.viewFirst
+                    timeSpan: page.controller && page.controller.viewSpan !== undefined ? page.controller.viewSpan : page.view.viewSpan
                     timeLimit: page.view.last; timeOrigin: page.view.first
                     snapDivision: page.snapDivision
                     bpm: page.studio.tempo
@@ -551,8 +584,8 @@ Rectangle {
                     leadingInset: page.currentLayer === 1 ? 110 : 58
                     timelineStart: page.view.first
                     timelineDuration: page.view.last - page.view.first
-                    viewportStart: page.view.viewFirst
-                    viewportSpan: page.view.viewSpan
+                    viewportStart: page.controller && page.controller.viewFirst !== undefined ? page.controller.viewFirst : page.view.viewFirst
+                    viewportSpan: page.controller && page.controller.viewSpan !== undefined ? page.controller.viewSpan : page.view.viewSpan
                     playheadPosition: page.controller.position
                     onViewportRequested: (start, span) => page.controller.viewport(start, span)
                 }
@@ -589,7 +622,7 @@ Rectangle {
                             }
                             Amount {
                                 visible: page.currentLayer === 0
-                                key: "smooth"; fieldLabel: page.t("过渡平滑")
+                                key: "smooth"; fieldLabel: page.t("漂移修正")
                                 from: 0; to: 100; stepSize: 1; resetValue: 50
                                 valueText: Math.round(value) + "%"
                             }
@@ -624,6 +657,70 @@ Rectangle {
                                 text: page.actions[page.currentLayer]
                                 enabled: page.canProcess && (page.inspectAll || page.view.take.role === "vocal")
                                 onClicked: page.controller.processStudio([page.layers[page.currentLayer]], page.inspectAll ? "all" : "track")
+                            }
+                            Small {
+                                objectName: "chorusProcessScope"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: page.processTrackCount > 0
+                                text: page.t("整曲 · {0} 条人声 · {1}–{2}").replace("{0}", page.processTrackCount)
+                                    .replace("{1}", page.clock(0)).replace("{2}", page.clock(page.view.last - page.view.first))
+                            }
+                            Small {
+                                objectName: "chorusProcessReference"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: page.processTrackCount > 0
+                                text: page.currentLayer === 2 ? page.t("以当前人声电平和均衡目标为依据。")
+                                    : page.currentLayer === 0 ? (page.view.score
+                                        ? page.t("优先匹配参考谱 {0}；无匹配谱轨时根据实唱音高修正。").replace("{0}", page.view.score)
+                                        : page.t("根据实唱音高修正。"))
+                                    : page.view.timingRefMode === "midi" ? page.t("节奏参考 {0}").replace("{0}", page.view.score)
+                                    : page.view.timingRefMode === "ensemble" ? page.t("以同组人声的中位时序对齐。")
+                                    : page.inspectAll ? page.t("按各轨绑定的参考人声或主唱对齐。")
+                                    : page.studio.timingReferenceName ? page.t("节奏参考 {0}").replace("{0}", page.studio.timingReferenceName)
+                                    : page.t("此轨没有可用的节奏参考。可先选择参考人声或导入参考谱。")
+                            }
+                            Small {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: page.issues.length > 0
+                                text: page.issues.length ? page.t(page.issues[0].reason) : ""
+                                color: page.theme.warning
+                            }
+                        }
+                        Section {
+                            objectName: "chorusScoreSection"
+                            visible: !!page.view.score && page.currentLayer < 2
+                            title: page.t("参考谱对齐与对谱修音")
+                            Small {
+                                Layout.fillWidth: true
+                                text: page.view.score || ""
+                            }
+                            UiSlider {
+                                objectName: "chorusScoreOffset"
+                                theme: page.theme; Layout.fillWidth: true; compact: true
+                                fieldLabel: page.t("参考谱偏移")
+                                from: -2000; to: 2000; stepSize: 10; resetValue: 0
+                                value: Math.round((page.view.scoreOffset || 0) * 1000)
+                                valueText: (value >= 0 ? "+" : "") + Math.round(value) + " ms"
+                                enabled: !page.view.busy
+                                helpText: page.t("微调参考谱与人声的时间偏移。")
+                                onMoved: page.controller.offsetScore(value / 1000.0)
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Action {
+                                    objectName: "chorusAutoAlignScore"
+                                    Layout.fillWidth: true
+                                    text: page.t("自动对齐")
+                                    enabled: page.canProcess
+                                    onClicked: page.controller.autoAlignScore()
+                                }
+                                Action {
+                                    objectName: "chorusAutoTuneScore"
+                                    Layout.fillWidth: true
+                                    text: page.t("对谱修音")
+                                    enabled: page.canProcess
+                                    onClicked: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", page.currentLayer === 1 ? "timing" : "pitch")
+                                }
                             }
                         }
                         Section {
@@ -663,6 +760,20 @@ Rectangle {
                         Section {
                             visible: page.currentLayer === 1
                             title: page.t("手动对齐与选区拼轨")
+                            UiComboBox {
+                                objectName: "chorusTimingRefMode"
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("节奏对齐参考")
+                                model: [
+                                    {label: page.t("自动选择"), value: ""},
+                                    {label: page.t("对照参考谱"), value: "midi"},
+                                    {label: page.t("对照主唱"), value: "lead"},
+                                    {label: page.t("合唱中位"), value: "ensemble"},
+                                ]
+                                currentIndex: Math.max(0, indexOfValue(page.studio.timingChoice || ""))
+                                enabled: !page.view.busy
+                                onActivated: page.controller.setTimingRefMode(currentValue)
+                            }
                             Action {
                                 Layout.fillWidth: true
                                 text: page.t("在播放头加锚点")
@@ -695,6 +806,20 @@ Rectangle {
                         Section {
                             visible: page.currentLayer !== 0
                             title: page.t("选区歌词")
+                            UiComboBox {
+                                objectName: "chorusEnsembleLanguage"
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("合唱语言")
+                                model: [
+                                    {label: page.t("自动"), value: ""},
+                                    {label: page.t("普通话"), value: "zh"},
+                                    {label: page.t("日语"), value: "ja"},
+                                    {label: page.t("英语"), value: "en"},
+                                ]
+                                currentIndex: Math.max(0, indexOfValue(page.view.ensembleLanguage || ""))
+                                enabled: !page.view.busy
+                                onActivated: page.controller.setEnsembleLanguage(currentValue)
+                            }
                             Small {
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
@@ -798,6 +923,10 @@ Rectangle {
                                                 || modelData.category === "large_shift" ? "偏调明显" : "音准待核对")
                                         }
                                         Small { Layout.fillWidth: true; text: modelData.shortTrack }
+                                        Small {
+                                            Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                            text: page.t(modelData.reason || "")
+                                        }
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Tool { text: page.t("定位"); onClicked: page.controller.focusStudioIssue(modelData.id) }
@@ -1063,24 +1192,19 @@ Rectangle {
         title: page.t("导入录音")
         nameFilters: [page.t("音频文件") + " (*.wav *.flac *.aiff *.aif *.mp3 *.ogg)"]
         fileMode: FileDialog.OpenFiles
-        onAccepted: page.controller.importAudio(page.importRole, selectedFiles)
+        onAccepted: { const role = page.importRole, files = Array.from(selectedFiles); Qt.callLater(() => page.controller.importAudio(role, files)) }
     }
     FileDialog {
         id: scorePicker
         title: page.t("导入参考 MIDI / 虚拟歌手工程")
-        nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vsqx *.acep)"]
-        onAccepted: page.controller.importScore(selectedFile)
+        nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vprx *.vsqx *.acep)"]
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.importScore(f)) }
     }
     FileDialog {
         id: projectOpen
         title: page.t("打开修音工程")
         nameFilters: ["VWA (*.vwachorus)"]
-        onAccepted: {
-            if (page.controller.dirty) {
-                replaceProject.file = selectedFile
-                replaceProject.open()
-            } else page.controller.openProject(selectedFile, false)
-        }
+        onAccepted: { const f = selectedFile; Qt.callLater(() => { if (page.controller.dirty) { replaceProject.file = f; replaceProject.open() } else page.controller.openProject(f, false) }) }
     }
     UiDialog {
         id: replaceProject
@@ -1098,11 +1222,11 @@ Rectangle {
         title: page.t("保存修音工程")
         defaultSuffix: "vwachorus"
         nameFilters: ["VWA (*.vwachorus)"]
-        onAccepted: page.controller.saveProject(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.saveProject(f)) }
     }
     FolderDialog {
         id: exportFolder
         title: page.t("选择修后分轨的保存目录")
-        onAccepted: page.controller.exportStudioStems(selectedFolder, page.exportAll)
+        onAccepted: { const d = selectedFolder, all = page.exportAll; Qt.callLater(() => page.controller.exportStudioStems(d, all)) }
     }
 }

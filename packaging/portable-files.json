@@ -50,6 +50,10 @@
       "source": "src/vwa/formats/vpr_adapter.py"
     },
     {
+      "file": "src/vwa/formats/vprx_adapter.py",
+      "source": "src/vwa/formats/vprx_adapter.py"
+    },
+    {
       "file": "src/vwa/formats/vsqx_adapter.py",
       "source": "src/vwa/formats/vsqx_adapter.py"
     },
@@ -928,6 +932,10 @@
     {
       "file": "src/vwa/tuning/style_authoring.py",
       "source": "src/vwa/tuning/style_authoring.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_measurement.py",
+      "source": "src/vwa/tuning/style_measurement.py"
     },
     {
       "file": "src/vwa/tuning/style_pitch.py",

@@ -265,7 +265,7 @@ def inspect_candidate_origin(project: Any, *, sha256: str | None = None) -> dict
         return _unverified(declared_sha, None, receipt_name,
                            "调用方提供的候选 SHA-256 格式无效。")
 
-    limit = MAX_VPR_PROJECT_BYTES if os.path.splitext(candidate)[1].casefold() == '.vpr' else MAX_PROJECT_BYTES
+    limit = MAX_VPR_PROJECT_BYTES if os.path.splitext(candidate)[1].casefold() in ('.vpr', '.vprx') else MAX_PROJECT_BYTES
     candidate_sha, issue = _hash_limited(candidate, limit)
     if issue is not None:
         return _unverified(declared_sha, None, receipt_name,

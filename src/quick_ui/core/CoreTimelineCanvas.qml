@@ -138,7 +138,7 @@ Item {
     function paintPianoGrid(ctx, gutter, right, top, bottom, high, low, rowHeight, yForPitch, activePitch) {
         if (rowHeight <= 0 || bottom <= top)
             return
-        const labels = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+        const labels = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
         const black = [false, true, false, true, false, false, true, false, true, false, true, false]
         ctx.save()
         ctx.beginPath()
@@ -183,9 +183,20 @@ Item {
 
     function forEachTimeMark(draw) {
         if (barMarks.length) {
-            for (const mark of barMarks)
+            const first = timeStart - 0.001
+            const last = timeStart + timeSpan + 0.001
+            let lo = 0, hi = barMarks.length
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1
+                if (barMarks[mid][0] < first) lo = mid + 1
+                else hi = mid
+            }
+            for (let i = lo; i < barMarks.length; ++i) {
+                const mark = barMarks[i]
+                if (mark[0] > last) break
                 draw(mark[0], mark[1],
                     mark[1] === 2 ? String(mark[2]) + (mark[3] ? "  " + mark[3] : "") : "")
+            }
             return
         }
         const desired = Math.max(.001, timeSpan) * 82 / timeWidth
@@ -259,6 +270,7 @@ Item {
     Canvas {
         id: piano
         objectName: "corePianoGrid"
+        renderTarget: Canvas.FramebufferObject
         anchors.fill: parent
         z: -1
         visible: timeline.renderPianoGrid
@@ -278,6 +290,7 @@ Item {
     Canvas {
         id: ruler
         objectName: "coreTimelineRuler"
+        renderTarget: Canvas.FramebufferObject
         z: 3
         visible: timeline.renderRuler
         width: timeline.width

@@ -12,6 +12,13 @@ namespace VwaOnlineInstaller
         [STAThread]
         public static int Main(string[] args)
         {
+            try
+            {
+                AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+                AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+            }
+            catch (Exception) { }
+
             string pinnedVersion = "";
             string manifestBase = "";
             string variant = "full";

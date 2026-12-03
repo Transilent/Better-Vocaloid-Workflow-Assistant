@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 import mido
 
@@ -210,7 +211,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
         ext_out = {row['id'] for row in cat['outputExtendedFormats']}
         readable = {row['id'] for row in cat['inputFormats']}
 
-        self.assertEqual(core_out, {'svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'mid'})
+        self.assertEqual(core_out, {'svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'mid'})
         self.assertEqual(lyrics_out, {'lrc', 'srt'})
         self.assertEqual(ext_out, {'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'})
         # ACEP is strictly high-fidelity read-only (ACE export uses UFData)
@@ -219,6 +220,32 @@ class ProjectConvertServiceTests(unittest.TestCase):
         # Importing service must never pull LibreSVIP or PySide6 into main process
         self.assertNotIn('libresvip', sys.modules)
         self.assertNotIn('PySide6', sys.modules)
+
+    def test_vprx_native_inspection_keeps_track_identity_and_timing(self):
+        from vwa.chorus.chorus_project import Score
+        from vwa.formats.project_io import read_source
+        from vwa.state.ui_state import classify_dropped_files
+
+        document = {
+            'version': {'major': 7, 'minor': 0, 'revision': 0},
+            'masterTrack': {'tempo': {'events': [{'pos': 0, 'value': 12000}]}},
+            'tracks': [{'type': 0, 'name': 'Lead', 'voice': {'compID': 'fixture', 'langID': 4},
+                        'parts': [{'pos': 480, 'duration': 960,
+                                   'notes': [{'pos': 480, 'duration': 480, 'number': 61, 'lyric': '青',
+                                              'directPitches': [{'pos': 1, 'value': 5}, {'pos': 240, 'value': 17}]}]}]}],
+        }
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            path = Path(tmp) / 'sample.vprx'
+            with ZipFile(path, 'w') as archive:
+                archive.writestr('Project/sequence.json', json.dumps(document))
+            self.assertEqual(svc.detect_format(path), 'vprx')
+            info = svc.inspect_project_file(path)
+            self.assertEqual(info['totalNotes'], 1)
+            self.assertTrue(info['tracks'][0]['hasPitch'])
+            self.assertEqual(read_source(path).data, document)
+            note = Score.read(path).lanes[0].notes[0]
+            self.assertEqual((note.start, note.end, note.pitch, note.lyric), (1., 1.5, 61, '青'))
+            self.assertEqual(classify_dropped_files([path])['category'], 'vocal_project')
 
     def test_native_inspection_svp_sv2_ufdata_and_midi(self):
         with tempfile.TemporaryDirectory(prefix='vwa-conv-l0-') as tmp:

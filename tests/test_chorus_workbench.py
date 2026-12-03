@@ -14,10 +14,10 @@ import soundfile as sf
 import soxr
 
 from vwa.chorus.chorus_analysis import Features, Suggestion, apply_suggestions, feature_track, proposals
-from vwa.chorus.chorus_audio import export_delivery, export_stems, monitor_tracks, render_key, render_track
+from vwa.chorus.chorus_audio import balance_vocal_level, export_delivery, export_stems, level_project, monitor_tracks, render_key, render_track
 from vwa.chorus.chorus_gain import apply_syllables, clear_syllables, gain_time, suggest_syllables, take_spans
 from vwa.chorus.chorus_pitch_dsp import preserve_low_transients
-from vwa.chorus.chorus_precision import (fit_timing, mark_note_edges, merge_speech_drafts, move_anchor, note_anchors, phone_anchors,
+from vwa.chorus.chorus_precision import (AMBIGUOUS_PHONES, fit_timing, mark_note_edges, merge_speech_drafts, move_anchor, note_anchors, phone_anchors,
                               phoneme_cache, pitch_from_stroke, reference_pitch, update_phrase)
 from vwa.chorus.chorus_project import SYLLABLE_GAIN, ChorusProject, Edit, Lyric, Phrase, Recording, Score
 from vwa.chorus.chorus_speech import SpeechClip, same_text
@@ -188,6 +188,138 @@ def check_precision(root, project, guide, take):
              clips[1].key: {'route': 'hubertfa', 'phones': phones}}
     assert not phone_anchors(clips, mixed)[1]
     print('PASS: TiFA preserves cached anchors and never uses partial evidence to time a pair')
+
+
+def check_ambiguous_phone_alignment(guide, take):
+    from vwa.chorus.chorus_ensemble import ensemble_timing
+
+    check = lambda: None
+    progress = lambda *_: None
+    line = Lyric('', 'あああああ', 'ja', True)
+    phrase = Phrase(.8, 2.45, 'Repeated vowels', lyrics=(line,), reference=guide.id)
+    project = replace(ChorusProject.fresh().add((guide, take)), phrases=(phrase,))
+    features = {track.id: feature_track(track, check) for track in (guide, take)}
+    reference = [('a', time, time + .10) for time in (1., 1.28, 1.56, 1.84, 2.12)]
+
+    def evidence(pairs, *_):
+        found = {}
+        for pair in pairs:
+            if not pair:
+                continue
+            rows = {}
+            for clip in pair:
+                origin = clip.track.offset + clip.frames[0] / clip.track.rate
+                phones = reference if clip.track.id == guide.id else reference[1:]
+                rows[clip.key] = {'route': 'TiFA', 'phones': [(p, a - origin, b - origin) for p, a, b in phones]}
+            found[tuple(clip.key for clip in pair)] = rows
+        return found, ''
+
+    clips = (SpeechClip(guide, 0., 3., 'ja'), SpeechClip(take, 0., 3., 'ja'))
+    assert phone_anchors(clips, evidence((clips,))[0][tuple(clip.key for clip in clips)]) == (AMBIGUOUS_PHONES, ())
+    consistent = {clip.key: {'route': 'TiFA', 'phones': [(p, a + delay, b + delay) for p, a, b in reference]}
+                  for clip, delay in zip(clips, (0., .12))}
+    route, anchors = phone_anchors(clips, consistent)
+    fit = fit_timing(anchors, .65, 2.60, 1., .60, quiet=lambda *_: True)
+    assert route == 'TiFA' and abs(fit.movement + .12) < .001 and not fit.review
+
+    with patch('vwa.chorus.chorus_analysis.phoneme_cache', side_effect=evidence), \
+         patch('vwa.chorus.chorus_ensemble.phoneme_cache', side_effect=evidence):
+        _, single = proposals(project, (take,), (.8, 2.45), 'timing', 1., .60, features, {}, check, progress,
+                              speech=({}, None))
+        _, ensemble = ensemble_timing(project, (take,), (.8, 2.45), features,
+                                      {guide.id: guide, take.id: take}, 'ja', 1., .60, ({}, None), check, progress)
+    for suggestions in (single, ensemble):
+        row, = suggestions
+        assert row.review and not row.can_apply and '多个可能对应' in row.detail, suggestions
+        assert apply_suggestions(project, suggestions) == project
+    print('PASS: competing repeated phones require review in both timing routes; known translation remains usable')
+
+
+def check_mapped_phrase_level(root):
+    rate = 16000
+    clock = np.arange(rate * 2) / rate
+    samples = (.035 * np.sin(2 * np.pi * 240 * clock)).astype(np.float32)
+    samples[round(.84 * rate)] = .93
+    path = root / 'phrase-gain.wav'
+    sf.write(path, samples, rate, subtype='FLOAT')
+    take = Recording.read(path)
+    phrase = Phrase(1.07, 1.62)
+    clean = replace(ChorusProject.fresh().add((take,)), phrases=(phrase,))
+    timing = Edit(take.id, 'timing', 1., 1.80, .4)
+    project = replace(clean, edits=(timing,))
+    apply = lambda p: level_project(p, (take,), -18., 20., lambda: None, lambda *_: None)
+    leveled = apply(project)
+    edit, = leveled.edits_for(take.id, 'gain')
+    assert .40 < edit.value < .50
+    assert apply(leveled) == leveled
+    rendered = render_track(leveled, take, 'processed')
+    assert .97 <= np.max(np.abs(rendered)) <= .980001
+    dry_timing = render_track(project, take, 'timing')
+    np.testing.assert_array_equal(rendered[:round(1.07 * rate)], dry_timing[:round(1.07 * rate)])
+
+    old_gain, = apply(clean).edits_for(take.id, 'gain')
+    assert old_gain.value == 6.
+    moved_after_gain = replace(clean, edits=(timing, old_gain))
+    assert np.max(np.abs(render_track(moved_after_gain, take, 'processed'))) <= .980001
+    manual_gain = replace(old_gain, manual=True)
+    manual = replace(project, edits=(timing, manual_gain))
+    assert apply(manual) == manual
+    same = np.column_stack((samples, samples))
+    opposed = np.column_stack((samples, -samples))
+    balanced, both = balance_vocal_level(same)
+    antiphase, opposite = balance_vocal_level(opposed)
+    assert both == opposite
+    np.testing.assert_array_equal(balanced[:, 0], antiphase[:, 0])
+    np.testing.assert_array_equal(balanced[:, 1], -antiphase[:, 1])
+    print('PASS: phrase gain uses rendered headroom, rechecks stale boosts and preserves manual gain and stereo polarity')
+
+
+def check_note_evidence_and_candidates(take):
+    from vwa.chorus.chorus_analysis import _build_natural_pitch_curve
+    from vwa.chorus.chorus_notes import VocalNote, describe_note_pitch, segment_vocal_notes
+    from vwa.chorus.chorus_project import ScoreNote
+    from vwa.chorus.chorus_score_match import match_vocal_to_score
+
+    step = .01
+    pitch = np.full(130, 64.18, dtype=np.float32)
+    pitch[55:58] = np.nan
+    energy = np.full(len(pitch), .12)
+    assert len(segment_vocal_notes(pitch, step, energy=energy)) == 1
+    energy[55:58] = .015
+    left, right = segment_vocal_notes(pitch, step, energy=energy)
+    assert right.rearticulated and not right.linked_prev and not left.linked_next
+    assert abs(right.start - .58) < .01 and abs(left.center_midi - right.center_midi) < .01
+    pitch[55:58] = 64.18
+    first, second = segment_vocal_notes(pitch, step, energy=energy)
+    assert second.rearticulated and abs(first.end - .57) <= .011
+
+    stable = VocalNote(.15, .58, 60.50, 60.49, 60.51)
+    first, second = (ScoreNote(.14, .59, 60, 'a'), ScoreNote(.15, .58, 61, 'a'))
+    match, = match_vocal_to_score((stable,), (first, second))
+    assert match.review and match.intent == 'ambiguous' and match.target_pitch is None
+    assert match.alternatives == (60, 61)
+    sole, = match_vocal_to_score((stable,), (first,))
+    assert sole.target_pitch == 60 and not sole.review
+
+    sparse = np.full(130, 60.22, dtype=np.float32)
+    sparse[np.arange(len(sparse)) % 6 >= 3] = np.nan
+    project = ChorusProject.fresh().add((take,))
+    _, rows = proposals(project, (take,), (.0, 1.30), 'pitch', 1., .60, {}, {take.id: (sparse, step)},
+                        lambda: None, lambda *_: None)
+    assert rows and all(row.review and not row.can_apply for row in rows)
+    assert apply_suggestions(project, rows) == project
+
+    seconds = np.arange(160) * step
+    delay = .65
+    envelope = np.clip((seconds - delay) / .10, 0., 1.)
+    varied = 64. + .35 * seconds + .24 * envelope * np.sin(2 * np.pi * 5.5 * (seconds - delay))
+    sustained = VocalNote(0., 1.6, 64.28, 64.02, 64.52)
+    report = describe_note_pitch(varied, step, sustained)
+    assert report['driftCents'] >= 35 and abs(report['vibrato']['rate'] - 5.5) <= .2, report
+    assert abs(report['vibrato']['depth'] - 24) <= 4 and abs(report['vibrato']['onsetMs'] - 650) <= 80, report
+    assert not _build_natural_pitch_curve(varied, step, sustained, 20., 1., drift_strength=0.)
+    assert _build_natural_pitch_curve(varied, step, sustained, 20., 1., drift_strength=.55)
+    print('PASS: acoustic reattack, dropout continuity, separate pitch evidence and ambiguous target protection')
 
 
 def check_translation_first(root):
@@ -662,7 +794,10 @@ def main():
         assert Recording.read(target_path).sha == take.sha
         print('PASS: tempo-aware independent voice target, known offset, region undo, mixed-rate render and stem exactness')
         check_precision(root, project, guide, take)
+        check_ambiguous_phone_alignment(guide, take)
         check_syllable_gain(root)
+        check_mapped_phrase_level(root)
+        check_note_evidence_and_candidates(take)
         check_translation_first(root)
         check_ensemble(root, guide, take)
         clock = np.arange(16000) / 16000

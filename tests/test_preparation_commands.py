@@ -90,9 +90,10 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     assert set(lead_request['imported_stems']) == {'lead'}
     assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
 
+    from vwa.preparation.preparation_commands import default_separator_model
     with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
         defaults = restore_draft_settings(lead_only.draft)
-        assert defaults.separator_model == 'roformer' and defaults.view['project_formats'] == ['ustx', 'svp']
+        assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['ustx', 'svp']
 
     token_a, token_b = 'a' * 32, 'b' * 32
     (job / f'.cancel-{token_a}.flag').touch()

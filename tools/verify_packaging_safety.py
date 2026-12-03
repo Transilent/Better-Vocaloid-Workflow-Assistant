@@ -61,8 +61,8 @@ SHA256 = re.compile(r'[a-f0-9]{64}', re.I)
 MODEL_FILES = {
     'separation': (('UVR-MDX-NET-Inst_HQ_3.onnx', 'mdx-model-data.json'),
                    ('UVR_MDXNET_KARA_2.onnx', 'mdx-model-data.json')),
-    'japanese': (('model.onnx', 'model.meta.json', 'phoneme_vocab.json', 'README.md'),
-                 ('model.onnx', 'lexicon.txz', 'LICENSE', 'THIRD_PARTY_NOTICES.md')),
+    'japanese': (('model.onnx', 'model.meta.json', 'phoneme_vocab.json', 'README.md'),),
+    'kashi_g2p': (('model.onnx', 'lexicon.txz', 'LICENSE', 'THIRD_PARTY_NOTICES.md'),),
     'alignment': (('model.onnx', 'prepare.onnx', 'score.onnx', 'select.onnx', 'spectrogram.onnx',
                    'config.json', 'vocabulary.json', 'SOURCE.json', 'UPSTREAM-CODE-LICENSE',
                    'assets/LstmG2p-Eng/decoder.onnx', 'assets/LstmG2p-Eng/encoder.onnx',
@@ -339,7 +339,7 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
             require_names([notice], mappings, 'Third-party notices')
             content = safe_path(root, mappings[notice]['source']).read_text(encoding='utf-8')
             require_names(NOTICE_TERMS, {term for term in NOTICE_TERMS if term in content}, notice)
-        for group in ('alignment', 'japanese'):
+        for group in ('alignment', 'kashi_g2p', 'japanese'):
             for name in declared_models[group]:
                 if name.startswith(V2) and WEIGHT.search(name) and not str(deps[name].get('source', '')).startswith('https://'):
                     raise ValueError(f'Missing upstream model provenance: {name}')
@@ -353,7 +353,7 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
                     or group is None and name.startswith(V2 + 'models/')
                     or WEIGHT.search(name) and group is None and name not in RUNTIME_MODEL_EXAMPLES):
                 raise ValueError(f'Unapproved model asset: {name}')
-        expected_groups = {'core': set(), 'jpn': set(MODEL_FILES) - {'chinese'}, 'full': set(MODEL_FILES)}
+        expected_groups = {'core': {'kashi_g2p', 'alignment'}, 'jpn': set(MODEL_FILES) - {'chinese'}, 'full': set(MODEL_FILES)}
         if set(rules['portable_variants']) != set(expected_groups):
             raise ValueError('Unexpected portable tier names')
         for variant, groups in expected_groups.items():

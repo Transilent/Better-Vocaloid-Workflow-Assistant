@@ -1036,6 +1036,8 @@ class VocalBus:
         reduction_audio = None
         before_eq = numpy.zeros_like(vocal_block) if capture_telemetry else None
         after_eq = numpy.zeros_like(vocal_block) if capture_telemetry else None
+        backing_before_eq = numpy.zeros_like(backing_block) if capture_telemetry else None
+        backing_after_eq = numpy.zeros_like(backing_block) if capture_telemetry else None
         track_telemetry = ([
             {
                 "role": "vocal",
@@ -1098,11 +1100,16 @@ class VocalBus:
                 meter["right_dbfs"] = _peak_dbfs(track_block[:, 1], numpy)
                 if is_vocal:
                     before_eq += track_block
+                else:
+                    backing_before_eq += track_block
             if eq is not None:
                 track_block = _process_exact(eq, track_block, self.sample_rate, self._first, numpy,
                                              allow_terminal_padding=allow_terminal_padding)
-            if capture_telemetry and is_vocal:
-                after_eq += track_block
+            if capture_telemetry:
+                if is_vocal:
+                    after_eq += track_block
+                else:
+                    backing_after_eq += track_block
             if gate is not None:
                 threshold, envelope = gate
                 target = numpy.max(numpy.abs(track_block), axis=1) >= threshold
@@ -1154,7 +1161,10 @@ class VocalBus:
                 self._spectrum = _LiveSpectrumAnalyzer(
                     self.sample_rate, self.channels, numpy
                 )
-            self._spectrum.feed(start, before_eq, after_eq)
+            spec_before, spec_after = before_eq, after_eq
+            if not numpy.any(spec_before) and numpy.any(backing_before_eq):
+                spec_before, spec_after = backing_before_eq, backing_after_eq
+            self._spectrum.feed(start, spec_before, spec_after)
 
         mixed = numpy.add(vocal, backing_block, dtype=numpy.float32)
         if not settings.bypass_processing:

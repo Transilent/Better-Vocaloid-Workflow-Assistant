@@ -334,8 +334,6 @@ def resolve_task_sources(job: Any, artifacts: Any) -> tuple[Path, list[dict[str,
             raise ValueError('任务分轨缺少完整产物身份。')
         by_relative[relative] = {'path': str(path), 'artifact': identity}
     backing = by_relative.get('audio/instrumental.wav')
-    if backing is None:
-        raise ValueError('任务缺少已核验的 audio/instrumental.wav。')
     request_config = json.loads((job_path / 'request.json').read_text(encoding='utf-8'))
     if not isinstance(request_config, dict):
         raise ValueError('任务 request.json 必须是对象。')
@@ -359,8 +357,9 @@ def resolve_task_sources(job: Any, artifacts: Any) -> tuple[Path, list[dict[str,
         item = by_relative[name]
         sources.append({'id': f'vocal-{index + 1}', 'label': label,
                         'path': item['path'], 'artifact': item['artifact']})
-    sources.append({'id': 'instrumental', 'label': '伴奏',
-                    'path': backing['path'], 'artifact': backing['artifact']})
+    if backing is not None:
+        sources.append({'id': 'instrumental', 'label': '伴奏',
+                        'path': backing['path'], 'artifact': backing['artifact']})
     return job_path, sources
 
 

@@ -2,10 +2,11 @@
 from dataclasses import dataclass, replace
 import numpy as np
 
-from vwa.chorus.chorus_notes import (FRAME, Suggestion, _pitch_runs, _project_slice, _runs, quiet_timing,
-                          timing_suggestion, valley_timing)
+from vwa.chorus.chorus_notes import (FRAME, Suggestion, _pitch_runs, _project_slice, _runs, note_slow_pitch, quiet_timing,
+                          timing_suggestion, valley_timing, voiced_pitch_fraction)
 from vwa.chorus.chorus_project import Edit, Phrase
-from vwa.chorus.chorus_precision import (analysis_phrases, fit_timing, fit_translation, note_anchors, phone_anchors,
+from vwa.chorus.chorus_precision import (AMBIGUOUS_PHONES, PHONE_AMBIGUITY_NOTICE, analysis_phrases,
+                              fit_timing, fit_translation, note_anchors, phone_anchors,
                               phone_requests, phoneme_cache)
 from vwa.app.i18n import tr
 from vwa.analysis.vocal_analyzer import analyze
@@ -157,8 +158,12 @@ def _timing_candidates(project, targets, selection, strength, radius, features, 
     for track, ref, phrase, movement, detail, review, clips in pending:
         check()
         evidence = facts.get(tuple(clip.key for clip in clips), {})
-        route, anchors = phone_anchors(clips, evidence)
+        route, anchors = phone_anchors(clips, evidence, radius=radius)
         first, last = max(selection[0], phrase.start), min(selection[1], phrase.end)
+        if route == AMBIGUOUS_PHONES:
+            generated.append(Suggestion(track.id, 'timing', first, last, None, tr(PHONE_AMBIGUITY_NOTICE),
+                                        review=True, route='需核对', category='timing_review', severity='medium'))
+            continue
         quiet = quiet_timing(track, features[track.id])
         snap = valley_timing(track, features[track.id])
         fit = fit_timing(anchors, first, last, strength, radius, quiet, snap=snap)
@@ -167,7 +172,8 @@ def _timing_candidates(project, targets, selection, strength, radius, features, 
                 if item.id not in note_runs:
                     note_runs[item.id] = tuple(
                         (item.offset + a, item.offset + b, pitch)
-                        for a, b, pitch in _pitch_runs(*curves[item.id], note_edits=project.note_edits_for(item.id))
+                        for a, b, pitch in _pitch_runs(*curves[item.id], note_edits=project.note_edits_for(item.id),
+                                                      energy=features[item.id].energy)
                     )
             notes = note_anchors(note_runs[ref.id], note_runs[track.id], phrase, movement)
             fit = fit_timing(notes, first, last, strength, radius, quiet, snap=snap)
@@ -313,32 +319,12 @@ def _build_natural_pitch_curve(midi, step, note, base_cents, pitch_strength, *, 
     `(t, shift_cents)` knot tuple in take seconds when slow internal pitch drift >= 28 cents.
     """
     dur = note.end - note.start
-    if dur < .22 or pitch_strength <= .05:
+    if pitch_strength <= .05 or drift_strength <= 0.:
         return ()
-    a = max(0, min(len(midi) - 1, round(note.start / step)))
-    b = max(a + 1, min(len(midi), round(note.end / step)))
-    if b - a < 12:
+    profile = note_slow_pitch(midi, step, note)
+    if profile is None:
         return ()
-    raw = midi[a:b].astype(np.float64, copy=True)
-    finite = np.isfinite(raw)
-    if np.count_nonzero(finite) < max(8, int(.65 * len(raw))):
-        return ()
-    idx = np.arange(len(raw))
-    if not np.all(finite):
-        raw = np.interp(idx, idx[finite], raw[finite])
-
-    # Separate slow pitch drift (<~1.8 Hz) from 4.5-7.5 Hz vibrato using a zero-phase
-    # Gaussian low-pass filter (sigma = 105 ms suppresses >=4.5 Hz vibrato by >96%).
-    sigma = max(1.5, .105 / step)
-    rad = max(2, int(round(2.5 * sigma)))
-    gx = np.arange(-rad, rad + 1, dtype=np.float64)
-    g = np.exp(-.5 * (gx / sigma) ** 2)
-    g /= g.sum()
-    dev = raw - note.center_midi
-    slow = np.convolve(np.pad(dev, rad, mode='edge'), g, mode='valid')
-
-    trim = min(max(2, round(.040 / step)), len(slow) // 4)
-    body = slow[trim:len(slow) - trim] if len(slow) > 2 * trim + 2 else slow
+    times, slow, body = profile
     drift_span_cents = float(np.ptp(body)) * 100.0
     if drift_span_cents < 28.0:
         return ()
@@ -346,7 +332,6 @@ def _build_natural_pitch_curve(midi, step, note, base_cents, pitch_strength, *, 
     # Center the slow drift around its body median so overall center stays exact.
     slow_centered = slow - float(np.median(body))
     # Taper drift correction smoothly at note onset/release (38 ms) to keep natural scoops/releases.
-    times = (a + idx) * step
     taper = min(.038, dur * .22)
     env = np.minimum(
         np.clip((times - note.start) / max(1e-4, taper), 0., 1.),
@@ -422,7 +407,8 @@ def _midi_timing_candidates(project, targets, selection, strength, radius, featu
             continue
         lane = shift_score_notes(raw_lanes[track.score_lane], offset=score.offset, octave_semitones=track.score_octave)
         midi_curve, step = curves[track.id]
-        vocal_notes = segment_vocal_notes(midi_curve, step, note_edits=project.note_edits_for(track.id))
+        vocal_notes = segment_vocal_notes(midi_curve, step, note_edits=project.note_edits_for(track.id),
+                                         energy=features[track.id].energy if track.id in features else None)
         feat = features.get(track.id)
         if feat is None:
             continue
@@ -603,7 +589,8 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
     if kind != 'timing':
         for track_id, (curve_midi, curve_step) in curves.items():
             vocal_notes_by_track[track_id] = segment_vocal_notes(
-                curve_midi, curve_step, note_edits=project.note_edits_for(track_id))
+                curve_midi, curve_step, note_edits=project.note_edits_for(track_id),
+                energy=features[track_id].energy if track_id in features else None)
     guide_track = project.reference()
     ensemble_scale = (
         _estimate_ensemble_scale(vocal_notes_by_track, guide_id=guide_track.id if guide_track else '')
@@ -672,6 +659,13 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
             for n_idx, (note, match) in enumerate(zip(in_range, matches)):
                 start, finish = max(begin, track.offset + note.start), min(end, track.offset + note.end)
                 dur = finish - start
+                if dur <= 0:
+                    continue
+                if match.intent == 'ambiguous' or voiced_pitch_fraction(midi, step, note) < .68:
+                    detail = (match.reason if match.intent == 'ambiguous' else '可用的音高帧不足，请试听并手动定音。')
+                    generated.append(Suggestion(track.id, 'pitch', start, finish, None, tr(detail),
+                                                True, True, category='match_review', severity='medium'))
+                    continue
                 local_scale = _local_score_scale(lane, start, finish, fallback=score_scale)
                 if match.intent == 'harmony':
                     # Harmony protection: keep intentional harmony intervals intact with gentle
@@ -790,6 +784,11 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                 if dur < (min_dur if not (note.linked_prev or note.linked_next) else .075):
                     continue
                 if _note_body_span(midi, step, note) > 2.20:
+                    continue
+                if voiced_pitch_fraction(midi, step, note) < .68:
+                    generated.append(Suggestion(track.id, 'pitch', start, finish, None,
+                                                tr('可用的音高帧不足，请试听并手动定音。'),
+                                                True, category='match_review', severity='medium'))
                     continue
                 target = _scale_aware_target(note.center_midi, dur, ensemble_scale)
                 cents = (target - note.center_midi) * 100.

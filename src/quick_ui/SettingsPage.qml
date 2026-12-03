@@ -403,9 +403,27 @@ Rectangle {
                 }
                 Setting { title: page.t("启动时自动检查更新"); action: Check { key: "check_for_updates"; Accessible.name: page.t("启动时自动检查更新") } }
                 Setting {
+                    title: page.t("自动静默下载小体积更新")
+                    detail: page.t("小于 150 MB 的程序更新会在后台低优先级自动下载（支持断点续传），下次启动时提示安装。")
+                    action: Check { objectName: "autoDownloadUpdatesCheck"; key: "auto_download_updates"; Accessible.name: page.t("自动静默下载小体积更新") }
+                }
+                Setting {
                     title: page.t("更新频道")
                     detail: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
-                    action: Choice { key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
+                    action: Choice { objectName: "updateChannelChoice"; key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
+                }
+                Hint {
+                    visible: page.update.silent_download_state === "downloading" || page.update.silent_download_state === "paused"
+                    text: page.update.silent_download_state === "paused"
+                        ? page.t("后台静默更新已避让当前任务暂停，空闲后自动断点续传。")
+                        : page.t("正在后台静默下载更新（支持断点续传）…")
+                }
+                UiProgressBar {
+                    Layout.fillWidth: true; Layout.margins: 12
+                    theme: page.theme
+                    visible: page.update.silent_download_state === "downloading"
+                    indeterminate: !page.update.silent_download_total
+                    value: page.update.silent_download_total ? page.update.silent_download_done / page.update.silent_download_total : 0
                 }
                 Hint { visible: !!page.update.message; text: String(page.update.message || "") }
                 UiProgressBar {
@@ -419,8 +437,8 @@ Rectangle {
                 RowLayout {
                     Layout.margins: 12
                     visible: download.visible || applyUpdate.visible || release.visible || cancel.visible
-                    Action { id: download; visible: !!page.update.can_update && !page.update.apply_ready && page.update.update_state !== "downloading"; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
-                    Action { id: applyUpdate; visible: !!page.update.apply_ready; enabled: !page.controller.workBusy; text: page.t("安装更新"); onClicked: page.controller.applyUpdate() }
+                    Action { id: download; visible: !!page.update.can_update && !page.update.apply_ready && page.update.update_state !== "downloading" && page.update.silent_download_state !== "downloading"; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
+                    Action { id: applyUpdate; visible: !!page.update.apply_ready; enabled: !page.controller.workBusy; text: page.t("立即重启并安装"); onClicked: page.controller.applyUpdate() }
                     Action { id: release; visible: !!page.update.can_full_migrate; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
                     Action { id: cancel; visible: page.update.update_state === "downloading" && !!page.update.can_cancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
                 }
@@ -461,11 +479,11 @@ Rectangle {
     FolderDialog {
         id: migrationFolder
         title: page.t("选择旧版 VWA 目录")
-        onAccepted: page.controller.startFullMigration(selectedFolder)
+        onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.startFullMigration(d)) }
     }
 
-    FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: page.controller.chooseOutput(selectedFolder) }
-    FolderDialog { id: registerJobDialog; title: page.t("登记已有工程目录"); onAccepted: page.controller.registerJobFolder(selectedFolder) }
+    FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
+    FolderDialog { id: registerJobDialog; title: page.t("登记已有工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) } }
     UiDialog {
         id: cleanDialog
         theme: page.theme

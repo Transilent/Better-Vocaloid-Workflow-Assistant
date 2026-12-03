@@ -115,7 +115,7 @@ RECENT_SCHEMA = 'vwa-recent-items/1'
 MAX_RECENT_ITEMS = 8
 
 CHORUS_EXTS = frozenset({'.vwachorus'})
-VOCAL_PROJECT_EXTS = frozenset({'.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.ufdata'})
+VOCAL_PROJECT_EXTS = frozenset({'.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'})
 EXTENDED_PROJECT_EXTS = frozenset({'.ust', '.svip', '.ccs', '.ds', '.dspx', '.musicxml'})
 MIDI_EXTS = frozenset({'.mid', '.midi'})
 AUDIO_EXTS = frozenset({'.wav', '.flac', '.mp3', '.ogg', '.opus', '.m4a', '.aac', '.aif', '.aiff'})

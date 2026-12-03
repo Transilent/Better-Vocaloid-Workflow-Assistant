@@ -33,6 +33,7 @@ from vwa.tuning.preset_documents import (
     read_regular_bytes,
     validate_document,
 )
+from vwa.tuning.style_patch import read_style_sources
 
 
 INDEX_FORMAT = "vwa.preset-library"
@@ -1226,6 +1227,7 @@ class PresetStore:
                 document,
                 name=None,
                 expected_revision=expected_revision,
+                style_sources=read_style_sources(raw),
             )
             result["source_sha256"] = actual_sha256
             result["copied"] = True
@@ -1263,6 +1265,7 @@ class PresetStore:
         *,
         name: str | None,
         expected_revision: str | None,
+        style_sources: list | None = None,
     ) -> dict[str, Any]:
         """Install a detached validated document through the common copy path."""
         if name is not None and (
@@ -1278,7 +1281,7 @@ class PresetStore:
                 metadata["name"] = name.strip()
                 copied["metadata"] = metadata
             try:
-                raw = encode_document(copied, allow_builtin=False, style_patch=True)
+                raw = encode_document(copied, allow_builtin=False, style_patch=True, style_sources=style_sources)
                 document = decode_document(raw, allow_builtin=False)
             except PresetError as error:
                 raise _failure(
@@ -1308,11 +1311,12 @@ class PresetStore:
         name: str,
         expected_revision: str | None,
     ) -> dict[str, Any]:
-        source_document = self.get_document(identifier, version)
+        source = self.get_snapshot(identifier, version)
         return self._copy_validated_document(
-            source_document,
+            source['document'],
             name=name,
             expected_revision=expected_revision,
+            style_sources=read_style_sources(source['raw']),
         )
 
 

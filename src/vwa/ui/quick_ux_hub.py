@@ -153,6 +153,12 @@ class QuickUxHub(QObject):
         return {identity: [self._shortcut_overrides[identity]] if identity in self._shortcut_overrides else keys
                 for identity, keys in _SHORTCUT_DEFAULTS.items()}
 
+    @Property('QVariantMap', notify=shortcutsChanged)
+    def mixNavigationKeys(self):
+        keys = self.shortcutKeys
+        in_use = {key for identity in _SHORTCUTS['混音'] for key in keys[identity]}
+        return {identity: [key for key in keys[identity] if key not in in_use] for identity in _NAV_WITH_MIX_TABS}
+
     @Property('QVariantList', notify=shortcutsChanged)
     def shortcutGroups(self):
         keys = self.shortcutKeys
@@ -325,10 +331,10 @@ class QuickUxHub(QObject):
                 self._bridge.navigate('chorus')
                 self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
                 return
-            self._bridge.navigate('chorus')
+            self._bridge.navigate('chorus', skip_song_apply=True)
             chorus.openProject(url, False)
         elif k == 'tuning':
-            self._bridge.navigate('tuning')
+            self._bridge.navigate('tuning', skip_song_apply=True)
             self._bridge._tuning.chooseProject(url)
         elif k == 'project_convert':
             conv = self._bridge._converter
@@ -336,16 +342,16 @@ class QuickUxHub(QObject):
                 self._bridge.navigate('project_convert')
                 self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
                 return
-            self._bridge.navigate('project_convert')
+            self._bridge.navigate('project_convert', skip_song_apply=True)
             conv.loadSource(url)
         elif k == 'mixdown':
-            self._bridge.navigate('audio_mixdown')
+            self._bridge.navigate('audio_mixdown', skip_song_apply=True)
             self._bridge._mixdown.chooseSource('vocal-1', url)
         elif k == 'video':
-            self._bridge.navigate('video_mixdown')
+            self._bridge.navigate('video_mixdown', skip_song_apply=True)
             self._bridge.delivery.pick('video_path', url)
         else:
-            self._bridge.navigate('processing')
+            self._bridge.navigate('processing', skip_song_apply=True)
             self._bridge.chooseMusic(url)
         self._bridge.pushToast(f'已打开：{Path(local).name}', 'info')
 
@@ -407,7 +413,7 @@ class QuickUxHub(QObject):
                 self._bridge.navigate('chorus')
                 self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
                 return
-            self._bridge.navigate('chorus')
+            self._bridge.navigate('chorus', skip_song_apply=True)
             chorus.openProject(first_url, False)
             self.recordRecent(clean[0], 'chorus')
         elif tid == 'chorus_audio':
@@ -416,7 +422,7 @@ class QuickUxHub(QObject):
                 self._bridge.navigate('chorus')
                 self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
                 return
-            self._bridge.navigate('chorus')
+            self._bridge.navigate('chorus', skip_song_apply=True)
             chorus.importAudio('vocal', [QUrl.fromLocalFile(p) for p in clean])
         elif tid == 'chorus_audio_and_score':
             chorus = self._bridge._chorus
@@ -426,7 +432,7 @@ class QuickUxHub(QObject):
                 return
             audio_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.AUDIO_EXTS]
             midi_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.MIDI_EXTS]
-            self._bridge.navigate('chorus')
+            self._bridge.navigate('chorus', skip_song_apply=True)
             self._import_chorus_audio_and_score(audio_paths, midi_paths[0] if midi_paths else '')
         elif tid == 'chorus_score':
             chorus = self._bridge._chorus
@@ -438,10 +444,10 @@ class QuickUxHub(QObject):
                 (p for p in clean if Path(p).suffix.lower() in (recent_items.MIDI_EXTS | recent_items.VOCAL_PROJECT_EXTS)),
                 clean[0],
             )
-            self._bridge.navigate('chorus')
+            self._bridge.navigate('chorus', skip_song_apply=True)
             chorus.importScore(QUrl.fromLocalFile(midi_or_proj))
         elif tid == 'tuning_project':
-            self._bridge.navigate('tuning')
+            self._bridge.navigate('tuning', skip_song_apply=True)
             self._bridge._tuning.chooseProject(first_url)
             self.recordRecent(clean[0], 'tuning')
         elif tid == 'convert_project':
@@ -450,19 +456,19 @@ class QuickUxHub(QObject):
                 self._bridge.navigate('project_convert')
                 self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
                 return
-            self._bridge.navigate('project_convert')
+            self._bridge.navigate('project_convert', skip_song_apply=True)
             conv.loadSource(first_url)
             self.recordRecent(clean[0], 'project_convert')
         elif tid == 'prep_audio':
-            self._bridge.navigate('processing')
+            self._bridge.navigate('processing', skip_song_apply=True)
             self._bridge.acceptPreparationFiles(clean)
             self.recordRecent(clean[0], 'preparation')
         elif tid == 'mixdown_vocal':
-            self._bridge.navigate('audio_mixdown')
+            self._bridge.navigate('audio_mixdown', skip_song_apply=True)
             self._bridge._mixdown.chooseSource('vocal-1', first_url)
             self.recordRecent(clean[0], 'mixdown')
         elif tid == 'video_source':
-            self._bridge.navigate('video_mixdown')
+            self._bridge.navigate('video_mixdown', skip_song_apply=True)
             self._bridge.delivery.pick('video_path', first_url)
             self.recordRecent(clean[0], 'video')
         else:
@@ -563,6 +569,19 @@ class QuickUxHub(QObject):
     def startPrepQueue(self):
         if self._bridge.workBusy:
             return False
+        draft = getattr(getattr(self._bridge, 'state', None), 'draft', None)
+        music_path = str(getattr(draft, 'music_path', '') or '').strip() if draft is not None else ''
+        input_mode = str(getattr(draft, 'input_mode', 'local') or 'local') if draft is not None else 'local'
+        task_state = str((getattr(self._bridge, 'preparationTask', None) or {}).get('state') or '')
+        queued = self._prep_queue.list_items()
+        if input_mode == 'local' and music_path and Path(music_path).is_file() and task_state != 'done':
+            current_key = str(Path(music_path).resolve()).casefold()
+            queued_keys = {str(Path(row.get('music_path') or '').resolve()).casefold()
+                           for row in queued if row.get('music_path')}
+            if current_key not in queued_keys and hasattr(self._bridge, 'startPreparation'):
+                self._queue_running = bool(queued)
+                self._bridge.startPreparation()
+                return True
         self._queue_running = self._advance_preparation_queue()
         return self._queue_running
 

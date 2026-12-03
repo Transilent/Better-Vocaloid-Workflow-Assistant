@@ -184,7 +184,7 @@ def _has_protected_pitch(fmt, part):
                        and isinstance(row.get('xs'), list) and isinstance(row.get('ys'), list)
                        and len(row['xs']) == len(row['ys']) and any(type(y) is int and y for y in row['ys'])
                        for row in curves)
-    if fmt in ('vpr', 'vsqx'):
+    if fmt in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import PIT
         controllers = part.get('controllers')
         if isinstance(controllers, list):
@@ -233,6 +233,8 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
                             has_pitch = True
                     except (KeyError, TypeError, ValueError, OverflowError):
                         has_pitch = has_pitch
+                if fmt in ('vpr', 'vprx') and placement.direct_pitch_spans:
+                    has_pitch = True
                 for note in placement.notes:
                     if not has_lyrics:
                         lyr = str(note.data.get('lyrics') or '').strip()

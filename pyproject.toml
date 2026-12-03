@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vwa"
-version = "3.0.0"
+version = "4.0.0b1"
 description = "Vocaloid Workflow Assistant — desktop vocal production, tuning, chorus, mixdown and publishing suite."
 readme = "README.md"
 requires-python = ">=3.12"

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 
 from vwa.state import draft_recovery
-from vwa.state.project_state import song_directory, update_project
+from vwa.state.project_state import update_project
 from vwa.state.undo_stack import AutoSave
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import ROOT
@@ -85,6 +85,27 @@ class QuickRecoveryBridge(QObject):
         if state is not None and state.has_media():
             self._mixdown_timer.schedule()
 
+    @staticmethod
+    def _existing_song_dir(source, *, job=''):
+        from vwa.state.project_state import PROJECT_FILE
+        candidates = []
+        if job:
+            try:
+                candidates.append(Path(job).resolve())
+            except (OSError, TypeError, ValueError):
+                pass
+        if source:
+            try:
+                resolved = Path(source).resolve()
+                candidates.append(resolved if resolved.is_dir() else resolved.parent)
+                candidates.extend(resolved.parents)
+            except (OSError, TypeError, ValueError):
+                pass
+        for directory in candidates:
+            if directory.is_dir() and ((directory / PROJECT_FILE).is_file() or (directory / 'request.json').is_file()):
+                return directory
+        return None
+
     def _flush_chorus_draft(self):
         if self._closed or self._chorus is None:
             return
@@ -92,14 +113,15 @@ class QuickRecoveryBridge(QObject):
             return
         try:
             project = self._chorus.project
-            from vwa.app.common import output_directory
-            jobs = output_directory() if self._root.resolve() == ROOT.resolve() else self._root / 'jobs'
             source = getattr(self._chorus, '_path', None) or project.tracks[0].path
-            job = song_directory(source, jobs)
-            document = project.to_document()
-            update_project(job, {'chorus': {'tracks': document['tracks'],
-                                           'midi_ref_path': project.score.path if project.score else '',
-                                           'source_path': str(source), 'editor': document}})
+            job = self._existing_song_dir(source)
+            if job is not None:
+                document = project.to_document()
+                update_project(job, {'chorus': {'tracks': document['tracks'],
+                                               'midi_ref_path': project.score.path if project.score else '',
+                                               'source_path': str(source), 'editor': document}})
+            else:
+                draft_recovery.write_chorus_draft(project, source_path=str(source), root=self._root)
         except (OSError, ValueError) as exc:
             _LOG.debug('Chorus autosave failed: %s', exc)
             return False
@@ -113,10 +135,12 @@ class QuickRecoveryBridge(QObject):
         try:
             payload = draft_recovery.mixdown_state_to_draft(state)
             source = next(track['path'] for track in payload['tracks'] if track.get('path'))
-            from vwa.app.common import output_directory
-            jobs = output_directory() if self._root.resolve() == ROOT.resolve() else self._root / 'jobs'
-            job = song_directory(source, jobs, job=state.job)
-            update_project(job, {'mixdown': {**payload, 'last_export_path': state.result or ''}})
+            job = self._existing_song_dir(source, job=state.job)
+            if job is not None:
+                update_project(job, {'mixdown': {**payload, 'last_export_path': state.result or ''}})
+            else:
+                draft_recovery.save_draft('mixdown', payload, label=Path(source).stem,
+                                          source_path=str(source), root=self._root)
         except (OSError, ValueError, StopIteration) as exc:
             _LOG.debug('Mixdown autosave failed: %s', exc)
             return False
@@ -183,6 +207,15 @@ class QuickRecoveryBridge(QObject):
         self._mixdown_meta = None
         self.changed.emit()
         self.toastRequested.emit(tr('已丢弃混音恢复草稿'), 'info')
+
+    def flush_all(self):
+        """Immediately persist any pending Chorus and Mixdown drafts to disk."""
+        if self._closed:
+            return
+        self._chorus_timer.cancel()
+        self._mixdown_timer.cancel()
+        self._flush_chorus_draft()
+        self._flush_mixdown_draft()
 
     def close(self):
         if self._closed:

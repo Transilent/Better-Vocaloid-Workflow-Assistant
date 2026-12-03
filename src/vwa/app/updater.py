@@ -324,8 +324,34 @@ def check_release(source='auto', reader=read_small, *, channel=None):
     return result
 
 
+SILENT_UPDATE_MAX_BYTES = 150 * 1024 * 1024
+
+
+def update_download_bytes(release):
+    """Return expected download byte count for a release update record, or 0 if unknown."""
+    if not isinstance(release, dict):
+        return 0
+    item = release.get('update')
+    if not isinstance(item, dict):
+        return 0
+    try:
+        return max(0, int(item.get('download_bytes') or item.get('bytes') or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_silent_download_eligible(release, max_bytes=SILENT_UPDATE_MAX_BYTES):
+    """True when an available program/patch update is small enough for silent background download."""
+    if not isinstance(release, dict) or not release.get('available'):
+        return False
+    if not isinstance(release.get('update'), dict):
+        return False
+    size = update_download_bytes(release)
+    return 0 < size < int(max_bytes)
+
+
 def prepare_update(release, source='auto', progress=lambda *args: None, check=None,
-                   root=ROOT, downloader=None):
+                   root=ROOT, downloader=None, workers=None):
     source = normalize_source(source)
     from vwa.app.common import direct_urlopen
     from vwa.app.optional_components import download
@@ -340,6 +366,7 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
             return downloader(record, folder, report, cancel, source=selected_source)
         return download(
             record, folder, report, cancel,
+            workers=workers,
             opener=lambda req, timeout=30: direct_urlopen(
                 req, timeout=timeout, allow_system_proxy=True,
                 public_download='mirrors' in record or 'mirror_bases' in record,

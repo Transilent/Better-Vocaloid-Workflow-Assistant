@@ -13,7 +13,7 @@ from uuid import uuid4
 ROLES = ('vocal', 'guide', 'backing', 'take')
 VARIANTS = ('original', 'timing', 'pitch', 'processed')
 SYLLABLE_GAIN = 'syllable_gain'
-SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.ufdata')
+SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata')
 LYRIC_LANGUAGES = ('ja', 'zh', 'en', 'yue')
 ALIGNMENT_ENGINES = ('auto', 'tifa')
 PITCH_ENGINES = ('auto', 'signalsmith', 'vwa', 'r3')
@@ -116,7 +116,7 @@ class Score:
         path = Path(path).expanduser().resolve(strict=True)
         suffix = path.suffix.casefold()
         if suffix not in SCORE_SUFFIXES:
-            raise ValueError('请选择 MIDI、SVP、USTX、VPR、VSQX、ACEP 或 UFData。')
+            raise ValueError('请选择 MIDI、SVP、USTX、VPR、VPRX、VSQX、ACEP 或 UFData。')
         before = fingerprint(path)
         if suffix in ('.mid', '.midi'):
             from vwa.formats.project_io import read_score

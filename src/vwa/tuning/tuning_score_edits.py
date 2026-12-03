@@ -14,9 +14,10 @@ from vwa.tuning.tuning_note_detail import DETAILS, field_views, integer_field, r
 
 
 DIRECT_FORMATS = frozenset(('ustx', 'svp'))
-VOCALOID_FORMATS = frozenset(('vpr', 'vsqx'))
+VOCALOID_FORMATS = frozenset(('vpr', 'vprx', 'vsqx'))
 ADAPTED_FIELDS = {
     'vpr': {'lyric': 'lyric', 'pitch': 'number', 'onset': 'pos', 'duration': 'duration'},
+    'vprx': {'lyric': 'lyric', 'pitch': 'number', 'onset': 'pos', 'duration': 'duration'},
     'vsqx': {'lyric': 'lyric', 'pitch': 'number', 'onset': 'pos', 'duration': 'duration'},
     'acep': {'lyric': 'lyric', 'pitch': 'pitch', 'onset': 'pos', 'duration': 'dur'},
     'ufdata': {'lyric': 'lyric', 'pitch': 'key', 'onset': 'tickOn', 'duration': 'tickOff'},
@@ -140,7 +141,9 @@ def _adapted_group(data, format, place):
         upper = place.length
         if upper is None:
             upper = max((note.end - place.offset) // step for note in place.notes)
+        track_effects = data['tracks'][place.track_index].get('midiEffects') if format == 'vprx' else None
         timed = (raw.get('timingProtected') or score_automation_changes_in_part(raw, lower)
+                 or track_effects and score_automation_changes_in_part({'midiEffects': track_effects}, lower)
                  or len(place.notes) != len(raw['notes']))
         return NativeGroup(path, raw, lower, min(upper, 2**30 - 1 - max(0, offset)),
                            timed, frozenset(place.overlap_spans))
@@ -210,7 +213,7 @@ def _adapted_target(format, group, index, old):
         skill = note.get('singingSkill')
         if isinstance(skill, dict) and type(skill.get('duration')) is int:
             minimum_duration = max(minimum_duration, min(old['duration'], skill['duration']))
-        pitched = bool(note.get('directPitches'))
+        pitched = bool(note.get('directPitches')) or format == 'vprx' and locked
         timed = timed or pitched or locked or positions is None or _authored_vibrato(note)
         if format == 'vsqx' and start < group.minimum:
             timed = True
@@ -399,7 +402,7 @@ class ScoreEdits:
                 lyric_reason = PHONEMES if manual_phones or _special_lyric(old['lyric'], extended=False) else ''
             fields = {key: (value,) for key, value in fields.items()}
             if row['singing'] and not _special_lyric(old['lyric']):
-                consonant_protected = format == 'vpr' and (
+                consonant_protected = format in ('vpr', 'vprx') and (
                     data['tracks'][track].get('type') != 0 or group.raw.get('aiVoice') or note.get('phonemePositions'))
                 detail_fields, detail_values = read_fields(
                     format, note, pitch_protected=absolute_pitch, consonant_protected=consonant_protected)

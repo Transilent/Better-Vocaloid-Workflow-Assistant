@@ -159,11 +159,13 @@ class QuickMixdown(QObject):
         self._export_plan = None
         self._export_receipt = None
         self._registered_mix_id = ''
+        self._compose_after_register = False
         self._export_task_artifacts = []
         self._result_fingerprint = ''
         self._last_telemetry_identity = None
         self._source_edit_pending = False
         self._last_telemetry_at = 0.0
+        self._preview_open_started_at = 0.0
         self._last_meter_identity = None
         self._last_spectrum_window = None
         self._last_spectrum_at = 0.0
@@ -213,6 +215,10 @@ class QuickMixdown(QObject):
         if self._closed:
             return False
         if self._initialized:
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+            if not self._freshness_timer.isActive():
+                self._freshness_timer.start()
             if not self._support_ready and not self._support_lane.kind:
                 self._start_support_check()
             return True
@@ -230,6 +236,26 @@ class QuickMixdown(QObject):
         self._recompute_and_emit()
         self._start_support_check()
         return True
+
+    @Slot()
+    def leave(self):
+        """Pause preview playback, cancel stale preview load, and idle 30Hz polling when navigating away."""
+        if self._closed or not self._initialized:
+            return
+        self._preview_timer.stop()
+        changed = False
+        if self._preview is not None:
+            if self._preview.play_intent:
+                self._preview.set_playing(False)
+                changed = True
+            if self._view.get('loading') or (self._player is not None and getattr(self._player, 'loading', False)):
+                self._preview.release()
+                self._preview.dirty = True
+                changed = True
+        self._poll_timer.stop()
+        self._freshness_timer.stop()
+        if changed:
+            self._recompute_and_emit()
 
     def _ensure_entered(self):
         if not self._initialized:
@@ -573,6 +599,9 @@ class QuickMixdown(QObject):
             self._state.message = self._support['message']
         if ready and installed:
             self._replace_player()
+        elif (self._state.has_media() and self._player is not None
+              and not self._player.ready and not self._player.loading):
+            self._schedule_preview(0)
         self._recompute_and_emit()
 
     def _clear_hotspots(self):
@@ -800,6 +829,7 @@ class QuickMixdown(QObject):
             if opening:
                 self._clear_hotspots()
             if not self._player.ready:
+                self._preview_open_started_at = time.monotonic()
                 with self._lock:
                     if not self._active_kind:
                         self._state.message = '正在从常驻进程准备连续试听…'
@@ -814,6 +844,7 @@ class QuickMixdown(QObject):
             return False
 
     def _player_prepared(self):
+        self._preview_open_started_at = 0.0
         self._last_preview_problem = ''; self._reconnect_guard.reset()
         with self._lock:
             if self._state.message == '正在从常驻进程准备连续试听…':
@@ -939,6 +970,14 @@ class QuickMixdown(QObject):
     def _poll_player(self):
         if self._closed or self._player is None:
             return
+        if (self._player.loading and self._preview_open_started_at > 0.0
+                and time.monotonic() - self._preview_open_started_at >= 15.0):
+            self._preview_open_started_at = 0.0
+            if self._preview is not None:
+                self._preview.release()
+                self._preview.dirty = True
+            self._player_error('连续试听准备超时（15 秒），已自动取消；请检查音频文件或点击播放重试。')
+            return
         try:
             self._player.poll()
             if self._preview is not None and self._player.ready:
@@ -1026,7 +1065,7 @@ class QuickMixdown(QObject):
             with self._lock:
                 self._state.set_track(track_id, key, value)
                 self._state.message = '通道参数已更新。'
-            self._after_render_change(during_drag=(key == 'deess_strength'))
+            self._after_render_change(during_drag=(key in ('gain', 'pan', 'offset', 'deess_strength')))
         except Exception as error:
             self._notice(error)
 
@@ -1470,8 +1509,10 @@ class QuickMixdown(QObject):
     @Slot()
     def openStudioDelivery(self):
         if self._view.get('canRegister') and not self._view.get('canComposeVideo'):
+            self._compose_after_register = True
             self.registerMix()
         else:
+            self._compose_after_register = False
             self.composeVideo()
 
     @Slot(str)
@@ -1620,6 +1661,15 @@ class QuickMixdown(QObject):
                         self._state.message = ('WAV 已导出；检查后可人工登记为任务 Mixdown。'
                                                if source_job else
                                                'WAV 已导出；独立文件无需任务登记。')
+                    exported_path = self._state.result
+                songs = getattr(self.parent(), 'songs', None)
+                if exported_path and songs is not None and hasattr(songs, 'record_stage_output'):
+                    songs.record_stage_output(
+                        'mixdown',
+                        {'last_export_path': exported_path},
+                        job=source_job,
+                        source=exported_path,
+                    )
                 self._recompute_and_emit()
             except Exception as exc:
                 self._notice('导出完成但结果回执无效：' + str(exc))
@@ -1691,6 +1741,8 @@ class QuickMixdown(QObject):
             )
 
         def finish(value, error):
+            compose_next = self._compose_after_register
+            self._compose_after_register = False
             if isinstance(error, (InterruptedError, MixdownCancelled)):
                 self._notice('登记已取消；没有写入任务。')
                 return
@@ -1702,14 +1754,25 @@ class QuickMixdown(QObject):
                 self._registered_mix_id = artifact_id
                 self._state.message = '已登记混音，可以继续合成视频。'
                 self._state.result_stale = False
+            songs = getattr(self.parent(), 'songs', None)
+            if songs is not None and hasattr(songs, 'record_stage_output'):
+                songs.record_stage_output(
+                    'mixdown',
+                    {'last_export_path': str(destination)},
+                    job=job,
+                    source=destination,
+                )
             self._recompute_and_emit()
+            if compose_next:
+                QTimer.singleShot(0, self.composeVideo)
 
         if not self._start_owned('mixdown-register', work, finish):
+            self._compose_after_register = False
             self._notice('工作通道正被其他后台操作占用，未开始登记。')
 
     @Slot()
     def composeVideo(self):
-        if not self._view.get('canComposeVideo'):
+        if self._closed or not self._view.get('canComposeVideo'):
             return
         output = (self._export_receipt or {}).get('output')
         sha256 = str((output or {}).get('sha256') or '')
@@ -1727,6 +1790,12 @@ class QuickMixdown(QObject):
             self._support_lane.cancel()
             self._notice('正在取消本地组件检查…')
             return
+        if self._preview is not None and (self._view.get('loading') or (self._player is not None and getattr(self._player, 'loading', False))):
+            self._preview_open_started_at = 0.0
+            self.cancel_background_preview()
+            if not self._active_kind:
+                self._notice('已取消混音试听准备。')
+                return
         if not self._active_kind:
             return
         if self._active_kind == 'mixdown-register':
@@ -1964,7 +2033,98 @@ class QuickMixdown(QObject):
         except (OSError, ValueError) as error:
             self._notice(error)
 
-    def load_song_project(self, job, document):
+    @staticmethod
+    def _discover_song_stems(job, song_project=None):
+        """Return (backing_path, vocal_paths) discovered from a song's project or files."""
+        doc = song_project
+        if doc is None and job:
+            try:
+                doc = resolve_paths(job, read_project(job))
+            except (OSError, ValueError):
+                doc = {}
+        doc = doc or {}
+        stems = (doc.get('preparation') or {}).get('stems') or {}
+        backing = None
+        inst = stems.get('instrumental')
+        if isinstance(inst, str) and inst and Path(inst).is_file():
+            backing = Path(inst).resolve()
+        vocals = []
+        seen = set()
+        chorus_exports = (doc.get('chorus') or {}).get('last_export_paths') or []
+        for raw in chorus_exports:
+            if isinstance(raw, str) and raw and Path(raw).is_file() and Path(raw).suffix.casefold() == '.wav':
+                p = Path(raw).resolve()
+                stem_name = p.stem.casefold()
+                if 'instrumental' in stem_name or '伴奏' in stem_name:
+                    backing = backing or p
+                elif p not in seen:
+                    seen.add(p)
+                    vocals.append(p)
+        if not vocals:
+            for key in ('lead', 'vocals', 'backing'):
+                raw = stems.get(key)
+                if isinstance(raw, str) and raw and Path(raw).is_file() and Path(raw).suffix.casefold() == '.wav':
+                    p = Path(raw).resolve()
+                    if p not in seen:
+                        seen.add(p)
+                        vocals.append(p)
+        return backing, vocals
+
+    def _populate_stems_locked(self, backing, vocals):
+        loaded = 0
+        if backing is not None:
+            try:
+                self._state.set_source('instrumental', backing)
+                loaded += 1
+            except (OSError, ValueError):
+                pass
+        vocal_slots = [row['id'] for row in self._state.tracks if row['id'] != 'instrumental']
+        for idx, path in enumerate(vocals):
+            if idx < len(vocal_slots):
+                slot_id = vocal_slots[idx]
+            else:
+                try:
+                    slot_id = self._state.add_vocal()
+                    vocal_slots.append(slot_id)
+                except ValueError:
+                    break
+            try:
+                self._state.set_source(slot_id, path)
+                loaded += 1
+            except (OSError, ValueError):
+                pass
+        return loaded
+
+    @Slot()
+    def importPreparedSong(self):
+        if not self._ensure_entered() or self._active_kind:
+            return
+        songs = getattr(self.parent(), 'songs', None)
+        current = songs.current if songs is not None else {}
+        job = str(current.get('id') or self._state.job or '')
+        if not job:
+            self._notice('请先选择一首已准备的歌曲。')
+            return
+        backing, vocals = self._discover_song_stems(job)
+        if backing is None and not vocals:
+            self._notice('当前歌曲没有可带入的 WAV 分轨。')
+            return
+        with self._lock:
+            old_has_media = self._state.has_media()
+            if not self._state.job:
+                self._state.job = job
+            loaded = self._populate_stems_locked(backing, vocals)
+            if loaded:
+                self._state.message = f'已带入当前歌曲的 {loaded} 路分轨。'
+            else:
+                self._state.message = '未能载入当前歌曲的分轨。'
+        if old_has_media and self._preview is not None:
+            self._preview.release()
+        self._invalidate_edited_source()
+        self._refresh_alignment()
+        self._after_render_change()
+
+    def load_song_project(self, job, document, *, song_project=None):
         if not self._ensure_entered() or self._active_kind:
             return
         if self._preview is not None:
@@ -1973,6 +2133,12 @@ class QuickMixdown(QObject):
             self._state = MixdownWorkspaceState()
             self._state.job = str(job or '')
             apply_mixdown_draft(self._state, document)
+            if not self._state.has_media() and job:
+                backing, vocals = self._discover_song_stems(job, song_project=song_project)
+                if backing is not None or vocals:
+                    loaded = self._populate_stems_locked(backing, vocals)
+                    if loaded:
+                        self._state.message = f'已自动带入当前歌曲的 {loaded} 路分轨。'
             self._state.result = document.get('last_export_path', '')
             self._clear_match()
             self._preset_plan = None
@@ -1980,6 +2146,7 @@ class QuickMixdown(QObject):
             self._result_fingerprint = ''
             self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
             self._registered_mix_id = ''
+            self._compose_after_register = False
             self._listen_reduction = ''
         self._clear_hotspots()
         self._schedule_preview(0)
@@ -2022,7 +2189,7 @@ class QuickMixdown(QObject):
             self._notice('载入任务分轨失败：' + str(error))
             return False
 
-    def accept_chorus_handoff(self, payload):
+    def accept_chorus_handoff(self, payload, *, job=None):
         """Load same-origin vocal stems (and optional backing) handed off from the Pitch & Timing workbench."""
         if not self._ensure_entered():
             return False
@@ -2033,6 +2200,7 @@ class QuickMixdown(QObject):
                     raise ValueError('简易混音后台操作进行中，请完成后再送入。')
                 old_has_media = self._state.has_media()
                 self._state.load_studio_sources(vocals, backing, message=notice, output=output_path)
+                self._state.job = str(job or '')
                 self._clear_match()
                 self._listen_reduction = ''
                 self._state.preset_name = '自定义'

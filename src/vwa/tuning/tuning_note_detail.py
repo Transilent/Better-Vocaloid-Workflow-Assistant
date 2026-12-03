@@ -31,6 +31,7 @@ FIELDS = {
     'svp': {'fine_tune': ('detune',)},
     'ustx': {'fine_tune': ('tuning',), **VIBRATO_PATHS},
     'vpr': {'velocity': ('velocity',)},
+    'vprx': {'velocity': ('velocity',)},
     'vsqx': {'velocity': ('velocity',)},
 }
 

@@ -51,6 +51,12 @@ class QuickConvert(QObject):
         self._error = bool(error)
         self.changed.emit()
 
+    @Slot()
+    def openRuntimeSupport(self):
+        bridge = self.parent()
+        bridge.openSettingsTab('about')
+        bridge.support.showDiagnostics()
+
     def _current_options(self) -> dict:
         return {
             'pitch_mode': self._pitch_mode,
@@ -395,6 +401,26 @@ class QuickConvert(QObject):
         clean = strip_extended_prefix(path_str)
         if clean and Path(clean).is_file():
             self.chorusScoreHandoffRequested.emit(clean)
+
+    @Slot(str, result=bool)
+    def linkToCurrentSong(self, path_str: str):
+        clean = strip_extended_prefix(path_str)
+        if not clean or not Path(clean).is_file():
+            return False
+        bridge = self.parent()
+        songs = getattr(bridge, 'songs', None)
+        current = songs.current if songs is not None else {}
+        job_id = str(current.get('id') or '')
+        if not job_id:
+            if hasattr(bridge, 'pushToast'):
+                bridge.pushToast('请先在左上角选择一首歌曲，再关联转换产物。', 'warning')
+            return False
+        resolved = Path(clean).resolve()
+        if not songs.linkFiles([QUrl.fromLocalFile(str(resolved))]):
+            return False
+        if hasattr(bridge, 'pushToast'):
+            bridge.pushToast(f'已关联到当前歌曲：{resolved.name}', 'success')
+        return True
 
     def close(self):
         if self._closed:

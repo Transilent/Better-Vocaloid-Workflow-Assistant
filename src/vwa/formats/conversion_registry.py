@@ -45,6 +45,13 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
         note='支持 VOCALOID 5/6 工程读写与多轨结构。',
     ),
     FormatSpec(
+        id='vprx', label='VOCALOID 7 (.vprx)', short_label='VPRX',
+        extensions=('.vprx',), group='core',
+        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
+        supports_multitrack=True, high_fidelity_reader=True,
+        note='支持 VOCALOID7 乐谱与兼容参数。调音副本保留原工程专有数据。',
+    ),
+    FormatSpec(
         id='vsqx', label='VOCALOID 3/4 (.vsqx)', short_label='VSQX',
         extensions=('.vsqx',), group='core',
         can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
@@ -138,12 +145,13 @@ EXTENSION_TO_FORMAT: dict[str, str] = {
 }
 READABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_read)
 WRITABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_write)
-NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vsqx', 'acep', 'ufdata'))
+NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep', 'ufdata'))
 
 CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
     'svp': ('libresvip.plugins.svp.synthv_studio_converter', 'SynthVStudioConverter'),
     'ustx': ('libresvip.plugins.ustx.ustx_converter', 'OpenUtauConverter'),
     'vpr': ('libresvip.plugins.vpr.vpr_converter', 'VocaloidConverter'),
+    'vprx': ('vwa.formats.project_convert_worker', '_VprxConverter'),
     'vsqx': ('libresvip.plugins.vsqx.vsqx_converter', 'VsqxConverter'),
     'acep': ('libresvip.plugins.acep.ace_studio_converter', 'ACEStudioConverter'),
     'ufdata': ('libresvip.plugins.ufdata.ufdata_converter', 'UFDataConverter'),

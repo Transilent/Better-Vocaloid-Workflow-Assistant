@@ -229,6 +229,18 @@ Rectangle {
     UiMenu {
         id: fileMenu
         theme: drawer.theme
+        Repeater {
+            model: drawer.fileMenuRow.actions || []
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.label || ""
+                onTriggered: drawer.song.sendFileTo(modelData.id, drawer.fileMenuRow.path)
+            }
+        }
+        MenuSeparator {
+            visible: (drawer.fileMenuRow.actions || []).length > 0
+            height: visible ? implicitHeight : 0
+        }
         MenuItem {
             text: drawer.t("在资源管理器定位")
             onTriggered: drawer.song.fileAction("reveal", drawer.fileMenuRow.path)

@@ -5,17 +5,18 @@ Menu {
     id: menu
     required property QtObject theme
 
-    topPadding: Math.round(5 * theme.scale)
-    bottomPadding: Math.round(5 * theme.scale)
-    leftPadding: Math.round(5 * theme.scale)
-    rightPadding: Math.round(5 * theme.scale)
+    topPadding: Math.round(5 * (theme ? theme.scale : 1))
+    bottomPadding: Math.round(5 * (theme ? theme.scale : 1))
+    leftPadding: Math.round(5 * (theme ? theme.scale : 1))
+    rightPadding: Math.round(5 * (theme ? theme.scale : 1))
 
     background: Rectangle {
-        implicitWidth: Math.round(212 * menu.theme.scale)
-        radius: menu.theme.radiusMd !== undefined ? menu.theme.radiusMd : Math.round(8 * menu.theme.scale)
-        color: menu.theme.surface
+        readonly property QtObject t: menu.theme
+        implicitWidth: Math.round(212 * (t ? t.scale : 1))
+        radius: t && t.radiusMd !== undefined ? t.radiusMd : Math.round(8 * (t ? t.scale : 1))
+        color: t ? t.surface : "transparent"
         border.width: 1
-        border.color: menu.theme.line
+        border.color: t ? t.line : "transparent"
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -23,28 +24,29 @@ Menu {
             anchors.leftMargin: parent.radius
             anchors.rightMargin: parent.radius
             height: 1
-            color: menu.theme.highlightTop !== undefined ? menu.theme.highlightTop : (menu.theme.dark ? "#14ffffff" : "#99ffffff")
+            color: parent.t && parent.t.highlightTop !== undefined ? parent.t.highlightTop : (parent.t && parent.t.dark ? "#14ffffff" : "#99ffffff")
         }
     }
 
     delegate: MenuItem {
         id: item
-        implicitWidth: Math.round(200 * menu.theme.scale)
-        implicitHeight: Math.round(32 * menu.theme.scale)
-        leftPadding: Math.round(10 * menu.theme.scale)
-        rightPadding: Math.round(10 * menu.theme.scale)
+        readonly property QtObject t: menu.theme
+        implicitWidth: Math.round(200 * (t ? t.scale : 1))
+        implicitHeight: Math.round(32 * (t ? t.scale : 1))
+        leftPadding: Math.round(10 * (t ? t.scale : 1))
+        rightPadding: Math.round(10 * (t ? t.scale : 1))
         contentItem: Text {
             text: item.text
-            font.pixelSize: Math.round(13 * menu.theme.scale)
-            color: item.enabled ? menu.theme.text : menu.theme.muted
+            font.pixelSize: Math.round(13 * (item.t ? item.t.scale : 1))
+            color: item.t ? (item.enabled ? item.t.text : item.t.muted) : "transparent"
             opacity: item.enabled ? 1.0 : 0.55
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
         }
         background: Rectangle {
-            radius: menu.theme.radiusSm !== undefined ? menu.theme.radiusSm : Math.round(6 * menu.theme.scale)
-            color: item.highlighted && item.enabled ? menu.theme.selected : "transparent"
+            radius: item.t && item.t.radiusSm !== undefined ? item.t.radiusSm : Math.round(6 * (item.t ? item.t.scale : 1))
+            color: item.t && item.highlighted && item.enabled ? item.t.selected : "transparent"
         }
     }
 }

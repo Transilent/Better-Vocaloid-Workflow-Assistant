@@ -78,7 +78,7 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
                 seed_modules.update({'quick_tuning', 'quick_style_board'})
             elif 'mixdown' in name:
                 seed_modules.add('quick_mixdown')
-                direct_tests.add('test_quick_mixdown_state.py')
+                direct_tests.add('test_v400_beta1_ux_regressions.py')
             else:
                 direct_tests.add('test_workspace_routes.py')
         elif rel.startswith('assets/i18n/'):

@@ -270,12 +270,12 @@ def reader(url, source):
         raise OSError('simulated unavailable GitHub API')
     assert url.endswith('/latest/download/release-assets.json') and source == 'mirror'
     return json.dumps({'version': '9.9.9', 'update': {'name': updater.UPDATE_NAME}}).encode()
-assert updater.check_release('mirror', reader)['version'] == '9.9.9'
+assert updater.check_release('mirror', reader, channel='stable')['version'] == '9.9.9'
 
 def legacy_reader(url, source):
     if url == updater.API:
         raise OSError('simulated unavailable GitHub API')
     return json.dumps({'archive': {'name': 'BVWA-Windows-x64.zip'}, 'parts': [{'name': 'part'}]}).encode()
-legacy = updater.check_release('mirror', legacy_reader)
+legacy = updater.check_release('mirror', legacy_reader, channel='stable')
 assert legacy['legacy'] and not legacy['available'] and legacy['version'] is None
 print('PASS: update source routing, API fallback, staged verification, protected data, rollback and hash rejection')

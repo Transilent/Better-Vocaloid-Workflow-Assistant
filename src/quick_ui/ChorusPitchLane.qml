@@ -47,8 +47,8 @@ CoreTimelineCanvas {
     renderPlayhead: false
     renderPianoGrid: false
     interactionEnabled: false
-    timeStart: Number(view.viewFirst || 0)
-    timeSpan: Math.max(.01, Number(view.viewSpan || 1))
+    timeStart: Number(controller && controller.viewFirst !== undefined ? controller.viewFirst : (view.viewFirst || 0))
+    timeSpan: Math.max(.01, Number(controller && controller.viewSpan !== undefined ? controller.viewSpan : (view.viewSpan || 1)))
     timeOrigin: Number(view.first || 0)
     timeLimit: Number(view.last || 0)
     timeInset: headerWidth + 1
@@ -153,7 +153,7 @@ CoreTimelineCanvas {
     }
 
     function noteName(midi) {
-        const keys = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+        const keys = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
         const nearest = Math.round(midi)
         const cents = Math.round((midi - nearest) * 100)
         const label = keys[((nearest % 12) + 12) % 12] + (Math.floor(nearest / 12) - 1)
@@ -185,13 +185,13 @@ CoreTimelineCanvas {
     }
 
     function timeToPlotX(time) {
-        const span = Math.max(.01, lane.view.viewSpan)
-        return (time - lane.view.viewFirst) * plotWidth() / span
+        const span = Math.max(.01, lane.timeSpan)
+        return (time - lane.timeStart) * plotWidth() / span
     }
 
     function plotXToTime(px) {
         const w = plotWidth()
-        return lane.view.viewFirst + Math.max(0, Math.min(1, px / w)) * lane.view.viewSpan
+        return lane.timeStart + Math.max(0, Math.min(1, px / w)) * lane.timeSpan
     }
 
     function midiToY(midi) {
@@ -225,7 +225,7 @@ CoreTimelineCanvas {
     }
 
     function noteShortName(midi) {
-        const keys = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+        const keys = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
         const nearest = Math.round(midi)
         return keys[((nearest % 12) + 12) % 12] + (Math.floor(nearest / 12) - 1)
     }
@@ -305,12 +305,11 @@ CoreTimelineCanvas {
         plot.requestPaint()
     }
 
-    onVisibleChanged: rebuild()
-    onShowScoreBgChanged: plot.requestPaint()
-    onStrokeChanged: plot.requestPaint()
-    onDragDeltaSemitonesChanged: plot.requestPaint()
-    onDraggingNoteChanged: plot.requestPaint()
-    onToolChanged: plot.requestPaint()
+    property bool _plotPaintQueued: false
+    function schedulePlotPaint() { if (!_plotPaintQueued) { _plotPaintQueued = true; Qt.callLater(() => { _plotPaintQueued = false; plot.requestPaint() }) } }
+    onVisibleChanged: rebuild(); onTimeStartChanged: schedulePlotPaint(); onTimeSpanChanged: schedulePlotPaint()
+    onShowScoreBgChanged: schedulePlotPaint(); onStrokeChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
+    onDragDeltaSemitonesChanged: schedulePlotPaint(); onDraggingNoteChanged: schedulePlotPaint()
     Connections {
         target: lane.controller
         function onChanged() { lane.rebuild() }
@@ -327,7 +326,7 @@ CoreTimelineCanvas {
             const c = getContext("2d")
             c.reset()
             const widthOfPlot = Math.max(1, width - lane.headerWidth)
-            const span = Math.max(.01, lane.view.viewSpan)
+            const span = Math.max(.01, lane.timeSpan)
             const source = lane.curve.midi || []
             const target = lane.curve.target || []
             const notes = lane.curve.notes || []
@@ -345,7 +344,7 @@ CoreTimelineCanvas {
             c.rect(lane.headerWidth, 0, widthOfPlot, height)
             c.clip()
 
-            function tx(t) { return lane.headerWidth + (t - lane.view.viewFirst) * widthOfPlot / span }
+            function tx(t) { return lane.headerWidth + (t - lane.timeStart) * widthOfPlot / span }
             function py(m) { return (high - m + .5) * rh }
 
             // 1b. Selection / loop range highlight
@@ -535,12 +534,22 @@ CoreTimelineCanvas {
         z: 4
     }
 
+    UiButton {
+        objectName: "chorusInspectPitch"
+        anchors.centerIn: parent
+        z: 6
+        theme: lane.theme
+        visible: lane.view.take?.role === "vocal" && !(lane.curve.midi || []).length
+        enabled: !lane.view.busy
+        text: lane.t("查看实测音高")
+        onClicked: lane.controller.inspectPitch()
+    }
     Text {
         anchors.centerIn: parent
-        visible: !lane.canDraw && !lane.hasScoreNotes
+        visible: !lane.canDraw && !lane.hasScoreNotes && (lane.curve.midi || []).length > 0
         color: lane.theme.muted
         font.pixelSize: Math.round(13 * lane.theme.scale)
-        text: lane.t("分析修音后显示此轨的实测音高")
+        text: lane.t("此处没有检测到有声音高。")
     }
 
     // Track-level wrong-key / transposition advisory banner right inside the piano roll
@@ -604,6 +613,8 @@ CoreTimelineCanvas {
     Rectangle {
         id: hoverPill
         readonly property var n: lane.hoveredNote
+        readonly property var observations: n && lane.view.selected
+            ? lane.controller.pitchNoteObservations(lane.view.selected, n.takeStart, n.takeEnd) : ({})
         readonly property bool isHigh: !!n && (n.reviewSeverity === "high" || n.reviewCategory === "transpose" || !!n.largeShift)
         readonly property bool isMed: !!n && !isHigh && (n.reviewSeverity === "medium" || !!n.matchReview || n.matchIntent === "review")
         visible: !lane.draggingNote && !!n
@@ -639,6 +650,32 @@ CoreTimelineCanvas {
                         msg += " · " + lane.t("参考音符") + " " + lane.noteName(n.scorePitch) + (n.scoreLyric ? " " + n.scoreLyric : "")
                     else if (n.matchReason && !n.reviewReason)
                         msg += "  ·  " + lane.t(n.matchReason)
+                    return msg
+                }
+            }
+            Text {
+                objectName: "chorusPitchEvidence"
+                width: Math.min(implicitWidth, Math.round(360 * lane.theme.scale))
+                visible: !!hoverPill.n
+                color: lane.theme.muted
+                font.pixelSize: Math.max(12, Math.round(10 * lane.theme.scale))
+                wrapMode: Text.Wrap
+                text: {
+                    const n = hoverPill.n
+                    if (!n) return ""
+                    const info = hoverPill.observations
+                    let msg = lane.t("实唱中心 {0} · 有声帧 {1}%")
+                        .replace("{0}", lane.noteName(n.centerMidi))
+                        .replace("{1}", n.pitchSupport)
+                    if (info.driftCents !== undefined && info.driftCents !== null)
+                        msg += " · " + lane.t("慢漂移 {0}¢").replace("{0}", info.driftCents)
+                    if (info.vibrato && info.vibrato.rate)
+                        msg += "\n" + lane.t("颤音候选 {0} Hz，深度 {1}¢，起振 {2} ms")
+                            .replace("{0}", info.vibrato.rate).replace("{1}", info.vibrato.depth).replace("{2}", info.vibrato.onsetMs)
+                    if (n.reattack)
+                        msg += " · " + lane.t("重新起唱")
+                    if (n.scoreCandidates && n.scoreCandidates.length)
+                        msg += "\n" + lane.t("目标音候选 {0}").replace("{0}", n.scoreCandidates.map(value => lane.noteName(value)).join(" / "))
                     return msg
                 }
             }
@@ -724,8 +761,8 @@ CoreTimelineCanvas {
         clip: true
         Item {
             objectName: "chorusPitchPlayhead"
-            readonly property real px: Math.round((lane.controller.position - lane.view.viewFirst)
-                * parent.width / Math.max(.01, lane.view.viewSpan))
+            readonly property real px: Math.round((lane.controller.position - lane.timeStart)
+                * parent.width / Math.max(.01, lane.timeSpan))
             x: px
             y: 0
             width: 1
@@ -770,7 +807,7 @@ CoreTimelineCanvas {
             property real panStartY: 0
             property real panStartLow: 48
 
-            function at(x) { return lane.view.viewFirst + Math.max(0, Math.min(1, x / Math.max(1, width))) * lane.view.viewSpan }
+            function at(x) { return lane.timeStart + Math.max(0, Math.min(1, x / Math.max(1, width))) * lane.timeSpan }
             function dot(x, y, modifiers) {
                 return {time: lane.snapToGrid(at(x), modifiers), note: lane.highNote + .5 - Math.max(0, Math.min(1, y / Math.max(1, height)))
                     * (lane.highNote - lane.lowNote + 1)}

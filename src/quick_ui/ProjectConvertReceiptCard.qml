@@ -153,6 +153,15 @@ Rectangle {
                         onClicked: card.controller.revealFile(modelData.path || "")
                     }
                     UiButton {
+                        objectName: "convertLinkSong_" + index
+                        theme: card.theme
+                        quiet: true
+                        leadingGlyph: "link"
+                        implicitHeight: Math.round(28 * card.s)
+                        text: card.vwaTr("关联当前歌曲")
+                        onClicked: card.controller.linkToCurrentSong(modelData.path || "")
+                    }
+                    UiButton {
                         objectName: "convertSendToTuning_" + index
                         visible: !!card.receipt.canSendToTuning
                         theme: card.theme

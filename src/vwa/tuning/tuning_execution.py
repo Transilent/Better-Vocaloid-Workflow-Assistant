@@ -31,8 +31,6 @@ def editor_options(options):
     strokes = normalize_strokes(options.pop('pitch_strokes', []))
     result = settings(options)
     if edits or strokes:
-        if result['expression_mode'] != 'preserve':
-            raise ValueError(PRESERVE_FOR_EDIT)
         if any('track_index' not in region for region in result['style_regions']):
             raise ValueError('改谱或手绘时，风格片段必须指定各自的轨道。')
     if edits:

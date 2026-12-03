@@ -31,6 +31,7 @@ Item {
     readonly property bool isFailed: ["failed", "interrupted"].indexOf(detail.state) >= 0
     readonly property bool isResumableStopped: ["paused", "cancelled", "partial"].indexOf(detail.state) >= 0
     readonly property var statusKeys: ["all", "running", "done", "failed"]
+    readonly property bool filtered: !!controller.taskQuery || !["", "all"].includes(controller.taskStateFilter)
     property var checked: []
     property string order: "recent"
     onVisibleChanged: if (!visible) checked = []
@@ -54,11 +55,6 @@ Item {
         acknowledge.checked = false
         cleanup.open()
     }
-    function focusCurrent(job) {
-        controller.selectTask(job)
-        history.use(job)
-    }
-
     component Action: UiButton {
         theme: page.theme
         explainTruncation: true
@@ -260,20 +256,23 @@ Item {
                                     }
                                     TapHandler {
                                         onTapped: page.controller.selectTask(entry.modelData.jobId)
-                                        onDoubleTapped: page.focusCurrent(entry.modelData.jobId)
                                     }
                                 }
                             }
                         }
                     }
                     UiEmptyState {
+                        objectName: "historyEmptyState"
                         theme: page.theme
                         anchors.centerIn: parent
                         width: Math.max(140, parent.width - 34)
-                        visible: library.count === 0
+                        visible: library.count === 0 && !page.controller.taskLoading
                         glyph: "nav_results"
-                        title: page.controller && page.controller.taskQuery ? qsTr("没有找到歌曲") : qsTr("暂无历史工程")
-                        detail: qsTr("可更换关键词或调整筛选条件。")
+                        title: page.filtered ? qsTr("没有找到歌曲") : qsTr("暂无历史工程")
+                        detail: page.filtered ? qsTr("可更换关键词或调整筛选条件。")
+                            : qsTr("登记已有的歌曲工程目录，即可在这里查看产物。")
+                        actionText: page.filtered ? "" : qsTr("登记目录…")
+                        onTriggered: registerFolderDialog.open()
                     }
                 }
             }
@@ -286,7 +285,7 @@ Item {
                 UiEmptyState {
                     anchors.centerIn: parent
                     width: Math.min(360, parent.width - 20)
-                    visible: !page.selected
+                    visible: !page.selected && library.count > 0
                     theme: page.theme
                     glyph: "nav_results"
                     title: qsTr("选择一首歌查看文件")
@@ -338,6 +337,10 @@ Item {
                         elide: Text.ElideRight
                         text: [page.selectedRow.updatedText, page.measured.sizeText,
                             qsTr("%1 项文件").arg(page.history ? page.history.fileCount : 0)].filter(Boolean).join(" · ")
+                    }
+                    TextNote {
+                        Layout.fillWidth: true; elide: Text.ElideMiddle
+                        text: page.selected
                     }
                     UiCard {
                         Layout.fillWidth: true
@@ -522,7 +525,7 @@ Item {
         id: linkFile
         property string job: ""
         title: qsTr("关联外部文件")
-        onAccepted: page.history.link(selectedFile, job)
+        onAccepted: { const f = selectedFile, j = job; Qt.callLater(() => page.history.link(f, j)) }
     }
 
     UiDialog {
@@ -665,6 +668,6 @@ Item {
     FolderDialog {
         id: registerFolderDialog
         title: qsTr("登记已有工程目录")
-        onAccepted: page.controller.registerJobFolder(selectedFolder)
+        onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) }
     }
 }

@@ -180,6 +180,17 @@ class _MidiConverter:
         write_midi(midi, path)
 
 
+class _VprxConverter:
+    @staticmethod
+    def load(path, options):
+        return _load_high_fidelity_project(path, 'vprx', include_pitch=options.get('import_pitch', True))
+
+    @staticmethod
+    def dump(path, project, options):
+        from vwa.formats.vprx_adapter import VprxConverter
+        VprxConverter.dump(path, project, options)
+
+
 def _get_converter(fmt: str):
 
     if fmt == "mid":
@@ -286,8 +297,8 @@ def _collect_hf_expressions(fmt: str, part_obj, placement_offset_ticks: float, e
                                 bucket[tick] = max(-1000, min(1000, int(mapper(float(val)))))
 
 
-def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = True):
-    """Build a standard LibreSVIP Project directly from VWA's verified SV2 / ACEP2 readers."""
+def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = True, audio_dir=None):
+    """Build a LibreSVIP Project from VWA's native score and referenced media."""
     import numpy as np
     from libresvip.model.base import (
         InstrumentalTrack, Note, Params,
@@ -324,6 +335,23 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
     for row, raw_track in zip(layout.tracks, score['tracks']):
         title = str(raw_track.get('name') or f'Track {row.index + 1}')
         if row.instrumental:
+            if fmt == 'vprx':
+                if audio_dir is not None:
+                    from vwa.formats.vprx_adapter import extract_wav
+
+                    native = layout.native.tracks[row.index]
+                    for index, clip in enumerate(native.get('parts', [])):
+                        wav = clip.get('wav') or {}
+                        name = wav.get('processedName') or wav.get('name')
+                        if not name:
+                            continue
+                        audio_path = extract_wav(path, name, audio_dir, snapshot.sha256, row.index, index)
+                        track_list.append(InstrumentalTrack(
+                            title=clip.get('name') or title, audio_file_path=str(audio_path),
+                            offset=clip.get('pos', 0), mute=bool(native.get('isMuted') or clip.get('isMuted')),
+                            solo=native.get('soloState') == 1,
+                        ))
+                continue
             media_item = next((m for m in layout.native.media if m.track == row.index and m.reference), None)
             if media_item is not None:
                 audio_path = Path(media_item.reference)
@@ -344,7 +372,16 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
             part_obj = at_path(curve_data, part_ref.path) if part_ref is not None else None
             curves = _collect(curve_data, fmt, part_obj) if (include_pitch and part_obj is not None) else ()
             placement_offset_ticks = float(getattr(placement, 'offset', 0) or 0) / _TICK_FACTOR
-            if include_pitch and part_obj is not None:
+            if fmt == 'vprx' and part_obj is not None:
+                from vwa.formats.vpr_adapter import CONTROLLERS, DYN, _curve
+                _, dynamics = _curve(part_obj, DYN)
+                if dynamics is not None:
+                    default = CONTROLLERS[DYN][0]
+                    for point in dynamics['events']:
+                        tick = round(placement_offset_ticks + point['pos'])
+                        if tick >= 0:
+                            expr_maps['volume'][tick] = round((point['value'] - default) * 1000 / default)
+            elif include_pitch and part_obj is not None:
                 _collect_hf_expressions(fmt, part_obj, placement_offset_ticks, expr_maps)
 
             for note in placement.notes:
@@ -357,9 +394,20 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
                     continue
                 key = max(0, min(127, int(round(note.pitch))))
                 lyr = str(note.data.get('source_lyric', note.data.get('lyrics', '')) or 'a')
-                notes_out.append(Note(start_pos=start_tick, length=length, key_number=key, lyric=lyr))
+                native_note = layout.native.note(row.index, placement.key, note.index) if fmt == 'vprx' else {}
+                notes_out.append(Note(start_pos=start_tick, length=length, key_number=key, lyric=lyr,
+                                      pronunciation=native_note.get('phoneme') or None))
 
-                if curves:
+                fixed = native_note.get('directPitches')
+                if include_pitch and isinstance(fixed, list) and fixed:
+                    for point in fixed:
+                        local = point.get('pos') if isinstance(point, dict) else None
+                        cents = point.get('value') if isinstance(point, dict) else None
+                        if (type(local) is int and 0 <= local <= length
+                                and type(cents) in (int, float) and math.isfinite(cents)
+                                and 0 <= key * 100 + cents <= 12700):
+                            pitch_by_tick[start_tick + local] = round(key * 100 + cents)
+                elif curves:
                     local_start = note.data['onset'] / step_native
                     local_end = (note.data['onset'] + note.data['duration']) / step_native
                     if fmt == 'svp':
@@ -382,7 +430,12 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
             gender=_build_libresvip_expr_curve(expr_maps['gender'], first_bar_tick),
             strength=_build_libresvip_expr_curve(expr_maps['strength'], first_bar_tick),
         )
-        track_list.append(SingingTrack(title=title, note_list=notes_out, edited_params=params))
+        if fmt == 'vprx':
+            native = layout.native.tracks[row.index]
+            track_list.append(SingingTrack(title=title, note_list=notes_out, edited_params=params,
+                                          mute=bool(native.get('isMuted')), solo=native.get('soloState') == 1))
+        else:
+            track_list.append(SingingTrack(title=title, note_list=notes_out, edited_params=params))
 
     return Project(song_tempo_list=tempos, time_signature_list=meters, track_list=track_list)
 
@@ -454,6 +507,8 @@ def _strip_project_pitch(project):
 
 
 def _build_output_options(fmt: str, *, language: str, lyric_mode: str, source_stem: str) -> dict[str, Any]:
+    if fmt == 'vprx':
+        return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4}.get(language, 4)}
     if fmt == 'svp':
         lang_map = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
         opts: dict[str, Any] = {'down_sample': 0}
@@ -630,6 +685,31 @@ def _handle_inspect(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _split_overlapping_ds_notes(project):
+    """Keep overlapping DiffSinger segment notes on separate vocal tracks."""
+    from libresvip.model.base import SingingTrack
+
+    tracks = []
+    for track in project.track_list:
+        if not isinstance(track, SingingTrack):
+            tracks.append(track)
+            continue
+        lanes = []
+        for note in sorted(track.note_list, key=lambda item: item.start_pos):
+            lane = next((row for row in lanes if row[-1].end_pos <= note.start_pos), None)
+            if lane is None:
+                lanes.append([note])
+            else:
+                lane.append(note)
+        if len(lanes) <= 1:
+            tracks.append(track)
+        else:
+            for index, notes in enumerate(lanes, 1):
+                title = track.title if index == 1 else f'{track.title} ({index})'.strip()
+                tracks.append(track.model_copy(update={'title': title, 'note_list': notes}))
+    return project.model_copy(update={'track_list': tracks}) if len(tracks) != len(project.track_list) else project
+
+
 def _dump_and_verify_one(
     sub_project,
     target_path: Path,
@@ -638,6 +718,7 @@ def _dump_and_verify_one(
     language: str,
     options: dict[str, Any],
     source_stem: str,
+    source_format: str,
     expected_source_notes: int | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     from libresvip.model.base import InstrumentalTrack, SingingTrack
@@ -650,11 +731,16 @@ def _dump_and_verify_one(
 
     spec = SPECS_BY_ID[target_format]
     converter = None if spec.group == 'lyrics' else _get_converter(target_format)
+    item_warnings: list[str] = []
+    if source_format == 'ds' and target_format in ('svp', 'vpr', 'vprx', 'vsqx'):
+        split = _split_overlapping_ds_notes(sub_project)
+        if split is not sub_project:
+            sub_project = split
+            item_warnings.append('DiffSinger 的重叠音符已分到独立人声轨，保留原起点和时长。')
     vocal_tracks = [t for t in sub_project.track_list if isinstance(t, SingingTrack)]
     loaded_notes = sum(len(t.note_list) for t in vocal_tracks)
     source_notes = expected_source_notes if (expected_source_notes is not None and expected_source_notes > loaded_notes) else loaded_notes
     track_names = [str(t.title or f'轨道 {i + 1}') for i, t in enumerate(vocal_tracks)]
-    item_warnings: list[str] = []
 
     # Strip instrumental tracks if disabled or unsupported by target
     if not options['include_instrumental'] or not spec.supports_instrumental:
@@ -734,7 +820,7 @@ def _dump_and_verify_one(
             if not lines:
                 raise ValueError(f'导出的 {spec.short_label} 歌词文件为空，请确认所选轨道包含有效歌词。')
             verified = True
-        elif target_format in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata'):
+        elif target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata'):
             # Use VWA's own lossless native layout reader so breath notes (`br`) are not
             # dropped by LibreSVIP's default SVP import filter during verification.
             from vwa.formats.project_io import read_source
@@ -790,9 +876,11 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
     source_spec = SPECS_BY_ID[source_format]
     target_spec = SPECS_BY_ID[target_format]
 
-    if use_hf:
+    if use_hf or source_format == 'vprx':
         project = _load_high_fidelity_project(
-            source_path, source_format, include_pitch=(options['pitch_mode'] == 'keep')
+            source_path, source_format, include_pitch=(options['pitch_mode'] == 'keep'),
+            audio_dir=(Path(payload['output_dir']) if source_format == 'vprx'
+                       and options['include_instrumental'] and target_spec.supports_instrumental else None),
         )
         reader_engine = 'vwa_high_fidelity'
     else:
@@ -829,6 +917,7 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
                 language=language,
                 options=options,
                 source_stem=source_path.stem,
+                source_format=source_format,
                 expected_source_notes=exp_n,
             )
             results.append(row)
@@ -845,6 +934,7 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
             language=language,
             options=options,
             source_stem=source_path.stem,
+            source_format=source_format,
             expected_source_notes=exp_total,
         )
         results.append(row)
@@ -864,6 +954,8 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
             preserved.append(f'{len(inst_tracks)} 条伴奏轨引用')
 
     omitted: list[str] = ['原编辑器专有声库音色、AI 参数与混音插件']
+    if source_format == 'vprx':
+        omitted.append('VPRX 的专有发声类型、音符与片段静音、伴奏裁剪和音频效果。')
     if options['pitch_mode'] == 'strip':
         omitted.append('音高曲线与颤音（按所选「剥离音高」策略主动清除）')
     elif not target_spec.supports_pitch and target_spec.group != 'lyrics':
@@ -891,8 +983,8 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
         'preserved': preserved,
         'omitted': omitted,
         'warnings': warnings,
-        'canSendToTuning': target_format in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata'),
-        'canSendToChorus': target_format in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'mid'),
+        'canSendToTuning': target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata'),
+        'canSendToChorus': target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'mid'),
     }
 
 

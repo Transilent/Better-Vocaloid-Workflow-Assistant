@@ -41,14 +41,16 @@ def main(argv=None):
 def run():
     log = None
     if '--desktop' in sys.argv:
-        import faulthandler
+        import os
         try:
             path = ROOT / 'launcher.log'
             if path.is_file() and path.stat().st_size >= 2 * 1024**2:
                 path.replace(ROOT / 'launcher.log.1')
             log = path.open('a', encoding='utf-8', buffering=1)
             sys.stdout = sys.stderr = log
-            faulthandler.enable(log)
+            if os.name != 'nt':
+                import faulthandler
+                faulthandler.enable(log)
         except OSError:
             pass
         try:

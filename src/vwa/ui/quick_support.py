@@ -1,9 +1,11 @@
 """Qt projection for settings, updates and the first-use tour."""
 
 from pathlib import Path
+import logging
 import platform
 import shutil
 import sys
+import threading
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot, qVersion
@@ -23,6 +25,7 @@ from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
+_LOG = logging.getLogger(__name__)
 
 
 def _existing_directory(value):
@@ -161,6 +164,7 @@ class QuickSupport(QObject):
         self.worker = worker
         self.journal = getattr(owner, 'journal', None) or journal_for()
         self.discovery = WorkerLane(self, 'vwa-update-discovery', journal=self.journal)
+        self.silent_update_lane = WorkerLane(self, 'vwa-silent-update')
         self.storage_lane = WorkerLane(self, 'vwa-storage-management', journal=self.journal)
         self.preset_lane = WorkerLane(self, 'vwa-preset-library', journal=self.journal)
         self.inspect_lane = WorkerLane(self, 'vwa-preset-inspect', journal=self.journal)
@@ -176,6 +180,14 @@ class QuickSupport(QObject):
         self.preset_lane.changed.connect(self.workChanged)
         self.inspect_lane.changed.connect(self.workChanged)
         self._auto_check = False
+        self._silent_yield = threading.Event()
+        self._pending_silent_release = None
+        self._silent_resume_timer = QTimer(self)
+        self._silent_resume_timer.setSingleShot(True)
+        self._silent_resume_timer.setInterval(4000)
+        self._silent_resume_timer.timeout.connect(self._try_resume_silent_download)
+        if hasattr(owner, 'operationActivityChanged'):
+            owner.operationActivityChanged.connect(self._on_owner_activity_changed)
         self._last_operation_names = ()
         self._monitor_active = False
         self._activity_timer = QTimer(self)
@@ -1006,6 +1018,13 @@ class QuickSupport(QObject):
                     self._restart_timer.stop()
                     self.state.defer_auto_restart('已关闭自动重启。')
                     self.startupChanged.emit()
+                if name == 'auto_download_updates' and value is False:
+                    self._pending_silent_release = None
+                    self._silent_resume_timer.stop()
+                    if self.silent_update_lane.kind:
+                        self.silent_update_lane.cancel()
+                    self.state.silent_download_state = ''
+                    self.startupChanged.emit()
                 self.settingsChanged.emit()
                 if (name == 'update_channel'
                         and environment_value('VWA_TESTING') != '1'
@@ -1045,7 +1064,8 @@ class QuickSupport(QObject):
             self.startupChanged.emit()
         self._auto_check = self.state.values['check_for_updates']
         if self._auto_check:
-            QTimer.singleShot(800, self._startup_check)
+            delay_ms = 200 if environment_value('VWA_TESTING') == '1' else 8000
+            QTimer.singleShot(delay_ms, self._startup_check)
 
     def _startup_check(self):
         if not self._auto_check or not self.state.values['check_for_updates']:
@@ -1058,23 +1078,130 @@ class QuickSupport(QObject):
         self._auto_check = False
         self._check(startup=False)
 
+    def _has_user_workload(self):
+        return any(name != '更新检查' for name in self._active_operation_names())
+
+    def _on_owner_activity_changed(self):
+        if self._has_user_workload():
+            self._silent_yield.set()
+            self._silent_resume_timer.stop()
+            return
+        self._silent_yield.clear()
+        if (self._pending_silent_release is not None
+                and not self.silent_update_lane.kind
+                and self.state.update_plan is None
+                and self.state.values.get('auto_download_updates', True)):
+            if not self._silent_resume_timer.isActive():
+                self._silent_resume_timer.start()
+
+    def _try_resume_silent_download(self):
+        release = self._pending_silent_release
+        if release is None or self._has_user_workload():
+            return
+        self._start_silent_download(release, force=self.state.large_update_available)
+
+    def _start_silent_download(self, release, *, force=False):
+        if (self.silent_update_lane.kind or self.worker.kind == 'update-download'
+                or self.state.update_plan is not None
+                or not self.state.installed_quick_frontend()
+                or not isinstance(release, dict) or not release.get('update')):
+            return False
+        if not force and not self.state.values.get('auto_download_updates', True):
+            return False
+        self._pending_silent_release = dict(release)
+        if self._has_user_workload():
+            self.state.silent_download_state = 'paused'
+            self.startupChanged.emit()
+            return True
+        self._silent_yield.clear()
+        source = self.state.values['download_source']
+        total_bytes = updater.update_download_bytes(release)
+        self.state.silent_download_state = 'downloading'
+        self.state.silent_download_done = 0
+        self.state.silent_download_total = total_bytes
+        self.startupChanged.emit()
+
+        def work(stop, send):
+            def check_cancel():
+                return stop.is_set() or self._silent_yield.is_set()
+
+            def report(done, total, _message):
+                send({'done': int(done or 0), 'total': int(total or total_bytes or 0)})
+
+            return updater.prepare_update(
+                release, source, report, check=check_cancel, workers=1,
+            )
+
+        def on_progress(value):
+            if self.state.silent_download_state == 'downloading':
+                self.state.silent_download_done = int(value.get('done') or 0)
+                self.state.silent_download_total = int(value.get('total') or total_bytes or 0)
+                self.startupChanged.emit()
+
+        def complete(plan, error):
+            if isinstance(error, InterruptedError):
+                if self._silent_yield.is_set() and self._pending_silent_release is not None:
+                    self.state.silent_download_state = 'paused'
+                else:
+                    self.state.silent_download_state = ''
+                    self._pending_silent_release = None
+                self.startupChanged.emit()
+                return
+            if error is not None:
+                _LOG.debug('Silent update download paused/failed: %s', error)
+                self.state.silent_download_state = ''
+                self._pending_silent_release = None
+                self.startupChanged.emit()
+                return
+            self._pending_silent_release = None
+            self.state.set_silent_update_plan(plan, release.get('version'))
+            self.startupChanged.emit()
+
+        return self.silent_update_lane.start(
+            'silent-update-download', work, complete, on_progress,
+            label='正在后台下载更新…',
+        )
+
+    @Slot()
+    def dismissPendingBanner(self):
+        self.state.dismiss_pending_banner()
+        self.startupChanged.emit()
+
+    @Slot(result=bool)
+    def startBackgroundUpdateDownload(self):
+        if not self.state.release.get('update'):
+            return False
+        return self._start_silent_download(dict(self.state.release), force=True)
+
     def _check(self, *, startup):
         if self.discovery.kind or self.worker.kind == 'update-download':
             return
-        self.state.update.update(update_state='checking', message='正在检查更新…', done=0, total=0)
-        self.startupChanged.emit()
+        if not startup:
+            self.state.update.update(update_state='checking', message='正在检查更新…', done=0, total=0)
+            self.startupChanged.emit()
         source = self.state.values['download_source']
 
         def complete(release, error):
             if error is not None:
+                if startup:
+                    _LOG.debug('Startup update check failed quietly: %s', error)
+                    return
                 self._error(error)
                 return
             try:
                 self.state.set_release(release, startup=startup)
             except (OSError, ValueError, TypeError) as exc:
+                if startup:
+                    _LOG.debug('Startup update state failed quietly: %s', exc)
+                    return
                 self._error(exc)
                 return
             self.startupChanged.emit()
+            if (startup and self.state.values.get('auto_download_updates', True)
+                    and self.state.installed_quick_frontend()
+                    and self.state.update_plan is None
+                    and updater.is_silent_download_eligible(self.state.release)):
+                self._start_silent_download(dict(self.state.release))
 
         self.discovery.start('update-check', lambda stop, _send: updater.check_release(
             source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
@@ -1082,8 +1209,12 @@ class QuickSupport(QObject):
 
     def close(self):
         self._auto_check = False
+        self._pending_silent_release = None
+        self._silent_yield.set()
+        self._silent_resume_timer.stop()
         self._activity_timer.stop()
         self._restart_timer.stop()
+        self.silent_update_lane.close()
         self.discovery.close()
         self.storage_lane.close()
         self.preset_lane.close()
@@ -1128,6 +1259,11 @@ class QuickSupport(QObject):
             )
             self.startupChanged.emit()
             return
+        if self.silent_update_lane.kind:
+            self._pending_silent_release = None
+            self._silent_resume_timer.stop()
+            self.silent_update_lane.close()
+            self.state.silent_download_state = ''
         release = dict(self.state.release)
         source = self.state.values['download_source']
         self.state.update.update(update_open=False, update_state='downloading', done=0, total=0,
@@ -1176,7 +1312,11 @@ class QuickSupport(QObject):
     def applyUpdate(self):
         if self.state.update_plan is None:
             self.state.update.update(message='没有可安装的已校验更新计划。'); self.startupChanged.emit(); return
-        self._restart_timer.stop(); self.state.auto_restart_active = False; self._apply_restart_plan()
+        self._restart_timer.stop(); self.state.auto_restart_active = False
+        save_flush = getattr(self.owner, '_save_all_and_flush', None)
+        if callable(save_flush):
+            save_flush(notify=False)
+        self._apply_restart_plan()
 
     def _import_legacy_folder(self, folder):
         from vwa.app.full_package_migrator import MIGRATED_DIRS, migrate_user_data

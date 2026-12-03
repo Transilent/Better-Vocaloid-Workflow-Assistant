@@ -375,11 +375,20 @@
                     "enum": [
                       "ustx",
                       "vsqx",
-                      "svp"
+                      "svp",
+                      "vpr",
+                      "ufdata",
+                      "mid",
+                      "ust",
+                      "svip",
+                      "ccs",
+                      "ds",
+                      "dspx",
+                      "musicxml"
                     ]
                   },
                   "minItems": 0,
-                  "maxItems": 3,
+                  "maxItems": 12,
                   "uniqueItems": true
                 },
                 "audio_formats": {

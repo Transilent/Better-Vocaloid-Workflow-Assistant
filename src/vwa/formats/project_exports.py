@@ -131,9 +131,16 @@ def export_style(job, request):
     return {'status':status,'preset':preset,'strength':strength,'scope':scope,'outputs':[item]}
 
 
+def _audio_voices(job, request):
+    voices = list(voices_for(request))
+    if (job / 'audio/instrumental.wav').is_file() or not request.get('imported_stems'):
+        voices.append('instrumental')
+    return tuple(voices)
+
+
 def audio_inputs(job, request, receipts):
     """One bounded peak scan per input revision; all compressed stems share gain."""
-    sources = {voice: job/'audio'/(voice+'.wav') for voice in (*voices_for(request),'instrumental')}
+    sources = {voice: job/'audio'/(voice+'.wav') for voice in _audio_voices(job, request)}
     hashes = {voice: file_hash(path) for voice, path in sources.items()}
     if not any(fmt != 'wav' for fmt in request.get('audio_formats',['wav'])):
         return hashes, 1.0, None
@@ -185,7 +192,7 @@ def outputs_intact(job, request):
         if not request.get('audio_formats', ['wav']):
             return True
         hashes, gain, _ = audio_inputs(job, request, receipts)
-        for voice in (*voices_for(request), 'instrumental'):
+        for voice in _audio_voices(job, request):
             source = job / 'audio' / (voice + '.wav')
             source_hash = hashes[voice]
             for fmt in request.get('audio_formats', ['wav']):
@@ -198,6 +205,8 @@ def outputs_intact(job, request):
 
 
 def project_output_options(fmt, language):
+    if fmt == 'vprx':
+        return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4, 'yue': 4}[language]}
     if fmt == 'svp':
         return {'down_sample': 0, 'language_override': SVP_LANGUAGES[language]}
     if fmt == 'vsqx' and language == 'en':
@@ -723,23 +732,26 @@ def export_projects(job, request):
                     details['numbered_continuations'] = numbered
             if fmt == 'svp':
                 protect_svp_continuations()
+            ds_skipped_rests = 0
+            if fmt in ('ust', 'ds'):
+                singing_only = [t for t in draft.track_list if isinstance(t, SingingTrack)]
+                if singing_only: draft = draft.model_copy(update={'track_list': [singing_only[0]]})
+            if fmt == 'ds':
+                from vwa.formats.project_convert_compat import prepare_diffsinger_project
+                draft, dict_name, ds_skipped_rests, _ds_warns = prepare_diffsinger_project(draft, language=request['language'])
+                options = {**options, 'dict_name': dict_name}
             converters[fmt].dump(pending,draft,options)
-            if request.get('include_instrumental',True) and instrumental.is_file():
-                portable_audio_reference(pending,fmt,audio_source)
-            if english and fmt == 'ustx':
-                details['english_lyric_notes'] = restore_english_ustx_lyrics(pending, merged)
+            if fmt in ('svp', 'ustx', 'vsqx') and request.get('include_instrumental',True) and instrumental.is_file(): portable_audio_reference(pending,fmt,audio_source)
+            if english and fmt == 'ustx': details['english_lyric_notes'] = restore_english_ustx_lyrics(pending, merged)
             if fmt=='vsqx':
                 pronunciation = restore_vsqx_lyrics(pending, merged, request['language'])
                 if pronunciation:
                     details['english_pronunciation'] = pronunciation
-                    if pronunciation['review_count']:
-                        print(f"VSQX 英文发音需核对 {pronunciation['review_count']} 处，位置见导出回执。", flush=True)
+                    if pronunciation['review_count']: print(f"VSQX 英文发音需核对 {pronunciation['review_count']} 处，位置见导出回执。", flush=True)
                 if protected_vsqx:
                     from vwa.formats.vocaloid_pitch import write_vsqx_pitch
-                    details['pitch_protection'] = write_vsqx_pitch(
-                        pending, playback, generated_tracks, cancel=lambda:cancelled(job))
-                    if any(row['status']=='partial' for row in details['pitch_protection']['tracks']):
-                        print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
+                    details['pitch_protection'] = write_vsqx_pitch(pending, playback, generated_tracks, cancel=lambda:cancelled(job))
+                    if any(row['status']=='partial' for row in details['pitch_protection']['tracks']): print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
             if not pitch_requested:
                 remove_pitch_data(pending,fmt)
             if fmt=='svp':
@@ -758,11 +770,19 @@ def export_projects(job, request):
                     print('提示：已有非线性编辑器曲线保持原样，回执已记录未加密通道。',flush=True)
             loaded=converters[fmt].load(pending,{'import_pitch':not protected_vsqx,'import_instrumental_track':False,
                                                **(english_options if fmt == 'ustx' else {})})
-            expected=sum(item['notes'] for item in tracks)
+            base_expected=(len(draft.track_list[0].note_list) if fmt in ('ust', 'ds') and draft.track_list else sum(item['notes'] for item in tracks))
+            expected=max(0, base_expected - ds_skipped_rests)
             actual=sum(len(track.note_list) for track in loaded.track_list if isinstance(track,SingingTrack))
-            if expected!=actual:
-                raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致，请查看导出日志。')
-            if english:
+            if fmt == 'musicxml':
+                # Sheet-music notation quantization may tie notes across barlines or merge micro-overlaps.
+                if expected > 0 and actual <= 0:
+                    raise ValueError('MUSICXML 导出结果为空，请查看导出日志。')
+                if actual != expected:
+                    details['expected_notes'] = expected
+                    print(f'MUSICXML 记谱量化提示：源音符 {expected} 个，回读 {actual} 个（跨小节连音/记谱规整属正常现象）。', flush=True)
+            elif expected!=actual:
+                raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致（预期 {expected}，实得 {actual}），请查看导出日志。')
+            if english and fmt in ('ustx', 'svp', 'vsqx'):
                 if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
                 elif fmt == 'svp': read_english_svp_lyrics(pending, loaded)
                 else: read_vsqx_export_lyrics(pending, loaded, english=True)
@@ -803,7 +823,7 @@ def export_audio(job, request):
         return []
     destination=job/'exports/audio'
     destination.mkdir(parents=True,exist_ok=True)
-    voices=(*voices_for(request),'instrumental')
+    voices=_audio_voices(job, request)
     codec={'flac':['-c:a','flac','-sample_fmt','s32','-compression_level','8'],
            'mp3':['-c:a','libmp3lame','-q:a','2'], 'ogg':['-c:a','libvorbis','-q:a','5']}
     outputs=[]

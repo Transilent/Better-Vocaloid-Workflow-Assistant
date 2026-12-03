@@ -10,7 +10,7 @@ def at_path(data, path):
 
 
 def native_group_path(format, track, index):
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         return ('tracks', track, 'parts', index)
     if format == 'acep':
         return ('project', 'tracks', track, 'patterns', index)
@@ -75,7 +75,7 @@ class NativeProject:
         elif self.format == 'ustx':
             for part in data.get('wave_parts', []):
                 yield NativeMedia(part['track_no'], part, part.get('relative_path'))
-        elif self.format == 'vpr':
+        elif self.format in ('vpr', 'vprx'):
             for i, track in enumerate(self.tracks):
                 if track.get('type') == 1:
                     parts = track.get('parts')

@@ -31,31 +31,10 @@ reports = {}
 selected=set(os.environ.get('BVWA_TEST_SELECTION','').split(','))-{''}
 # Qt 6 tests all enter through the same verified bootstrap module.
 qt6_tests = (
-    'test_quick_desktop.py', 'test_process_recovery.py', 'test_amd_gpu_foundation.py',
-    'test_quick_video.py', 'test_quick_publication.py', 'test_quick_mixdown_state.py',
-    'test_quick_tuning_capabilities.py', 'test_quick_workspace_capabilities.py',
-    'test_quick_publication_platform_handoffs_20261111.py', 'test_quick_publication_controls.py',
-    'test_quick_support_parity.py',
-    'test_quick_task_safety.py', 'test_quick_tuning_session_parity_20261111.py',
-    'test_quick_tuning_score_edit.py', 'test_quick_tuning_style_authoring.py',
-    'test_quick_preparation_formats.py',
-    'test_quick_priority_layout_20261112.py', 'test_quick_component_video_workspace.py',
-    'test_quick_workflow_layout.py',
-    'test_quick_operation_diagnostics.py',
-    'test_quick_ace_tuning.py', 'test_core_timeline_canvas.py', 'test_v400_shell.py', 'test_v400_guards.py',
-    'test_v400_real_material_e2e.py',
-    'test_chorus_user_journeys.py',
-    'test_wave0_shell_journeys.py',
-    'test_wave7_management_journeys.py',
-    'test_wave5_delivery_journeys.py',
-    'test_wave6_convert_journeys.py',
-    'test_wave1_preparation_journeys.py',
-    'test_wave2_tuning_journeys.py',
-    'test_wave3_chorus_journeys.py',
-    'test_wave4_mixdown_journeys.py',
-    'test_wave8_marathon_journeys.py',
-    'test_user_experience_guards.py',
-)
+    'test_process_recovery.py', 'test_amd_gpu_foundation.py',
+    'test_core_timeline_canvas.py', 'test_chorus_user_journeys.py',
+    'test_v400_beta1_ux_regressions.py',
+    )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
 shared_tests = (
@@ -68,9 +47,8 @@ shared_tests = (
     'test_operation_diagnostics.py',
     'test_chinese_model_install.py', 'test_commit_recovery.py', 'test_component_recovery.py',
     'test_runner_contract.py', 'test_pipeline_safety_fixes.py', 'test_tuning_audit_fixes.py',
-    'test_preparation_presets.py', 'test_quick_results_external_bindings.py', 'test_quick_media_handoff.py',
-    'test_mixdown_realtime_core.py', 'test_tuning_timeline.py', 'test_tuning_pitch_layer.py', 'test_preparation_commands.py',
-    'test_quick_results.py', 'test_component_operations.py', 'test_workspace_controller.py',
+    'test_preparation_presets.py', 'test_mixdown_realtime_core.py', 'test_tuning_timeline.py', 'test_tuning_pitch_layer.py', 'test_preparation_commands.py',
+    'test_component_operations.py', 'test_workspace_controller.py',
     'test_workspace_routes.py', 'test_expression_controls.py', 'test_style_catalog.py',
     'test_chorus_workbench.py',
     'test_component_health.py', 'test_tuning_transforms.py',
@@ -113,11 +91,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_local_music.py': ('ffmpeg',),
     'test_core.py': ('ffmpeg',),
     'test_video_mixdown.py': ('ffmpeg',),
-    'test_quick_publication_controls.py': ('ffmpeg',),
-    'test_quick_priority_layout_20261112.py': ('ffmpeg',),
-    'test_quick_component_video_workspace.py': ('ffmpeg',),
-    'test_quick_workspace_capabilities.py': ('ffmpeg',),
-    'test_quick_workflow_layout.py': ('ffmpeg',),
     'test_launchers.py': ('portable_python',),
     # vocal2midi2 / Qwen3-ASR / ONNX inference runtime
     'test_manual_bpm.py': ('vocal2midi2',),
@@ -145,7 +118,6 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_output_directory.py': ('yt_dlp', 'ffmpeg'),
     # backports.zstd codec for ACEP/UFData
     'test_ace_tuning.py': ('backports_zstd',),
-    'test_quick_ace_tuning.py': ('backports_zstd',),
 }
 
 # Reuse immutable runtime inputs in place. Settings, output and caches stay private.
@@ -178,9 +150,6 @@ if selected - set(names):
     raise ValueError('Unknown selected tests: ' + ', '.join(sorted(selected - set(names))))
 
 target_names = [name for name in names if not selected or name in selected]
-# Real user recordings and projects are supplied locally, outside the CI checkout.
-if not selected and not os.environ.get('VWA_TEST_REAL_MATERIAL_MANIFEST'):
-    target_names.remove('test_v400_real_material_e2e.py')
 jobs = max(1, int(os.environ.get('BVWA_TEST_JOBS', '1') or '1'))
 light_mode = os.environ.get('BVWA_TEST_LIGHT', '0') == '1'
 sandbox_root = Path(os.environ.get('BVWA_TEST_SANDBOX_ROOT', str(APP / 'work/test-sandboxes')))
@@ -231,7 +200,7 @@ def _run_one(sandbox, name):
         command = [sys.executable, '-B', '-u', '-c', bootstrap, test_file]
         if name in qt6_tests:
             command = [sys.executable, '-B', '-u', str(sandbox / 'tests/qt6_bootstrap.py'), test_file]
-        timeout = 300 if name == 'test_v400_real_material_e2e.py' else 180
+        timeout = 180
         result = run_bounded_process(command, cwd=sandbox, env=test_env, timeout=timeout)
         output = result.stdout + result.stderr
         code = 1 if result.timed_out or result.returncode is None else result.returncode

@@ -21,6 +21,7 @@ class ScoreMatch:
     review: bool = False
     confidence: float = 0.
     intent: str = 'melody'
+    alternatives: tuple[int, ...] = ()
 
 
 _CONSONANT_HARMONY_INTERVALS = (-12, -9, -8, -7, -5, -4, -3, 3, 4, 5, 7, 8, 9, 12)
@@ -282,8 +283,18 @@ def match_vocal_to_score(vocal_notes, score_notes, *, time_to_output=None, phras
         assigned[i - 1] = j_pick
         state = prev_state
 
+    next_assigned = [n] * m
+    following = n
+    for i in range(m - 1, -1, -1):
+        next_assigned[i] = following
+        if assigned[i] is not None:
+            following = assigned[i]
     results = []
+    previous = -1
     for i, j in enumerate(assigned):
+        lower = previous
+        if j is not None:
+            previous = j
         if i in harmony_map:
             h_note, h_label = harmony_map[i]
             results.append(ScoreMatch(h_note, None, h_label, False, .85, intent='harmony'))
@@ -298,9 +309,18 @@ def match_vocal_to_score(vocal_notes, score_notes, *, time_to_output=None, phras
         pitch_diff = abs(center - s_note.pitch)
         octave_err = abs(pitch_diff - 12.) <= 1.8
         is_poly = j in poly
+        chosen_score = next(row[1] for row in candidates[i] if row[0] == j)
+        alternatives = tuple(sorted({score_notes[k].pitch for k, score, shared, distance, _ in candidates[i]
+                                     if lower <= k <= next_assigned[i] and score_notes[k].pitch != s_note.pitch
+                                     and shared >= .35 * min(v_dur, score_notes[k].end - score_notes[k].start)
+                                     and distance <= 3.5 and chosen_score - score <= .55}))
 
         if octave_err:
             results.append(ScoreMatch(s_note, s_note.pitch, '疑似错八度，请核对', True, .25, intent='review'))
+        elif alternatives:
+            choices = tuple(sorted({s_note.pitch, *alternatives}))
+            results.append(ScoreMatch(s_note, None, '多个目标音同样匹配，请确认声部或手动定音。',
+                                      True, .35, intent='ambiguous', alternatives=choices))
         elif is_poly:
             results.append(ScoreMatch(s_note, s_note.pitch, '同轨重叠和弦，请确认声部', True, .35, intent='review'))
         elif draft:
