@@ -1,0 +1,186 @@
+name: ModelScope Release pilot (hosted write)
+on:
+  push:
+    branches: [pilot/modelscope-release-write-20261203]
+    paths:
+      - .github/modelscope-hosted-pilot-start.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modelscope-hosted-write-pilot
+  cancel-in-progress: false
+
+env:
+  HTTP_PROXY: ''
+  HTTPS_PROXY: ''
+  ALL_PROXY: ''
+  NO_PROXY: '*'
+
+jobs:
+  one-asset:
+    if: ${{ github.repository == 'Transilent/Better-Vocaloid-Workflow-Assistant' && github.ref == 'refs/heads/pilot/modelscope-release-write-20261203' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: modelscope-mirror-pilot
+    steps:
+      - name: Stage and verify the pinned public release bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
+          cat > "$RUNNER_TEMP/pilot.py" <<'PY'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import Request,build_opener,ProxyHandler
+          
+          repo='Transilent/Better-Vocaloid-Workflow-Assistant'
+          tag='v3.0.0'
+          name='VWA-Program-Update.zip'
+          dataset='https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror'
+          target=f'github-actions-pilot/hosted-write/{tag}/{name}'
+          want=(52279,'139e7fc7cb20e52c172359e8d9a9f90119c367480930b58ca68276d4c2acda0a',803566120)
+          catalog_sha='b7678190a77f2dda7923c1f266cb594172b38ad391c28b0f80813af7af98b1e5'
+          base=Path(sys.argv[1])
+          base.mkdir(parents=True,exist_ok=True)
+          mode=sys.argv[2]
+          opener=build_opener(ProxyHandler({}))
+          def open_url(url,**hdr):
+           return opener.open(Request(url,headers={'User-Agent':'VWA-release-mirror-pilot','Accept-Encoding':'identity',**hdr}),timeout=35)
+          def asset_meta(release,name):
+           xs=[x for x in release['assets'] if x['name']==name and x['state']=='uploaded']
+           if len(xs)!=1: raise RuntimeError('Expected one published Release asset for '+name)
+           return xs[0]
+          def bytes_verified(url,size,sha):
+           with open_url(url) as r:
+            result=r.read(size+1)
+           if len(result)!=size or hashlib.sha256(result).hexdigest()!=sha:
+            raise RuntimeError('Unexpected received data size or SHA-256')
+           return result
+          def state(rev):
+           if rev!='master' and (len(rev) != 40 or any(c not in '0123456789abcdef' for c in rev)):
+            raise ValueError('Fixed ModelScope Git revision required')
+           url=f'{dataset}/resolve/{rev}/{quote(target,safe="/")}'
+           try:
+            got=bytes_verified(url,want[0],want[1])
+           except HTTPError as e:
+            if e.code==404 and rev=='master':return {'state':'missing','http_status':404}
+            raise
+           result={'state':'verified','url':url,'bytes':len(got),'sha256':want[1]}
+           parts=[]
+           for pos in (0,want[0]-1024):
+            end=pos+1023
+            with open_url(url,Range=f'bytes={pos}-{end}') as r:
+             if r.status==200:
+              result['range']='HTTP 200, complete SHA-256 was verified'
+              return result
+             if (r.status!=206 or r.headers.get('Content-Range')!=f'bytes {pos}-{end}/{want[0]}'
+                 or r.read(1025)!=got[pos:end+1]):
+              raise RuntimeError('Unexpected Range response')
+            parts.append([pos,end])
+           result['ranges']=parts
+           return result
+          def pins(x):
+           if isinstance(x,dict):
+            if x.get('name')==name and 'sha256' in x and 'bytes' in x: yield (x['bytes'],x['sha256'])
+            for y in x.values(): yield from pins(y)
+           if isinstance(x,list):
+            for y in x: yield from pins(y)
+          if mode=='plan':
+           with open_url(f'https://api.github.com/repos/{repo}/releases/tags/{tag}', Authorization='Bearer '+os.environ['GH_TOKEN']) as r: release=json.load(r)
+           assert not release['draft'] and release['tag_name']==tag
+           a=asset_meta(release,name)
+           assert (a['size'],a['digest'].removeprefix('sha256:'),a['id'])==want
+           m=asset_meta(release,'release-assets.json')
+           assert m['size'] < 65536 and m['digest']=='sha256:'+catalog_sha
+           c=json.loads(bytes_verified(m['browser_download_url'],m['size'],catalog_sha))
+           assert c['version']==tag[1:] and set(pins(c))=={want[:2]}
+           (base/name).write_bytes(bytes_verified(a['browser_download_url'],*want[:2]))
+           info={'release':tag,'asset':name,'id':want[2],'path':target,'bytes':want[0],'sha256':want[1],'remote':state('master')}
+           (base/'plan.json').write_text(json.dumps(info,indent=2),encoding='utf8')
+          elif mode=='verify':
+           info={'asset':name,'path':target,'revision':sys.argv[3],'remote':state(sys.argv[3])}
+           (base/'verified.json').write_text(json.dumps(info,indent=2),encoding='utf8')
+          elif mode=='repeat':
+           info={'asset':name,'path':target,'remote':state('master')}
+           if info['remote']['state']!='verified':raise RuntimeError('No matching public asset to skip')
+           info['decision']='skip-existing-identical-no-write'
+           (base/'repeat.json').write_text(json.dumps(info,indent=2),encoding='utf8')
+          else: raise SystemExit('Invalid mode')
+          print(json.dumps(info,ensure_ascii=False))
+          PY
+          python3 "$RUNNER_TEMP/pilot.py" "$RUNNER_TEMP/modelscope-pilot" plan
+          echo "REMOTE_STATE=$(jq -r '.remote.state' "$RUNNER_TEMP/modelscope-pilot/plan.json")" >> "$GITHUB_ENV"
+      - name: Install the pinned official upload client
+        if: env.REMOTE_STATE == 'missing'
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
+          python3 -m venv "$RUNNER_TEMP/hub-client"
+          "$RUNNER_TEMP/hub-client/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'modelscope-hub==0.7.2'
+          cat > "$RUNNER_TEMP/guarded_cli.py" <<'PY'
+          import os, sys
+          from urllib.parse import urlsplit
+          import requests
+          from modelscope_hub.cli.main import run_cmd
+          
+          # No system/environment proxy inheritance, including redirects to LFS object storage.
+          base_init = requests.Session.__init__
+          base_send = requests.Session.send
+          def session_init(self, *args, **kwargs):
+              base_init(self, *args, **kwargs)
+              self.trust_env = False
+          def checked_send(self, request, **kwargs):
+              parsed = urlsplit(request.url)
+              if parsed.scheme != 'https' or self.proxies or any((kwargs.get('proxies') or {}).values()):
+                  raise ValueError('Only HTTPS without a proxy is allowed for the pilot.')
+              return base_send(self, request, **kwargs)
+          requests.Session.__init__ = session_init
+          requests.Session.send = checked_send
+          try:
+              raise SystemExit(run_cmd())
+          except Exception as error:
+              # Do not print SDK exceptions that may contain short-lived signed URLs.
+              print('ModelScope upload failed:', type(error).__name__, file=sys.stderr)
+              raise SystemExit(1) from None
+          PY
+      - name: Write only the missing hosted pilot file
+        if: env.REMOTE_STATE == 'missing'
+        env:
+          MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_PILOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
+          : "${MODELSCOPE_API_TOKEN:?Add the pilot environment secret first}"
+          "$RUNNER_TEMP/hub-client/bin/python" "$RUNNER_TEMP/guarded_cli.py" \
+            --endpoint https://www.modelscope.cn upload Transilent/vwa-release-mirror \
+            "$RUNNER_TEMP/modelscope-pilot/VWA-Program-Update.zip" \
+            github-actions-pilot/hosted-write/v3.0.0/VWA-Program-Update.zip \
+            --repo-type dataset --revision master --disable-tqdm \
+            --commit-message 'Trial: hosted Actions mirror of VWA update' > "$RUNNER_TEMP/modelscope-upload.log" 2>&1 || {
+              printf '%s\n' '::error::Guarded ModelScope CLI upload failed. Check token scope and direct reachability.'
+              exit 1
+            }
+      - name: Verify immutable public bytes and no-write repeat decision
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          export NO_PROXY='*' no_proxy='*'
+          rev=$(git -c credential.helper= -c http.proxy= ls-remote https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror.git refs/heads/master | cut -f1)
+          python3 "$RUNNER_TEMP/pilot.py" "$RUNNER_TEMP/modelscope-pilot" verify "$rev"
+          python3 "$RUNNER_TEMP/pilot.py" "$RUNNER_TEMP/modelscope-pilot" repeat
+          after=$(git -c credential.helper= -c http.proxy= ls-remote https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror.git refs/heads/master | cut -f1)
+          test "$rev" = "$after"
+          {
+            printf '### Hosted write trial\n\nInitial state: %s\n\n' "$REMOTE_STATE"
+            cat "$RUNNER_TEMP/modelscope-pilot/verified.json"
+          } >> "$GITHUB_STEP_SUMMARY"
