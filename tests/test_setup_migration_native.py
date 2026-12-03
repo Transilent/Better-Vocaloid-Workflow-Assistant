@@ -32,10 +32,10 @@ class NativeSetupMigrationTests(unittest.TestCase):
             'last_job': str(self.old / 'jobs' / 'normal.json'),
         }), encoding='utf8')
 
-    def migrate(self, mode='copy'):
+    def migrate(self, mode='copy', source=None, target=None):
         return subprocess.run(
-            [SETUP, '--headless', '--migrate', '--source', str(self.old),
-             '--target', str(self.new), '--mode', mode, '--lang', 'en',
+            [SETUP, '--headless', '--migrate', '--source', str(source if source is not None else self.old),
+             '--target', str(target if target is not None else self.new), '--mode', mode, '--lang', 'en',
              '--no-launch', '--no-shortcuts'],
             capture_output=True, timeout=60,
         )
@@ -87,6 +87,25 @@ class NativeSetupMigrationTests(unittest.TestCase):
         self.assertTrue(blocker.is_dir())
         self.assertEqual([], list(blocker.parent.glob('.vwa-*.tmp')))
         self.assertFalse((self.new / 'cache/updates/migration-receipt.json').exists())
+
+    def test_migrate_with_explorer_copy_as_path(self):
+        rel = Path('jobs/quoted-path.json')
+        source = self.source_file(rel, b'copy this project')
+        result = self.migrate(source=f'  "{self.old}"  ', target=f'"{self.new}"')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(source.read_bytes(), (self.new / rel).read_bytes())
+
+    def test_invalid_path_identifies_old_or_new_selection_before_copying(self):
+        invalid = 'C:\\invalid"folder'
+        rel = Path('jobs/test.json')
+        source = self.source_file(rel, b'keep source only')
+        for side, args in (('old', {'source': invalid}), ('new', {'target': invalid})):
+            with self.subTest(side=side):
+                result = self.migrate(**args)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f'The {side} VWA folder path is invalid'.encode(), result.stderr)
+                self.assertEqual(source.read_bytes(), b'keep source only')
+                self.assertFalse((self.new / rel).exists())
 
     def test_same_drive_move_keeps_maximum_name(self):
         rel = Path('jobs') / ('y' * 250 + '.vsqx')

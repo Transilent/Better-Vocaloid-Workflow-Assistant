@@ -249,7 +249,9 @@ namespace VwaOnlineInstaller
             RenderMigProbePill(_txtMigOldDir.Text.Trim(), _migScan.SourceInfo, _migSrcPill, _lblMigSrcInfo);
             RenderMigProbePill(_txtMigNewDir.Text.Trim(), _migScan.TargetInfo, _migDstPill, _lblMigDstInfo);
 
-            long free = WindowsIntegration.GetAvailableFreeSpace(_txtMigNewDir.Text.Trim());
+            long free = _migScan.TargetInfo.Exists
+                ? WindowsIntegration.GetAvailableFreeSpace(MigrationEngine.NormalizeInstallPath(_txtMigNewDir.Text))
+                : -1;
             _lblMigFreeSpace.Text = free >= 0 ? I18n.F("mig_free_space", ReleaseCatalog.FormatBytes(free)) : "—";
 
             foreach (string k in MigCategoryKeys)
@@ -366,7 +368,7 @@ namespace VwaOnlineInstaller
         {
             if (_migDone)
             {
-                WindowsIntegration.LaunchVwa(_txtMigNewDir.Text.Trim());
+                WindowsIntegration.LaunchVwa(MigrationEngine.NormalizeInstallPath(_txtMigNewDir.Text));
                 Close();
                 return;
             }

@@ -93,13 +93,32 @@ namespace VwaOnlineInstaller
             return "\\\\?\\" + full;
         }
 
+        public static string NormalizeInstallPath(string raw)
+        {
+            string value = (raw ?? "").Trim();
+            // Explorer's Copy as path adds a matching pair of double quotes.
+            if (value.Length >= 2 && value[0] == '"' && value[value.Length - 1] == '"')
+                value = value.Substring(1, value.Length - 2);
+            if (string.IsNullOrWhiteSpace(value) || value.IndexOf('"') >= 0)
+                throw new ArgumentException("Invalid migration folder.");
+            return Path.GetFullPath(value);
+        }
+
+        private static string ValidatedInstallPath(string raw, string error)
+        {
+            try { return NormalizeInstallPath(raw); }
+            catch (ArgumentException ex) { throw new ArgumentException(I18n.T(error), ex); }
+            catch (NotSupportedException ex) { throw new ArgumentException(I18n.T(error), ex); }
+            catch (PathTooLongException ex) { throw new ArgumentException(I18n.T(error), ex); }
+        }
+
         public static InstallProbe InspectInstall(string dir)
         {
             var probe = new InstallProbe();
             if (string.IsNullOrEmpty(dir)) return probe;
             try
             {
-                string full = Path.GetFullPath(dir.Trim());
+                string full = NormalizeInstallPath(dir);
                 if (!Directory.Exists(full)) return probe;
                 probe.Exists = true;
                 probe.HasLauncher = File.Exists(Path.Combine(full, "VWA.exe")) || File.Exists(Path.Combine(full, "BVWA.exe"));
@@ -145,8 +164,8 @@ namespace VwaOnlineInstaller
             foreach (string k in keys) summary.Categories[k] = new CategoryStats { Key = k };
 
             if (!summary.SourceInfo.Exists) return summary;
-            string srcRoot = Path.GetFullPath(sourceDir.Trim());
-            string dstRoot = summary.TargetInfo.Exists ? Path.GetFullPath(targetDir.Trim()) : "";
+            string srcRoot = ValidatedInstallPath(sourceDir, "mig_err_source_invalid");
+            string dstRoot = summary.TargetInfo.Exists ? ValidatedInstallPath(targetDir, "mig_err_target_invalid") : "";
 
             // 1. Config & UI state JSONs
             var cfgStats = summary.Categories["config"];
@@ -299,8 +318,8 @@ namespace VwaOnlineInstaller
         {
             if (string.IsNullOrEmpty((sourceDir ?? "").Trim()) || string.IsNullOrEmpty((targetDir ?? "").Trim()))
                 throw new ArgumentException(I18n.T("mig_err_select_both"));
-            string sFull = Path.GetFullPath(sourceDir.Trim()).TrimEnd('\\');
-            string tFull = Path.GetFullPath(targetDir.Trim()).TrimEnd('\\');
+            string sFull = ValidatedInstallPath(sourceDir, "mig_err_source_invalid").TrimEnd('\\');
+            string tFull = ValidatedInstallPath(targetDir, "mig_err_target_invalid").TrimEnd('\\');
             if (!Directory.Exists(sFull))
                 throw new DirectoryNotFoundException(I18n.T("mig_err_source_missing"));
             if (!Directory.Exists(tFull))
@@ -434,8 +453,8 @@ namespace VwaOnlineInstaller
             return Task.Run(delegate
             {
                 ValidatePaths(opts.SourceDir, opts.TargetDir);
-                string oldRoot = Path.GetFullPath(opts.SourceDir.Trim());
-                string newRoot = Path.GetFullPath(opts.TargetDir.Trim());
+                string oldRoot = NormalizeInstallPath(opts.SourceDir);
+                string newRoot = NormalizeInstallPath(opts.TargetDir);
                 bool sameDriveMove = opts.MoveMode && WindowsIntegration.IsSameDrive(oldRoot, newRoot);
 
                 var plan = new List<TransferItem>();
