@@ -36,6 +36,9 @@ ASSET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$')
 
 
 def _version_key(version: str):
+    # This program-only bridge still runs the published Beta 1 Core runtime.
+    if version in ("4.0.0-beta.1.1", "v4.0.0-beta.1.1"):
+        version = "4.0.0-beta.1"
     match = VERSION_RE.fullmatch(version)
     if not match:
         raise ValueError('无效的发行版版本号。')
