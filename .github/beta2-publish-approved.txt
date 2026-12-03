@@ -1,1 +1,1 @@
-Publish the exact verified Beta 2 Windows artifacts and compatible Beta 1 bridge. Leave the channels manifest and stable release untouched.
+Retry once with byte-safe Git blob transport. Publish pinned Beta 2 and bridge only; leave channels untouched.
