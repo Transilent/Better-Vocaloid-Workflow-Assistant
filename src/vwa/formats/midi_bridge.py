@@ -281,6 +281,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         print(reason_text, flush=True)
 
     silent = silent_audio(cfg.audio_path)
+    empty_voice_reason = 'below_silence_threshold' if silent else None
     if silent:
         _write_empty_voice('未检测到该声部的有效人声，已保留空轨道。')
     else:
@@ -291,7 +292,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         except Exception as exc:
             if not is_cancelled() and 'no audio chunks generated in slicing stage' in str(exc).lower():
                 silent = True
-                _write_empty_voice('未检测到该声部的有效人声片段（切片为空），已保留空轨道。')
+                empty_voice_reason = 'no_slices'
+                _write_empty_voice('音频不完全静音，但未通过有效唱段切片，已保留空轨道。请检查分离后的人声是否过弱。')
             else:
                 raise
         finally:
@@ -352,7 +354,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         "voice": voice, "inference_steps": nsteps,
         "input_signature": signature, "midi_sha256": file_hash(out / (voice + ".mid")),
         'cache_schema': 6,
-        "silent_input": silent,
+        "silent_input": empty_voice_reason == 'below_silence_threshold',
+        "empty_voice_reason": empty_voice_reason,
         "tempo": tempo, "tempo_source": "manual" if request.get('bpm') is not None else "time_reference",
         "quantization": "disabled",
         "note": "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。",

@@ -77,3 +77,30 @@ for stereo in (False, True):
 
 assert slicer._merge_tiny_chunks([], sr, max_len_sec=10) == []
 print('PASS: bounded smart/heuristic slicing, sparse fragments, mono/stereo samples and original timestamps')
+
+# Quiet syllables can fall below the absolute -40 dB pre-slicer gate,
+# even when RMVPE heard them. Preserve the original PCM and absolute
+# placement, but reject isolated F0 flags and inaudible model artifacts.
+sample_rate = 1000
+samples = np.zeros(5 * sample_rate, dtype=np.float32)
+samples[1600:2300] = .003
+mask = np.zeros(501, dtype=bool)
+mask[160:230] = True
+snapshot = samples.copy()
+baseline = slicer_v2.pitch_based_slice(samples, sample_rate)
+assert not baseline
+protected = slicer_v2.pitch_based_slice(
+    samples, sample_rate, voiced_flag_override=mask, voiced_flag_override_step_sec=.01,
+)
+assert len(protected) == 1
+item = protected[0]
+start = round(item['offset'] * sample_rate)
+assert start <= 1600 and start + len(item['waveform']) >= 2300
+np.testing.assert_array_equal(item['waveform'], snapshot[start:start+len(item['waveform'])])
+np.testing.assert_array_equal(samples, snapshot)
+spikes = np.zeros_like(mask)
+spikes[160:230:4] = True
+for data, flags in ((samples, spikes), (samples * .01, mask), (samples * 0, mask)):
+    assert not slicer_v2.pitch_based_slice(
+        data, sample_rate, voiced_flag_override=flags, voiced_flag_override_step_sec=.01,
+    )

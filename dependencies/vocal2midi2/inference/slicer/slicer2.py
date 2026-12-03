@@ -70,7 +70,7 @@ class Slicer:
         return chunk
 
     # @timeit
-    def slice(self, waveform):
+    def slice(self, waveform, *, voiced_mask=None, voiced_step_sec=None):
         if len(waveform.shape) > 1:
             samples = waveform.mean(axis=0)
         else:
@@ -78,12 +78,29 @@ class Slicer:
         if (samples.shape[0] + self.hop_size - 1) // self.hop_size <= self.min_length:
             return [{'offset': 0, 'waveform': waveform}]
         rms_list = get_rms(y=samples, frame_length=self.win_size, hop_length=self.hop_size).squeeze(0)
+        # A fixed -40 dB gate alone erases quiet but pitched vocal regions
+        # before GAME/ASR get to see them. Protect only audible time ranges
+        # with sustained independent pitch evidence. Never normalize/write
+        # the stem or treat isolated voiced flags as sufficient evidence.
+        protected = np.zeros(len(rms_list), dtype=bool)
+        if voiced_mask is not None and voiced_step_sec and 0 < voiced_step_sec <= .05:
+            voiced = np.asarray(voiced_mask, dtype=bool)
+            if voiced.ndim == 1:
+                changes = np.diff(np.r_[False, voiced, False].astype(np.int8))
+                for first, last in zip(np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)):
+                    if (last - first) * voiced_step_sec < .1 - 1e-9:
+                        continue
+                    scale = voiced_step_sec * self.sr / self.hop_size
+                    begin, end = int(np.ceil(first * scale)), int(np.ceil(last * scale))
+                    protected[begin:end] = True
+                protected &= rms_list >= 1e-3  # -60 dBFS; keep the noise floor
+        cut_rms = np.where(protected, np.inf, rms_list) if protected.any() else rms_list
         sil_tags = []
         silence_start = None
         clip_start = 0
         for i, rms in enumerate(rms_list):
             # Keep looping while frame is silent.
-            if rms < self.threshold:
+            if rms < self.threshold and not protected[i]:
                 # Record start of silent frames.
                 if silence_start is None:
                     silence_start = i
@@ -99,17 +116,17 @@ class Slicer:
                 continue
             # Need slicing. Record the range of silent frames to be removed.
             if i - silence_start <= self.max_sil_kept:
-                pos = rms_list[silence_start: i + 1].argmin() + silence_start
+                pos = cut_rms[silence_start: i + 1].argmin() + silence_start
                 if silence_start == 0:
                     sil_tags.append((0, pos))
                 else:
                     sil_tags.append((pos, pos))
                 clip_start = pos
             elif i - silence_start <= self.max_sil_kept * 2:
-                pos = rms_list[i - self.max_sil_kept: silence_start + self.max_sil_kept + 1].argmin()
+                pos = cut_rms[i - self.max_sil_kept: silence_start + self.max_sil_kept + 1].argmin()
                 pos += i - self.max_sil_kept
-                pos_l = rms_list[silence_start: silence_start + self.max_sil_kept + 1].argmin() + silence_start
-                pos_r = rms_list[i - self.max_sil_kept: i + 1].argmin() + i - self.max_sil_kept
+                pos_l = cut_rms[silence_start: silence_start + self.max_sil_kept + 1].argmin() + silence_start
+                pos_r = cut_rms[i - self.max_sil_kept: i + 1].argmin() + i - self.max_sil_kept
                 if silence_start == 0:
                     sil_tags.append((0, pos_r))
                     clip_start = pos_r
@@ -117,8 +134,8 @@ class Slicer:
                     sil_tags.append((min(pos_l, pos), max(pos_r, pos)))
                     clip_start = max(pos_r, pos)
             else:
-                pos_l = rms_list[silence_start: silence_start + self.max_sil_kept + 1].argmin() + silence_start
-                pos_r = rms_list[i - self.max_sil_kept: i + 1].argmin() + i - self.max_sil_kept
+                pos_l = cut_rms[silence_start: silence_start + self.max_sil_kept + 1].argmin() + silence_start
+                pos_r = cut_rms[i - self.max_sil_kept: i + 1].argmin() + i - self.max_sil_kept
                 if silence_start == 0:
                     sil_tags.append((0, pos_r))
                 else:
@@ -129,7 +146,7 @@ class Slicer:
         total_frames = rms_list.shape[0]
         if silence_start is not None and total_frames - silence_start >= self.min_interval:
             silence_end = min(total_frames, silence_start + self.max_sil_kept)
-            pos = rms_list[silence_start: silence_end + 1].argmin() + silence_start
+            pos = cut_rms[silence_start: silence_end + 1].argmin() + silence_start
             sil_tags.append((pos, total_frames + 1))
         # Apply and return slices.
         if len(sil_tags) == 0:
