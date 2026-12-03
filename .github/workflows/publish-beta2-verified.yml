@@ -1,0 +1,97 @@
+name: Publish verified VWA Beta 2 assets
+on:
+  push:
+    branches: [delivery/beta2-release-20261203]
+    paths: [.github/beta2-publish-approved.txt]
+permissions:
+  contents: write
+concurrency:
+  group: publish-vwa-beta2-20261203
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Transilent/Better-Vocaloid-Workflow-Assistant' && github.ref == 'refs/heads/delivery/beta2-release-20261203'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Transilent/Better-Vocaloid-Workflow-Assistant
+      BETA2_COMMIT: 99c46a9b92d015364d905a215baf4c639f1ed559
+      BRIDGE_COMMIT: 8f27f367eaf3c9db90efd059c6088b24cc5ebe4e
+    steps:
+      - name: Verify and publish only pinned assets and source refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          cd "$work"
+          mkdir beta2 bridge
+          gh api "repos/$GH_REPO/contents/.github/beta2-release-transfer.zip?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > transfer.zip
+          printf '%s  %s\n' 02ef6c66e497e1b031645e9d447e110cc09aed8a78125fcaf5ebf55731c4eeea transfer.zip | sha256sum -c -
+          unzip -q transfer.zip -d bridge
+          mv bridge/Beta2-open-source-refs.bundle "$work/source.bundle"
+          printf '%s  %s\n' 9f66c75675896b13c095b56cb6689280856cb631a14aecc5c5622ffc776e6114 source.bundle | sha256sum -c -
+          printf '%s  %s\n' 7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e bridge/VWA-Program-Update.zip | sha256sum -c -
+          jq -e '.version == "4.0.0-beta.1.1" and .program_update.sha256 == "7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e" and .program_update.bytes == 80113' bridge/release-assets.json >/dev/null
+
+          base=https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/fb796dacf9b635daf6dff2137ee60655bcccc83c/v4.0.0-beta.2
+          for name in VWA-Setup-4.0.0-beta.2-x64.exe VWA-Windows-x64-Core.zip release-assets.json portable-metadata-core.json README.md SHA256SUMS.txt; do
+            curl --noproxy '*' --proto '=https' --proto-redir '=https' -fLsS --retry 3 --retry-all-errors --connect-timeout 20 --max-time 250 "$base/$name" -o "beta2/$name"
+          done
+          (
+            cd beta2
+            tr -d '\r' < SHA256SUMS.txt | sha256sum --check --strict -
+            printf '%s  %s\n' da4950a3ec4261c0447207c835be25683fcd6aec40cd60af0ad979bcaebfde06 VWA-Windows-x64-Core.zip 498774d082c152e979294985677105c5a3f6873047e43d7f2bcfdf5f05e03956 VWA-Setup-4.0.0-beta.2-x64.exe | sha256sum -c -
+            jq -e '.version == "4.0.0-beta.2" and .full_package_required == true and .portable_variants.core.archive.sha256 == "da4950a3ec4261c0447207c835be25683fcd6aec40cd60af0ad979bcaebfde06"' release-assets.json >/dev/null
+          )
+
+          gh auth setup-git --hostname github.com
+          git clone --no-checkout --single-branch --branch main "https://github.com/$GH_REPO.git" source
+          cd source
+          git bundle verify "$work/source.bundle"
+          git fetch --no-tags "$work/source.bundle" refs/heads/release/beta2-20261203:refs/heads/verified-beta2 refs/heads/release/beta1-core-bridge-20261203:refs/heads/verified-bridge
+          test "$(git rev-parse verified-beta2)" = "$BETA2_COMMIT"
+          test "$(git rev-parse verified-bridge)" = "$BRIDGE_COMMIT"
+          for tag in v4.0.0-beta.2 v4.0.0-beta.1.1; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Refusing to overwrite an existing release ($tag)." >&2
+              exit 1
+            fi
+          done
+          git push --atomic origin \
+            "$BETA2_COMMIT:refs/heads/release/beta2-20261203" \
+            "$BRIDGE_COMMIT:refs/heads/release/beta1-core-bridge-20261203" \
+            "$BETA2_COMMIT:refs/tags/v4.0.0-beta.2" \
+            "$BRIDGE_COMMIT:refs/tags/v4.0.0-beta.1.1"
+          cd "$work"
+          gh release create v4.0.0-beta.2 --verify-tag --draft --prerelease --latest=false --title 'VWA 4.0.0-beta.2' \
+            --notes-file beta2/README.md \
+            beta2/VWA-Setup-4.0.0-beta.2-x64.exe beta2/VWA-Windows-x64-Core.zip beta2/release-assets.json \
+            beta2/portable-metadata-core.json beta2/SHA256SUMS.txt beta2/README.md
+          gh release create v4.0.0-beta.1.1 --verify-tag --draft --prerelease --latest=false --title 'VWA Beta 1 Core upgrade bridge' \
+            --notes 'Internal upgrade step from Beta 1 to the verified Beta 2 Core. New installations should use Beta 2 Setup.' \
+            bridge/VWA-Program-Update.zip bridge/release-assets.json
+
+          verify_assets() {
+            local tag="$1" path="$2"; shift 2
+            local rel out name expected size digest
+            rel="$(gh release view "$tag" --json databaseId -q .databaseId)"
+            out="$(gh api "repos/$GH_REPO/releases/$rel/assets?per_page=30")"
+            test "$(jq 'length' <<<"$out")" = "$#"
+            for name in "$@"; do
+              expected="$(sha256sum "$path/$name" | cut -d' ' -f1)"
+              size="$(stat -c%s "$path/$name")"
+              digest="$(jq -er --arg name "$name" --argjson size "$size" '.[] | select(.name == $name and .size == $size and .state == "uploaded") | .digest' <<<"$out")"
+              test "$digest" = "sha256:$expected"
+            done
+          }
+          verify_assets v4.0.0-beta.2 beta2 VWA-Setup-4.0.0-beta.2-x64.exe VWA-Windows-x64-Core.zip release-assets.json portable-metadata-core.json SHA256SUMS.txt README.md
+          verify_assets v4.0.0-beta.1.1 bridge VWA-Program-Update.zip release-assets.json
+          gh release edit v4.0.0-beta.2 --draft=false --prerelease --latest=false
+          gh release edit v4.0.0-beta.1.1 --draft=false --prerelease --latest=false
+          {
+            echo 'Published Beta 2 and Beta 1 upgrade bridge with verified asset digests.'
+            echo 'Stable latest and the beta channel manifest were not changed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+

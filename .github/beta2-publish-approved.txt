@@ -1,0 +1,1 @@
+Publish the exact verified Beta 2 Windows artifacts and compatible Beta 1 bridge. Leave the channels manifest and stable release untouched.
