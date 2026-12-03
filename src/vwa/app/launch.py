@@ -21,6 +21,11 @@ def _maybe_run_full_migrator():
         source = str(data.get('source') or 'auto').strip()
         if not target_version:
             return None
+        from vwa.app.full_package_migrator import is_core_era
+        # A failed or interrupted side-by-side update must not block starting the old app.
+        # Its own update action can reopen the helper and resume the cached package.
+        if is_core_era(target_version):
+            return None
         from vwa.ui import full_package_migrator_ui
         rc = full_package_migrator_ui.run_gui(ROOT, target_version, source)
         return None if rc == 2 else rc

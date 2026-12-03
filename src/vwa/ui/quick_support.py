@@ -1364,6 +1364,9 @@ class QuickSupport(QObject):
         source = str(self.state.values.get('download_source') or 'auto')
         try:
             from vwa.app import full_package_migrator
+            save_flush = getattr(self.owner, '_save_all_and_flush', None)
+            if callable(save_flush):
+                save_flush(notify=False)
             full_package_migrator.write_handoff(ROOT, version, source)
             if environment_value('VWA_TESTING') == '1':
                 self.state.update.update(update_open=False, update_state='available', message='测试模式已写入全量迁移交接，未自动重启。')
