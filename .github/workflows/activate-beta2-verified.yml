@@ -27,7 +27,9 @@ jobs:
           bridge="v4.0.0-beta.1.1"
           beta_commit=99c46a9b92d015364d905a215baf4c639f1ed559
           bridge_commit=8f27f367eaf3c9db90efd059c6088b24cc5ebe4e
-          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$beta_commit"
+          tag_commit="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)"
+          test "$tag_commit" = "bdbe49beaebe47c4e4fde4e9dad4a42efab04356"
+          test "$(gh api "repos/$GH_REPO/git/commits/$tag_commit" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$beta_commit" --jq .tree.sha)"
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$bridge" --jq .object.sha)" = "$bridge_commit"
           main="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
           test "$(gh api "repos/$GH_REPO/git/commits/$main" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$beta_commit" --jq .tree.sha)"
