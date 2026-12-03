@@ -1,0 +1,91 @@
+name: Activate VWA Beta 2 upgrade channel
+on:
+  push:
+    branches: [delivery/beta2-release-20261203]
+    paths: [.github/beta2-channel-approved.txt]
+permissions:
+  contents: write
+concurrency:
+  group: vwa-beta-channel-publish
+  cancel-in-progress: false
+jobs:
+  activate:
+    if: github.repository == 'Transilent/Better-Vocaloid-Workflow-Assistant' && github.ref == 'refs/heads/delivery/beta2-release-20261203'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Transilent/Better-Vocaloid-Workflow-Assistant
+    steps:
+      - name: Check source, releases, and public assets, then promote only beta
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          base="https://github.com/$GH_REPO/releases/download"
+          tag="v4.0.0-beta.2"
+          bridge="v4.0.0-beta.1.1"
+          beta_commit=99c46a9b92d015364d905a215baf4c639f1ed559
+          bridge_commit=8f27f367eaf3c9db90efd059c6088b24cc5ebe4e
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$beta_commit"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$bridge" --jq .object.sha)" = "$bridge_commit"
+          main="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          test "$(gh api "repos/$GH_REPO/git/commits/$main" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$beta_commit" --jq .tree.sha)"
+
+          asset() {
+            local ver="$1" name="$2" sha="$3" size="$4"
+            local info
+            info="$(gh api "repos/$GH_REPO/releases/tags/$ver")"
+            jq -e --arg name "$name" --arg digest "sha256:$sha" --argjson size "$size" '
+              .draft == false and .prerelease == true and
+              ([.assets[] | select(.name==$name and .state=="uploaded" and .digest==$digest and .size==$size)] | length==1)
+            ' <<<"$info" >/dev/null
+          }
+          asset "$tag" VWA-Setup-4.0.0-beta.2-x64.exe 498774d082c152e979294985677105c5a3f6873047e43d7f2bcfdf5f05e03956 200192
+          asset "$tag" VWA-Windows-x64-Core.zip da4950a3ec4261c0447207c835be25683fcd6aec40cd60af0ad979bcaebfde06 639025932
+          asset "$bridge" VWA-Program-Update.zip 7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e 80113
+          for v in "$tag" "$bridge"; do
+            curl -fsSL --retry 2 --max-time 30 "$base/$v/release-assets.json" -o "$v.json"
+          done
+          jq -e '.version=="4.0.0-beta.2" and .full_package_required==true and .portable_variants.core.archive.sha256=="da4950a3ec4261c0447207c835be25683fcd6aec40cd60af0ad979bcaebfde06"' "$tag.json" >/dev/null
+          jq -e '.version=="4.0.0-beta.1.1" and .program_update.sha256=="7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e" and .program_update.runtime_sha256=="31c8d5f3271b24b7cbe776b40eca643974790c148d56446868cbc49de2706a69"' "$bridge.json" >/dev/null
+          curl -fsSL --retry 2 --max-time 30 "$base/$bridge/VWA-Program-Update.zip" -o bridge.zip
+          printf '%s  %s\n' 7cd50ac75007c6c9f629a50cc2d884f899184ba8fdf8e311ba1b525cc772585e bridge.zip | sha256sum -c -
+          range="$(curl -fsSL --retry 2 --max-time 30 -r 639024908-639025931 "$base/$tag/VWA-Windows-x64-Core.zip" -o core-tail.bin -w '%{http_code} %{size_download}')"
+          test "$range" = '206 1024'
+
+          channel="$(gh api "repos/$GH_REPO/releases/tags/channels")"
+          rel_id="$(jq -er '.id' <<<"$channel")"
+          old_id="$(jq -er '.assets[] | select(.name=="channels.json" and .state=="uploaded") | .id' <<<"$channel")"
+          old_digest="$(jq -er '.assets[] | select(.id=='"$old_id"') | .digest' <<<"$channel")"
+          old_backup=channels-beta1-backup-20261203.json
+          next=channels-beta2-next-20261203.json
+          test "$(jq --arg a "$old_backup" --arg b "$next" '[.assets[] | select(.name==$a or .name==$b)]|length' <<<"$channel")" = 0
+          curl -fsSL --retry 2 --max-time 30 "$base/channels/channels.json" -o previous.json
+          test "sha256:$(sha256sum previous.json | cut -d' ' -f1)" = "$old_digest"
+          jq -e '.schema==1 and .channels.beta.version=="4.0.0-beta.1"' previous.json >/dev/null
+          jq --arg assets "$base/$bridge/release-assets.json" '
+            .channels.beta={tag:"v4.0.0-beta.1.1",version:"4.0.0-beta.1.1",channel:"beta",notes:"Upgrade bridge to VWA 4.0.0-beta.2 Core",assets_url:$assets}
+          ' previous.json > "$next"
+          cmp <(jq -S 'del(.channels.beta)' previous.json) <(jq -S 'del(.channels.beta)' "$next")
+          gh release upload channels "$next"
+          next_info="$(gh api "repos/$GH_REPO/releases/$rel_id/assets" --jq '.[]|select(.name=="'"$next"'")')"
+          next_id="$(jq -er '.id' <<<"$next_info")"
+          test "$(jq -er '.digest' <<<"$next_info")" = "sha256:$(sha256sum "$next" | cut -d' ' -f1)"
+          test "$(gh api "repos/$GH_REPO/releases/assets/$old_id" --jq .name)" = channels.json
+          rename() { gh api -X PATCH "repos/$GH_REPO/releases/assets/$1" -f name="$2" >/dev/null; }
+          restored=0
+          trap 'if [[ "$restored" == 1 ]]; then rename "$next_id" "$next" || true; rename "$old_id" channels.json || true; fi' EXIT
+          restored=1
+          rename "$old_id" "$old_backup"
+          rename "$next_id" channels.json
+          for try in $(seq 1 12); do
+            if curl -fsSL --max-time 12 "$base/channels/channels.json?publish=$GITHUB_RUN_ID-$try" -o public.json && cmp -s "$next" public.json; then
+              restored=0
+              echo 'Beta channel serves the verified bridge; stable channel unchanged; old channel asset retained.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Public channel did not converge; restoring old asset.' >&2
+          exit 1
