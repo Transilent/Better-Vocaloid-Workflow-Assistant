@@ -517,61 +517,74 @@ namespace VwaOnlineInstaller
                 {
                     ct.ThrowIfCancellationRequested();
                     var item = plan[i];
-                    string dstLong = LongPath(item.TargetPath);
-                    string srcLong = LongPath(item.SourcePath);
-
-                    if (File.Exists(dstLong))
+                    try
                     {
-                        result.FilesSkipped++;
-                        doneBytes += item.Bytes;
-                        EmitProgress(report, i + 1, plan.Count, doneBytes, totalTransferBytes, speedBps, item.DisplayName);
-                        continue;
-                    }
+                        string dstLong = LongPath(item.TargetPath);
+                        string srcLong = LongPath(item.SourcePath);
 
-                    string dstParent = Path.GetDirectoryName(item.TargetPath);
-                    if (!string.IsNullOrEmpty(dstParent)) Directory.CreateDirectory(LongPath(dstParent));
-
-                    if (sameDriveMove)
-                    {
-                        File.Move(srcLong, dstLong);
-                        doneBytes += item.Bytes;
-                    }
-                    else
-                    {
-                        string tmpDst = LongPath(item.TargetPath + ".vwa-migrate.tmp");
-                        try
+                        if (File.Exists(dstLong))
                         {
-                            using (var inFs = new FileStream(srcLong, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
-                            using (var outFs = new FileStream(tmpDst, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024))
+                            result.FilesSkipped++;
+                            doneBytes += item.Bytes;
+                            EmitProgress(report, i + 1, plan.Count, doneBytes, totalTransferBytes, speedBps, item.DisplayName);
+                            continue;
+                        }
+
+                        string dstParent = Path.GetDirectoryName(item.TargetPath);
+                        if (!string.IsNullOrEmpty(dstParent)) Directory.CreateDirectory(LongPath(dstParent));
+
+                        if (sameDriveMove)
+                        {
+                            File.Move(srcLong, dstLong);
+                            doneBytes += item.Bytes;
+                        }
+                        else
+                        {
+                            // A legal source filename may already occupy the entire 255-character component.
+                            // Stage under an independent short name in the target directory for atomic rename.
+                            string tmpDst = LongPath(Path.Combine(dstParent, ".vwa-" + Guid.NewGuid().ToString("N") + ".tmp"));
+                            bool ownsTemp = false;
+                            try
                             {
-                                int n;
-                                while ((n = inFs.Read(copyBuf, 0, copyBuf.Length)) > 0)
+                                using (var inFs = new FileStream(srcLong, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
+                                using (var outFs = new FileStream(tmpDst, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024))
                                 {
-                                    ct.ThrowIfCancellationRequested();
-                                    outFs.Write(copyBuf, 0, n);
-                                    doneBytes += n;
-                                    double nowSec = sw.Elapsed.TotalSeconds;
-                                    if (nowSec - speedBaseSec >= 0.35)
+                                    ownsTemp = true;
+                                    int n;
+                                    while ((n = inFs.Read(copyBuf, 0, copyBuf.Length)) > 0)
                                     {
-                                        speedBps = (doneBytes - speedBaseBytes) / (nowSec - speedBaseSec);
-                                        speedBaseBytes = doneBytes;
-                                        speedBaseSec = nowSec;
-                                        EmitProgress(report, i, plan.Count, doneBytes, totalTransferBytes, speedBps, item.DisplayName);
+                                        ct.ThrowIfCancellationRequested();
+                                        outFs.Write(copyBuf, 0, n);
+                                        doneBytes += n;
+                                        double nowSec = sw.Elapsed.TotalSeconds;
+                                        if (nowSec - speedBaseSec >= 0.35)
+                                        {
+                                            speedBps = (doneBytes - speedBaseBytes) / (nowSec - speedBaseSec);
+                                            speedBaseBytes = doneBytes;
+                                            speedBaseSec = nowSec;
+                                            EmitProgress(report, i, plan.Count, doneBytes, totalTransferBytes, speedBps, item.DisplayName);
+                                        }
                                     }
                                 }
+                                try { File.SetLastWriteTimeUtc(tmpDst, File.GetLastWriteTimeUtc(srcLong)); } catch (Exception) { }
+                                File.Move(tmpDst, dstLong);
+                                if (opts.MoveMode)
+                                {
+                                    try { File.Delete(srcLong); } catch (Exception) { }
+                                }
                             }
-                            try { File.SetLastWriteTimeUtc(tmpDst, File.GetLastWriteTimeUtc(srcLong)); } catch (Exception) { }
-                            File.Move(tmpDst, dstLong);
-                            if (opts.MoveMode)
+                            catch (Exception)
                             {
-                                try { File.Delete(srcLong); } catch (Exception) { }
+                                try { if (ownsTemp && File.Exists(tmpDst)) File.Delete(tmpDst); } catch (Exception) { }
+                                throw;
                             }
                         }
-                        catch (Exception)
-                        {
-                            try { if (File.Exists(tmpDst)) File.Delete(tmpDst); } catch (Exception) { }
-                            throw;
-                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!(ex is IOException || ex is ArgumentException ||
+                            ex is UnauthorizedAccessException || ex is NotSupportedException)) throw;
+                        throw new IOException(I18n.F("mig_err_transfer_item", item.DisplayName, ex.Message), ex);
                     }
 
                     result.FilesTransferred++;
