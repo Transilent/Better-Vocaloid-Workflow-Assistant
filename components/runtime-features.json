@@ -49,5 +49,37 @@
       "ffmpeg": "9d1e9c4b894a5f47d7f16e3fc7abf4eb7a2da9b924675ab01ba664d3a2b26dd9",
       "export_engine": "840fa88902e0a7ef8845953500f667470b4f4dca8a8eb24b61d3dc08a4d4f341"
     }
-  }
+  },
+  "component_mirrors": [
+    {
+      "bytes": 52786726,
+      "sha256": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR_MDXNET_KARA_2.onnx",
+          "region": "cn",
+          "priority": 1
+        }
+      ]
+    },
+    {
+      "bytes": 66759214,
+      "sha256": "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "region": "cn",
+          "priority": 1
+        },
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/dudouer/aggapp-models/resolve/f7a5f7df01d422df51520417840e64f6da9ead67/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "region": "cn",
+          "priority": 2
+        }
+      ]
+    }
+  ]
 }

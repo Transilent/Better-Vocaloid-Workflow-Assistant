@@ -7,7 +7,8 @@
 | 组件 | 补全来源 |
 | --- | --- |
 | FFmpeg、LibreSVIP、kashi-g2p、TiFA | 本机文件清单与正式 Core 一致时，可从魔搭 Core 安装包补齐。完整包校验后可复用，仅替换需要修复的文件。 |
-| Karaoke 2、UVR Inst HQ 3、RomajiASR、GAME、RMVPE | 正式 Core 镜像未包含这些文件。只有缺失文件都有已校验来源时才展示单独补全入口，否则使用含该组件的匹配安装包。 |
+| Karaoke 2、UVR Inst HQ 3 | ONNX 权重已核验可从魔搭下载；需要本机保留配套的 VWA 固定版本配置。两者都缺失时仍用含有该组件的匹配安装包，不混用仓库里的其他配置。 |
+| RomajiASR、GAME、RMVPE | 正式 Core 镜像未包含这些文件。只有缺失文件都有已校验来源时才展示单独补全入口，否则使用含该组件的匹配安装包。 |
 | BS-RoFormer（CPU/CUDA） | 魔搭权重、GitHub 配置；Python 依赖走 PyPI 镜像，固定 PyTorch wheel 可走上交镜像。 |
 | BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置，运行库 wheel 走 PyPI；暂未确认魔搭副本。 |
 | 中英歌词识别（Qwen3-ASR DML） | Hugging Face / HF-Mirror 可能最终连接到同一 Hugging Face CDN。魔搭入口须确认 3 个精确 DML 文件；Qwen 官方仓库其他格式不能混用。 |

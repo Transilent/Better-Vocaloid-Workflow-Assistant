@@ -7,7 +7,8 @@ Select the item to install in **Models & components**, then choose **Download so
 | Component | Available sources |
 | --- | --- |
 | FFmpeg, LibreSVIP, kashi-g2p, TiFA | If the installed file pins match the published Core package, restore missing or damaged files from the ModelScope Core mirror. The complete verified archive is cached and reused; only the requested files are restored. |
-| Karaoke 2, UVR Inst HQ 3, RomajiASR, GAME, RMVPE | Not in the published Core mirror. The app only offers the individual download action when every needed file has a verified source. Otherwise use a matching package containing the component. |
+| Karaoke 2 and UVR Inst HQ 3 | Verified ModelScope ONNX weights. Requires the pinned VWA configuration to be present; if it is also missing, use a matching package that includes the component. |
+| RomajiASR, GAME, RMVPE | Not in the published Core mirror. The app only offers the individual download action when every needed file has a verified source. Otherwise use a matching package containing the component. |
 | BS-RoFormer (CPU / CUDA) | Verified ModelScope weights; GitHub for config; PyPI mirrors and SJTU for their respective dependencies. |
 | BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config and PyPI wheel. No verified ModelScope copy yet. |
 | Chinese / English lyric recognition (Qwen3-ASR DML) | Hugging Face and HF-Mirror today; both may end at the same HF CDN. A ModelScope option needs all three exact pinned DML assets. The official Qwen formats on ModelScope are not a substitute. |
