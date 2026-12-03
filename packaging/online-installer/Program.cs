@@ -128,7 +128,7 @@ namespace VwaOnlineInstaller
                 {
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "[{0:0.0}%] {1}", p.Percent, p.Message));
                 }, CancellationToken.None).GetAwaiter().GetResult();
-                if (launch) WindowsIntegration.LaunchVwa(opts.TargetDir);
+                if (launch) WindowsIntegration.LaunchVwa(MigrationEngine.NormalizeInstallPath(opts.TargetDir));
                 Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                     "HEADLESS_MIGRATE_OK files={0} skipped={1} bytes={2} config={3} state={4} qwen={5} models={6} missing_delta={7}",
                     res.FilesTransferred, res.FilesSkipped, res.BytesTransferred,

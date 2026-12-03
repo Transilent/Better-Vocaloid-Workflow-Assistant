@@ -553,12 +553,13 @@ def completed_voice(job, request, voice):
     try:
         report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
         if request.get('project_formats'):
-            for suffix in (('ustx','vsqx') if request.get('midi_backend')=='v2' else ('ustx',)):
-                artifact = folder / (voice + '.' + suffix)
-                if not artifact.is_file() or artifact.stat().st_size == 0:
-                    return False
-                if report.get('native_sha256',{}).get(suffix) not in (None,file_hash(artifact)):
-                    return False
+            # Only USTX is an input to VWA's final editor exports. Old
+            # per-voice VSQX previews are not needed to resume extraction.
+            artifact = folder / (voice + '.ustx')
+            if not artifact.is_file() or artifact.stat().st_size == 0:
+                return False
+            if report.get('native_sha256', {}).get('ustx') not in (None, file_hash(artifact)):
+                return False
         if report.get('pitch_source')=='absolute_rmvpe':
             artifact=folder/(voice+'.pitch.npz')
             if not artifact.is_file() or report.get('output_sha256',{}).get('pitch.npz') != file_hash(artifact):

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 from typing import Callable
 import urllib.error
@@ -28,7 +29,30 @@ BLOCK_SIZE = 2 * 1024 * 1024
 CHUNK_SIZE = 16 * 1024 * 1024
 PARALLEL_MIN_BYTES = 8 * 1024 * 1024
 SHA256_RE = re.compile(r'^[a-f0-9]{64}$')
-USER_AGENT = 'VWA-FullMigrator/3.0'
+USER_AGENT = 'VWA-FullMigrator/4.0'
+VARIANTS = ('core', 'jpn', 'full')
+VERSION_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$')
+ASSET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$')
+
+
+def _version_key(version: str):
+    match = VERSION_RE.fullmatch(version)
+    if not match:
+        raise ValueError('无效的发行版版本号。')
+    a, b, c, label, n = match.groups()
+    return int(a), int(b), int(c), {'alpha': 0, 'beta': 1, 'rc': 2, None: 3}[label], int(n or 0)
+
+
+def is_core_era(version: str) -> bool:
+    return _version_key(version)[0] >= 4
+
+
+def _asset_name(name: object) -> str:
+    if not isinstance(name, str) or not ASSET_RE.fullmatch(name) or name.endswith('.'):
+        raise ValueError('发行资产名称无效。')
+    if re.fullmatch(r'(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])', name.split('.')[0], re.I):
+        raise ValueError('发行资产名称无效。')
+    return name
 
 MIRROR_PREFIXES: dict[str, tuple[str, ...]] = {
     'auto': ('', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/'),
@@ -197,15 +221,21 @@ def probe_urls_fastest_first(
 
 def detect_install_variant(source_root: Path) -> str:
     root = Path(source_root).resolve()
-    feat = root / 'components/runtime-features.json'
-    if feat.is_file():
+    for feat in (root / 'release-inventory.json', root / 'components/runtime-features.json'):
+        if not feat.is_file():
+            continue
         try:
             data = json.loads(feat.read_text(encoding='utf-8-sig'))
             variant = str(data.get('variant') or data.get('portable_variant') or '').strip().lower()
-            if variant in ('jpn', 'full'):
+            if variant in VARIANTS:
                 return variant
         except (OSError, ValueError):
             pass
+    try:
+        if is_core_era(installed_version(root)):
+            return 'core'
+    except ValueError:
+        pass
     present = sum(1 for rel in QWEN_WEIGHT_FILES if (root / rel).is_file())
     return 'jpn' if present == 0 and (root / 'dependencies/manifest.json').is_file() else 'full'
 
@@ -283,42 +313,73 @@ def fetch_portable_plan(
     target_version: str, variant: str = 'full', *, source: str = 'auto',
     reader: Callable[[str, str], dict] | None = None, opener: urllib.request.OpenerDirector | None = None,
 ) -> dict:
-    if variant not in ('full', 'jpn'):
-        raise ValueError(f'无效的发行版本类型：{variant}')
+    modern = is_core_era(target_version)
+    version = target_version.removeprefix('v')
+    if variant not in (VARIANTS if modern else ('full', 'jpn')):
+        raise ValueError('未知或不兼容的安装包版本。')
     fetch_json = reader or (lambda u, s: _read_json_url(u, s, opener=opener))
-    meta_name = f'portable-metadata-{variant}.json'
-    try:
-        meta = fetch_json(_release_asset_url(target_version, meta_name), source)
-    except OSError:
-        inv = fetch_json(_release_asset_url(target_version, 'release-assets.json'), source)
-        variants = inv.get('portable_variants') or inv.get('variants') or {}
-        if isinstance(variants, dict) and isinstance(variants.get(variant), dict):
-            meta = variants[variant]
-        elif variant == 'full' and isinstance(inv.get('archive'), dict):
-            meta = inv
-        else:
-            raise
+    fallback = False
+    runtime_sha = None
+    if modern:
+        # Mirror bytes are checked against the official catalog, never a mirror's own hashes.
+        inv = fetch_json(_release_asset_url(version, 'release-assets.json'), 'direct')
+        if not isinstance(inv, dict) or inv.get('version') != version:
+            raise ValueError('官方发行清单版本不符。')
+        variants = inv.get('portable_variants')
+        if not isinstance(variants, dict):
+            raise ValueError('官方发行清单没有 Windows 安装包。')
+        if variant not in variants and 'core' in variants:
+            variant, fallback = 'core', True
+        meta = variants.get(variant)
+        if not isinstance(meta, dict) or meta.get('variant') != variant or meta.get('version') != version:
+            raise ValueError('官方发行清单没有匹配的 Windows 安装包。')
+        runtime_sha = meta.get('runtime_sha256')
+        if not isinstance(runtime_sha, str) or not SHA256_RE.fullmatch(runtime_sha):
+            raise ValueError('官方发行清单缺少运行库校验值。')
+    else:
+        meta_name = f'portable-metadata-{variant}.json'
+        try:
+            meta = fetch_json(_release_asset_url(version, meta_name), source)
+        except OSError:
+            inv = fetch_json(_release_asset_url(version, 'release-assets.json'), source)
+            variants = inv.get('portable_variants') or inv.get('variants') or {}
+            if isinstance(variants, dict) and isinstance(variants.get(variant), dict):
+                meta = variants[variant]
+            elif variant == 'full' and isinstance(inv.get('archive'), dict):
+                meta = inv
+            else:
+                raise
 
     archive = meta.get('archive') or {}
-    name, total_bytes = str(archive.get('name') or ''), archive.get('bytes')
-    sha256 = str(archive.get('sha256') or '').lower()
-    if not name.endswith('.zip') or type(total_bytes) is not int or total_bytes <= 0 or not SHA256_RE.match(sha256):
-        raise ValueError(f'发布包清单 {meta_name} 缺少有效的归档校验信息。')
+    name = _asset_name(archive.get('name'))
+    total_bytes, sha256 = archive.get('bytes'), str(archive.get('sha256') or '').lower()
+    if not name.endswith('.zip') or type(total_bytes) is not int or total_bytes <= 0 or not SHA256_RE.fullmatch(sha256):
+        raise ValueError('发行清单缺少有效的安装包校验信息。')
+    if modern:
+        suffix = {'core': '-Core', 'jpn': '-JPN', 'full': ''}[variant]
+        if name != f'VWA-Windows-x64{suffix}.zip':
+            raise ValueError('发行安装包不是预期的 Windows x64 资产。')
 
     parts: list[dict] = []
+    known_names: set[str] = set()
     for item in (meta.get('parts') or []):
-        p_name, p_bytes, p_sha = str(item.get('name') or ''), item.get('bytes'), str(item.get('sha256') or '').lower()
-        if not p_name or '/' in p_name or '\\' in p_name or type(p_bytes) is not int or p_bytes <= 0 or not SHA256_RE.match(p_sha):
-            raise ValueError(f'分卷校验信息无效：{p_name!r}')
+        p_name = _asset_name(item.get('name'))
+        p_bytes, p_sha = item.get('bytes'), str(item.get('sha256') or '').lower()
+        if (p_name.casefold() in known_names
+                or (p_name.casefold() == name.casefold() and (p_name != name or p_bytes != total_bytes or p_sha != sha256))
+                or type(p_bytes) is not int or p_bytes <= 0 or not SHA256_RE.fullmatch(p_sha)):
+            raise ValueError('分卷校验信息无效。')
+        known_names.add(p_name.casefold())
         parts.append({'name': p_name, 'bytes': p_bytes, 'sha256': p_sha,
-                      'url': _release_asset_url(target_version, p_name)})
+                      'url': _release_asset_url(version, p_name)})
     if parts:
+        if len(parts) > 1 and name.casefold() in known_names:
+            raise ValueError('分卷与合并文件同名。')
         if sum(p['bytes'] for p in parts) != total_bytes:
-            raise ValueError('分卷总字节数与完整归档大小不一致。')
+            raise ValueError('分卷大小之和与安装包大小不符。')
     else:
-        parts.append({'name': name, 'bytes': total_bytes, 'sha256': sha256,
-                      'url': _release_asset_url(target_version, name)})
-    return {'version': target_version.removeprefix('v'), 'variant': variant,
+        parts.append({'name': name, 'bytes': total_bytes, 'sha256': sha256, 'url': _release_asset_url(version, name)})
+    return {'version': version, 'variant': variant, 'fallback': fallback, 'runtime_sha256': runtime_sha,
             'archive': {'name': name, 'bytes': total_bytes, 'sha256': sha256}, 'parts': parts}
 
 
@@ -584,9 +645,8 @@ def extract_verified_archive(
     if target_dir.exists() and any(target_dir.iterdir()):
         raise FileExistsError(f'目标安装目录非空：{target_dir}，请选择新的空目录以避免覆盖旧数据。')
 
-    staging = target_dir.parent / f'.{target_dir.name}.staging-{os.getpid()}'
-    shutil.rmtree(_native_path(staging), ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.vwa-extract-', dir=target_dir.parent))
     try:
         with zipfile.ZipFile(_native_path(archive_path), 'r') as zf:
             infos = zf.infolist()
@@ -646,12 +706,12 @@ def _copy_tree_merge(src: Path, dst: Path, check_cancel: Callable[[], bool] | No
     copied = 0
     for root_dir, _dirs, files in os.walk(_native_path(src)):
         target_sub = dst / Path(root_dir).relative_to(Path(_native_path(src)))
-        target_sub.mkdir(parents=True, exist_ok=True)
+        Path(_native_path(target_sub)).mkdir(parents=True, exist_ok=True)
         for fname in files:
             if check_cancel and check_cancel():
                 raise InterruptedError('数据迁移已取消。')
             d_file = target_sub / fname
-            if not d_file.exists():
+            if not Path(_native_path(d_file)).exists():
                 shutil.copy2(_native_path(Path(root_dir) / fname), _native_path(d_file))
                 copied += 1
     return copied
@@ -661,8 +721,10 @@ def migrate_user_data(
     source_root: Path, new_root: Path, *,
     progress: Callable[[int, int, str], None] = lambda d, t, m: None, check_cancel: Callable[[], bool] | None = None,
     preserve_target: bool = False, include_models: bool = True,
+    final_root: Path | None = None,
 ) -> dict:
     old_root, dst_root = Path(source_root).resolve(), Path(new_root).resolve()
+    rewrite_root = Path(final_root).resolve() if final_root is not None else dst_root
     migrated: dict[str, object] = {'directories': {}, 'config_migrated': False, 'qwen_weights_migrated': 0}
     total_steps, step = len(MIGRATED_DIRS) + 2, 0
     config = MIGRATION_RULES['config']
@@ -673,11 +735,13 @@ def migrate_user_data(
             old_cfg = json.loads(old_cfg_path.read_text(encoding='utf-8-sig'))
             base_cfg = (json.loads(new_example.read_text(encoding='utf-8-sig')) if new_example.is_file()
                         else (json.loads(new_cfg_path.read_text(encoding='utf-8-sig')) if new_cfg_path.is_file() else {}))
+            if final_root is not None and (not isinstance(old_cfg, dict) or not isinstance(base_cfg, dict)):
+                raise ValueError('无法安全迁移配置，旧版未更改。')
             if isinstance(old_cfg, dict) and isinstance(base_cfg, dict):
                 merged = dict(base_cfg)
                 for key, val in old_cfg.items():
                     if key.casefold() not in _INTERNAL_CONFIG_KEYS:
-                        merged[key] = _rewrite_config_paths(val, old_root, dst_root)
+                        merged[key] = _rewrite_config_paths(val, old_root, rewrite_root)
                 if preserve_target and new_cfg_path.is_file():
                     existing = json.loads(new_cfg_path.read_text(encoding='utf-8-sig'))
                     if not isinstance(existing, dict):
@@ -686,7 +750,8 @@ def migrate_user_data(
                 new_cfg_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
                 migrated['config_migrated'] = True
         except (OSError, ValueError):
-            pass
+            if final_root is not None:
+                raise
     step += 1
     progress(step, total_steps, '已迁移个人设置与配置')
 
@@ -708,7 +773,7 @@ def migrate_user_data(
         raw = source.read_bytes()
         try:
             data = json.loads(raw.decode('utf-8-sig'))
-            data = _rewrite_config_paths(data, old_root, dst_root)
+            data = _rewrite_config_paths(data, old_root, rewrite_root)
             raw = (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
         except (UnicodeError, ValueError):
             pass
@@ -732,7 +797,7 @@ def migrate_user_data(
     receipt = {
         'schema_version': 1, 'migrated_at': datetime.now(timezone.utc).isoformat(),
         'source_root': str(old_root), 'source_version': installed_version(old_root),
-        'target_root': str(dst_root), 'target_version': installed_version(dst_root), 'summary': migrated}
+        'target_root': str(rewrite_root), 'target_version': installed_version(dst_root), 'summary': migrated}
     receipt_path = dst_root / RECEIPT_REL
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
@@ -744,6 +809,8 @@ def launch_migrated_app(new_root: Path) -> bool:
     env = dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1')
     env.pop('VWA_LAUNCHER_PID', None)
     env.pop('BVWA_LAUNCHER_PID', None)
+    env.pop('VWA_ROOT', None)
+    env.pop('BVWA_ROOT', None)
     if (root / 'VWA.exe').is_file():
         subprocess.Popen([str(root / 'VWA.exe')], cwd=str(root), env=env)
         return True
@@ -756,31 +823,115 @@ def launch_migrated_app(new_root: Path) -> bool:
     return False
 
 
+def estimate_migration_bytes(old_root: Path) -> int:
+    total = sum((old_root / rel).stat().st_size for rel in QWEN_WEIGHT_FILES if (old_root / rel).is_file())
+    def reject_link(path):
+        if path.is_symlink() or getattr(path, 'is_junction', lambda: False)():
+            raise ValueError(f'迁移目录包含链接或联接，请先检查：{path.name}')
+
+    for rel in (*MIGRATED_DIRS, *BASE_MODEL_DIRS):
+        root = old_root / rel
+        reject_link(root)
+        for current, dirs, names in os.walk(_native_path(root)):
+            for name in (*dirs, *names):
+                reject_link(Path(current) / name)
+            total += sum((Path(current) / name).stat().st_size for name in names)
+    return total
+
+
+def _core_smoke(root: Path, progress) -> None:
+    python = root / 'dependencies/vocal2midi/python/python.exe'
+    entry = root / 'src/launch.py'
+    if not all(p.is_file() for p in (python, entry, root / 'VWA.exe', root / 'src/vwa/__init__.py')):
+        raise ValueError('Core 安装包不包含完整的 Windows 桌面程序。')
+    progress(0, 1, '正在验证新版能否启动，旧版保留不动。')
+    env = {key: val for key, val in os.environ.items() if not key.startswith(('VWA_', 'BVWA_'))}
+    env.update(QT_QPA_PLATFORM='offscreen', PYTHONUTF8='1', PYTHONNOUSERSITE='1',
+               VWA_TESTING='1', BVWA_TESTING='1')
+    if os.name == 'nt':
+        env.setdefault('QT_QPA_FONTDIR', str(Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'))
+    proc = subprocess.run([str(python), '-B', str(entry), '--smoke-test', '--software'],
+                          cwd=str(root), env=env, capture_output=True, timeout=90,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if proc.returncode:
+        raise RuntimeError(f'新版启动验证未通过（退出码 {proc.returncode}），旧版仍可使用。')
+
+
 def run_migration(
     source_root: Path, target_version: str, target_dir: Path, *, variant: str = 'auto', source: str = 'auto',
     auto_launch: bool = True, progress: Callable[[int, int, str], None] = lambda d, t, m: None,
     route_cb: Callable[[str], None] | None = None, check_cancel: Callable[[], bool] | None = None,
     reader: Callable[[str, str], dict] | None = None,
     downloader: Callable[[dict, Path, Callable[[int], None]], Path] | None = None,
+    expected_asset_sha: str | None = None,
 ) -> dict:
     old_root = Path(source_root).resolve()
     prefs = load_network_preferences(old_root)
     resolved_source = normalize_source(source if source else prefs['source'])
     opener = build_opener(prefs['proxy_mode'], prefs['proxy_url'])
+    target = Path(target_dir).resolve()
+    if target.is_relative_to(old_root) or old_root.is_relative_to(target):
+        raise ValueError('新版目录必须与旧版分开，且不能互相包含。')
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise FileExistsError('新版目录已有内容；请另选空目录。')
+    modern = is_core_era(target_version)
+    if modern and _version_key(target_version) <= _version_key(installed_version(old_root)):
+        raise ValueError('只能更新到比当前版本新的 Windows 安装包。')
     resolved_variant = detect_install_variant(old_root) if variant == 'auto' else variant
-    progress(0, 100, f'正在读取 VWA {target_version} ({resolved_variant.upper()}) 发布清单…')
+    progress(0, 100, '正在读取官方发行清单。')
     plan = fetch_portable_plan(target_version, resolved_variant, source=resolved_source, reader=reader, opener=opener)
-    cache_dir = old_root / 'cache/updates' / f'full-{plan["version"]}-{resolved_variant}'
+    if expected_asset_sha and expected_asset_sha != plan['archive']['sha256']:
+        raise ValueError('发行包已变化，请刷新后重新确认。')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cache_dir = old_root / 'cache/updates' / f'full-{plan["version"]}-{plan["variant"]}'
     archive = download_and_merge_package(
         plan, cache_dir, source=resolved_source, opener=opener, workers=prefs['workers'],
         progress=progress, route_cb=route_cb, check_cancel=check_cancel, downloader=downloader,
     )
-    new_root = extract_verified_archive(
-        archive, target_dir, expected_version=plan['version'], progress=progress, check_cancel=check_cancel,
-    )
-    receipt = migrate_user_data(old_root, new_root, progress=progress, check_cancel=check_cancel)
+    if modern:
+        # Plan with actual uncompressed size, including the data copied alongside the old install.
+        with zipfile.ZipFile(_native_path(archive)) as zf:
+            unpacked = sum(info.file_size for info in zf.infolist())
+        if unpacked > MIGRATION_RULES['portable_variants'][plan['variant']]['max_uncompressed_mib'] * 1024**2:
+            raise ValueError('安装包解压大小超过该版本上限。')
+        needed = unpacked + estimate_migration_bytes(old_root) + 128 * 1024**2
+        if shutil.disk_usage(target.parent).free < needed:
+            raise OSError(f'新版所在磁盘空间不足：解包和迁移还需约 {needed / 1024**3:.2f} GiB。')
+        with tempfile.TemporaryDirectory(prefix='.vwa-upgrade-', dir=_native_path(target.parent),
+                                         ignore_cleanup_errors=True) as stage:
+            staged = extract_verified_archive(archive, target.parent / Path(stage).name / 'VWA', expected_version=plan['version'],
+                                              progress=progress, check_cancel=check_cancel)
+            manifest = staged / 'dependencies/manifest.json'
+            inventory = staged / 'release-inventory.json'
+            if (not manifest.is_file() or _sha256_file(manifest, check_cancel) != plan['runtime_sha256']
+                    or not inventory.is_file()
+                    or json.loads(inventory.read_text(encoding='utf-8-sig')).get('variant') != plan['variant']):
+                raise ValueError('安装包的运行库或包类型与发行清单不符。')
+            receipt = migrate_user_data(old_root, staged, progress=progress,
+                                        check_cancel=check_cancel, final_root=target)
+            _core_smoke(staged, progress)
+            if check_cancel and check_cancel():
+                raise InterruptedError('更新已取消。')
+            if target.exists() and (not target.is_dir() or any(target.iterdir())):
+                raise FileExistsError('新版目录已有内容；旧版未更改。')
+            receipt['startup_verified'] = True
+            (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            if target.is_dir():
+                target.rmdir()  # Never remove non-empty or concurrently populated destinations.
+            os.rename(_native_path(staged), _native_path(target))
+        new_root = target
+    else:
+        new_root = extract_verified_archive(
+            archive, target, expected_version=plan['version'], progress=progress, check_cancel=check_cancel,
+        )
+        receipt = migrate_user_data(old_root, new_root, progress=progress, check_cancel=check_cancel)
     clear_handoff(old_root)
-    receipt['launched'] = launch_migrated_app(new_root) if auto_launch else False
+    try:
+        receipt['launched'] = launch_migrated_app(new_root) if auto_launch else False
+    except OSError:
+        if not modern:
+            raise
+        receipt['launched'] = False
     return receipt
 
 
@@ -789,7 +940,7 @@ def main(argv=None) -> int:
     parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument('--target-version', required=True)
     parser.add_argument('--target-dir', type=Path, default=None)
-    parser.add_argument('--variant', choices=('auto', 'full', 'jpn'), default='auto')
+    parser.add_argument('--variant', choices=('auto', *VARIANTS), default='auto')
     parser.add_argument('--source', default='auto')
     parser.add_argument('--no-launch', action='store_true')
     args = parser.parse_args(argv)

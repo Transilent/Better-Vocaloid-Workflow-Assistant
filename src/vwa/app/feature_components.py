@@ -314,7 +314,7 @@ def install(feature, progress, check=None, source='auto'):
     complete feature passes a fresh size check.
     """
     from vwa.app.optional_components import download
-    from vwa.preparation.download_sources import normalize_component_source
+    from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
 
@@ -357,7 +357,7 @@ def install(feature, progress, check=None, source='auto'):
                     failed.add(item['file'])
                 required.append(item)
         _save_state(root, feature, spec, failed)
-        needed = sum(item['bytes'] for item in required) + 64 * 1024**2
+        needed = sum(item['bytes'] - resumable_cache_bytes(folder, item) for item in required) + 64 * 1024**2
         if required and shutil.disk_usage(root).free < needed:
             raise OSError('安装 Qwen3-ASR 模型的可用空间不足。清理缓存后可继续现有下载。')
 
@@ -372,7 +372,10 @@ def install(feature, progress, check=None, source='auto'):
                     current = 0
                 progress(min(total, start + current), total, message)
 
-            item_for_download = {key: item[key] for key in ('name', 'bytes', 'sha256', 'url')}
+            item_for_download = pinned_component_item(
+                {key: item[key] for key in ('name', 'bytes', 'sha256', 'url', 'mirrors', 'mirror_bases') if key in item},
+                root=root,
+            )
             downloaded = download(item_for_download, folder, update, check, source=source)
             # Cancellation is checked at the activation boundary. A stopped
             # download remains in cache and is reused on the next attempt.

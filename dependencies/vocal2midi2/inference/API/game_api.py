@@ -160,20 +160,23 @@ def _extract_vowel_boundaries_english(result_word, original_chars: list[str]):
                 note_end = max(note_end, float(next_nucleus))
         chunks[-1] = (chunks[-1][0], note_end)
 
-        if chunks[0][0] > last_end + 0.005:
-            word_durs.append(chunks[0][0] - last_end)
-            word_vuvs.append(0)
-            lyrics.append("")
-        elif chunks[0][0] < last_end:
-            chunks[0] = (last_end, max(chunks[0][1], last_end + 0.001))
-
-        for k, (chunk_start, chunk_end) in enumerate(chunks):
+        # Use one cursor for intervals actually emitted. A forced alignment
+        # can collapse the first syllable, or put its start inside a prior
+        # word. Do not fabricate a 1ms note or emit an orphan '+'.
+        emitted = False
+        for chunk_start, chunk_end in chunks:
+            chunk_start = max(last_end, chunk_start)
             if chunk_end <= chunk_start:
                 continue
+            if chunk_start > last_end:
+                word_durs.append(chunk_start - last_end)
+                word_vuvs.append(0)
+                lyrics.append("")
             word_durs.append(chunk_end - chunk_start)
             word_vuvs.append(1)
-            lyrics.append(lyric if k == 0 else "+")
-        last_end = chunks[-1][1]
+            lyrics.append("+" if emitted else lyric)
+            emitted = True
+            last_end = chunk_end
 
     return word_durs, word_vuvs, lyrics
 
@@ -444,18 +447,23 @@ def extract_pitches_and_align(
             lyric_idx = 0
             current_onset = info["offset"]
             pending_lyric = ""
+            has_pitched_output = False
 
             for n_seq, n_dur, n_slur in zip(a_note_seq, a_note_dur, a_note_slur):
                 if n_slur == 0:
                     if lyric_idx < len(info["lyrics"]):
                         word_lyric = info["lyrics"][lyric_idx]
                         if info["word_vuvs"][lyric_idx] == 1:
-                            pending_lyric = word_lyric
+                            # A rest-only first syllable has no note to label.
+                            # Keep its word until a pitched syllable of that word.
+                            if not (language == "en" and word_lyric == "+" and pending_lyric):
+                                pending_lyric = word_lyric
                         else:
                             pending_lyric = ""
                         lyric_idx += 1
 
-                if n_seq != "rest":
+                if n_seq != "rest" and n_dur > 0:
+                    has_pitched_output = True
                     pitch = librosa.note_to_midi(n_seq, round_midi=False)
                     if pending_lyric:
                         lyric_to_assign = pending_lyric
@@ -463,23 +471,24 @@ def extract_pitches_and_align(
                     else:
                         lyric_to_assign = sustain_lyric
 
-                    is_contiguous = len(all_notes) > 0 and abs(all_notes[-1].offset - current_onset) < 0.01
-                    can_merge = is_contiguous and abs(all_notes[-1].pitch - pitch) < 0.1 and lyric_to_assign == sustain_lyric
-
-                    if can_merge:
-                        all_notes[-1].offset += n_dur
-                    else:
-                        all_notes.append(
-                            NoteInfo(
-                                onset=current_onset,
-                                offset=current_onset + n_dur,
-                                pitch=pitch,
-                                lyric=lyric_to_assign,
-                            )
+                    # The model may resolve two attacks at the same pitch
+                    # inside one syllable. A continuation is not an instruction
+                    # to merge their MIDI events, nor to bridge slice boundaries.
+                    all_notes.append(
+                        NoteInfo(
+                            onset=current_onset,
+                            offset=current_onset + n_dur,
+                            pitch=pitch,
+                            lyric=lyric_to_assign,
                         )
+                    )
 
                 current_onset += n_dur
-            processed_chunk_indices.add(info["chunk_idx"])
+            # A successful model call is not a successful lyric alignment:
+            # the silence mask can turn all model notes into rests. In that
+            # case let the hybrid pipeline retry the same slice without text.
+            if has_pitched_output:
+                processed_chunk_indices.add(info["chunk_idx"])
 
     return all_notes, processed_chunk_indices
 

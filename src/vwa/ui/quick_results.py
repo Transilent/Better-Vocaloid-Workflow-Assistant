@@ -500,7 +500,7 @@ def _historical_rows(job, rows, check):
     history = []
     for key, entry in reversed(tuple(entries.items())):
         _cancelled(check)
-        if (key not in active and entry.get('active') is False
+        if (key not in active and entry.get('active') is False and not task_contract.legacy_voice_vsqx(entry)
                 and entry['role'] in ('editor_project', 'tuned_project', 'mixdown', 'video', 'publication')):
             history.append({**entry, 'id': key, 'state': 'historical',
                             'path': str(task_contract.resolve(job, entry))})

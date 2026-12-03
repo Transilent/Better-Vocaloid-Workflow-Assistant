@@ -69,6 +69,16 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     common.atomic_json(voice/'report.json', {'midi_sha256':common.file_hash(voice/'lead.mid'),
         'output_sha256':{'mid':common.file_hash(voice/'lead.mid')}, 'input_signature':'voice-revision-1'})
     contract.begin_stage(job,'midi'); contract.index_voice(job,'lead',replace=True)
+    # Old core writer advertised this scratch project with default-a phones.
+    # Never overwrite or delete it: the user may have edited it by hand.
+    scratch = voice/'lead.vsqx'; scratch.write_bytes(b'retained legacy file')
+    voice_report = load(voice/'report.json')
+    voice_report['native_sha256'] = {'vsqx': common.file_hash(scratch)}
+    common.atomic_json(voice/'report.json', voice_report)
+    contract.reconcile(job)
+    archived, = [key for key, entry in contract.read(job)['entries'].items() if contract.legacy_voice_vsqx(entry)]
+    assert all(r['id'] != archived for r in contract.inspect(job))
+    assert scratch.read_bytes() == b'retained legacy file'
     contract.fail_stage(job,'midi','failed','backing inference failed')
     assert next(r for r in contract.inspect(job) if r['role']=='midi')['state']=='verified'
     # Export each format immediately. Failure to produce another format cannot erase it.
@@ -77,6 +87,14 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     from vwa.formats.project_exports import commit_receipt
     contract.begin_stage(job,'exports')
     commit_receipt(job, project, 'export-revision-1', {})
+    data = contract.read(job)
+    export = next(entry for entry in data['entries'].values() if entry['location'].get('path') == 'exports/voices.svp')
+    assert all(dep['id'] != archived for dep in export['dependencies'])
+    # Historical export records may already point at scratch: deleting/edits
+    # to that irrelevant dependency do not invalidate a verified final export.
+    export['dependencies'].append({'id': archived, 'revision': data['entries'][archived]['revision']})
+    common.atomic_json(job/'artifacts.json', data)
+    scratch.write_bytes(b'independently edited')
     contract.fail_stage(job,'exports','failed','next format failed')
     assert next(r for r in contract.inspect(job) if r['path']==str(project))['state']=='verified'
     with patch.object(contract,'file_hash',side_effect=AssertionError('Known export rehashed during receipt migration')):

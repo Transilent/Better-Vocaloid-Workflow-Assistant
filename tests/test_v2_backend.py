@@ -19,6 +19,48 @@ import json
 import tempfile
 from vwa.preparation import pipeline as assistant_pipeline
 from vwa.app.common import atomic_json
+# A model can resolve two adjacent attacks at one pitch even if the lyric
+# aligner supplies just one syllable. Both must survive the real MIDI writer.
+from types import SimpleNamespace
+from inference.API import game_api
+from inference.pipeline import auto_lyric_hybrid as hybrid
+from inference.io.note_io import _save_midi
+import mido
+import numpy as np
+
+chunks = [{'waveform': np.zeros(44100, dtype=np.float32), 'offset': 1.25}]
+outcome = SimpleNamespace(aligned=True, pred_dict={'chunk_0': (None, None, [object()])},
+                          chars_dict={'chunk_0': ['word']})
+fake_model = object()
+game_options = dict(ts=[0.], game_model_dir='test', batch_size=1, seg_threshold=.2,
+                    seg_radius=.02, est_threshold=.2, cancel_checker=None)
+repeated_pitch = [(np.array([.5, .5]), np.array([True, True]), np.array([60., 60.]))]
+for language in ('en', 'zh', 'ja'):
+    context = SimpleNamespace(device='cpu', fa_language=language)
+    with patch.object(hybrid, 'load_game_model', return_value=fake_model), \
+         patch.object(game_api, 'extract_vowel_boundaries', return_value=([1.], [1], ['word'])), \
+         patch.object(game_api, '_run_game_inference_batch', return_value=repeated_pitch) as inferred:
+        notes = hybrid._run_game_stage(chunks, 44100, context, outcome, **game_options)
+        assert [(n.onset, n.offset, n.pitch, n.lyric) for n in notes] == [
+            (1.25, 1.75, 60., 'word'), (1.75, 2.25, 60., '-')], notes
+        assert inferred.call_count == 1
+    with tempfile.TemporaryDirectory(dir=ROOT/'work') as temporary:
+        target = Path(temporary)/'repeated.mid'
+        _save_midi(notes, target)
+        midi = mido.MidiFile(target, charset='utf8')
+        assert [m.type for m in midi.tracks[0] if not m.is_meta] == [
+            'note_on', 'note_off', 'note_on', 'note_off']
+
+    # Valid word timing alone does not guarantee a pitched note. Trigger the
+    # per-slice pitch-only retry, but do not invent any lyrics or merge attacks.
+    rests = [(np.array([1.]), np.array([False]), np.array([60.]))]
+    with patch.object(hybrid, 'load_game_model', return_value=fake_model), \
+         patch.object(game_api, 'extract_vowel_boundaries', return_value=([1.], [1], ['word'])), \
+         patch.object(game_api, '_run_game_inference_batch', side_effect=[rests, repeated_pitch]) as inferred:
+        notes = hybrid._run_game_stage(chunks, 44100, context, outcome, **game_options)
+        assert len(notes) == 2 and all(not n.lyric for n in notes), notes
+        assert inferred.call_count == 2
+
 assert not any(name.startswith(('PySide6','qfluentwidgets')) for name in sys.modules)
 words=[Word(0,.8,'a',init_phoneme=True),Word(.8,.81,'i',init_phoneme=True),
        Word(.81,5,'SP',init_phoneme=True),Word(5,5.8,'u',init_phoneme=True)]

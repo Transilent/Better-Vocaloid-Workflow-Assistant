@@ -376,5 +376,111 @@ class FullPackageMigratorTests(unittest.TestCase):
             self.assertEqual(exit_codes, [0])
 
 
+
+class CoreFullUpdateTests(unittest.TestCase):
+    version = '4.0.0-beta.2'
+
+    def setUp(self):
+        parent = (APP / 'work').resolve()
+        self.root = Path(tempfile.mkdtemp(dir=parent, prefix='test-core-')).resolve()
+        self.assertEqual(self.root.parent, parent)
+        self.assertTrue(self.root.name.startswith('test-core-'))
+        import shutil
+        self.addCleanup(shutil.rmtree, migrator._native_path(self.root))
+        self.old = self.root / 'old'
+        self.old.mkdir()
+        (self.old / 'version.json').write_text('{"version":"4.0.0-beta.1"}', encoding='utf8')
+        (self.old / 'config.json').write_text(json.dumps({'output': str(self.old / 'jobs')}), encoding='utf8')
+        for item in ('jobs/test.dat', 'user-presets/test.dat', 'cache/accounts/test.dat',
+                     'dependencies/optional/extra/model.bin', migrator.QWEN_WEIGHT_FILES[0]):
+            p = self.old / item
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b'user data')
+        self.target = self.root / 'new'
+        self.archive = self.root / 'VWA-Windows-x64-Core.zip'
+        with zipfile.ZipFile(self.archive, 'w') as z:
+            z.writestr('VWA/version.json', json.dumps({'version': self.version}))
+            z.writestr('VWA/dependencies/manifest.json', b'official runtime')
+            z.writestr('VWA/release-inventory.json', '{"variant":"core"}')
+        self.meta = {'version': self.version, 'portable_variants': {'core': {
+            'version': self.version, 'variant': 'core', 'runtime_sha256': _sha256(b'official runtime'),
+            'archive': {'name': self.archive.name, 'bytes': self.archive.stat().st_size,
+                        'sha256': _sha256(self.archive.read_bytes())},
+        }}}
+        self.routes = []
+
+    def reader(self, url, route):
+        self.routes.append((url.rsplit('/', 1)[-1], route))
+        return self.meta
+
+    def run_core(self, **kwargs):
+        return migrator.run_migration(self.old, self.version, self.target, auto_launch=False,
+                                      reader=self.reader, downloader=lambda *x: self.archive, **kwargs)
+
+    def test_core_plan_checks_official_metadata_and_signals_fallback(self):
+        self.assertEqual(migrator.detect_install_variant(self.old), 'core')
+        plan = migrator.fetch_portable_plan(self.version, 'jpn', source='mirror', reader=self.reader)
+        self.assertEqual(plan['variant'], 'core')
+        self.assertTrue(plan['fallback'])
+        self.assertEqual(self.routes, [('release-assets.json', 'direct')])
+        self.meta['portable_variants']['core']['archive']['name'] = 'VWA-Windows-arm64-Core.zip'
+        with self.assertRaises(ValueError):
+            migrator.fetch_portable_plan(self.version, 'core', reader=self.reader)
+
+    def test_success_preserves_old_and_rewrites_setting_to_final_directory(self):
+        migrator.write_handoff(self.old, self.version)
+        self.target.mkdir()
+        long_rel = Path('jobs').joinpath(*['a' * 70] * 4, '\u6b4c' + 'm' * 249 + '.vsqx')
+        source = Path(migrator._native_path(self.old / long_rel))
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'long project')
+        self.addCleanup(lambda: source.unlink(missing_ok=True))
+        with patch.object(migrator, '_core_smoke') as smoke:
+            receipt = self.run_core()
+            self.assertNotEqual(smoke.call_args.args[0], self.target)
+        copied = Path(migrator._native_path(self.target / long_rel))
+        self.addCleanup(lambda: copied.unlink(missing_ok=True))
+        self.assertEqual(copied.read_bytes(), b'long project')
+        self.assertTrue(receipt['startup_verified'])
+        self.assertFalse(receipt['launched'])
+        self.assertFalse((self.old / migrator.HANDOFF_REL).exists())
+        self.assertEqual((self.old / 'jobs/test.dat').read_bytes(), b'user data')
+        self.assertEqual((self.target / migrator.QWEN_WEIGHT_FILES[0]).read_bytes(), b'user data')
+        self.assertEqual(json.loads((self.target / 'config.json').read_text(encoding='utf8'))['output'],
+                         str(self.target / 'jobs'))
+        self.assertEqual(json.loads((self.target / migrator.RECEIPT_REL).read_text(encoding='utf8'))['target_root'],
+                         str(self.target))
+
+    def test_failed_boot_keeps_old_and_leaves_no_destination(self):
+        migrator.write_handoff(self.old, self.version)
+        with patch.object(migrator, '_core_smoke', side_effect=RuntimeError('failed start')):
+            with self.assertRaisesRegex(RuntimeError, 'failed start'):
+                self.run_core()
+        self.assertFalse(self.target.exists())
+        self.assertTrue((self.old / migrator.HANDOFF_REL).exists())
+        self.assertTrue((self.old / 'jobs/test.dat').is_file())
+        self.assertEqual(list(self.root.glob('.vwa-upgrade-*')), [])
+
+    def test_changed_metadata_tampered_bytes_and_non_empty_destination(self):
+        with self.assertRaises(ValueError):
+            self.run_core(expected_asset_sha='0' * 64)
+        self.meta['portable_variants']['core']['archive']['sha256'] = '0' * 64
+        with self.assertRaises(ValueError):
+            self.run_core()
+        self.assertFalse(self.target.exists())
+        self.target.mkdir()
+        (self.target / 'keep.txt').write_bytes(b'existing')
+        with self.assertRaises(FileExistsError):
+            self.run_core()
+        self.assertEqual((self.target / 'keep.txt').read_bytes(), b'existing')
+
+    def test_runtime_manifest_mismatch_is_not_activated(self):
+        self.meta['portable_variants']['core']['runtime_sha256'] = '0' * 64
+        with patch.object(migrator, '_core_smoke') as smoke:
+            with self.assertRaises(ValueError):
+                self.run_core()
+            smoke.assert_not_called()
+        self.assertFalse(self.target.exists())
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,4 +1,5 @@
 from inference.LyricFA.tools.ZhG2p import ZhG2p
+from inference.LyricFA.tools import english_words
 from inference.LyricFA.tools.JaG2p import JaG2p, KATA_TO_ROMAJI
 from inference.LyricFA.tools.lyric_matcher import LyricMatcher
 from inference.t2s_utils import traditional_to_simplified
@@ -12,15 +13,9 @@ _zh_g2p = None
 _ja_g2p = None
 _ROMAJI_TO_KANA_MORA = {}
 
-# English words for the HFA CMU dictionary: letters joined by apostrophes/hyphens
-# (e.g. don't, world-class), lowercased. Curly apostrophes are normalized.
-_ENGLISH_DICT_WORD_RE = re.compile(r"[A-Za-z]+(?:['\-][A-Za-z]+)*")
-
-
 def _split_english_words(text: str) -> list[str]:
-    """Split English ASR/reference text into lowercase CMU-dictionary-friendly words."""
-    cleaned = str(text or "").replace("’", "'")
-    return [word.lower() for word in _ENGLISH_DICT_WORD_RE.findall(cleaned)]
+    """Split English ASR/reference text into lowercase dictionary-friendly words."""
+    return [word.lower() for word in english_words(text)]
 
 for _kata_token, _romaji_token in KATA_TO_ROMAJI.items():
     _ROMAJI_TO_KANA_MORA.setdefault(_romaji_token.lower(), JaG2p._katakana_to_hiragana(_kata_token))
@@ -396,6 +391,8 @@ def process_asr_to_phonemes(
             chars = _build_display_tokens(text, language, lyric_output_mode, g2p_model)
             match_status = "Direct ASR (No original lyrics)"
 
+        if language == "en":
+            tifa_text = pinyin_str
         (temp_dir_path / f"{stem}.lab").write_text(pinyin_str, encoding="utf-8")
         if tifa_text:
             (temp_dir_path / f"{stem}.txt").write_text(tifa_text, encoding="utf-8")

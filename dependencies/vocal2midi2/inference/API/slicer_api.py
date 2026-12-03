@@ -543,7 +543,9 @@ def pitch_based_slice(
         min_interval=200,
         max_sil_kept=100
     )
-    vocal_segments = pre_slicer.slice(waveform)
+    vocal_segments = pre_slicer.slice(
+        waveform, voiced_mask=voiced_flag_override, voiced_step_sec=voiced_flag_override_step_sec,
+    )
     logger.info(f"  Found {len(vocal_segments)} vocal segments.")
 
     final_chunks = []

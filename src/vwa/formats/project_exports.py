@@ -254,15 +254,63 @@ def _vsqx_export_rows(root, project):
         yield rows
 
 
-def restore_vsqx_lyrics(path, project, language):
-    """Keep exact lyrics and populate the native English singer and phonemes."""
+def _vsqx_lyrics(rows, language, *, adapt_continuations, english_phones):
+    """Translate holds at the VSQX boundary, not in the source project.
+
+    OpenUtau +~, +* and hyphen variants all represent a sustained vowel.
+    In English, bare + and numbered +N can instead begin a new syllable.
+    """
+    texts = [note.lyric for note, _, _ in rows]
+    if adapt_continuations:
+        kinds = ('hold',) if language == 'en' else ('hold', 'syllable')
+        texts = [
+            '-' if lyric_continuation(text) in kinds else text for text in texts
+        ]
+    if language != 'en' or not english_phones:
+        return texts, [None if not adapt_continuations or text != '-' else '-' for text in texts], []
+
+    from vwa.formats.vocaloid_english import pronounce_notes, syllables_for
+
+    if adapt_continuations:
+        # Legacy/manual sources also use + as a plain hold. Recover that case
+        # only when one syllable is attested; never guess over a numbered anchor.
+        index = 0
+        while index < len(rows):
+            head = rows[index][0]
+            end = head.start_pos + head.length
+            cursor = index + 1
+            bare = []
+            numbered = False
+            while cursor < len(rows):
+                following = rows[cursor][0]
+                kind = lyric_continuation(texts[cursor])
+                if not kind or not 0 <= following.start_pos - end <= 1:
+                    break
+                if kind == 'syllable':
+                    bare.append(cursor)
+                numbered |= kind == 'anchor'
+                end = following.start_pos + following.length
+                cursor += 1
+            if bare and not numbered and lyric_continuation(texts[index]) is None and len(syllables_for(texts[index])) == 1:
+                for hold in bare:
+                    texts[hold] = '-'
+            index = cursor
+
+    phones, issues = pronounce_notes([
+        (note.start_pos, note.length, text)
+        for (note, _, _), text in zip(rows, texts, strict=True)
+    ])
+    return texts, phones, issues
+
+
+def restore_vsqx_lyrics(path, project, language, *, adapt_continuations=True, english_phones=True):
+    """Restore ordinary lyrics and write native holds/English pronunciation."""
     tree = ET.parse(path)
     root = tree.getroot()
     namespace = root.tag.partition('}')[0].removeprefix('{')
     ET.register_namespace('', namespace)
     reviews, count = [], 0
-    if language == 'en':
-        from vwa.formats.vocaloid_english import pronounce_notes
+    if language == 'en' and english_phones:
         voices = root.findall('./{*}vVoiceTable/{*}vVoice')
         singers = root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
         if len(voices) != 1:
@@ -278,24 +326,24 @@ def restore_vsqx_lyrics(path, project, language):
             if bs is not None:
                 bs.text = str(JAPANESE_VSQX_VOICE['default_lang_id'])
     for index, rows in enumerate(_vsqx_export_rows(root, project)):
-        for note, lyric, _ in rows:
-            lyric.text = note.lyric
+        texts, phonemes, issues = _vsqx_lyrics(rows, language, adapt_continuations=adapt_continuations,
+                                                english_phones=english_phones)
+        for (_, lyric, field), text, phones in zip(rows, texts, phonemes, strict=True):
+            lyric.text = text
+            if phones is not None:
+                field.text = phones
         count += len(rows)
-        if language == 'en':
-            phonemes, issues = pronounce_notes([(note.start_pos, note.length, note.lyric) for note, _, _ in rows])
-            for (_, _, field), text in zip(rows, phonemes, strict=True):
-                field.text = text
-            reviews.extend({'track': index, **issue} for issue in issues)
+        reviews.extend({'track': index, **issue} for issue in issues)
     tree.write(path, encoding='utf-8', xml_declaration=True)
-    if language == 'en':
+    if language == 'en' and english_phones:
         return {'notes': count, 'review_count': len(reviews), 'reviews': reviews[:128]}
 
 
-def read_vsqx_export_lyrics(path, project, *, english=False):
-    """Recover raw lyrics and verify the native English voice and phone fields."""
+def verify_vsqx_export_lyrics(path, project, language, *, adapt_continuations=True, english_phones=True):
+    """Check the final XML against the source identities and target lyric rules."""
     root = ET.parse(path).getroot()
     rows = list(_vsqx_export_rows(root, project))
-    if english:
+    if language == 'en' and english_phones:
         voice = root.find('./{*}vVoiceTable/{*}vVoice')
         singers = root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
         if (voice is None or voice.findtext('{*}id') != ENGLISH_VSQX_VOICE['default_comp_id']
@@ -303,15 +351,16 @@ def read_vsqx_export_lyrics(path, project, *, english=False):
                 or any((record.findtext('{*}bs'), record.findtext('{*}pc')) != ('1', str(ENGLISH_VSQX_PROGRAM))
                        for record in [voice, *singers])):
             raise ValueError('VSQX 英文声库声明回读不一致。')
-        from vwa.formats.vocaloid_english import pronounce_notes
-        for track in rows:
-            lyrics = [(note.start_pos, note.length, lyric.text or '') for note, lyric, _ in track]
-            phones, _ = pronounce_notes(lyrics)
-            if [field.text for _, _, field in track] != phones:
-                raise ValueError('VSQX 英文音素回读不一致。')
+    elif language == 'ja':
+        records = root.findall('./{*}vVoiceTable/{*}vVoice') + root.findall('./{*}vsTrack/{*}vsPart/{*}singer')
+        if any(el.findtext('{*}bs') != str(JAPANESE_VSQX_VOICE['default_lang_id']) for el in records):
+            raise ValueError('VSQX 日文声库声明回读不一致。')
     for track in rows:
-        for note, lyric, _ in track:
-            note.lyric = lyric.text or ''
+        lyrics, phonemes, _ = _vsqx_lyrics(track, language, adapt_continuations=adapt_continuations,
+                                            english_phones=english_phones)
+        for (_, lyric, field), text, phones in zip(track, lyrics, phonemes, strict=True):
+            if (lyric.text or '') != text or phones is not None and field.text != phones:
+                raise ValueError('VSQX 歌词或延音音素回读不一致。')
 
 
 def svp_continuation_marker(text):
@@ -539,11 +588,13 @@ def _read_native_lyrics(project, native_tracks, label):
             raise ValueError(label + ' 英文工程还有未匹配音符。')
 
 
-def read_english_ustx_lyrics(path, project):
-    """Recover USTX markers that the generic reader collapses to + or -."""
+def read_english_ustx_lyrics(path, project, *, ignored_lyrics=()):
+    """Recover exact USTX text after import without reviving filtered notes."""
     tracks = {}
     for part in read_ustx(path).get('voice_parts', []):
         for note in part['notes']:
+            if note['lyric'] in ignored_lyrics:
+                continue
             rows = tracks.setdefault(part['track_no'], {})
             key = (part['position'] + note['position'], note['duration'], note['tone'])
             if key in rows:
@@ -782,27 +833,23 @@ def export_projects(job, request):
                     print(f'MUSICXML 记谱量化提示：源音符 {expected} 个，回读 {actual} 个（跨小节连音/记谱规整属正常现象）。', flush=True)
             elif expected!=actual:
                 raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致（预期 {expected}，实得 {actual}），请查看导出日志。')
-            if english and fmt in ('ustx', 'svp', 'vsqx'):
+            if fmt == 'vsqx':
+                verify_vsqx_export_lyrics(pending, merged, request['language'])
+                if project_signatures(job, request)[fmt] != signatures[fmt]:
+                    raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
+            elif english and fmt in ('ustx', 'svp'):
                 if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
-                elif fmt == 'svp': read_english_svp_lyrics(pending, loaded)
-                else: read_vsqx_export_lyrics(pending, loaded, english=True)
+                else: read_english_svp_lyrics(pending, loaded)
                 actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
                 expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
                 if actual_lyrics != expected_lyrics or project_signatures(job, request)[fmt] != signatures[fmt]:
                     raise ValueError(fmt.upper() + ' 英文歌词回读与来源不一致，请重新导出。')
-            elif fmt == 'vsqx' and request['language'] == 'ja':
-                vroot = ET.parse(pending).getroot()
-                if any(el.findtext('{*}bs') != str(JAPANESE_VSQX_VOICE['default_lang_id'])
-                       for el in vroot.findall('./{*}vVoiceTable/{*}vVoice') + vroot.findall('./{*}vsTrack/{*}vsPart/{*}singer')):
-                    raise ValueError('VSQX 日文声库声明回读不一致。')
             if protected_vsqx:
                 clock = [(tempo.position, tempo.bpm) for tempo in playback.song_tempo_list]
                 read_clock = [(tempo.position, tempo.bpm) for tempo in loaded.song_tempo_list]
                 if len(clock) != len(read_clock) or any(t != rt or abs(bpm - rbpm) > .011
                         for (t,bpm),(rt,rbpm) in zip(clock,read_clock)):
                     raise ValueError('VSQX 音高保护的导出速度与来源不一致。')
-                if project_signatures(job,request)['vsqx'] != signatures['vsqx']:
-                    raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
             cancelled(job)
             preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
             pending.replace(path)

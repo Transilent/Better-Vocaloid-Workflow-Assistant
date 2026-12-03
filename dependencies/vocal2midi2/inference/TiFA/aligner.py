@@ -18,6 +18,7 @@ import numpy as np
 import soundfile as sf
 
 from inference.API.lfa_api import _ROMAJI_TO_KANA_MORA
+from inference.LyricFA.tools import normalize_english_punctuation
 from inference.TiFA.align_word import Phoneme, Word, WordList, _repair_pred_dict_short_words
 from inference.TiFA.japanese_mora import JapanesePhonemeMoraG2P
 from inference.TiFA.decoding import decode_alignment_flat
@@ -216,7 +217,8 @@ def run_tifa_fa(
             continue
 
         try:
-            g2p_words = g2p.convert(text, languages=[language])
+            g2p_text = normalize_english_punctuation(text) if language == "en" else text
+            g2p_words = g2p.convert(g2p_text, languages=[language])
         except Exception as e:
             logger.warning(f"[TiFA] {stem}: G2P failed ({e}); chunk falls back to pitch-only")
             continue

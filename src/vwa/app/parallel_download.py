@@ -23,6 +23,10 @@ class RangeUnsupported(OSError):
     pass
 
 
+class TransferInterrupted(OSError):
+    """Retain the complete multirange cache after a transient route failure."""
+
+
 class ChecksumMismatch(ValueError):
     pass
 
@@ -175,12 +179,14 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         atomic_json(receipt, {**metadata, 'version': 2, 'lengths': lengths})
     save()
     last_error = None
+    retryable_range_failure = False
     pending_routes = deque(routes)
     retried_without_cache = set()
     while pending_routes:
         route = pending_routes.popleft()
         trace = DownloadTrace(opener, route, item, 'parallel')
         abort = threading.Event()
+        supports_range = False
         # Only abort a slow route when another backup candidate remains.
         effective_min_rate = min_rate_bytes_per_sec if pending_routes else 0
         watchdog = TransferWatchdog(effective_min_rate, slow_grace_seconds, slow_window_seconds)
@@ -195,6 +201,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             with trace.open(probe, timeout=watchdog.timeout(24)) as response:
                 if response.status != 206 or response.headers.get('Content-Range') != f'bytes 0-0/{total}' or len(response.read(2)) != 1:
                     raise RangeUnsupported('服务器不支持分段下载，将使用单连接。')
+                supports_range = True
                 validator = response.headers.get('ETag') or response.headers.get('Last-Modified')
             initial = sum(lengths)
             lock = threading.Lock()
@@ -292,6 +299,10 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                 progress(sum(lengths), total, '当前下载源速度过低，保留进度并切换下载源')
             trace.record('failed', sum(lengths), exc)
             last_error = exc
+            if supports_range and isinstance(exc, OSError) and not isinstance(exc, RangeUnsupported):
+                retryable_range_failure = True
+    if retryable_range_failure and any(lengths) and not isinstance(last_error, ChecksumMismatch):
+        raise TransferInterrupted('下载线路已中断；分段缓存已保留，重试将继续下载。') from last_error
     if isinstance(last_error, ChecksumMismatch):
         raise ChecksumMismatch('所有下载源均未提供符合 SHA-256 的文件，请稍后重试。') from last_error
     raise RangeUnsupported('无法使用分段下载，将尝试单连接续传。') from last_error

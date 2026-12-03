@@ -5,11 +5,14 @@ and SJTU PyTorch wheel paths.  Authentication headers,
 cookies, signed query strings and private APIs must stay on the original route.
 """
 from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
+from functools import lru_cache
+import json
+from pathlib import Path
 import re
 import urllib.error
 import urllib.request
 
-from vwa.app.common import direct_urlopen
+from vwa.app.common import ROOT, direct_urlopen
 from vwa.app.vwa_net import _PUBLIC_HOST, _safe_parts, public_mirror_url
 
 
@@ -49,7 +52,7 @@ SOURCE_LABELS = {source: label for label, source in SOURCE_OPTIONS}
 _COMPONENT_PYPI_IDS = ('pypi-tuna', 'pypi-ustc', 'pypi-aliyun')
 _USTC_PYPI = 'https://mirrors.ustc.edu.cn/pypi/'
 _COMPONENT_STATIONS = (
-    ('魔搭权重 + GitHub 配置', 'modelscope'),
+    ('魔搭 ModelScope（已核验文件优先）', 'modelscope'),
     ('GitHub Release（权重和配置）', 'github-release'),
     ('Cloudflare R2', 'r2'),
     ('HF-Mirror（可能跳回官方）', HF_SOURCE_ID),
@@ -353,7 +356,7 @@ def _manifest_routes(item, source):
         other = [row['url'] for row in records if row['id'] not in _ROUTE_TIERS]
         return _unique([*native, url, *other, *download_urls(url, 'auto')])
     preferred = [row['url'] for row in records if row['id'] == source]
-    fallback = download_urls(url, source) if source in SOURCES else [url]
+    fallback = download_urls(url, source if source in SOURCES else 'mirror') if source in (*SOURCES, 'modelscope') else [url]
     return _unique([*preferred, *fallback])
 
 
@@ -439,22 +442,63 @@ def normalize_component_source(source='auto'):
     return normalize_source(source)
 
 
+@lru_cache(maxsize=4)
+def _component_mirror_catalog(path, mtime):
+    """Keep the legacy manifests and content pins; add routes only to exact byte identities."""
+    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    result = {}
+    for row in data.get('component_mirrors', []):
+        identity = (row['bytes'], row['sha256'])
+        if type(identity[0]) is not int or identity[0] <= 0 or not re.fullmatch(r'[0-9a-f]{64}', identity[1]):
+            raise ValueError('Invalid component mirror identity')
+        mirrors = mirror_records(row['mirrors'])
+        if any(route['id'] != 'modelscope' for route in mirrors):
+            raise ValueError('Invalid component mirror provider')
+        for route in mirrors:
+            # Public component paths are pinned to a repository commit, not a branch.
+            if not re.search(r'/resolve/[0-9a-f]{40}/', urlsplit(route['url']).path):
+                raise ValueError('Component mirror must use a fixed ModelScope revision')
+        result.setdefault(identity, []).extend(mirrors)
+    return result
+
+
+def pinned_component_item(item, *, root=None):
+    """Decorate every component downloader with verified alternate routes."""
+    path = Path(ROOT if root is None else root) / 'components/runtime-features.json'
+    try:
+        catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
+        mirrors = catalog.get((item.get('bytes'), item.get('sha256')), [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        mirrors = []
+    raw = item.get('url')
+    if not mirrors or (raw and _public_download(raw) is None and item.get('mirrors') is None):
+        return item
+    if not raw:
+        raw = mirrors[0]['url']
+    known = {(m['id'], m['url']): m for m in (*item.get('mirrors', []), *mirrors)}
+    return {**item, 'url': raw, 'mirrors': list(known.values())}
+
+
 def _component_alternate(item):
     return _ROFORMER_ALTERNATES.get((item.get('url'), item.get('bytes'), item.get('sha256')))
 
 
 def component_stations(item):
     """Which explicit choices can change this pinned file's route."""
+    item = pinned_component_item(item)
+    explicit = ()
     if 'mirrors' in item or 'mirror_bases' in item:
-        return tuple(dict.fromkeys(row['id'] for row in mirrored_asset(item)['mirrors']))
+        explicit = tuple(row['id'] for row in mirrored_asset(item)['mirrors'])
     if _component_alternate(item):
-        return ('modelscope', 'github-release')
-    kind = public_download_kind(item.get('url'))
-    return {
-        'hf-resolve': (HF_SOURCE_ID,),
-        'pypi-wheel': _COMPONENT_PYPI_IDS,
-        'pytorch-wheel': (PYTORCH_SOURCE_ID,),
-    }.get(kind, ())
+        legacy = ('modelscope', 'github-release')
+    else:
+        kind = public_download_kind(item.get('url'))
+        legacy = {
+            'hf-resolve': (HF_SOURCE_ID,),
+            'pypi-wheel': _COMPONENT_PYPI_IDS,
+            'pytorch-wheel': (PYTORCH_SOURCE_ID,),
+        }.get(kind, ())
+    return tuple(dict.fromkeys((*explicit, *legacy)))
 
 
 def component_source_options(items):
@@ -468,6 +512,7 @@ def component_source_options(items):
 def component_download_urls(item, source='auto'):
     """Route only verified component files; resolve unrelated files by their own source."""
     source = normalize_component_source(source)
+    item = pinned_component_item(item)
     if 'mirrors' in item or 'mirror_bases' in item:
         return _manifest_routes(item, source)
     url = item['url']

@@ -4,7 +4,7 @@
   "platform": "Windows x86_64",
   "legacy_tool_paths": {},
   "files": 10621,
-  "bytes": 6773571503,
+  "bytes": 6773576781,
   "entries": [
     {
       "file": "dependencies/export/_yaml/__init__.py",
@@ -47083,18 +47083,18 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/asr_api.py",
-      "bytes": 27620,
-      "sha256": "e5e11d6e2ffc53ad2182ca16c390520cb1b95f6cae940d37c0d4291d05843f5c"
+      "bytes": 27398,
+      "sha256": "33a787e9c4db58c1ddc4bf1ac8e6878ee7b629a497b7995211231b63fe958d58"
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/game_api.py",
-      "bytes": 20972,
-      "sha256": "ffcca393ce6669ffe5aa46634ae9383f531af000f8016edb0913b509557e8f77"
+      "bytes": 21666,
+      "sha256": "c2f0f801d40ea8e4260bdf71eb091c29802f78bcf2faa8311044976047d2cb0a"
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/lfa_api.py",
-      "bytes": 17290,
-      "sha256": "58246570c6498256132a10338cd596971e5d510df4004dc260bbf80d28a375fc"
+      "bytes": 17101,
+      "sha256": "232790039fb4fde0a9910821a1fe86aabb713fb0bab2e7016c5febff30e01031"
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/rmvpe_api.py",
@@ -47103,8 +47103,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/slicer_api.py",
-      "bytes": 30329,
-      "sha256": "c3c78dfd9120f202f66b6091c04be0cf7e71b619f89d6ea45611dfb4cd31c16b"
+      "bytes": 30427,
+      "sha256": "c2b75bac749cbb77f6f1d33c9c058dc45760a033022f47aa630f72d013e9d060"
     },
     {
       "file": "dependencies/vocal2midi2/inference/API/ustx_api.py",
@@ -47198,18 +47198,18 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/__init__.py",
-      "bytes": 0,
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      "bytes": 530,
+      "sha256": "d211cc9ccd3481815ee2122a4349bdc469abd78c7296111237bc130c2b2039da"
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/language_processors.py",
-      "bytes": 5419,
-      "sha256": "c30e99e327e47d0e496268f4c7e1308848454f4a911cffa93f5ff503ee2751f2"
+      "bytes": 5558,
+      "sha256": "a9611c11e4a85792e0a1b55ed1ee7987dd1560f40badaaf8f762e56a7b6ba3d5"
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/lyric_matcher.py",
-      "bytes": 10271,
-      "sha256": "a7ee594fc25a8a62dd6d24e2e649d94116d308e722e82090a5416166dcba5b5c"
+      "bytes": 12417,
+      "sha256": "60f770cd673362d6388c3c1591207f9859e0adfd4bb9c8700cbf292bbdf9a8f7"
     },
     {
       "file": "dependencies/vocal2midi2/inference/LyricFA/tools/sequence_aligner.py",
@@ -47228,8 +47228,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/aligner.py",
-      "bytes": 13728,
-      "sha256": "64f5cb0101e16dc9d95314af7d2aefe78547b925dedfd38601c38e30eab7e802"
+      "bytes": 13887,
+      "sha256": "a1f4dd45c8666c544ac87668e74efea3c4501d3f129b4c3ad1ee5c8183e8d784"
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/decoding.py",
@@ -47468,8 +47468,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/game/alignment_utils.py",
-      "bytes": 10122,
-      "sha256": "a90e9966078024a9516c5309004d7fb3a8f3bfd8f80e6e7812bd849932935067"
+      "bytes": 10284,
+      "sha256": "245f5655763373d3a7f4f3457bc721d3de4f75478e5fbe7a64fe751a9f101549"
     },
     {
       "file": "dependencies/vocal2midi2/inference/game/onnx_runtime.py",
@@ -47663,8 +47663,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/slicer/slicer2.py",
-      "bytes": 6526,
-      "sha256": "fac2751e6123d15bdb1e23568011a1266a85487b4b5aee30aa1aeeaf176114ca"
+      "bytes": 8287,
+      "sha256": "86212f47748d1d3fabed07ec64733d704d1a344d727f4a41a5e1714a31ff43eb"
     },
     {
       "file": "dependencies/vocal2midi2/inference/t2s_utils.py",

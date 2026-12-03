@@ -84,7 +84,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
     document = make_preset_document(draft, 'English fixture')
     assert document['payload']['options']['project_formats'] == ['ustx', 'vsqx', 'svp']
     assert 'lyrics' not in document['payload']['options']
-    with patch('vwa.app.feature_components.status', return_value={'ready': False}):
+    with (patch('vwa.app.feature_components.status', return_value={'ready': False}),
+          patch('vwa.preparation.preparation_commands.ROOT', root)):
         assert 'Qwen3-ASR' in selected_component_issues(draft)[0]
         assert not selected_component_issues(draft.edit('recognize_lyrics', False))
         assert any('日语读音模型' in issue for issue in selected_component_issues(draft.edit('language', 'ja')))
@@ -213,7 +214,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         vsqx = ET.parse(job / 'exports/voices.vsqx')
         assert vsqx.findtext('.//{*}vVoice/{*}bs') == vsqx.findtext('.//{*}singer/{*}bs') == '1'
         assert vsqx.findtext('.//{*}vVoice/{*}pc') == vsqx.findtext('.//{*}singer/{*}pc') == '4'
-        assert [row.findtext('{*}y') for row in vsqx.findall('.//{*}note')[:5]] == markers[:1] + ['+~', *markers[2:]]
+        assert [row.findtext('{*}y') for row in vsqx.findall('.//{*}note')[:5]] == markers
         assert [row.findtext('{*}p') for row in vsqx.findall('.//{*}note')[:5]] == [
             'd @U', '- n t', 'm e', 'l0 @', 'd i:'
         ]
@@ -224,7 +225,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
             read_project(score_path), [{'note_id': first['id'], 'lyric': 'leave'}])
         elements = ET.fromstring(edited['xml']).findall('.//{*}note')
         assert [row.findtext('{*}p') for row in elements[:2]] == ['l0 i:', '- v']
-        assert [row.findtext('{*}y') for row in elements[:2]] == ['leave', '+~']
+        assert [row.findtext('{*}y') for row in elements[:2]] == ['leave', '-']
         assert changes[0]['native_fields']['continuation_phonemes'][0]['after'] == '- v'
         protected = root / 'locked.vsqx'
         vsqx.findall('.//{*}note')[1].find('{*}p').set('lock', '1')
@@ -261,6 +262,42 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-'
         assert read_ustx(job / 'exports/voices.ustx')['voice_parts'][0]['notes'][3]['lyric'] == '+2'
         save_preparation_status(job, {'state': 'done', 'steps': {'midi': {'state': 'done'}, 'exports': {'state': 'done'}}})
         assert progress_view(job)['vsqx_pronunciation_reviews'] == vsqx_result['english_pronunciation']['review_count']
+
+        # A legacy + after a dictionary-attested monosyllable is a hold.
+        # Best-effort recovery is local to VSQX; USTX keeps its original token.
+        for note, lyric in zip(source_notes, ['saw', '+', 'melody', '+', '+']):
+            note['lyric'] = lyric
+        native.write_text(yaml.safe_dump(score, allow_unicode=True, sort_keys=False), encoding='utf-8')
+        export_projects(job, request)
+        native_rows = ET.parse(score_path).findall('.//{*}note')
+        assert [row.findtext('{*}y') for row in native_rows[:5]] == ['saw', '-', 'melody', '+', '+']
+        assert [row.findtext('{*}p') for row in native_rows[:5]] == ['s O:', '-', 'm e', 'l0 @', 'd i:']
+        assert read_ustx(job / 'exports/voices.ustx')['voice_parts'][0]['notes'][1]['lyric'] == '+'
+
+        # Validation inspects the emitted phonemes, not merely note count or
+        # converter-normalized lyrics. Neither a changed y nor p may commit.
+        from vwa.formats import project_exports as exporter
+        real_restore = exporter.restore_vsqx_lyrics
+        good_bytes = score_path.read_bytes()
+        for xml_field, bad_value in [('y', '+~'), ('p', '4 a')]:
+            def corrupt_during_write(path, project_model, language):
+                info = real_restore(path, project_model, language)
+                xml = ET.parse(path)
+                xml.findall('.//{*}note')[1].find('{*}' + xml_field).text = bad_value
+                xml.write(path, encoding='utf-8')
+                return info
+
+            source_notes[0]['lyric'] = 'go'
+            native.write_text(yaml.safe_dump(score, allow_unicode=True, sort_keys=False), encoding='utf-8')
+            with patch.object(exporter, 'restore_vsqx_lyrics', side_effect=corrupt_during_write):
+                try:
+                    export_projects(job, request)
+                except ValueError as error:
+                    assert 'VSQX 歌词或延音音素回读不一致' in str(error)
+                else:
+                    raise AssertionError(f'VSQX accepted corrupt {xml_field}')
+            assert score_path.read_bytes() == good_bytes
+            assert not score_path.with_name('voices.pending.vsqx').exists()
 
         atomic_json(job / 'request.json', {**request, 'recognize_lyrics': False})
         asr.reset_mock()

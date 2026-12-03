@@ -27,5 +27,179 @@
       "revision": "ba77390c544ce36b6736d95a1c25adcf4651566c",
       "upstream": "https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML"
     }
+  },
+  "core_repair_archive": {
+    "asset": {
+      "name": "VWA-Windows-x64-Core.zip",
+      "bytes": 639016141,
+      "sha256": "1bb3b0b38d165ce4bddf9ac6db7aec64ed339c48e2dd79f274cedc3ba21e0f75",
+      "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.0.0-beta.1/VWA-Windows-x64-Core.zip",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/fec9642b6d12a48bac6d8ea65d67ec3c40c0bf75/v4.0.0-beta.1/VWA-Windows-x64-Core.zip",
+          "priority": 10,
+          "region": "cn"
+        }
+      ]
+    },
+    "component_pins": {
+      "kashi_g2p": "31b5cd2c6c11c256696958f5400b00225a2749a48ad58ed3328115ce74e2d4f6",
+      "tifa": "23368a984b2c52fb1327a552f229355663b91daf033cc3b74596243a01ef4711",
+      "ffmpeg": "9d1e9c4b894a5f47d7f16e3fc7abf4eb7a2da9b924675ab01ba664d3a2b26dd9",
+      "export_engine": "840fa88902e0a7ef8845953500f667470b4f4dca8a8eb24b61d3dc08a4d4f341"
+    }
+  },
+  "component_mirrors": [
+    {
+      "bytes": 52786726,
+      "sha256": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR_MDXNET_KARA_2.onnx",
+          "region": "cn",
+          "priority": 1
+        }
+      ]
+    },
+    {
+      "bytes": 66759214,
+      "sha256": "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "region": "cn",
+          "priority": 1
+        },
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/dudouer/aggapp-models/resolve/f7a5f7df01d422df51520417840e64f6da9ead67/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "region": "cn",
+          "priority": 2
+        }
+      ]
+    },
+    {
+      "bytes": 611548981,
+      "sha256": "dce32f4d7f7679b5a9e7359d881a3d57763cd91dd1023a3dcbab15f64d59d325",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_encoder_backend.fp16.onnx",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 27112576,
+      "sha256": "ac8deb4e34e6d0cc4b4aec164d8a848c1de3fc9e2b4dc8e81243ba8c18666ce3",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_encoder_frontend.fp16.onnx",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 4069674560,
+      "sha256": "0e1c4916952c169d3198fd078b1e92acf173b2863017e657c03dd01d63164d01",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/qwen3-asr-dml/ba77390c544ce36b6736d95a1c25adcf4651566c/qwen3_asr_llm.f16.gguf",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 10672,
+      "sha256": "74f018ab75f92afab4f41316c42f2d32330c31b9834f5a312fc45cebb2bf190f",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/uvr-config/karaoke2/74f018ab75f92afab4f41316c42f2d32330c31b9834f5a312fc45cebb2bf190f/mdx-model-data.json",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 15350,
+      "sha256": "5cfe9fabba5320f1f9f756686f8daccd2c4b427f8137884a03cec1d429377b88",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cd457e9868267fdede43485fcf48cb65f4169c12/components/uvr-config/inst-hq-3/5cfe9fabba5320f1f9f756686f8daccd2c4b427f8137884a03cec1d429377b88/mdx-model-data.json",
+          "region": "cn",
+          "priority": 5
+        }
+      ]
+    },
+    {
+      "bytes": 222700,
+      "sha256": "59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/wheels/world/59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b/pyworld-0.3.5-cp312-cp312-win_amd64.whl",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 27226899,
+      "sha256": "7ef99275b13e8cb9584bd0db7a6f00ebf76095601eeccf7d34749b89ee991c19",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/wheels/onnxruntime-webgpu/7ef99275b13e8cb9584bd0db7a6f00ebf76095601eeccf7d34749b89ee991c19/onnxruntime_webgpu-1.27.0-cp312-cp312-win_amd64.whl",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    }
+  ],
+  "core_repair_packs": {
+    "kashi_g2p": {
+      "inventory_sha256": "31b5cd2c6c11c256696958f5400b00225a2749a48ad58ed3328115ce74e2d4f6",
+      "asset": {
+        "name": "VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+        "bytes": 132059612,
+        "sha256": "903e6a8b467bccf7a47a1310e005ef03e015880e199c16b08ef4126fdfe5b0f5",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-kashi_g2p-31b5cd2c6c11c256.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "export_engine": {
+      "inventory_sha256": "840fa88902e0a7ef8845953500f667470b4f4dca8a8eb24b61d3dc08a4d4f341",
+      "asset": {
+        "name": "VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+        "bytes": 12569687,
+        "sha256": "d0b245511b22aefcd17148793c287c5ac667cb432e53a85aafd60dc12a5b9081",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    }
   }
 }
