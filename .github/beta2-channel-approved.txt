@@ -1,0 +1,1 @@
+User authorized switching GitHub and in-app beta channels. Activate the verified bridge only after current Beta 1 manifest and both pinned prereleases are checked; preserve stable and retain rollback.
