@@ -727,6 +727,7 @@ def _dump_and_verify_one(
         remove_pitch_data,
         restore_english_ustx_lyrics,
         restore_vsqx_lyrics,
+        verify_vsqx_export_lyrics,
     )
 
     spec = SPECS_BY_ID[target_format]
@@ -798,14 +799,15 @@ def _dump_and_verify_one(
         if options['lyric_mode'] == 'adapt' and language == 'en' and target_format == 'ustx':
             restore_english_ustx_lyrics(pending, sub_project)
         elif target_format == 'vsqx':
-            vsqx_lang = language if options['lyric_mode'] == 'adapt' else 'zh'
-            if vsqx_lang == 'en' and not vsqx_english_dict_available(ROOT):
+            adapt = options['lyric_mode'] == 'adapt'
+            vsqx_lang = language if adapt else 'zh'
+            english_phones = vsqx_lang != 'en' or vsqx_english_dict_available(ROOT)
+            if not english_phones:
                 item_warnings.append(
-                    '当前环境未安装可选英文音素词典（vocal2midi），已跳过英文 VSQX 自动音素补写并保留原始歌词与音符。'
+                    '当前环境未安装可选英文音素词典（vocal2midi），已跳过英文 VSQX 自动音素补写；延音符仍按 VSQX 格式写入。'
                 )
-                restore_vsqx_lyrics(pending, sub_project, 'zh')
-            else:
-                restore_vsqx_lyrics(pending, sub_project, vsqx_lang)
+            vsqx_options = dict(adapt_continuations=adapt, english_phones=english_phones)
+            restore_vsqx_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
         if options['pitch_mode'] == 'strip' and target_format in ('ustx', 'svp', 'vsqx'):
             remove_pitch_data(pending, target_format)
 
@@ -821,6 +823,8 @@ def _dump_and_verify_one(
                 raise ValueError(f'导出的 {spec.short_label} 歌词文件为空，请确认所选轨道包含有效歌词。')
             verified = True
         elif target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata'):
+            if target_format == 'vsqx':
+                verify_vsqx_export_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
             # Use VWA's own lossless native layout reader so breath notes (`br`) are not
             # dropped by LibreSVIP's default SVP import filter during verification.
             from vwa.formats.project_io import read_source
@@ -889,6 +893,16 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
         if options['pitch_mode'] == 'keep':
             _normalize_project_pitch(project, source_format=source_format)
         reader_engine = 'libresvip'
+
+    if source_format == 'ustx' and target_format == 'vsqx':
+        from vwa.formats.project_exports import read_english_ustx_lyrics
+
+        # LibreSVIP collapses +2 and + to the same marker on import. Restore
+        # identities from raw USTX so the VSQX policy (or raw mode) can decide.
+        from libresvip.plugins.ustx.options import InputOptions
+        input_options = InputOptions.model_validate(_build_input_options('ustx'))
+        ignored_lyrics = frozenset(input_options.breath_lyrics.split() + input_options.silence_lyrics.split())
+        read_english_ustx_lyrics(source_path, project, ignored_lyrics=ignored_lyrics)
 
     if source_format == 'mid' and target_format == 'svp' and options['lyric_mode'] == 'adapt':
         from vwa.formats.project_exports import adapt_midi_svp_lyrics

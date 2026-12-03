@@ -55,6 +55,46 @@ def _write_svp(path: Path, *, version: int = 122) -> Path:
 
 
 class ProjectConvertE2ETests(unittest.TestCase):
+    def test_vsqx4_ustx_continuations_in_adapt_and_raw_modes(self):
+        if not svc.export_runtime_available():
+            self.skipTest('dependencies/export runtime not present')
+        import xml.etree.ElementTree as ET
+        import yaml
+
+        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-slur-') as tmp:
+            root = Path(tmp)
+            svp = _write_svp(root / 'song.svp', version=122)
+            reference = svc.convert_project_file(svp, 'ustx', root / 'reference', {'selected_tracks': [0]})
+            data = yaml.safe_load(Path(reference['outputs'][0]['path']).read_text(encoding='utf-8-sig'))
+            notes = data['voice_parts'][0]['notes']
+            for i, note in enumerate(notes):
+                note.update(position=120 * i, duration=120)
+            # The marker after a Japanese syllable is different from the long
+            # sound mark that happens to be inside an ordinary lyric.
+            marks = ['あ', '+', '+~', 'スーパー']
+            for note, lyric in zip(notes, marks, strict=True):
+                note['lyric'] = lyric
+            ustx = root / 'japanese.ustx'
+            ustx.write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
+            original = ustx.read_bytes()
+
+            def rows(mode):
+                result = svc.convert_project_file(ustx, 'vsqx', root / mode, {
+                    'selected_tracks': [0], 'lyric_mode': mode, 'pitch_mode': 'strip',
+                })
+                saved, = result['outputs']
+                self.assertTrue(saved['verified'])
+                self.assertEqual(saved['outputNotes'], len(marks))
+                xml = ET.parse(saved['path'])
+                self.assertTrue(xml.getroot().tag.endswith('}vsq4'))
+                return [(n.findtext('{*}y'), n.findtext('{*}p')) for n in xml.findall('.//{*}note')]
+
+            adapted = rows('adapt')
+            self.assertEqual(adapted[1:3], [('-', '-'), ('-', '-')])
+            self.assertEqual([lyric for lyric, _ in adapted], ['あ', '-', '-', 'スーパー'])
+            self.assertEqual([lyric for lyric, _ in rows('raw')], marks)
+            self.assertEqual(ustx.read_bytes(), original)
+
     def test_core_format_matrix_split_and_lyrics_export(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
