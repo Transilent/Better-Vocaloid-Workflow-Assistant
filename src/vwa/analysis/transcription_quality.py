@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 from vwa.analysis.vocal_analyzer import verify_acoustic_pitch
 
-ALGORITHM_VERSION = 11
+ALGORITHM_VERSION = 12
 PAUSE_LIMIT = .15
 CONSONANT_LIMIT = .35
 _state = {}
@@ -364,9 +364,18 @@ def syllables_from_alignment(outcome, chunks, language):
         durations, voiced, lyrics = game.extract_vowel_boundaries(
             prediction[2], outcome.chars_dict.get(stem, []), language=language)
         position = float(chunk['offset'])
+        english_head = None
         for duration, flag, lyric in zip(durations, voiced, lyrics):
+            if language == 'en':
+                if not flag:
+                    english_head = None
+                elif lyric not in ('+', '-', ''):
+                    english_head = lyric
             if flag and duration >= .025:
-                records.append({'start': position, 'end': position + duration, 'lyric': lyric})
+                row = {'start': position, 'end': position + duration, 'lyric': lyric}
+                if language == 'en' and lyric == '+' and english_head:
+                    row['english_word_head'] = english_head
+                records.append(row)
             position += duration
     return sorted(records, key=lambda row: row['start'])
 
@@ -816,7 +825,15 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
             if matching:
                 chosen = min(matching,key=lambda row:abs(row['start']-start))
                 # A continuation does not repeat the word on each melodic note.
-                item.lyric = chosen['lyric'] if abs(start - chosen['start']) <= .05 else (note.lyric if index == 0 else '-')
+                same_onset = abs(start - chosen['start']) <= .05
+                word_head = chosen.get('english_word_head')
+                # GAME can carry the word to a later sung syllable when the
+                # first one is all rests. Keep it only when this aligned
+                # continuation belongs to that exact word in the same chunk.
+                if same_onset and index == 0 and chosen['lyric'] == '+' and word_head and note.lyric == word_head:
+                    item.lyric = note.lyric
+                else:
+                    item.lyric = chosen['lyric'] if same_onset else (note.lyric if index == 0 else '-')
             elif index:
                 item.lyric = '-'
             measured = _pitch_summary(result, start, end)

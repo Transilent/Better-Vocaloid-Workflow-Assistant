@@ -72,6 +72,29 @@ assert [lyric for flag, lyric in zip(flags, lyrics) if flag] == ['start', 'echo'
 # The native worker writes USTX; the product exporter, not the extraction
 # cache, owns final VSQX. Legacy per-voice VSQX previews aren't required.
 from unittest.mock import patch
+import numpy as np
+
+
+def render_slots(labels, notes, language):
+    durations = np.full(len(labels), .1)
+    flags = [int(bool(label)) for label in labels]
+    with patch.object(game_api, 'extract_vowel_boundaries', return_value=(durations.tolist(), flags, labels)), \
+         patch.object(game_api, '_run_game_inference_batch', return_value=[
+             (durations, np.array([n != 'rest' for n in notes]), np.full(len(notes), 60.))]), \
+         patch.object(game_api, 'align_notes_to_words', return_value=(notes, durations, [0]*len(notes))):
+        rendered, _ = game_api.extract_pitches_and_align(
+            [{'waveform': np.zeros(100), 'offset': 0.}], 100, {'chunk_0': (None, None, [1])},
+            {}, None, [], 0., 0., 0., language=language)
+    return [n.lyric for n in rendered]
+
+
+assert render_slots(['echo','+','+'], ['rest','C4','C4'], 'en') == ['echo','+']
+assert render_slots(['echo','+'], ['C4','C4'], 'en') == ['echo','+']
+assert render_slots(['echo','','next'], ['rest','rest','C4'], 'en') == ['next']
+assert render_slots(['echo','+'], ['rest','rest'], 'en') == []
+for lang in ('zh','ja'):
+    assert render_slots(['echo','+'], ['rest','C4'], lang) == ['+']
+
 with tempfile.TemporaryDirectory() as folder:
     job = Path(folder)
     native = job / 'midi'

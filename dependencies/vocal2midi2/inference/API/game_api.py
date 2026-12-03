@@ -454,7 +454,10 @@ def extract_pitches_and_align(
                     if lyric_idx < len(info["lyrics"]):
                         word_lyric = info["lyrics"][lyric_idx]
                         if info["word_vuvs"][lyric_idx] == 1:
-                            pending_lyric = word_lyric
+                            # A rest-only first syllable has no note to label.
+                            # Keep its word until a pitched syllable of that word.
+                            if not (language == "en" and word_lyric == "+" and pending_lyric):
+                                pending_lyric = word_lyric
                         else:
                             pending_lyric = ""
                         lyric_idx += 1

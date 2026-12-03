@@ -187,6 +187,20 @@ assert audit['phrase_rests']==[{'start':.5,'end':1.2}]
 continuous,audit=refine_notes([NoteInfo(.2,1.5,60,'中乌')],result,pause_units)
 assert continuous[0].offset==1.2 and not audit['phrase_rests']
 # Fill a genuinely aligned missing syllable, and uncovered tails, from stable f0.
+# The first sung syllable can be a continuation in English while the
+# native note already carries its same-word label. Do not erase or invent it.
+lyric_units = [{'start': .2, 'end': .3, 'lyric': 'echo'},
+               {'start': .3, 'end': .6, 'lyric': '+', 'english_word_head': 'echo'},
+               {'start': .6, 'end': .8, 'lyric': '+', 'english_word_head': 'echo'}]
+rest_head_notes = [NoteInfo(.3,.6,60,'echo'), NoteInfo(.6,.8,62,'+')]
+kept, _ = refine_notes(rest_head_notes,None,lyric_units)
+assert [n.lyric for n in kept] == ['echo','+']
+assert [(n.onset,n.offset,n.pitch) for n in kept] == [(n.onset,n.offset,n.pitch) for n in rest_head_notes]
+wrong, _ = refine_notes([NoteInfo(.3,.6,60,'wrong')],None,lyric_units)
+assert wrong[0].lyric == '+'
+legacy, _ = refine_notes(rest_head_notes,None,[{k:v for k,v in u.items() if k!='english_word_head'} for u in lyric_units])
+assert legacy[0].lyric == '+'
+
 notes,report=refine_notes([],result,units)
 assert len(notes)==2 and len(report['recovered'])==2
 notes,report=refine_notes([NoteInfo(.2,.4,60,'中')],result,[{'start':.2,'end':1.2,'lyric':'中'}])
