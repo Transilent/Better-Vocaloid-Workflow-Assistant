@@ -228,7 +228,9 @@ def align_notes_to_words(
             seg_end = min(end, float(note_end[scan_idx]))
             seg_dur = seg_end - seg_start
             if seg_dur > _ALIGN_MIN_GAP:
-                if word_note_seq and word_note_seq[-1] == note_seq[scan_idx]:
+                # Preserve independent GAME boundaries even when both attacks
+                # have the same pitch. Coalesce only neighboring rests.
+                if word_note_seq and word_note_seq[-1] == note_seq[scan_idx] == "rest":
                     word_note_dur[-1] += seg_dur
                 else:
                     word_note_seq.append(note_seq[scan_idx])
