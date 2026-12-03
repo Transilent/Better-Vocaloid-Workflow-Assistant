@@ -61,10 +61,10 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
         def native_fixture(cfg):
             from inference.pipeline import auto_lyric_hybrid
             from inference.API.ustx_api import save_ustx
-            from inference.API.vsqx_api import save_vsqx
             from inference.API.rmvpe_api import RmvpeResult
             from vwa.analysis.pitch_accuracy import save_pitch
             assert cfg.tempo==tempo
+            assert 'ustx' in cfg.output_formats and 'vsqx' not in cfg.output_formats
             voice=Path(cfg.output_filename).stem
             base=60 if voice=='lead' else 64
             notes=[SimpleNamespace(onset=.5,offset=1.4,pitch=base,lyric=labels[0]),
@@ -79,9 +79,10 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
             rmvpe=RmvpeResult(.01,pitch,pitch>0)
             save_pitch(cfg.output_dir/(voice+'.pitch.npz'),rmvpe)
             save_ustx(notes,cfg.output_dir/(voice+'.ustx'),tempo=cfg.tempo,rmvpe_result=rmvpe)
-            save_vsqx(notes,cfg.output_dir/(voice+'.vsqx'),tempo=cfg.tempo,language='zh',rmvpe_result=rmvpe)
         with patch('application.pipeline.run_auto_lyric_job',side_effect=native_fixture):
             run(job,'lead');run(job,'backing')
+        assert not (job/'midi/lead/lead.vsqx').exists()
+        assert not (job/'midi/backing/backing.vsqx').exists()
         report=merge_voices([('Lead Vocal',job/'midi/lead/lead.mid'),
                              ('Backing Vocal',job/'midi/backing/backing.mid')],
                              job/'midi/voices.mid',bpm=chosen)

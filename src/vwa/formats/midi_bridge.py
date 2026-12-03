@@ -218,9 +218,9 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         (pending/(voice+'.'+suffix)).unlink(missing_ok=True)
     formats=['mid','csv','txt']
     if request.get('project_formats'):
+        # The backend VSQX is only a pitch scratch (it writes "a" on every
+        # note). Publish the native USTX input; final VSQX is voiced in export.
         formats.append('ustx')
-        if language != 'en' and (root/'backend-version.json').is_file():
-            formats.append('vsqx')
     config_values = dict(
         audio_path=str(job / "audio" / (voice + ".wav")),
         output_filename=voice + ".wav", output_dir=pending,
@@ -272,9 +272,6 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         if 'ustx' in formats:
             from inference.API.ustx_api import save_ustx
             save_ustx([], pending / (voice + '.ustx'), tempo=tempo)
-            if 'vsqx' in formats:
-                from inference.API.vsqx_api import save_vsqx
-                save_vsqx([], pending / (voice + '.vsqx'), tempo=tempo, language=language)
         alignment_file.unlink(missing_ok=True)
         for suffix in ('pitch.npz', 'quality.json'):
             (pending / (voice + '.' + suffix)).unlink(missing_ok=True)
@@ -301,9 +298,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     cancelled(job)
     if not cfg.output_pitch_curve:
         from vwa.formats.project_exports import remove_pitch_data
-        for suffix in ('ustx','vsqx'):
-            if suffix in formats:
-                remove_pitch_data(pending/(voice+'.'+suffix),suffix)
+        if 'ustx' in formats:
+            remove_pitch_data(pending/(voice+'.ustx'),'ustx')
     report = inspect_midi(pending / (voice + ".mid"), allow_empty=voice == "backing" or silent, language=language)
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
     alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None
@@ -347,7 +343,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         "recognize_lyrics": cfg.output_lyrics,
         "lyric_output_mode": mode,
         'project_formats':formats, 'pitch_curve_requested':cfg.output_pitch_curve,
-        'native_sha256':{suffix:file_hash(out/(voice+'.'+suffix)) for suffix in formats if suffix in ('ustx','vsqx')},
+        'native_sha256':{suffix:file_hash(out/(voice+'.'+suffix)) for suffix in formats if suffix == 'ustx'},
         'output_sha256':{suffix:file_hash(out/(voice+'.'+suffix)) for suffix in formats},
         'pitch_source': 'absolute_rmvpe' if 'pitch.npz' in formats else None,
         'preserved_copies':preserved,

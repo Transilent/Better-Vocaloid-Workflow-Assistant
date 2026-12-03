@@ -233,10 +233,19 @@ def _write(job, data):
     atomic_json(Path(job) / 'artifacts.json', data)
 
 
+def legacy_voice_vsqx(entry):
+    """Match only the old automatically published, unvoiced backend scratch."""
+    location = entry.get('location') or {}
+    return (entry.get('producer') == 'midi' and entry.get('role') == 'editor_project'
+            and location.get('kind') == 'task' and location.get('path') in (
+                'midi/vocals.vsqx', 'midi/lead/lead.vsqx', 'midi/backing/backing.vsqx'))
+
+
 def _dependencies(data, producers):
     return [{'id': key, 'revision': entry['revision']} for key, entry in data['entries'].items()
             if entry['producer'] in producers and entry.get('active', True)
-            and entry['role'] not in ('report', 'description_draft', 'publication_asset')]
+            and entry['role'] not in ('report', 'description_draft', 'publication_asset')
+            and not legacy_voice_vsqx(entry)]
 
 
 def _entry(job, path, role, producer, *, expected=None, signature=None, retention='result', check=None):
@@ -533,6 +542,9 @@ def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_plat
 
     def dependencies(entry):
         for dep in entry['dependencies']:
+            if legacy_voice_vsqx(entries.get(dep['id'], {})):
+                # The final exporter never read this derived scratch file.
+                continue
             if publication_platform is not None and entry['role'] == 'publication':
                 asset = entries.get(dep['id'])
                 if asset and asset['role'] == 'publication_asset':
@@ -562,7 +574,8 @@ def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_plat
             continue
         if check is not None and check():
             raise InterruptedError('已取消产物校验。')
-        if not entry.get('active', True): continue
+        if not entry.get('active', True) or legacy_voice_vsqx(entry):
+            continue
         try:
             path = resolved_cache.get(key) or resolve(job, entry)
             stat = path.stat()
