@@ -83,6 +83,20 @@ def studio_targets(job, rows):
     mix = binding('mixdown')
     video = binding('video')
     targets = {}
+    from vwa.formats.project_io import TUNING_SUFFIXES
+
+    projects = [row for row in verified if row['role'] == 'editor_project'
+                and Path(row['path']).suffix.casefold() in TUNING_SUFFIXES]
+    if projects:
+        projects.sort(key=lambda row: row['producer'] != 'exports')
+        targets['tuning'] = [row['id'] for row in projects]
+    stem_names = (*_VOCAL_STEMS, 'instrumental.wav')
+    stems = {Path(row['path']).name.casefold(): row['id'] for row in verified
+             if row['role'] == 'audio' and row['producer'] == 'separation'
+             and Path(row['path']).parent == job / 'audio'
+             and Path(row['path']).name.casefold() in stem_names}
+    if any(name in stems for name in _VOCAL_STEMS):
+        targets['audio_mixdown'] = [stems[name] for name in stem_names if name in stems]
     if mix:
         sources = [row for row in verified if row['role'] == 'source_video'
                    and Path(row['path']).suffix.casefold() in ('.mp4', '.mkv', '.mov', '.webm')]

@@ -10,6 +10,7 @@ from vwa.app import vwa_config as appearance_state
 from vwa.app.common import ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
 from vwa.app.support_info import QQ_GROUP
+from vwa.state.task_store import format_size
 
 from vwa.app import updater
 
@@ -28,9 +29,10 @@ _CHOICES = {
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
 }
-_BOOL = {'reduce_motion', 'check_for_updates', 'auto_restart_updates'}
-_CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates', 'auto_restart_updates',
-           'proxy_url', 'gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'}
+_BOOL = {'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
+_CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
+           'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
+           'chorus_pitch_engine', 'alignment_engine', 'update_channel'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
 _UPDATE_NOTICE_LIMIT = 256 * 1024
 _TEXT_LIMIT = 60000
@@ -134,7 +136,7 @@ class SettingsState:
         for key in ('gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'):
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else _CHOICES[key][0]
         self.values['proxy_url'] = str(config.get('proxy_url') or '')
-        for key in ('check_for_updates', 'auto_restart_updates'):
+        for key in ('check_for_updates', 'auto_download_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
         self.values['output_directory'] = str(output_directory())
         self.preferences = appearance_state.load_preferences(ROOT)
@@ -145,6 +147,13 @@ class SettingsState:
         self.last_update_result = {}
         self.just_updated = {}
         self.restart_pending = False
+        self.recovered_pending = False
+        self.pending_banner_dismissed = False
+        self.silent_download_state = ''
+        self.silent_download_done = 0
+        self.silent_download_total = 0
+        self.large_update_available = False
+        self.large_update_bytes = 0
         self.auto_restart_active = False
         self.restart_deferred = False
         self.restart_remaining = None
@@ -186,6 +195,20 @@ class SettingsState:
             'can_cancel': self.update['update_state'] == 'downloading' or self.auto_restart_active,
             'apply_ready': self.update_plan is not None,
             'restart_pending': self.restart_pending,
+            'recovered_pending': self.recovered_pending,
+            'pending_version': self.pending_version,
+            'pending_banner_visible': bool(
+                self.recovered_pending and self.restart_pending
+                and self.update_plan is not None and not self.pending_banner_dismissed
+            ),
+            'silent_download_state': self.silent_download_state,
+            'silent_download_done': int(self.silent_download_done),
+            'silent_download_total': int(self.silent_download_total),
+            'update_ready_in_session': bool(
+                self.silent_download_state == 'ready' and self.update_plan is not None and not self.recovered_pending
+            ),
+            'large_update_available': bool(self.large_update_available and not self.restart_pending),
+            'large_update_size': format_size(self.large_update_bytes) if self.large_update_bytes else '',
             'auto_restart_active': self.auto_restart_active,
             'restart_deferred': self.restart_deferred,
             'restart_remaining': self.restart_remaining,
@@ -216,13 +239,15 @@ class SettingsState:
                     'pending_plan': plan,
                 }
                 self.restart_pending = True
+                self.recovered_pending = True
+                self.pending_banner_dismissed = False
                 self.auto_restart_active = False
                 self.restart_deferred = False
                 self.restart_remaining = None
                 self.update.update(
                     update_open=False,
                     update_state='downloaded',
-                    message=f'更新 {version} 已下载并通过校验；确认后会重启安装。',
+                    message=f'更新 {version} 已准备就绪；点击“立即重启并安装”即可完成更新。',
                     done=0,
                     total=0,
                 )
@@ -253,9 +278,15 @@ class SettingsState:
         if not self.restart_pending or not self.pending_version:
             return False
         if not appearance_state.reminder_due(self.pending_version, self.preferences):
+            self.pending_banner_dismissed = True
             return False
-        self.update['update_open'] = True
+        self.pending_banner_dismissed = False
+        # Surface the non-blocking top banner on launch instead of popping a modal dialog.
+        self.update['update_open'] = False
         return True
+
+    def dismiss_pending_banner(self):
+        self.pending_banner_dismissed = True
 
     def save(self, name, value):
         if name in _CHOICES:
@@ -335,6 +366,11 @@ class SettingsState:
         if available and version != self.pending_version:
             self.update_plan = None
             self.restart_pending = False
+            self.recovered_pending = False
+            self.pending_banner_dismissed = False
+            self.silent_download_state = ''
+            self.silent_download_done = 0
+            self.silent_download_total = 0
             self.auto_restart_active = False
             self.restart_deferred = False
             self.restart_remaining = None
@@ -342,6 +378,15 @@ class SettingsState:
         # In-place installation requires a Quick-aware official launcher and update route.
         if not self.installed_quick_frontend():
             self.release['update'] = None
+        dl_bytes = updater.update_download_bytes(self.release)
+        self.large_update_available = bool(
+            available and self.release.get('update') and dl_bytes >= updater.SILENT_UPDATE_MAX_BYTES
+        )
+        self.large_update_bytes = dl_bytes if self.large_update_available else 0
+        will_silent_download = bool(
+            startup and available and self.values.get('auto_download_updates', True)
+            and updater.is_silent_download_eligible(self.release)
+        )
         full_notice = str(self.release.get('full_package_notice') or '').strip()
         target_channel = str(self.release.get('channel') or 'stable')
         installed_channel = str(self.release.get('installed_channel') or updater.current_channel())
@@ -369,7 +414,9 @@ class SettingsState:
             msg = '暂无可用更新。'
         self.update.update(
             update_state='available' if available else 'current',
-            update_open=available and (not startup or appearance_state.reminder_due(version, self.preferences)),
+            update_open=available and not will_silent_download and not self.large_update_available and (
+                not startup or appearance_state.reminder_due(version, self.preferences)
+            ),
             message=msg,
             done=0, total=0,
         )
@@ -378,10 +425,28 @@ class SettingsState:
         self.update_plan = Path(plan)
         self.pending_version = str(version or '')
         self.restart_pending = True
+        self.large_update_available = False
+        self.large_update_bytes = 0
         self.auto_restart_active = False
         self.restart_deferred = False
         self.restart_remaining = None
         self.update.update(update_state='downloaded', message='下载完成，可重启安装更新。')
+
+    def set_silent_update_plan(self, plan, version):
+        self.update_plan = Path(plan)
+        self.pending_version = str(version or '')
+        self.restart_pending = True
+        self.silent_download_state = 'ready'
+        self.large_update_available = False
+        self.large_update_bytes = 0
+        self.auto_restart_active = False
+        self.restart_deferred = False
+        self.restart_remaining = None
+        self.update.update(
+            update_open=False,
+            update_state='downloaded',
+            message=f'更新 {version} 已在后台静默下载并校验完成；下次启动将提示重启安装，也可立即在设置中安装。',
+        )
 
     def begin_auto_restart(self):
         if not self.restart_pending or self.update_plan is None:

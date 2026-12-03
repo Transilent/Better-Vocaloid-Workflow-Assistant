@@ -38,6 +38,7 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "download_source": "auto",
     "network_proxy_mode": "system",
     "check_for_updates": True,
+    "auto_download_updates": True,
     "auto_restart_updates": True,
     "theme": "system",
     "download_workers": 2,
@@ -52,7 +53,7 @@ CONFIG_CHOICES: dict[str, tuple[Any, ...]] = {
     "attribution": ("source_and_upstream", "source_only", "none"),
 }
 
-_BOOL_KEYS = ("mdx_denoise", "check_for_updates", "auto_restart_updates")
+_BOOL_KEYS = ("mdx_denoise", "check_for_updates", "auto_download_updates", "auto_restart_updates")
 _STRING_KEYS = (
     "python",
     "vocal2midi",
@@ -75,7 +76,7 @@ _SECTIONS = {
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
                         'max_parallel_downloads': 2, 'default_jobs_dir': '',
                         'registered_job_roots': [], 'registered_jobs': []},
-    'updates': {'auto_check': True, 'channel': 'stable'},
+    'updates': {'auto_check': True, 'auto_download': True, 'channel': 'stable'},
 }
 _ALIASES = {
     'ui_language': ('general', 'language'), 'theme': ('general', 'theme'),
@@ -87,7 +88,8 @@ _ALIASES = {
     'output_directory': ('network_storage', 'default_jobs_dir'),
     'registered_job_roots': ('network_storage', 'registered_job_roots'),
     'registered_jobs': ('network_storage', 'registered_jobs'),
-    'check_for_updates': ('updates', 'auto_check'), 'update_channel': ('updates', 'channel'),
+    'check_for_updates': ('updates', 'auto_check'), 'auto_download_updates': ('updates', 'auto_download'),
+    'update_channel': ('updates', 'channel'),
     'proxy_url': ('network_storage', 'proxy_url'), 'gpu_backend': ('hardware', 'gpu_backend'),
     'cpu_threads': ('hardware', 'cpu_threads'), 'chorus_pitch_engine': ('hardware', 'chorus_pitch_engine'),
     'alignment_engine': ('hardware', 'alignment_engine'),

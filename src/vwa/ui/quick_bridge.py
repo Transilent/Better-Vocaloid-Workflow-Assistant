@@ -185,11 +185,17 @@ class QuickBridge(QObject):
         self._runtime_user_selected = False
         self.selectionChanged.connect(self.componentSourceChanged)
         self._work = WorkerLane(self, 'vwa-workspace', journal=self.journal)
+        self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal)
+        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal)
+        self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal)
         self._catalog = WorkerLane(self, 'vwa-components', journal=self.journal)
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
         self._details = WorkerLane(self, 'vwa-task-detail', journal=self.journal)
         self._task_work = WorkerLane(self, 'vwa-task-mutations', journal=self.journal)
         self._work.changed.connect(self._work_changed)
+        self._tuning_work.changed.connect(self._work_changed)
+        self._mixdown_work.changed.connect(self._work_changed)
+        self._delivery_work.changed.connect(self._work_changed)
         self._task_work.changed.connect(self._work_changed)
         self._catalog.changed.connect(self.activityChanged)
         self._catalog.changed.connect(self.componentTaskPlanChanged)
@@ -244,7 +250,10 @@ class QuickBridge(QObject):
         self._task_safety_timer.timeout.connect(self._refresh_task_safety)
         self._task_safety_cache = {'job': '', 'groups': (), 'blockers': [], 'signature': ()}
         self._dismissed_issue = ''
-        self._activities = [self._work, self._task_work, self._catalog, self._read, self._details]
+        self._activities = [
+            self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
+            self._task_work, self._catalog, self._read, self._details,
+        ]
         self._quiet_lanes = [self._catalog, self._read, self._details]
         self._operation_timer = QTimer(self)
         self._operation_timer.setInterval(1000)
@@ -253,6 +262,7 @@ class QuickBridge(QObject):
             lane.activityChanged.connect(self._refresh_activity)
         from vwa.ui.quick_song_workspace import QuickSongWorkspace
         self._songs = QuickSongWorkspace(self)
+        self._songs.refreshRecent()
 
     def _observe_panel(self, *signals):
         for signal in signals:
@@ -272,6 +282,7 @@ class QuickBridge(QObject):
         panel = QuickSupport(self, self._work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
+        panel.startupChanged.connect(self.shellStatusChanged)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
@@ -379,7 +390,9 @@ class QuickBridge(QObject):
 
     def _offer_update_reminder(self):
         support = self.loaded_panel('support')
-        if support is not None and support.startup.get('update_open') and support.startup.get('version'):
+        if (support is not None and support.startup.get('update_open')
+                and support.startup.get('version')
+                and not support.startup.get('pending_banner_visible')):
             self.updateReminderRequested.emit()
 
     @Slot()
@@ -411,7 +424,7 @@ class QuickBridge(QObject):
     @cached_property
     def _tuning(self):
         from vwa.ui.quick_tuning import QuickTuning
-        panel = QuickTuning(self, self._work)
+        panel = QuickTuning(self, self._tuning_work)
         self._observe_panel(panel.changed)
         panel.presetLibraryChanged.connect(self._refresh_mixdown_presets)
         self._observe_recent('tuning', panel)
@@ -425,7 +438,7 @@ class QuickBridge(QObject):
     @cached_property
     def _mixdown(self):
         from vwa.ui.quick_mixdown import QuickMixdown
-        panel = QuickMixdown(self, self._work)
+        panel = QuickMixdown(self, self._mixdown_work)
         self._observe_panel(panel.viewChanged, panel.tracksChanged)
         panel.viewChanged.connect(self.shellStatusChanged)
         self._observe_lane(panel.support_lane)
@@ -466,7 +479,7 @@ class QuickBridge(QObject):
     @cached_property
     def _delivery(self):
         from vwa.ui.quick_delivery import QuickDelivery
-        panel = QuickDelivery(self, self._work)
+        panel = QuickDelivery(self, self._delivery_work)
         self._observe_panel(panel.changed)
         return panel
 
@@ -824,7 +837,9 @@ class QuickBridge(QObject):
     def shellStatus(self):
         mixdown = self.loaded_panel('mixdown')
         chorus = self.loaded_panel('chorus')
+        support = self.loaded_panel('support')
         mix = mixdown.view if mixdown is not None else {}
+        startup = support.startup if support is not None else {}
         pending_reviews = (sum(1 for index, review in enumerate(chorus._suggestions)
                                if review.review and index not in chorus._resolved) if chorus is not None else 0)
         return {
@@ -839,6 +854,8 @@ class QuickBridge(QObject):
             'chorusDirty': bool(chorus is not None and chorus.dirty),
             'chorusPlaying': bool(chorus is not None and chorus._intent),
             'chorusReviews': pending_reviews,
+            'updateReadyInSession': bool(startup.get('update_ready_in_session')),
+            'silentDownloading': bool(startup.get('silent_download_state') == 'downloading'),
         }
 
     @Slot()
@@ -998,7 +1015,21 @@ class QuickBridge(QObject):
             if draft['recognize_lyrics']:
                 lines.append(tr(PROFILES[draft['language']].recognition_label))
                 lines.append('TiFA')
-        return {**plan, 'summary': ' · '.join(lines)}
+        rows = {row['id']: row for row in self.state.rows}
+        missing = list(plan['missingIds'])
+        if plan['ready']:
+            core = ['ffmpeg']
+            if draft['target'] != 'separation':
+                core.append('rmvpe')
+                if draft['project_formats']:
+                    core.append('export_engine')
+                if draft['recognize_lyrics']:
+                    core.append('tifa')
+                    if draft['language'] == 'ja':
+                        core.extend(('romaji_asr', 'kashi_g2p'))
+            missing.extend(key for key in core if key in rows and rows[key]['status'] in ('missing', 'partial', 'damaged'))
+        return {**plan, 'summary': ' · '.join(lines), 'missingComponents': [
+            {'id': key, 'title': tr(rows[key]['title']) if key in rows else key} for key in missing]}
 
     @Property(str, notify=selectionChanged)
     def selectedId(self):
@@ -1087,31 +1118,44 @@ class QuickBridge(QObject):
         return tr(source)
 
     @Slot(str)
-    def navigate(self, destination, *, tuning_source=None):
+    def navigate(self, destination, *, tuning_source=None, skip_song_apply=False):
         if destination == 'tuning_workshop':
             self.setTuningTab(1)
             destination = 'tuning'
         if destination == 'project_convert' and self.route != destination:
             self._convert_return = self.state.return_route if self.route == 'components' else self.route
+        previous = self.state.route
         if not self.state.navigate(destination):
+            if tuning_source is not None and destination == previous == 'tuning':
+                self.songs.apply_to_page('tuning', tuning_source=tuning_source)
             return
+        if previous != self.state.route:
+            if previous == 'audio_mixdown' and (mix := self.loaded_panel('mixdown')) is not None:
+                mix.leave()
+            elif previous == 'chorus' and (ch := self.loaded_panel('chorus')) is not None:
+                ch.leave()
+            elif previous in ('video_mixdown', 'publishing') and (dlv := self.loaded_panel('delivery')) is not None:
+                dlv.flush()
+            elif previous == 'tuning' and (tn := self.loaded_panel('tuning')) is not None:
+                tn._flush_draft()
         self.navigationChanged.emit()
-        self.songs.apply_to_page(self.state.route, tuning_source=tuning_source)
+        if skip_song_apply:
+            self.songs.mark_applied(self.state.route)
+        else:
+            self.songs.apply_to_page(self.state.route, tuning_source=tuning_source)
+        defer = (lambda fn: fn()) if os.environ.get('VWA_TESTING') == '1' else (lambda fn: QTimer.singleShot(0, fn))
         if self.state.route == 'results':
-            self._invalidate_task_safety(emit=False)
-            self._schedule_task_safety()
-            self.refreshTasks()
+            self._invalidate_task_safety(emit=False); self._schedule_task_safety(); defer(self.refreshTasks)
         elif self.state.route == 'components' and self.state.rows_runtime != self.state.runtime:
-            self.refresh()
+            defer(self.refresh)
         elif self.state.route == 'tuning':
-            self._tuning.refresh_presets()
+            defer(self._tuning.refresh_presets)
         elif self.state.route == 'audio_mixdown':
-            self._mixdown.enter()
-            self._mixdown.refresh_presets()
+            self._mixdown.enter(); defer(self._mixdown.refresh_presets)
         elif self.state.route == 'processing':
-            QTimer.singleShot(0, self._refresh_preparation_presets) if os.environ.get('VWA_TESTING') != '1' else self._refresh_preparation_presets()
+            defer(self._refresh_preparation_presets)
         elif self.state.route == 'updates' and self._support.presetLibrary['loaded']:
-            self._support.refreshPresetLibrary()
+            defer(self._support.refreshPresetLibrary)
 
     @Slot()
     def returnToPreparation(self):
@@ -1348,8 +1392,14 @@ class QuickBridge(QObject):
             self.setPreparationField('voice_mode', 'dual')
         self.chooseMusic(QUrl.fromLocalFile(paths[0]))
         if len(paths) > 1:
-            for path in paths:
-                self.ux.enqueuePreparation(path)
+            queued = {str(Path(row.get('music_path') or '').resolve()).casefold()
+                      for row in self.ux.prepQueue if row.get('music_path')}
+            first_key = str(Path(paths[0]).resolve()).casefold()
+            for path in paths[1:]:
+                key = str(Path(path).resolve()).casefold()
+                if key != first_key and key not in queued:
+                    self.ux.enqueuePreparation(path)
+                    queued.add(key)
 
     @Slot()
     def resetPreparationResult(self):
@@ -1359,11 +1409,11 @@ class QuickBridge(QObject):
 
     @Slot()
     def resetPreparationOptions(self):
-        from vwa.preparation.preparation_commands import PreparationDraft
+        from vwa.preparation.preparation_commands import PreparationDraft, default_separator_model
         defaults = PreparationDraft().with_options(workflow.DEFAULT_OPTIONS, workflow.default_graph())
         self._update_draft(lambda: self.state.set_draft(
             self.state.draft.with_options(defaults.preferences(), workflow.default_graph())
-            .edit('separator_model', 'roformer').edit('project_formats', ['svp', 'ustx'])), persist=True)
+            .edit('separator_model', default_separator_model()).edit('project_formats', ['svp', 'ustx'])), persist=True)
 
     @Property('QVariantMap', notify=componentTaskPlanChanged)
     def preparationEngine(self):
@@ -1420,12 +1470,11 @@ class QuickBridge(QObject):
             if error is not None:
                 self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
                 return
-            self.navigate(route)
+            self.navigate(route, skip_song_apply=True)
             if route == 'tuning':
                 self._tuning.accept_task(job, rows[0])
             elif route == 'chorus':
-                self._chorus.newProject()
-                self._chorus.importAudio('vocal', [QUrl.fromLocalFile(row['path']) for row in rows])
+                self._chorus.openPreparedJob(job)
             else:
                 self._mixdown.accept_task(job, rows)
         self._work.start('artifact-check', work, finish, route='processing')
@@ -1445,7 +1494,8 @@ class QuickBridge(QObject):
             return
         draft = self.state.draft
         reuse_job = '' if existing or reprocess else self._sources.reusable_job()
-        if not draft.view['output_directory'].strip():
+        out_dir = draft.view['output_directory'].strip()
+        if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
             draft = draft.edit('output_directory', str(output_directory()))
         hardware = load_config(False)
         threads = hardware.get('cpu_threads', 0)
@@ -2062,7 +2112,7 @@ class QuickBridge(QObject):
     def _accept_media(self, route, job, rows):
         if not rows or not self._delivery.accept_handoff(route, job, rows):
             return False
-        self.navigate(route)
+        self.navigate(route, skip_song_apply=True)
         return True
 
     def open_registered_mix(self, job, artifact_id, path, sha256):
@@ -2099,14 +2149,17 @@ class QuickBridge(QObject):
             loaded = str(getattr(self._tuning, 'job', '') or '') == str(job)
         except (RuntimeError, TypeError, ValueError):
             loaded = False
-        if loaded or self._work.kind not in ('tuning-loading', 'tuning-load'):
+        if loaded or self._tuning_work.kind not in ('tuning-loading', 'tuning-load'):
             self._clear_work_task_lock()
             return
         QTimer.singleShot(100, lambda: self._hold_tuning_handoff_lock(job))
     def _open_chorus_mixdown(self, payload):
         """Receive same-origin stems from the Pitch & Timing workbench and open Simple Mixdown."""
-        self.navigate('audio_mixdown')
-        self._mixdown.accept_chorus_handoff(payload)
+        chorus = self._chorus
+        vocal = next((track.path for track in chorus.project.tracks if track.role == 'vocal'), None)
+        job = self.songs.existing_song_for(chorus._path or vocal)
+        self.navigate('audio_mixdown', skip_song_apply=True)
+        self._mixdown.accept_chorus_handoff(payload, job=job)
 
     @Slot(str, str)
     def open_independent_mix(self, path, sha256):
@@ -2139,7 +2192,7 @@ class QuickBridge(QObject):
             except (OSError, TypeError, ValueError) as failure:
                 self._error(failure)
                 return
-            self.navigate('video_mixdown')
+            self.navigate('video_mixdown', skip_song_apply=True)
 
         self._work.start('mixdown-handoff', work, finish)
 
@@ -2185,7 +2238,7 @@ class QuickBridge(QObject):
                     self._clear_work_task_lock()
                     self._error(ValueError('请选择调音工作台支持且已核验的工程。'))
                     return
-                self.navigate('tuning')
+                self.navigate('tuning', skip_song_apply=True)
                 self._tuning.accept_task(job, row)
                 self._hold_tuning_handoff_lock(job)
             elif kind == 'open_local':
@@ -2193,7 +2246,7 @@ class QuickBridge(QObject):
             elif kind == 'accept_media':
                 self._accept_media(plan['route'], job, plan['rows'])
             elif kind == 'audio_mixdown':
-                self.navigate('audio_mixdown')
+                self.navigate('audio_mixdown', skip_song_apply=True)
                 self._mixdown.accept_task(job, plan['rows'])
             elif kind == 'dispatch':
                 row = plan['row']
@@ -2201,11 +2254,11 @@ class QuickBridge(QObject):
                 self.taskChanged.emit()
                 if plan['handoff_kind'] == 'awaiting_tuning' and quick_results.is_tuning_project(row):
                     self._set_work_task_lock('调音工程 · 正在载入', job)
-                    self.navigate('tuning')
+                    self.navigate('tuning', skip_song_apply=True)
                     self._tuning.accept_task(job, row)
                     self._hold_tuning_handoff_lock(job)
                 elif plan['handoff_kind'] == 'audio_ready':
-                    self.navigate('audio_mixdown')
+                    self.navigate('audio_mixdown', skip_song_apply=True)
                     self._mixdown.accept_task(job, plan['rows'])
                 else:
                     self._open_local(plan['destination'])
@@ -2248,14 +2301,72 @@ class QuickBridge(QObject):
     def _open_converted_in_tuning(self, path_str):
         if self._closed or not path_str:
             return
-        self.navigate('tuning')
+        self.navigate('tuning', skip_song_apply=True)
         self._tuning.chooseProject(QUrl.fromLocalFile(str(path_str)))
 
     def _open_converted_in_chorus(self, path_str):
         if self._closed or not path_str:
             return
-        self.navigate('chorus')
+        self.navigate('chorus', skip_song_apply=True)
         self._chorus.importScore(QUrl.fromLocalFile(str(path_str)))
+
+    @Slot(result=bool)
+    def saveAllAndFlush(self):
+        return self._save_all_and_flush(notify=True)
+
+    @Slot(result=bool)
+    def flushDraftsForClose(self):
+        return self._save_all_and_flush(notify=False)
+
+    def _save_all_and_flush(self, *, notify=False):
+        ok = True
+        if (tn := self.loaded_panel('tuning')) is not None:
+            try:
+                if not tn._flush_draft():
+                    ok = False
+            except Exception:
+                ok = False
+        if (ch := self.loaded_panel('chorus')) is not None and ch.dirty:
+            if not ch.saveProjectAuto():
+                ok = False
+        try:
+            self._recovery.flush_all()
+        except Exception:
+            ok = False
+        if (dlv := self.loaded_panel('delivery')) is not None:
+            try:
+                dlv.flush()
+            except Exception:
+                ok = False
+        if notify:
+            self.pushToast('已安全保存当前全部进度。' if ok else '部分进度保存时出现提示，请检查工作区状态。',
+                           'ready' if ok else 'warning')
+        return ok
+
+    @Slot()
+    def safeSaveAndClose(self):
+        """Save all active workspace drafts/projects, cleanly stop running work, and exit."""
+        self._save_all_and_flush(notify=False)
+        self._exit_when_idle = True
+        # Cooperatively pause preparation if running so work is resumable on next launch
+        if self.preparationBusy:
+            self.pausePreparation()
+        if (mix := self.loaded_panel('mixdown')) is not None:
+            mix.leave()
+            mix.cancel()
+        if (ch := self.loaded_panel('chorus')) is not None:
+            ch.leave()
+            ch.cancel()
+        if (support := self.loaded_panel('support')) is not None:
+            support.cancelUpdate()
+        for name in ('tuning', 'converter', 'delivery'):
+            if (panel := self.loaded_panel(name)) is not None:
+                panel.cancel()
+        for lane in self._activities:
+            if lane is not self._work or not self.preparationBusy:
+                lane.cancel()
+        if not self.hasActiveOperations and not self.mixPreviewLoading:
+            self.closeReady.emit()
 
     @Slot()
     def cancelAndClose(self):
@@ -2264,12 +2375,12 @@ class QuickBridge(QObject):
         self.cancelPreparation()
         if (support := self.loaded_panel('support')) is not None:
             support.cancelUpdate()
-        for name in ('tuning', 'mixdown', 'chorus', 'converter'):
+        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'delivery'):
             if (panel := self.loaded_panel(name)) is not None:
                 panel.cancel()
         for lane in self._activities:
             lane.cancel()
-        if not self.hasActiveOperations:
+        if not self.hasActiveOperations and not self.mixPreviewLoading:
             self.closeReady.emit()
 
     def close(self):
@@ -2279,7 +2390,7 @@ class QuickBridge(QObject):
         self._task_safety_timer.stop()
         self._operation_timer.stop()
         if (delivery := self.loaded_panel('delivery')) is not None:
-            delivery.flush()
+            delivery.close()
         if (history := self.loaded_panel('history')) is not None:
             history.close()
         self._songs.close()
@@ -2288,7 +2399,8 @@ class QuickBridge(QObject):
         for name in ('video', 'publication'):
             if (panel := self.loaded_panel(name)) is not None:
                 panel.cancel()
-        for lane in (self._work, self._task_work, self._catalog, self._read, self._details):
+        for lane in (self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
+                     self._task_work, self._catalog, self._read, self._details):
             lane.close()
         self._recovery.close()
         for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video', 'publication'):

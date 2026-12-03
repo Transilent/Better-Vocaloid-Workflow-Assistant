@@ -84,6 +84,8 @@ namespace VwaOnlineInstaller
 
         public static string LongPath(string p)
         {
+            if (string.IsNullOrEmpty(p)) return p;
+            if (p.StartsWith("\\\\?\\", StringComparison.Ordinal)) return p;
             string full = Path.GetFullPath(p);
             if (full.StartsWith("\\\\?\\", StringComparison.Ordinal)) return full;
             if (full.Length < 240) return full;

@@ -263,25 +263,37 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
                 count=re.search(r'fallback for\s+(\d+)',message)
                 if count: warnings.append(int(count[1]))
     listener=AlignmentMessages()
-    silent = silent_audio(cfg.audio_path)
-    if silent:
+    def _write_empty_voice(reason_text):
         empty = new_midi()
         empty.tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(tempo))]))
-        write_midi(empty, pending / (voice+'.mid'))
+        write_midi(empty, pending / (voice + '.mid'))
         for suffix in ("csv", "txt"):
-            (pending / (voice+'.'+suffix)).write_text("", encoding="utf-8")
+            (pending / (voice + '.' + suffix)).write_text("", encoding="utf-8")
         if 'ustx' in formats:
             from inference.API.ustx_api import save_ustx
-            save_ustx([],pending/(voice+'.ustx'),tempo=tempo)
+            save_ustx([], pending / (voice + '.ustx'), tempo=tempo)
             if 'vsqx' in formats:
                 from inference.API.vsqx_api import save_vsqx
-                save_vsqx([],pending/(voice+'.vsqx'),tempo=tempo,language=language)
-        print('未检测到该声部的有效人声，已保留空轨道。',flush=True)
+                save_vsqx([], pending / (voice + '.vsqx'), tempo=tempo, language=language)
+        alignment_file.unlink(missing_ok=True)
+        for suffix in ('pitch.npz', 'quality.json'):
+            (pending / (voice + '.' + suffix)).unlink(missing_ok=True)
+        print(reason_text, flush=True)
+
+    silent = silent_audio(cfg.audio_path)
+    if silent:
+        _write_empty_voice('未检测到该声部的有效人声，已保留空轨道。')
     else:
         logger = logging.getLogger()
         logger.addHandler(listener)
         try:
             run_auto_lyric_job(cfg)
+        except Exception as exc:
+            if not is_cancelled() and 'no audio chunks generated in slicing stage' in str(exc).lower():
+                silent = True
+                _write_empty_voice('未检测到该声部的有效人声片段（切片为空），已保留空轨道。')
+            else:
+                raise
         finally:
             logger.removeHandler(listener)
     cancelled(job)

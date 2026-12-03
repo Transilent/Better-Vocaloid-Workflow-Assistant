@@ -73,7 +73,7 @@ def _collect(data, format, part):
         from vwa.formats.ustx_adapter import _native_curve
         _, points, _ = _native_curve(data, part, 'pitd')
         return (_curve('ustx', points['xs'], points['ys']),) if points and points['xs'] else ()
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import CONTROLLERS, PBS, PIT, _curve as controller
         from vwa.formats.vocaloid_pitch import PBS_SPEC, PIT_SPEC, step_values
 
@@ -320,7 +320,7 @@ def _note_controls(format, raw, start, end, clock, patch):
         detune = patch.get('fine_tune', raw.get('detune' if format == 'svp' else 'tuning', 0))
         if _number(detune) and detune:
             yield _curve('constant', (start, end), (detune, detune)), float
-    if format == 'vpr':
+    if format in ('vpr', 'vprx'):
         items = raw.get('directPitches')
         if isinstance(items, list):
             rows = [(item.get('pos'), item.get('value')) for item in items if isinstance(item, dict)]

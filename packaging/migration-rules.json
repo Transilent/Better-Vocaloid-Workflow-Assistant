@@ -52,7 +52,7 @@
   },
   "v3_to_v4": {
     "source_version": "3.0.0",
-    "target_version": "4.0.0",
+    "target_version": "4.0.0-beta.1",
     "project": {
       "target": "jobs/{song}/project.vwa.json",
       "read_candidates": [
@@ -75,8 +75,11 @@
       "metadata": "portable-metadata-core.json",
       "archive_suffix": "-Core",
       "include_qwen": false,
-      "model_groups": [],
-      "max_uncompressed_mib": 1536
+      "model_groups": [
+        "kashi_g2p",
+        "alignment"
+      ],
+      "max_uncompressed_mib": 1792
     },
     "jpn": {
       "metadata": "portable-metadata-jpn.json",
@@ -85,6 +88,7 @@
       "model_groups": [
         "separation",
         "japanese",
+        "kashi_g2p",
         "alignment",
         "transcription",
         "pitch"
@@ -98,6 +102,7 @@
       "model_groups": [
         "separation",
         "japanese",
+        "kashi_g2p",
         "alignment",
         "transcription",
         "pitch",

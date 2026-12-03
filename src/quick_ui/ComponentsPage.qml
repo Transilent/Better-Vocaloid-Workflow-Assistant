@@ -90,7 +90,7 @@ Rectangle {
     function stateText(row) {
         if (row.id && row.id === operation.component)
             return t("处理中")
-        return failedCheck(row) ? t("未通过校验") : t(row.status_text)
+        return row.status === "ready" && failedCheck(row) ? t("未通过校验") : t(row.status_text)
     }
     function stateColor(row) {
         if (row.id && row.id === operation.component)
@@ -362,8 +362,20 @@ Rectangle {
                                     UiBadge { theme: page.theme; text: page.stateText(page.current); ink: page.stateColor(page.current) }
                                 }
                                 Caption {
+                                    visible: Number(page.current.disk_bytes) > 0 || Number(page.current.download_bytes) > 0
                                     text: page.t("占用空间") + " · " + page.size(page.current.disk_bytes)
                                         + (page.current.download_bytes ? "  /  " + page.t("下载大小") + " · " + page.size(page.current.download_bytes) : "")
+                                }
+                                Caption {
+                                    objectName: "componentHealthReason"
+                                    visible: !!page.current.detail && page.current.status !== "ready"
+                                    text: page.t(page.current.detail || "")
+                                }
+                                Caption {
+                                    visible: page.current.managed_kind === "builtin_core" && page.current.status !== "ready"
+                                    text: page.current.status === "error"
+                                        ? page.t("请检查安装目录是否可读取，然后重新检查。")
+                                        : page.t("请用 VWA 安装程序修复内置组件，再返回当前工作区。")
                                 }
                                 Flow {
                                     Layout.fillWidth: true; Layout.preferredHeight: implicitHeight

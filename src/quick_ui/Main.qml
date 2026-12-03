@@ -48,8 +48,9 @@ ApplicationWindow {
     property bool closingAfterTask: false
     property bool discardChorusOnExit: false
     property int pageVisit: 0
-    property int backgroundPageLimit: 4
+    property int backgroundPageLimit: 12
     readonly property QtObject keyboard: controller.ux
+    readonly property var mixNavigationKeys: controller.route === "audio_mixdown" ? keyboard.mixNavigationKeys : ({})
     readonly property var spotlightHelpActions: [
         {label: t("查看快捷键"), icon: "help_circle", key: keyLabel("help"), run: () => window.showShortcutSheet(false)},
         {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
@@ -61,7 +62,8 @@ ApplicationWindow {
             else shortcutSheet.item.open()
         }
     }
-    function keyLabel(action) { return (keyboard.shortcutKeys[action] || []).join(" / ") }
+    function shortcutKeys(action) { return mixNavigationKeys[action] ?? keyboard.shortcutKeys[action] ?? [] }
+    function keyLabel(action) { return shortcutKeys(action).join(" / ") }
     function withKey(text, action) {
         const keys = keyLabel(action)
         return keys ? text + " (" + keys + ")" : text
@@ -213,8 +215,21 @@ ApplicationWindow {
 
     Shortcut {
         sequences: window.keyboard.shortcutKeys.spotlight
+        context: Qt.ApplicationShortcut
         enabled: !window.keyboard.shortcutRecording
-        onActivated: spotlight.visible ? spotlight.close() : spotlight.open()
+        onActivated: {
+            if (spotlight.visible) spotlight.close()
+            else {
+                songPopover.close()
+                spotlight.open()
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+S"
+        context: Qt.ApplicationShortcut
+        enabled: !window.keyboard.shortcutRecording
+        onActivated: window.controller.saveAllAndFlush()
     }
     Shortcut {
         sequences: window.keyboard.shortcutKeys.artifacts
@@ -227,10 +242,10 @@ ApplicationWindow {
             && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
         onActivated: window.controller.navigate(window.workPage)
     }
-    Shortcut { sequences: window.keyboard.shortcutKeys.nav_processing; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("processing") }
-    Shortcut { sequences: window.keyboard.shortcutKeys.nav_tuning; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("tuning") }
-    Shortcut { sequences: window.keyboard.shortcutKeys.nav_chorus; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("chorus") }
-    Shortcut { sequences: window.keyboard.shortcutKeys.nav_mixdown; enabled: !window.keyboard.shortcutRecording && window.controller.route !== "audio_mixdown"; onActivated: window.go("audio_mixdown") }
+    Shortcut { sequences: window.shortcutKeys("nav_processing"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("processing") }
+    Shortcut { sequences: window.shortcutKeys("nav_tuning"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("tuning") }
+    Shortcut { sequences: window.shortcutKeys("nav_chorus"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("chorus") }
+    Shortcut { sequences: window.shortcutKeys("nav_mixdown"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("audio_mixdown") }
     Shortcut { sequences: window.keyboard.shortcutKeys.nav_delivery; enabled: !window.keyboard.shortcutRecording; onActivated: window.go("video_mixdown") }
 
     Shortcut {
@@ -321,6 +336,18 @@ ApplicationWindow {
                 onClicked: window.setTool("components")
             }
             UiButton {
+                objectName: "shellSafeExitButton"
+                theme: window.tokens
+                quiet: true
+                glyph: "save"
+                padding: 0
+                implicitWidth: 32
+                implicitHeight: 32
+                text: window.t("安全保存并退出")
+                helpText: window.t("安全保存当前全部进度并退出（保存草稿与工程，安全收尾后台任务）")
+                onClicked: safeExitDialog.open()
+            }
+            UiButton {
                 objectName: "shellDrawerButton"
                 theme: window.tokens
                 selected: window.drawerDocked
@@ -341,15 +368,34 @@ ApplicationWindow {
         id: songPopover
         objectName: "shellSongPopover"
         parent: Overlay.overlay
-        x: songButton.mapToItem(parent, songButton.width + 6, 0).x
-        y: songButton.mapToItem(parent, 0, 0).y
         width: 320
         padding: 10
         focus: true
-        background: Rectangle { color: theme.bgRaised; radius: 10 }
-        onAboutToShow: window.controller.songs.refreshRecent()
-        onOpened: songSearch.forceActiveFocus()
+        function reposition() {
+            const host = Overlay.overlay || window.contentItem
+            if (!host || !songButton) return
+            const pt = songButton.mapToItem(host, songButton.width + 8, 0)
+            const maxX = Math.max(8, host.width - width - 8)
+            const maxY = Math.max(8, host.height - Math.max(implicitHeight, 200) - 8)
+            x = Math.max(8, Math.min(Math.round(pt.x), maxX))
+            y = Math.max(8, Math.min(Math.round(pt.y), maxY))
+        }
+        background: Rectangle { color: theme.bgRaised; radius: 10; border.color: theme.selectedLine }
+        onAboutToShow: {
+            spotlight.close()
+            window.controller.songs.refreshRecent()
+            reposition()
+        }
+        onOpened: {
+            reposition()
+            songSearch.forceActiveFocus()
+        }
         onClosed: songSearch.clear()
+        Connections {
+            target: window
+            function onWidthChanged() { if (songPopover.visible) songPopover.reposition() }
+            function onHeightChanged() { if (songPopover.visible) songPopover.reposition() }
+        }
         contentItem: ColumnLayout {
             spacing: 4
             UiTextField {
@@ -362,21 +408,41 @@ ApplicationWindow {
                 font.pixelSize: theme.fontBody
                 placeholderText: window.t("搜最近歌曲…")
             }
-            Repeater {
-                model: window.controller.songs.recent.filter(song =>
-                    song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
-                delegate: UiButton {
-                    required property var modelData
-                    theme: window.tokens
-                    leftAligned: true
-                    quiet: true
-                    Layout.fillWidth: true
-                    selected: modelData.id === window.controller.songs.current.id
-                    text: modelData.title
-                    explainTruncation: true
-                    onClicked: {
-                        if (window.controller.songs.switchSong(modelData.id))
-                            songPopover.close()
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(260, songRecentCol.implicitHeight)
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id: songRecentCol
+                    width: parent.width
+                    spacing: 2
+                    Repeater {
+                        model: window.controller.songs.recent.filter(song =>
+                            song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
+                        delegate: UiButton {
+                            required property var modelData
+                            theme: window.tokens
+                            leftAligned: true
+                            quiet: true
+                            Layout.fillWidth: true
+                            selected: modelData.id === window.controller.songs.current.id
+                            text: modelData.title
+                            explainTruncation: true
+                            onClicked: {
+                                if (window.controller.songs.switchSong(modelData.id))
+                                    songPopover.close()
+                            }
+                        }
+                    }
+                    Label {
+                        visible: window.controller.songs.recent.length === 0
+                        Layout.fillWidth: true
+                        padding: 8
+                        color: theme.muted
+                        font.pixelSize: 12
+                        text: window.t("暂无最近歌曲，可在准备页新建。")
                     }
                 }
             }
@@ -406,9 +472,9 @@ ApplicationWindow {
         id: spotlight
         objectName: "shellSpotlight"
         parent: Overlay.overlay
-        x: Math.round((parent.width - width) / 2)
-        y: Math.round((parent.height - height) * .35)
-        width: Math.min(600, parent.width - 48)
+        x: Math.max(16, Math.round(((parent ? parent.width : window.width) - width) / 2))
+        y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .28))
+        width: Math.min(600, (parent ? parent.width : window.width) - 48)
         padding: 12
         modal: true
         focus: true
@@ -443,6 +509,10 @@ ApplicationWindow {
                         const item = chorusLoader.item
                         if (item) item.nextIssue()
                     }},
+                {label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
+                    run: () => window.controller.saveAllAndFlush()},
+                {label: window.t("安全保存并退出"), icon: "save",
+                    run: () => safeExitDialog.open()},
                 {label: window.t("查看诊断信息"), icon: "activity",
                     run: () => window.controller.support.showDiagnostics()}
             ], window.spotlightHelpActions)
@@ -652,8 +722,9 @@ ApplicationWindow {
 
                 UiStatusDot {
                     visible: !!nav.activity.id || nav.playing
+                        || (modelData.route === "updates" && (window.status.updateReadyInSession || window.status.silentDownloading))
                     theme: window.tokens
-                    state: nav.playing ? "ready" : "running"
+                    state: (nav.playing || (modelData.route === "updates" && window.status.updateReadyInSession)) ? "ready" : "running"
                     anchors.right: parent.right
                     anchors.rightMargin: window.compact ? 3 : 7
                     y: window.compact ? 3 : (parent.height - height) / 2
@@ -686,6 +757,111 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
+            Rectangle {
+                id: pendingUpdateBanner
+                objectName: "shellPendingUpdateBanner"
+                readonly property var up: window.controller.support.startup
+                readonly property bool active: !window.stageTool && !!up.pending_banner_visible
+                visible: active
+                Layout.fillWidth: true
+                implicitHeight: active ? pendingUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
+                color: theme.bgRaised
+                Rectangle {
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                    height: 1; color: theme.line
+                }
+                RowLayout {
+                    id: pendingUpdateRow
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(14 * theme.scale)
+                    anchors.rightMargin: Math.round(14 * theme.scale)
+                    spacing: Math.round(10 * theme.scale)
+                    UiStatusDot { theme: window.tokens; state: "ready" }
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.t("新版本 v{0} 更新已准备就绪").replace("{0}", String(pendingUpdateBanner.up.pending_version || pendingUpdateBanner.up.version || "").replace(/^v/, ""))
+                        color: theme.text
+                        font.pixelSize: theme.fontSm
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                    UiButton {
+                        objectName: "pendingUpdateInstallButton"
+                        theme: window.tokens
+                        primary: true
+                        enabled: !window.controller.support.workBusy
+                        implicitHeight: Math.round(28 * theme.scale)
+                        text: window.t("立即重启并安装")
+                        onClicked: {
+                            window.discardChorusOnExit = true
+                            window.controller.support.applyUpdate()
+                        }
+                    }
+                    UiButton {
+                        objectName: "pendingUpdateLaterButton"
+                        theme: window.tokens
+                        quiet: true
+                        implicitHeight: Math.round(28 * theme.scale)
+                        text: window.t("稍后")
+                        onClicked: window.controller.support.dismissPendingBanner()
+                    }
+                }
+            }
+
+            Rectangle {
+                id: largeUpdateBanner
+                objectName: "shellLargeUpdateBanner"
+                property bool dismissed: false
+                readonly property var up: window.controller.support.startup
+                readonly property bool active: !window.stageTool && !pendingUpdateBanner.active
+                    && !dismissed && !!up.large_update_available && up.silent_download_state !== "downloading"
+                visible: active
+                Layout.fillWidth: true
+                implicitHeight: active ? largeUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
+                color: theme.bgRaised
+                Rectangle {
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                    height: 1; color: theme.line
+                }
+                RowLayout {
+                    id: largeUpdateRow
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(14 * theme.scale)
+                    anchors.rightMargin: Math.round(14 * theme.scale)
+                    spacing: Math.round(10 * theme.scale)
+                    UiStatusDot { theme: window.tokens; state: "warning" }
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.t("发现较大体积更新 v{0}（{1}），可开启后台断点续传下载")
+                            .replace("{0}", String(largeUpdateBanner.up.version || "").replace(/^v/, ""))
+                            .replace("{1}", String(largeUpdateBanner.up.large_update_size || ""))
+                        color: theme.text
+                        font.pixelSize: theme.fontSm
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                    UiButton {
+                        objectName: "largeUpdateDownloadButton"
+                        theme: window.tokens
+                        primary: true
+                        implicitHeight: Math.round(28 * theme.scale)
+                        text: window.t("后台下载")
+                        onClicked: {
+                            largeUpdateBanner.dismissed = true
+                            window.controller.support.startBackgroundUpdateDownload()
+                        }
+                    }
+                    UiButton {
+                        objectName: "largeUpdateLaterButton"
+                        theme: window.tokens
+                        quiet: true
+                        implicitHeight: Math.round(28 * theme.scale)
+                        text: window.t("稍后")
+                        onClicked: largeUpdateBanner.dismissed = true
+                    }
+                }
+            }
+
             RecoveryBanner {
                 theme: window.tokens
                 controller: window.controller
@@ -699,7 +875,16 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 clip: true
                 readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
-                onDisplayedChanged: Qt.callLater(window.prunePages)
+                Timer {
+                    id: pagePreloader
+                    interval: 35; repeat: true; running: window.showWindow
+                    onTriggered: {
+                        for (const loader of Array.from(pages.children)) {
+                            if (loader && typeof loader.preload === "function" && !loader.visited) { loader.preload(); return }
+                        }
+                        running = false
+                    }
+                }
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
                 PageLoader { id: chorusLoader; route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
@@ -764,34 +949,20 @@ ApplicationWindow {
         active: visited
         visible: selected && status === Loader.Ready
         enabled: visible
-        function loadWhenVisible() {
-            if (!completed || !selected)
+        function preload() {
+            if (!completed || visited)
                 return
+            if (!source.toString())
+                setSource(Qt.resolvedUrl(file), {
+                    theme: window.tokens,
+                    controller: panel ? window.controller[panel] : window.controller
+                })
+            visited = true
+        }
+        function loadWhenVisible() {
+            if (!completed || !selected) return
             lastVisit = ++window.pageVisit
-            if (!visited) {
-                if (!source.toString())
-                    setSource(Qt.resolvedUrl(file), {
-                        theme: window.tokens,
-                        controller: panel ? window.controller[panel] : window.controller
-                    })
-                visited = true
-            }
-            if (!theme.reduceMotion)
-                fade.restart()
-        }
-        NumberAnimation {
-            id: fade
-            target: pageLoader; property: "opacity"
-            from: .84; to: 1; duration: 90; easing.type: Easing.OutCubic
-        }
-        Connections {
-            target: theme
-            function onReduceMotionChanged() {
-                if (theme.reduceMotion && fade.running) {
-                    fade.stop()
-                    pageLoader.opacity = 1
-                }
-            }
+            preload()
         }
         onInUseChanged: if (!inUse && !selected) Qt.callLater(window.prunePages)
         onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
@@ -823,10 +994,13 @@ ApplicationWindow {
         anchors.bottom: shellBody.bottom
         anchors.bottomMargin: window.transportPage ? 52 : 14
         x: shellBody.x + (stage.width - width) / 2
-        width: Math.min(stage.width - 24, islandBody.implicitWidth + 24)
-        height: islandBody.implicitHeight + 16
-        visible: window.mixAway || window.chorusAway || window.operationCount > 0
-            || !!window.issue.id || !!window.shellNotice
+        readonly property var shownRows: [mixAwayRow, chorusAwayRow, bgTaskRow, mixPreviewRow, issueRow]
+            .filter(row => row.requested)
+        // The layout can only calculate child geometry after its parent is shown.
+        visible: shownRows.length > 0
+        width: Math.min(stage.width - 24, Math.max(0, ...shownRows.map(row => row.implicitWidth)) + 24)
+        height: 16 + shownRows.reduce((sum, row) => sum + row.height, 0)
+            + Math.max(0, shownRows.length - 1) * islandBody.spacing
         radius: 14
         color: theme.bgSurface
         border.color: theme.selectedLine
@@ -834,12 +1008,14 @@ ApplicationWindow {
             x: 14; y: 1; width: Math.max(0, parent.width - 28); height: 1
             color: theme.highlightTop
         }
-        ColumnLayout {
+        Column {
             id: islandBody
-            anchors.fill: parent; anchors.margins: 8; anchors.leftMargin: 12; anchors.rightMargin: 12
+            anchors.top: parent.top; anchors.topMargin: 8
+            anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 12; anchors.rightMargin: 12
             spacing: 5
             IslandRow {
-                visible: window.mixAway
+                id: mixAwayRow
+                requested: window.mixAway
                 title: window.t("混音正在后台试听")
                 tone: "ready"
                 primaryLabel: window.t("返回混音")
@@ -848,7 +1024,8 @@ ApplicationWindow {
                 onSecondary: window.controller.pauseBackgroundMix()
             }
             IslandRow {
-                visible: window.chorusAway
+                id: chorusAwayRow
+                requested: window.chorusAway
                 title: window.t("人声修音正在后台试听")
                 tone: "ready"
                 primaryLabel: window.t("返回人声修音")
@@ -857,9 +1034,10 @@ ApplicationWindow {
                 onSecondary: window.controller.pauseBackgroundChorus()
             }
             IslandRow {
+                id: bgTaskRow
                 objectName: "shellBackgroundTask"
                 readonly property var task: window.foregroundOperation
-                visible: !!task.id
+                requested: !!task.id
                 controlPrefix: "operation"
                 title: [task.label, task.stepCount ? window.t("步骤 {0}").replace("{0}", task.stepCount) : "",
                         (task.cancelling || task.pausing) ? task.detail : (task.stepTitle || task.detail) === task.label
@@ -882,8 +1060,9 @@ ApplicationWindow {
                 onSecondary: window.controller.cancelActiveOperation(task.id)
             }
             IslandRow {
+                id: mixPreviewRow
                 objectName: "shellMixPreviewActivity"
-                visible: window.previewLoading
+                requested: window.previewLoading
                 controlPrefix: "preview"
                 title: window.t("正在准备混音试听")
                 detail: window.elapsedText(window.previewElapsed)
@@ -896,7 +1075,8 @@ ApplicationWindow {
                 onSecondary: window.controller.cancelBackgroundMixPreview()
             }
             IslandRow {
-                visible: !!window.issue.id || (!!window.shellNotice && !window.operationCount)
+                id: issueRow
+                requested: !!window.issue.id || (!!window.shellNotice && !window.operationCount)
                 controlPrefix: "issue"
                 title: window.issue.title || window.shellNotice
                 detail: window.issue.hint || ""
@@ -925,10 +1105,13 @@ ApplicationWindow {
         property bool secondaryEnabled: true
         property bool showProgress: false
         property real fraction: -1
+        required property bool requested
         signal pause()
         signal primary()
         signal secondary()
-        Layout.fillWidth: true
+        visible: requested
+        width: parent.width
+        height: Math.max(implicitHeight, (showProgress ? 48 : 30) * theme.scale)
         spacing: 9
         UiStatusDot {
             theme: window.tokens; state: islandRow.tone
@@ -1039,23 +1222,110 @@ ApplicationWindow {
         } else if (controller.chorusHasUnsavedChanges && !discardChorusOnExit) {
             event.accepted = false
             chorusExitDialog.open()
+        } else {
+            controller.flushDraftsForClose()
+        }
+    }
+
+    UiDialog {
+        id: safeExitDialog
+        objectName: "safeExitDialog"
+        theme: window.tokens
+        title: window.controller.text("安全保存并退出")
+        standardButtons: Dialog.NoButton
+        ColumnLayout {
+            width: Math.min(380, window.width - 72)
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: window.controller.text("将立即保存当前全部草稿与修音工程，安全收尾正在运行的后台任务后退出。")
+                color: theme.text
+                font.pixelSize: theme.fontBody
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                UiButton {
+                    theme: window.tokens
+                    quiet: true
+                    text: window.controller.text("仅保存不退出")
+                    onClicked: {
+                        window.controller.saveAllAndFlush()
+                        safeExitDialog.close()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    theme: window.tokens
+                    text: window.controller.text("取消")
+                    onClicked: safeExitDialog.close()
+                }
+                UiButton {
+                    objectName: "safeExitConfirmButton"
+                    theme: window.tokens
+                    primary: true
+                    text: window.controller.text("保存并退出")
+                    onClicked: {
+                        safeExitDialog.close()
+                        window.discardChorusOnExit = true
+                        window.controller.safeSaveAndClose()
+                    }
+                }
+            }
         }
     }
 
     UiDialog {
         id: chorusExitDialog
+        objectName: "chorusExitDialog"
         theme: window.tokens
         title: window.controller.text("修音工程有未保存修改")
-        standardButtons: Dialog.Discard | Dialog.Cancel
-        Label {
-            text: window.controller.text("请先保存工程，或放弃当前修改后继续。")
-            color: theme.text
-            font.pixelSize: theme.fontBody
-        }
-        onDiscarded: {
-            window.discardChorusOnExit = true
-            close()
-            window.close()
+        standardButtons: Dialog.NoButton
+        ColumnLayout {
+            width: Math.min(380, window.width - 72)
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: window.controller.text("建议先自动保存修音工程与各页草稿后再退出，避免丢失进度。")
+                color: theme.text
+                font.pixelSize: theme.fontBody
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                UiButton {
+                    theme: window.tokens
+                    quiet: true
+                    text: window.controller.text("放弃修改")
+                    onClicked: {
+                        window.discardChorusOnExit = true
+                        chorusExitDialog.close()
+                        window.close()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    theme: window.tokens
+                    text: window.controller.text("取消")
+                    onClicked: {
+                        window.closingAfterTask = false
+                        chorusExitDialog.close()
+                    }
+                }
+                UiButton {
+                    objectName: "chorusSaveAndExitButton"
+                    theme: window.tokens
+                    primary: true
+                    text: window.controller.text("保存并退出")
+                    onClicked: {
+                        chorusExitDialog.close()
+                        window.discardChorusOnExit = true
+                        window.controller.safeSaveAndClose()
+                    }
+                }
+            }
         }
         onRejected: window.closingAfterTask = false
     }
@@ -1068,7 +1338,7 @@ ApplicationWindow {
         focus: true
         closePolicy: Popup.CloseOnEscape
         anchors.centerIn: parent
-        width: Math.min(parent.width - 36, Math.round(410 * theme.scale))
+        width: Math.min(parent.width - 36, Math.round(430 * theme.scale))
         height: exitBody.implicitHeight + topPadding + bottomPadding
         padding: Math.round(16 * theme.scale)
         background: Rectangle {
@@ -1089,21 +1359,33 @@ ApplicationWindow {
             }
             Text {
                 width: exitDialog.availableWidth
-                text: window.controller.text("可以继续等待，或取消操作并在收尾后退出。")
+                text: window.controller.text("可以继续等待，或安全保存各页草稿并在收尾当前任务后退出。")
                 wrapMode: Text.WordWrap
                 color: theme.text
                 font.pixelSize: Math.round(14 * theme.scale)
             }
             RowLayout {
                 width: exitDialog.availableWidth
-                Item { Layout.fillWidth: true }
+                spacing: 8
                 UiButton {
                     objectName: "activeTaskCancelAndExit"
                     theme: window.tokens
-                    text: window.controller.text("取消并退出")
+                    quiet: true
+                    text: window.controller.text("直接取消退出")
                     onClicked: {
                         exitDialog.close()
                         window.controller.cancelAndClose()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    objectName: "activeTaskSafeSaveExit"
+                    theme: window.tokens
+                    text: window.controller.text("安全保存并退出")
+                    onClicked: {
+                        exitDialog.close()
+                        window.discardChorusOnExit = true
+                        window.controller.safeSaveAndClose()
                     }
                 }
                 UiButton {

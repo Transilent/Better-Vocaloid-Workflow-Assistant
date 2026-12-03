@@ -167,20 +167,27 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
 def mixdown_state_to_draft(state: Any) -> dict[str, Any]:
     """Capture editable mixdown track paths & DSP parameters into a JSON-safe dict."""
     tracks = []
-    for row in getattr(state, 'tracks', ()):
-        tracks.append({
+    raw_tracks = getattr(state, '_tracks', None)
+    rows = raw_tracks if isinstance(raw_tracks, list) else getattr(state, 'tracks', ())
+    for row in rows:
+        entry = {
             'id': str(row.get('id') or ''),
             'label': str(row.get('label') or ''),
             'path': str(row.get('path') or ''),
             'gain': _safe_float(row.get('gain'), 0.0),
             'muted': bool(row.get('muted', False)),
             'solo': bool(row.get('solo', False)),
+            'bypass': bool(row.get('bypass', False)),
             'pan': _safe_float(row.get('pan'), 0.0),
             'offset': _safe_float(row.get('offset'), 0.0),
             'send': _safe_float(row.get('send'), 1.0),
             'deess_enabled': bool(row.get('deess_enabled', False)),
             'deess_strength': _safe_float(row.get('deess_strength'), 0.35),
-        })
+        }
+        fx = row.get('fx')
+        if isinstance(fx, dict) and fx:
+            entry['fx'] = json.loads(json.dumps(fx))
+        tracks.append(entry)
     return {
         'job': str(getattr(state, 'job', '') or ''),
         'output': str(getattr(state, 'output', '') or ''),
@@ -240,6 +247,28 @@ def apply_mixdown_draft(state: Any, payload: dict[str, Any]) -> int:
                 state.set_track(tid, 'offset', row['offset'])
             except ValueError:
                 pass
+        if 'bypass' in row and hasattr(state, 'set_track_effect'):
+            try:
+                state.set_track_effect(tid, 'bypass', bool(row['bypass']))
+            except (ValueError, TypeError):
+                pass
+        fx = row.get('fx')
+        if isinstance(fx, dict) and hasattr(state, 'set_track_effect'):
+            fx_bands = fx.get('bands')
+            if isinstance(fx_bands, list) and len(fx_bands) == 4 and hasattr(state, 'set_track_band'):
+                for idx, band in enumerate(fx_bands):
+                    if isinstance(band, dict):
+                        try:
+                            state.set_track_band(tid, idx, band)
+                        except (ValueError, TypeError):
+                            pass
+            for fx_key, fx_val in fx.items():
+                if fx_key == 'bands':
+                    continue
+                try:
+                    state.set_track_effect(tid, fx_key, fx_val)
+                except (ValueError, TypeError):
+                    pass
     for attr in ('master_gain', 'eq_enabled', 'compression_enabled', 'compression_strength',
                  'reverb_enabled', 'reverb_room', 'reverb_mix', 'reverb_predelay_ms', 'width'):
         if attr in payload:

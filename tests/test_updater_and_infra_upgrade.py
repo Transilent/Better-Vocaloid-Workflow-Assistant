@@ -335,6 +335,94 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
         launcher_cs = (APP / 'tools/windows/Launcher.cs').read_text(encoding='utf-8')
         self.assertIn('ExitCode != 2', launcher_cs)
 
+    def test_07_silent_update_eligibility_large_threshold_and_next_launch_banner(self):
+        small_rel = {
+            'version': '4.0.1', 'available': True,
+            'update': {'name': 'VWA-Program-Update.zip', 'bytes': 12 * 1024 * 1024},
+        }
+        large_rel = {
+            'version': '4.1.0', 'available': True,
+            'update': {'name': 'VWA-Runtime-Patch.zip', 'bytes': 220 * 1024 * 1024},
+        }
+        self.assertTrue(updater.is_silent_download_eligible(small_rel))
+        self.assertFalse(updater.is_silent_download_eligible(large_rel))
+
+        from vwa.preparation.download_sources import update_source_options
+        state = workspace_settings.SettingsState(update_source_options())
+        state.values['auto_download_updates'] = True
+        with patch.object(workspace_settings.SettingsState, 'installed_quick_frontend', return_value=True):
+            # Small update on startup: suppresses modal dialog so silent download can run invisibly
+            state.set_release(small_rel, startup=True)
+            self.assertFalse(state.startup_view['update_open'])
+            self.assertFalse(state.startup_view['large_update_available'])
+
+            # Staging silently in current session: sets ready badge, does NOT pop next-launch banner yet
+            state.set_silent_update_plan(Path('C:/fake/plan.json'), '4.0.1')
+            self.assertTrue(state.startup_view['update_ready_in_session'])
+            self.assertFalse(state.startup_view['pending_banner_visible'])
+
+            # On next launch: restore_update_recovery marks recovered_pending=True -> non-blocking top banner visible
+            next_state = workspace_settings.SettingsState(update_source_options())
+            next_state.restore_update_recovery({
+                'pending': {'version': '4.0.1', 'plan': 'C:/fake/plan.json', 'notes': 'bugfixes'},
+            })
+            self.assertTrue(next_state.open_recovered_pending())
+            self.assertTrue(next_state.startup_view['pending_banner_visible'])
+            self.assertFalse(next_state.startup_view['update_open'])
+            next_state.dismiss_pending_banner()
+            self.assertFalse(next_state.startup_view['pending_banner_visible'])
+
+            # Large update (>= 150 MB): never auto-downloaded silently; surfaces large_update_available prompt
+            large_state = workspace_settings.SettingsState(update_source_options())
+            large_state.values['auto_download_updates'] = True
+            large_state.set_release(large_rel, startup=True)
+            self.assertTrue(large_state.startup_view['large_update_available'])
+            self.assertIn('220', large_state.startup_view['large_update_size'])
+            self.assertFalse(large_state.startup_view['update_open'])
+
+    def test_08_tuning_non_destructive_three_layer_composition(self):
+        from vwa.formats.ustx_tuning import encode
+        from vwa.tuning import tuning_workflow
+        from vwa.tuning.tuning_timeline import ProjectNotes
+
+        doc = {
+            'name': 'layer_test', 'ustx_version': '0.10', 'resolution': 480,
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tempos': [{'position': 0, 'bpm': 120}],
+            'tracks': [{'track_name': 'Lead'}],
+            'voice_parts': [{
+                'track_no': 0, 'position': 0, 'duration': 2400,
+                'notes': [
+                    {'position': 0, 'duration': 480, 'tone': 60, 'lyric': '春'},
+                    {'position': 480, 'duration': 480, 'tone': 62, 'lyric': '风'},
+                ],
+                'curves': [],
+            }],
+            'wave_parts': [],
+        }
+        with tempfile.TemporaryDirectory(prefix='vwa-layer-') as tmp:
+            p = Path(tmp) / 'song.ustx'
+            p.write_bytes(encode(doc, b''))
+            proj = ProjectNotes.load(p)
+            first_note = proj.visible([proj.editable[0]], 0.0, 99.0)[0]
+            region = proj.region(first_note['trackId'], 0.0, 2.0, {'preset': 'bold', 'strength': 0.8, 'pitch': True})
+            session = tuning_workflow.create_session(p, Path(tmp) / 'session')
+            # Combine note lyric edit + regional style + hand-drawn pitch stroke in one pass!
+            opts = {
+                'track_indices': [0],
+                'expression_mode': 'preserve',
+                'style_regions': [region['recipe']],
+                'note_edits': [{'note_id': first_note['id'], 'lyric': '夏'}],
+                'pitch_strokes': [{'note_id': first_note['id'], 'points': [[100, 45], [240, 85], [380, 45]]}],
+            }
+            res = tuning_workflow.run_session(session, opts)
+            self.assertTrue(Path(res['output']).is_file())
+            reloaded = ProjectNotes.load(Path(res['output']))
+            reloaded_first = reloaded.visible([reloaded.editable[0]], 0.0, 99.0)[0]
+            self.assertEqual(reloaded_first['lyric'], '夏')
+            self.assertTrue(res['report']['curve_changes'], 'Expected automatic style + hand-drawn pitch stroke curves')
+            self.assertIn('hand_pitch', res['report'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

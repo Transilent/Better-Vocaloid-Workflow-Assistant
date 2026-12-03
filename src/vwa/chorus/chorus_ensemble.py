@@ -10,7 +10,8 @@ import numpy as np
 
 from vwa.chorus.chorus_notes import (FRAME, Suggestion, _project_slice, _runs, quiet_timing,
                           timing_suggestion, valley_timing)
-from vwa.chorus.chorus_precision import analysis_phrases, fit_timing, phone_anchors, phoneme_cache
+from vwa.chorus.chorus_precision import (AMBIGUOUS_PHONES, PHONE_AMBIGUITY_NOTICE, analysis_phrases,
+                                         fit_timing, ordered_phone_matches, phone_anchors, phoneme_cache)
 from vwa.chorus.chorus_project import Lyric, Phrase
 from vwa.chorus.chorus_speech import SpeechClip, normalized_lyrics, same_text, speech_batch
 from vwa.app.i18n import tr
@@ -95,6 +96,9 @@ def _phone_edges(pair, evidence):
         phones.append([(label, a + origin, b + origin) for label, a, b in row['phones']])
     left, right = phones
     width, length = len(left), len(right)
+    ordered, ambiguous = ordered_phone_matches(left, right, .50)
+    if ambiguous and len(ordered) >= max(5, .48 * min(width, length)):
+        return AMBIGUOUS_PHONES, ()
     scores = np.zeros((width + 1, length + 1))
     paths = np.zeros_like(scores, dtype=np.uint8)
     for i, (a, first, last) in enumerate(left, 1):
@@ -201,7 +205,7 @@ def ensemble_timing(project, targets, selection, features, audio, language, stre
         measured.append((span, vocals, refs, pairings))
     def match_pair(pair, results):
         if tuple(clip.key for clip in pair) in confirmed_pairs:
-            return phone_anchors(pair, results)
+            return phone_anchors(pair, results, radius=radius)
         return _phone_edges(pair, results)
 
     evidence, align_error = phoneme_cache(all_pairs, known, cache, check, progress, project.alignment_engine)
@@ -210,8 +214,13 @@ def ensemble_timing(project, targets, selection, features, audio, language, stre
         check()
         peers = {track.id for track in vocals}
         votes = defaultdict(lambda: defaultdict(list))
+        ambiguous_pairs = defaultdict(set)
         for a, b, pair in pairings:
             route, points = match_pair(pair, evidence.get(tuple(clip.key for clip in pair), {}))
+            if route == AMBIGUOUS_PHONES:
+                ambiguous_pairs[a].add(b)
+                ambiguous_pairs[b].add(a)
+                continue
             for label, source, other in points:
                 votes[a, route][label, source].append((b, other))
                 votes[b, route][label, other].append((a, source))
@@ -250,7 +259,10 @@ def ensemble_timing(project, targets, selection, features, audio, language, stre
                 row = timing_suggestion(track.id, span, fit, route, basis, reason)
                 break
             if row is None:
-                reason = align_error or asr_error or '没有足够的同词参照，保留当前节奏。'
-                row = Suggestion(track.id, 'timing', *span, None, reason, review=True, route='需核对')
+                ambiguous = (ref in ambiguous_pairs[track.id] if explicit else bool(ambiguous_pairs[track.id]))
+                reason = (tr(PHONE_AMBIGUITY_NOTICE) if ambiguous else
+                          align_error or asr_error or '没有足够的同词参照，保留当前节奏。')
+                row = Suggestion(track.id, 'timing', *span, None, reason, review=True, route='需核对',
+                                 category='timing_review' if ambiguous else '', severity='medium' if ambiguous else '')
             generated.append(row)
     return tuple(saved), generated

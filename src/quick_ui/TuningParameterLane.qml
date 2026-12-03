@@ -511,10 +511,10 @@ Rectangle {
                     ctx.globalAlpha = 1
                     if (lane.showOriginal)
                         for (const row of lane.plot.original || [])
-                            stroke(ctx, row.points, lane.originalColor, !!row.anchors, !!row.anchors)
+                            stroke(ctx, row.points, lane.originalColor, !!row.anchors && lane.tool === "nodes", false)
                     if (lane.showStyle)
                         for (const row of lane.plot.style || [])
-                            stroke(ctx, row.points, lane.styleColor, !!row.anchors, !!row.anchors)
+                            stroke(ctx, row.points, lane.styleColor, !!row.anchors && lane.tool === "nodes", false)
                     const g = lane.gesture
                     if (g && g.note) {
                         ctx.fillStyle = lane.theme.accent

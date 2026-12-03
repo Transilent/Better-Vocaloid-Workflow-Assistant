@@ -22,7 +22,9 @@ from vwa.tuning.tuning_pitch_layer import EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SE
 
 from vwa.preparation.preparation_languages import normalize_english_punctuation
 from vwa.formats.project_io import context_for_snapshot, note_components
-from vwa.state.project_state import PROJECT_FILE, read_project, resolve_paths, song_directory, update_project
+from vwa.state.project_state import (
+    PROJECT_FILE, existing_song_directory, read_project, resolve_paths, song_directory, update_project,
+)
 from vwa.tuning.style_presets import region_settings, time_range_settings
 from vwa.formats.svp_adapter import GROUPS_PARTLY_PROTECTED
 from vwa.tuning.tuning_engine import DEFAULTS, digest
@@ -582,7 +584,7 @@ def normalize_timeline_draft(input_sha256, data):
 
 
 class TuningState:
-    """Save the current tuning edit directly in its song document."""
+    """Keep song drafts with their song and independent drafts in recovery."""
 
     def __init__(self, root):
         self.root = Path(root)
@@ -591,9 +593,19 @@ class TuningState:
         from vwa.app.common import ROOT, output_directory
         return output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
 
+    def _recovery_dir(self, source):
+        identity = hashlib.sha256(str(Path(source).resolve()).casefold().encode()).hexdigest()[:24]
+        return self.root / 'cache/recovery/tuning' / identity
+
     def read(self, project, job='', *, source=None):
         identity = project.sha256
-        song = song_directory(source or project.project['path'], self._jobs_dir(), job=job)
+        source = source or project.project['path']
+        song = existing_song_directory(source, job=job)
+        if song is None:
+            cached = read_tuning_edits(self._recovery_dir(source), identity, normalize=normalize_timeline_draft)
+            if cached['exists']:
+                return cached
+            song = song_directory(source, self._jobs_dir())
         path = song / PROJECT_FILE
         if path.is_file():
             tuning = resolve_paths(song, read_project(song)['tuning'])
@@ -608,9 +620,13 @@ class TuningState:
         return read_tuning_edits(self.root / 'cache/style-region-drafts', identity)
 
     def write(self, project, data, job='', *, source=None):
-        source = source or project.project['path']
-        song = song_directory(source, self._jobs_dir(), job=job)
+        source = str(source or project.project['path'])
+        song = existing_song_directory(source, job=job)
         data = normalize_timeline_draft(project.sha256, data)
+        if song is None:
+            path = self._recovery_dir(source) / (_require_sha256(project.sha256) + '.json')
+            atomic_json(path, data)
+            return self.read(project, source=source)
         options = data['options']
         refs = options.get('reference_sources', [])
         reference = refs[0].get('path', '') if refs else ''
@@ -622,7 +638,8 @@ class TuningState:
                   'segments': data['regions'],
                   'manual_overrides': {key: options[key] for key in EDITOR_OPTION_KEYS if key in options},
                   'editor': data}
-        update_project(song, {'tuning': tuning}, replace=('tuning',))
+        update_project(song, {'tuning': tuning},
+                       replace=(('tuning', 'editor'), ('tuning', 'manual_overrides'), ('tuning', 'params')))
         return {'revision': digest(data)}
 
 

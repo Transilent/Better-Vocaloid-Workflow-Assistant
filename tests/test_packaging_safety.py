@@ -208,7 +208,7 @@ class PackagingSafetyTests(unittest.TestCase):
         self.rules['portable_variants']['core']['max_uncompressed_mib'] = 1
         self.write_json('packaging/migration-rules.json', self.rules)
         self.assert_rejected('tier_policy_budget', 'core uncompressed budget exceeded')
-        self.rules['portable_variants']['core']['max_uncompressed_mib'] = 1536
+        self.rules['portable_variants']['core']['max_uncompressed_mib'] = 1792
         self.write_json('packaging/migration-rules.json', self.rules)
         extra = gate.PYTHON + 'Lib/unreviewed.onnx'
         self.add_declaration(extra)

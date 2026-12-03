@@ -12,6 +12,7 @@ from uuid import uuid4
 from vwa.preparation import workflow
 from vwa.state.ui_state import save_ui_state
 from vwa.app.common import ROOT, app_path, atomic_json, load_config, native_path, workspace_state
+from vwa.formats.project_io import PROJECT_FORMATS
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, LANGUAGES, PROFILES, QWEN_FEATURE, TIFA_MODEL, effective_preparation_options,
 )
@@ -30,7 +31,7 @@ _CHOICES = {
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
 _BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded'}
-_FORMATS = {'project_formats': ('ustx', 'vsqx', 'svp'), 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
+_FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
            'lyrics_lookup': '', 'advanced_expanded': False}
@@ -327,13 +328,39 @@ def save_draft_settings(draft):
                    'preparation_formats': options.get('project_formats', [])}, ROOT)
 
 
+def default_separator_model():
+    """Prefer BS-RoFormer only when already installed locally; otherwise use built-in Karaoke 2."""
+    try:
+        from vwa.app import optional_components
+        if optional_components.status().get('ready'):
+            return 'roformer'
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return 'dual'
+
+
+def _separator_model_ready(model):
+    if model == 'dual':
+        return True
+    try:
+        if model == 'roformer':
+            from vwa.app import optional_components
+            return bool(optional_components.status().get('ready'))
+        if model == 'roformer_onnx':
+            from vwa.preparation import roformer_onnx_component
+            return bool(roformer_onnx_component.status().get('ready'))
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return False
+    return False
+
+
 def restore_draft_settings(draft):
     """Restore reusable choices without loading song, lyric, path or account data."""
     state = workspace_state()
     record = state.get('quick_preparation', {})
     if not isinstance(record, dict) or record.get('version') != 1:
         if not state.get('workflow') and not state.get('preparation_formats'):
-            return draft.edit('separator_model', 'roformer').edit('project_formats', ['svp', 'ustx'])
+            return draft.edit('separator_model', default_separator_model()).edit('project_formats', ['svp', 'ustx'])
         return draft
     saved = record.get('options', {})
     if not isinstance(saved, dict):
@@ -351,7 +378,7 @@ def restore_draft_settings(draft):
         restored = restored.edit('input_mode', input_mode)
         model = record.get('separator_model')
         if model in _CHOICES['separator_model']:
-            restored = restored.edit('separator_model', model)
+            restored = restored.edit('separator_model', model if _separator_model_ready(model) else default_separator_model())
         output = record.get('output_directory', '')
         if isinstance(output, str):
             restored = restored.edit('output_directory', output[:4096])

@@ -25,6 +25,7 @@ class VocalNote:
     high_midi: float
     linked_prev: bool = False
     linked_next: bool = False
+    rearticulated: bool = False
 
     @property
     def duration(self):
@@ -61,22 +62,44 @@ def _note_stats(midi, step, start, end):
     return center, low, high
 
 
-def _bridge_islands(midi, step):
+def _acoustic_reattack(energy, gap_start, gap_end):
+    """Require a measured energy valley flanked by two substantial voiced bodies."""
+    if energy is None or gap_end - gap_start < .014:
+        return False
+    center = (gap_start + gap_end) / 2.
+    index = round(center / FRAME)
+    guard = max(2, round(.021 / FRAME))
+    reach = max(guard + 2, round(.075 / FRAME))
+    if index < reach or index + reach >= len(energy):
+        return False
+    left = float(np.median(energy[index - reach:index - guard]))
+    right = float(np.median(energy[index + guard + 1:index + reach + 1]))
+    valley = float(np.min(energy[index - 1:index + 2]))
+    shoulder = min(left, right)
+    return shoulder >= .001 and valley <= .46 * shoulder
+
+
+def _bridge_islands(midi, step, energy):
     """Bridge only very short F0 dropouts within one continuous voiced utterance."""
     raw_runs = _voiced_runs(np.isfinite(midi))
     if not raw_runs:
         return []
-    merged = [raw_runs[0]]
+    merged = [(*raw_runs[0], False)]
     max_gap = max(1, round(BRIDGE_GAP_SECONDS / step))
     for a, b in raw_runs[1:]:
-        prev_a, prev_b = merged[-1]
+        prev_a, prev_b, rearticulated = merged[-1]
+        restart = False
         if a - prev_b <= max_gap:
             left_pitch = float(np.nanmedian(midi[max(prev_a, prev_b - 3):prev_b]))
             right_pitch = float(np.nanmedian(midi[a:min(b, a + 3)]))
             if math.isfinite(left_pitch) and math.isfinite(right_pitch) and abs(right_pitch - left_pitch) <= BRIDGE_MAX_SEMITONES:
-                merged[-1] = (prev_a, b)
-                continue
-        merged.append((a, b))
+                restart = (abs(right_pitch - left_pitch) <= .85
+                           and min(prev_b - prev_a, b - a) * step >= MIN_NOTE_DURATION
+                           and _acoustic_reattack(energy, prev_b * step, a * step))
+                if not restart:
+                    merged[-1] = (prev_a, b, rearticulated)
+                    continue
+        merged.append((a, b, restart))
     return merged
 
 
@@ -156,12 +179,58 @@ def _refresh_links(notes):
     return tuple(out)
 
 
-def segment_vocal_notes(midi, step, *, note_edits=(), min_duration=MIN_NOTE_DURATION):
+def _find_connected_reattacks(midi, step, notes, energy, min_duration):
+    """Find strong short reattacks that the F0 tracker still marked as voiced."""
+    energy = np.asarray(energy)
+    if len(energy) < 16:
+        return notes
+    valleys = np.flatnonzero((energy[1:-1] <= energy[:-2]) & (energy[1:-1] < energy[2:])) + 1
+    result = []
+    for note in notes:
+        guard = max(.085, min_duration)
+        lo, hi = np.searchsorted(valleys, ((note.start + guard) / FRAME, (note.end - guard) / FRAME))
+        first = note.start
+        for index in valleys[lo:hi]:
+            time = index * FRAME
+            if time - first < guard or index < 8 or index + 8 >= len(energy):
+                continue
+            shoulders = min(np.median(energy[index - 8:index - 3]), np.median(energy[index + 4:index + 9]))
+            if shoulders < .001 or energy[index] > .40 * shoulders:
+                continue
+            floor = energy[index - 3:index + 4]
+            if floor[0] < .50 * shoulders or floor[-1] < .50 * shoulders:
+                continue
+            a, b, c, d = (max(0, round((time + delta) / step)) for delta in (-.080, -.025, .025, .080))
+            left, right = midi[a:b], midi[c:d]
+            if min(len(left), len(right)) < 3 or not (np.isfinite(left).all() and np.isfinite(right).all()):
+                continue
+            if max(np.ptp(left), np.ptp(right), abs(np.median(left) - np.median(right))) > .55:
+                continue
+            left_stats = _note_stats(midi, step, first, time)
+            if left_stats is None:
+                continue
+            result.append(VocalNote(first, time, *left_stats, linked_prev=note.linked_prev if first == note.start else False,
+                                    rearticulated=note.rearticulated if first == note.start else True))
+            first = time
+        if first == note.start:
+            result.append(note)
+        else:
+            center, low, high = _note_stats(midi, step, first, note.end) or (note.center_midi, note.low_midi, note.high_midi)
+            result.append(VocalNote(first, note.end, center, low, high, linked_next=note.linked_next, rearticulated=True))
+    return result
+
+
+def segment_vocal_notes(midi, step, *, note_edits=(), min_duration=MIN_NOTE_DURATION, energy=None):
     """Segment a vocal F0 curve into editable notes and apply persisted splits/merges."""
     midi = np.asarray(midi, dtype=np.float32)
     notes = []
-    for island_start, island_end in _bridge_islands(midi, step):
-        notes.extend(_segment_island(midi, step, island_start, island_end, min_duration))
+    for island_start, island_end, rearticulated in _bridge_islands(midi, step, energy):
+        group = _segment_island(midi, step, island_start, island_end, min_duration)
+        if group and rearticulated:
+            group[0] = replace(group[0], rearticulated=True)
+        notes.extend(group)
+    if energy is not None:
+        notes = _find_connected_reattacks(midi, step, notes, energy, min_duration)
 
     for op in note_edits:
         if op.kind == 'split':
@@ -173,7 +242,7 @@ def segment_vocal_notes(midi, step, *, note_edits=(), min_duration=MIN_NOTE_DURA
                     right_stats = _note_stats(midi, step, at, note.end) or (note.center_midi, note.low_midi, note.high_midi)
                     updated.append(VocalNote(
                         note.start, at, left_stats[0], left_stats[1], left_stats[2],
-                        linked_prev=note.linked_prev, linked_next=True,
+                        linked_prev=note.linked_prev, linked_next=True, rearticulated=note.rearticulated,
                     ))
                     updated.append(VocalNote(
                         at, note.end, right_stats[0], right_stats[1], right_stats[2],
@@ -198,9 +267,56 @@ def segment_vocal_notes(midi, step, *, note_edits=(), min_duration=MIN_NOTE_DURA
                     start, end, center, low, high,
                     linked_prev=notes[first_i].linked_prev,
                     linked_next=notes[last_i].linked_next,
+                    rearticulated=notes[first_i].rearticulated,
                 )
                 notes = notes[:first_i] + [merged_note] + notes[last_i + 1:]
     return _refresh_links(notes)
+
+
+def voiced_pitch_fraction(midi, step, note):
+    a = max(0, round(note.start / step))
+    b = max(a + 1, round(note.end / step))
+    return float(np.count_nonzero(np.isfinite(midi[a:b])) / (b - a))
+
+
+def note_slow_pitch(midi, step, note):
+    if note.duration < .22:
+        return None
+    a = max(0, min(len(midi) - 1, round(note.start / step)))
+    b = max(a + 1, min(len(midi), round(note.end / step)))
+    raw = midi[a:b].astype(np.float64, copy=True)
+    finite = np.isfinite(raw)
+    if len(raw) < 12 or np.count_nonzero(finite) < max(8, int(.65 * len(raw))):
+        return None
+    idx = np.arange(len(raw))
+    if not np.all(finite):
+        raw = np.interp(idx, idx[finite], raw[finite])
+    sigma = max(1.5, .105 / step)
+    radius = max(2, round(2.5 * sigma))
+    kernel = np.exp(-.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    slow = np.convolve(np.pad(raw, radius, mode='edge'), kernel / kernel.sum(), mode='valid')
+    trim = min(max(2, round(.040 / step)), len(slow) // 4)
+    return (a + idx) * step, slow, slow[trim:-trim]
+
+
+def describe_note_pitch(midi, step, note):
+    from vwa.tuning.style_measurement import measure_vibrato
+
+    profile = note_slow_pitch(midi, step, note)
+    result = {'driftCents': round(float(np.ptp(profile[2])) * 100) if profile is not None else None,
+              'vibrato': {}}
+    if note.duration < .44:
+        return result
+    window = min(note.duration, 2.4)
+    starts = (note.start,) if note.duration <= window else (note.start, note.end - window)
+    grid = np.arange(0., window, .0125)
+    for start in starts:
+        frames = np.clip(np.rint((start + grid) / step).astype(int), 0, len(midi) - 1)
+        if fit := measure_vibrato(grid, midi[frames] * 100., window):
+            result['vibrato'] = {'rate': round(fit.rate, 1), 'depth': round(fit.depth),
+                                 'onsetMs': round(1000. * (start - note.start + fit.onset))}
+            break
+    return result
 
 
 def effective_note_offset(note, pitch_edits):
@@ -473,6 +589,6 @@ def timing_suggestion(track, span, fit, route, source, review_reason=''):
                       category=cat, severity=sev, action_hint=hint)
 
 
-def _pitch_runs(midi, step, *, note_edits=()):
-    for note in segment_vocal_notes(midi, step, note_edits=note_edits):
+def _pitch_runs(midi, step, *, note_edits=(), energy=None):
+    for note in segment_vocal_notes(midi, step, note_edits=note_edits, energy=energy):
         yield note.start, note.end, note.center_midi

@@ -11,7 +11,6 @@ sys.path.insert(0, str(APP / 'src'))
 
 from vwa.formats.project_io import context_for_snapshot, read_source
 from vwa.app.common import native_path
-from vwa.state.project_state import PROJECT_FILE, song_directory
 from vwa.tuning.style_presets import region_settings
 from vwa.tuning.tuning_engine import digest, settings
 from vwa.tuning.tuning_timeline import ProjectNotes, TuningState, freeze_plan, normalize_timeline_draft
@@ -258,7 +257,7 @@ class TimelineTest(unittest.TestCase):
             project.overlay_regions([old], [incoming])
         self.assertEqual([old], before)
 
-    def test_legacy_edits_upgrade_to_song_without_changing_original(self):
+    def test_independent_legacy_edits_upgrade_to_recovery_without_changing_original(self):
         root = self.root / 'state'
         store = TuningState(root)
         identity = self.project.sha256
@@ -272,7 +271,8 @@ class TimelineTest(unittest.TestCase):
         doc = {'schema_version': 2, 'input_sha256': identity, 'regions': rows, 'options': settings({})}
         store.write(self.project, doc)
         self.assertEqual(store.read(self.project)['data']['regions'], rows)
-        self.assertTrue((song_directory(self.source, root / 'jobs') / PROJECT_FILE).is_file())
+        self.assertFalse((root / 'jobs').exists())
+        self.assertTrue(Path(store.read(self.project)['path']).is_relative_to(root / 'cache/recovery/tuning'))
         self.assertEqual(json.loads(old.read_bytes()), legacy)
         with self.assertRaisesRegex(ValueError, '旧的全轨'):
             region_settings([legacy['style_regions'][0], rows[0]['recipe']])

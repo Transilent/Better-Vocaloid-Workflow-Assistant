@@ -13,6 +13,7 @@ Rectangle {
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
+    readonly property var orderedTracks: tracks.filter(row => row.id === "instrumental").concat(tracks.filter(row => row.id !== "instrumental"))
     readonly property var meters: controller.meters
     readonly property var selected: tracks.find(row => row.id === selectedId) || ({})
     readonly property var fx: selected.fx || ({})
@@ -121,6 +122,13 @@ Rectangle {
                     enabled: !page.view.busy
                     onClicked: page.add()
                 }
+                Tool {
+                    objectName: "mixdownImportSong"
+                    leadingGlyph: "music_note"; text: page.t("带入当前歌曲分轨")
+                    enabled: !page.view.busy
+                    helpText: page.t("从当前歌曲的准备或修音产物带入伴奏与人声分轨。")
+                    onClicked: page.controller.importPreparedSong()
+                }
                 Button {
                     text: page.t("混音预设"); trailingGlyph: "chevron_down"
                     enabled: !page.view.busy
@@ -152,7 +160,7 @@ Rectangle {
                 Small {
                     Layout.maximumWidth: 300
                     visible: !!page.view.busy
-                    text: (page.view.exportProgress || {}).message || page.t("正在处理混音…")
+                    text: (page.view.exportProgress || {}).message || page.t(page.view.loading ? "正在准备实时试听…" : "正在处理混音…")
                 }
                 Tool { visible: !!page.view.busy; text: page.t("取消处理"); onClicked: page.controller.cancel() }
                 Button {
@@ -170,7 +178,7 @@ Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
             spacing: 0
             ColumnLayout {
-                Layout.preferredWidth: 330; Layout.minimumWidth: 330; Layout.maximumWidth: 330
+                Layout.preferredWidth: 364; Layout.minimumWidth: 364; Layout.maximumWidth: 364
                 Layout.fillHeight: true; Layout.leftMargin: 12; Layout.rightMargin: 6
                 spacing: 6
                 Small {
@@ -182,7 +190,7 @@ Rectangle {
                     objectName: "mixdownTrackDeck"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    model: page.tracks.filter(row => row.id === "instrumental").concat(page.tracks.filter(row => row.id !== "instrumental"))
+                    model: page.orderedTracks.length
                     orientation: ListView.Vertical
                     boundsBehavior: Flickable.StopAtBounds
                     topMargin: 2; bottomMargin: 8
@@ -190,19 +198,21 @@ Rectangle {
                     ScrollBar.vertical: UiScrollBar { theme: page.theme }
                     delegate: Item {
                         id: strip
-                        objectName: "mixdownTrack_" + modelData.id
-                        required property var modelData
+                        required property int index
+                        readonly property var rowData: page.orderedTracks[index] || ({})
+                        readonly property string trackId: rowData.id || ""
+                        objectName: "mixdownTrack_" + trackId
                         property bool renaming: false
-                        readonly property var levels: page.lane(modelData.id)
-                        readonly property color ink: page.tone(modelData.id)
-                        readonly property bool vocal: modelData.id !== "instrumental"
-                        readonly property bool active: modelData.id === page.selectedId
+                        readonly property var levels: page.lane(trackId)
+                        readonly property color ink: page.tone(trackId)
+                        readonly property bool vocal: trackId !== "instrumental"
+                        readonly property bool active: trackId === page.selectedId
                         width: trackList.width - 8; height: 104
                         UiCard {
                             id: shell
                             anchors.fill: parent
                             theme: page.theme; highlighted: strip.active
-                            TapHandler { onTapped: page.select(strip.modelData.id) }
+                            TapHandler { onTapped: page.select(strip.trackId) }
                             Rectangle {
                                 anchors.top: parent.top; anchors.left: parent.left; anchors.bottom: parent.bottom
                                 anchors.margins: 4; width: 3; radius: 1.5; color: strip.ink
@@ -211,8 +221,8 @@ Rectangle {
                                 anchors.fill: parent
                                 onDropped: drop => {
                                     if (drop.hasUrls) {
-                                        page.select(strip.modelData.id)
-                                        page.controller.chooseSource(strip.modelData.id, drop.urls[0])
+                                        page.select(strip.trackId)
+                                        page.controller.chooseSource(strip.trackId, drop.urls[0])
                                     }
                                 }
                             }
@@ -224,7 +234,7 @@ Rectangle {
                                     Label {
                                         id: displayName
                                         Layout.fillWidth: true; visible: !strip.renaming
-                                        text: page.title(strip.modelData)
+                                        text: page.title(strip.rowData)
                                         textFormat: Text.PlainText
                                         color: page.theme.text
                                         font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
@@ -241,7 +251,7 @@ Rectangle {
                                         Layout.fillWidth: true; visible: strip.renaming
                                         theme: page.theme
                                         onEditingFinished: {
-                                            if (text.trim()) page.controller.setTrack(strip.modelData.id, "name", text.trim())
+                                            if (text.trim()) page.controller.setTrack(strip.trackId, "name", text.trim())
                                             strip.renaming = false
                                         }
                                         Keys.onEscapePressed: strip.renaming = false
@@ -249,70 +259,72 @@ Rectangle {
                                     Button {
                                         Layout.preferredWidth: 86; Layout.minimumWidth: 58
                                         implicitHeight: 28; topPadding: 0; bottomPadding: 0
-                                        text: strip.modelData.fileName || page.t("选音频…")
-                                        Accessible.name: strip.modelData.fileName || page.t("选择音频")
+                                        text: strip.rowData.fileName || page.t("选音频…")
+                                        Accessible.name: strip.rowData.fileName || page.t("选择音频")
                                         ToolTip.visible: hovered || visualFocus
-                                        ToolTip.text: strip.modelData.path || page.t("选择音频")
+                                        ToolTip.text: strip.rowData.path || page.t("选择音频")
                                         enabled: !page.view.busy
-                                        onClicked: { page.select(strip.modelData.id); page.openFile(strip.modelData.id) }
+                                        onClicked: { page.select(strip.trackId); page.openFile(strip.trackId) }
                                     }
                                     Tool {
                                         Layout.preferredWidth: 25; leftPadding: 1; rightPadding: 1
                                         text: "M"; Accessible.name: page.t("静音"); helpText: Accessible.name
-                                        selected: strip.modelData.muted; selectedTint: page.theme.muteTone
-                                        onClicked: page.controller.setTrack(strip.modelData.id, "muted", !selected)
+                                        selected: !!strip.rowData.muted; selectedTint: page.theme.muteTone
+                                        onClicked: page.controller.setTrack(strip.trackId, "muted", !selected)
                                     }
                                     Tool {
                                         Layout.preferredWidth: 25; leftPadding: 1; rightPadding: 1
                                         text: "S"; Accessible.name: page.t("独奏"); helpText: Accessible.name
-                                        selected: strip.modelData.solo; selectedTint: page.theme.soloTone
-                                        onClicked: page.controller.setTrack(strip.modelData.id, "solo", !selected)
+                                        selected: !!strip.rowData.solo; selectedTint: page.theme.soloTone
+                                        onClicked: page.controller.setTrack(strip.trackId, "solo", !selected)
                                     }
                                     UiStatusDot {
                                         theme: page.theme
-                                        state: strip.modelData.bypass ? "idle" : "ready"
-                                        Accessible.name: page.t(strip.modelData.bypass ? "效果关" : "效果开")
+                                        state: strip.rowData.bypass ? "idle" : "ready"
+                                        Accessible.name: page.t(strip.rowData.bypass ? "效果关" : "效果开")
                                     }
                                     Tool {
                                         text: page.t("移除人声轨"); glyph: "close"
                                         visible: strip.vocal && page.tracks.length > 2
                                         enabled: !page.view.busy
                                         Accessible.name: page.t("移除人声轨")
-                                        onClicked: page.controller.removeTrack(strip.modelData.id)
+                                        onClicked: page.controller.removeTrack(strip.trackId)
                                     }
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Small { text: page.t("音量") }
                                     UiSlider {
-                                        objectName: "mixdownGain_" + strip.modelData.id
+                                        objectName: "mixdownGain_" + strip.trackId
                                         theme: page.theme; Layout.fillWidth: true; compact: true
                                         from: -60; to: 12; stepSize: .2; resetValue: 0
-                                        value: strip.modelData.gain
-                                        valueText: Number(strip.modelData.gain).toFixed(1) + " dB"
+                                        value: typeof strip.rowData.gain === "number" ? strip.rowData.gain : 0
+                                        valueText: Number(value).toFixed(1) + " dB"
                                         readoutMinWidth: 57
                                         Accessible.name: page.t("音量推子")
                                         helpText: page.t("调节这一轨音量，双击复位，按住 Alt 微调。")
-                                        onMoved: page.controller.setTrack(strip.modelData.id, "gain", value)
+                                        onMoved: page.controller.setTrack(strip.trackId, "gain", value)
                                     }
                                 }
                                 RowLayout {
-                                    Layout.fillWidth: true; spacing: 7
+                                    Layout.fillWidth: true; spacing: 6
                                     Small { text: page.t("电平") }
                                     MixdownMeter {
-                                        theme: page.theme; Layout.preferredWidth: 126
+                                        theme: page.theme; Layout.preferredWidth: 102
                                         peakLeft: strip.levels.left ?? NaN
                                         peakRight: strip.levels.right ?? NaN
                                         accentColor: strip.ink
                                         clipped: !!strip.levels.clipped
                                         accessibleLabel: page.t("双声道峰值")
-                                        onResetRequested: page.controller.resetStudioClip(strip.modelData.id)
+                                        onResetRequested: page.controller.resetStudioClip(strip.trackId)
                                     }
                                     UiSlider {
-                                        theme: page.theme; Layout.fillWidth: true; compact: true
+                                        objectName: "mixdownPan_" + strip.trackId
+                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 118; compact: true
                                         fieldLabel: page.t("声像")
+                                        readoutMinWidth: 38
                                         from: -1; to: 1; stepSize: .01; resetValue: 0
-                                        value: strip.modelData.pan
+                                        value: typeof strip.rowData.pan === "number" ? strip.rowData.pan : 0
                                         valueText: Math.abs(value) < .01 ? page.t("中") : (value < 0 ? "L" : "R") + Math.round(Math.abs(value) * 100)
                                         inputScale: 100
                                         inputDecimals: 0
@@ -324,7 +336,7 @@ Rectangle {
                                             const n = Number(s.replace(/%$/, ""))
                                             return isFinite(n) ? n / 100 : NaN
                                         }
-                                        onMoved: page.controller.setTrack(strip.modelData.id, "pan", value)
+                                        onMoved: page.controller.setTrack(strip.trackId, "pan", value)
                                     }
                                 }
                             }
@@ -407,11 +419,17 @@ Rectangle {
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
                                 bands: page.fx.bands || []; eqCurve: page.controller.studioEqCurve(bands)
-                                spectrum: ({})
+                                spectrum: page.controller.spectrum
+                                spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
+                                    : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
+                                    : page.view.supportVisible && page.view.supportMessage ? page.t(page.view.supportMessage)
+                                    : page.view.loading || (page.view.canPlay && !page.view.canSeek) ? page.t("正在准备实时试听…")
+                                    : page.view.playing ? page.t("正在等待音频信号…")
+                                    : page.t("播放后显示实测频谱。")
                                 maxHz: page.view.eqMaxHz || 20000
                                 minimumPlotHeight: 120
-                                showPlotHeader: false
-                                showSpectrumStatus: false
+                                showPlotHeader: true
+                                showSpectrumStatus: true
                                 showBandDetails: true
                             }
                         }
@@ -832,14 +850,14 @@ Rectangle {
         id: presetImport
         title: page.t("导入混音预设")
         nameFilters: [page.t("混音预设") + " (*.vwapreset *.json)"]
-        onAccepted: page.controller.importPresets(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.importPresets(f)) }
     }
     FileDialog {
         id: sourcePicker
         title: page.t("选择音频")
         nameFilters: page.pickerTrack === "instrumental"
             ? [page.t("音频") + " (*.wav *.mp3 *.m4a *.flac *.aiff *.ogg)"] : ["WAV (*.wav)"]
-        onAccepted: page.controller.chooseSource(page.pickerTrack, selectedFile)
+        onAccepted: { const t = page.pickerTrack, f = selectedFile; Qt.callLater(() => page.controller.chooseSource(t, f)) }
     }
     FileDialog {
         id: outputPicker
@@ -847,6 +865,6 @@ Rectangle {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "wav"
         nameFilters: ["WAV (*.wav)"]
-        onAccepted: page.controller.exportStudioMix(selectedFile, page.bits, page.keepAudition)
+        onAccepted: { const f = selectedFile, b = page.bits, k = page.keepAudition; Qt.callLater(() => page.controller.exportStudioMix(f, b, k)) }
     }
 }

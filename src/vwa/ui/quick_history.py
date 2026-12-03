@@ -8,8 +8,12 @@ from vwa.app.common import job_directories
 from vwa.app.i18n import tr
 from vwa.app.process_control import job_lock
 from vwa.app.vwa_io import checked_tree, rmtree_checked
+from vwa.chorus.chorus_project import SCORE_SUFFIXES
+from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
+from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state import task_contract, task_store
 from vwa.state.project_state import read_project, resolve_paths
+from vwa.state.ui_state import VIDEO_EXTS
 from vwa.ui.quick_song_workspace import _paths, _song_files, file_action
 from vwa.ui.quick_work import WorkerLane
 
@@ -22,8 +26,8 @@ GROUPS = (
 )
 CACHE_PATHS = ('cache/analysis', 'cache/delivery-preview', 'temp')
 AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
-SCORES = {'.svp', '.ustx', '.acep', '.vsqx', '.vpr', '.mid', '.midi', '.sv2'}
-VIDEO = {'.mp4', '.mkv', '.mov', '.webm'}
+SCORES = frozenset(SCORE_SUFFIXES)
+VIDEO = VIDEO_EXTS
 
 
 def _overlaps(target, references):
@@ -110,10 +114,12 @@ def clear_projects(jobs, clean_only, stop):
 def _actions(row, stage):
     ext = Path(row['path']).suffix.lower()
     actions = []
-    if ext in SCORES:
+    if (fmt := EXTENSION_TO_FORMAT.get(ext)) is not None and SPECS_BY_ID[fmt].can_read:
         actions = [('project_convert', '格式互转')]
-        if ext not in {'.mid', '.midi'}:
+        if ext in TUNING_SUFFIXES:
             actions.insert(0, ('tuning', '去虚拟歌手调音'))
+        if ext in SCORES:
+            actions.append(('chorus', '去人声修音'))
     elif ext in AUDIO:
         if stage == 'mixdown':
             actions = [('video_mixdown', '去交付')]
@@ -264,12 +270,18 @@ class QuickHistory(QObject):
             if action == 'tuning':
                 bridge.navigate(action, tuning_source=path)
                 return
-            bridge.navigate(action)
+            bridge.navigate(action, skip_song_apply=True)
             url = QUrl.fromLocalFile(path)
             if action == 'project_convert':
                 bridge.converter.loadSource(url)
             elif action == 'chorus':
-                bridge.chorus.importAudio('lead', [url])
+                suffix = Path(path).suffix.casefold()
+                if suffix in SCORES:
+                    bridge.chorus.importScore(url)
+                else:
+                    stem = Path(path).stem.casefold()
+                    role = 'backing' if ('instrumental' in stem or '伴奏' in stem) else 'vocal'
+                    bridge.chorus.importAudio(role, [url])
             elif action == 'audio_mixdown':
                 mix = bridge.mixdown
                 first = next((r['id'] for r in mix.tracks if r['id'] != 'instrumental'), '')

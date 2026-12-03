@@ -51,9 +51,11 @@ def network_proxy_mode():
         return 'direct'
 
 
-def direct_urlopen(request, timeout=30, *, allow_system_proxy=False):
+def direct_urlopen(request, timeout=30, *, allow_system_proxy=False, public_download=False):
     """Open public metadata/downloads; honor system proxy only when explicitly opted in."""
-    return vwa_net.direct_urlopen(request, timeout=timeout, allow_system_proxy=allow_system_proxy)
+    return vwa_net.direct_urlopen(
+        request, timeout=timeout, allow_system_proxy=allow_system_proxy, public_download=public_download,
+    )
 
 
 def workspace_state():

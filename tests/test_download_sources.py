@@ -154,7 +154,7 @@ class DownloadSourceTests(unittest.TestCase):
             sources.read_small(GITHUB_RELEASE, 'direct', opener=opener)
 
 
-    def test_updater_explicit_source_prefers_published_inventory(self):
+    def test_stable_updater_explicit_source_prefers_published_inventory(self):
         calls = []
 
         def reader(url, source):
@@ -163,13 +163,13 @@ class DownloadSourceTests(unittest.TestCase):
 
         with patch.object(updater, 'is_newer', return_value=True), \
              patch.object(updater, 'compatible_update', return_value=None):
-            result = updater.check_release('gh-proxy', reader)
+            result = updater.check_release('gh-proxy', reader, channel='stable')
         self.assertEqual(result['version'], '9.9.9')
         self.assertTrue(calls and calls[0][0].endswith('/release-assets.json'))
         self.assertEqual(calls[0][1], 'gh-proxy')
         self.assertTrue(all('api.github.com' not in url for url, _ in calls))
 
-    def test_updater_auto_starts_with_direct_metadata(self):
+    def test_stable_updater_auto_starts_with_direct_metadata(self):
         calls = []
 
         def reader(url, source):
@@ -181,7 +181,7 @@ class DownloadSourceTests(unittest.TestCase):
 
         with patch.object(updater, 'is_newer', return_value=True), \
              patch.object(updater, 'compatible_update', return_value=None):
-            updater.check_release('auto', reader)
+            updater.check_release('auto', reader, channel='stable')
         self.assertTrue(calls and calls[0][0].endswith('/latest/download/release-assets.json'))
         self.assertEqual(calls[0][1], 'auto')
         self.assertTrue(all(source == 'auto' for _, source in calls))
@@ -199,7 +199,7 @@ class DownloadSourceTests(unittest.TestCase):
 
         with patch.object(updater, 'is_newer', return_value=True), \
              patch.object(updater, 'compatible_update', return_value=None):
-            res = updater.check_release('auto', fallback_reader)
+            res = updater.check_release('auto', fallback_reader, channel='stable')
         self.assertEqual(res['version'], '9.9.9')
         self.assertEqual(fallback_calls[1], (updater.API, 'auto'))
 
@@ -299,6 +299,27 @@ class PinnedComponentRoutes(unittest.TestCase):
 
 
 class ManifestMirrorTests(unittest.TestCase):
+    def test_mirrored_download_enables_safe_redirects_through_default_transport(self):
+        from vwa.app import common, optional_components
+
+        mirror_url = 'https://modelscope.cn/datasets/example/vwa/resolve/main/tool.zip'
+        payload = b'official mirror bytes'
+        item = {
+            'name': 'tool.zip', 'url': GITHUB_RELEASE, 'bytes': len(payload),
+            'sha256': hashlib.sha256(payload).hexdigest(),
+            'mirrors': [{'id': 'modelscope', 'url': mirror_url}],
+        }
+        response = _Response(payload)
+        response.geturl = lambda: mirror_url
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            with patch.object(common.vwa_net, 'direct_urlopen', return_value=response) as transport:
+                path = optional_components.download(
+                    item, folder, lambda *_: None, workers=1, health_root=folder,
+                )
+            self.assertEqual(path.read_bytes(), payload)
+            self.assertEqual(transport.call_args.args[0].full_url, mirror_url)
+            self.assertIs(transport.call_args.kwargs['public_download'], True)
+
     def test_public_provider_order_deduplicates_and_keeps_pins(self):
         github = 'https://github.com/acme/tool/releases/download/v1.2.3/tool.zip'
         model = 'https://modelscope.cn/datasets/example/vwa/resolve/main/tool.zip'

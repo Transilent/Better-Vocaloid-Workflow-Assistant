@@ -159,7 +159,10 @@ class DataMigratorTests(unittest.TestCase):
             receipt = json.loads((new_dir / 'cache/updates/migration-receipt.json').read_text(encoding='utf-8'))
             self.assertEqual(receipt['source_version'], '2.1.0')
             self.assertEqual(receipt['target_version'], '4.0.0')
-            self.assertEqual(receipt['migration_policy_target'], '4.0.0')
+            expected_policy_target = json.loads(
+                (APP / 'packaging/migration-rules.json').read_text(encoding='utf-8')
+            )['v3_to_v4']['target_version']
+            self.assertEqual(receipt['migration_policy_target'], expected_policy_target)
             self.assertEqual(receipt['target_variant'], 'core')
             self.assertEqual(receipt['mode'], 'copy')
 

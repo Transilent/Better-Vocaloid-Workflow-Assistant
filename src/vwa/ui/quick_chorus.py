@@ -42,6 +42,7 @@ class QuickChorus(QObject):
     phrasesChanged = Signal()
     positionChanged = Signal()
     activityChanged = Signal()
+    viewportChanged = Signal()
     mixdownHandoffReady = Signal('QVariantMap')
 
     def __init__(self, parent):
@@ -57,12 +58,15 @@ class QuickChorus(QObject):
         self._saved = self.project
         self._path = None
         self._features, self._curves, self._notes_cache = {}, {}, {}
+        self._pitch_observations = {}
         self._match_cache, self._rec_cache, self._lyric_inputs = {}, {}, {}
         self._speech = OrderedDict()
         self._suggestions, self._syllables, self._syllable_route, self._gain_audition = (), (), '', ''
         self._resolved, self._issue = set(), -1
         self._history = UndoStack()
         self._selected, self._view_first, self._view_span, self._selection = '', 0., 1., (0., 0.)
+        self._viewport_settle = QTimer(self); self._viewport_settle.setSingleShot(True); self._viewport_settle.setInterval(90)
+        self._viewport_settle.timeout.connect(self.changed); self.changed.connect(self.viewportChanged)
         self._mode, self._inspector_open, self._inspector_section = 'all', True, 'batch'
         self._batch_strength, self._timing_ref_mode = {'timing': 100., 'pitch': 88.}, ''
         self._studio_amounts = {'smooth': 50., 'gainTarget': -18., 'gainSmooth': 45., 'volume': 85.}
@@ -167,6 +171,8 @@ class QuickChorus(QObject):
         tempo = getattr(score, 'bpm', None)
         return {**self._studio_amounts, **self._batch_strength,
                 'tempo': float(tempo) if isinstance(tempo, (float, int)) else 120.,
+                'timingChoice': self._timing_ref_mode,
+                'timingReferenceName': ref.name if track and (ref := self.project.reference(track)) else '',
                 'enabledVocals': sum(t.role == 'vocal' and not t.muted for t in self.project.tracks),
                 'gainRows': [{'start': edit.start, 'end': edit.end, 'gain': edit.value,
                               'points': [list(point) for point in edit.points]}
@@ -215,22 +221,73 @@ class QuickChorus(QObject):
         if value == 'lead':
             self.setGuide(identity)
 
+    @staticmethod
+    def _collect_prepared_assets(groups):
+        prep_assets = [row for group in groups if group['stage'] == 'preparation' for row in group['files']]
+        score_assets = [row for group in groups if group['stage'] in ('preparation', 'tuning') for row in group['files']]
+        source = {Path(row['path']).stem.casefold(): Path(row['path']) for row in prep_assets
+                  if Path(row['path']).suffix.casefold() in ('.wav', '.flac')}
+        vocals = (source.get('lead') or source.get('vocals'), source.get('backing'))
+        entries = [(path, 'vocal') for path in vocals if path and path.is_file()]
+        if 'instrumental' in source and source['instrumental'].is_file():
+            entries.append((source['instrumental'], 'backing'))
+        from vwa.chorus.chorus_project import SCORE_SUFFIXES
+
+        scores = [Path(row['path']) for row in score_assets
+                  if Path(row['path']).suffix.casefold() in SCORE_SUFFIXES and Path(row['path']).is_file()]
+        score_path = next((path for path in scores if path.name.casefold() == 'voices.mid'),
+                          scores[0] if scores else None)
+        return entries, score_path
+
+    def openPreparedJob(self, job):
+        """Load stems and reference score from a prepared song directory in one atomic pass."""
+        if self.worker.kind:
+            return
+        if self.dirty:
+            self._say('请先保存当前修音修改，再打开新素材。', error=True)
+            return
+        from vwa.ui.quick_song_workspace import _song_files
+        try:
+            job_path = Path(job).resolve()
+            project_doc = resolve_paths(job_path, read_project(job_path))
+            groups = _song_files(job_path, project_doc)
+        except (OSError, ValueError):
+            groups = self.parent().songs.files
+        entries, score_path = self._collect_prepared_assets(groups)
+        if not entries and not score_path:
+            self._say('当前歌曲没有可带入的分轨或参考谱。')
+            return
+
+        def work(stop, send):
+            from vwa.chorus.chorus_analysis import feature_track
+            check = lambda: _check(stop)
+            tracks, features = [], {}
+            for index, (path, role) in enumerate(entries):
+                _meter(send, 'analyze', index, len(entries), f'读取音频 · {path.name}')
+                track = Recording.read(path, role)
+                features[track.sha] = feature_track(track, check)
+                tracks.append(track)
+            score = Score.read(score_path) if score_path else None
+            return tracks, features, score
+
+        def done(result):
+            tracks, features, score = result
+            fresh = ChorusProject.fresh().add(tracks) if tracks else ChorusProject.fresh()
+            if score:
+                fresh, _alignment = self._auto_bind_score(fresh, score)
+            self._replace(fresh, features, None)
+            self._say('已带入当前歌曲的分轨与可用参考谱。')
+
+        self._start('import', '正在带入当前歌曲的素材', work, done)
+
     @Slot()
     def importPreparedSong(self):
         if self.worker.kind:
             return
         groups = self.parent().songs.files
-        assets = [row for group in groups if group['stage'] == 'preparation' for row in group['files']]
-        source = {Path(row['path']).stem.casefold(): Path(row['path']) for row in assets
-                  if Path(row['path']).suffix.casefold() in ('.wav', '.flac')}
-        vocals = (source.get('lead') or source.get('vocals'), source.get('backing'))
-        entries = [(path, 'vocal') for path in vocals if path]
-        if 'instrumental' in source:
-            entries.append((source['instrumental'], 'backing'))
+        entries, score_path = self._collect_prepared_assets(groups)
         known = {Path(t.path) for t in self.project.tracks}
         entries = [(path, role) for path, role in entries if path not in known]
-        score_path = next((row['path'] for row in assets if Path(row['path']).suffix.casefold()
-                           in ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vsqx', '.acep')), None)
         if not entries and (self.project.score or not score_path):
             self._say('当前歌曲没有新的分轨或参考谱可带入。')
             return
@@ -256,7 +313,7 @@ class QuickChorus(QObject):
             self._features.update(features)
             updated = initial.add(tracks) if tracks else initial
             if score:
-                updated = self._auto_bind_score(replace(updated, score=score), score)
+                updated, _alignment = self._auto_bind_score(updated, score)
             self._commit(updated)
             self._say('已带入当前歌曲的分轨与可用参考谱。')
 
@@ -271,12 +328,11 @@ class QuickChorus(QObject):
             project = self.project
             targets = [track for track in project.tracks if track.role == 'vocal'
                        and (scope == 'all' or track.id == self._selected)]
-            cached = self._features.copy()
             target, smooth = (self._studio_amounts[key] for key in ('gainTarget', 'gainSmooth'))
 
             def work(stop, send):
-                from vwa.chorus.chorus_gain import level_project
-                return level_project(project, targets, cached, target, smooth, lambda: _check(stop),
+                from vwa.chorus.chorus_audio import level_project
+                return level_project(project, targets, target, smooth, lambda: _check(stop),
                                      lambda i, label: _meter(send, 'analyze', i, len(targets), label))
 
             def done(updated):
@@ -480,6 +536,7 @@ class QuickChorus(QObject):
         self._cache.clear()
         self._curves.clear()
         self._notes_cache.clear()
+        self._pitch_observations.clear()
         self._match_cache.clear()
         self._rec_cache.clear()
         self._speech.clear()
@@ -614,9 +671,57 @@ class QuickChorus(QObject):
                 target = path.with_name(path.name + '.vwachorus')
             self.project.save(target)
             self._path, self._saved = target, self.project
+            songs = getattr(self.parent(), 'songs', None)
+            if songs is not None and hasattr(songs, 'record_stage_output'):
+                doc = self.project.to_document()
+                songs.record_stage_output(
+                    'chorus',
+                    {'source_path': str(target), 'tracks': doc['tracks'],
+                     'midi_ref_path': self.project.score.path if self.project.score else '',
+                     'editor': doc},
+                    source=target,
+                )
             self._say('已保存修音工程')
         except (OSError, ValueError) as error:
             self._say(error, error=True)
+
+    @Slot(result=bool)
+    def saveProjectAuto(self):
+        """Save unsaved chorus changes without popping a file dialog."""
+        if not self.dirty or not self.project.tracks:
+            return True
+        try:
+            target = self._path
+            songs = getattr(self.parent(), 'songs', None)
+            if target is None:
+                existing = (songs.existing_song_for(self.project.tracks[0].path)
+                            if songs is not None and hasattr(songs, 'existing_song_for') else None)
+                if existing is not None:
+                    target = existing / 'chorus.vwachorus'
+                else:
+                    from vwa.state import draft_recovery
+                    draft_recovery.write_chorus_draft(self.project, source_path=str(self.project.tracks[0].path))
+                    self._saved = self.project
+                    self.changed.emit()
+                    self._say('已自动保存修音草稿')
+                    return True
+            self.project.save(target)
+            self._path, self._saved = target, self.project
+            if songs is not None and hasattr(songs, 'record_stage_output'):
+                doc = self.project.to_document()
+                songs.record_stage_output(
+                    'chorus',
+                    {'source_path': str(target), 'tracks': doc['tracks'],
+                     'midi_ref_path': self.project.score.path if self.project.score else '',
+                     'editor': doc},
+                    source=target,
+                )
+            self.changed.emit()
+            self._say('已自动保存修音工程')
+            return True
+        except (OSError, ValueError) as error:
+            self._say(error, error=True)
+            return False
 
     @Slot(str)
     def nameProject(self, name):
@@ -936,25 +1041,22 @@ class QuickChorus(QObject):
             return abs(self._view_first - previous) > 1e-6
         return False
 
+    viewFirst = Property(float, lambda self: self._view_first, notify=viewportChanged)
+    viewSpan = Property(float, lambda self: self._view_span, notify=viewportChanged)
+
     @Slot(float, float)
     def viewport(self, first, span):
-        self._set_viewport(number(first), number(span))
-        self.changed.emit()
+        self._set_viewport(number(first), number(span)); self.viewportChanged.emit(); self._viewport_settle.start()
 
     @Slot(float, float)
     def zoomViewportAt(self, factor, anchor_time):
-        total = max(.01, self.project.end - self.project.start)
-        old_span = max(.01, self._view_span)
+        total, old_span = max(.01, self.project.end - self.project.start), max(.01, self._view_span)
         anchor = max(self.project.start, min(self.project.end, number(anchor_time)))
-        ratio = max(0., min(1., (anchor - self._view_first) / old_span))
         new_span = max(min(.35, total), min(total, old_span * max(.1, min(10., number(factor)))))
-        self._set_viewport(anchor - ratio * new_span, new_span)
-        self.changed.emit()
+        self._set_viewport(anchor - max(0., min(1., (anchor - self._view_first) / old_span)) * new_span, new_span); self.viewportChanged.emit(); self._viewport_settle.start()
 
     @Slot(float)
-    def panViewport(self, delta_seconds):
-        self._set_viewport(self._view_first + number(delta_seconds), self._view_span)
-        self.changed.emit()
+    def panViewport(self, delta_seconds): self._set_viewport(self._view_first + number(delta_seconds), self._view_span); self.viewportChanged.emit(); self._viewport_settle.start()
 
     @Slot(bool)
     def setFollowPlayhead(self, enabled):
@@ -1090,6 +1192,37 @@ class QuickChorus(QObject):
             self._say('当前没有待绑定的空闲人声轨')
 
     @Slot()
+    def inspectPitch(self):
+        from vwa.chorus.chorus_audio import recording_key
+
+        project = self.project
+        track = project.track(self._selected)
+        if self.worker.kind or track is None or track.role != 'vocal':
+            return
+        key = recording_key(project, track)
+        if key in self._curves:
+            return
+        cache = self._cache_dir()
+
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import estimate_many
+
+            check = lambda: _check(stop)
+            with _analysis_sources(project, (track,), cache, self._features.copy(), check, send) as (audio, _, added):
+                curves = estimate_many((audio[track.id],), cache, check, lambda i, label:
+                                       _meter(send, 'analyze', i, 1, label))
+            check()
+            return curves[track.id], added
+
+        def done(result):
+            curve, added = result
+            self._features.update(added)
+            self._curves[key] = curve
+            self._say('已显示实测音高。')
+
+        self._start('inspect-pitch', '正在分析实测音高', work, done)
+
+    @Slot()
     def autoAlignScore(self):
         """Auto-estimate global MIDI time offset and per-track octave shift from vocal pitch curves."""
         from vwa.chorus.chorus_audio import recording_key
@@ -1203,15 +1336,39 @@ class QuickChorus(QObject):
         if source is None:
             return ()
         note_edits = self.project.note_edits_for(track.id)
-        cache_key = (rec_key, note_edits)
+        feature = self._features.get(rec_key)
+        cache_key = (rec_key, id(source[0]), id(feature), note_edits)
         cached = self._notes_cache.get(cache_key)
         if cached is not None:
             return cached
-        notes = tuple(segment_vocal_notes(*source, note_edits=note_edits))
+        notes = segment_vocal_notes(*source, note_edits=note_edits, energy=feature.energy if feature is not None else None)
         if len(self._notes_cache) > 32:
             self._notes_cache.clear()
         self._notes_cache[cache_key] = notes
         return notes
+
+    @Slot(str, float, float, result='QVariantMap')
+    def pitchNoteObservations(self, identity, start, end):
+        from vwa.chorus.chorus_audio import recording_key
+        from vwa.chorus.chorus_notes import describe_note_pitch
+
+        track = self.project.track(identity)
+        if track is None:
+            return {}
+        rec_key = recording_key(self.project, track)
+        source = self._curves.get(rec_key)
+        if source is None:
+            return {}
+        key = (rec_key, id(source[0]), start, end)
+        if key not in self._pitch_observations:
+            note = next((n for n in self._cached_vocal_notes(track)
+                         if abs(n.start - start) < .0001 and abs(n.end - end) < .0001), None)
+            if note is None:
+                return {}
+            if len(self._pitch_observations) >= 96:
+                self._pitch_observations.clear()
+            self._pitch_observations[key] = describe_note_pitch(*source, note)
+        return self._pitch_observations[key]
 
     def _score_recommendations(self, track):
         if not track or track.role != 'vocal' or not self.project.score:
@@ -1492,9 +1649,9 @@ class QuickChorus(QObject):
                 full=full, language=language, commit=commit, include_review=include_review,
             )
             if studio and studio[1]:
-                from vwa.chorus.chorus_gain import level_project
+                from vwa.chorus.chorus_audio import level_project
                 current, resolved, applied, msg = prepared
-                leveled = level_project(current, targets, {**cached, **added}, studio[2], studio[3],
+                leveled = level_project(current, targets, studio[2], studio[3],
                                         lambda: _check(stop), lambda i, label: _meter(send, 'analyze', i, len(targets), label))
                 prepared = leveled, resolved, applied or leveled != current, msg
             return suggestions, found, measured, added, failure, prepared
@@ -1785,6 +1942,8 @@ class QuickChorus(QObject):
         if not self._intent or not first <= self._position < last:
             self.seek(first)
         self._intent = True
+        if self._session and not self._timer.isActive():
+            self._timer.start()
         self._request_audio()
         self.changed.emit()
 
@@ -1993,7 +2152,7 @@ class QuickChorus(QObject):
     @Slot()
     def splitSelectedNoteAtPlayhead(self):
         from vwa.chorus.chorus_audio import recording_key
-        from vwa.chorus.chorus_notes import MIN_SPLIT_MARGIN, segment_vocal_notes
+        from vwa.chorus.chorus_notes import MIN_SPLIT_MARGIN
 
         track = self.project.track(self._selected)
         if not track or track.role != 'vocal':
@@ -2004,7 +2163,7 @@ class QuickChorus(QObject):
             return
         variant = self._active_variant if self._intent and self._active_variant else self._variant
         take_pos = self._take_time_at(track, self._position, variant in ('timing', 'processed'))
-        notes = segment_vocal_notes(*source, note_edits=self.project.note_edits_for(track.id))
+        notes = self._cached_vocal_notes(track)
         hit = next((n for n in notes if n.start + MIN_SPLIT_MARGIN <= take_pos <= n.end - MIN_SPLIT_MARGIN), None)
         if hit is None:
             self._say('请将播放头移到音符内部再拆分。', error=True)
@@ -2270,6 +2429,18 @@ class QuickChorus(QObject):
 
         def done(result):
             self._export, receipt, handoff = result
+            exported_paths = [
+                str(Path(row['path']).resolve()) for row in (receipt.get('tracks') or ())
+                if isinstance(row, dict) and row.get('path') and Path(row['path']).is_file()
+            ]
+            if isinstance(receipt.get('vocal_mix'), dict) and receipt['vocal_mix'].get('path'):
+                mix_path = str(Path(receipt['vocal_mix']['path']).resolve())
+                if Path(mix_path).is_file() and mix_path not in exported_paths:
+                    exported_paths.append(mix_path)
+            songs = getattr(self.parent(), 'songs', None)
+            if exported_paths and songs is not None and hasattr(songs, 'record_stage_output'):
+                anchor = self._path or (self.project.tracks[0].path if self.project.tracks else exported_paths[0])
+                songs.record_stage_output('chorus', {'last_export_paths': exported_paths}, source=anchor)
             suffix = '，含人声合轨' if 'vocal_mix' in receipt else ''
             bal_txt = '（已自动平衡响度）' if receipt.get('balance_vocals') else ''
             self._say(f"已导出 {len(receipt['tracks'])} 路同起点 WAV{suffix}{bal_txt}")
@@ -2353,6 +2524,18 @@ class QuickChorus(QObject):
         self.changed.emit()
 
     @Slot()
+    def leave(self):
+        """Pause chorus playback and release WASAPI device when navigating away so audio pages never collide."""
+        if self._closed:
+            return
+        saved_pos = self._position
+        had_session = self._session is not None or self._intent
+        self._stop_session()
+        self._position = saved_pos
+        if had_session:
+            self.changed.emit()
+
+    @Slot()
     def togglePlay(self):
         if self._intent:
             self._intent = False
@@ -2370,6 +2553,8 @@ class QuickChorus(QObject):
         self._last_nav_action = 'playhead'
         self._follow_position(self._position, lead_ratio=.18, edge_ratio=.92)
         self._intent = True
+        if self._session and not self._timer.isActive():
+            self._timer.start()
         self._request_audio()
         self.changed.emit()
 

@@ -147,7 +147,7 @@ UiDialog {
         title: library.t("保存预设文件")
         fileMode: FileDialog.SaveFile
         defaultSuffix: library.target.type === "style_recipe" ? "vwastyle" : "vwapreset"
-        onAccepted: library.controller.exportPreset(library.target.id, library.target.version, selectedFile)
+        onAccepted: { const id = library.target.id, ver = library.target.version, f = selectedFile; Qt.callLater(() => library.controller.exportPreset(id, ver, f)) }
     }
     UiDialog {
         id: importPrompt

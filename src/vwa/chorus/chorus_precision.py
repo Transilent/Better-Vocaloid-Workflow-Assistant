@@ -1,8 +1,9 @@
 """Confirmed lyrics, matching evidence and sub-phrase source maps."""
 from dataclasses import dataclass, replace
-from difflib import SequenceMatcher
 from statistics import median
 from uuid import uuid4
+
+import numpy as np
 
 from vwa.chorus.chorus_project import Edit, LYRIC_LANGUAGES, Lyric, Phrase
 from vwa.chorus.chorus_speech import SpeechClip, alignment_source, same_text, speech_batch
@@ -106,7 +107,54 @@ def phoneme_cache(pairs, known, cache, check, progress, selection):
     return evidence, failure
 
 
-def phone_anchors(clips, results):
+AMBIGUOUS_PHONES = 'ambiguous_phones'
+PHONE_AMBIGUITY_NOTICE = '重复或漏唱的音节有多个可能对应，请试听并手动定位。'
+
+
+def ordered_phone_matches(left, right, radius):
+    """Find maximum-coverage monotonic matches and detect competing clock assignments."""
+    if not left or not right:
+        return (), False
+    shifts = np.subtract.outer([row[1] for row in left], [row[1] for row in right])
+    allowed = (np.equal.outer([row[0] for row in left], [row[0] for row in right]) & (abs(shifts) <= radius))
+    width, length = allowed.shape
+
+    def coverage(mask):
+        counts = np.zeros((width + 1, length + 1), dtype=np.int32)
+        for i, row in enumerate(mask, 1):
+            previous = counts[i - 1]
+            counts[i, 1:] = np.maximum.accumulate(np.maximum(previous[1:], previous[:-1] + row))
+        return counts
+
+    before = coverage(allowed)
+    count = before[-1, -1]
+    if not count:
+        return (), False
+    after = coverage(allowed[::-1, ::-1])[::-1, ::-1]
+    # Edges that can participate in an optimal path. Compare competing positions
+    # at each match rank, not the residual after committing to a single path.
+    optimal = allowed & (before[:-1, :-1] + 1 + after[1:, 1:] == count)
+    ranks = before[:-1, :-1][optimal]
+    deltas = shifts[optimal]
+    low, high = np.full(count, np.inf), np.full(count, -np.inf)
+    np.minimum.at(low, ranks, deltas)
+    np.maximum.at(high, ranks, deltas)
+    ambiguous = bool(np.any(high - low >= .060))
+    matches = []
+    i, j = width, length
+    while i and j and before[i, j]:
+        if allowed[i - 1, j - 1] and before[i, j] == before[i - 1, j - 1] + 1:
+            matches.append((left[i - 1], right[j - 1]))
+            i -= 1
+            j -= 1
+        elif before[i - 1, j] >= before[i, j - 1]:
+            i -= 1
+        else:
+            j -= 1
+    return tuple(reversed(matches)), ambiguous
+
+
+def phone_anchors(clips, results, *, radius=.60):
     if len(clips) != 2:
         return '', ()
     ref, dur = (results.get(clip.key, {}) for clip in clips)
@@ -114,13 +162,16 @@ def phone_anchors(clips, results):
     if not left or not right or not ref.get('route') or ref.get('route') != dur.get('route'):
         return '', ()
     origins = tuple(clip.track.offset + clip.frames[0] / clip.track.rate for clip in clips)
-    blocks = SequenceMatcher(None, [p[0] for p in left], [p[0] for p in right], autojunk=False)
-    matches = [(left[i + j], right[k + j]) for i, k, n in blocks.get_matching_blocks() for j in range(n)]
+    left, right = ([(label, origin + start, origin + end) for label, start, end in rows]
+                   for origin, rows in zip(origins, (left, right)))
+    matches, ambiguous = ordered_phone_matches(left, right, radius)
     if len(matches) < max(2, .65 * max(len(left), len(right))):
         return '', ()
-    points = [(a[0], origins[0] + a[1], origins[1] + b[1]) for a, b in matches]
+    if ambiguous:
+        return AMBIGUOUS_PHONES, ()
+    points = [(a[0], a[1], b[1]) for a, b in matches]
     a, b = matches[-1]
-    points.append(('尾', origins[0] + a[2], origins[1] + b[2]))
+    points.append(('尾', a[2], b[2]))
     return ref['route'], tuple(points)
 
 

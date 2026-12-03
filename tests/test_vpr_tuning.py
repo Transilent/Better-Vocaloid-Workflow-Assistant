@@ -426,8 +426,7 @@ class VprTuningTests(unittest.TestCase):
         self.assertFalse(Layout(data).tracks[1].writable)
         with self.assertRaisesRegex(ValueError, '尚未验证'):
             process_project(data, {'track_indices': [1], 'performance_style': 'gentle'})
-        with self.assertRaisesRegex(ValueError, 'VPR'):
-            workflow.project_format('project.vprx')
+        self.assertEqual(workflow.project_format('project.vprx'), 'vprx')
         for name in ('../outside.txt', 'project/SEQUENCE.json'):
             with io.BytesIO() as buffer:
                 with ZipFile(buffer, 'w') as z:

@@ -1,0 +1,634 @@
+"""End-to-end UX & real-material regression suite for 4.0.0-beta.1 user-reported bugs.
+
+Covers all 7 user-reported issues with real Qt mouse gestures and real audio/project fixtures:
+1. Continuous mouse drag on UiSlider across Mixdown tracks (volume & pan), Style Workshop
+   source weights, and binding preservation after drag (switching tracks / external updates).
+2. Mixdown EQ real-time before/after spectrum wiring in MixdownPage -> MixdownEq and live
+   DSP FFT pre/post EQ telemetry on real audio (including solo backing track).
+3. Delivery page cleanup (no tags / AI-declaration clutter) and quick folder/pack shortcuts
+   working both with and without a preparation job.
+4. Style Workshop non-looping batch reference dialog + full-song (>128 notes) automatic
+   phrase window selection + batch import (`addBoardReferences`).
+5. Style Workshop live baseline vs adjusted demonstration curves (`baseline` + `features` + `hasSources`).
+6. Preparation workflow format expansion (all 12 formats including mid/vpr/ufdata/svp/ustx)
+   and safe Core-mode default separator fallback + real-material end-to-end dry-vocal job creation.
+7. Relaxed source-file line ceiling in architecture guards (keeps structural guards intact).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from time import monotonic, sleep
+from unittest.mock import patch
+
+APP = Path(__file__).resolve().parents[1]
+for candidate in (APP / 'src', APP):
+    text = str(candidate)
+    if text not in sys.path:
+        sys.path.insert(0, text)
+
+os.environ.setdefault('VWA_TESTING', '1')
+os.environ.setdefault('BVWA_TESTING', '1')
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from vwa.app import vwa_io
+from vwa.formats.project_io import PROJECT_FORMATS
+from vwa.preparation import preparation_commands as prep_cmd
+
+
+def _has_qt6() -> bool:
+    for candidate in (
+        os.environ.get('VWA_TEST_QT6_ROOT', ''),
+        r'C:\vwa\workspace\preview\vwa\runtime\qt6',
+        str(APP / 'runtime/qt6'),
+    ):
+        if candidate and Path(candidate).is_dir() and candidate not in sys.path:
+            sys.path.insert(0, candidate)
+    try:
+        import PySide6  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _find_golden_wav() -> Path | None:
+    for path in (
+        Path(r'C:\vwa\work\fixtures\golden\hhz-golden.wav'),
+        APP / 'work/fixtures/golden/hhz-golden.wav',
+    ):
+        if path.is_file():
+            return path
+    return None
+
+
+class Beta1PureBackendTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix='vwa-beta1-')).resolve()
+
+    def tearDown(self):
+        vwa_io.safe_rmtree(self._tmp)
+
+    def test_preparation_accepts_all_12_project_formats(self):
+        draft = prep_cmd.PreparationDraft()
+        for fmt in PROJECT_FORMATS:
+            draft = draft.with_export_format('project_formats', fmt, True)
+            self.assertIn(fmt, draft.view['project_formats'])
+        self.assertEqual(set(draft.view['project_formats']), set(PROJECT_FORMATS))
+        self.assertIn('mid', draft.view['project_formats'])
+        self.assertIn('vpr', draft.view['project_formats'])
+        self.assertIn('ufdata', draft.view['project_formats'])
+        prefs = draft.preferences()
+        self.assertEqual(set(prefs['project_formats']), set(PROJECT_FORMATS))
+
+    def test_preparation_core_mode_falls_back_from_uninstalled_roformer(self):
+        with patch('vwa.app.optional_components.status', return_value={'ready': False}):
+            self.assertEqual(prep_cmd.default_separator_model(), 'dual')
+            fake_state = {
+                'quick_preparation': {
+                    'version': 1,
+                    'options': {'project_formats': ['svp', 'mid'], 'target': 'midi'},
+                    'input_mode': 'local',
+                    'separator_model': 'roformer',
+                    'output_directory': str(self._tmp / 'nonexistent_parent' / 'tasks'),
+                    'advanced_expanded': False,
+                }
+            }
+            with patch.object(prep_cmd, 'workspace_state', return_value=fake_state):
+                restored = prep_cmd.restore_draft_settings(prep_cmd.PreparationDraft())
+            self.assertEqual(restored.separator_model, 'dual')
+            self.assertEqual(restored.view['project_formats'], ['svp', 'mid'])
+
+    def test_delivery_build_pack_works_without_preparation_job(self):
+        from threading import Event
+        from vwa.delivery import publication
+
+        cover = self._tmp / 'cover.png'
+        # Minimal valid 2x2 PNG
+        import struct, zlib
+        def chunk(tag, data):
+            return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+        raw = (b'\x00' + bytes((40, 80, 160)) * 2) * 2
+        ihdr = struct.pack('>IIBBBBB', 2, 2, 8, 2, 0, 0, 0)
+        cover.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+        draft = {
+            'platform': 'general',
+            'title': '测试翻唱成品',
+            'description': '原唱：测试\n翻唱：测试',
+            'tags': [],
+            'ai_declaration': False,
+            'last_mp4_path': '',
+            'cover_path': str(cover),
+        }
+        bundle = publication.build_pack('', draft, Event())
+        self.assertTrue(bundle.is_dir())
+        self.assertTrue((bundle / '发布文案.txt').is_file())
+        self.assertTrue((bundle / 'cover.png').is_file())
+        self.assertIn('测试翻唱成品', (bundle / '发布文案.txt').read_text(encoding='utf-8-sig'))
+
+    def test_mixdown_bus_emits_live_before_after_eq_spectrum_on_real_audio(self):
+        golden = _find_golden_wav()
+        if golden is None:
+            self.skipTest('Golden WAV fixture unavailable')
+        ffmpeg = next(
+            (p for p in (APP / 'dependencies/ffmpeg/ffmpeg.exe', Path(r'C:\vwa\workspace\preview\vwa\dependencies\ffmpeg\ffmpeg.exe')) if p.is_file()),
+            None,
+        )
+        if ffmpeg is None:
+            self.skipTest('FFmpeg unavailable')
+        from vwa.mixdown.mixdown_bus import VocalBus
+        from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState, spectrum_from_telemetry
+
+        import shutil
+        vocal_copy = self._tmp / 'vocal.wav'
+        backing_copy = self._tmp / 'backing.wav'
+        shutil.copy2(golden, vocal_copy)
+        shutil.copy2(golden, backing_copy)
+
+        state = MixdownWorkspaceState()
+        state.set_source('vocal-1', vocal_copy)
+        state.set_source('instrumental', backing_copy)
+        state.set_track_band('vocal-1', 2, {'freq_hz': 2500.0, 'gain_db': 8.0, 'q': 1.2, 'enabled': True})
+        req = state.request(self._tmp / 'unused.wav')
+        cache_dir = self._tmp / 'bus-cache'
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        bus = VocalBus(req, cache_dir, ffmpeg=ffmpeg, measure_reverb=False)
+        try:
+            for _ in range(16):
+                bus.render(1024)
+            telemetry = bus._telemetry_records[-1]
+            spec = spectrum_from_telemetry(telemetry)
+            self.assertTrue(len(spec['freqs']) > 16, spec)
+            self.assertEqual(len(spec['before']), len(spec['freqs']))
+            self.assertEqual(len(spec['after']), len(spec['freqs']))
+            diffs = [abs(a - b) for a, b in zip(spec['after'], spec['before'])]
+            self.assertGreater(max(diffs), 0.5, 'Expected audible EQ boost difference between before and after spectra')
+        finally:
+            bus.close()
+
+    def test_style_board_auto_span_handles_full_song_over_128_notes(self):
+        from vwa.formats.ustx_tuning import encode
+        from vwa.tuning import tuning_workflow
+        from vwa.ui.quick_style_board import QuickStyleBoard
+
+        notes = [
+            {'position': i * 240, 'duration': 200, 'tone': 60 + (i % 7), 'lyric': '啦'}
+            for i in range(220)
+        ]
+        doc = {
+            'name': 'LongSong', 'ustx_version': '0.10', 'resolution': 480,
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tempos': [{'position': 0, 'bpm': 120}],
+            'tracks': [{'track_name': 'Lead'}],
+            'voice_parts': [{'track_no': 0, 'position': 0, 'duration': 220 * 240, 'notes': notes}],
+            'wave_parts': [],
+        }
+        path = self._tmp / 'long_song.ustx'
+        path.write_bytes(encode(doc, b''))
+        snap = tuning_workflow.read_source(path)
+        span = QuickStyleBoard._auto_reference_span(snap)
+        self.assertIsNotNone(span)
+        start, end = span
+        self.assertLess(end - start, 120.0)
+        self.assertGreater(end - start, 10.0)
+
+
+@unittest.skipUnless(_has_qt6(), 'PySide6 unavailable')
+class Beta1QuickUiInteractionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtGui import QGuiApplication
+        cls._app = QGuiApplication.instance() or QGuiApplication([])
+        cls._keep_refs = None
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._keep_refs is not None:
+            engine, window, owner, modes = cls._keep_refs
+            cls._keep_refs = None
+            modes.close()
+            owner.close()
+            del window, engine, owner, modes
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix='vwa-beta1-ui-')).resolve()
+
+    def tearDown(self):
+        vwa_io.safe_rmtree(self._tmp)
+
+    def _iter_items(self, root):
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            yield node
+            if hasattr(node, 'childItems'):
+                stack.extend(node.childItems())
+
+    def _find(self, window, name: str):
+        stack = [window.contentItem()]
+        while stack:
+            node = stack.pop()
+            if node is None:
+                continue
+            if node.objectName() == name:
+                return node
+            if hasattr(node, 'childItems'):
+                stack.extend(node.childItems())
+        return None
+
+    def _drag_slider(self, window, slider, steps: int = 8):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtTest import QTest
+
+        left_pad = float(slider.property('leftPadding') or 0)
+        avail_w = float(slider.property('availableWidth') or slider.width())
+        h = float(slider.height())
+        start_local = QPointF(left_pad + avail_w * 0.15, h / 2.0)
+        end_local = QPointF(left_pad + avail_w * 0.85, h / 2.0)
+        start_pt = slider.mapToScene(start_local).toPoint()
+        end_pt = slider.mapToScene(end_local).toPoint()
+
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start_pt)
+        self._app.processEvents()
+        seen = [round(float(slider.property('value')), 3)]
+        for i in range(1, steps + 1):
+            frac = i / steps
+            pt = QPointF(
+                start_pt.x() + (end_pt.x() - start_pt.x()) * frac,
+                start_pt.y(),
+            ).toPoint()
+            QTest.mouseMove(window, pt)
+            self._app.processEvents()
+            seen.append(round(float(slider.property('value')), 3))
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end_pt)
+        self._app.processEvents()
+        return seen
+
+    def test_full_workspace_slider_drag_eq_spectrum_delivery_and_style_workshop(self):
+        from PySide6.QtCore import QUrl
+        from vwa.formats.ustx_tuning import encode
+        from vwa.ui.quick_app import create_workspace
+
+        engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
+        type(self)._keep_refs = (engine, window, owner, modes)
+        if True:
+            # 1. Mixdown: real continuous drag on track volume & pan sliders + binding preserved on track reset
+            owner.navigate('audio_mixdown')
+            for _ in range(8):
+                self._app.processEvents()
+                sleep(0.02)
+            gain_slider = self._find(window, 'mixdownGain_instrumental')
+            pan_slider = self._find(window, 'mixdownPan_instrumental')
+            self.assertIsNotNone(gain_slider)
+            self.assertIsNotNone(pan_slider)
+
+            gain_trace = self._drag_slider(window, gain_slider, steps=8)
+            self.assertGreaterEqual(len(set(gain_trace)), 5, f'Gain slider did not drag continuously: {gain_trace}')
+            self.assertGreater(gain_trace[-1], gain_trace[0], f'Gain did not increase across drag: {gain_trace}')
+
+            pan_trace = self._drag_slider(window, pan_slider, steps=8)
+            self.assertGreaterEqual(len(set(pan_trace)), 5, f'Pan slider did not drag continuously: {pan_trace}')
+            self.assertGreater(pan_trace[-1], pan_trace[0], f'Pan did not increase across drag: {pan_trace}')
+
+            # Verify external controller reset still updates the slider (binding not broken!)
+            owner.mixdown.setTrack('instrumental', 'gain', -6.0)
+            self._app.processEvents()
+            self.assertAlmostEqual(float(gain_slider.property('value')), -6.0, places=1)
+
+            # 2. Mixdown EQ: verify spectrum canvas is wired to controller.spectrum (not hardcoded empty {})
+            eq_item = self._find(window, 'mixdownEq')
+            self.assertIsNotNone(eq_item)
+            owner.mixdown._preview_timer.stop()
+            owner.mixdown._spectrum = {
+                'freqs': [60.0, 250.0, 1000.0, 4000.0, 12000.0],
+                'before': [-40.0, -32.0, -28.0, -34.0, -48.0],
+                'after': [-46.0, -32.0, -25.0, -30.0, -45.0],
+                'source': 'dsp_fft_pre_post_eq',
+            }
+            owner.mixdown.spectrumChanged.emit()
+            self._app.processEvents()
+            self.assertTrue(bool(eq_item.property('hasSpectrum')), 'MixdownEq did not receive live controller.spectrum')
+            self.assertTrue(bool(eq_item.property('showPlotHeader')), 'MixdownEq header/legend should be visible')
+
+            # 3. Delivery page: useless tags / AI declaration removed; quick folder shortcut present
+            owner.navigate('video_mixdown')
+            for _ in range(6):
+                self._app.processEvents()
+                sleep(0.02)
+            self.assertIsNotNone(self._find(window, 'deliveryOpenAssetsFolder'))
+            self.assertIsNotNone(self._find(window, 'deliveryOpenVideoFolder'))
+
+            # 4 & 5. Style Workshop: batch import multiple full-song projects + baseline/features + continuous weight drag
+            owner.navigate('tuning')
+            owner.setTuningTab(1)
+            for _ in range(6):
+                self._app.processEvents()
+                sleep(0.02)
+            self.assertIsNotNone(self._find(window, 'styleBatchImportButton'))
+
+            def _make_ustx(name, pit_val, *, tuned=True):
+                curves = []
+                if tuned:
+                    curves = [
+                        {
+                            'abbr': 'pitd',
+                            'xs': [0, 30, 120, 400, 480, 510, 600, 880],
+                            'ys': [pit_val, pit_val, 0, -15, pit_val, pit_val, 0, -10],
+                        },
+                        {'abbr': 'dyn', 'xs': [0, 200, 420, 480, 700, 900], 'ys': [-20, 15, 30, -15, 10, 25]},
+                    ]
+                doc = {
+                    'name': name, 'ustx_version': '0.10', 'resolution': 480,
+                    'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+                    'tempos': [{'position': 0, 'bpm': 120}],
+                    'tracks': [{'track_name': 'Lead'}],
+                    'voice_parts': [{
+                        'track_no': 0, 'position': 0, 'duration': 2400,
+                        'notes': [
+                            {'position': i * 480, 'duration': 420, 'tone': 60 + i, 'lyric': ly}
+                            for i, ly in enumerate(('春', '风', '微', '光'))
+                        ],
+                        'curves': curves,
+                    }],
+                    'wave_parts': [],
+                }
+                p = self._tmp / f'{name}.ustx'
+                p.write_bytes(encode(doc, b''))
+                return p
+
+            p1 = _make_ustx('ref_a', -45, tuned=True)
+            p2 = _make_ustx('ref_b', -25, tuned=True)
+            p_empty = _make_ustx('ref_empty', 0, tuned=False)
+            board = owner.tuning.styleBoard
+            board.addBoardReferences([
+                {'project': QUrl.fromLocalFile(str(p1)), 'audio': ''},
+                {'project': QUrl.fromLocalFile(str(p2)), 'audio': ''},
+            ])
+            deadline = monotonic() + 15
+            while monotonic() < deadline:
+                self._app.processEvents()
+                if len(board.board['sources']) == 2 and not board.worker.kind:
+                    break
+                sleep(0.02)
+            self.assertEqual(len(board.board['sources']), 2, board.board)
+            self.assertTrue(board.board['hasSources'])
+            self.assertIn('baseline', board.board)
+            self.assertIn('features', board.board)
+            # Real learned 21-point pitch curve & 9-point loudness curve must reflect imported references!
+            learned = board.board.get('learnedCurves') or {}
+            self.assertEqual(len(learned.get('pitch') or []), 21, f'Expected 21-pt learned pitch curve: {learned}')
+            self.assertEqual(len(learned.get('loudness') or []), 9, f'Expected 9-pt learned loudness curve: {learned}')
+            self.assertGreater(max(abs(pt[1]) for pt in learned['pitch']), 5.0, f'Learned pitch curve stayed flat: {learned["pitch"]}')
+            self.assertGreater(max(abs(pt[1]) for pt in learned['loudness']), 0.2, f'Learned loudness curve stayed flat: {learned["loudness"]}')
+            self.assertTrue(all(src.get('hasSignal') for src in board.board['sources']), board.board['sources'])
+            self.assertTrue(all(src.get('summary') for src in board.board['sources']), board.board['sources'])
+
+            # Verify composite 2-note final-effect preview canvas exists and is visible
+            comp_canvas = self._find(window, 'styleCompositePreview')
+            self.assertIsNotNone(comp_canvas, 'Missing 2-note composite preview canvas in Style Workshop')
+            self.assertGreaterEqual(float(comp_canvas.height()), 120.0)
+
+            # Let Qt Quick layout polish the newly created Repeater delegates
+            from PySide6.QtCore import QPointF, Qt
+            from PySide6.QtTest import QTest
+            QTest.qWait(50)
+            self._app.processEvents()
+
+            # Drag source weight slider continuously (delegate must NOT be destroyed mid-drag!)
+            weight_slider = self._find(window, 'styleSourceWeight_0')
+            self.assertIsNotNone(weight_slider)
+            weight_trace = self._drag_slider(window, weight_slider, steps=6)
+            self.assertGreaterEqual(len(set(weight_trace)), 4, f'Weight slider did not drag continuously: {weight_trace}')
+            self.assertGreater(weight_trace[-1], weight_trace[0], f'Weight did not increase across drag: {weight_trace}')
+
+            # Drag Style Workshop onset feature slider continuously and verify baseline stays distinct from features
+            onset_card = self._find(window, 'styleFeature_onset')
+            self.assertIsNotNone(onset_card)
+            onset_slider = next((c for c in self._iter_items(onset_card) if c.property('field') == 'onset'), None)
+            self.assertIsNotNone(onset_slider)
+            onset_trace = self._drag_slider(window, onset_slider, steps=6)
+            self.assertGreaterEqual(len(set(onset_trace)), 4, f'Onset feature slider did not drag continuously: {onset_trace}')
+            self.assertNotAlmostEqual(
+                float(board.board['features']['onset']),
+                float(board.board['baseline']['onset']),
+                places=0,
+            )
+
+            # Importing a new reference must reset stale manual overrides and honestly flag an untuned project
+            board.addBoardReferences([{'project': QUrl.fromLocalFile(str(p_empty)), 'audio': ''}])
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                self._app.processEvents()
+                if len(board.board['sources']) == 3 and not board.worker.kind:
+                    break
+                sleep(0.02)
+            self.assertEqual(len(board.board['sources']), 3)
+            self.assertFalse(bool(board.board['sources'][2].get('hasSignal')), 'Untuned project should report hasSignal=False')
+            self.assertAlmostEqual(
+                float(board.board['features']['onset']),
+                float(board.board['baseline']['onset']),
+                places=1,
+                msg='Importing a new reference should reset stale manual slider overrides to the new baseline',
+            )
+
+            # Standalone dry vocal audio (NO score project!) must work end-to-end in StyleWorkshop UI & backend!
+            import numpy as np
+            import soundfile as sf
+            sr = 24000
+            seg_t = np.arange(int(0.8 * sr)) / sr
+            # Synthesize 3 singing notes (C4 -> E4 -> G4) with onset scoop + 5.5Hz vibrato + amplitude envelope
+            chunks = []
+            for base_midi in (60.0, 64.0, 67.0):
+                scoop = -0.6 * np.exp(-seg_t / 0.06)
+                vib = 0.25 * np.clip((seg_t - 0.25) / 0.1, 0.0, 1.0) * np.sin(2 * np.pi * 5.5 * seg_t)
+                freq = 440.0 * (2.0 ** ((base_midi + scoop + vib - 69.0) / 12.0))
+                phase = 2 * np.pi * np.cumsum(freq) / sr
+                env = np.clip(seg_t / 0.03, 0.0, 1.0) * np.clip((0.8 - seg_t) / 0.05, 0.0, 1.0)
+                tone = (0.55 * np.sin(phase) + 0.22 * np.sin(2 * phase) + 0.1 * np.sin(3 * phase)) * env
+                chunks.append(tone)
+                chunks.append(np.zeros(int(0.12 * sr)))
+            dry_wav = self._tmp / 'standalone_dry_vocal.wav'
+            sf.write(str(dry_wav), np.concatenate(chunks).astype(np.float32), sr)
+
+            # Verify StyleWorkshop.qml pendingPairs keeps standalone audio (never silently drops to [])
+            workshop = self._find(window, 'styleWorkshop')
+            self.assertIsNotNone(workshop)
+            workshop.clearPendingRefs()
+            workshop.addPendingFiles([QUrl.fromLocalFile(str(dry_wav))])
+            self._app.processEvents()
+            pairs = workshop.property('pendingPairs')
+            pairs = pairs.toVariant() if hasattr(pairs, 'toVariant') else list(pairs)
+            self.assertEqual(len(pairs), 1, f'Standalone dry vocal was silently dropped by pendingPairs: {pairs}')
+            self.assertEqual(pairs[0].get('mode'), 'audio', pairs)
+            workshop.clearPendingRefs()
+
+            # The preview must hand off only the selected clip to the system player.
+            with patch('vwa.ui.quick_style_board.QDesktopServices') as desktop:
+                desktop.openUrl.return_value = True
+                board.auditionReferenceSpan(QUrl.fromLocalFile(str(dry_wav)), .25, 1.50)
+                deadline = monotonic() + 10
+                while board.worker.kind and monotonic() < deadline:
+                    self._app.processEvents()
+                    sleep(0.02)
+                desktop.openUrl.assert_called_once()
+                clip = desktop.openUrl.call_args.args[0].toLocalFile()
+                self.assertAlmostEqual(sf.info(clip).duration, 1.25, places=4)
+
+            board.addBoardReferences([{'project': '', 'audio': QUrl.fromLocalFile(str(dry_wav)),
+                                       'audioRange': [.18, 2.64]}])
+            deadline = monotonic() + 20
+            while monotonic() < deadline:
+                self._app.processEvents()
+                if len(board.board['sources']) == 4 and not board.worker.kind:
+                    break
+                sleep(0.02)
+            self.assertEqual(len(board.board['sources']), 4, f'Standalone dry vocal failed to import: {board.board}')
+            self.assertTrue(bool(board.board['sources'][3].get('hasSignal')), board.board['sources'][3])
+            self.assertTrue(board.board['sources'][3]['warning'])
+            self.assertIn('素材取样', board.board['sources'][3]['summary'])
+            before_reopen = board.board['learnedCurves']
+            board.editBoardText('name', 'Round trip')
+            board.saveBoardStyle(False)
+            deadline = monotonic() + 10
+            while board.worker.kind and monotonic() < deadline:
+                self._app.processEvents()
+                sleep(0.02)
+            self.assertIsNotNone(board._board_document, board.board['notice'])
+            document = board._board_document
+            board.newBoardStyle()
+            board.editBoardStyle(document['id'], document['version'])
+            self.assertEqual(board.board['learnedCurves'], before_reopen)
+            self.assertTrue(board.board['sources'][0]['warning'])
+
+            # 6. Bug #1 regression: top-left song capsule opens on-screen & Ctrl+K opens Spotlight
+            song_btn = self._find(window, 'shellSongButton')
+            self.assertIsNotNone(song_btn)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             song_btn.mapToScene(QPointF(song_btn.width() / 2, song_btn.height() / 2)).toPoint())
+            QTest.qWait(80)
+            self._app.processEvents()
+            pop = window.findChild(object, 'shellSongPopover')
+            self.assertIsNotNone(pop)
+            self.assertTrue(bool(pop.property('visible')), 'Clicking top-left song capsule did not open songPopover')
+            px, py = float(pop.property('x')), float(pop.property('y'))
+            pw, ph = float(pop.property('width')), float(pop.property('height'))
+            self.assertGreaterEqual(px, 8.0, f'songPopover opened off-screen left: x={px}')
+            self.assertGreaterEqual(py, 8.0, f'songPopover opened off-screen top: y={py}')
+            self.assertLessEqual(px + pw, float(window.width()), f'songPopover overflowed right: x={px}, w={pw}')
+            self.assertLessEqual(py + ph, float(window.height()), f'songPopover overflowed bottom: y={py}, h={ph}')
+
+            # Ctrl+K must close songPopover and open Spotlight centered on-screen
+            QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+            QTest.qWait(80)
+            self._app.processEvents()
+            spot = window.findChild(object, 'shellSpotlight')
+            self.assertIsNotNone(spot)
+            self.assertFalse(bool(pop.property('visible')), 'Ctrl+K did not close songPopover')
+            self.assertTrue(bool(spot.property('visible')), 'Ctrl+K did not open Spotlight')
+            self.assertGreaterEqual(float(spot.property('x')), 16.0)
+            self.assertGreaterEqual(float(spot.property('y')), 24.0)
+            spot.close()
+            self._app.processEvents()
+
+            # 7. Tuning always-editable + continuous parameter curves:
+            #    Automatic tuning modes are [关闭, 风格与唱腔, 参考模仿]; staying in reference mode
+            #    STILL allows direct pitch drawing and lyric/note edits without any lockout!
+            owner.setTuningTab(0)
+            owner.tuning.chooseProject(QUrl.fromLocalFile(str(p1)))
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                self._app.processEvents()
+                if owner.tuning.project is not None and not owner.tuning.worker.kind:
+                    break
+                sleep(0.02)
+            self.assertIsNotNone(owner.tuning.project)
+            seg = self._find(window, 'tuningStudioModeSegment')
+            self.assertIsNotNone(seg)
+            labels = seg.property('labels')
+            labels = labels.toVariant() if hasattr(labels, 'toVariant') else list(labels)
+            self.assertEqual(labels, ['关闭', '风格与唱腔', '参考模仿'], f'Unexpected tuning mode labels: {labels}')
+            owner.tuning.setStudioModeKey('reference')
+            self._app.processEvents()
+            self.assertEqual(owner.tuning.studioModeKey, 'reference')
+            # Activating draw tool or editing a note must work directly WHILE staying in reference mode!
+            owner.tuning.setPitchTool('draw')
+            self._app.processEvents()
+            self.assertEqual(owner.tuning.studioModeKey, 'reference')
+            self.assertEqual(owner.tuning.view.get('pitchTool'), 'draw')
+            first_note_id = owner.tuning.notes[0]['id']
+            self.assertTrue(owner.tuning.editNoteLyric(first_note_id, '夏'), 'Editing lyric in reference mode must succeed')
+            self.assertEqual(owner.tuning.studioModeKey, 'reference', 'Editing lyric must NOT forcibly exit reference mode')
+            # Undo in reference mode must NOT trigger legacy PRESERVE_FOR_EDIT error!
+            owner.tuning.undoRegions()
+            self._app.processEvents()
+            self.assertNotEqual(owner.tuning.state, 'failed', f'Undo in reference mode failed: {owner.tuning.message}')
+
+            # Verify Tuning style box-select tool, full-song apply, same-track conflict overwrite, region editor & autosave!
+            self.assertIsNotNone(self._find(window, 'tuningStyleTool'))
+            self.assertIsNotNone(self._find(window, 'tuningAutoApplyToggle'))
+            self.assertIsNotNone(self._find(window, 'tuningAutoSaveStatus'))
+            self.assertFalse(bool(owner.tuning.view.get('supportsTension')), 'USTX should report supportsTension=False')
+            owner.tuning.setStudioModeKey('style')
+            owner.tuning.applyStudioStyle('sad')
+            owner.tuning.setBrushValue('', 'technique', 'chinese_opera')
+            self.assertEqual(owner.tuning.view['styleBrush']['technique'], 'chinese_opera')
+            self.assertIsNotNone(self._find(window, 'tuningTechniqueCombo'))
+            self.assertTrue(owner.tuning.applyStyleToSong(), f'applyStyleToSong failed: {owner.tuning.message}')
+            self.assertEqual(len(owner.tuning.regions), 1)
+            self.assertFalse(owner.tuning.view['selectedRegion'])
+            owner.tuning.setBrushValue('', 'technique', 'none')
+            self.assertTrue(owner.tuning.applyStyleToSong())
+            self.assertEqual(owner.tuning._studio_options()['style_regions'][0].get('technique', 'none'), 'none')
+            # Switch to style box-select tool & drag a sub-range with a different style -> must overwrite & split cleanly!
+            owner.tuning.setPitchTool('style')
+            self._app.processEvents()
+            self.assertTrue(bool(owner.tuning.view.get('styleTool')))
+            self.assertFalse(bool(owner.tuning.view.get('noteTool')))
+            owner.tuning.applyStudioStyle('bold')
+            owner.tuning.setAutoApplySelection(True)
+            owner.tuning.finishTimelineSelection(0.45, 1.35)
+            self._app.processEvents()
+            self.assertGreaterEqual(len(owner.tuning.regions), 2, f'Expected box-select to split/overwrite region: {owner.tuning.regions}')
+            # Selected region inspector must reflect the active region and support live style/strength updates!
+            reg_info = owner.tuning.view.get('selectedRegionInfo') or {}
+            self.assertTrue(bool(reg_info.get('id')), f'Expected selectedRegionInfo after box-select: {owner.tuning.view}')
+            self.assertTrue(owner.tuning.applyStyleToRegion(reg_info['id'], 'gentle'))
+            owner.tuning.saveDraftRevision()
+            self._app.processEvents()
+            self.assertTrue(bool(owner.tuning.view.get('draftSavedAt')), 'saveDraftRevision should populate draftSavedAt')
+
+            # Verify parameter lane draws continuous curves (never regresses to scatter dots anchorsOnly=true)
+            lane_qml = (APP / 'src/quick_ui/TuningParameterLane.qml').read_text(encoding='utf-8')
+            self.assertNotIn('!!row.anchors && lane.tool !== "nodes"', lane_qml)
+
+            # 8. Bug #5 regression: shellActivityIsland must never render as an empty 24x36 ghost pill
+            island = self._find(window, 'shellActivityIsland')
+            self.assertIsNotNone(island)
+            if bool(island.property('visible')):
+                self.assertGreaterEqual(float(island.width()), 80.0, f'Ghost empty activity island detected: w={island.width()}, h={island.height()}')
+
+            # 9. Safe save & flush entrypoint present and callable
+            self.assertIsNotNone(self._find(window, 'shellSafeExitButton'))
+            self.assertTrue(owner.saveAllAndFlush())
+
+            # 10. Next-launch pending update banner renders cleanly when a verified pending plan is recovered
+            owner.support.state.update_plan = self._tmp / 'fake-plan.json'
+            owner.support.state.pending_version = '4.0.1'
+            owner.support.state.restart_pending = True
+            owner.support.state.recovered_pending = True
+            owner.support.state.pending_banner_dismissed = False
+            owner.support.startupChanged.emit()
+            self._app.processEvents()
+            banner = self._find(window, 'shellPendingUpdateBanner')
+            self.assertIsNotNone(banner)
+            self.assertTrue(bool(banner.property('visible')), 'Next-launch pending update banner should be visible')
+            owner.support.dismissPendingBanner()
+            self._app.processEvents()
+            self.assertFalse(bool(banner.property('visible')), 'Dismissing pending update banner should hide it')
+
+
+if __name__ == '__main__':
+    unittest.main()

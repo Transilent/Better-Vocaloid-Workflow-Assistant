@@ -321,7 +321,7 @@ def _role(name):
     if name == '发布简介草稿.txt': return 'description_draft'
     suffix = Path(name).suffix.lower()
     if suffix in ('.mid', '.midi'): return 'midi'
-    if suffix in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.ufdata'): return 'editor_project'
+    if suffix in ('.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'): return 'editor_project'
     if name.endswith('.pitch.npz'): return 'absolute_pitch'
     if suffix in ('.wav', '.mp3', '.flac', '.ogg'): return 'audio'
     if suffix in ('.srt', '.ass', '.lrc'): return 'subtitles'
@@ -404,6 +404,8 @@ def index_export(job, item, *, replace=False):
 
 
 def _project_audio_paths(path):
+    if path.suffix.lower() == '.vprx':
+        return []  # Backing tracks are embedded in the project archive.
     if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
     base = path.parent
     if path.suffix.lower() == '.svp':
@@ -627,7 +629,7 @@ def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=N
             if not any(track.get('mainGroup', {}).get('notes') for track in value.get('tracks', [])
                        if not track.get('mainRef', {}).get('isInstrumental')):
                 raise ContractError('工程中没有演唱音符。')
-        elif path.suffix.lower() in ('.vpr', '.vsqx', '.acep', '.ufdata'):
+        elif path.suffix.lower() in ('.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'):
             from vwa.formats.project_io import inspect_project
             if not any(row['note_count'] for row in inspect_project(path)['tracks'] if not row['instrumental']):
                 raise ContractError('工程中没有音符。')

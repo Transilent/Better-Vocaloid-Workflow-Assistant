@@ -158,7 +158,7 @@ Dialog {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "zip"
         nameFilters: [dialog.tr("ZIP 压缩包 (*.zip)")]
-        onAccepted: dialog.controller.exportDiagnosticsBundle(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => dialog.controller.exportDiagnosticsBundle(f)) }
     }
     onOpened: closeButton.forceActiveFocus()
 }

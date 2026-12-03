@@ -140,8 +140,14 @@ def write_minidump(target_path: str | Path, exception_pointers: int | None = Non
         return False
 
 
-def enable_crash_capture(root=ROOT, *, install_seh: bool = True) -> dict[str, Any]:
-    """Enable faulthandler + Windows SEH MiniDump capture into cache/diagnostics/."""
+def enable_crash_capture(root=ROOT, *, install_seh: bool = True, enable_faulthandler: bool | None = None) -> dict[str, Any]:
+    """Enable crash capture into cache/diagnostics/.
+
+    On Windows, Python 3.12's faulthandler registers a Vectored Exception Handler
+    that intercepts handled first-chance COM exceptions (0x80010012 / 0x80010108)
+    from native IFileOpenDialog and can fault inside _Py_DumpTracebackThreads
+    (0xc0000005). Default it off on Windows unless explicitly requested.
+    """
     global _TRACEBACK_STREAM, _SEH_FILTER_REF, _ACTIVE_DUMP_DIR
 
     root = Path(root).resolve()
@@ -151,18 +157,20 @@ def enable_crash_capture(root=ROOT, *, install_seh: bool = True) -> dict[str, An
     prune_old_dumps(dump_dir, keep=MAX_DUMPS)
     _ACTIVE_DUMP_DIR = dump_dir
 
+    use_faulthandler = (os.name != "nt") if enable_faulthandler is None else bool(enable_faulthandler)
     faulthandler_ok = False
-    try:
-        if _TRACEBACK_STREAM is not None:
-            try:
-                _TRACEBACK_STREAM.close()
-            except OSError:
-                pass
-        _TRACEBACK_STREAM = tb_path.open("a", encoding="utf-8", errors="replace")
-        faulthandler.enable(file=_TRACEBACK_STREAM, all_threads=True)
-        faulthandler_ok = True
-    except (OSError, RuntimeError, ValueError):
-        faulthandler_ok = False
+    if use_faulthandler:
+        try:
+            if _TRACEBACK_STREAM is not None:
+                try:
+                    _TRACEBACK_STREAM.close()
+                except OSError:
+                    pass
+            _TRACEBACK_STREAM = tb_path.open("a", encoding="utf-8", errors="replace")
+            faulthandler.enable(file=_TRACEBACK_STREAM, all_threads=True)
+            faulthandler_ok = True
+        except (OSError, RuntimeError, ValueError):
+            faulthandler_ok = False
 
     seh_ok = False
     if install_seh and os.name == "nt":

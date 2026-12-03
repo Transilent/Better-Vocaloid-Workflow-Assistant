@@ -8,16 +8,16 @@ from vwa.tuning.tuning_native import at_path, native_group_path
 
 
 REFERENCE_CONTROLS = ('dynamics', 'tension', 'breathiness', 'voicing')
-NATIVE_REFERENCE_FORMATS = frozenset(('vpr', 'vsqx', 'ustx', 'acep'))
+NATIVE_REFERENCE_FORMATS = frozenset(('vpr', 'vprx', 'vsqx', 'ustx', 'acep'))
 RETAINED_FORMATS = NATIVE_REFERENCE_FORMATS | {'ufdata', 'svp'}
 NO_CALIBRATION = '旧试音设置已停用。请选择保留原表现，或重新选择参考音频。'
 NO_REFERENCE = 'UFData 仅保存音高曲线，无法写入参考力度或音色。'
 NO_REFERENCE_CONTROLS = '所选工程格式无法写入此参考参数。请选择可用的参考通道。'
-NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
+NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
 NATIVE_TIMBRE = {'vpr': ('breathiness',), 'vsqx': ('breathiness',),
                  'acep': ('tension', 'breathiness')}
 RETAINED_CHANNELS = {
-    'vpr': ('dynamics',), 'vsqx': ('dynamics', 'breathiness'), 'ustx': ('dyn',),
+    'vpr': ('dynamics',), 'vprx': ('dynamics',), 'vsqx': ('dynamics', 'breathiness'), 'ustx': ('dyn',),
     'acep': ('energy', 'tension', 'breathiness', 'falsetto'), 'ufdata': ('pitch',),
 }
 
@@ -79,7 +79,7 @@ def _part_data(data, format, part):
 
 def _curve(data, format, part, name):
     raw = _part_data(data, format, part)
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import _curve as controller
         index, value = controller(raw, name)
         return index, value, 'vpr_invalid_controller_preserved' if value is None else ''
@@ -97,7 +97,7 @@ def _curve(data, format, part, name):
 
 def _put(data, format, part, name, index, curve):
     dest = _part_data(data, format, part)
-    if format in ('vpr', 'vsqx', 'ustx'):
+    if format in ('vpr', 'vprx', 'vsqx', 'ustx'):
         key = 'curves' if format == 'ustx' else 'controllers'
         if dest.get(key) is None:
             dest[key] = []
@@ -139,7 +139,7 @@ def _reference_automation(points, intervals, clock, offset):
 
 
 def _audio_delta(data, format, part, clock, parameter, original, rendered):
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import _add_delta
         return _add_delta(part, _part_data(data, format, part), parameter, original, rendered, saturate=True)
     if format == 'ustx':
@@ -248,7 +248,7 @@ def _part_signature(part, step):
 
 
 def _populated(format, raw):
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         return bool(raw['events'])
     if format == 'ustx':
         return bool(raw['xs'])
@@ -258,7 +258,7 @@ def _populated(format, raw):
 
 
 def _retained_curve(format, name, current, prior):
-    if format in ('vpr', 'vsqx'):
+    if format in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import CONTROLLERS, MAX_EVENTS
         from vwa.formats.vocaloid_pitch import step_values
         # Preserve destination XML/controller anchors and their metadata. Old

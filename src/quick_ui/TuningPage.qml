@@ -15,6 +15,7 @@ Rectangle {
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
     readonly property var note: view.selectedNote || ({})
+    readonly property var regionInfo: view.selectedRegionInfo || ({})
     readonly property bool hasProject: !!view.source
     readonly property bool marked: view.end > view.start
     readonly property var songFiles: {
@@ -23,7 +24,7 @@ Rectangle {
             for (const file of group.files || []) files.push(file)
         return files
     }
-    readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vsqx|acep|ufdata)$/i.test(row.name))
+    readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vprx|vsqx|acep|ufdata)$/i.test(row.name))
     readonly property var vocal: songFiles.find(row => /^(lead|vocals)\.(wav|flac|mp3)$/i.test(row.name))
     readonly property int tab: studio.tuningTab
     property bool tracksExpanded: true
@@ -42,7 +43,16 @@ Rectangle {
     onDraftReviewChanged: Qt.callLater(showDraftReview)
     onVisibleChanged: Qt.callLater(showDraftReview)
     onTabChanged: Qt.callLater(showDraftReview)
-    property bool referenceMode: view.expressionMode === "reference"
+    readonly property string studioModeKey: controller.studioModeKey || "preserve"
+    property bool referenceMode: studioModeKey === "reference"
+    readonly property bool preserveMode: studioModeKey === "preserve"
+    readonly property bool styleMode: studioModeKey === "style"
+    readonly property var styleChoices: controller.styles.concat(controller.studioStyles)
+    readonly property var brush: view.styleBrush || ({})
+    readonly property bool hasBrush: controller.studioStyle !== "none" || (brush.technique || "none") !== "none"
+    readonly property var styleTargets: (view.selectedTracks || []).length ? view.selectedTracks : [view.activeTrack]
+    readonly property bool hasTargetRegions: controller.regions.some(row => styleTargets.includes(row.trackId))
+    readonly property int selectedTrackCount: (view.selectedTracks || []).length
     color: theme.pageBackground ?? theme.bgBase
     clip: true
     Component.onCompleted: controller.activateStudio()
@@ -65,6 +75,7 @@ Rectangle {
     function tool(mode) {
         laneTool = mode
         if (mode === "note") controller.setNoteTool(true)
+        else if (mode === "style") controller.setPitchTool("style")
         else if (laneChannel === 0) controller.setPitchTool(mode)
         roll.forceActiveFocus()
     }
@@ -96,6 +107,44 @@ Rectangle {
     }
     component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
     component Field: UiTextField { theme: page.theme; Layout.fillWidth: true }
+    component TechniqueChoice: UiComboBox {
+        property string regionId: ""
+        theme: page.theme
+        Layout.fillWidth: true
+        enabled: page.hasProject && !page.view.busy
+        fieldLabel: page.t("唱腔")
+        textRole: "label"; valueRole: "id"
+        model: page.controller.techniques
+        currentIndex: model.findIndex(row => row.id === (page.brush.technique || "none"))
+        onActivated: index => page.controller.setBrushValue(regionId, "technique", valueAt(index))
+    }
+    component TechniqueDetails: ColumnLayout {
+        id: fields
+        property bool regionEditor: false
+        property string regionId: ""
+        Layout.fillWidth: true
+        spacing: 0
+        visible: (page.brush.technique || "none") !== "none"
+        UiSlider {
+            objectName: fields.regionEditor ? "tuningRegionTechniqueStrength" : "tuningTechniqueStrength"
+            Layout.fillWidth: true
+            theme: page.theme; compact: true
+            enabled: !page.view.busy
+            fieldLabel: page.t("唱腔强度")
+            from: 0; to: 1; stepSize: .01; resetValue: .6
+            value: page.brush.technique_strength ?? .6
+            valueText: Math.round(value * 100) + "%"
+            onMoved: page.controller.setBrushValue(fields.regionId, "technique_strength", value)
+        }
+        UiCheckBox {
+            objectName: fields.regionEditor ? "tuningRegionTechniquePitch" : "tuningTechniquePitch"
+            theme: page.theme
+            enabled: !page.view.busy
+            text: page.t("唱腔音高")
+            checked: !!page.brush.technique_pitch
+            onToggled: page.controller.setBrushValue(fields.regionId, "technique_pitch", checked)
+        }
+    }
 
     Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
     Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
@@ -175,12 +224,32 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                Tool {
+                    objectName: "tuningAutoSaveStatus"
+                    visible: page.tab === 0 && page.hasProject
+                    enabled: !!page.view.canSaveDraftRevision
+                    leadingGlyph: "save"
+                    text: page.view.draftDirty
+                        ? page.t("未保存草稿")
+                        : (page.view.draftSavedAt
+                            ? page.t("已自动保存 · {0}").replace("{0}", page.view.draftSavedAt)
+                            : page.t("自动保存已开启"))
+                    helpText: page.t("编辑会自动防抖保存草稿；点击可立即保存当前进度。")
+                    onClicked: page.controller.saveDraftRevision()
+                }
                 Button {
                     visible: page.tab === 0
                     enabled: page.hasProject && !page.view.busy
                     leadingGlyph: "external"
                     text: page.t("在外部打开")
                     onClicked: page.controller.openInEditor()
+                }
+                Tool {
+                    objectName: "tuningOpenExportFolder"
+                    visible: page.tab === 0 && !!page.controller.lastExportPath
+                    glyph: "folder"
+                    text: page.t("打开导出目录")
+                    onClicked: page.controller.openLastExportFolder()
                 }
                 Button {
                     objectName: "tuningExport"
@@ -214,6 +283,34 @@ Rectangle {
             Layout.fillWidth: true; Layout.margins: 8
             Caption { Layout.fillWidth: true; text: page.t("检测到外部软件已保存改动") }
             Button { text: page.t("刷新同步"); onClicked: page.controller.syncExternal() }
+        }
+        Rectangle {
+            objectName: "tuningDraftConflictBanner"
+            visible: page.tab === 0 && !!page.view.draftConflict
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? conflictRow.implicitHeight + 14 : 0
+            color: page.theme.bgRaised
+            RowLayout {
+                id: conflictRow
+                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
+                UiStatusDot { theme: page.theme; state: "warning" }
+                Caption {
+                    Layout.fillWidth: true; color: page.theme.text; wrapMode: Text.Wrap
+                    text: page.t("草稿与磁盘版本发生冲突：") + String(page.view.draftConflict || "")
+                }
+                Button {
+                    text: page.t("载入磁盘最新草稿")
+                    enabled: !!page.view.canReloadDraft
+                    onClicked: page.controller.reloadLatestDraft()
+                }
+                Button {
+                    primary: true
+                    text: page.t("覆盖保存当前编辑")
+                    enabled: !!page.view.canSaveDraftRevision
+                    onClicked: page.controller.saveDraftRevision()
+                }
+            }
+            UiDivider { theme: page.theme; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
         }
 
         RowLayout {
@@ -370,9 +467,28 @@ Rectangle {
                             glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
                             onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
                         }
-                        Tool { objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针", "tuning_select", ["V"]); selected: page.view.noteTool; onClicked: page.tool("note") }
-                        Tool { text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
-                        Tool { text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                        Tool { objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
+                        Tool { objectName: "tuningStyleTool"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
+                        Tool { objectName: "tuningDrawTool"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                        Tool { objectName: "tuningEraseTool"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                        Tool {
+                            objectName: "tuningAutoApplyToggle"
+                            visible: page.hasProject
+                            text: page.t("拖选即应用")
+                            helpText: page.t("开启后，在「框选风格」模式下拖出时间区间会立即生成局部风格片段并自动覆盖重叠部分。")
+                            selected: !!page.view.autoApplySelection
+                            enabled: !page.view.busy
+                            onClicked: page.controller.setAutoApplySelection(!page.view.autoApplySelection)
+                        }
+                        Tool {
+                            objectName: "tuningTrackModeToggle"
+                            visible: page.hasProject && page.tracks.length > 1
+                            text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
+                            helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
+                            selected: page.view.mode === "multi"
+                            enabled: !page.view.busy
+                            onClicked: page.controller.setMode(page.view.mode === "multi" ? "single" : "multi")
+                        }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
                             text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
@@ -442,16 +558,16 @@ Rectangle {
                         compact: width < 640
                         inspectionTime: parameters.visible && page.laneChannel === 0 ? parameters.inspectionTime : NaN
                     }
-                    UiEmptyState {
-                        anchors.centerIn: parent; width: Math.min(360, parent.width - 20)
-                        visible: !page.hasProject
-                        theme: page.theme
-                        glyph: "nav_tuning"
-                        title: page.t("打开虚拟歌手工程")
-                        detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
-                            : page.t("拖入本地工程，或从当前歌曲挑一个工程继续编辑。")
-                        actionText: page.t("选择工程文件…")
-                        onTriggered: projectPicker.open()
+                    UiCard {
+                        anchors.centerIn: parent; width: Math.min(440, parent.width - 32)
+                        height: tuningEmpty.implicitHeight + 48; visible: !page.hasProject; theme: page.theme
+                        UiEmptyState {
+                            id: tuningEmpty; anchors.centerIn: parent; width: parent.width - 40
+                            theme: page.theme; glyph: "nav_tuning"; title: page.t("打开虚拟歌手工程")
+                            detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
+                                : page.t("拖入本地工程，或从当前歌曲挑一个工程继续编辑。")
+                            actionText: page.t("选择工程文件…"); onTriggered: projectPicker.open()
+                        }
                     }
                     DropArea {
                         id: projectDrop
@@ -518,6 +634,12 @@ Rectangle {
                         theme: page.theme; controller: page.controller; roll: roll; view: page.view
                         studioMode: true
                     }
+                    Caption {
+                        objectName: "tuningPitchLayers"
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                        visible: page.laneChannel === 0
+                        text: page.t("音高从原曲线起算，片段覆盖全曲风格，手绘优先。"); wrapMode: Text.Wrap
+                    }
                     Canvas {
                         id: expressionLane
                         objectName: "tuningExpressionLane"
@@ -582,7 +704,7 @@ Rectangle {
             ScrollView {
                 id: inspector
                 objectName: "tuningInspectorPanel"
-                Layout.preferredWidth: page.width < 740 ? 220 : 276
+                Layout.preferredWidth: page.width < 740 ? 220 : 304
                 Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
                 Layout.fillHeight: true
                 contentWidth: availableWidth
@@ -596,10 +718,11 @@ Rectangle {
                         visible: !!page.note.id
                         title: page.t("音符属性")
                         Button {
+                            objectName: "tuningNoteBackToStyle"
                             Layout.fillWidth: true
                             quiet: true; leadingGlyph: "arrow_left"
                             text: page.t("返回整体调音")
-                            onClicked: roll.clearSelection()
+                            onClicked: roll.clearSelection(true)
                         }
                         Caption {
                             Layout.fillWidth: true
@@ -628,18 +751,19 @@ Rectangle {
                             text: page.t("发音只读") + (page.note.pronunciation ? " · " + page.note.pronunciation : "")
                         }
                         Repeater {
-                            model: page.note.details || []
+                            model: (page.note.details || []).length
                             delegate: UiSlider {
-                                required property var modelData
+                                required property int index
+                                readonly property var entry: (page.note.details || [])[index] || ({})
                                 Layout.fillWidth: true
                                 theme: page.theme; compact: true
-                                fieldLabel: page.t(modelData.label)
-                                from: modelData.minimum; to: modelData.maximum
-                                value: modelData.value
-                                resetValue: modelData.default !== undefined ? modelData.default : modelData.value
-                                stepSize: modelData.decimals ? .1 : 1
-                                valueText: value.toFixed(modelData.decimals) + modelData.unit
-                                onMoved: page.controller.editNoteDetail(page.note.id, modelData.key, value)
+                                fieldLabel: page.t(entry.label || "")
+                                from: entry.minimum ?? 0; to: entry.maximum ?? 1
+                                value: entry.value ?? 0
+                                resetValue: entry.default !== undefined ? entry.default : (entry.value ?? 0)
+                                stepSize: entry.decimals ? .1 : 1
+                                valueText: value.toFixed(entry.decimals || 0) + (entry.unit || "")
+                                onMoved: if (entry.key) page.controller.editNoteDetail(page.note.id, entry.key, value)
                             }
                         }
                         Button {
@@ -650,14 +774,80 @@ Rectangle {
                         }
                     }
                     Section {
-                        visible: !page.note.id
-                        title: page.t("应用调音")
+                        objectName: "tuningRegionInspector"
+                        visible: !page.note.id && !!page.regionInfo.id
+                        title: page.t("选中局部片段")
+                        Button {
+                            Layout.fillWidth: true
+                            quiet: true; leadingGlyph: "arrow_left"
+                            text: page.t("返回整体调音")
+                            onClicked: roll.clearSelection(true)
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: String(page.regionInfo.trackName || "") + " · "
+                                + Number(page.regionInfo.start || 0).toFixed(2) + "–"
+                                + Number(page.regionInfo.end || 0).toFixed(2) + " s"
+                        }
+                        Caption { text: page.t("风格") }
+                        UiComboBox {
+                            objectName: "tuningRegionStyleCombo"
+                            theme: page.theme; Layout.fillWidth: true
+                            enabled: !page.view.busy
+                            fieldLabel: page.t("风格")
+                            textRole: "label"; valueRole: "id"; model: page.styleChoices
+                            currentIndex: model.findIndex(row => row.id === (page.regionInfo.styleId || "none"))
+                            displayText: currentText || page.regionInfo.label || ""
+                            onActivated: index => page.controller.applyStyleToRegion(page.regionInfo.id, valueAt(index))
+                        }
+                        Caption { text: page.t("唱腔") }
+                        TechniqueChoice { objectName: "tuningRegionTechniqueCombo"; regionId: page.regionInfo.id || "" }
+                        TechniqueDetails { regionEditor: true; regionId: page.regionInfo.id || "" }
+                        UiSlider {
+                            objectName: "tuningRegionStrengthSlider"
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            enabled: !page.view.busy
+                            visible: page.regionInfo.styleId !== "none"
+                            fieldLabel: page.t("风格强度")
+                            from: 0; to: 1; stepSize: .01; resetValue: .6
+                            value: typeof page.regionInfo.strength === "number" ? page.regionInfo.strength : .6
+                            valueText: Math.round(value * 100) + "%"
+                            onMoved: page.controller.setBrushValue(page.regionInfo.id, "strength", value)
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 6
+                            Button {
+                                Layout.fillWidth: true
+                                enabled: !page.view.busy
+                                text: page.t("套用当前笔刷")
+                                helpText: page.t("用右侧整体设置的唱腔风格和强度覆写该片段。")
+                                onClicked: page.controller.updateRegion(page.regionInfo.id)
+                            }
+                            Button {
+                                quiet: true
+                                enabled: !page.view.busy
+                                text: page.t("删除片段")
+                                onClicked: page.controller.removeSelectedRegion()
+                            }
+                        }
+                    }
+                    Section {
+                        visible: !page.note.id && !page.regionInfo.id
+                        title: page.t("自动调音")
                         UiSegmentedControl {
+                            objectName: "tuningStudioModeSegment"
                             theme: page.theme; Layout.fillWidth: true
                             enabled: page.hasProject && !page.view.busy
-                            labels: [page.t("参考模仿"), page.t("唱腔风格")]
-                            currentIndex: page.referenceMode ? 0 : 1
-                            onActivated: index => page.controller.setStudioMode(index === 0)
+                            labels: [page.t("关闭"), page.t("风格与唱腔"), page.t("参考模仿")]
+                            currentIndex: page.preserveMode ? 0 : (page.styleMode ? 1 : 2)
+                            onActivated: index => page.controller.setStudioModeKey(["preserve", "style", "reference"][index])
+                        }
+                        Caption {
+                            visible: page.referenceMode
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: page.t("参考模仿叠加在最新音符上，模仿后仍可直接改谱或手绘微调。")
                         }
                         Button {
                             visible: page.referenceMode && !page.controller.studioReference
@@ -665,47 +855,113 @@ Rectangle {
                             text: page.t("点此载入参考原唱")
                             onClicked: referencePicker.open()
                         }
+                        Caption { visible: !page.referenceMode; text: page.t("风格") }
                         UiComboBox {
+                            objectName: "tuningStyleCombo"
                             theme: page.theme; Layout.fillWidth: true
                             visible: !page.referenceMode
                             enabled: page.hasProject && !page.view.busy
-                            textRole: "label"; valueRole: "id"
-                            model: page.controller.styles.concat(page.controller.studioStyles)
-                            currentIndex: Math.max(0, model.findIndex(row => row.id === page.controller.studioStyle))
-                            onActivated: page.controller.applyStudioStyle(currentValue)
+                            fieldLabel: page.t("风格")
+                            textRole: "label"; valueRole: "id"; model: page.styleChoices
+                            currentIndex: model.findIndex(row => row.id === page.controller.studioStyle)
+                            displayText: currentText || page.brush.recipeName || page.t(page.controller.studioStyle)
+                            onActivated: index => page.controller.applyStudioStyle(valueAt(index))
+                        }
+                        Caption { visible: !page.referenceMode; text: page.t("唱腔") }
+                        TechniqueChoice { objectName: "tuningTechniqueCombo"; visible: !page.referenceMode }
+                        Caption {
+                            objectName: "tuningStyleScope"
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            visible: page.hasProject && !page.referenceMode
+                            text: page.t("全曲 · {0} 条演唱轨").replace("{0}", page.styleTargets.filter(Boolean).length)
+                                + (page.marked ? "\n" + page.t("选区 · {0} 条演唱轨 · {1}–{2} s")
+                                    .replace("{0}", page.selectedTrackCount)
+                                    .replace("{1}", page.view.start.toFixed(2)).replace("{2}", page.view.end.toFixed(2)) : "")
+                        }
+                        RowLayout {
+                            visible: !page.referenceMode
+                            Layout.fillWidth: true; spacing: 6
+                            Button {
+                                objectName: "tuningApplyStyleSong"
+                                Layout.fillWidth: true
+                                primary: true
+                                enabled: page.hasProject && !page.view.busy && (page.hasBrush || page.hasTargetRegions)
+                                text: page.hasBrush ? page.t("应用到全曲") : page.t("清除所选轨风格")
+                                helpText: page.hasBrush
+                                    ? page.t("替换所选演唱轨的全曲风格和唱腔，包括已有片段。可以撤销。")
+                                    : page.t("移除所选演唱轨的风格片段。可以撤销。")
+                                onClicked: page.controller.applyStyleToSong()
+                            }
+                            Button {
+                                objectName: "tuningApplyStyleSelection"
+                                Layout.fillWidth: true
+                                enabled: page.hasProject && page.hasBrush && page.marked && page.selectedTrackCount > 0 && !page.view.busy
+                                text: page.t("应用到选区")
+                                helpText: page.t("只对当前选中时间段生成片段，同轨重叠自动覆盖。")
+                                onClicked: page.controller.addRegion()
+                            }
+                        }
+                        TechniqueDetails { visible: !page.referenceMode && (page.brush.technique || "none") !== "none" }
+                        Caption {
+                            visible: !page.referenceMode && page.hasTargetRegions
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: page.t("已有片段按时间轴设置。点击片段可单独调整。")
+                        }
+                        Caption {
+                            visible: page.styleMode
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: page.t("提示：切到工具栏「框选风格」在卷帘拖选区间，即可分段套用风格并自动覆盖重叠片段。")
                         }
                         Button {
-                            visible: !page.referenceMode
+                            visible: page.styleMode
                             Layout.fillWidth: true
                             quiet: true; trailingGlyph: "arrow_right"
                             text: page.t("去风格工坊微调")
                             onClicked: page.studio.setTuningTab(1)
                         }
                         Repeater {
-                            model: [{key:"strength", label:"总体强度", reset:.6}, {key:"loudness", label:"动态力度", reset:.6},
+                            model: [{key:"strength", label:"风格强度", reset:.6}, {key:"loudness", label:"动态力度", reset:.6},
                                     {key:"tension", label:"张力", reset:1}, {key:"breathiness", label:"气声", reset:1}]
                             delegate: UiSlider {
                                 required property var modelData
+                                readonly property bool supported: modelData.key === "tension"
+                                    ? !!page.view.supportsTension
+                                    : (modelData.key === "breathiness" ? !!page.view.supportsBreathiness : true)
+                                visible: !page.preserveMode && (modelData.key !== "strength" || page.controller.studioStyle !== "none")
                                 Layout.fillWidth: true
                                 theme: page.theme
-                                enabled: page.hasProject && !page.view.busy
+                                enabled: page.hasProject && !page.view.busy && supported
                                 fieldLabel: page.t(modelData.label)
                                 from: 0; to: 1; stepSize: .01; resetValue: modelData.reset
                                 value: page.controller.studioAmounts[modelData.key]
-                                valueText: Math.round(value * 100) + "%"
+                                valueText: supported ? (Math.round(value * 100) + "%") : page.t("格式不支持")
                                 onMoved: page.controller.setStudioAmount(modelData.key, value)
                             }
+                        }
+                        Caption {
+                            visible: !page.preserveMode && page.hasProject && (!page.view.supportsTension || !page.view.supportsBreathiness)
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: page.t("当前工程格式仅支持音高与力度参数，张力/气声已自动停用。")
                         }
                     }
                     Section {
                         visible: !page.note.id && page.hasProject
                         title: page.t("局部片段") + " (" + page.controller.regions.length + ")"
-                        expanded: false
-                        Button {
-                            Layout.fillWidth: true; enabled: page.marked && !page.view.busy
-                            leadingGlyph: "plus"; quiet: true
-                            text: page.t("把当前选区设为局部片段")
-                            onClicked: page.controller.addRegion()
+                        expanded: page.controller.regions.length > 0
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 6
+                            Button {
+                                Layout.fillWidth: true; enabled: page.marked && !page.view.busy
+                                leadingGlyph: "plus"; quiet: true
+                                text: page.t("当前选区设为片段")
+                                onClicked: page.controller.addRegion()
+                            }
+                            Button {
+                                visible: page.controller.regions.length > 0
+                                quiet: true; enabled: !page.view.busy
+                                text: page.t("清空")
+                                onClicked: page.controller.clearRegions()
+                            }
                         }
                         Repeater {
                             model: page.controller.regions
@@ -717,7 +973,14 @@ Rectangle {
                                     Accessible.name: page.t("启用片段")
                                     onToggled: page.controller.enableRegion(modelData.id, checked)
                                 }
-                                Tool { Layout.fillWidth: true; text: Number(modelData.start).toFixed(1) + " s · " + modelData.trackName; onClicked: page.controller.editRegion(modelData.id) }
+                                Tool {
+                                    Layout.fillWidth: true
+                                    leftAligned: true
+                                    selected: modelData.id === page.view.selectedRegion
+                                    text: Number(modelData.start).toFixed(1) + "–" + Number(modelData.end).toFixed(1) + "s · "
+                                        + (modelData.label || "") + " · " + modelData.trackName
+                                    onClicked: page.controller.editRegion(modelData.id)
+                                }
                                 Tool { leadingGlyph: "close"; text: ""; Accessible.name: page.t("移除片段"); onClicked: page.controller.removeRegion(modelData.id) }
                             }
                         }
@@ -842,21 +1105,21 @@ Rectangle {
         id: projectPicker
         objectName: "tuningProjectDialog"
         title: page.t("打开虚拟歌手工程")
-        nameFilters: [page.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vsqx *.acep *.ufdata)"]
-        onAccepted: page.controller.chooseProject(selectedFile)
+        nameFilters: [page.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vprx *.vsqx *.acep *.ufdata)"]
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.chooseProject(f)) }
     }
     FileDialog {
         id: referencePicker
         title: page.t("选择参考原唱")
         nameFilters: [page.t("音频") + " (*.wav *.mp3 *.flac)"]
-        onAccepted: page.controller.setStudioReference(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.setStudioReference(f)) }
     }
     FileDialog {
         id: destination
         objectName: "tuningProjectExportDialog"
         fileMode: FileDialog.SaveFile
         title: page.t("导出虚拟歌手工程")
-        onAccepted: page.controller.exportStudioProject(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.exportStudioProject(f)) }
     }
     TuningLyricBatchDialog {
         id: lyrics

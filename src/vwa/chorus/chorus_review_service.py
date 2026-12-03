@@ -368,7 +368,7 @@ def build_curve_payload(
     match_cache: dict,
 ) -> dict[str, Any]:
     from vwa.chorus.chorus_audio import compiled_pitch_semitones, recording_key
-    from vwa.chorus.chorus_notes import effective_note_offset
+    from vwa.chorus.chorus_notes import effective_note_offset, voiced_pitch_fraction
     from vwa.chorus.chorus_score_match import _normalize_token, match_vocal_to_score, shift_score_notes
 
     track = project.track(identity)
@@ -439,7 +439,7 @@ def build_curve_payload(
         match_key = (
             recording_key(project, track), project.note_edits_for(identity),
             track.offset, track.score_lane, track.score_octave, score_obj.sha, score_obj.offset,
-            score_obj.confirmed, all_timing, phrase_texts,
+            score_obj.confirmed, all_timing, phrase_texts, vocal_notes,
         )
         matches = match_cache.get(match_key)
         if matches is None:
@@ -483,6 +483,7 @@ def build_curve_payload(
         offset_cents, manual, locked, has_curve = effective_note_offset(note, pitch_edits)
         shown_offset = offset_cents if use_pitch else 0.
         match = matches[idx] if matches is not None else None
+        pitch_support = voiced_pitch_fraction(midi, step, note)
         note_a = note.start + track.offset
         note_b = note.end + track.offset
         sug_hit = next(
@@ -511,6 +512,10 @@ def build_curve_payload(
             rev_cat = 'match_review'
             rev_reason = match.reason or '与背景谱轨匹配存疑'
             rev_hint = '建议对照背景 MIDI 核对并手动拖动音符'
+        elif pitch_support < .68:
+            from vwa.app.i18n import tr
+            rev_sev, rev_cat = 'medium', 'match_review'
+            rev_reason = tr('可用的音高帧不足，请试听并手动定音。')
         elif track_review:
             issue_id = track_review['id']
             rev_sev = 'high'
@@ -539,6 +544,9 @@ def build_curve_payload(
             'matchReason': match.reason if match is not None else '',
             'matchReview': bool(match.review) if match is not None else False,
             'matchIntent': match.intent if match is not None else '',
+            'scoreCandidates': list(match.alternatives) if match is not None else [],
+            'pitchSupport': round(100. * pitch_support),
+            'reattack': note.rearticulated,
             'largeShift': abs(offset_cents) > 250.,
             'reviewSeverity': rev_sev,
             'reviewCategory': rev_cat,
@@ -619,7 +627,7 @@ def run_analysis_work(
                            speech=(speech, cache), audio=audio,
                            ensemble_language=language, pitch_strength=pitch_strength,
                            use_midi_timing=use_midi_timing,
-                           drift_strength=.20 + .70 * pitch_smooth,
+                           drift_strength=min(1., 1.1 * pitch_smooth),
                            phone_progress=lambda i, n, label: _meter(send, 'align', i, n, label))
     check()
     return (working, *result, curves, speech, added, failure)

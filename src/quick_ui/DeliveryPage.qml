@@ -12,7 +12,7 @@ Item {
     readonly property var draft: controller ? controller.view : ({})
     readonly property bool busy: !!draft.busy
     readonly property bool hasVideo: !!draft.video_path
-    readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy
+    readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy && !draft.probing && !draft.video_probe_error
     readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
     readonly property var formats: ["MP4", "MKV", "MOV"]
     readonly property var audio: (draft.audio_options || []).concat(
@@ -26,13 +26,6 @@ Item {
         if (!value) return ""
         return (value.startsWith("//") ? "file:" : (value.startsWith("/") ? "file://" : "file:///"))
             + value.split("/").map(encodeURIComponent).join("/").replace(/%3A/i, ":")
-    }
-    function addTag() {
-        const label = tagInput.text.trim().replace(/^#+/, "").trim()
-        if (label) {
-            controller.edit("tags", (draft.tags || []).concat([label]))
-            tagInput.clear()
-        }
     }
     function insertCredits(template) {
         const description = staff.text.trim()
@@ -210,6 +203,7 @@ Item {
                                 Layout.preferredHeight: implicitHeight
                                 spacing: 6
                                 Action {
+                                    objectName: "deliverySuggestOffset"
                                     leadingGlyph: "sparkles"
                                     text: qsTr("自动计算对齐")
                                     enabled: page.canProcess
@@ -243,6 +237,7 @@ Item {
                                     onClicked: page.controller.edit("offset_ms", page.offset + 10)
                                 }
                                 Action {
+                                    objectName: "deliveryPreviewOffset"
                                     leadingGlyph: "play"
                                     text: qsTr("试看对齐片段 5 秒")
                                     enabled: page.canProcess
@@ -253,6 +248,30 @@ Item {
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
                                 text: qsTr("正值延后混音，负值提前混音。")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: typeof page.draft.suggested_offset_ms === "number"
+                                Caption {
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    text: qsTr("建议偏移 %1 ms · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset)
+                                }
+                                Action {
+                                    objectName: "deliveryAdoptOffset"
+                                    enabled: !page.busy
+                                    text: qsTr("采用建议偏移")
+                                    onClicked: page.controller.adoptOffset()
+                                }
+                            }
+                            Caption {
+                                objectName: "deliveryAlignmentStatus"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                text: !page.hasVideo ? qsTr("请选择原视频。")
+                                    : page.draft.probing ? qsTr("正在读取原视频…")
+                                    : page.draft.video_probe_error ? page.draft.video_probe_error
+                                    : !page.draft.mix_audio_path ? qsTr("请选择成品混音音频。")
+                                    : page.draft.preview_ready ? qsTr("已生成当前偏移 %1 ms 的试看。可封装导出 MP4。").arg(page.offset)
+                                    : qsTr("当前采用 %1 ms。可先试看，再封装导出。").arg(page.offset)
                             }
                             UiDivider { theme: page.theme; Layout.fillWidth: true }
                             Heading { text: qsTr("视频封面") }
@@ -319,9 +338,24 @@ Item {
                                         enabled: !page.busy
                                         onClicked: coverFile.open()
                                     }
+                                    Action {
+                                        objectName: "deliveryOpenCoverFolder"
+                                        quiet: true; leadingGlyph: "folder"
+                                        text: qsTr("打开封面所在目录")
+                                        visible: !!page.draft.cover_path
+                                        enabled: !!page.draft.cover_path
+                                        onClicked: page.controller.openFolder("cover")
+                                    }
                                 }
                             }
                         }
+                    }
+                    Caption {
+                        objectName: "deliveryExportStatus"
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        visible: !!page.draft.last_mp4_path
+                        text: page.draft.export_stale ? qsTr("音视频或偏移已更改。重新导出可更新最近的成品。")
+                            : qsTr("最近导出 %1").arg(page.fileName(page.draft.last_mp4_path))
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     Flow {
@@ -342,8 +376,9 @@ Item {
                             onClicked: page.controller.openResult(false)
                         }
                         Action {
-                            quiet: true; glyph: "folder"
-                            text: qsTr("打开输出目录")
+                            objectName: "deliveryOpenVideoFolder"
+                            leadingGlyph: "folder"
+                            text: qsTr("打开视频目录")
                             enabled: !!page.draft.last_mp4_path
                             onClicked: page.controller.openResult(true)
                         }
@@ -407,8 +442,9 @@ Item {
                                 Item { Layout.fillWidth: true }
                                 Caption {
                                     font.family: page.theme.monoFont
-                                    color: title.text.length > page.draft.title_limit ? page.theme.error : page.theme.muted
-                                    text: title.text.length + " / " + (page.draft.title_limit || 80) + qsTr(" 字")
+                                    readonly property int count: Array.from(title.text.trim()).length
+                                    color: count > page.draft.title_limit ? page.theme.error : page.theme.muted
+                                    text: count + " / " + (page.draft.title_limit || 80) + qsTr(" 字")
                                 }
                             }
                             UiTextField {
@@ -466,63 +502,41 @@ Item {
                                     }
                                 }
                             }
-                            Heading { text: qsTr("标签") }
-                            Flow {
+                            Caption {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: implicitHeight
-                                visible: (page.draft.tags || []).length > 0
-                                spacing: 6
-                                Repeater {
-                                    model: page.draft.tags || []
-                                    delegate: Action {
-                                        required property string modelData
-                                        required property int index
-                                        leadingGlyph: "close"
-                                        text: modelData
-                                        implicitHeight: 27
-                                        Accessible.name: qsTr("移除标签") + " " + modelData
-                                        onClicked: page.controller.edit("tags", page.draft.tags.filter((_tag, i) => i !== index))
-                                    }
-                                }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                UiTextField {
-                                    id: tagInput
-                                    theme: page.theme
-                                    Layout.fillWidth: true
-                                    placeholderText: qsTr("添加标签")
-                                    onAccepted: page.addTag()
-                                }
-                                Action {
-                                    leadingGlyph: "plus"; text: qsTr("添加标签")
-                                    enabled: !!tagInput.text.trim()
-                                    onClicked: page.addTag()
-                                }
-                            }
-                            UiCheckBox {
-                                theme: page.theme
-                                text: qsTr("自动附带 AI 歌声合成内容声明")
-                                checked: page.draft.ai_declaration !== false
-                                onToggled: page.controller.edit("ai_declaration", checked)
+                                wrapMode: Text.Wrap
+                                text: qsTr("生成发布包后会自动整理成品视频、适配封面与发布文案到同一文件夹，方便直接上传。")
                             }
                         }
                     }
+                    Caption {
+                        objectName: "deliveryPackBlocker"
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        visible: !!page.draft.pack_blocker
+                        text: page.draft.pack_blocker || ""
+                    }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
-                    RowLayout {
+                    Flow {
                         Layout.fillWidth: true
-                        Item { Layout.fillWidth: true }
+                        Layout.preferredHeight: implicitHeight
+                        spacing: 6
                         Action {
                             leadingGlyph: "copy"; text: qsTr("一键复制全部文案")
                             enabled: !!title.text.trim()
                             onClicked: page.controller.copy()
                         }
                         Action {
+                            objectName: "deliveryOpenAssetsFolder"
+                            leadingGlyph: "folder"
+                            text: qsTr("打开资料文件夹")
+                            enabled: !!page.draft.has_output_folder
+                            onClicked: page.controller.openFolder("assets")
+                        }
+                        Action {
                             objectName: "deliveryBuildPack"
                             text: qsTr("生成并打开发布包")
-                            primary: !!page.draft.last_mp4_path
-                            enabled: !page.busy && !!page.draft.job && !!page.draft.last_mp4_path
-                                && !!title.text.trim() && title.text.length <= page.draft.title_limit
+                            primary: !!page.draft.last_mp4_path || !!page.draft.cover_path
+                            enabled: !page.busy && !page.draft.pack_blocker
                             onClicked: page.controller.pack()
                         }
                     }
@@ -588,20 +602,20 @@ Item {
     FileDialog {
         id: videoFile
         title: qsTr("选择原 PV 视频")
-        nameFilters: [qsTr("视频文件 (*.mp4 *.mkv *.mov)")]
-        onAccepted: page.controller.pick("video_path", selectedFile)
+        nameFilters: [qsTr("视频文件 (*.mp4 *.mkv *.mov *.webm *.avi)")]
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("video_path", f)) }
     }
     FileDialog {
         id: audioFile
         title: qsTr("选择本地音频")
         nameFilters: [qsTr("音频文件 (*.wav *.flac *.mp3 *.m4a *.aac *.ogg)")]
-        onAccepted: page.controller.pick("mix_audio_path", selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("mix_audio_path", f)) }
     }
     FileDialog {
         id: coverFile
         title: qsTr("选择封面图片")
         nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp)")]
-        onAccepted: page.controller.pick("cover_path", selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("cover_path", f)) }
     }
     FileDialog {
         id: outputFile
@@ -609,6 +623,6 @@ Item {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mp4"
         nameFilters: ["MP4 (*.mp4)"]
-        onAccepted: page.controller.export(selectedFile)
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.export(f)) }
     }
 }

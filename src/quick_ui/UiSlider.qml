@@ -17,6 +17,8 @@ Slider {
     property var inputFormatter: null
     property var inputParser: null
     property bool editingValue: false
+    property bool _valueOverrideActive: false
+    property real _overrideValue: 0
     readonly property real effectiveScale: inputScale > 0
         ? inputScale
         : (Math.abs(from) <= 1.0001 && Math.abs(to) <= 1.0001 && from < to && valueText.trim().endsWith("%") ? 100 : 1)
@@ -29,6 +31,13 @@ Slider {
     }
     readonly property real hoverValue: from + (to - from) * Math.max(0, Math.min(1,
         (hoverPoint.point.position.x - leftPadding - handle.width / 2) / Math.max(1, availableWidth - handle.width)))
+    Binding {
+        target: control
+        property: "value"
+        value: control._overrideValue
+        when: control._valueOverrideActive
+        restoreMode: Binding.RestoreBinding
+    }
     HoverHandler { id: hoverPoint }
     ToolTip.visible: (hoverPoint.hovered || pressed) && !readoutHover.hovered && !editingValue && !!ToolTip.text
     ToolTip.delay: hoverFormatter ? 0 : 500
@@ -49,8 +58,12 @@ Slider {
         if (snap && stepSize > 0)
             target = from + Math.round((target - from) / stepSize) * stepSize
         if (Math.abs(target - value) > 1e-10) {
-            value = target
+            const wasOverriding = _valueOverrideActive
+            _overrideValue = target
+            _valueOverrideActive = true
             moved()
+            if (!wasOverriding && !pointer.pressed)
+                _valueOverrideActive = false
         }
     }
 
@@ -133,8 +146,8 @@ Slider {
     hoverEnabled: true
     wheelEnabled: false
     focusPolicy: Qt.StrongFocus
-    leftPadding: fieldLabel ? labelText.implicitWidth + 12 : 0
-    rightPadding: valueText ? Math.max(readoutMinWidth, readout.implicitWidth + 10) + 10 : 0
+    leftPadding: fieldLabel ? labelText.implicitWidth + (compact ? 7 : 12) : 0
+    rightPadding: valueText ? Math.max(readoutMinWidth, readout.implicitWidth + 10) + (compact ? 6 : 10) : 0
 
     WheelHandler {
         enabled: control.enabled && control.wheelStepEnabled && !control.editingValue
@@ -276,6 +289,8 @@ Slider {
             startX = mouse.x
             startPosition = control.position
             pending = startPosition
+            control._overrideValue = control.value
+            control._valueOverrideActive = true
             control.forceActiveFocus(Qt.MouseFocusReason)
             control.pressed = true
             if (!precise)
@@ -288,12 +303,18 @@ Slider {
                     control.snapMode !== Slider.NoSnap)
             pending = NaN
             control.pressed = false
+            control._valueOverrideActive = false
         }
-        onCanceled: { pending = NaN; control.pressed = false }
+        onCanceled: {
+            pending = NaN
+            control.pressed = false
+            control._valueOverrideActive = false
+        }
         onDoubleClicked: {
             pending = NaN
             control.reset()
             control.pressed = false
+            control._valueOverrideActive = false
         }
     }
 

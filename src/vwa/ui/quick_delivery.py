@@ -11,9 +11,11 @@ from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.project_state import read_project, resolve_paths, update_project
+from vwa.state.ui_state import VIDEO_EXTS
+from vwa.ui.quick_work import WorkerLane
 
 
-VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.mov'}
+VIDEO_EXTENSIONS = VIDEO_EXTS
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg'}
 def _files(project, groups):
     mix = project.get('mixdown', {}).get('last_export_path', '')
@@ -40,15 +42,19 @@ class QuickDelivery(QObject):
     def __init__(self, bridge, worker):
         super().__init__(bridge)
         self.bridge, self.worker = bridge, worker
+        self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
         self.audio_options = []
+        self._suggested_offset = self._preview_input = self._export_input = None
         self.prepared_bv = ""
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
+        self._probe_error = ''
         self._save = QTimer(self, singleShot=True, interval=240)
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
         worker.changed.connect(self.changed)
+        self._probe_worker.changed.connect(self.changed)
         self._reload()
 
     @Property('QVariantMap', notify=changed)
@@ -56,10 +62,24 @@ class QuickDelivery(QObject):
         from vwa.state.project_state import STAGES
         draft = {**STAGES['delivery'], **self.draft}
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
+        media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
+        suggestion = self._suggested_offset
+        export_path = draft['last_mp4_path']
+        stale = bool(self._export_input and self._export_input[0] == export_path and self._export_input[1] != media)
+        blocker = publication.pack_blocker(draft)
+        if stale and not blocker:
+            blocker = '请重新导出成品 MP4，再生成发布包。'
         return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
                 'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
+                'probing': bool(self._probe_worker.kind),
+                'video_probe_error': self._probe_error,
+                'pack_blocker': tr(blocker) if blocker else '',
+                'suggested_offset_ms': suggestion[1] if suggestion and suggestion[0] == media[:2] else None,
+                'preview_ready': self._preview_input == media,
+                'export_stale': stale,
                 'reference_bv': draft.get('reference_bv') or self.prepared_bv,
+                'has_output_folder': self._best_folder() is not None,
                 'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80)}
 
     def _reload(self):
@@ -70,6 +90,8 @@ class QuickDelivery(QObject):
             self.job = job
             self.draft, self.info = {}, {}
             self.message = self.cover_preview = self._probed = ''
+            self._probe_error = ''
+            self._suggested_offset = self._preview_input = self._export_input = None
         try:
             project = resolve_paths(job, read_project(job)) if job else {}
             self.draft = {**self.draft, **project.get('delivery', {}), **self.pending}
@@ -154,7 +176,7 @@ class QuickDelivery(QObject):
             self.cover_preview = ''
         if key == 'video_path':
             self.info = {}
-            self._probed = ''
+            self._probed = self._probe_error = ''
         self._change(**{key: str(path.resolve())})
         if key == 'video_path':
             self.inspect()
@@ -169,7 +191,7 @@ class QuickDelivery(QObject):
                 return False
         if route == 'video_mixdown':
             self.info = {}
-            self._probed = ''
+            self._probed = self._probe_error = ''
             self._change(mix_audio_path=rows[0]['path'], **({'video_path': rows[1]['path']} if len(rows) > 1 else {}))
         else:
             self._change(last_mp4_path=rows[0]['path'])
@@ -179,12 +201,40 @@ class QuickDelivery(QObject):
     def inspect(self):
         from vwa.formats.project_io import inspect_video
         path = self.draft.get('video_path')
-        if path and path != self._probed and not self.worker.kind:
+        if path and path != self._probed and not self._probe_worker.kind:
             self._probed = path
             self.info = {}
-            self._start('probe', '读取视频资料', lambda *_: inspect_video(path, require_audio=False),
-                        lambda info: self._set_info(path, info),
-                        '无法读取视频，请检查文件能否正常播放。', quiet=True)
+            self._probe_error = ''
+            job = self.job
+
+            def done(value, error):
+                if job == self.job and path == self.draft.get('video_path'):
+                    if error is None:
+                        self._set_info(path, value)
+                    elif not isinstance(error, InterruptedError):
+                        self._probe_error = tr('无法读取原视频。请重新选择可播放的视频。')
+                self.changed.emit()
+                latest = self.draft.get('video_path')
+                if latest and latest != self._probed and not self._probe_worker.kind:
+                    self.inspect()
+
+            self._probe_worker.start(
+                'delivery-probe',
+                lambda *_: inspect_video(path, require_audio=False),
+                done,
+                route='video_mixdown',
+                label=tr('读取视频资料'),
+            )
+
+    @Slot()
+    def cancel(self):
+        self._probe_worker.cancel()
+        if self.worker.kind:
+            self.worker.cancel()
+
+    def close(self):
+        self.flush()
+        self._probe_worker.close()
 
     def _set_info(self, path, info):
         if path == self.draft.get('video_path'):
@@ -275,6 +325,8 @@ class QuickDelivery(QObject):
     def align(self):
         from vwa.delivery import video_mixdown
         video, audio, _offset = self._media()
+        if not self.worker.kind:
+            self._suggested_offset = None
         def work(stop, send):
             def progress(row):
                 if stop.is_set():
@@ -288,12 +340,20 @@ class QuickDelivery(QObject):
                 return report
         def finish(report):
             if report.get('accepted'):
-                self._change(offset_ms=round(report['offset_seconds'] * 1000))
-                self.message = tr('已算出偏移，可试看 5 秒确认音画是否同步。')
+                self._suggested_offset = (video, audio), round(report['offset_seconds'] * 1000)
             else:
+                self._suggested_offset = None
                 self.message = tr('没找到可靠的对齐位置，请手动微调偏移。')
         self._start('align', '计算音画对齐', work, finish,
                     '无法自动对齐，请确认原视频里有声音，再试一次或手动微调。')
+
+    @Slot()
+    def adoptOffset(self):
+        video, audio, _ = self._media()
+        if self._suggested_offset and self._suggested_offset[0] == (video, audio) and not self.worker.kind:
+            offset = self._suggested_offset[1]
+            self._suggested_offset = None
+            self.edit('offset_ms', offset)
 
     @Slot()
     def preview(self):
@@ -303,8 +363,11 @@ class QuickDelivery(QObject):
         def work(stop, _send):
             output = self._preview_directory() / (uuid4().hex + '.mp4')
             return preview_alignment(video, audio, offset, output, stop.is_set)
+        def finish(path):
+            self._preview_input = (video, audio, round(offset * 1000))
+            self._open(path)
         self._start('preview', '生成 5 秒试看片段', work,
-                    self._open, '无法生成试看片段，请检查视频、混音和偏移量。')
+                    finish, '无法生成试看片段，请检查视频、混音和偏移量。')
 
     def _preview_directory(self):
         from vwa.app.common import ROOT
@@ -351,6 +414,7 @@ class QuickDelivery(QObject):
                 video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
             return str(output)
         def finish(path):
+            self._export_input = path, (video, audio, round(offset * 1000))
             self._change(last_mp4_path=path)
             self.flush()
             self.bridge.songs.refreshFiles()
@@ -396,25 +460,58 @@ class QuickDelivery(QObject):
 
     @Slot()
     def pack(self):
-        if not self.job:
-            self.bridge.pushToast('请先打开一首歌的工程。', 'warning')
-            return
         draft, job = self.view, self.job
+        if draft['pack_blocker']:
+            self.message = draft['pack_blocker']
+            self.changed.emit()
+            return
         self.flush()
         def finish(path):
             self._change(last_pack_dir=str(path))
             self.flush()
             self.bridge.songs.refreshFiles()
+            self.message = tr('发布资料包已生成，正在打开目录。')
             self._open(path)
         self._start('pack', '整理本地发布包', lambda stop, _send: publication.build_pack(job, draft, stop), finish,
-                    '发布包未能生成，请检查标题、成品视频和封面后再试。')
+                    '发布包未能生成，请检查标题、成品视频或封面后再试。')
+
+    def _best_folder(self, target=''):
+        pack_dir = self.draft.get('last_pack_dir', '')
+        mp4 = self.draft.get('last_mp4_path', '')
+        cover = self.draft.get('cover_path', '')
+        if target == 'pack':
+            return Path(pack_dir) if pack_dir and Path(pack_dir).is_dir() else None
+        if target == 'mp4':
+            return Path(mp4).parent if mp4 and Path(mp4).is_file() else None
+        if target == 'cover':
+            return Path(cover).parent if cover and Path(cover).is_file() else None
+        for candidate in (
+            Path(pack_dir) if pack_dir else None,
+            Path(mp4).parent if mp4 and Path(mp4).is_file() else None,
+            Path(cover).parent if cover and Path(cover).is_file() else None,
+            Path(self.job) / 'delivery' if self.job and (Path(self.job) / 'delivery').is_dir() else None,
+            Path(self.job) if self.job and Path(self.job).is_dir() else None,
+        ):
+            if candidate is not None and candidate.is_dir():
+                return candidate
+        return None
 
     def _open(self, path):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path))):
             self.bridge.pushToast('系统无法打开这个文件，请在工程目录中查看。', 'warning')
+
+    @Slot(str)
+    def openFolder(self, target='assets'):
+        folder = self._best_folder(target)
+        if folder is not None:
+            self._open(folder)
+        else:
+            self.bridge.pushToast('暂无可打开的资料目录，请先导出成品、获取封面或生成发布包。', 'warning')
 
     @Slot(bool)
     def openResult(self, folder):
         result = self.draft.get('last_mp4_path')
         if result and Path(result).is_file():
             self._open(Path(result).parent if folder else result)
+        elif folder:
+            self.openFolder('assets')

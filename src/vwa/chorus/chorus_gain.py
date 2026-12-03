@@ -210,50 +210,6 @@ def suggest_syllables(clip, spans, phones):
     return tuple(rows)
 
 
-def level_project(project, tracks, features, target_db, smooth_ms, check, progress):
-    """Level active phrases using the same envelope writes as manual gain."""
-    from vwa.chorus.chorus_analysis import FRAME, feature_track
-
-    result = project
-    for index, track in enumerate(tracks):
-        check()
-        progress(index, track.name)
-        feat = features.get(track.sha)
-        if feat is None:
-            feat = feature_track(track, check)
-        phrases = project.phrases or ((project.start, project.end),)
-        for phrase in phrases:
-            check()
-            first, last = (phrase.start, phrase.end) if hasattr(phrase, 'start') else phrase
-            first, last = max(first, track.offset), min(last, track.offset + track.duration)
-            if last - first < .09:
-                continue
-            # Level the corresponding source time while keeping writes in project time.
-            spans = take_spans(result, track, (first, last))
-            chunks = [feat.energy[max(0, round(a / FRAME)):round(b / FRAME)] for a, b in spans]
-            if not chunks:
-                continue
-            energy = np.concatenate(chunks)
-            active = energy[energy > max(.0008, float(energy.max(initial=0)) * .12)]
-            if len(active) < 6:
-                continue
-            measured = 20. * log10(float(np.quantile(active, .70)))
-            a = max(0, int((first - track.offset) / track.duration * len(feat.peaks)))
-            b = max(a + 1, int(np.ceil((last - track.offset) / track.duration * len(feat.peaks))))
-            change = min(gain_limit(max(feat.peaks[a:b], default=1.)),
-                         max(-12., (target_db - measured) * .8))
-            if abs(change) < .25:
-                continue
-            fade = min(smooth_ms / 1000., (last - first) * .28)
-            points = ((first, 0.), (first + fade, change), (last - fade, change), (last, 0.))
-            if any(edit.manual and edit.start < last and edit.end > first
-                   for edit in result.edits_for(track.id, 'gain')):
-                continue
-            edit = Edit(track.id, 'gain', first, last, change, points)
-            result = result.replace_region(track.id, 'gain', first, last, (edit,))
-    return result
-
-
 def gain_limit(peak):
     return min(_MAX_GAIN, max(0., 20. * log10(_HEADROOM / max(1e-12, peak))))
 

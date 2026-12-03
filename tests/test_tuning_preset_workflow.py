@@ -164,6 +164,55 @@ def write_style_sidecar(candidate, *, source_sha='1' * 64):
 
 
 class TuningPresetWorkflowTests(unittest.TestCase):
+    def test_reference_vibrato_fits_late_onset_and_rejects_short_oscillation(self):
+        import numpy as np
+        from vwa.tuning.style_measurement import measure_vibrato
+
+        t = np.arange(0., 1.6, .0125)
+        onset = .78
+        envelope = np.clip((t - onset) / .10, 0., 1.)
+        f0 = 6000 + 18 * t**2 + 24 * envelope * np.sin(2 * np.pi * 5.5 * (t - onset))
+        result = measure_vibrato(t, f0, 1.6)
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result.onset, onset, delta=.055)
+        self.assertAlmostEqual(result.rate, 5.5, delta=.15)
+        self.assertAlmostEqual(result.depth, 24., delta=3.)
+        self.assertGreater(result.end, result.onset + .48)
+
+        t = np.arange(0., .85, .0125)
+        brief = (t >= .4) & (t <= .4 + 2 / 5.5)
+        f0 = 6000 + 25 * brief * np.sin(2 * np.pi * 5.5 * t)
+        self.assertIsNone(measure_vibrato(t, f0, .85))
+
+    def test_local_alignment_records_original_audio_clock_and_refuses_repeated_motif(self):
+        import numpy as np
+        from vwa.tuning.style_authoring import ReferenceNote
+        from vwa.tuning.style_measurement import align_reference_pitch
+
+        grid = np.arange(0., 7., .005)
+        pitch = np.full(len(grid), np.nan)
+        notes = [ReferenceNote(None, i, .52 + i * .52, .82 + i * .52, key, 'a')
+                 for i, key in enumerate((60, 64, 62, 67, 65, 69, 62, 65, 60, 67))]
+        for note in notes:
+            shift = .12 - .054 * note.start
+            section = (grid >= note.start + shift) & (grid < note.end + shift)
+            pitch[section] = note.key + .25 * np.abs(grid[section] - (note.start + note.end) / 2 - shift)
+        alignment = align_reference_pitch(notes, grid, pitch, 0., lambda: None)
+        self.assertEqual(alignment.method, 'local_f0')
+        for anchor in alignment.report()['anchors']:
+            when = anchor['score_seconds']
+            self.assertAlmostEqual(anchor['audio_seconds'] - when, .12 - .054 * when, delta=.05)
+        times = np.linspace(notes[0].start, notes[-1].end, 400)
+        self.assertTrue(np.all(np.diff(alignment.audio_time(times)) > 0))
+
+        repeating = [ReferenceNote(None, i, .72 + i * .12, .84 + i * .12, key, 'a')
+                     for i, key in enumerate((60, 64, 67))]
+        pitch[:] = np.nan
+        for note in repeating:
+            for shift in (-.20, .20):
+                pitch[(grid >= note.start + shift) & (grid < note.end + shift)] = note.key
+        self.assertEqual(align_reference_pitch(repeating, grid, pitch, 0., lambda: None).method, 'global_rms')
+
     def test_reference_sources_create_portable_style_and_pitch_on_different_notes(self):
         import numpy as np
         import soundfile as sf
@@ -241,6 +290,17 @@ class TuningPresetWorkflowTests(unittest.TestCase):
                 pitched = analyze_reference(source, 0, (.125, 1.125), audio=wav, audio_zero=.125, pitch=True)
             self.assertEqual(pitched['report']['pitch_notes'], 2)
             self.assertLess(pitched['gestures'][0]['cents'], -30.)
+            with patch('vwa.analysis.vocal_analyzer.infer_pitch', return_value=SimpleNamespace(
+                    midi_pitch=np.full(100, 54.), voiced_mask=np.ones(100, dtype=bool), time_step_seconds=.01)):
+                with self.assertRaisesRegex(ValueError, '音高匹配不足'):
+                    analyze_reference(source, 0, (.125, 1.125), audio=wav, audio_zero=.125, pitch=True)
+
+            from dataclasses import replace
+            snap = tuning_workflow.read_source(source)
+            edited = replace(snap, data=copy.deepcopy(snap.data))
+            edited.data['tracks'][0]['mainGroup']['parameters']['loudness']['points'] = [0, 0, Q // 2, 8, Q, 0]
+            current = analyze_reference(source, 0, (.125, 1.125), snapshot=edited, expected_sha256=snap.sha256)
+            self.assertNotEqual(current['points'], analyze_reference(source, 0, (.125, 1.125))['points'])
 
     def test_positional_reference_keeps_score_neighbors_and_writes_only_selected_gestures(self):
         from vwa.tuning.style_authoring import (adopt_reference_position, analyze_reference, make_structure_recipe,

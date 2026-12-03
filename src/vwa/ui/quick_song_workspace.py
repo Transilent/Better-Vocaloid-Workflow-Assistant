@@ -11,8 +11,13 @@ from vwa.app.common import ROOT, app_path, job_directories, remember_job
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
-from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, PROJECT_FILE, read_project, resolve_paths, update_project
-from vwa.state.ui_state import load_ui_state, save_ui_state
+from vwa.chorus.chorus_project import SCORE_SUFFIXES
+from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
+from vwa.formats.project_io import TUNING_SUFFIXES
+from vwa.state.project_state import (
+    PREPARATION_SCORE_SUFFIXES, PROJECT_FILE, existing_song_directory, read_project, resolve_paths, update_project,
+)
+from vwa.state.ui_state import VIDEO_EXTS, load_ui_state, save_ui_state
 from vwa.ui.quick_work import WorkerLane
 
 
@@ -45,6 +50,29 @@ def _paths(node, key='', inherited=False):
             yield from _paths(value, key, inherited)
 
 
+_HANDOFF_AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
+_HANDOFF_VIDEO = VIDEO_EXTS
+_HANDOFF_SCORES = frozenset(SCORE_SUFFIXES)
+
+
+def _file_handoff_actions(path: Path) -> list[dict[str, str]]:
+    suffix = path.suffix.casefold()
+    actions: list[dict[str, str]] = []
+    if suffix in TUNING_SUFFIXES:
+        actions.append({'id': 'tuning', 'label': tr('送入虚拟歌手调音')})
+    if suffix in _HANDOFF_SCORES:
+        actions.append({'id': 'chorus', 'label': tr('作人声修音参考谱')})
+    if (fmt := EXTENSION_TO_FORMAT.get(suffix)) is not None and SPECS_BY_ID[fmt].can_read:
+        actions.append({'id': 'project_convert', 'label': tr('送入格式互转')})
+    elif suffix in _HANDOFF_AUDIO:
+        actions.append({'id': 'chorus', 'label': tr('送入人声修音')})
+        actions.append({'id': 'audio_mixdown', 'label': tr('送入混音')})
+        actions.append({'id': 'video_mixdown', 'label': tr('送入交付')})
+    elif suffix in _HANDOFF_VIDEO:
+        actions.append({'id': 'video_mixdown', 'label': tr('送入交付')})
+    return actions
+
+
 def _song_files(job, project):
     grouped = {key: [] for key, _label in STAGE_LABELS}
     seen = set()
@@ -63,12 +91,13 @@ def _song_files(job, project):
         suffix = path.suffix.casefold()
         glyph = ('waveform' if suffix in ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.aac')
                  else 'nav_video' if suffix in ('.mp4', '.mov', '.mkv', '.webm')
-                 else 'nav_tuning' if suffix in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vwachorus', '.mid', '.midi')
+                 else 'nav_tuning' if suffix in ('.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.vwachorus', '.mid', '.midi')
                  else 'folder' if size is None else 'file')
         if stage == 'preparation' and suffix in PREPARATION_SCORE_SUFFIXES:
             stage = 'tuning'
         grouped[stage].append({'path': str(path), 'name': path.name, 'url': url, 'removable': removable,
-                               'glyph': glyph, 'sizeText': format_size(size) if size is not None else ''})
+                               'glyph': glyph, 'sizeText': format_size(size) if size is not None else '',
+                               'actions': _file_handoff_actions(path) if size is not None else []})
 
     for stage, _label in STAGE_LABELS[:-1]:
         for value in _paths(project.get(stage)):
@@ -276,6 +305,39 @@ class QuickSongWorkspace(QObject):
                 pass
         self.refreshFiles()
 
+    def mark_applied(self, route):
+        if route:
+            self._applied.add(route)
+
+    def existing_song_for(self, source=None, *, job=None):
+        """Return an existing song directory without creating orphan folders under jobs/."""
+        try:
+            if found := existing_song_directory(source, job=job):
+                return found
+            if source and self._job:
+                candidate = Path(source).resolve()
+                if any(Path(row.get('path') or '.').resolve() == candidate
+                       for row in self._project.get('linked_external_files', ()) if isinstance(row, dict)):
+                    return existing_song_directory(job=self._job)
+        except (OSError, TypeError, ValueError):
+            pass
+        return None
+
+    def record_stage_output(self, stage, changes, *, job=None, source=None, replace=()):
+        """Persist stage output fields into an existing song's project.vwa.json and refresh UI."""
+        if not stage or not isinstance(changes, dict):
+            return False
+        target = self.existing_song_for(source, job=job)
+        if target is None:
+            return False
+        try:
+            update_project(target, {stage: changes}, replace=replace)
+        except (OSError, ValueError):
+            return False
+        if self._job and target == self._job:
+            self._refresh_files()
+        return True
+
     def apply_to_page(self, route, *, tuning_source=None):
         if route in self._applied and tuning_source is None:
             return
@@ -293,25 +355,28 @@ class QuickSongWorkspace(QObject):
         elif route == 'chorus':
             bridge.chorus.load_song_project(project.get('chorus', {}))
         elif route == 'audio_mixdown':
-            bridge.mixdown.load_song_project(self._job, project.get('mixdown', {}))
+            bridge.mixdown.load_song_project(self._job, project.get('mixdown', {}), song_project=project)
+        elif route in ('video_mixdown', 'publishing'):
+            if (dlv := bridge.loaded_panel('delivery')) is not None:
+                dlv._reload()
         elif route == 'results' and self._job:
             bridge.focus_song_task(str(self._job))
         self._applied.add(route)
 
-    @Slot('QVariantList')
+    @Slot('QVariantList', result=bool)
     def linkFiles(self, urls):
         if not self._job:
-            return
+            return False
         paths = set()
         for value in urls:
             url = value if isinstance(value, QUrl) else QUrl(value)
             if url.isLocalFile():
                 path = Path(url.toLocalFile()).resolve()
-                if path.is_file() and not path.is_relative_to(self._job):
+                if path.is_file():
                     paths.add(str(path))
         if not paths:
-            return
-        self._edit_links(lambda rows: sorted(paths - {row.get('path') for row in rows}))
+            return False
+        return self._edit_links(lambda rows: sorted(paths - {row.get('path') for row in rows}))
 
     def _edit_links(self, edit, *, remove=False, job=None):
         job = job or self._job
@@ -326,8 +391,10 @@ class QuickSongWorkspace(QObject):
             update_project(job, {'linked_external_files': rows})
             if job == self._job:
                 self._refresh_files()
+            return True
         except (OSError, ValueError) as error:
             self.bridge.pushToast(str(error), 'warning')
+            return False
 
     @Slot(str)
     def unlinkFile(self, path):
@@ -339,6 +406,43 @@ class QuickSongWorkspace(QObject):
         if not any(row['path'] == raw_path for group in self._files for row in group['files']):
             return
         file_action(action, raw_path)
+
+    @Slot(str, str)
+    def sendFileTo(self, route, raw_path):
+        """Send a song artifact directly to a target workshop using the zero-race navigation protocol."""
+        row = next((item for group in self._files for item in group['files'] if item['path'] == raw_path), None)
+        if row is None or not Path(raw_path).is_file():
+            return
+        bridge = self.bridge
+        path = str(Path(raw_path).resolve())
+        url = QUrl.fromLocalFile(path)
+        suffix = Path(path).suffix.casefold()
+        if route == 'tuning':
+            bridge.navigate('tuning', tuning_source=path)
+        elif route == 'project_convert':
+            bridge.navigate('project_convert', skip_song_apply=True)
+            bridge.converter.loadSource(url)
+        elif route == 'chorus':
+            bridge.navigate('chorus', skip_song_apply=True)
+            if suffix in _HANDOFF_SCORES:
+                bridge.chorus.importScore(url)
+            else:
+                stem = Path(path).stem.casefold()
+                role = 'backing' if ('instrumental' in stem or '伴奏' in stem) else 'vocal'
+                bridge.chorus.importAudio(role, [url])
+        elif route == 'audio_mixdown':
+            bridge.navigate('audio_mixdown', skip_song_apply=True)
+            mix = bridge.mixdown
+            first = next((r['id'] for r in mix.tracks if r['id'] != 'instrumental'), '')
+            if first:
+                backing = 'instrumental' in Path(path).stem.casefold() or '伴奏' in Path(path).stem
+                mix.chooseSource('instrumental' if backing else first, url)
+        elif route == 'video_mixdown':
+            bridge.navigate('video_mixdown', skip_song_apply=True)
+            if suffix in _HANDOFF_VIDEO:
+                bridge.delivery.pick('video_path', url)
+            else:
+                bridge.delivery.pick('mix_audio_path', url)
 
     def close(self):
         self._file_timer.stop()

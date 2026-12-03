@@ -100,7 +100,7 @@ def _relocate_media(data,source,format='svp'):
     if format=='vsqx':
         return style_adapter(format).relocate_media(data,source)
     changes=[]
-    if format in ('vpr','acep','ufdata'):
+    if format in ('vpr','vprx','acep','ufdata'):
         return changes
     source_directory=source.parent
     if format=='ustx':
@@ -150,6 +150,7 @@ def job_projects(job):
     add(job/'exports/voices.svp','原导出工程','baseline',receipts.get('exports/voices.svp',{}).get('sha256'))
     add(job/'exports/voices.ustx','OpenUtau 导出工程','baseline',receipts.get('exports/voices.ustx',{}).get('sha256'))
     add(job/'exports/voices.vpr','VOCALOID 导出工程','baseline',receipts.get('exports/voices.vpr',{}).get('sha256'))
+    add(job/'exports/voices.vprx','VOCALOID 7 工程','baseline',receipts.get('exports/voices.vprx',{}).get('sha256'))
     vsqx='exports/voices.vsqx'
     receipt=receipts.get(vsqx)
     if isinstance(receipt,dict) and receipt.get('active',True):
@@ -307,9 +308,11 @@ def _dependencies(options,format):
     contributors=CONTRIBUTORS+('src/vwa/formats/acep_adapter.py',) if format in ('acep','ufdata') else CONTRIBUTORS
     if format=='vsqx':
         contributors+=('src/vwa/formats/vsqx_adapter.py',)
+    if format=='vprx':
+        contributors+=('src/vwa/formats/vprx_adapter.py',)
     if EDITOR_OPTION_KEYS.intersection(options):
         contributors+=('src/vwa/tuning/tuning_score_edits.py','src/vwa/formats/project_io.py','src/vwa/app/vwa_io.py')
-        if format in ('vpr','vsqx'):
+        if format in ('vpr','vprx','vsqx'):
             from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
             contributors+=('src/vwa/formats/vocaloid_english.py', 'src/vwa/preparation/preparation_languages.py')
             if (dict_path := resolve_dictionary_path()) is not None:
@@ -414,17 +417,22 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
         spans=PitchLayer(data,model,geometry[1],preview=False).resolve(strokes,{row['note_id']:row for row in edits})
     cancel()
     indices={row['track_index'] for row in changes}
-    if options['style_regions']:
+    has_auto_pass = bool(
+        options.get('style_regions')
+        or options.get('expression_mode', 'preserve') != 'preserve'
+    )
+    if has_auto_pass:
         style_options={key:value for key,value in options.items() if key not in EDITOR_OPTION_KEYS}
-        # Only tracks with explicit time regions participate in the style pass.
-        style_options['track_indices']=sorted({row['track_index'] for row in options['style_regions']})
+        if options.get('style_regions'):
+            # Only tracks with explicit time regions participate in the regional style pass.
+            style_options['track_indices']=sorted({row['track_index'] for row in options['style_regions']})
         output,report=apply_project(edited,style_options,format,cancel=cancel,progress=progress,cache=cache)
         if observe_style is not None and report.get('pitch_changed'):
             observe_style(output)
         indices.update(report['track_indices'])
     else:
         output=copy.deepcopy(edited) if strokes else edited
-        report={'mode':'preserve','status':'unchanged',
+        report={'mode':options.get('expression_mode','preserve'),'status':'unchanged',
                 'curve_changes':[],'pitch_changed':False}
     manual=[]
     if strokes:
@@ -452,7 +460,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
         pending=None;signature=None;committed=False
         try:
             cancel();snapshot=_check_source(root,spec)
-            raw=None if format=='vpr' else _raw(snapshot)
+            raw=None if format in ('vpr', 'vprx') else _raw(snapshot)
             data=_project(snapshot if raw is None else raw,format)
             preset_binding=_preset_context(preset_binding,spec,options,data)
             deps=_run_dependencies(options,preset_binding,format)
@@ -514,15 +522,15 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             Path(native_path(target.parent)).mkdir(parents=True,exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=native_path(target.parent),prefix=target.name+'.',suffix='.pending',delete=False) as stream:
                 pending=Path(stream.name)
-                if format=='vpr':
+                if format in ('vpr', 'vprx'):
                     report['archive']=style_adapter(format).write_candidate(snapshot,stream,output,data,cancel=cancel)
                 else:
                     payload=_candidate_payload(output,data,raw,format)
                     stream.write(payload)
             if read_project(pending,format)!=output:raise ValueError('调音工程序列化回读不一致，未提交。')
             payload_size=_stat(pending).st_size
-            payload_sha=file_hash(pending) if format=='vpr' else hashlib.sha256(payload).hexdigest()
-            if format=='vpr' and report['archive']['copied_archive_bytes'] and payload_sha!=spec['input_sha256']:
+            payload_sha=file_hash(pending) if format in ('vpr', 'vprx') else hashlib.sha256(payload).hexdigest()
+            if format in ('vpr', 'vprx') and report['archive']['copied_archive_bytes'] and payload_sha!=spec['input_sha256']:
                 raise ValueError('VPR 原样复制的文件摘要不一致，未提交。')
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件写入校验失败。')
             _check_source(root,spec)
@@ -682,7 +690,7 @@ def _expression_parts(data, format):
             yield part['track_no'], part.get('position', 0) * layout.clock.step, {
                 name: _ustx_expression(data, part, name)[1] for name in EXPRESSION_CHANNELS
             }, layout.clock
-    elif format == 'vpr':
+    elif format in ('vpr', 'vprx'):
         # Native channel protection and archive media stay with the adapter.
         for track_index, track in enumerate(data.get('tracks', [])):
             for part in track.get('parts', ()):
@@ -867,7 +875,7 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         with tempfile.NamedTemporaryFile(dir=native_path(destination.parent),
                                           prefix='.vwa-project-', suffix='.pending', delete=False) as stream:
             pending = Path(stream.name)
-            if format == 'vpr':
+            if format in ('vpr', 'vprx'):
                 style_adapter(format).write_candidate(source, stream, output, snapshot.data, cancel=cancel)
             else:
                 stream.write(_candidate_payload(output, snapshot.data, _raw(source), format))

@@ -259,6 +259,13 @@ def main(argv=None):
     from PySide6.QtCore import QObject, QCoreApplication, QEvent, QTimer, QtMsgType, qInstallMessageHandler, qVersion
     from PySide6.QtGui import QGuiApplication
 
+    # Pre-import scipy.signal on the main thread so background WorkerLanes never
+    # trigger a Windows DLL loader deadlock inside scipy.linalg._fblas.
+    try:
+        import scipy.signal  # noqa: F401
+    except ImportError:
+        pass
+
     app = QGuiApplication([sys.argv[0]])
     app.setApplicationName('VWA')
     warnings = []
@@ -331,7 +338,6 @@ def main(argv=None):
                 raise RuntimeError('Quick runtime or QML check reported warnings:\n' + '\n'.join(warnings[:12]))
             print(f'Quick runtime, assets, {len(loaders)} workspaces are ready.', flush=True)
             return 0
-        QTimer.singleShot(320, controller.refresh)
         if options.smoke_test:
             controller.navigate('components')
             deadline = QTimer()
@@ -339,10 +345,11 @@ def main(argv=None):
             deadline.timeout.connect(lambda: app.exit(3))
             deadline.start(12000)
             smoke_finished = False
+            smoke_refreshed = False
 
             def complete_smoke():
                 nonlocal smoke_finished
-                if smoke_finished or controller.loading:
+                if smoke_finished or not smoke_refreshed or controller.loading:
                     return
                 smoke_finished = True
                 deadline.stop()
@@ -352,9 +359,16 @@ def main(argv=None):
                 print(f'Quick GUI ready; {controller.componentModel.rowCount()} component rows loaded.', flush=True)
                 app.quit()
 
+            def start_smoke_refresh():
+                nonlocal smoke_refreshed
+                smoke_refreshed = True
+                controller.refresh()
+                QTimer.singleShot(150, complete_smoke)
+
             controller.activityChanged.connect(complete_smoke)
-            QTimer.singleShot(150, complete_smoke)
+            QTimer.singleShot(120, start_smoke_refresh)
         else:
+            QTimer.singleShot(320, controller.refresh)
             QTimer.singleShot(1200, controller.begin_optional_startup)
         exit_code = app.exec()
         return exit_code

@@ -110,6 +110,13 @@ class TaskbarProgress:
     def _init_com(self) -> None:
         try:
             ole32 = ctypes.windll.ole32
+            ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            ole32.CoInitializeEx.restype = ctypes.HRESULT
+            ole32.CoCreateInstance.argtypes = [
+                ctypes.POINTER(_GUID), ctypes.c_void_p, wintypes.DWORD,
+                ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p),
+            ]
+            ole32.CoCreateInstance.restype = ctypes.HRESULT
             ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
             hr = ole32.CoCreateInstance(
                 ctypes.byref(_CLSID_TASKBAR_LIST),

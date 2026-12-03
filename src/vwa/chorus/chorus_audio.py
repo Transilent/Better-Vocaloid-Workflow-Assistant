@@ -16,7 +16,7 @@ if __name__ == '__main__':
     sys.path[:0] = [str(Path(__file__).resolve().parents[2]), *(path for path in extra if path)]
 
 from vwa.chorus.chorus_model_worker import resilient_tempdir
-from vwa.chorus.chorus_project import Recording, SYLLABLE_GAIN, VARIANTS, sha256 as source_digest
+from vwa.chorus.chorus_project import Edit, Recording, SYLLABLE_GAIN, VARIANTS, sha256 as source_digest
 
 
 def recording_key(project, track):
@@ -479,7 +479,7 @@ def _timed_slice(placed, edit, origin, rate, start, end, check, *, pitch_curve=N
     return _window(warped, start + origin - round(edit.start * rate), end - start)
 
 
-def render_track(project, track, variant, check=lambda: None):
+def render_track(project, track, variant, check=lambda: None, *, phrase_gain=True):
     """Render the take into the project's common half-open sample interval."""
     if variant not in VARIANTS:
         raise ValueError('试听版本无效。')
@@ -543,7 +543,9 @@ def render_track(project, track, variant, check=lambda: None):
             source = _timed_slice(placed, edit, origin, rate, start, end, check)
         fade = min(round(.018 * rate), (end - start) // 2)
         blend_pitch(rendered[start:end], source, fade)
-    if variant == 'processed':
+    if variant == 'processed' and phrase_gain:
+        from vwa.chorus.chorus_gain import gain_limit
+
         for edit in project.edits_for(track.id, 'gain'):
             start = max(0, round(edit.start * rate) - project.first_frame)
             end = min(project.frames, round(edit.end * rate) - project.first_frame)
@@ -556,8 +558,53 @@ def render_track(project, track, variant, check=lambda: None):
                     level = np.interp(time, positions, values)[:, None]
                 else:
                     level = edit.value
+                if not edit.manual:
+                    # Re-evaluate stored automatic boosts after a timing or take edit changes the signal.
+                    limit = gain_limit(float(np.max(np.abs(view), initial=0.)))
+                    level = np.minimum(level, limit)
                 _crossfade(view, view * 10 ** (level / 20.), min(round(.018 * rate), (end - start) // 2))
     return rendered
+
+
+def level_project(project, tracks, target_db, smooth_ms, check, progress):
+    """Measure the actual post-edit track before writing output-time phrase gain."""
+    from vwa.analysis.vocal_analyzer import _loudness
+    from vwa.chorus.chorus_gain import gain_limit
+
+    result = project
+    for index, track in enumerate(tracks):
+        check()
+        progress(index, track.name)
+        phrases = project.phrases or ((project.start, project.end),)
+        manual = tuple(edit for edit in result.edits_for(track.id, 'gain') if edit.manual)
+        audio = None
+        for phrase in phrases:
+            check()
+            first, last = (phrase.start, phrase.end) if hasattr(phrase, 'start') else phrase
+            first, last = max(first, project.start), min(last, project.end)
+            if last - first < .09 or any(edit.start < last and edit.end > first for edit in manual):
+                continue
+            if audio is None:
+                audio = render_track(project, track, 'processed', check, phrase_gain=False)
+            a, b = (round(time * project.rate) - project.first_frame for time in (first, last))
+            pcm = audio[max(a, 0):min(b, len(audio))]
+            if not len(pcm):
+                continue
+            _, db = _loudness(pcm, project.rate, check)
+            energy = np.power(10., db / 20.)
+            active = energy[energy > max(.0008, float(energy.max(initial=0)) * .12)]
+            if len(active) < 6:
+                continue
+            measured = 20. * float(np.log10(np.quantile(active, .70)))
+            change = min(gain_limit(float(np.max(np.abs(pcm)))),
+                         max(-12., (target_db - measured) * .8))
+            edits = ()
+            if abs(change) >= .25:
+                fade = min(max(1. / project.rate, smooth_ms / 1000.), (last - first) * .28)
+                points = ((first, 0.), (first + fade, change), (last - fade, change), (last, 0.))
+                edits = (Edit(track.id, 'gain', first, last, change, points),)
+            result = result.replace_region(track.id, 'gain', first, last, edits)
+    return result
 
 
 def _stereo_channels(data):
@@ -573,12 +620,11 @@ def balance_vocal_level(data, *, target_dbfs=-18.0, max_gain_db=9.0, peak_ceilin
     arr = np.asarray(data, dtype=np.float32)
     if arr.size == 0:
         return arr, 0.0
-    mono = arr.mean(axis=1) if arr.ndim == 2 else arr
-    abs_m = np.abs(mono)
+    abs_m = np.sqrt(np.mean(np.square(arr, dtype=np.float64), axis=1)) if arr.ndim == 2 else np.abs(arr)
     p95 = float(np.percentile(abs_m, 95))
     if p95 < 1e-4:
         return arr, 0.0
-    active = mono[abs_m >= max(1e-4, .06 * p95)]
+    active = abs_m[abs_m >= max(1e-4, .06 * p95)]
     if len(active) < 64:
         return arr, 0.0
     rms = float(np.sqrt(np.mean(active.astype(np.float64) ** 2)))
@@ -689,7 +735,7 @@ def _render_spec(project, variant, **options):
 
 
 def _render_process(request):
-    from vwa.chorus.chorus_project import ChorusProject, Edit
+    from vwa.chorus.chorus_project import ChorusProject
 
     spec = json.loads(request.read_text(encoding='utf-8'))
     tracks = tuple(Recording(**(track | {'stamp': tuple(track['stamp'])})) for track in spec['tracks'])

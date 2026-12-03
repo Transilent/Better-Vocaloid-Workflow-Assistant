@@ -52,9 +52,36 @@ Rectangle {
         set("source", value)
         sources.inspectVideo()
     }
+    readonly property var componentPlan: controller.componentTaskPlan
+    readonly property var missingItems: componentPlan.missingComponents || []
+    readonly property bool missingChineseAsr: (componentPlan.missingIds || []).includes("chinese")
+    readonly property var lyricsComponentIds: ["chinese", "tifa", "romaji_asr", "kashi_g2p"]
+    readonly property bool skipLyrics: missingItems.some(row => lyricsComponentIds.includes(row.id))
+    readonly property bool missingSeparator: !importing && engine.id !== "builtin"
+        && (componentPlan.missingIds || []).includes(engine.id)
+    readonly property bool canUseCoreOptions: missingItems.length > 0
+        && (!missingSeparator || componentPlan.builtinReady)
+        && missingItems.every(row => (missingSeparator && row.id === engine.id) || lyricsComponentIds.includes(row.id))
+    readonly property bool canOfferQuickInstall: missingItems.every(row => row.id === engine.id || row.id === "chinese")
+    readonly property bool needsComponents: !done && !task.can_retry && (hasInput || queue.length > 0)
+        && missingItems.length > 0
+    readonly property string componentSummary: missingItems.map(row => row.title).join(" · ")
+    function reviewComponents() {
+        controller.openStageTool("components", "processing")
+        controller.setQuery("")
+        if (missingItems.length) controller.selectComponent(missingItems[0].id)
+    }
+    function useCoreOptions() {
+        if (missingSeparator) set("separator_model", "dual")
+        if (skipLyrics) set("recognize_lyrics", false)
+    }
     function begin() {
         if (projectMode && !(draft.project_formats || []).length)
             controller.pushToast(t("请选择至少一种虚拟歌手工程格式。"), "warning")
+        else if (missingItems.length) {
+            if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
+            else reviewComponents()
+        }
         else if (queue.length)
             controller.ux.startPrepQueue()
         else
@@ -408,33 +435,38 @@ Rectangle {
                             onActivated: index => page.set("target", index === 0 ? "midi" : "separation")
                         }
                     }
-                    Setting {
-                        objectName: "preparationProjectFormats"
-                        visible: page.projectMode
-                        title: page.t("工程格式")
-                        action: RowLayout {
-                            spacing: 5
-                            implicitWidth: 390
-                            Repeater {
-                                model: ["svp", "ustx", "vsqx"]
-                                delegate: Action {
-                                    required property string modelData
-                                    checkable: true
-                                    checked: (page.draft.project_formats || []).includes(modelData)
-                                    selected: checked
-                                    enabled: !page.locked
-                                    text: modelData.toUpperCase()
-                                    helpText: page.t(({svp:"Synthesizer V 工程", ustx:"OpenUtau 工程", vsqx:"VOCALOID 工程"})[modelData])
-                                    onToggled: page.controller.setPreparationExportFormat("project_formats", modelData, checked)
-                                }
-                            }
+                    ColumnLayout {
+                        objectName: "preparationProjectFormats"; visible: page.projectMode
+                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 6; Layout.bottomMargin: 6; spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: page.t("工程格式"); color: page.theme.text; font.pixelSize: 13; font.weight: Font.Medium }
+                            Item { Layout.fillWidth: true }
                             Toggle {
-                                theme: page.theme
-                                enabled: !page.locked
-                                text: page.t("附带 LRC/SRT 歌词")
+                                theme: page.theme; enabled: !page.locked; text: page.t("附带 LRC/SRT 歌词")
                                 helpText: page.t("同时生成可在播放器和剪辑软件中使用的歌词文件。")
                                 checked: page.draft.target === "subtitles"
                                 onToggled: page.set("target", checked ? "subtitles" : "midi")
+                            }
+                        }
+                        Flow {
+                            Layout.fillWidth: true; spacing: 6
+                            Repeater {
+                                model: [
+                                    {id: "svp", label: "SVP", tip: "Synthesizer V 工程"}, {id: "ustx", label: "USTX", tip: "OpenUtau 工程"},
+                                    {id: "vpr", label: "VPR", tip: "VOCALOID 5/6 工程"}, {id: "vprx", label: "VPRX", tip: "VOCALOID 7 工程"},
+                                    {id: "vsqx", label: "VSQX", tip: "VOCALOID 3/4 工程"},
+                                    {id: "ufdata", label: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"}, {id: "mid", label: "MIDI", tip: "标准 MIDI 乐谱（.mid）"},
+                                    {id: "ust", label: "UST", tip: "UTAU 单轨工程"}, {id: "svip", label: "SVIP", tip: "X Studio 工程"},
+                                    {id: "ccs", label: "CCS", tip: "CeVIO 工程"}, {id: "ds", label: "DS", tip: "DiffSinger 工程"},
+                                    {id: "dspx", label: "DSPX", tip: "OpenVPI / DiffScope 工程"}, {id: "musicxml", label: "MusicXML", tip: "通用五线谱格式"}
+                                ]
+                                delegate: Action {
+                                    required property var modelData; checkable: true; selected: checked; enabled: !page.locked
+                                    checked: (page.draft.project_formats || []).includes(modelData.id)
+                                    text: modelData.label; helpText: page.t(modelData.tip)
+                                    onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                                }
                             }
                         }
                     }
@@ -510,13 +542,22 @@ Rectangle {
                         }
                     }
                     Setting {
-                        visible: page.projectMode && page.draft.recognize_lyrics
-                            && (page.controller.componentTaskPlan.missingIds || []).includes("chinese")
-                        title: page.t("歌词识别需要模型")
-                        action: Action {
-                            enabled: !page.locked
-                            text: page.t("安装歌词识别模型")
-                            onClicked: page.controller.installPreparationComponent("chinese")
+                        visible: page.missingChineseAsr
+                        title: page.t("中文歌词识别模型尚未安装")
+                        detail: page.t("可立即安装，或先关闭“写入歌词”用内置模型直接生成纯音高工程。")
+                        action: RowLayout {
+                            spacing: 6
+                            Action {
+                                enabled: !page.locked
+                                quiet: true
+                                text: page.t("暂不写歌词")
+                                onClicked: page.set("recognize_lyrics", false)
+                            }
+                            Action {
+                                enabled: !page.locked
+                                text: page.t("安装歌词识别模型")
+                                onClicked: page.controller.installPreparationComponent("chinese")
+                            }
                         }
                     }
                 }
@@ -674,14 +715,16 @@ Rectangle {
             objectName: "preparationActionBar"
             visible: !page.busy
             Layout.fillWidth: true
-            Layout.preferredHeight: 52
+            Layout.preferredHeight: Math.max(52, preparationActions.implicitHeight + 12)
             color: page.theme.bgSurface
             RowLayout {
+                id: preparationActions
                 anchors.centerIn: parent
                 width: Math.min(820, parent.width - 32)
                 spacing: 7
                 Caption {
                     Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: page.done ? page.theme.success
                         : page.task.state === "failed" ? page.theme.error
                         : page.task.state === "paused" ? page.theme.warning
@@ -690,11 +733,28 @@ Rectangle {
                         : page.task.state === "paused" ? page.t("已安全暂停，已完成的中间步骤已保留，可随时继续。")
                         : page.task.state === "failed" ? (page.task.recovery_message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
+                        : page.needsComponents ? page.t("当前方案缺少 {0}。").replace("{0}", page.componentSummary)
                         : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
                             + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
                 }
                 Action {
-                    visible: !page.done && !page.canRetryCpu
+                    objectName: "preparationReviewComponents"
+                    visible: page.needsComponents
+                    enabled: !page.locked
+                    quiet: true
+                    text: page.t("查看所需组件")
+                    onClicked: page.reviewComponents()
+                }
+                Action {
+                    objectName: "preparationUseCoreOptions"
+                    visible: page.needsComponents && page.canUseCoreOptions
+                    enabled: !page.locked
+                    quiet: true
+                    text: page.t("改用内置选项")
+                    onClicked: page.useCoreOptions()
+                }
+                Action {
+                    visible: !page.done && !page.canRetryCpu && !page.needsComponents
                     quiet: true; trailingGlyph: "external"
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
@@ -752,41 +812,32 @@ Rectangle {
         }
     }
     FileDialog {
-        id: localLyrics
-        property string voice: "lead"
-        title: page.t("选择歌词文件")
+        id: localLyrics; property string voice: "lead"; title: page.t("选择歌词文件")
         nameFilters: [page.t("歌词文件") + " (*.txt *.lrc *.srt)"]
-        onAccepted: page.controller.importLyrics(voice, selectedFile)
+        onAccepted: { const v = voice, f = selectedFile; Qt.callLater(() => page.controller.importLyrics(v, f)) }
     }
     FileDialog {
-        id: mediaDialog
-        title: page.t("选择本地歌曲或视频")
-        fileMode: FileDialog.OpenFiles
+        id: mediaDialog; title: page.t("选择本地歌曲或视频"); fileMode: FileDialog.OpenFiles
         nameFilters: [page.t("音频与视频") + " (*.wav *.mp3 *.flac *.m4a *.mp4 *.mkv *.mov *.aac *.ogg *.webm)"]
-        onAccepted: page.controller.acceptPreparationFiles(selectedFiles)
+        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => page.controller.acceptPreparationFiles(files)) }
     }
     FileDialog {
-        id: stems
-        title: page.t("选择分轨 WAV")
-        nameFilters: ["WAV (*.wav)"]
+        id: stems; title: page.t("选择分轨 WAV"); nameFilters: ["WAV (*.wav)"]
         onAccepted: {
-            page.controller.resetPreparationResult()
-            if (!page.importing && page.stemKey === "lead") {
-                page.set("input_mode", "local")
-                page.controller.clearMusic()
-            }
-            page.controller.chooseStem(page.stemKey, selectedFile)
-            if ((page.controller.preparation.imported_stems || {}).lead)
-                page.set("voice_mode", "import")
+            const key = page.stemKey, f = selectedFile, wasImporting = page.importing
+            Qt.callLater(() => {
+                page.controller.resetPreparationResult()
+                if (!wasImporting && key === "lead") { page.set("input_mode", "local"); page.controller.clearMusic() }
+                page.controller.chooseStem(key, f)
+                if ((page.controller.preparation.imported_stems || {}).lead) page.set("voice_mode", "import")
+            })
         }
     }
     FileDialog {
-        id: cookies
-        title: page.t("选择 B 站 Cookie 文件")
-        nameFilters: [page.t("文本文件") + " (*.txt)"]
-        onAccepted: page.sources.importDownloadCookies(selectedFile)
+        id: cookies; title: page.t("选择 B 站 Cookie 文件"); nameFilters: [page.t("文本文件") + " (*.txt)"]
+        onAccepted: { const f = selectedFile; Qt.callLater(() => page.sources.importDownloadCookies(f)) }
     }
-    FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: page.controller.chooseOutput(selectedFolder) }
+    FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
     PreparationSourcesDialog { id: sourceDialog; theme: page.theme; controller: page.sources }
     UiMenu {
         id: presets
@@ -827,5 +878,53 @@ Rectangle {
             }
         }
         onAccepted: page.controller.savePreparationPreset(presetName.text.trim())
+    }
+    UiDialog {
+        id: missingComponentDialog
+        objectName: "preparationMissingComponentDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 460
+        theme: page.theme
+        modal: true
+        title: page.t("当前选项需要可选组件")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: page.theme.text
+                font.pixelSize: 13
+                text: (page.missingSeparator ? page.t("• 当前所选分离引擎尚未安装（可切换为内置 Karaoke 2 立即运行）。") + "\n" : "")
+                    + (page.missingChineseAsr ? page.t("• 中文自动歌词识别需要 Qwen3-ASR 组件（也可先关闭“写入歌词”直接扒谱生成工程）。") : "")
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 6
+                Action {
+                    text: page.t("取消")
+                    onClicked: missingComponentDialog.close()
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: page.t("安装所需组件")
+                    onClicked: {
+                        const targetId = page.missingSeparator ? page.engine.id : "chinese"
+                        missingComponentDialog.close()
+                        page.controller.installPreparationComponent(targetId)
+                    }
+                }
+                Action {
+                    objectName: "preparationContinueWithCore"
+                    primary: true
+                    text: page.t("用内置选项立即开始")
+                    onClicked: {
+                        page.useCoreOptions()
+                        missingComponentDialog.close()
+                        if (page.queue.length) page.controller.ux.startPrepQueue()
+                        else page.controller.startPreparation()
+                    }
+                }
+            }
+        }
     }
 }

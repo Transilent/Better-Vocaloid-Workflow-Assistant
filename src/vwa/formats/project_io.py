@@ -28,6 +28,7 @@ from vwa.app.vwa_io import json_digest as _json_digest
 STYLE_ADAPTERS = {
     'ustx': 'vwa.formats.ustx_tuning',
     'vpr': 'vwa.formats.vpr_adapter',
+    'vprx': 'vwa.formats.vprx_adapter',
     'vsqx': 'vwa.formats.vsqx_adapter',
     'acep': 'vwa.formats.acep_adapter:ACEP',
     'ufdata': 'vwa.formats.acep_adapter:UFDATA',
@@ -48,7 +49,7 @@ class SourceSnapshot:
         return score_project(self.data, self.format, source_path=self.path)
 
 
-PROJECT_FORMATS = ('ustx', 'vsqx', 'svp')
+PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml')
 AUDIO_FORMATS = ('wav', 'flac', 'mp3', 'ogg')
 
 
@@ -75,7 +76,8 @@ def library():
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
     from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
-    return {name: converter_class(name) for name in PROJECT_FORMATS}, Project, SingingTrack, InstrumentalTrack
+    from libresvip.plugins.mid.midi_converter import MidiConverter
+    return {name: (MidiConverter if name == 'mid' else converter_class(name)) for name in PROJECT_FORMATS}, Project, SingingTrack, InstrumentalTrack
 
 
 def voices_for(request):
@@ -120,7 +122,7 @@ def _stat(path):
 def project_format(path):
     suffix = Path(path).suffix.casefold()
     if suffix not in TUNING_SUFFIXES:
-        raise ValueError('请选择 SVP、USTX、VPR、VSQX、ACEP 或 UFData 工程。')
+        raise ValueError('请选择 SVP、USTX、VPR、VPRX、VSQX、ACEP 或 UFData 工程。')
     return suffix[1:]
 
 
@@ -147,7 +149,7 @@ def _project(raw, format='svp'):
 
 def read_project(path, format=None):
     format = format or project_format(path)
-    return _project(path if format == 'vpr' else _raw(path), format)
+    return _project(path if format in ('vpr', 'vprx') else _raw(path), format)
 
 
 def read_source(path):
@@ -155,7 +157,7 @@ def read_source(path):
     path = Path(path).resolve()
     format = project_format(path)
     size = _stat(path).st_size
-    if format == 'vpr':
+    if format in ('vpr', 'vprx'):
         limit = style_adapter(format).MAX_FILE_BYTES
         if not 0 < size <= limit:
             raise ValueError('VPR 工程为空或超过 512 MiB。')

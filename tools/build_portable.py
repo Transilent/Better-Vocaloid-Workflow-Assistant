@@ -19,8 +19,8 @@ BLOCK = 4 * 1024**2
 SEPARATION_NOTICE = 'models/来源说明.md'
 MODEL_GROUPS = {
     'separation': ('dependencies/models/', 'models/'),
-    'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',
-                 'dependencies/vocal2midi2/' + KASHI_G2P_MODEL + '/'),
+    'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',),
+    'kashi_g2p': ('dependencies/vocal2midi2/' + KASHI_G2P_MODEL + '/',),
     'alignment': ('dependencies/vocal2midi2/' + TIFA_MODEL + '/',),
     'transcription': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/',),
     'pitch': ('dependencies/vocal2midi/experiments/RMVPE/',),

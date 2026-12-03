@@ -19,6 +19,7 @@ Item {
     property bool showBandDetails: true
     property bool showPlotHeader: true
     property bool showSpectrumStatus: true
+    property string spectrumWaitingText: root.vwaTr("等待真实频谱")
     property int minimumPlotHeight: Math.round(230 * theme.scale)
 
     property int selectedBand: 0
@@ -336,7 +337,7 @@ Item {
             }
             Text {
                 Layout.maximumWidth: Math.round(230 * root.theme.scale)
-                text: root.hasSpectrum ? root.vwaTr("实时频谱") : root.vwaTr("等待真实频谱")
+                text: root.hasSpectrum ? root.vwaTr("实时频谱") : ""
                 color: root.hasSpectrum ? root.theme.muted : root.theme.attention
                 font.pixelSize: Math.round(10 * root.theme.scale)
                 elide: Text.ElideRight
@@ -557,7 +558,11 @@ Item {
                 visible: root.showSpectrumStatus && !root.hasSpectrum
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: chartFrame.plotBounds.top + chartFrame.plotBounds.height * 0.17
-                text: root.vwaTr("等待真实频谱")
+                objectName: "mixdownSpectrumWaiting"
+                text: root.spectrumWaitingText
+                width: Math.max(80, chartFrame.plotBounds.width - 30)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
                 color: root.theme.muted
                 font.pixelSize: Math.round(11 * root.theme.scale)
             }

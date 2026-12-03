@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+import json
+import math
 
 FORMAT = 'vwa.style'
 FEATURES = {
@@ -12,6 +14,40 @@ FEATURES = {
     'ending_dynamics': ('release',),
 }
 RECIPE_CAPABILITY = 'style.note-envelope'
+REFERENCE_MEASUREMENT = 'reference_measurement'
+MEASUREMENT_COUNTS = ('notes', 'pitch_notes', 'loudness_notes')
+
+
+def read_style_sources(raw):
+    """Read optional source metadata from already validated preset bytes."""
+    value = json.loads(raw.decode('utf-8-sig'))
+    return value['sources'] if value.get('format') == FORMAT else []
+
+
+def reference_measurement(sources):
+    """Restore bounded workbench evidence without changing the execution recipe."""
+    for row in reversed(sources):
+        if not isinstance(row, dict) or row.get('kind') != REFERENCE_MEASUREMENT:
+            continue
+        curves = row.get('curves')
+        counts = row.get('counts')
+        if not isinstance(curves, dict) or not isinstance(counts, dict):
+            continue
+        restored = {}
+        for channel, count, limit in (('pitch', 21, 240), ('loudness', 9, 12)):
+            points = curves.get(channel)
+            if isinstance(points, list) and len(points) == count and all(
+                isinstance(pair, list) and len(pair) == 2
+                and type(pair[0]) in (int, float) and type(pair[1]) in (int, float)
+                and 0 <= pair[0] <= 1 and abs(pair[0] - index / (count - 1)) < .0001
+                and -limit <= pair[1] <= limit and math.isfinite(pair[1])
+                for index, pair in enumerate(points)
+            ):
+                restored[channel] = points
+        if restored and all(type(counts.get(key)) is int and 0 <= counts[key] <= counts.get('notes', 0)
+                            for key in MEASUREMENT_COUNTS):
+            return restored, {key: counts[key] for key in MEASUREMENT_COUNTS}, row.get('vocal_unverified') is True
+    return {}, {}, False
 
 
 @dataclass

@@ -34,6 +34,7 @@ class UiSliderQt6Tests(unittest.TestCase):
         from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QUrl
         from PySide6.QtGui import QGuiApplication, QWheelEvent
         from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtQuick import QQuickItem  # noqa: F401
         from PySide6.QtTest import QTest
 
         app = QGuiApplication.instance() or QGuiApplication([])
