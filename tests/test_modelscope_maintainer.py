@@ -25,6 +25,17 @@ class MirrorMaintainerTests(unittest.TestCase):
                 direct.public_ip(address)
         self.assertEqual(str(direct.public_ip('1.1.1.1')), '1.1.1.1')
 
+    def test_tun_host_needs_enabled_direct_rule_before_other_policy(self):
+        direct_rule = dict(type='DomainSuffix', payload='modelscope.cn', proxy='DIRECT')
+        self.assertTrue(direct.has_explicit_tun_direct('www.modelscope.cn', [direct_rule]))
+        self.assertTrue(direct.has_explicit_tun_direct('modelscope.cn', [direct_rule]))
+        self.assertFalse(direct.has_explicit_tun_direct('fake-modelscope.cn', [direct_rule]))
+        self.assertFalse(direct.has_explicit_tun_direct('cdn.aliyuncs.com', [direct_rule]))
+        self.assertFalse(direct.has_explicit_tun_direct('www.modelscope.cn', [
+            dict(direct_rule, proxy='Proxy'), direct_rule]))
+        self.assertFalse(direct.has_explicit_tun_direct('www.modelscope.cn', [
+            dict(direct_rule, extra={'disabled': True})]))
+
     def test_planned_tree_does_not_allow_unreviewed_files_or_path_escape(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
