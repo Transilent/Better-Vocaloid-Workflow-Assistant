@@ -343,8 +343,8 @@ Rectangle {
                     text: page.t(page.view.nativeFormat === "mid" ? "按 MIDI 事件保存"
                         : page.view.nativeFormat === "ustx" ? "按原生 USTX 保存"
                         : page.view.nativeFormat === "musicxml" ? "按原谱保存 MusicXML"
-                        : page.view.source && page.view.source.format === page.view.targetFormat
-                        ? page.t("重建同格式工程") : page.t(page.view.hasReceipt ? "再次转换" : "开始转换")
+                        : (page.view.source && page.view.source.format === page.view.targetFormat) ? "重建同格式工程"
+                        : page.view.hasReceipt ? "再次转换" : "开始转换")
                     onClicked: {
                         if ((page.view.knownLosses || []).length) lossReview.open()
                         else page.controller.startConvert()
