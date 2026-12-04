@@ -15,8 +15,18 @@ Rectangle {
     property var fileMenuRow: ({})
     signal closeRequested()
     signal stageRequested(string route)
-    color: theme.bgSurface
+    color: theme.glassChrome
     clip: true
+
+    Rectangle {
+        visible: drawer.theme.glassEnabled
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: drawer.theme.glassSheenTop }
+            GradientStop { position: 0.35; color: "transparent" }
+            GradientStop { position: 1.0; color: drawer.theme.glassSheenBottom }
+        }
+    }
 
     function t(label) { return controller.text(label) }
     function goToFocus() {

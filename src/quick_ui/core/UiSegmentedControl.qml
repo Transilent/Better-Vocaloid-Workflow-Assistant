@@ -27,22 +27,51 @@ Item {
     implicitHeight: 34
     property real segmentWidth: Math.max(0, width - 6) / Math.max(1, labels.length)
 
-    Rectangle { anchors.fill: parent; radius: 9; color: segments.theme.segmentTrack }
+    Rectangle {
+        anchors.fill: parent
+        radius: 10
+        color: segments.theme.segmentTrack
+        border.width: 1
+        border.color: segments.theme.glassBorderSubtle
+    }
     Rectangle {
         visible: segments.labels.length > 0 && segments.currentIndex >= 0
         x: 3 + segments.segmentWidth * Math.max(0, Math.min(segments.currentIndex, segments.labels.length - 1))
         y: 4; width: segments.segmentWidth; height: Math.max(0, parent.height - 5)
-        radius: 7
-        color: Qt.rgba(0, 0, 0, segments.theme.dark ? .25 : .08)
+        radius: 7.5
+        color: segments.theme.glassShadowSoft
         Behavior on x {
             enabled: !segments.theme.reduceMotion
-            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
         }
         Rectangle {
             anchors.fill: parent
             anchors.bottomMargin: 2
             radius: parent.radius
             color: segments.theme.segmentThumb
+            border.width: 1
+            border.color: segments.theme.glassBorder
+            Rectangle {
+                visible: segments.theme.glassEnabled
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, parent.radius - 1)
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: segments.theme.glassSheenTop }
+                    GradientStop { position: 0.6; color: "transparent" }
+                    GradientStop { position: 1.0; color: segments.theme.glassSheenBottom }
+                }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                anchors.topMargin: 1
+                height: 1
+                color: segments.theme.glassSpecular
+            }
         }
     }
     RowLayout {

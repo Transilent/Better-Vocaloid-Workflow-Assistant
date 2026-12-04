@@ -14,10 +14,44 @@ ApplicationWindow {
     required property bool initialReducedMotion
     required property bool systemDark
     required property bool showWindow
+    property bool hardwareEffects: true
     readonly property QtObject tokens: theme
+    readonly property bool isMaximized: window.visibility === Window.Maximized
+    function toggleMaximized() {
+        if (window.isMaximized) window.showNormal()
+        else window.showMaximized()
+    }
     readonly property var preferences: controller.shellAppearance
-    readonly property bool compact: width < 1110
+    property bool userCompact: false
+    property bool focusMode: false
+    property bool drawerBeforeFocus: false
+    property real userDrawerWidth: 310
+    property bool resizingDrawer: false
+    property var bgPlayback: ({active: false, kind: "", title: "", positionSec: 0, durationSec: 0, fraction: 0})
+    readonly property bool compact: width < 1110 || userCompact || focusMode
     readonly property bool useArtwork: preferences.material !== "solid"
+    function toggleSidebar() {
+        if (focusMode) {
+            focusMode = false
+            userCompact = false
+        } else {
+            userCompact = !userCompact
+        }
+    }
+    function toggleFocusMode() {
+        if (!focusMode) {
+            drawerBeforeFocus = drawerRequested
+            drawerRequested = false
+            focusMode = true
+        } else {
+            focusMode = false
+            if (drawerBeforeFocus) drawerRequested = true
+        }
+    }
+    function formatClock(seconds) {
+        const s = Math.max(0, Math.floor(Number(seconds) || 0))
+        return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0")
+    }
     readonly property var pipeline: [
         {stage: "preparation", route: "processing", label: window.t("准备")},
         {stage: "tuning", route: "tuning", label: window.t("调音")},
@@ -110,6 +144,7 @@ ApplicationWindow {
     height: initialHeight
     minimumWidth: 960
     minimumHeight: 640
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint | Qt.WindowSystemMenuHint
     visible: showWindow
     title: "VWA"
     font.family: theme.uiFont
@@ -128,6 +163,8 @@ ApplicationWindow {
     WorkspaceTheme {
         id: theme
         showArtwork: window.useArtwork
+        materialMode: String(window.preferences.material || "auto")
+        hardwareEffects: window.hardwareEffects
         dark: window.preferences.theme === "dark"
             || (window.preferences.theme === "system" && window.systemDark)
         scale: window.initialScale || (window.preferences.ui_scale || 100) / 100
@@ -237,6 +274,18 @@ ApplicationWindow {
         onActivated: window.toggleArtifacts()
     }
     Shortcut {
+        sequences: window.keyboard.shortcutKeys.sidebar_toggle
+        context: Qt.ApplicationShortcut
+        enabled: !window.keyboard.shortcutRecording
+        onActivated: window.toggleSidebar()
+    }
+    Shortcut {
+        sequences: window.keyboard.shortcutKeys.focus_mode
+        context: Qt.ApplicationShortcut
+        enabled: !window.keyboard.shortcutRecording
+        onActivated: window.toggleFocusMode()
+    }
+    Shortcut {
         sequence: "Esc"
         enabled: !!window.stageTool && !songPopover.visible
             && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
@@ -254,67 +303,180 @@ ApplicationWindow {
         onActivated: window.showShortcutSheet(true)
     }
 
+    // Restrained top-edge atmospheric light field behind frosted glass chrome (Studio A + Glass B)
+    Item {
+        id: ambientBackdrop
+        anchors.fill: parent
+        visible: theme.glassEnabled
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: Math.min(parent.height, 360)
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: theme.dark
+                        ? Qt.rgba(0.42, 0.32, 0.88, theme.richGlass ? 0.14 : 0.085)
+                        : Qt.rgba(0.42, 0.34, 0.88, theme.richGlass ? 0.095 : 0.055)
+                }
+                GradientStop {
+                    position: 0.45
+                    color: theme.dark
+                        ? Qt.rgba(0.24, 0.40, 0.78, theme.richGlass ? 0.045 : 0.025)
+                        : Qt.rgba(0.28, 0.48, 0.88, theme.richGlass ? 0.035 : 0.018)
+                }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            anchors.top: parent.top
+            anchors.right: parent.right
+            width: Math.round(parent.width * 0.55)
+            height: 44
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop {
+                    position: 1.0
+                    color: theme.dark
+                        ? Qt.rgba(0.24, 0.52, 0.90, theme.richGlass ? 0.14 : 0.08)
+                        : Qt.rgba(0.26, 0.56, 0.92, theme.richGlass ? 0.09 : 0.05)
+                }
+            }
+        }
+    }
+
     Image {
         objectName: "shellArtwork"
         anchors.fill: parent
-        source: window.useArtwork ? String(window.assets) + "moonlight-background.png" : ""
+        source: theme.richGlass ? String(window.assets) + "moonlight-background.png" : ""
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        opacity: theme.dark ? .07 : .05
+        opacity: theme.dark ? .04 : .02
     }
 
     Rectangle {
         id: topBar
         objectName: "shellTopBar"
+        anchors.top: parent.top
         anchors.left: sidebar.right
         anchors.right: parent.right
-        height: 40
-        color: theme.bgSurface
+        height: 44
+        color: theme.glassChrome
+
+        // Subtle glass sheen across unified titlebar
+        Rectangle {
+            visible: theme.glassEnabled
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: theme.glassSheenTop }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
+        // Native Windows frameless drag, Aero Snap & double-click maximize/restore on empty topbar chrome
+        Item {
+            id: titleDragZone
+            anchors.fill: parent
+            DragHandler {
+                target: null
+                onActiveChanged: if (active) window.startSystemMove()
+            }
+            TapHandler {
+                onDoubleTapped: window.toggleMaximized()
+            }
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 12
+            anchors.leftMargin: 12
+            anchors.rightMargin: 8
             spacing: 6
 
-            RowLayout {
-                objectName: "shellPipeline"
-                spacing: 0
-                Repeater {
-                    model: window.pipeline
-                    delegate: RowLayout {
-                        required property var modelData
-                        required property int index
-                        spacing: 0
-                        UiDivider {
-                            visible: parent.index > 0
-                            theme: window.tokens
-                            Layout.preferredWidth: window.compact ? 9 : 19
-                            Layout.preferredHeight: 1
-                            Layout.leftMargin: 2
-                            Layout.rightMargin: 2
-                        }
-                        UiPipelineNode {
-                            readonly property var step: parent.modelData
-                            readonly property var dataRow: window.controller.songs.pipeline[step.stage] || ({})
-                            readonly property var task: window.operationFor(step.stage)
-                            readonly property string failure: window.issue.route === step.route && window.issue.id
-                                ? String(window.issue.hint || window.issue.title || "") : ""
-                            objectName: "pipeline_" + step.stage
-                            theme: window.tokens
-                            active: window.drawerDocked && window.focusedStage === step.stage
-                            text: step.label
-                            status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
-                            count: dataRow.count || 0
-                            fraction: task.total ? task.fraction : -1
-                            summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
-                                : failure || window.pipelineFiles(step.stage) || window.t("查看这一阶段的文件")
-                            onClicked: window.focusArtifacts(step.stage)
+            Rectangle {
+                id: pipelineCapsule
+                objectName: "shellPipelineCapsule"
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: pipelineRow.implicitWidth + 10
+                implicitHeight: 32
+                radius: 10
+                color: theme.glassPill
+                border.width: 1
+                border.color: theme.glassBorderSubtle
+                Rectangle {
+                    visible: theme.glassEnabled
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 1
+                    height: 1
+                    color: theme.glassSpecular
+                }
+                RowLayout {
+                    id: pipelineRow
+                    objectName: "shellPipeline"
+                    anchors.centerIn: parent
+                    spacing: 0
+                    Repeater {
+                        model: window.pipeline
+                        delegate: RowLayout {
+                            required property var modelData
+                            required property int index
+                            spacing: 0
+                            UiDivider {
+                                visible: parent.index > 0
+                                theme: window.tokens
+                                Layout.preferredWidth: window.compact ? 8 : 16
+                                Layout.preferredHeight: 1
+                                Layout.leftMargin: 2
+                                Layout.rightMargin: 2
+                            }
+                            UiPipelineNode {
+                                readonly property var step: parent.modelData
+                                readonly property var dataRow: window.controller.songs.pipeline[step.stage] || ({})
+                                readonly property var task: window.operationFor(step.stage)
+                                readonly property string failure: window.issue.route === step.route && window.issue.id
+                                    ? String(window.issue.hint || window.issue.title || "") : ""
+                                objectName: "pipeline_" + step.stage
+                                theme: window.tokens
+                                active: window.drawerDocked && window.focusedStage === step.stage
+                                currentStage: window.sameSection(window.workPage, step.route)
+                                text: step.label
+                                status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
+                                count: dataRow.count || 0
+                                fraction: task.total ? task.fraction : -1
+                                summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
+                                    : failure || window.pipelineFiles(step.stage) || window.t("查看这一阶段的文件")
+                                onClicked: window.focusArtifacts(step.stage)
+                            }
                         }
                     }
                 }
             }
             Item { Layout.fillWidth: true }
+            // Quick Spotlight search glass pill
+            UiButton {
+                objectName: "shellSearchButton"
+                theme: window.tokens
+                quiet: false
+                leadingGlyph: "search"
+                leadingIconSize: 13
+                implicitHeight: 30
+                leftPadding: 9
+                rightPadding: window.compact ? 9 : 8
+                topPadding: 0
+                bottomPadding: 0
+                font.pixelSize: 12
+                text: window.compact ? "" : window.t("快速搜索")
+                helpText: window.withKey(window.t("搜索歌曲与操作"), "spotlight")
+                onClicked: {
+                    songPopover.close()
+                    spotlight.open()
+                }
+            }
             UiStatusIconAtom {
                 id: activityButton
                 objectName: "shellActivityButton"
@@ -342,23 +504,86 @@ ApplicationWindow {
                 glyph: "save"
                 padding: 0
                 implicitWidth: 32
-                implicitHeight: 32
+                implicitHeight: 30
                 text: window.t("安全保存并退出")
                 helpText: window.t("安全保存当前全部进度并退出（保存草稿与工程，安全收尾后台任务）")
                 onClicked: safeExitDialog.open()
             }
             UiButton {
+                objectName: "shellFocusModeButton"
+                theme: window.tokens
+                quiet: true
+                selected: window.focusMode
+                borderlessSelected: true
+                glyph: window.focusMode ? "restore" : "expand"
+                padding: 0
+                implicitWidth: 32
+                implicitHeight: 30
+                text: window.focusMode ? window.t("退出专注画布") : window.t("专注画布模式")
+                helpText: window.withKey(text, "focus_mode")
+                onClicked: window.toggleFocusMode()
+            }
+            UiButton {
                 objectName: "shellDrawerButton"
                 theme: window.tokens
+                quiet: true
                 selected: window.drawerDocked
+                borderlessSelected: true
                 enabled: !window.stageTool
                 glyph: "panel_right"
                 padding: 0
                 implicitWidth: 32
-                implicitHeight: 32
+                implicitHeight: 30
                 text: window.t("产物栏")
                 helpText: window.withKey(window.drawerDocked ? window.t("收起产物栏") : window.t("打开产物栏"), "artifacts")
                 onClicked: window.toggleArtifacts()
+            }
+            UiDivider {
+                theme: window.tokens
+                vertical: true
+                Layout.preferredHeight: 16
+                Layout.leftMargin: 2
+                Layout.rightMargin: 2
+            }
+            // Integrated frameless window controls (Minimize / Maximize-Restore / Close)
+            RowLayout {
+                objectName: "shellWindowControls"
+                spacing: 3
+                UiButton {
+                    objectName: "windowMinimizeButton"
+                    theme: window.tokens
+                    quiet: true
+                    glyph: "window_minimize"
+                    padding: 0
+                    implicitWidth: 34
+                    implicitHeight: 30
+                    text: window.t("最小化")
+                    onClicked: window.showMinimized()
+                }
+                UiButton {
+                    objectName: "windowMaximizeButton"
+                    theme: window.tokens
+                    quiet: true
+                    glyph: window.isMaximized ? "window_restore" : "window_maximize"
+                    padding: 0
+                    implicitWidth: 34
+                    implicitHeight: 30
+                    text: window.isMaximized ? window.t("还原窗口") : window.t("最大化")
+                    onClicked: window.toggleMaximized()
+                }
+                UiButton {
+                    id: windowCloseBtn
+                    objectName: "windowCloseButton"
+                    theme: window.tokens
+                    quiet: !hovered && !down
+                    destructive: hovered || down
+                    glyph: "close"
+                    padding: 0
+                    implicitWidth: 34
+                    implicitHeight: 30
+                    text: window.t("关闭")
+                    onClicked: window.close()
+                }
             }
         }
         UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens }
@@ -380,7 +605,7 @@ ApplicationWindow {
             x = Math.max(8, Math.min(Math.round(pt.x), maxX))
             y = Math.max(8, Math.min(Math.round(pt.y), maxY))
         }
-        background: Rectangle { color: theme.bgRaised; radius: 10; border.color: theme.selectedLine }
+        background: UiGlassSurface { theme: window.tokens; elevated: true; highlighted: true; radius: 12 }
         onAboutToShow: {
             spotlight.close()
             window.controller.songs.refreshRecent()
@@ -483,7 +708,7 @@ ApplicationWindow {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
-        background: Rectangle { color: theme.bgSurface; radius: 14; border.color: theme.selectedLine }
+        background: UiGlassSurface { theme: window.tokens; elevated: true; highlighted: true; radius: 16 }
         readonly property var actions: {
             const nav = []
             for (const group of window.navGroups) {
@@ -501,6 +726,10 @@ ApplicationWindow {
                 }},
                 {label: window.t("切换深色或浅色"), icon: "nav_settings",
                     run: () => window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")},
+                {label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
+                    run: () => window.toggleSidebar()},
+                {label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
+                    run: () => window.toggleFocusMode()},
                 {label: window.t("切换混音 A/B"), icon: "nav_mixdown",
                     run: () => { window.go("audio_mixdown"); window.controller.mixdown.toggleStudioBypass() }},
                 {label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
@@ -604,7 +833,36 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         width: window.compact ? 66 : 198
-        color: window.useArtwork ? Qt.rgba(theme.sidebar.r, theme.sidebar.g, theme.sidebar.b, .91) : theme.sidebar
+        color: theme.glassSidebar
+        Behavior on width {
+            enabled: !theme.reduceMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+
+        Rectangle {
+            visible: theme.glassEnabled
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: theme.glassSheenTop }
+                GradientStop { position: 0.3; color: "transparent" }
+                GradientStop { position: 1.0; color: theme.glassSheenBottom }
+            }
+        }
+
+        // Top brand strip doubles as frameless drag handle
+        Item {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 44
+            DragHandler {
+                target: null
+                onActiveChanged: if (active) window.startSystemMove()
+            }
+            TapHandler {
+                onDoubleTapped: window.toggleMaximized()
+            }
+        }
 
         UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true }
 
@@ -667,6 +925,101 @@ ApplicationWindow {
             Item { Layout.fillHeight: true; Layout.minimumHeight: 8 }
             UiDivider { theme: window.tokens; Layout.fillWidth: true }
             NavGroup { group: window.navGroups[2] }
+
+            // Compact frosted sidebar footer: accelerator pill + theme toggle + sidebar collapse
+            Rectangle {
+                id: sidebarFooter
+                objectName: "shellSidebarFooter"
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                implicitHeight: window.compact ? 68 : 34
+                radius: 10
+                color: theme.glassPill
+                border.width: 1
+                border.color: theme.glassBorderSubtle
+                Rectangle {
+                    visible: theme.glassEnabled
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.leftMargin: 8; anchors.rightMargin: 8; anchors.topMargin: 1
+                    height: 1; color: theme.glassSpecular
+                }
+                RowLayout {
+                    visible: !window.compact
+                    anchors.fill: parent
+                    anchors.leftMargin: 4; anchors.rightMargin: 4
+                    spacing: 2
+                    UiButton {
+                        objectName: "shellAcceleratorPill"
+                        theme: window.tokens
+                        quiet: true
+                        leftAligned: true
+                        Layout.fillWidth: true
+                        implicitHeight: 26
+                        leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
+                        font.pixelSize: 11
+                        text: window.status.accelerator === "NVIDIA CUDA" ? "CUDA" : "CPU"
+                        helpText: window.t("当前计算引擎：{0}（点击打开硬件设置）").replace("{0}", window.status.accelerator || "CPU")
+                        onClicked: window.controller.openSettingsTab("hardware")
+                        UiStatusDot {
+                            theme: window.tokens
+                            state: window.status.accelerator === "NVIDIA CUDA" ? "ready" : "idle"
+                            size: 6
+                            anchors.right: parent.right; anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    UiButton {
+                        objectName: "shellThemeToggleButton"
+                        theme: window.tokens
+                        quiet: true
+                        glyph: theme.dark ? "sun" : "moon"
+                        padding: 0
+                        implicitWidth: 26; implicitHeight: 26
+                        text: theme.dark ? window.t("切换为浅色") : window.t("切换为深色")
+                        onClicked: window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")
+                    }
+                    UiButton {
+                        objectName: "shellSidebarCollapseButton"
+                        theme: window.tokens
+                        quiet: true
+                        glyph: "panel_left"
+                        padding: 0
+                        implicitWidth: 26; implicitHeight: 26
+                        text: window.t("折叠侧边栏")
+                        helpText: window.withKey(window.t("折叠或展开侧边栏"), "sidebar_toggle")
+                        onClicked: window.toggleSidebar()
+                    }
+                }
+                ColumnLayout {
+                    visible: window.compact
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    spacing: 4
+                    UiButton {
+                        objectName: "shellThemeToggleCompactButton"
+                        theme: window.tokens
+                        quiet: true
+                        Layout.fillWidth: true
+                        glyph: theme.dark ? "sun" : "moon"
+                        padding: 0
+                        implicitHeight: 28
+                        text: theme.dark ? window.t("切换为浅色") : window.t("切换为深色")
+                        onClicked: window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")
+                    }
+                    UiButton {
+                        objectName: "shellSidebarExpandButton"
+                        theme: window.tokens
+                        quiet: true
+                        Layout.fillWidth: true
+                        glyph: "panel_left"
+                        padding: 0
+                        implicitHeight: 28
+                        text: window.t("展开侧边栏")
+                        helpText: window.withKey(window.t("折叠或展开侧边栏"), "sidebar_toggle")
+                        onClicked: window.toggleSidebar()
+                    }
+                }
+            }
         }
     }
 
@@ -765,10 +1118,20 @@ ApplicationWindow {
                 visible: active
                 Layout.fillWidth: true
                 implicitHeight: active ? pendingUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
-                color: theme.bgRaised
+                color: theme.glassElevated
+                Rectangle {
+                    visible: theme.glassEnabled
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: theme.glassSheenTop }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                }
+                Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; color: theme.success }
+                Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 1; color: theme.glassSpecular }
                 Rectangle {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                    height: 1; color: theme.line
+                    height: 1; color: theme.glassBorderSubtle
                 }
                 RowLayout {
                     id: pendingUpdateRow
@@ -818,10 +1181,20 @@ ApplicationWindow {
                 visible: active
                 Layout.fillWidth: true
                 implicitHeight: active ? largeUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
-                color: theme.bgRaised
+                color: theme.glassElevated
+                Rectangle {
+                    visible: theme.glassEnabled
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: theme.glassSheenTop }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                }
+                Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; color: theme.warning }
+                Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; height: 1; color: theme.glassSpecular }
                 Rectangle {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                    height: 1; color: theme.line
+                    height: 1; color: theme.glassBorderSubtle
                 }
                 RowLayout {
                     id: largeUpdateRow
@@ -897,11 +1270,51 @@ ApplicationWindow {
             }
         }
 
+        // Interactive left-edge resize sash for ArtifactDrawer (260px ~ 480px)
+        Item {
+            id: drawerResizeSash
+            objectName: "shellDrawerResizeHandle"
+            visible: window.drawerDocked
+            Layout.fillHeight: true
+            Layout.preferredWidth: visible ? 6 : 0
+            Layout.minimumWidth: visible ? 6 : 0
+            Layout.maximumWidth: visible ? 6 : 0
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: drawerSashArea.containsMouse || window.resizingDrawer ? 2 : 1
+                color: drawerSashArea.containsMouse || window.resizingDrawer ? theme.accent : theme.glassBorderSubtle
+                Behavior on color { enabled: !theme.reduceMotion; ColorAnimation { duration: 100 } }
+            }
+            MouseArea {
+                id: drawerSashArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.SizeHorCursor
+                property real startGlobalX: 0
+                property real startWidth: 310
+                onPressed: mouse => {
+                    window.resizingDrawer = true
+                    startGlobalX = mapToGlobal(mouse.x, mouse.y).x
+                    startWidth = window.userDrawerWidth
+                }
+                onPositionChanged: mouse => {
+                    if (!pressed) return
+                    const dx = startGlobalX - mapToGlobal(mouse.x, mouse.y).x
+                    const maxW = Math.min(480, Math.max(260, Math.round(window.width * 0.42)))
+                    window.userDrawerWidth = Math.max(260, Math.min(maxW, Math.round(startWidth + dx)))
+                }
+                onReleased: window.resizingDrawer = false
+                onCanceled: window.resizingDrawer = false
+            }
+        }
+
         Loader {
             id: artifactLoader
             objectName: "shellArtifactLoader"
             Layout.fillHeight: true
-            property real dockWidth: window.drawerDocked ? 300 : 0
+            property real dockWidth: window.drawerDocked ? window.userDrawerWidth : 0
             Layout.preferredWidth: dockWidth
             Layout.minimumWidth: dockWidth
             Layout.maximumWidth: dockWidth
@@ -926,7 +1339,7 @@ ApplicationWindow {
                 function onStageRequested(route) { window.go(route) }
             }
             Behavior on dockWidth {
-                enabled: !window.stageTool && !theme.reduceMotion
+                enabled: !window.stageTool && !window.resizingDrawer && !theme.reduceMotion
                 NumberAnimation { duration: theme.panelMotionMs; easing.type: Easing.OutCubic }
             }
         }
@@ -987,6 +1400,14 @@ ApplicationWindow {
         onTriggered: window.previewElapsed = Math.max(0, Math.floor((Date.now() - window.previewStartedAt) / 1000))
     }
 
+    Timer {
+        interval: 250
+        running: window.mixAway || window.chorusAway
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: window.bgPlayback = window.controller.backgroundPlaybackState()
+    }
+
     Rectangle {
         id: island
         objectName: "shellActivityIsland"
@@ -998,40 +1419,74 @@ ApplicationWindow {
             .filter(row => row.requested)
         // The layout can only calculate child geometry after its parent is shown.
         visible: shownRows.length > 0
-        width: Math.min(stage.width - 24, Math.max(0, ...shownRows.map(row => row.implicitWidth)) + 24)
-        height: 16 + shownRows.reduce((sum, row) => sum + row.height, 0)
+        width: Math.min(stage.width - 24, Math.max(0, ...shownRows.map(row => row.implicitWidth)) + 26)
+        height: 18 + shownRows.reduce((sum, row) => sum + row.height, 0)
             + Math.max(0, shownRows.length - 1) * islandBody.spacing
-        radius: 14
-        color: theme.bgSurface
+        radius: 15
+        color: theme.glassElevated
+        border.width: 1
         border.color: theme.selectedLine
+        // Soft elevated shadow under floating glass island
         Rectangle {
-            x: 14; y: 1; width: Math.max(0, parent.width - 28); height: 1
-            color: theme.highlightTop
+            z: -1
+            anchors.fill: parent
+            anchors.leftMargin: -2; anchors.rightMargin: -2
+            anchors.topMargin: 2; anchors.bottomMargin: -6
+            radius: parent.radius + 2
+            color: theme.glassShadow
+        }
+        // Subtle vertical optical glass sheen
+        Rectangle {
+            visible: theme.glassEnabled
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: Math.max(0, parent.radius - 1)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: theme.glassSheenTop }
+                GradientStop { position: 0.45; color: "transparent" }
+                GradientStop { position: 1.0; color: theme.glassSheenBottom }
+            }
+        }
+        Rectangle {
+            x: 16; y: 1; width: Math.max(0, parent.width - 32); height: 1
+            color: theme.glassSpecular
         }
         Column {
             id: islandBody
-            anchors.top: parent.top; anchors.topMargin: 8
-            anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 12; anchors.rightMargin: 12
-            spacing: 5
+            anchors.top: parent.top; anchors.topMargin: 9
+            anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 13; anchors.rightMargin: 13
+            spacing: 6
             IslandRow {
                 id: mixAwayRow
                 requested: window.mixAway
-                title: window.t("混音正在后台试听")
+                audioLive: true
+                seekable: window.bgPlayback.kind === "mixdown" && window.bgPlayback.durationSec > 0
+                showProgress: seekable
+                fraction: window.bgPlayback.kind === "mixdown" ? window.bgPlayback.fraction : 0
+                title: (window.bgPlayback.title ? window.bgPlayback.title + " · " : "") + window.t("混音正在后台试听")
+                detail: seekable ? (window.formatClock(window.bgPlayback.positionSec) + " / " + window.formatClock(window.bgPlayback.durationSec)) : ""
                 tone: "ready"
                 primaryLabel: window.t("返回混音")
                 secondaryLabel: window.t("暂停")
                 onPrimary: window.go("audio_mixdown")
                 onSecondary: window.controller.pauseBackgroundMix()
+                onSeekRequested: frac => window.controller.seekBackgroundPlayback(frac)
             }
             IslandRow {
                 id: chorusAwayRow
                 requested: window.chorusAway
-                title: window.t("人声修音正在后台试听")
+                audioLive: true
+                seekable: window.bgPlayback.kind === "chorus" && window.bgPlayback.durationSec > 0
+                showProgress: seekable
+                fraction: window.bgPlayback.kind === "chorus" ? window.bgPlayback.fraction : 0
+                title: (window.bgPlayback.title ? window.bgPlayback.title + " · " : "") + window.t("人声修音正在后台试听")
+                detail: seekable ? (window.formatClock(window.bgPlayback.positionSec) + " / " + window.formatClock(window.bgPlayback.durationSec)) : ""
                 tone: "ready"
                 primaryLabel: window.t("返回人声修音")
                 secondaryLabel: window.t("暂停")
                 onPrimary: window.go("chorus")
                 onSecondary: window.controller.pauseBackgroundChorus()
+                onSeekRequested: frac => window.controller.seekBackgroundPlayback(frac)
             }
             IslandRow {
                 id: bgTaskRow
@@ -1104,50 +1559,110 @@ ApplicationWindow {
         property string secondaryLabel
         property bool secondaryEnabled: true
         property bool showProgress: false
+        property bool audioLive: false
+        property bool seekable: false
         property real fraction: -1
         required property bool requested
         signal pause()
         signal primary()
         signal secondary()
+        signal seekRequested(real fraction)
         visible: requested
         width: parent.width
-        height: Math.max(implicitHeight, (showProgress ? 48 : 30) * theme.scale)
+        height: Math.max(implicitHeight, (showProgress ? 46 : 30) * theme.scale)
         spacing: 9
         UiStatusDot {
+            visible: !islandRow.audioLive
             theme: window.tokens; state: islandRow.tone
             pulse: state === "ready" || state === "running"
         }
+        // Subtle 3-bar animated mini audio visualizer for background transport
+        Row {
+            visible: islandRow.audioLive
+            spacing: 2
+            Layout.alignment: Qt.AlignVCenter
+            Repeater {
+                model: [
+                    {lo: 4, hi: 13, dur: 460},
+                    {lo: 6, hi: 15, dur: 380},
+                    {lo: 3, hi: 11, dur: 520}
+                ]
+                delegate: Item {
+                    required property var modelData
+                    width: 3; height: 15
+                    Rectangle {
+                        id: eqBar
+                        anchors.bottom: parent.bottom
+                        width: 3
+                        height: theme.reduceMotion ? Math.round((modelData.lo + modelData.hi) / 2) : modelData.lo
+                        radius: 1.5
+                        color: theme.accent
+                        SequentialAnimation on height {
+                            running: islandRow.audioLive && islandRow.requested && !theme.reduceMotion
+                            loops: Animation.Infinite
+                            NumberAnimation { to: modelData.hi; duration: modelData.dur; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: modelData.lo; duration: modelData.dur; easing.type: Easing.InOutSine }
+                        }
+                    }
+                }
+            }
+        }
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.preferredWidth: islandRow.showProgress ? 430 : 285
+            Layout.preferredWidth: islandRow.showProgress ? 410 : 285
             Layout.minimumWidth: 110
             spacing: 3
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                objectName: islandRow.controlPrefix + "Headline"
-                text: islandRow.title; color: theme.text; font.pixelSize: 13
-                HoverHandler { id: islandTitleHover }
-                ToolTip.visible: islandTitleHover.hovered && truncated
-                ToolTip.delay: 500
-                ToolTip.text: text
-                wrapMode: Text.Wrap
-                Accessible.description: islandRow.detail
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    objectName: islandRow.controlPrefix + "Headline"
+                    text: islandRow.title; color: theme.text; font.pixelSize: 13
+                    HoverHandler { id: islandTitleHover }
+                    ToolTip.visible: islandTitleHover.hovered && truncated
+                    ToolTip.delay: 500
+                    ToolTip.text: text
+                    wrapMode: Text.Wrap
+                    Accessible.description: islandRow.detail
+                }
+                Label {
+                    visible: islandRow.audioLive && !!islandRow.detail
+                    text: islandRow.detail
+                    color: theme.muted
+                    font.family: theme.monoFont
+                    font.pixelSize: 11
+                    font.features: ({"tnum": 1})
+                }
             }
             Label {
-                visible: !!text
+                visible: !islandRow.audioLive && !!text
                 Layout.fillWidth: true
                 objectName: islandRow.controlPrefix + "Timing"
                 text: islandRow.detail; color: theme.muted; font.pixelSize: 12
                 font.family: islandRow.showProgress ? theme.monoFont : theme.uiFont
                 wrapMode: Text.Wrap
             }
-            UiProgressBar {
+            Item {
                 visible: islandRow.showProgress
                 Layout.fillWidth: true
-                theme: window.tokens
-                objectName: islandRow.controlPrefix + "Progress"
-                indeterminate: islandRow.fraction < 0
-                value: Math.max(0, islandRow.fraction)
+                implicitHeight: islandRow.seekable ? 12 : 6
+                UiProgressBar {
+                    anchors.left: parent.left; anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    theme: window.tokens
+                    objectName: islandRow.controlPrefix + "Progress"
+                    indeterminate: islandRow.fraction < 0
+                    value: Math.max(0, islandRow.fraction)
+                }
+                MouseArea {
+                    enabled: islandRow.seekable
+                    anchors.fill: parent
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: mouse => {
+                        if (width > 0) islandRow.seekRequested(Math.max(0, Math.min(1, mouse.x / width)))
+                    }
+                }
             }
         }
         UiButton {
@@ -1404,5 +1919,34 @@ ApplicationWindow {
     Connections {
         target: window.controller
         function onCloseReady() { window.closingAfterTask = true; window.close() }
+    }
+
+    // Native 8-edge resize zones for frameless windowed mode
+    Item {
+        id: framelessResizeGrips
+        anchors.fill: parent
+        visible: !window.isMaximized
+        z: 100
+        readonly property int edge: 5
+        readonly property int corner: 10
+
+        MouseArea { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.leftMargin: parent.corner; anchors.rightMargin: parent.corner; height: parent.edge; cursorShape: Qt.SizeVerCursor; onPressed: window.startSystemResize(Qt.TopEdge) }
+        MouseArea { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: parent.corner; anchors.rightMargin: parent.corner; height: parent.edge; cursorShape: Qt.SizeVerCursor; onPressed: window.startSystemResize(Qt.BottomEdge) }
+        MouseArea { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.topMargin: parent.corner; anchors.bottomMargin: parent.corner; width: parent.edge; cursorShape: Qt.SizeHorCursor; onPressed: window.startSystemResize(Qt.LeftEdge) }
+        MouseArea { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.topMargin: parent.corner; anchors.bottomMargin: parent.corner; width: parent.edge; cursorShape: Qt.SizeHorCursor; onPressed: window.startSystemResize(Qt.RightEdge) }
+        MouseArea { anchors.left: parent.left; anchors.top: parent.top; width: parent.corner; height: parent.corner; cursorShape: Qt.SizeFDiagCursor; onPressed: window.startSystemResize(Qt.TopEdge | Qt.LeftEdge) }
+        MouseArea { anchors.right: parent.right; anchors.top: parent.top; width: parent.corner; height: parent.corner; cursorShape: Qt.SizeBDiagCursor; onPressed: window.startSystemResize(Qt.TopEdge | Qt.RightEdge) }
+        MouseArea { anchors.left: parent.left; anchors.bottom: parent.bottom; width: parent.corner; height: parent.corner; cursorShape: Qt.SizeBDiagCursor; onPressed: window.startSystemResize(Qt.BottomEdge | Qt.LeftEdge) }
+        MouseArea { anchors.right: parent.right; anchors.bottom: parent.bottom; width: parent.corner; height: parent.corner; cursorShape: Qt.SizeFDiagCursor; onPressed: window.startSystemResize(Qt.BottomEdge | Qt.RightEdge) }
+    }
+
+    // Crisp 1px studio outer hairline when windowed
+    Rectangle {
+        anchors.fill: parent
+        visible: !window.isMaximized
+        z: 101
+        color: "transparent"
+        border.width: 1
+        border.color: theme.glassBorder
     }
 }

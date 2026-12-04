@@ -13,18 +13,40 @@ Menu {
     background: Rectangle {
         readonly property QtObject t: menu.theme
         implicitWidth: Math.round(212 * (t ? t.scale : 1))
-        radius: t && t.radiusMd !== undefined ? t.radiusMd : Math.round(8 * (t ? t.scale : 1))
-        color: t ? t.surface : "transparent"
+        radius: t && t.radiusLg !== undefined ? t.radiusLg : Math.round(11 * (t ? t.scale : 1))
+        color: t ? (t.glassElevated !== undefined ? t.glassElevated : t.surface) : "transparent"
         border.width: 1
-        border.color: t ? t.line : "transparent"
+        border.color: t ? (t.glassBorder !== undefined ? t.glassBorder : t.line) : "transparent"
+        Rectangle {
+            z: -1
+            anchors.fill: parent
+            anchors.leftMargin: -1
+            anchors.rightMargin: -1
+            anchors.topMargin: 1
+            anchors.bottomMargin: -4
+            radius: parent.radius + 1
+            color: parent.t && parent.t.glassShadow !== undefined ? parent.t.glassShadow : "transparent"
+        }
+        Rectangle {
+            visible: !!(parent.t && parent.t.glassEnabled)
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: Math.max(0, parent.radius - 1)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: menu.theme ? menu.theme.glassSheenTop : "transparent" }
+                GradientStop { position: 0.5; color: "transparent" }
+                GradientStop { position: 1.0; color: menu.theme ? menu.theme.glassSheenBottom : "transparent" }
+            }
+        }
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.leftMargin: parent.radius
             anchors.rightMargin: parent.radius
+            anchors.topMargin: 1
             height: 1
-            color: parent.t && parent.t.highlightTop !== undefined ? parent.t.highlightTop : (parent.t && parent.t.dark ? "#14ffffff" : "#99ffffff")
+            color: parent.t && parent.t.glassSpecular !== undefined ? parent.t.glassSpecular : (parent.t && parent.t.dark ? "#14ffffff" : "#99ffffff")
         }
     }
 

@@ -12,7 +12,7 @@ Item {
 
     anchors.top: parent.top
     anchors.right: parent.right
-    anchors.topMargin: Math.round(14 * theme.scale)
+    anchors.topMargin: Math.round(52 * theme.scale)
     anchors.rightMargin: Math.round(16 * theme.scale)
     width: Math.min(parent ? parent.width - Math.round(32 * theme.scale) : 340, Math.round(340 * theme.scale))
     height: column.implicitHeight
@@ -94,10 +94,31 @@ Item {
                 required property string kind
                 width: column.width
                 height: row.implicitHeight + Math.round(18 * stack.theme.scale)
-                radius: stack.theme.radiusMd
-                color: stack.theme.surface
+                radius: stack.theme.radiusLg
+                color: stack.theme.glassElevated !== undefined ? stack.theme.glassElevated : stack.theme.surface
                 border.width: 1
-                border.color: stack.theme.line
+                border.color: stack.theme.glassBorder !== undefined ? stack.theme.glassBorder : stack.theme.line
+
+                Rectangle {
+                    z: -1
+                    anchors.fill: parent
+                    anchors.leftMargin: -1
+                    anchors.rightMargin: -1
+                    anchors.topMargin: 1
+                    anchors.bottomMargin: -3
+                    radius: parent.radius + 1
+                    color: stack.theme.glassShadow !== undefined ? stack.theme.glassShadow : "transparent"
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: parent.radius
+                    anchors.rightMargin: parent.radius
+                    anchors.topMargin: 1
+                    height: 1
+                    color: stack.theme.glassSpecular !== undefined ? stack.theme.glassSpecular : "transparent"
+                }
 
                 Rectangle {
                     anchors.left: parent.left

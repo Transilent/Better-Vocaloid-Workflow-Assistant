@@ -42,8 +42,8 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 48
-            color: page.theme.bgSurface
+            Layout.preferredHeight: 50
+            color: page.theme.glassChrome
             RowLayout {
                 anchors.centerIn: parent
                 width: Math.min(760, parent.width - 32)

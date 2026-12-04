@@ -21,21 +21,21 @@ TextField {
     TextEditContextMenu { editor: field; theme: field.theme }
 
     background: Rectangle {
-        color: field.theme.bgRaised
+        color: field.theme.glassEnabled ? field.theme.glassControl : field.theme.bgRaised
         radius: field.theme.radiusMd
         border.width: field.activeFocus ? 2 : 1
-        border.color: field.activeFocus ? field.theme.accent : field.theme.line
+        border.color: field.activeFocus ? field.theme.accent : field.theme.glassBorder
         Rectangle {
             x: parent.radius; y: 1
             width: Math.max(0, parent.width - 2 * x); height: 1
-            color: field.theme.highlightTop
+            color: field.theme.glassSpecular
         }
         Loader {
             active: !!field.leadingGlyph
             x: 10
             anchors.verticalCenter: parent.verticalCenter
             width: 16; height: 16
-            sourceComponent: UiIcon { glyph: field.leadingGlyph; tint: field.theme.muted }
+            sourceComponent: UiIcon { glyph: field.leadingGlyph; tint: field.activeFocus ? field.theme.accent : field.theme.muted }
         }
     }
 }

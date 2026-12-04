@@ -5,57 +5,138 @@ QtObject {
     property real scale: 1
     property bool reduceMotion: false
     property bool showArtwork: false
+    property string materialMode: "auto"
+    property bool hardwareEffects: true
+
+    // A+B Fusion: Studio Slate architecture (70% A) + restrained frosted glass controls/overlays (30% B)
+    readonly property bool glassEnabled: materialMode !== "solid"
+    readonly property bool richGlass: materialMode === "glass"
+    readonly property bool backdropBlurEnabled: glassEnabled && hardwareEffects && !reduceMotion
+    readonly property real glassStrength: materialMode === "glass" ? 1.0 : (materialMode === "auto" ? 0.72 : 0.0)
+
     readonly property color pageBackground: showArtwork ? "transparent" : bgBase
     readonly property int panelMotionMs: reduceMotion ? 0 : 140
-    readonly property color bgBase: dark ? "#121318" : "#f3f4f8"
+
+    // Core Studio Surface Ladder (A: Obsidian Dark / Porcelain Light)
+    readonly property color bgBase: dark ? "#0e1015" : "#f5f6fa"
     readonly property color base: bgBase
-    readonly property color bgSurface: dark ? "#1e2029" : "#ffffff"
+    readonly property color bgSurface: dark ? "#171a23" : "#ffffff"
     readonly property color surface: bgSurface
-    readonly property color bgRaised: dark ? "#272a36" : "#f5f6fa"
+    readonly property color bgRaised: dark ? "#202432" : "#ffffff"
     readonly property color raised: bgRaised
-    readonly property color sidebar: dark ? "#181a21" : "#e9ecf3"
-    readonly property color text: dark ? "#f2f3f8" : "#1d1d1f"
-    readonly property color muted: dark ? "#969ab0" : "#6e6e73"
-    readonly property color line: dark ? "#2d3140" : "#d4d8e3"
-    readonly property color lineSubtle: dark ? "#232633" : "#e4e7ef"
-    readonly property color highlightTop: dark ? "#14ffffff" : "#90ffffff"
-    readonly property color disabledBg: dark ? "#232634" : "#d5dae6"
-    readonly property color accent: dark ? "#b99cff" : "#5b3cc4"
-    readonly property color accentHover: dark ? "#c8b0ff" : "#4d30b0"
-    readonly property color accentInk: dark ? "#141022" : "#ffffff"
-    readonly property color accentPressed: dark ? "#9f7ee8" : "#3e2494"
-    readonly property color selected: dark ? "#2a2440" : "#ebe6fa"
-    readonly property color selectedLine: dark ? "#5a4685" : "#8b70db"
-    readonly property color hover: dark ? "#272c3d" : "#dce0ec"
-    readonly property color pressed: dark ? "#30364a" : "#cfd5e4"
-    readonly property color success: dark ? "#4fd195" : "#178050"
+    readonly property color sidebar: dark ? "#12151d" : "#eef0f6"
+
+    // Typography & Line Hierarchy
+    readonly property color text: dark ? "#f3f4f9" : "#16181f"
+    readonly property color muted: dark ? "#9499b0" : "#64697a"
+    readonly property color line: dark ? "#2b3040" : "#d9dde8"
+    readonly property color lineSubtle: dark ? "#212533" : "#e7eaf2"
+    readonly property color highlightTop: dark ? "#22ffffff" : "#d8ffffff"
+    readonly property color disabledBg: dark ? "#212430" : "#dde1ec"
+
+    // Brand Accent (Restrained Studio Iris-Violet)
+    readonly property color accent: dark ? "#a78bfa" : "#6344d4"
+    readonly property color accentDeep: dark ? "#8c6cf2" : "#5133bf"
+    readonly property color accentHover: dark ? "#bca6ff" : "#5335c2"
+    readonly property color accentInk: dark ? "#110d1f" : "#ffffff"
+    readonly property color accentPressed: dark ? "#8e6ef0" : "#4328a6"
+    readonly property color selected: dark ? "#241f3a" : "#efeafd"
+    readonly property color selectedLine: dark ? "#6b56a8" : "#9982e6"
+    readonly property color hover: dark ? "#242938" : "#e8ebf4"
+    readonly property color pressed: dark ? "#2c3144" : "#dce0ed"
+
+    // Glass Optical Tokens (B: Frosted translucent layers, specular rim, sheen & soft shadows)
+    readonly property color glassSurface: glassEnabled
+        ? (dark ? Qt.rgba(0.11, 0.13, 0.18, richGlass ? 0.64 : 0.78)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.72 : 0.86))
+        : bgSurface
+    readonly property color glassElevated: glassEnabled
+        ? (dark ? Qt.rgba(0.14, 0.16, 0.22, richGlass ? 0.76 : 0.88)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.84 : 0.93))
+        : bgRaised
+    readonly property color glassChrome: glassEnabled
+        ? (dark ? Qt.rgba(0.09, 0.11, 0.15, richGlass ? 0.70 : 0.82)
+                : Qt.rgba(0.97, 0.98, 1.0, richGlass ? 0.74 : 0.86))
+        : bgSurface
+    readonly property color glassSidebar: glassEnabled
+        ? (dark ? Qt.rgba(0.08, 0.09, 0.13, richGlass ? 0.72 : 0.84)
+                : Qt.rgba(0.94, 0.95, 0.98, richGlass ? 0.74 : 0.86))
+        : sidebar
+    readonly property color glassControl: glassEnabled
+        ? (dark ? Qt.rgba(0.17, 0.20, 0.28, richGlass ? 0.62 : 0.74)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.78 : 0.90))
+        : bgRaised
+    readonly property color glassControlHover: glassEnabled
+        ? (dark ? Qt.rgba(0.23, 0.26, 0.36, richGlass ? 0.78 : 0.88)
+                : Qt.rgba(1, 1, 1, 0.98))
+        : hover
+    readonly property color glassControlPressed: glassEnabled
+        ? (dark ? Qt.rgba(0.13, 0.15, 0.22, 0.88)
+                : Qt.rgba(0.92, 0.94, 0.98, 0.96))
+        : pressed
+    readonly property color glassPill: glassEnabled
+        ? (dark ? Qt.rgba(0.13, 0.15, 0.21, richGlass ? 0.58 : 0.72)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.66 : 0.80))
+        : bgRaised
+    readonly property color glassSelected: glassEnabled
+        ? (dark ? Qt.rgba(0.58, 0.46, 0.96, richGlass ? 0.24 : 0.19)
+                : Qt.rgba(0.39, 0.27, 0.83, richGlass ? 0.14 : 0.11))
+        : selected
+    readonly property color glassBorder: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.13 : 0.10)
+                : Qt.rgba(0.12, 0.15, 0.28, 0.10))
+        : line
+    readonly property color glassBorderSubtle: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, 0.075) : Qt.rgba(0.12, 0.15, 0.28, 0.075))
+        : lineSubtle
+    readonly property color glassSpecular: dark
+        ? Qt.rgba(1, 1, 1, glassEnabled ? (richGlass ? 0.22 : 0.16) : 0.10)
+        : Qt.rgba(1, 1, 1, glassEnabled ? 0.95 : 0.75)
+    readonly property color glassSheenTop: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.08 : 0.055) : Qt.rgba(1, 1, 1, 0.62))
+        : "transparent"
+    readonly property color glassSheenBottom: glassEnabled
+        ? (dark ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(0.55, 0.58, 0.74, 0.035))
+        : "transparent"
+    readonly property color glassShadow: dark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0.10, 0.13, 0.24, 0.085)
+    readonly property color glassShadowSoft: dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0.10, 0.13, 0.24, 0.05)
+    readonly property color glassAccentGlow: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.24) : Qt.rgba(0.39, 0.27, 0.83, 0.16)
+
+    // Semantic & DAW Track Palette
+    readonly property color success: dark ? "#4fd195" : "#15804f"
     readonly property color error: dark ? "#f87171" : "#c92a3b"
     readonly property color warning: dark ? "#f5b841" : "#b86509"
     readonly property color attention: warning
     readonly property color muteTone: warning
     readonly property color soloTone: dark ? "#f7d44c" : "#c48b06"
-    readonly property color progressBlue: dark ? "#66acfa" : "#246bb0"
-    readonly property color segmentTrack: dark ? "#15171e" : "#e5e8f0"
-    readonly property color segmentThumb: dark ? "#2b2f3d" : "#ffffff"
+    readonly property color progressBlue: dark ? "#60a5fa" : "#246bb0"
+    readonly property color segmentTrack: glassEnabled
+        ? (dark ? Qt.rgba(0.06, 0.07, 0.10, 0.62) : Qt.rgba(0.12, 0.15, 0.26, 0.065))
+        : (dark ? "#13151c" : "#e5e8f0")
+    readonly property color segmentThumb: glassEnabled
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.34, 0.88) : Qt.rgba(1, 1, 1, 0.96))
+        : (dark ? "#2b2f3d" : "#ffffff")
     readonly property color accompaniment: dark ? "#6d99cc" : "#3b6ea5"
     readonly property color leadVocal: accent
     readonly property color harmony: dark ? "#4cc9b0" : "#168f78"
-    readonly property color pianoWhite: dark ? "#343744" : "#ffffff"
-    readonly property color pianoBlack: dark ? "#20222b" : "#dbe0ec"
+    readonly property color pianoWhite: dark ? "#323643" : "#ffffff"
+    readonly property color pianoBlack: dark ? "#1d2029" : "#dbe0ec"
     readonly property color pitchWhite: bgBase
-    readonly property color pitchBlack: dark ? "#171922" : "#eceef5"
-    readonly property color gridBar: dark ? "#484f66" : "#aeb6cb"
-    readonly property color gridBeat: dark ? "#2d3241" : "#cdd2e0"
-    readonly property color gridSub: dark ? "#222632" : "#e1e5ef"
+    readonly property color pitchBlack: dark ? "#151821" : "#eceef5"
+    readonly property color gridBar: dark ? "#454c63" : "#aeb6cb"
+    readonly property color gridBeat: dark ? "#2b3040" : "#cdd2e0"
+    readonly property color gridSub: dark ? "#202431" : "#e1e5ef"
+
+    // Typography & Radii
     readonly property string uiFont: "Microsoft YaHei UI"
     readonly property int radiusSm: Math.round(6 * scale)
-    readonly property int radiusMd: Math.round(8 * scale)
-    readonly property int radiusLg: Math.max(12, Math.round(12 * scale))
-    readonly property int radiusXl: Math.round(14 * scale)
-    readonly property int fontXs: Math.max(12, Math.round(11 * scale))
+    readonly property int radiusMd: Math.round(9 * scale)
+    readonly property int radiusLg: Math.max(12, Math.round(13 * scale))
+    readonly property int radiusXl: Math.round(16 * scale)
+    readonly property int fontXs: Math.max(11, Math.round(11 * scale))
     readonly property int fontSm: Math.max(12, Math.round(12 * scale))
     readonly property int fontBody: Math.max(12, Math.round(13 * scale))
-    readonly property int fontTitle: Math.max(12, Math.round(14 * scale))
-    readonly property int fontDisplay: Math.max(12, Math.round(18 * scale))
+    readonly property int fontTitle: Math.max(14, Math.round(15 * scale))
+    readonly property int fontDisplay: Math.max(18, Math.round(20 * scale))
     readonly property string monoFont: "Consolas"
 }

@@ -219,6 +219,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
             'initialScale': (scale or 0) / 100,
             'initialReducedMotion': _system_reduce_motion(),
             'systemDark': app.styleHints().colorScheme() == Qt.ColorScheme.Dark,
+            'hardwareEffects': os.environ.get('VWA_RENDER_FALLBACK') != '1'
+                and os.environ.get('QSG_RHI_BACKEND', '').lower() != 'software',
             'showWindow': show,
         })
         engine.load(QUrl.fromLocalFile(str(root / 'src/quick_ui/Main.qml')))

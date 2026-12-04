@@ -66,5 +66,11 @@ var paths = {
         check_circle: "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M8 12 L11 15 L16 9",
         arrow_right: "M5 12 H19 M13 6 L19 12 L13 18",
         activity: "M3 12 H7 L10 6 L14 18 L17 12 H21",
-        file: "M6 3 H14 L19 8 V21 H6 Z M14 3 V8 H19 M9 13 H16 M9 17 H14"
+        file: "M6 3 H14 L19 8 V21 H6 Z M14 3 V8 H19 M9 13 H16 M9 17 H14",
+        window_minimize: "M5 12 H19",
+        window_maximize: "M5.5 5.5 H18.5 V18.5 H5.5 Z",
+        window_restore: "M8.5 5.5 H18.5 V15.5 M5.5 8.5 H15.5 V18.5 H5.5 Z",
+        panel_left: "M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 Z M9 4 V20 M5.3 8 H6.7 M5.3 11 H6.7",
+        sun: "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 M12 3 V5 M12 19 V21 M3 12 H5 M19 12 H21 M5.6 5.6 L7 7 M17 17 L18.4 18.4 M18.4 5.6 L17 7 M7 17 L5.6 18.4",
+        moon: "M19 14.5 A7.5 7.5 0 1 1 9.5 5 A6 6 0 0 0 19 14.5 Z"
 }

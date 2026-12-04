@@ -322,9 +322,11 @@ Slider {
         x: control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
         width: control.availableWidth
-        height: Math.round((control.hovered || control.pressed ? 5 : 4) * control.theme.scale)
+        height: Math.round((control.hovered || control.pressed ? 6 : 4) * control.theme.scale)
         radius: height / 2
-        color: control.theme.dark ? "#282c3d" : "#c7cde0"
+        color: control.theme.dark ? Qt.rgba(0.18, 0.21, 0.30, 0.85) : Qt.rgba(0.14, 0.17, 0.28, 0.14)
+        border.width: 1
+        border.color: control.theme.glassBorderSubtle !== undefined ? control.theme.glassBorderSubtle : "transparent"
         Behavior on height {
             enabled: !control.theme.reduceMotion
             NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
@@ -335,6 +337,15 @@ Slider {
             radius: parent.radius
             color: control.enabled ? control.theme.accent : control.theme.muted
             opacity: control.enabled ? 1.0 : 0.35
+            Rectangle {
+                visible: control.enabled && width > 8
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                radius: 0.5
+                color: Qt.rgba(1, 1, 1, 0.32)
+            }
         }
     }
 
@@ -346,22 +357,34 @@ Slider {
 
         Rectangle {
             anchors.centerIn: parent
-            width: Math.round((control.pressed ? 22 : control.hovered || control.visualFocus ? 20 : 0) * control.theme.scale)
+            width: Math.round((control.pressed ? 24 : control.hovered || control.visualFocus ? 21 : 0) * control.theme.scale)
             height: width
             radius: width / 2
             color: control.theme.accent
-            opacity: control.enabled ? (control.pressed ? 0.22 : 0.14) : 0
+            opacity: control.enabled ? (control.pressed ? 0.28 : 0.16) : 0
             Behavior on width {
                 enabled: !control.theme.reduceMotion
                 NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
             }
         }
+        // Subtle bead drop shadow
         Rectangle {
             anchors.centerIn: parent
-            width: Math.round((control.pressed ? 14 : control.hovered ? 13 : 12) * control.theme.scale)
+            anchors.verticalCenterOffset: 1
+            width: Math.round((control.pressed ? 15 : control.hovered ? 14 : 13) * control.theme.scale)
             height: width
             radius: width / 2
-            color: control.enabled ? (control.theme.dark ? "#f4f2fc" : "#f8f9fc") : control.theme.muted
+            color: control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "#22000000"
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.round((control.pressed ? 15 : control.hovered ? 14 : 13) * control.theme.scale)
+            height: width
+            radius: width / 2
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: control.enabled ? "#ffffff" : control.theme.muted }
+                GradientStop { position: 1.0; color: control.enabled ? (control.theme.dark ? "#d9d4f2" : "#eceef6") : control.theme.muted }
+            }
             border.width: control.visualFocus ? 2 : 1.5
             border.color: control.enabled ? control.theme.accent : control.theme.line
             opacity: control.enabled ? 1.0 : 0.55

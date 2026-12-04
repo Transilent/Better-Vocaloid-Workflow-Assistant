@@ -1284,6 +1284,10 @@
     {
       "file": "src/quick_ui/ShortcutSheetDialog.qml",
       "source": "src/quick_ui/ShortcutSheetDialog.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiGlassSurface.qml",
+      "source": "src/quick_ui/core/UiGlassSurface.qml"
     }
   ]
 }
