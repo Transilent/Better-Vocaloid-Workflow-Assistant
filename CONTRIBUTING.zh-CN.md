@@ -45,16 +45,17 @@ PR 标题和提交说明采用 `类型(范围): 简洁说明结果`，范围可�
 
 ## 开发与验证
 
-完整环境搭建、原生 DLL 编译与架构护栏详见[开发者总指南](docs/DeveloperGuide.zh-CN.md)；计划参与 AMD 显卡（A卡）适配的协作者请先阅读[AMD 显卡适配指南](docs/AmdGpuAdaptation.zh-CN.md)。
+完整环境搭建、VWA 4.0 分包结构、原生 DLL 编译与架构护栏详见[开发者总指南](docs/DeveloperGuide.zh-CN.md)、[文档总索引](docs/README.md)与[Agent 协作宪法](AGENTS.md)；计划参与 AMD 显卡（A卡）适配的协作者请先阅读[AMD 显卡适配指南](docs/AmdGpuAdaptation.zh-CN.md)。
 
-应用源码只改 `src/`，原生 C/C++ 音频库在 `src/native/`（由 `CMakeLists.txt` + `CMakePresets.json` 构建并用 CTest 验证），构建元数据在 `packaging/`。新文件按用途登记 `packaging/source-files.json`、`packaging/portable-files.json`；可执行回归脚本登记 `tests/run_tests.py`。运行 `tools/Prepare-Source.ps1` 更新根目录生成副本，不手改或提交这些副本。
+应用源码只改 `src/`（VWA 4.0 直接从 `src/` 加载，不再生成根目录副本），原生 C/C++ 音频库在 `src/native/`（由 `CMakeLists.txt` + `CMakePresets.json` 构建并用 CTest 验证），构建元数据在 `packaging/`。新文件按用途登记 `packaging/source-files.json`、`packaging/portable-files.json`；可执行回归脚本登记 `tests/run_tests.py`。纯 Python 开发可直接执行 `pip install -e ".[dev]"`。
 
 提 PR 前请确保通过以下与 `.github/workflows/ci.yml` 对齐的本地检查：
 
-- **布局与清单一一对齐**：`tools/Prepare-Source.ps1` + `python -B tools/verify_source_layout.py` + `tests/test_source_layout.py`
-- **代码质量与架构护栏**：`ruff check src tools tests` + `tests/test_architecture_guards.py`（锁定 Tarjan 全图 **0 循环依赖**、新文件 **<= 800 行棘轮**、领域模块禁止导入 Qt、禁止裸 `except Exception: pass`）
+- **布局、卫生与清单一一对齐**：`tools/Prepare-Source.ps1` + `python -B tools/verify_source_layout.py` + `python -B tools/ci_hygiene_check.py` + `tests/test_source_layout.py`
+- **不变量与 QML-Python 绑定守卫**：`python -B tools/verify_invariants.py` + `python -B tools/verify_qml_bindings.py` + `tests/test_governance_guards.py`
+- **代码质量与架构护栏**：`ruff check src tools tests` + `tests/test_architecture_guards.py`（锁定 Tarjan 全图 **0 循环依赖**、文件行数棘轮、领域模块禁止导入 Qt、禁止裸 `except Exception: pass`、`TemporaryDirectory` 必须 `ignore_cleanup_errors=True`）
 - **多语言 100% 覆盖**：`python -B tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0`（新增中文文案必须在 `assets/i18n/additions.json` 中同步补齐英/日译文）
-- **L0/L1 分层回归**：`tests/test_tier1_infra.py`、`tests/test_tier2_infra.py`、`tests/test_tier3_ux.py`，界面或交互改动另跑 `tests/run_tests.py`（用 `BVWA_TEST_SELECTION` 选择 `test_quick_desktop.py`、`test_user_experience_guards.py` 等受影响脚本）
+- **L0/L1 分层回归**：`tests/test_tier1_infra.py`、`tests/test_tier2_infra.py`、`tests/test_tier3_ux.py` 及对应领域单测；界面或交接改动另用 `BVWA_TEST_SELECTION="test_workflow_handoff_wiring.py,test_v400_beta1_ux_regressions.py"` 运行 `tests/run_tests.py`
 
 使用已准备的开发运行库；GitHub 源码包不是完整安装包。`tools/Start-Diagnostics.bat` 用于诊断启动和写日志，不负责安装运行库。参考[便携版说明](docs/Portable.zh-CN.md)，通过项目 Python 执行 `tests/run_tests.py`。测试沿用隔离机制，不直接操作个人工程和账号目录。
 

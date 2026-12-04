@@ -1774,7 +1774,19 @@
     "tests/e2e_v4/mod_a_real_matrix.py",
     "tests/e2e_v4/mod_b_differential.py",
     "tests/e2e_v4/mod_c_ui_contention.py",
-    "tools/verify_e2e.py"
+    "tools/verify_e2e.py",
+    "CLAUDE.md",
+    "packaging/AGENTS.md",
+    "docs/invariants.json",
+    "docs/README.md",
+    "docs/adr/README.md",
+    "docs/adr/0001-chorus-signalsmith-continuous-pitch.md",
+    "docs/adr/0002-workerlane-isolation-and-page-hibernation.md",
+    "docs/adr/0003-song-centric-handoffs-and-draft-boundaries.md",
+    "docs/adr/0004-silent-resumable-updates-and-catalog-compat.md",
+    "docs/adr/0005-dual-layer-project-memory-and-scoped-agents.md",
+    "tools/verify_invariants.py",
+    "tools/verify_qml_bindings.py"
   ],
   "retired_generated": [
     "ace_tuning.py",

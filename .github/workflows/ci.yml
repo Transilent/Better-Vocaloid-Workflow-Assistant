@@ -56,6 +56,12 @@ jobs:
         shell: pwsh
         run: python tools/ci_hygiene_check.py
 
+      - name: Verify domain invariants registry and QML-Python bindings
+        shell: pwsh
+        run: |
+          python tools/verify_invariants.py
+          python tools/verify_qml_bindings.py
+
       - name: Ruff critical lint (E9/F63/F7/F82)
         shell: pwsh
         run: ruff check src tools tests
@@ -72,10 +78,17 @@ jobs:
             'tests/test_source_layout.py',
             'tests/test_packaging_safety.py',
             'tests/test_architecture_guards.py',
+            'tests/test_governance_guards.py',
             'tests/test_i18n.py',
             'tests/test_download_sources.py',
             'tests/test_operation_diagnostics.py',
             'tests/test_project_convert.py',
+            'tests/test_musicxml_fidelity.py',
+            'tests/test_ustx_fidelity.py',
+            'tests/test_ccs_fidelity.py',
+            'tests/test_xstudio_fidelity.py',
+            'tests/test_project_state.py',
+            'tests/test_style_patch_state.py',
             'tests/test_format_matrix_and_pitch.py',
             'tests/test_updater_and_infra_upgrade.py',
             'tests/test_update_channels.py',

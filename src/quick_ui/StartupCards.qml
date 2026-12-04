@@ -107,9 +107,29 @@ Item {
                     onClicked: { cards.controller.support.deferUpdate(86400); updateCard.close() }
                 }
                 UiButton {
-                    theme: cards.theme; primary: true
+                    objectName: "updateOpenSettings"
+                    theme: cards.theme
+                    primary: !(cards.update.apply_ready || cards.update.can_update || cards.update.can_full_migrate)
                     text: cards.t("查看更新")
                     onClicked: { cards.controller.support.dismissUpdate(); updateCard.close(); cards.controller.openSettingsTab("about") }
+                }
+                UiButton {
+                    objectName: "updateDirectAction"
+                    theme: cards.theme; primary: true
+                    visible: !!(cards.update.apply_ready || cards.update.can_update || cards.update.can_full_migrate)
+                    enabled: !cards.controller.support.workBusy
+                    text: cards.update.apply_ready ? cards.t("立即重启并安装")
+                        : cards.update.can_update ? cards.t("下载更新")
+                        : cards.t("一键下载并自动迁移")
+                    onClicked: {
+                        const up = cards.update
+                        cards.controller.support.dismissUpdate()
+                        updateCard.close()
+                        cards.controller.openSettingsTab("about")
+                        if (up.apply_ready) cards.controller.support.applyUpdate()
+                        else if (up.can_update) cards.controller.support.downloadUpdate()
+                        else if (up.can_full_migrate) cards.controller.support.startFullMigration()
+                    }
                 }
             }
         }

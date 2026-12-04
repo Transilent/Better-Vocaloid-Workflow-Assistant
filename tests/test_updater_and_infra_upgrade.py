@@ -423,6 +423,21 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             self.assertTrue(res['report']['curve_changes'], 'Expected automatic style + hand-drawn pitch stroke curves')
             self.assertIn('hand_pitch', res['report'])
 
+    def test_09_settings_update_actions_no_deadlock_and_reminder_suppressed_on_about(self):
+        settings_qml = (APP / 'src/quick_ui/SettingsPage.qml').read_text(encoding='utf-8')
+        self.assertNotIn('download.visible || applyUpdate.visible', settings_qml)
+        self.assertIn('objectName: "settingsDownloadUpdate"', settings_qml)
+        self.assertIn('objectName: "settingsFullMigrate"', settings_qml)
+        self.assertIn('page.controller.startFullMigration()', settings_qml)
+
+        startup_qml = (APP / 'src/quick_ui/StartupCards.qml').read_text(encoding='utf-8')
+        self.assertIn('objectName: "updateDirectAction"', startup_qml)
+        self.assertIn('const up = cards.update', startup_qml)
+
+        # Verify QuickBridge._offer_update_reminder suppresses modal when already on updates/about
+        bridge_src = (APP / 'src/vwa/ui/quick_bridge.py').read_text(encoding='utf-8')
+        self.assertIn("if self.state.route == 'updates' and self._settings_tab == 'about':", bridge_src)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
