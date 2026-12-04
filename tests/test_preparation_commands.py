@@ -174,6 +174,70 @@ def test_local_preparation_recommendation():
     assert imported['can_apply'] and 'separator_model' not in imported['changes'] and not imported['alternative']
 
 
+def test_recommendation_cards_language_matching():
+    from unittest import mock
+    from vwa.preparation import preparation_recommendation as rec
+    from vwa.preparation.preparation_commands import PreparationDraft
+
+    gib = 1024**3
+    # Low transient free RAM (4 GiB) must NOT blind BS-RoFormer detection!
+    nvidia_low_free_ram = rec.Resources(ram=4*gib, dml=True, cuda=True, vram=8*gib,
+                                        output_free=50*gib, install_free=50*gib, vendor='NVIDIA')
+    base_ready = [
+        {'id': key, 'title': f'title_{key}', 'status': 'ready', 'can_use': key == 'builtin'}
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'tifa', 'builtin')
+    ]
+    missing_cuda = {
+        'id': 'roformer', 'title': 'BS-RoFormer', 'status': 'missing',
+        'download_bytes': 1600_000_000, 'required_bytes': 4000_000_000,
+        'health': {'target_runtime': 'cuda', 'installed_runtimes': []},
+    }
+    installed_cuda = {
+        **missing_cuda, 'status': 'ready',
+        'health': {'target_runtime': 'cuda', 'installed_runtimes': ['cuda']},
+    }
+    zh_missing = {'id': 'chinese', 'title': '中文歌词', 'status': 'missing', 'download_bytes': 250_000_000}
+    zh_ready = {**zh_missing, 'status': 'ready'}
+    ja_missing = {'id': 'romaji_asr', 'title': '日语歌词', 'status': 'missing', 'download_bytes': 400_000_000}
+    kashi_ready = {'id': 'kashi_g2p', 'title': '日语读音', 'status': 'ready'}
+
+    draft_zh = PreparationDraft().edit('language', 'zh')
+    # 1. When BS-RoFormer is NOT installed: all 3 tiers temporarily default to Karaoke 2 + recommend install banner
+    with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
+         mock.patch.object(rec.component_operations, 'preparation_catalog',
+                           return_value=base_ready + [zh_missing, missing_cuda]):
+        _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh, 'zh', 'auto', lambda: False)
+        assert active_lang == 'zh'
+        assert set(cards.keys()) == {'speed', 'balanced', 'quality'}
+        for key, expected_steps in (('speed', 8), ('balanced', 16), ('quality', 32)):
+            assert cards[key]['separator'] == 'builtin'
+            assert cards[key]['changes']['separator_model'] == 'dual'
+            assert cards[key]['changes']['midi_steps'] == expected_steps
+            assert cards[key]['can_apply'] is True
+            assert cards[key]['bs_installed'] is False
+            assert cards[key]['bs_banner']['component'] == 'roformer'
+        assert cards['speed']['missing_lyric_ids'] == ['chinese']
+        assert cards['balanced']['missing_install_id'] == 'chinese'
+
+    # 2. When BS-RoFormer IS installed (even with only 4 GiB free RAM!): ALL 3 tiers default to BS-RoFormer
+    with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
+         mock.patch.object(rec.component_operations, 'preparation_catalog',
+                           return_value=base_ready + [zh_ready, ja_missing, kashi_ready, installed_cuda]):
+        _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh.edit('language', 'ja'), '', 'auto', lambda: False)
+        assert active_lang == 'ja'
+        for key, expected_steps in (('speed', 8), ('balanced', 16), ('quality', 32)):
+            assert cards[key]['separator'] == 'roformer'
+            assert cards[key]['changes']['separator_model'] == 'roformer'
+            assert cards[key]['changes']['roformer_device'] == 'cuda'
+            assert cards[key]['changes']['midi_steps'] == expected_steps
+            assert cards[key]['bs_installed'] is True
+            assert cards[key]['bs_banner'] == {}
+        assert cards['balanced']['missing_lyric_ids'] == ['romaji_asr']
+        assert cards['balanced']['missing_install_id'] == 'romaji_asr'
+        assert cards['speed']['changes']['language'] == 'ja'
+
+
 if __name__ == '__main__':
     test_local_preparation_recommendation()
-    print('PASS: recommendation matrix for CPU, unknown probe, CUDA, AMD tiers, Intel, missing components and constrained disk')
+    test_recommendation_cards_language_matching()
+    print('PASS: recommendation matrix & 3-card language auto-matching')

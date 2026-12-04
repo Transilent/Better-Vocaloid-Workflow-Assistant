@@ -977,129 +977,309 @@ Rectangle {
         id: recommendationDialog
         objectName: "preparationRecommendationDialog"
         readonly property var plan: page.sources.recommendation
-        readonly property var alternate: plan.alternative || ({})
         theme: page.theme
-        title: page.t("推荐准备方案")
-        width: Math.min(parent ? parent.width - 36 : 650, Math.round(650 * theme.scale))
-        height: Math.min(parent ? parent.height - 36 : 560, Math.round(560 * theme.scale))
+        title: page.t("按本机配置与语言推荐方案")
+        width: Math.min(parent ? parent.width - 36 : 720, Math.round(720 * theme.scale))
+        height: Math.min(parent ? parent.height - 32 : 640, Math.round(640 * theme.scale))
+        onOpened: page.sources.recommendCards(page.draft.language)
         onClosed: page.sources.clearRecommendation()
         contentItem: ColumnLayout {
-            spacing: 8
-            Setting {
-                title: page.t("常用演唱语言")
-                action: Choice {
-                    id: preferredLanguage
-                    objectName: "recommendationLanguage"
-                    fieldLabel: page.t("常用演唱语言")
-                    enabled: !recommendationDialog.plan.busy
-                    model: page.options(["不确定", "混合语言"], ["unsure", "mixed"]).concat(page.controller.preparationLanguages)
-                    onActivated: page.sources.clearRecommendation()
+            spacing: 10
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: contextRow.implicitHeight + 14
+                radius: page.theme.radiusMd
+                color: page.theme.glassPill
+                border.width: 1
+                border.color: page.theme.glassBorderSubtle
+                RowLayout {
+                    id: contextRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 7
+                    anchors.bottomMargin: 7
+                    spacing: 10
+                    UiIcon {
+                        width: 15; height: 15
+                        glyph: "activity"
+                        tint: page.theme.accent
+                    }
+                    Label {
+                        objectName: "preparationRecommendationHardware"
+                        Layout.fillWidth: true
+                        text: recommendationDialog.plan.busy
+                            ? page.t("正在检测本机显卡、内存与已装组件…")
+                            : (recommendationDialog.plan.error
+                                || recommendationDialog.plan.hardware
+                                || page.t("已按本机配置与所选语言生成方案"))
+                        color: recommendationDialog.plan.error ? page.theme.error : page.theme.text
+                        font.pixelSize: 12
+                        font.features: ({"tnum": 1})
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                    Label {
+                        text: page.t("演唱语言")
+                        color: page.theme.muted
+                        font.pixelSize: 12
+                        textFormat: Text.PlainText
+                    }
+                    Choice {
+                        id: preferredLanguage
+                        objectName: "recommendationLanguage"
+                        fieldLabel: page.t("演唱语言")
+                        implicitWidth: 136
+                        enabled: !page.locked
+                        model: page.controller.preparationLanguages
+                        currentIndex: page.indexOf(model, page.draft.language)
+                        onActivated: page.set("language", currentValue)
+                    }
                 }
             }
-            Setting {
-                title: page.t("处理偏好")
-                action: Choice {
-                    id: preferredPriority
-                    objectName: "recommendationPriority"
-                    fieldLabel: page.t("处理偏好")
-                    enabled: !recommendationDialog.plan.busy
-                    model: page.options(["速度优先", "平衡", "质量优先"], ["speed", "balanced", "quality"])
-                    currentIndex: 1
-                    onActivated: page.sources.clearRecommendation()
-                }
-            }
-            ScrollView {
+            Flickable {
                 id: recommendationDetails
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                contentWidth: availableWidth
                 clip: true
+                contentWidth: width
+                contentHeight: recommendationCardsCol.implicitHeight + 6
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 ColumnLayout {
-                    width: recommendationDetails.availableWidth
+                    id: recommendationCardsCol
+                    width: recommendationDetails.width - 4
+                    x: 2
+                    y: 2
                     spacing: 8
-                    RecommendationText {
-                        objectName: "preparationRecommendationName"
-                        visible: !!text
-                        text: recommendationDialog.plan.name || ""
-                        font.bold: true
-                    }
-                    RecommendationText {
-                        visible: !!text
-                        text: recommendationDialog.plan.busy ? page.t("正在读取本机组件和硬件…")
-                            : recommendationDialog.plan.error || recommendationDialog.plan.resources || ""
-                    }
-                    Repeater {
-                        model: recommendationDialog.plan.reasons || []
-                        delegate: RecommendationText { required property string modelData; text: modelData }
-                    }
-                    RecommendationText {
-                        objectName: "preparationRecommendationMissing"
-                        visible: !!text
-                        text: (recommendationDialog.plan.missing || []).length
-                            ? page.t("核心组件或运行条件待补齐").concat(" · ", recommendationDialog.plan.missing.join(" · ")) : ""
-                    }
-                    RecommendationText {
-                        visible: !!text
-                        text: (recommendationDialog.plan.missingLyrics || []).length
-                            ? page.t("待补歌词组件").concat(" · ", recommendationDialog.plan.missingLyrics.join(" · ")) : ""
-                    }
-                    RecommendationText {
-                        visible: !!recommendationDialog.plan.name
-                        text: (recommendationDialog.plan.changes || []).length
-                            ? page.t("确认后应用到当前草稿的改动") : page.t("当前设置与此方案一致。")
-                        font.bold: true
+                    Item {
+                        visible: !!recommendationDialog.plan.busy && !(recommendationDialog.plan.cards || []).length
+                        Layout.fillWidth: true
+                        implicitHeight: 140
+                        RowLayout {
+                            anchors.centerIn: parent
+                            spacing: 8
+                            UiIcon { width: 16; height: 16; glyph: "sparkles"; tint: page.theme.accent }
+                            Label {
+                                text: page.t("正在读取本机组件和硬件…")
+                                color: page.theme.muted
+                                font.pixelSize: 13
+                                textFormat: Text.PlainText
+                            }
+                        }
                     }
                     Repeater {
-                        model: recommendationDialog.plan.changes || []
-                        delegate: RecommendationText { required property string modelData; text: modelData }
-                    }
-                    RecommendationText {
-                        visible: !!recommendationDialog.alternate.title
-                        font.bold: true
-                        text: page.t("质量优先备选")
-                    }
-                    RecommendationText {
-                        visible: !!recommendationDialog.alternate.title
-                        text: [recommendationDialog.alternate.title, recommendationDialog.alternate.device,
-                               recommendationDialog.alternate.precision].filter(v => !!v).join(" · ")
-                    }
-                    RecommendationText {
-                        visible: !!recommendationDialog.alternate.title
-                        text: recommendationDialog.alternate.condition || ""
-                    }
-                    RecommendationText {
-                        visible: !!recommendationDialog.alternate.title
-                        text: recommendationDialog.alternate.installed ? page.t("组件已安装")
-                            : (recommendationDialog.alternate.downloadLabel || "") + " "
-                                + (recommendationDialog.alternate.space_ok ? "" : page.t("安装空间不足或未确认。"))
+                        model: recommendationDialog.plan.cards || []
+                        delegate: UiCard {
+                            id: recCard
+                            required property var modelData
+                            objectName: "recommendationCard_" + modelData.key
+                            Layout.fillWidth: true
+                            implicitHeight: cardBody.implicitHeight + 22
+                            theme: page.theme
+                            elevated: !!modelData.recommended
+                            highlighted: !!modelData.recommended || !!modelData.alreadyMatched
+
+                            ColumnLayout {
+                                id: cardBody
+                                anchors.fill: parent
+                                anchors.leftMargin: 13
+                                anchors.rightMargin: 13
+                                anchors.topMargin: 11
+                                anchors.bottomMargin: 11
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Rectangle {
+                                        width: 26; height: 26
+                                        radius: 7
+                                        color: recCard.modelData.recommended ? page.theme.glassSelected : page.theme.glassPill
+                                        border.width: 1
+                                        border.color: recCard.modelData.recommended ? page.theme.selectedLine : page.theme.glassBorderSubtle
+                                        UiIcon {
+                                            anchors.centerIn: parent
+                                            width: 14; height: 14
+                                            glyph: recCard.modelData.glyph || "sparkles"
+                                            tint: recCard.modelData.recommended ? page.theme.accent : page.theme.text
+                                        }
+                                    }
+                                    Label {
+                                        text: recCard.modelData.title || ""
+                                        color: page.theme.text
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
+                                        textFormat: Text.PlainText
+                                    }
+                                    UiBadge {
+                                        visible: !!recCard.modelData.recommended
+                                        theme: page.theme
+                                        text: page.t("本机推荐")
+                                        ink: page.theme.accent
+                                        fill: page.theme.glassSelected
+                                    }
+                                    UiBadge {
+                                        visible: !!recCard.modelData.alreadyMatched
+                                        theme: page.theme
+                                        text: page.t("当前已采用")
+                                        ink: page.theme.success
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    UiBadge {
+                                        theme: page.theme
+                                        text: recCard.modelData.engine || ""
+                                        ink: recCard.modelData.bsInstalled ? page.theme.accent : page.theme.muted
+                                        fill: recCard.modelData.bsInstalled ? page.theme.glassSelected : page.theme.glassPill
+                                    }
+                                    Rectangle {
+                                        id: bsInstallBanner
+                                        objectName: "recommendInstallBs_" + recCard.modelData.key
+                                        visible: !recCard.modelData.bsInstalled && !!recCard.modelData.bsInstallId
+                                        implicitHeight: 22
+                                        implicitWidth: bsBannerRow.implicitWidth + 14
+                                        radius: 6
+                                        color: bsBannerHover.hovered ? page.theme.accent : page.theme.glassSelected
+                                        border.width: 1
+                                        border.color: page.theme.selectedLine
+                                        HoverHandler {
+                                            id: bsBannerHover
+                                            enabled: !page.locked
+                                            cursorShape: Qt.PointingHandCursor
+                                        }
+                                        TapHandler {
+                                            enabled: !page.locked
+                                            onTapped: {
+                                                const targetId = recCard.modelData.bsInstallId
+                                                recommendationDialog.close()
+                                                page.controller.openStageTool("components", "processing")
+                                                page.controller.setQuery("")
+                                                page.controller.selectComponent(targetId)
+                                            }
+                                        }
+                                        ToolTip.visible: bsBannerHover.hovered
+                                        ToolTip.delay: 400
+                                        ToolTip.text: recCard.modelData.bsSpaceOk
+                                            ? page.t("BS-RoFormer 分离效果最好，点击前往安装；未安装前暂用 Karaoke 2。")
+                                            : page.t("安装盘可用空间不足或未确认，点击前往组件页查看空间要求。")
+                                        RowLayout {
+                                            id: bsBannerRow
+                                            anchors.centerIn: parent
+                                            spacing: 4
+                                            UiIcon {
+                                                width: 11; height: 11
+                                                glyph: "sparkles"
+                                                tint: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                            }
+                                            Label {
+                                                text: recCard.modelData.bsBannerText || ""
+                                                color: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                                font.features: ({"tnum": 1})
+                                                textFormat: Text.PlainText
+                                            }
+                                            UiIcon {
+                                                width: 10; height: 10
+                                                glyph: "arrow_right"
+                                                tint: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                            }
+                                        }
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: recCard.modelData.subtitle || ""
+                                    color: page.theme.muted
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    UiIcon {
+                                        width: 13; height: 13
+                                        glyph: ((recCard.modelData.missingCore || []).length > 0 || recCard.modelData.lyricMissing)
+                                            ? "issues" : "check_circle"
+                                        tint: (recCard.modelData.missingCore || []).length > 0
+                                            ? page.theme.error
+                                            : (recCard.modelData.lyricMissing ? page.theme.warning : page.theme.success)
+                                    }
+                                    Label {
+                                        objectName: "recommendationLyricStatus_" + recCard.modelData.key
+                                        Layout.fillWidth: true
+                                        text: recCard.modelData.lyricStatus || ""
+                                        color: recCard.modelData.lyricMissing ? page.theme.warning : page.theme.text
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                        textFormat: Text.PlainText
+                                    }
+                                    Action {
+                                        objectName: "installRecommendation_" + recCard.modelData.key
+                                        visible: !!recCard.modelData.installId
+                                        quiet: true
+                                        leadingGlyph: "nav_components"
+                                        text: recCard.modelData.installLabel || ""
+                                        enabled: !page.locked
+                                        onClicked: {
+                                            const targetId = recCard.modelData.installId
+                                            recommendationDialog.close()
+                                            page.controller.openStageTool("components", "processing")
+                                            page.controller.setQuery("")
+                                            page.controller.selectComponent(targetId)
+                                        }
+                                    }
+                                    Action {
+                                        objectName: "applyRecommendation_" + recCard.modelData.key
+                                        primary: !!recCard.modelData.recommended && !recCard.modelData.alreadyMatched
+                                        leadingGlyph: recCard.modelData.alreadyMatched ? "check" : "sparkles"
+                                        text: recCard.modelData.alreadyMatched ? page.t("当前已采用") : page.t("应用此方案")
+                                        enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched && !page.locked
+                                        onClicked: if (page.sources.applyRecommendationCard(recCard.modelData.key)) recommendationDialog.close()
+                                    }
+                                }
+                                Label {
+                                    visible: (recCard.modelData.missingCore || []).length > 0
+                                    Layout.fillWidth: true
+                                    text: (recCard.modelData.missingCore || []).join(" · ")
+                                    color: page.theme.error
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                }
+                                Label {
+                                    visible: (recCard.modelData.changes || []).length > 0
+                                    Layout.fillWidth: true
+                                    text: (recCard.modelData.changes || []).join(" · ")
+                                    color: page.theme.muted
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
                     }
                 }
             }
             RowLayout {
-                Layout.alignment: Qt.AlignRight
-                Action { text: page.t("关闭"); onClicked: recommendationDialog.close() }
-                Action {
-                    objectName: "calculatePreparationRecommendation"
-                    text: page.t("查看推荐")
-                    enabled: !page.locked
-                    onClicked: page.sources.recommendPreparation(preferredLanguage.currentValue, preferredPriority.currentValue)
+                Layout.fillWidth: true
+                spacing: 8
+                Caption {
+                    text: page.t("切换演唱语言会同步更新准备页与下方方案的歌词组件检测。")
                 }
                 Action {
-                    objectName: "applyPreparationRecommendation"
-                    text: page.t("应用到当前草稿")
-                    primary: true
-                    enabled: !!recommendationDialog.plan.canApply && !page.locked
-                    onClicked: if (page.sources.applyRecommendation()) recommendationDialog.close()
+                    quiet: true
+                    leadingGlyph: "refresh"
+                    text: page.t("重新检测")
+                    enabled: !page.locked && !recommendationDialog.plan.busy
+                    onClicked: page.sources.recommendCards(page.draft.language)
+                }
+                Action {
+                    text: page.t("关闭")
+                    onClicked: recommendationDialog.close()
                 }
             }
         }
-    }
-
-    component RecommendationText: Label {
-        Layout.fillWidth: true
-        color: page.theme.text
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
     }
     UiMenu {
         id: presets
