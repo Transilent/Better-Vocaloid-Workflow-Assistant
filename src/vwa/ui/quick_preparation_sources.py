@@ -4,13 +4,20 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from vwa.app.common import load_config
+from vwa.app.i18n import tr
 from vwa.preparation import bilibili_session
 from vwa.preparation import lyrics_sources
 from vwa.preparation import preparation_commands as preparation
+from vwa.preparation import preparation_recommendation
+from vwa.preparation.preparation_languages import PROFILES
+from vwa.state.task_store import format_size
 
 
 class QuickPreparationSources(QObject):
     changed = Signal()
+    localLrcChanged = Signal()
+    recommendationChanged = Signal()
 
     def __init__(self, owner, worker):
         super().__init__(owner)
@@ -28,6 +35,15 @@ class QuickPreparationSources(QObject):
         self._network_loaded = False
         worker.changed.connect(self.changed)
         owner.draftChanged.connect(self.changed)
+        self._local_lrc = None
+        owner.draftChanged.connect(self.cancelLocalLrc)
+        owner.navigationChanged.connect(self.cancelLocalLrc)
+        owner.songs.changed.connect(self._local_lrc_song_changed)
+        self._recommendation = {}
+        self._recommendation_request = None
+        self._recommendation_ready = None
+        owner.draftChanged.connect(self.clearRecommendation)
+        owner.navigationChanged.connect(self.clearRecommendation)
 
     @property
     def draft(self):
@@ -35,6 +51,147 @@ class QuickPreparationSources(QObject):
 
     def _lyric_revision(self):
         return self.draft.revision
+
+    @Property('QVariantMap', notify=localLrcChanged)
+    def localLrcPreview(self):
+        if self._local_lrc is None:
+            return {}
+        _, _, reference = self._local_lrc
+        return {'text': reference.text, 'name': reference.origin['name']}
+
+    def _local_lrc_song_changed(self):
+        if self._local_lrc is not None and self._local_lrc[1] != self.owner.songs.current.get('id'):
+            self.cancelLocalLrc()
+
+    @Slot(QUrl, result=bool)
+    def isLocalLrc(self, url):
+        return bool(url.isLocalFile() and not url.host() and Path(url.toLocalFile()).suffix.casefold() == '.lrc')
+
+    @Slot(QUrl, result=bool)
+    def offerLocalLrc(self, url):
+        self.cancelLocalLrc()
+        if self.owner.workBusy or self.owner.route != 'processing' or self.draft.fields['target'] == 'separation':
+            return False
+        try:
+            if not self.isLocalLrc(url):
+                raise ValueError('请选择一个本地 .lrc 文件。')
+            reference = lyrics_sources.preparation_lrc(url.toLocalFile())
+            # Validate against the actual preparation field before displaying a candidate.
+            self.draft.edit('lyrics', reference.text)
+        except ValueError as error:
+            self.owner.pushToast(tr(str(error)), 'warning')
+            return False
+        self._local_lrc = (self.draft, self.owner.songs.current.get('id'), reference)
+        if not self.draft.fields['lyrics'].strip():
+            return self.replaceLocalLrc()
+        self.localLrcChanged.emit()
+        return True
+
+    @Slot()
+    def cancelLocalLrc(self):
+        if self._local_lrc is not None:
+            self._local_lrc = None
+            self.localLrcChanged.emit()
+
+    @Slot(result=bool)
+    def replaceLocalLrc(self):
+        if self._local_lrc is None:
+            return False
+        draft, song, reference = self._local_lrc
+        self.cancelLocalLrc()
+        if (self.owner.workBusy or self.owner.route != 'processing' or draft is not self.draft
+                or song != self.owner.songs.current.get('id')):
+            return False
+        updated = draft.apply_lyrics('lead', reference).edit('reference_mode', 'local')
+        self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
+        return True
+
+    @Property('QVariantMap', notify=recommendationChanged)
+    def recommendation(self):
+        return self._recommendation
+
+    @Slot()
+    def clearRecommendation(self):
+        if self._recommendation or self._recommendation_request or self._recommendation_ready:
+            if self._recommendation_request is not None and self.worker.kind == 'preparation-recommendation':
+                self.worker.cancel()
+            self._recommendation = {}
+            self._recommendation_request = self._recommendation_ready = None
+            self.recommendationChanged.emit()
+
+    @Slot(str, str)
+    def recommendPreparation(self, language, priority):
+        if self.owner.workBusy or self.owner.route != 'processing':
+            return
+        self.clearRecommendation()
+        token, draft = object(), self.draft
+        self._recommendation_request = token
+        self._recommendation = {'busy': True}
+        self.recommendationChanged.emit()
+        preference = load_config(False).get('gpu_backend', 'auto')
+
+        def finish(result, error):
+            if token is not self._recommendation_request or draft is not self.draft:
+                return
+            self._recommendation_request = None
+            if error is not None:
+                self._recommendation = {'error': tr('暂时无法核对本机组件和硬件。')}
+            else:
+                resources, plan = result
+                self._recommendation = self._recommendation_view(draft, resources, plan)
+                if plan['can_apply']:
+                    self._recommendation_ready = (draft, plan['changes'])
+            self.recommendationChanged.emit()
+
+        self.worker.start('preparation-recommendation',
+                          lambda stop, _send: preparation_recommendation.probe_recommendation(
+                              draft, language, priority, preference, stop.is_set), finish)
+
+    def _recommendation_view(self, draft, resources, plan):
+        labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离模型',
+                  'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备'}
+        values = {'dual': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
+                  'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU', False: '关闭',
+                  **{key: profile.label for key, profile in PROFILES.items()}}
+        # Show the changes against the effective execution configuration, including global preferences.
+        current = preparation.configured_hardware(draft, {'gpu_backend': resources.preference}).view
+        changes = [tr('{0}改为 {1}', tr(labels[name]), tr(values[value]))
+                   for name, value in plan['changes'].items() if value != current[name]]
+        alternate = dict(plan['alternative'])
+        if alternate:
+            alternate['title'] = tr(alternate['title'])
+            alternate['condition'] = tr(alternate['condition'])
+            alternate['device'] = values[alternate['device']]
+            if not alternate['installed']:
+                alternate['downloadLabel'] = tr('清单下载量 {0} 字节，安装需预留 {1} 字节。',
+                                                alternate['download'], alternate['reserve'])
+        def capacity(value):
+            return tr('未知') if value is None else format_size(value)
+
+        separator = plan['separator']
+        name = {'builtin': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
+                '': '使用导入的分轨'}[separator]
+        return {
+            'name': tr(name), 'changes': changes, 'reasons': [tr(reason) for reason in plan['reasons']],
+            'canApply': plan['can_apply'], 'missing': [tr(title) for title in plan['missing']],
+            'missingLyrics': [tr(title) for title in plan['missing_lyrics']], 'alternative': alternate,
+            'resources': tr('可用内存 {0} · 专用显存 {1} · 输出盘可用 {2} · 安装盘可用 {3}',
+                            capacity(resources.ram), capacity(resources.vram), capacity(resources.output_free),
+                            capacity(resources.install_free)),
+        }
+
+    @Slot(result=bool)
+    def applyRecommendation(self):
+        if self._recommendation_ready is None or self.owner.workBusy or self.owner.route != 'processing':
+            return False
+        draft, changes = self._recommendation_ready
+        if draft is not self.draft:
+            self.clearRecommendation()
+            return False
+        updated = preparation.apply_recommendation(draft, changes)
+        self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
+        self.clearRecommendation()
+        return True
 
     def reusable_job(self):
         if self._selected_job:

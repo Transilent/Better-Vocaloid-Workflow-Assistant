@@ -449,7 +449,7 @@ Rectangle {
                     title: page.t("本机诊断")
                     action: RowLayout {
                         implicitWidth: 275
-                        Action { text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
+                        Action { objectName: "showLocalDiagnostics"; text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
                         Action { text: page.t("复制环境摘要"); onClicked: { page.controller.showDiagnostics(); page.controller.copyDiagnostics() } }
                     }
                 }

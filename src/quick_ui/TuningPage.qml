@@ -41,10 +41,11 @@ Rectangle {
             draftDialog.open()
     }
     onDraftReviewChanged: Qt.callLater(showDraftReview)
-    onVisibleChanged: Qt.callLater(showDraftReview)
-    onTabChanged: Qt.callLater(showDraftReview)
+    onVisibleChanged: { if (!visible && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
+    onTabChanged: { if (tab !== 0 && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
     readonly property string studioModeKey: controller.studioModeKey || "preserve"
     property bool referenceMode: studioModeKey === "reference"
+    readonly property string referenceReason: controller.studioReferenceReason
     readonly property bool preserveMode: studioModeKey === "preserve"
     readonly property bool styleMode: studioModeKey === "style"
     readonly property var styleChoices: controller.styles.concat(controller.studioStyles)
@@ -150,7 +151,8 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
     Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: lyrics.open() }
     Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
-    Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && lyrics.opened; onActivated: lyrics.close() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -202,18 +204,22 @@ Rectangle {
                     objectName: "tuningReference"
                     visible: page.tab === 0
                     Layout.preferredWidth: Math.min(implicitWidth, page.width > 840 ? 190 : 130)
-                    helpText: page.controller.studioReference || page.t("指定参考原唱，可分析唱腔并用在选区。")
+                    helpText: page.referenceReason || page.controller.studioReference || page.t("指定参考原唱，可分析唱腔并用在选区。")
                     leadingGlyph: page.controller.studioReference ? "music_note" : "plus"
                     text: page.controller.studioReference ? page.fileName(page.controller.studioReference) : page.t("参考原唱")
-                    enabled: page.hasProject && !page.view.busy
+                    enabled: page.hasProject && !page.view.busy && (!page.referenceReason || !!page.controller.studioReference)
                     onClicked: references.open()
                     UiMenu {
                         id: references
                         theme: page.theme; y: parent.height + 4
-                        MenuItem { text: page.t("选择参考原唱…"); onTriggered: referencePicker.open() }
+                        MenuItem {
+                            text: page.t("选择参考原唱…")
+                            enabled: !page.referenceReason
+                            onTriggered: referencePicker.open()
+                        }
                         MenuItem {
                             text: page.t("使用准备好的主唱干声")
-                            enabled: !!page.vocal
+                            enabled: !!page.vocal && !page.referenceReason
                             onTriggered: page.controller.setStudioReference(page.vocal.url)
                         }
                         MenuItem {
@@ -518,8 +524,9 @@ Rectangle {
                             onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
                         }
                         Tool {
-                            text: page.t("贴词"); enabled: page.hasProject && !page.view.busy
-                            helpText: page.withKey("贴词", "tuning_lyrics", ["Ctrl+L"])
+                            objectName: "tuningLyricPanelOpen"
+                            text: page.t("填词"); enabled: page.hasProject && !page.view.busy
+                            helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
                             onClicked: lyrics.open()
                         }
                         Tool {
@@ -701,8 +708,19 @@ Rectangle {
                 }
             }
             UiDivider { theme: page.theme; vertical: true; Layout.fillHeight: true }
+            TuningLyricBatchDialog {
+                id: lyrics
+                theme: page.theme; controller: page.controller
+                sourceKey: page.view.sha256 || ""
+                Layout.preferredWidth: Math.max(260, Math.min(385 * page.theme.scale, page.width * 0.42))
+                Layout.minimumWidth: Layout.preferredWidth
+                Layout.maximumWidth: Layout.preferredWidth
+                Layout.fillHeight: true
+                onNoteRequested: row => roll.locateNote(row, true)
+            }
             ScrollView {
                 id: inspector
+                visible: !lyrics.opened
                 objectName: "tuningInspectorPanel"
                 Layout.preferredWidth: page.width < 740 ? 220 : 304
                 Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
@@ -844,13 +862,20 @@ Rectangle {
                             onActivated: index => page.controller.setStudioModeKey(["preserve", "style", "reference"][index])
                         }
                         Caption {
-                            visible: page.referenceMode
+                            objectName: "tuningReferenceUnavailable"
+                            visible: page.hasProject && !!page.referenceReason
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: page.referenceReason
+                        }
+                        Caption {
+                            visible: page.referenceMode && !page.referenceReason
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: page.t("参考模仿叠加在最新音符上，模仿后仍可直接改谱或手绘微调。")
                         }
                         Button {
-                            visible: page.referenceMode && !page.controller.studioReference
+                            visible: page.referenceMode && !page.referenceReason && !page.controller.studioReference
                             Layout.fillWidth: true
                             text: page.t("点此载入参考原唱")
                             onClicked: referencePicker.open()
@@ -924,10 +949,12 @@ Rectangle {
                                     {key:"tension", label:"张力", reset:1}, {key:"breathiness", label:"气声", reset:1}]
                             delegate: UiSlider {
                                 required property var modelData
-                                readonly property bool supported: modelData.key === "tension"
-                                    ? !!page.view.supportsTension
-                                    : (modelData.key === "breathiness" ? !!page.view.supportsBreathiness : true)
-                                visible: !page.preserveMode && (modelData.key !== "strength" || page.controller.studioStyle !== "none")
+                                readonly property string referenceChannel: modelData.key === "loudness" ? "dynamics" : modelData.key
+                                readonly property bool supported: page.referenceMode
+                                    ? page.controller.studioReferenceControls.includes(referenceChannel)
+                                    : (modelData.key === "tension" ? !!page.view.supportsTension
+                                        : (modelData.key === "breathiness" ? !!page.view.supportsBreathiness : true))
+                                visible: !page.preserveMode && (modelData.key !== "strength" || (!page.referenceMode && page.controller.studioStyle !== "none"))
                                 Layout.fillWidth: true
                                 theme: page.theme
                                 enabled: page.hasProject && !page.view.busy && supported
@@ -939,7 +966,7 @@ Rectangle {
                             }
                         }
                         Caption {
-                            visible: !page.preserveMode && page.hasProject && (!page.view.supportsTension || !page.view.supportsBreathiness)
+                            visible: page.styleMode && page.hasProject && (!page.view.supportsTension || !page.view.supportsBreathiness)
                             Layout.fillWidth: true; wrapMode: Text.Wrap
                             text: page.t("当前工程格式仅支持音高与力度参数，张力/气声已自动停用。")
                         }
@@ -1120,11 +1147,5 @@ Rectangle {
         fileMode: FileDialog.SaveFile
         title: page.t("导出虚拟歌手工程")
         onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.exportStudioProject(f)) }
-    }
-    TuningLyricBatchDialog {
-        id: lyrics
-        theme: page.theme; controller: page.controller
-        sourceKey: page.view.sha256 || ""
-        onNoteRequested: row => roll.locateNote(row, true)
     }
 }

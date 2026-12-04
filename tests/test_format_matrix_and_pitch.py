@@ -134,7 +134,8 @@ def _convert(src: Path, src_fmt: str, dst: Path, dst_fmt: str, *, use_hf: bool =
             'split_tracks': False,
         },
     }
-    return _handle_convert(payload)
+    from vwa.formats.project_convert_service import _run_conversion_batch
+    return _run_conversion_batch(payload, runner=lambda _command, request, **_kw: _handle_convert(request))
 
 
 def _native_has_pitch(path: Path, fmt: str) -> bool:

@@ -243,6 +243,91 @@ class Layout:
             row.placements.append(part)
 
 
+USTX_BRIDGE_BREATH = ('Asp', 'AP')
+USTX_BRIDGE_SILENCE = ('R', 'SP')
+
+
+def bridge_note_inventory(data):
+    """Written notes partitioned into ordinary musical events and named controls."""
+    from collections import Counter
+
+    notes, markers = {}, {}
+    ignored = set(USTX_BRIDGE_BREATH + USTX_BRIDGE_SILENCE)
+    for part in _objects(data, 'voice_parts', default=[]):
+        track = part['track_no']
+        onset = part.get('position')
+        rows = part.get('notes')
+        if not _tick(onset) or not isinstance(rows, list):
+            raise ValueError('USTX 片段位置或音符列表无效。')
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError('USTX 含无法映射的音符，未生成跨格式文件。')
+            pos, duration, tone = row.get('position'), row.get('duration'), row.get('tone')
+            if (not _tick(pos) or pos < 0 or not _tick(duration) or duration <= 0
+                    or not _tick(onset + pos + duration) or type(tone) is not int or not 0 <= tone <= 127):
+                raise ValueError('USTX 含无法映射的音符，未生成跨格式文件。')
+            lyric = row.get('lyric', '')
+            if not isinstance(lyric, str):
+                raise ValueError('USTX 含无法映射的音符，未生成跨格式文件。')
+            if lyric in ignored:
+                markers.setdefault(track, Counter())[lyric] += 1
+            else:
+                notes.setdefault(track, Counter())[(onset + pos, duration, tone)] += 1
+    return notes, markers
+
+
+def native_copy_document(data, track_indices, *, include_instrumental, source_dir, target_dir):
+    """Filter clips without renumbering track slots or re-interpreting their contents."""
+    from copy import deepcopy
+    import os
+
+    voice = _objects(data, 'voice_parts', default=[])
+    waves = _objects(data, 'wave_parts', default=[])
+    keep = set(track_indices)
+    # Retain empty clips (including tracks without notes) in a full project save.
+    if all(not part.get('notes') or part['track_no'] in keep for part in voice):
+        voice_parts = voice
+    else:
+        voice_parts = [part for part in voice if part['track_no'] in keep]
+    wave_parts = waves if include_instrumental else []
+    clips_changed = len(voice_parts) != len(voice) or len(wave_parts) != len(waves)
+    if clips_changed and (data.get('ustx_version') not in VERSIONS
+                          or data.get('expression_graphs')
+                          or any(t.get('expression_graph') for t in data['tracks'])):
+        raise ValueError('此 USTX 版本或表达式图尚未验证原生分轨，请使用「原样另存」。')
+
+    output = deepcopy(data)
+    if len(voice_parts) != len(voice):
+        output['voice_parts'] = deepcopy(voice_parts)
+    if len(wave_parts) != len(waves):
+        output['wave_parts'] = deepcopy(wave_parts)
+    if clips_changed:
+        active = {part['track_no'] for part in [*voice_parts, *wave_parts]}
+        # Removed clips must not leave an unheard exported track soloed.
+        for i, track in enumerate(output['tracks']):
+            if i not in active and track.get('solo'):
+                track['solo'] = False
+
+    rebased = 0
+    if target_dir != source_dir:
+        for part in output.get('wave_parts', []):
+            ref = part.get('relative_path')
+            if not isinstance(ref, str) or not ref or '\0' in ref:
+                raise ValueError('USTX 含无法重定位的音频引用；请在源目录保存。')
+            path = Path(ref)
+            # A Windows drive-relative path has no deterministic origin.
+            if path.anchor and not path.is_absolute():
+                raise ValueError('USTX 含无法重定位的音频引用；请在源目录保存。')
+            if not path.is_absolute():
+                resolved = Path(os.path.abspath(source_dir / path))
+                try:
+                    part['relative_path'] = Path(os.path.relpath(resolved, target_dir)).as_posix()
+                except ValueError:  # Different Windows drives.
+                    part['relative_path'] = str(resolved)
+                rebased += 1
+    return output, rebased
+
+
 def selected_indices(data, options, *, layout=None):
     layout = layout or Layout(data)
     if options['expression_mode'] != 'preserve':

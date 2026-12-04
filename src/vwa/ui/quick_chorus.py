@@ -23,7 +23,7 @@ from vwa.chorus.chorus_speech import alignment_ready
 from vwa.chorus import chorus_viewmodel as _vm
 from vwa.app.common import ROOT
 from vwa.formats.project_convert_compat import strip_extended_prefix
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import WorkerLane, prepared_import_identity
 
 
 def _path(value):
@@ -280,16 +280,49 @@ class QuickChorus(QObject):
 
         self._start('import', '正在带入当前歌曲的素材', work, done)
 
-    @Slot()
-    def importPreparedSong(self):
-        if self.worker.kind:
-            return
-        groups = self.parent().songs.files
+    def _prepared_import(self):
+        songs = self.parent().songs
+        current, groups = songs.current, songs.files
         entries, score_path = self._collect_prepared_assets(groups)
         known = {Path(t.path) for t in self.project.tracks}
         entries = [(path, role) for path, role in entries if path not in known]
-        if not entries and (self.project.score or not score_path):
+        if self.project.score:
+            score_path = None
+        files = [(str(path), 'instrumental' if role == 'backing' else 'vocal', 'preparation')
+                 for path, role in entries]
+        if score_path:
+            stage = next((group['stage'] for group in groups if group['stage'] in ('preparation', 'tuning')
+                          and any(Path(row['path']) == score_path for row in group['files'])), 'preparation')
+            files.append((str(score_path), 'score', stage))
+        return (current.get('id', ''), tuple(files)), current.get('title', ''), entries, score_path
+
+    @Slot(result='QVariantMap')
+    def previewPreparedSong(self):
+        if self.worker.kind:
+            return {}
+        signature, title, _entries, _score = self._prepared_import()
+        job, files = signature
+        self._prepared_import_preview = prepared_import_identity(signature)
+        if not self._prepared_import_preview:
             self._say('当前歌曲没有新的分轨或参考谱可带入。')
+            return {}
+        return {'title': title, 'job': job, 'files': [
+            {'name': Path(path).name, 'path': path, 'role': role, 'stage': stage}
+            for path, role, stage in files]}
+
+    @Slot()
+    def discardPreparedSongPreview(self):
+        self._prepared_import_preview = None
+
+    @Slot()
+    def importPreparedSong(self):
+        expected = getattr(self, '_prepared_import_preview', None)
+        self._prepared_import_preview = None
+        if not expected or self.worker.kind:
+            return
+        signature, _title, entries, score_path = self._prepared_import()
+        if prepared_import_identity(signature) != expected:
+            self._say('来源工程或文件清单已变化，请重新查看。', error=True)
             return
         initial = self.project
 

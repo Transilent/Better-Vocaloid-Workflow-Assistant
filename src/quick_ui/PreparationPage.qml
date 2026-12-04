@@ -39,6 +39,14 @@ Rectangle {
     function indexOf(rows, value) { return Math.max(0, rows.findIndex(row => row.value === value)) }
     function name(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function set(key, value) { controller.setPreparationField(key, value) }
+    function offerLrc(url) {
+        if (leadLyrics.text !== (draft.lyrics || ""))
+            set("lyrics", leadLyrics.text)
+        if (leadLyrics.text !== (draft.lyrics || "") || !sources.offerLocalLrc(url))
+            return false
+        showReference = true
+        return true
+    }
     function submitVideo(text) {
         const value = text.trim()
         if (!isVideo(value)) {
@@ -150,6 +158,12 @@ Rectangle {
                 spacing: 10
                 Label { text: page.t("准备素材"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption { text: page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
+                Action {
+                    objectName: "openPreparationRecommendation"
+                    enabled: !page.locked
+                    text: page.t("推荐方案…")
+                    onClicked: recommendationDialog.open()
+                }
                 Action {
                     id: presetButton
                     objectName: "preparationPresetButton"
@@ -562,8 +576,23 @@ Rectangle {
                     }
                 }
                 Group {
+                    id: referenceSection
                     objectName: "preparationReferenceLyrics"
                     visible: page.projectMode
+                    DropArea {
+                        parent: referenceSection.surface
+                        objectName: "preparationLrcDrop"
+                        anchors.fill: parent
+                        enabled: referenceSection.visible && !page.locked
+                        onEntered: drag => {
+                            drag.accepted = drag.hasUrls && drag.urls.length === 1
+                                && page.sources.isLocalLrc(drag.urls[0])
+                        }
+                        onDropped: drop => {
+                            if (drop.hasUrls && drop.urls.length === 1 && page.offerLrc(drop.urls[0]))
+                                drop.acceptProposedAction()
+                        }
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.margins: 6
@@ -596,17 +625,57 @@ Rectangle {
                             enabled: !page.locked
                             onClicked: { localLyrics.voice = "lead"; localLyrics.open() }
                         }
+                        Caption { text: page.t("在此处拖入一个 .lrc 文件，填入主唱歌词。") }
                         ScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 122
                             UiTextArea {
+                                id: leadLyrics
+                                objectName: "preparationLeadLyrics"
                                 theme: page.theme
                                 color: page.theme.text
                                 wrapMode: TextEdit.Wrap
                                 placeholderText: page.t("粘贴主唱参考歌词…")
                                 enabled: !page.locked
                                 text: page.draft.lyrics || ""
+                                onTextChanged: if (text !== (page.draft.lyrics || "")) page.sources.cancelLocalLrc()
                                 onActiveFocusChanged: if (!activeFocus && text !== page.draft.lyrics) page.set("lyrics", text)
+                            }
+                        }
+                        ColumnLayout {
+                            id: lrcPreview
+                            readonly property var candidate: page.sources.localLrcPreview
+                            visible: !!candidate.text
+                            Layout.fillWidth: true
+                            Caption {
+                                text: page.t("预览 LRC 歌词") + " · " + (lrcPreview.candidate.name || "")
+                                font.bold: true
+                            }
+                            Caption { text: page.t("只略过明确标注的译文。未标注的行会保留，请核对。") }
+                            ScrollView {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 122
+                                UiTextArea {
+                                    objectName: "preparationLrcPreview"
+                                    theme: page.theme
+                                    color: page.theme.text
+                                    readOnly: true
+                                    wrapMode: TextEdit.Wrap
+                                    text: lrcPreview.candidate.text || ""
+                                }
+                            }
+                            RowLayout {
+                                Action {
+                                    objectName: "cancelPreparationLrc"
+                                    text: page.t("取消")
+                                    onClicked: page.sources.cancelLocalLrc()
+                                }
+                                Action {
+                                    objectName: "replacePreparationLrc"
+                                    text: page.t("替换主唱歌词")
+                                    enabled: !page.locked
+                                    onClicked: page.sources.replaceLocalLrc()
+                                }
                             }
                         }
                         Action {
@@ -812,9 +881,15 @@ Rectangle {
         }
     }
     FileDialog {
-        id: localLyrics; property string voice: "lead"; title: page.t("选择歌词文件")
-        nameFilters: [page.t("歌词文件") + " (*.txt *.lrc *.srt)"]
-        onAccepted: { const v = voice, f = selectedFile; Qt.callLater(() => page.controller.importLyrics(v, f)) }
+        id: localLyrics; objectName: "preparationLocalLyricsDialog"; property string voice: "lead"; title: page.t("选择歌词文件")
+        nameFilters: [page.t("歌词文件") + " (*.lrc *.txt *.yrc)"]
+        onAccepted: {
+            const v = voice, f = selectedFile
+            if (v === "lead" && page.sources.isLocalLrc(f))
+                page.offerLrc(f)
+            else
+                Qt.callLater(() => page.controller.importLyrics(v, f))
+        }
     }
     FileDialog {
         id: mediaDialog; title: page.t("选择本地歌曲或视频"); fileMode: FileDialog.OpenFiles
@@ -839,6 +914,134 @@ Rectangle {
     }
     FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
     PreparationSourcesDialog { id: sourceDialog; theme: page.theme; controller: page.sources }
+    UiDialog {
+        id: recommendationDialog
+        objectName: "preparationRecommendationDialog"
+        readonly property var plan: page.sources.recommendation
+        readonly property var alternate: plan.alternative || ({})
+        theme: page.theme
+        title: page.t("推荐准备方案")
+        width: Math.min(parent ? parent.width - 36 : 650, Math.round(650 * theme.scale))
+        height: Math.min(parent ? parent.height - 36 : 560, Math.round(560 * theme.scale))
+        onClosed: page.sources.clearRecommendation()
+        contentItem: ColumnLayout {
+            spacing: 8
+            Setting {
+                title: page.t("常用演唱语言")
+                action: Choice {
+                    id: preferredLanguage
+                    objectName: "recommendationLanguage"
+                    fieldLabel: page.t("常用演唱语言")
+                    enabled: !recommendationDialog.plan.busy
+                    model: page.options(["不确定", "混合语言"], ["unsure", "mixed"]).concat(page.controller.preparationLanguages)
+                    onActivated: page.sources.clearRecommendation()
+                }
+            }
+            Setting {
+                title: page.t("处理偏好")
+                action: Choice {
+                    id: preferredPriority
+                    objectName: "recommendationPriority"
+                    fieldLabel: page.t("处理偏好")
+                    enabled: !recommendationDialog.plan.busy
+                    model: page.options(["速度优先", "平衡", "质量优先"], ["speed", "balanced", "quality"])
+                    currentIndex: 1
+                    onActivated: page.sources.clearRecommendation()
+                }
+            }
+            ScrollView {
+                id: recommendationDetails
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: recommendationDetails.availableWidth
+                    spacing: 8
+                    RecommendationText {
+                        objectName: "preparationRecommendationName"
+                        visible: !!text
+                        text: recommendationDialog.plan.name || ""
+                        font.bold: true
+                    }
+                    RecommendationText {
+                        visible: !!text
+                        text: recommendationDialog.plan.busy ? page.t("正在读取本机组件和硬件…")
+                            : recommendationDialog.plan.error || recommendationDialog.plan.resources || ""
+                    }
+                    Repeater {
+                        model: recommendationDialog.plan.reasons || []
+                        delegate: RecommendationText { required property string modelData; text: modelData }
+                    }
+                    RecommendationText {
+                        objectName: "preparationRecommendationMissing"
+                        visible: !!text
+                        text: (recommendationDialog.plan.missing || []).length
+                            ? page.t("核心组件或运行条件待补齐").concat(" · ", recommendationDialog.plan.missing.join(" · ")) : ""
+                    }
+                    RecommendationText {
+                        visible: !!text
+                        text: (recommendationDialog.plan.missingLyrics || []).length
+                            ? page.t("待补歌词组件").concat(" · ", recommendationDialog.plan.missingLyrics.join(" · ")) : ""
+                    }
+                    RecommendationText {
+                        visible: !!recommendationDialog.plan.name
+                        text: (recommendationDialog.plan.changes || []).length
+                            ? page.t("确认后应用到当前草稿的改动") : page.t("当前设置与此方案一致。")
+                        font.bold: true
+                    }
+                    Repeater {
+                        model: recommendationDialog.plan.changes || []
+                        delegate: RecommendationText { required property string modelData; text: modelData }
+                    }
+                    RecommendationText {
+                        visible: !!recommendationDialog.alternate.title
+                        font.bold: true
+                        text: page.t("质量优先备选")
+                    }
+                    RecommendationText {
+                        visible: !!recommendationDialog.alternate.title
+                        text: [recommendationDialog.alternate.title, recommendationDialog.alternate.device,
+                               recommendationDialog.alternate.precision].filter(v => !!v).join(" · ")
+                    }
+                    RecommendationText {
+                        visible: !!recommendationDialog.alternate.title
+                        text: recommendationDialog.alternate.condition || ""
+                    }
+                    RecommendationText {
+                        visible: !!recommendationDialog.alternate.title
+                        text: recommendationDialog.alternate.installed ? page.t("组件已安装")
+                            : (recommendationDialog.alternate.downloadLabel || "") + " "
+                                + (recommendationDialog.alternate.space_ok ? "" : page.t("安装空间不足或未确认。"))
+                    }
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Action { text: page.t("关闭"); onClicked: recommendationDialog.close() }
+                Action {
+                    objectName: "calculatePreparationRecommendation"
+                    text: page.t("查看推荐")
+                    enabled: !page.locked
+                    onClicked: page.sources.recommendPreparation(preferredLanguage.currentValue, preferredPriority.currentValue)
+                }
+                Action {
+                    objectName: "applyPreparationRecommendation"
+                    text: page.t("应用到当前草稿")
+                    primary: true
+                    enabled: !!recommendationDialog.plan.canApply && !page.locked
+                    onClicked: if (page.sources.applyRecommendation()) recommendationDialog.close()
+                }
+            }
+        }
+    }
+
+    component RecommendationText: Label {
+        Layout.fillWidth: true
+        color: page.theme.text
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
     UiMenu {
         id: presets
         objectName: "preparationPresetsMenu"

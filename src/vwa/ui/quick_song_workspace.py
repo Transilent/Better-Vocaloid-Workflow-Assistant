@@ -38,6 +38,8 @@ TRACKED_FILES = {'path', 'audio', 'source_audio', 'file', 'project', 'stems', 'p
 
 
 def _paths(node, key='', inherited=False):
+    if key == 'export_provenance':
+        return  # Historical render inputs are not new artifacts to show or manage.
     path_value = inherited or key in TRACKED_FILES or key.endswith('_path')
     if isinstance(node, str) and path_value:
         if node:

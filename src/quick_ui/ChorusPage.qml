@@ -161,7 +161,7 @@ Rectangle {
                         MenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
                         MenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
                         MenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
-                        MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: page.controller.importPreparedSong() }
+                        MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
                         MenuSeparator {}
                         MenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
                         MenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
@@ -1205,6 +1205,12 @@ Rectangle {
         title: page.t("打开修音工程")
         nameFilters: ["VWA (*.vwachorus)"]
         onAccepted: { const f = selectedFile; Qt.callLater(() => { if (page.controller.dirty) { replaceProject.file = f; replaceProject.open() } else page.controller.openProject(f, false) }) }
+    }
+    PreparedImportDialog {
+        id: preparedImport
+        theme: page.theme
+        onAccepted: page.controller.importPreparedSong()
+        onRejected: page.controller.discardPreparedSongPreview()
     }
     UiDialog {
         id: replaceProject

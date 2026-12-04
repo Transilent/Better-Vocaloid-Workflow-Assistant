@@ -11,7 +11,8 @@ import re
 import sys
 from threading import Lock, Thread
 from time import monotonic
-from urllib.parse import urlsplit
+from unicodedata import category, normalize
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
@@ -569,6 +570,75 @@ def support_lines(history, session=''):
         if event.get('frames'):
             parts.append('at=' + ','.join(f'{f}:{line}' for f, line in event['frames']))
         yield event['event'], ' '.join(filter(None, parts))
+
+
+ISSUE_NOTE_LIMIT = 2048
+ISSUE_PACKAGE_LIMIT = 16 * 1024
+ISSUE_FIELDS = ('reproduction', 'suggested_change', 'rollback')
+_ISSUE_VERSION = re.compile(r'\d{1,3}\.\d{1,3}\.\d{1,3}(?:[-.]?(?:a|b|rc|alpha|beta)[.-]?\d{1,3})?\Z')
+_ISSUE_FIELDS = ('event', 'route', 'state', 'phase', 'code', 'component', 'runtime',
+                 'source', 'action', 'http', 'winerror', 'errno', 'exit_code')
+_ISSUE_DETECTORS = (
+    ('身份信息', re.compile(r'(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|'
+                         r'(?:\b(?:user(?:name)?|login|account)|用户(?:名)?|账号)\s*[:=：]')),
+    ('文件路径', re.compile(r'(?i)(?:[a-z]:[\\/]|\\\\|(?<![\w:/])(?:/|~/|\.{1,2}[\\/])[\w.~%\-]|'
+                         r'\b[a-z0-9_.-]+[\\/][a-z0-9_.-]+|file:)')),
+    ('链接或参数', re.compile(r'(?i)(?:[a-z][a-z0-9+.-]*://|\bwww\.|[?&#][\w.-]+=[^\s]+)')),
+    ('凭据或令牌', re.compile(r'(?i)\b(?:authorization|password|passwd|cookie|set-cookie|token|secret|'
+                            r'api[ _-]?key|credential|sessionid|sessdata|bili_jct|密码|密钥)\s*["\x27]?\s*[:=：]|'
+                            r'\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{4,}|'
+                            r'\b(?:gh[pousr]_|github_pat_|hf_|sk[-_]|AKIA|ASIA)[a-z0-9_-]{8,}|'
+                            r'\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|-----BEGIN [^-]+KEY-----')),
+    ('音频、歌词或工程内容', re.compile(
+        r'(?i)\.(?:wav|mp3|flac|m4a|ogg|opus|aac|wma|mp4|mkv|mid|midi|lrc|yrc|srt|ass|svp|ustx|'
+        r'vprx?|vsqx|acep2?|vwachorus|vwaproject|aup3|rpp|flp)\b|'
+        r'(?:\b(?:audio|lyrics?|project|backing_lyrics|music_path)|音频|歌词|工程)\s*["\x27]?\s*[:=：]|'
+        r'\[\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?\]|\bdata:(?:audio|video|application)/|'
+        r'\b(?:UklGR|SUQz|ZkxhQ)[A-Za-z0-9+/=]{20,}')),
+    ('环境变量', re.compile(r'\$[A-Za-z_]\w*|\$\{[^}]+\}|%[A-Za-z_]\w*%|'
+                         r'\b(?:env(?:ironment)?[:=]|setx?\s+|export\s+)[^\s]+|'
+                         r'\b[A-Z_][A-Z0-9_]{2,}\s*["\x27]?\s*[:=]|\b(?:PATH|HOME|USERPROFILE|APPDATA)\b')),
+)
+
+
+def issue_diagnostics(version, qt, windows_build, task_state, history, session=''):
+    """Project the bounded structured journal onto the public Issue schema."""
+    rows = [_safe_row(row) for row in history]
+    events = summary_rows((row for row in rows if row), session)
+    result = {
+        'preparation': task_state if isinstance(task_state, str) and task_state in
+        ('idle', 'ready', 'running', 'paused', 'done', 'partial', 'failed', 'cancelled', 'interrupted') else 'unknown',
+        'events': [{key: event[key] for key in _ISSUE_FIELDS if key in event} for event in events],
+    }
+    for key, value in (('vwa', version), ('qt', qt)):
+        if isinstance(value, str) and _ISSUE_VERSION.fullmatch(value):
+            result[key] = value
+    if type(windows_build) is int and 10000 <= windows_build <= 99999:
+        result['windows_build'] = windows_build
+    return result
+
+
+def issue_note_problem(value, private_terms=()):
+    if len(value.encode('utf-8')) > ISSUE_NOTE_LIMIT:
+        return '文字超过 2 KiB'
+    if any(category(char) in ('Cc', 'Cf') and char not in '\n\t' for char in value):
+        return '不可见或控制字符'
+    scan = normalize('NFKC', unquote(unquote(value)))
+    for label, detector in _ISSUE_DETECTORS:
+        if detector.search(scan):
+            return label
+    for term in private_terms:
+        if len(term) >= 3 and re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', scan, re.I):
+            return '本机用户或当前素材名称'
+    return ''
+
+
+def issue_package_bytes(diagnostics, notes):
+    payload = {'schema': 'vwa-issue-1', 'diagnostics': diagnostics, 'notes': dict(zip(ISSUE_FIELDS, notes, strict=True))}
+    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if len(raw) > ISSUE_PACKAGE_LIMIT:
+        raise ValueError('Issue 包超过 16 KiB。')
+    return raw
 
 
 def clock_text(seconds):

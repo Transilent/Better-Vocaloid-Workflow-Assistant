@@ -250,14 +250,18 @@ Item {
                                 text: qsTr("正值延后混音，负值提前混音。")
                             }
                             RowLayout {
+                                objectName: "deliveryOffsetSummary"
                                 Layout.fillWidth: true
-                                visible: typeof page.draft.suggested_offset_ms === "number"
+                                visible: page.hasVideo && !!page.draft.mix_audio_path
                                 Caption {
                                     Layout.fillWidth: true; wrapMode: Text.Wrap
-                                    text: qsTr("建议偏移 %1 ms · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset)
+                                    text: typeof page.draft.suggested_offset_ms === "number"
+                                        ? qsTr("建议偏移 %1 ms · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset)
+                                        : qsTr("暂无待采用的偏移建议 · 当前采用 %1 ms").arg(page.offset)
                                 }
                                 Action {
                                     objectName: "deliveryAdoptOffset"
+                                    visible: typeof page.draft.suggested_offset_ms === "number"
                                     enabled: !page.busy
                                     text: qsTr("采用建议偏移")
                                     onClicked: page.controller.adoptOffset()
@@ -272,6 +276,60 @@ Item {
                                     : !page.draft.mix_audio_path ? qsTr("请选择成品混音音频。")
                                     : page.draft.preview_ready ? qsTr("已生成当前偏移 %1 ms 的试看。可封装导出 MP4。").arg(page.offset)
                                     : qsTr("当前采用 %1 ms。可先试看，再封装导出。").arg(page.offset)
+                            }
+                            Caption {
+                                objectName: "deliveryExportInputs"
+                                Layout.fillWidth: true
+                                visible: page.hasVideo && !!page.draft.mix_audio_path
+                                elide: Text.ElideMiddle
+                                fullPath: page.draft.video_path + "\n" + page.draft.mix_audio_path
+                                text: qsTr("原视频：%1 · 成品混音：%2")
+                                    .arg(page.fileName(page.draft.video_path)).arg(page.fileName(page.draft.mix_audio_path))
+                            }
+                            Caption {
+                                objectName: "deliveryExportStatus"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                fullPath: page.draft.last_mp4_path || ""
+                                text: page.draft.last_mp4_path
+                                    ? qsTr("最近导出 %1").arg(page.fileName(page.draft.last_mp4_path))
+                                    : qsTr("尚未导出 MP4")
+                            }
+                            Caption {
+                                objectName: "deliveryExportStale"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                visible: !!page.draft.export_stale
+                                text: qsTr("音视频或偏移已更改。重新导出可更新最近的成品。")
+                            }
+                            Caption {
+                                objectName: "deliveryExportUnverified"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                visible: page.draft.export_status === "unknown"
+                                text: qsTr("此成品与当前音视频及偏移未核验，请在发布前检查。")
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                spacing: 6
+                                Action {
+                                    objectName: "deliveryExportMp4"
+                                    leadingGlyph: "nav_video"
+                                    text: qsTr("封装导出 MP4")
+                                    enabled: page.canProcess
+                                    primary: !page.draft.last_mp4_path || page.draft.export_stale
+                                    onClicked: page.draft.job ? page.controller.export("") : outputFile.open()
+                                }
+                                Action {
+                                    text: qsTr("用外部播放器检查")
+                                    enabled: !!page.draft.last_mp4_path
+                                    onClicked: page.controller.openResult(false)
+                                }
+                                Action {
+                                    objectName: "deliveryOpenVideoFolder"
+                                    leadingGlyph: "folder"
+                                    text: qsTr("打开视频目录")
+                                    enabled: !!page.draft.last_mp4_path
+                                    onClicked: page.controller.openResult(true)
+                                }
                             }
                             UiDivider { theme: page.theme; Layout.fillWidth: true }
                             Heading { text: qsTr("视频封面") }
@@ -350,39 +408,7 @@ Item {
                             }
                         }
                     }
-                    Caption {
-                        objectName: "deliveryExportStatus"
-                        Layout.fillWidth: true; wrapMode: Text.Wrap
-                        visible: !!page.draft.last_mp4_path
-                        text: page.draft.export_stale ? qsTr("音视频或偏移已更改。重新导出可更新最近的成品。")
-                            : qsTr("最近导出 %1").arg(page.fileName(page.draft.last_mp4_path))
-                    }
-                    UiDivider { theme: page.theme; Layout.fillWidth: true }
-                    Flow {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: implicitHeight
-                        spacing: 6
-                        Action {
-                            objectName: "deliveryExportMp4"
-                            leadingGlyph: "nav_video"
-                            text: qsTr("封装导出 MP4")
-                            enabled: page.canProcess
-                            primary: !page.draft.last_mp4_path
-                            onClicked: page.draft.job ? page.controller.export("") : outputFile.open()
-                        }
-                        Action {
-                            text: qsTr("用外部播放器检查")
-                            enabled: !!page.draft.last_mp4_path
-                            onClicked: page.controller.openResult(false)
-                        }
-                        Action {
-                            objectName: "deliveryOpenVideoFolder"
-                            leadingGlyph: "folder"
-                            text: qsTr("打开视频目录")
-                            enabled: !!page.draft.last_mp4_path
-                            onClicked: page.controller.openResult(true)
-                        }
-                    }
+
                 }
             }
             Panel {
@@ -514,6 +540,12 @@ Item {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                         visible: !!page.draft.pack_blocker
                         text: page.draft.pack_blocker || ""
+                    }
+                    Caption {
+                        objectName: "deliveryPublishUnverified"
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        visible: page.draft.export_status === "unknown"
+                        text: qsTr("此成品与当前音视频及偏移未核验，请在发布前检查。")
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     Flow {

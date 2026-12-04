@@ -43,8 +43,9 @@ def project_signatures(job, request):
     density_mode = density_settings(request)
     base = project_input(job, request)
     signatures = {fmt: fingerprint([base, fmt]) for fmt in request.get('project_formats', [])}
-    if 'vprx' in signatures:
-        signatures['vprx'] = fingerprint([signatures['vprx'], file_hash(ROOT / 'src/vwa/formats/vprx_adapter.py')])
+    for fmt in ('vpr', 'vprx'):
+        if fmt in signatures:
+            signatures[fmt] = fingerprint([signatures[fmt], file_hash(ROOT / 'src/vwa/formats/vprx_adapter.py')])
     if 'vsqx' in signatures and request.get('export_pitch'):
         signatures['vsqx'] = fingerprint([signatures['vsqx'], file_hash(ROOT / 'src/vwa/formats/vocaloid_pitch.py')])
     if 'vsqx' in signatures and request['language'] == 'en':

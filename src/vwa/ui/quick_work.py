@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Event, Lock
 from time import monotonic
 from uuid import uuid4
@@ -9,6 +10,19 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, QTimer, Signal
 from vwa.app.operation_diagnostics import bind, clock_text, describe, failure_fields, meter, phase, unbind
 from vwa.app.i18n import tr
+
+
+def prepared_import_identity(plan):
+    """Snapshot the reviewed file identities without reading or writing project data."""
+    project, files = plan
+    if not files:
+        return None
+    try:
+        stamps = tuple((info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino)
+                       for info in (Path(path).stat() for path, _, _ in files))
+    except OSError:
+        return None
+    return project, files, stamps
 
 
 @dataclass

@@ -16,6 +16,7 @@ sys.path.insert(0, str(APP / 'src'))
 
 from vwa.tuning import tuning_workflow
 from vwa.app.common import file_hash
+from vwa.formats.svp_adapter import decode as decode_svp
 from vwa.tuning.tuning_workflow import (create_session, inspect_project, job_projects, read_session,
                              register_result, run_session)
 
@@ -246,7 +247,9 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual(Path(first['output']).name, 'tuned-' + first['signature'][:16] + '.svp')
             self.assertEqual(source.read_bytes(), raw)
             self.assertEqual((root / 'session/inputs/source.svp').read_bytes(), raw)
-            output = json.loads(Path(first['output']).read_text(encoding='utf-8'))
+            candidate = Path(first['output']).read_bytes()
+            self.assertTrue(candidate.endswith(b'\x00'))
+            output = decode_svp(candidate)
             audio = output['tracks'][1]['mainRef']['audio']['filename']
             self.assertTrue(Path(audio).is_absolute())
             self.assertEqual(Path(audio), media.resolve())
@@ -271,7 +274,7 @@ class TuningWorkflowTests(unittest.TestCase):
                        'performance_style': 'soft_ballad', 'style_strength': .2}
             first = run_session(session, options)
             generated = Path(first['output']).read_bytes()
-            edited = json.loads(generated)
+            edited = decode_svp(generated)
             edited['manualReview'] = {'keep': True}
             edited_bytes = json.dumps(edited, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             Path(first['output']).write_bytes(edited_bytes)
@@ -281,7 +284,7 @@ class TuningWorkflowTests(unittest.TestCase):
             backup = root / 'session' / second['preserved_copy']
             self.assertEqual(backup.read_bytes(), edited_bytes)
             self.assertEqual(Path(second['output']).read_bytes(), generated)
-            rebuilt = json.loads(Path(second['output']).read_text(encoding='utf-8'))
+            rebuilt = decode_svp(Path(second['output']).read_bytes())
             self.assertNotIn('manualReview', rebuilt)
             self.assertEqual(second['project_commit_count'], 1)
 
@@ -539,7 +542,7 @@ class RegionalStyleSessionTests(unittest.TestCase):
             self.assertEqual((root/'session/inputs/source.svp').read_bytes(),raw)
             saved=json.loads((root/'session/last-options.json').read_text(encoding='utf-8'))
             self.assertEqual(saved['style_regions'][0]['detail']['onset'],.3)
-            self.assertEqual(json.loads(Path(second['output']).read_text(encoding='utf-8'))['tracks'][0]['mainGroup']['notes'],project()['tracks'][0]['mainGroup']['notes'])
+            self.assertEqual(decode_svp(Path(second['output']).read_bytes())['tracks'][0]['mainGroup']['notes'],project()['tracks'][0]['mainGroup']['notes'])
 
 
 if __name__ == '__main__':

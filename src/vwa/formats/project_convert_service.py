@@ -5,18 +5,22 @@ process-wide YAML behavior stays isolated in the converter worker subprocess.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Callable
+from uuid import uuid4
 
 from vwa.app.common import ROOT
 from vwa.formats.project_convert_compat import friendly_project_error, strip_extended_prefix
-from vwa.app.vwa_io import resilient_tempdir
+from vwa.app.vwa_io import file_hash, resilient_tempdir
 from vwa.app.worker_runner import run_worker_process
 
 
@@ -208,6 +212,13 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
     if fmt == 'vsqx':
         from vwa.formats.vsqx_adapter import has_pitch_content
     spec = SPECS_BY_ID[fmt]
+    ustx_markers = {}
+    if fmt == 'ustx':
+        from vwa.formats.ustx_adapter import bridge_note_inventory
+        try:
+            _, ustx_markers = bridge_note_inventory(snapshot.data)
+        except ValueError:
+            pass  # Invalid note details must not block the exact-copy action.
     clock = layout.clock
 
     tracks: list[dict[str, Any]] = []
@@ -261,6 +272,8 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
             'audioPath': str(media_ref or ''),
             'selected': not is_inst and note_count > 0,
         })
+        if fmt == 'ustx' and not is_inst:
+            tracks[-1]['ustxMarkers'] = dict(ustx_markers.get(row.index, {}))
         if not is_inst:
             vocal_index += 1
 
@@ -354,7 +367,7 @@ def _inspect_midi_project(path: Path) -> dict[str, Any]:
             'name': str(t.get('name') or f'MIDI 轨道 {vocal_index + 1}'),
             'kind': 'vocal',
             'noteCount': len(t_notes),
-            'hasPitch': False,
+            'hasPitch': bool(parsed['event_profile']['tracks'][t_idx]['events'].get('pitchwheel')),
             'hasLyrics': has_lyrics,
             'audioPath': '',
             'selected': True,
@@ -376,14 +389,56 @@ def _inspect_midi_project(path: Path) -> dict[str, Any]:
         'hasGroupRefs': False,
         'engineSource': 'native',
         'tempoSummary': _format_tempo_summary(tempo_rows),
-        'meterSummary': '4/4',
+        'meterSummary': _format_meter_summary(sorted(parsed['timing']['meter_events'], key=lambda row: row['tick'])),
+        'midiEventProfile': parsed['event_profile'],
         'durationSeconds': round(max_end, 2),
         'totalNotes': sum(t['noteCount'] for t in tracks),
         'vocalTrackCount': vocal_index,
         'instrumentalTrackCount': 0,
         'tracks': tracks,
-        'sourceNotes': ['标准 MIDI 不含连续音高曲线与伴奏轨。'],
+        'sourceNotes': [],
         'defaultOutputDir': strip_extended_prefix(path.parent),
+    }
+
+
+def _inspect_musicxml_project(path, *, cancel=None):
+    from vwa.formats.musicxml_io import bridge_score, part_data, read_score_document
+
+    if cancel and cancel():
+        raise InterruptedError('已取消工程互转操作。')
+    document = read_score_document(path)
+    tracks = []
+    for index, (_ident, name, measures) in enumerate(part_data(document.root)):
+        notes = [n for measure in measures for n in measure.findall('note')
+                 if n.find('pitch') is not None or n.find('unpitched') is not None]
+        tracks.append({
+            'index': index, 'vocalIndex': index, 'name': name or f'轨道 {index + 1}',
+            'kind': 'vocal', 'noteCount': len(notes), 'hasPitch': False, 'audioPath': '',
+            'hasLyrics': any((tag.text or '').strip() for n in notes for tag in n.findall('./lyric/text')),
+            'selected': bool(notes),
+        })
+    try:
+        _notes, tempos = bridge_score(document.root)
+        bridge_ready = not document.has_references
+    except ValueError:
+        bridge_ready = False
+        tempos = []
+    if cancel and cancel():
+        raise InterruptedError('已取消工程互转操作。')
+    spec = SPECS_BY_ID['musicxml']
+    return {
+        'path': str(path), 'fileName': path.name, 'sizeBytes': len(document.raw),
+        'sha256': hashlib.sha256(document.raw).hexdigest(), 'format': 'musicxml',
+        'formatLabel': spec.label, 'formatShort': spec.short_label,
+        'formatVersion': document.root.get('version', ''), 'engineSource': 'native',
+        'tempoSummary': _format_tempo_summary([{'bpm': bpm} for _, bpm in tempos]) if tempos else '',
+        'meterSummary': '', 'durationSeconds': None,
+        'totalNotes': sum(row['noteCount'] for row in tracks),
+        'vocalTrackCount': len(tracks), 'instrumentalTrackCount': 0, 'tracks': tracks,
+        'sourceNotes': ['MusicXML 预览统计谱面音符，连音的各段分开计数。'],
+        'defaultOutputDir': str(path.parent), 'musicxmlBridgeReady': bridge_ready,
+        'musicxmlCanUnpack': not (path.suffix.lower() == '.mxl'
+                                  and (document.extra_members or document.has_references)),
     }
 
 
@@ -451,9 +506,96 @@ def inspect_project_file(
             return _inspect_native_project(resolved, fmt)
         if fmt == 'mid':
             return _inspect_midi_project(resolved)
+        if fmt == 'musicxml':
+            return _inspect_musicxml_project(resolved, cancel=cancel)
         return _run_worker('inspect', {'path': str(resolved), 'format': fmt}, cancel=cancel, timeout=60.0)
+    except InterruptedError:
+        raise
     except Exception as exc:
         raise ValueError(friendly_project_error(exc, file_name=resolved.name)) from exc
+
+
+def _midi_option_warnings(info, target, active):
+    profile = info.get('midiEventProfile') or {}
+    lanes = profile.get('tracks') or []
+    active_ids = {row['index'] for row in active}
+    # Include any setup/conductor track plus the selected performance tracks.
+    scoped = [lane for i, lane in enumerate(lanes) if i in active_ids or not lane['attacks']]
+    if target == 'mid':
+        return ['MIDI 同格式保存保留原始事件和无音符轨；音高剥离只删除弯音事件，不改歌词。'], {}
+    from collections import Counter
+
+    counts = Counter()
+    for lane in scoped:
+        counts.update(lane['events'])
+    losses = {}
+    labels = {
+        'velocityLevels': '力度', 'control_change': '控制器（含踏板/RPN）',
+        'pitchwheel': '弯音', 'program_change': '音色切换',
+        'aftertouch': '通道触后', 'polytouch': '逐音触后',
+        'sysex': '系统独占', 'key_signature': '调号',
+        'marker': '标记', 'cue_marker': '提示标记', 'midi_port': 'MIDI 端口',
+        'channel_prefix': '通道前缀', 'smpte_offset': 'SMPTE 时间偏移',
+    }
+    velocity_levels = {value for lane in scoped for value in lane['velocities']}
+    if velocity_levels:
+        losses['velocityLevels'] = len(velocity_levels)
+    losses.update({key: counts[key] for key in labels if key != 'velocityLevels' and counts[key]})
+    warnings = []
+    if losses:
+        details = '；'.join(f'{labels[key]} {count} {"档" if key == "velocityLevels" else "条"}' for key, count in losses.items())
+        warnings.append('当前跨格式路线不会迁移这些 MIDI 表现事件：' + details)
+    if any(len(lane['channels']) > 1 for lane in scoped if lane['attacks']):
+        warnings.append('同一 MIDI 轨含多个通道；跨格式按轨导入，不保留通道身份。')
+    if profile.get('ppq') and 480 % profile['ppq']:
+        warnings.append('跨格式将使用 480 PPQ 作为中间时间基准，音符位置可能量化。')
+    return warnings, losses
+
+
+def _ustx_marker_warning(tracks):
+    from collections import Counter
+
+    markers = Counter()
+    for row in tracks:
+        markers.update(row.get('ustxMarkers') or {})
+    if markers:
+        details = ', '.join(f'{key} × {value}' for key, value in sorted(markers.items()))
+        return f'USTX 的气口或静音标记不会作为独立音符跨格式写出：{details}。'
+    return ''
+
+
+def known_conversion_losses(
+    inspection: dict[str, Any] | None, target_format: str, options: dict[str, Any] | None = None,
+) -> list[str]:
+    """Only confirmed omissions for the inspected selection and exporter options."""
+    target = SPECS_BY_ID.get(target_format)
+    if not inspection or not target or not target.can_write:
+        return []
+    if inspection.get('format') == target_format and target_format in ('mid', 'ustx', 'musicxml'):
+        return []  # the native path supplies format-specific warnings
+    opts = normalize_options(options)
+    selected = opts['selected_tracks']
+    tracks = [track for track in inspection.get('tracks', []) if track.get('kind') == 'vocal'
+              and (selected is None or track.get('vocalIndex') in selected)]
+    if not tracks:
+        return []
+    losses = []
+    if target.group == 'lyrics':
+        if any(track.get('noteCount', 0) > 0 for track in tracks):
+            losses.append('歌词文件只保留歌词及时间，不包含音符音高或演唱参数。')
+        if len(tracks) > 1 and not opts['split_tracks']:
+            losses.append('本次只导出第一条所选人声轨的歌词；可开启按人声轨拆分。')
+    if target.group != 'lyrics' and any(track.get('hasPitch') for track in tracks):
+        if opts['pitch_mode'] == 'strip':
+            losses.append('已选择剥离音高，检测到的连续音高曲线不会写入。')
+        elif not target.supports_pitch:
+            losses.append('目标格式不支持连续音高，检测到的音高曲线不会写入。')
+    if inspection.get('instrumentalTrackCount', 0) > 0:
+        if not opts['include_instrumental']:
+            losses.append('已关闭保留伴奏轨，本次不会写入伴奏引用。')
+        elif target.group == 'lyrics' or not target.supports_instrumental:
+            losses.append('目标格式不支持伴奏轨，本次不会写入伴奏引用。')
+    return losses
 
 
 def build_precheck_warnings(
@@ -477,8 +619,37 @@ def build_precheck_warnings(
     if not active_vocals:
         warnings.append('当前未勾选任何演唱轨，请至少勾选 1 条含音符的人声轨。')
 
-    if inspection.get('format') == target_format and not opts['split_tracks'] and opts['pitch_mode'] == 'keep':
-        warnings.append('源格式与目标格式相同：转换将生成一份全新副本（可用于抽轨、剥离音高或清洗格式）。')
+    if inspection.get('format') == 'mid':
+        notes, _ = _midi_option_warnings(inspection, target_format, active_vocals)
+        warnings.extend(notes)
+    if inspection.get('format') == 'svip3' and target_format not in ('mid', 'ustx'):
+        warnings.append('当前仅验证 SVIP3 转 MIDI 和 USTX。')
+    if inspection.get('format') == 'ccs':
+        warnings.append('CCS 通用转换不迁移朗读轨、专有声库和表情。')
+    if inspection.get('format') == 'ustx':
+        if target_format == 'ustx':
+            if opts['pitch_mode'] == 'strip':
+                warnings.append('USTX 原生保存不会剥离音高；请启用「保留原音高曲线」。')
+            warnings.append('原生分轨保留原轨道编号与设置，未选的演唱片段不会写出。')
+        else:
+            note = _ustx_marker_warning(active_vocals)
+            if note:
+                warnings.append(note)
+    if inspection.get('format') == 'musicxml':
+        if target_format == 'musicxml':
+            if not inspection.get('musicxmlCanUnpack', True):
+                warnings.append('MXL 含附件或资源引用；请保留完整容器。')
+            warnings.append('按原谱保存不重建、不拆分声部，也不改写音高或歌词。')
+            if (opts['split_tracks'] or opts['pitch_mode'] == 'strip'
+                    or any(row['noteCount'] and row not in active_vocals for row in vocals)):
+                warnings.append('按原谱保存必须保留所有声部，不拆分，也不剥离音高。')
+        elif not inspection.get('musicxmlBridgeReady'):
+            warnings.append('当前跨格式路线无法可靠转换这份 MusicXML 的声部或时值；请保留原谱。')
+        else:
+            warnings.append('跨格式只转换可映射的音乐数据，不保留完整的排版、表情、歌词延长线或反复记号。')
+    if (inspection.get('format') == target_format and target_format not in ('mid', 'ustx', 'musicxml')
+            and not opts['split_tracks'] and opts['pitch_mode'] == 'keep'):
+        warnings.append('同格式转换会重建工程，可能丢失原有设置。要保留原文件内容，请使用「原样另存」。')
 
     if target.group == 'lyrics':
         if len(active_vocals) > 1 and not opts['split_tracks']:
@@ -488,7 +659,7 @@ def build_precheck_warnings(
     else:
         if not target.supports_multitrack and len(active_vocals) > 1 and not opts['split_tracks']:
             warnings.append(f'{target.short_label} 仅支持单轨工程：建议开启「按人声轨拆分」或仅勾选 1 条主唱轨。')
-        if opts['pitch_mode'] == 'keep' and not target.supports_pitch and any(t.get('hasPitch') for t in active_vocals):
+        if inspection.get('format') != 'mid' and opts['pitch_mode'] == 'keep' and not target.supports_pitch and any(t.get('hasPitch') for t in active_vocals):
             warnings.append(f'{target.short_label} 不承载连续音高曲线，转换时将只保留音符、时值与歌词。')
         if opts['include_instrumental'] and inspection.get('instrumentalTrackCount', 0) > 0 and not target.supports_instrumental:
             warnings.append(f'{target.short_label} 不包含伴奏音轨，原工程中的伴奏引用将被跳过。')
@@ -496,6 +667,324 @@ def build_precheck_warnings(
     if target_format == 'ufdata':
         warnings.append('UFData 适用于 ACE Studio 导入与跨软件交换，不含声库音色与伴奏轨。')
     return warnings
+
+
+def _publish_verified_native_files(staged_files, check):
+    """Publish one native-save batch; leave files claimed by other writers alone."""
+    published = []
+    try:
+        for pending, target in staged_files:
+            if check():
+                raise InterruptedError('已取消工程互转操作。')
+            identity = pending.stat()
+            if os.name == 'nt':
+                pending.rename(target)
+            else:
+                os.link(pending, target)
+            published.append((target, identity))
+    except BaseException:
+        for target, identity in reversed(published):
+            try:
+                if os.path.samestat(identity, target.lstat()):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
+def _save_midi_events(source, plans, info, selected, opts, *, cancel=None):
+    """Save an event-level extraction, including setup lanes, without rebuilding a score."""
+    from vwa.formats.midi_io import read_midi, select_midi_events, write_midi
+
+    check = cancel or (lambda: False)
+    if check():
+        raise InterruptedError('已取消 MIDI 保存。')
+    raw = source.read_bytes()
+    source_digest = hashlib.sha256(raw).hexdigest()
+    if info.get('sha256') and info['sha256'] != source_digest:
+        raise ValueError('MIDI 源文件已更改，请重新载入后保存。')
+    midi = read_midi(raw, strict=True, charset='latin1')
+    groups = [[row] for row in selected] if opts['split_tracks'] and len(selected) > 1 else [selected]
+    pending_files = []
+    receipts = []
+    try:
+        for plan, group in zip(plans, groups, strict=True):
+            if check():
+                raise InterruptedError('已取消 MIDI 保存。')
+            expected, kept, dropped = select_midi_events(
+                midi, [row['index'] for row in group], strip_pitch=opts['pitch_mode'] == 'strip')
+            target = Path(plan['path'])
+            with tempfile.NamedTemporaryFile(prefix='.vwa-midi-', dir=target.parent, delete=False) as work:
+                pending = Path(work.name)
+            pending_files.append((pending, target))
+            all_events = not dropped and len(kept) == len(midi.tracks)
+            if all_events:
+                pending.write_bytes(raw)
+            else:
+                import mido
+                output = mido.MidiFile(type=midi.type, ticks_per_beat=midi.ticks_per_beat, charset='latin1')
+                output.tracks[:] = [mido.MidiTrack(messages) for messages in expected]
+                write_midi(output, pending)
+            candidate = pending.read_bytes()
+            reread = read_midi(candidate, strict=True, charset='latin1')
+            if (midi.type != reread.type or midi.ticks_per_beat != reread.ticks_per_beat
+                    or [list(row) for row in reread.tracks] != expected):
+                raise ValueError('MIDI 事件回读不一致，未保存。')
+            notes = sum(m.type == 'note_on' and m.velocity > 0 for messages in expected for m in messages)
+            receipts.append({
+                'path': str(target), 'fileName': target.name, 'sourceNotes': sum(row['noteCount'] for row in group),
+                'outputNotes': notes, 'sizeBytes': len(candidate), 'sha256': hashlib.sha256(candidate).hexdigest(),
+                'verified': True, 'validationLevel': 'midi_events', 'retainedTracks': list(kept),
+                'eventCount': sum(len(row) for row in expected), 'removedPitchWheelEvents': dropped,
+                'byteIdentical': candidate == raw,
+            })
+        if check():
+            raise InterruptedError('已取消 MIDI 保存。')
+        if file_hash(source, check=check) != source_digest:
+            raise ValueError('MIDI 源文件已更改，请重新载入后保存。')
+        _publish_verified_native_files(pending_files, check)
+    finally:
+        for pending, _target in pending_files:
+            pending.unlink(missing_ok=True)
+    return {
+        'operation': 'midi_events', 'sourcePath': str(source), 'sourceFormat': 'mid',
+        'targetFormat': 'mid', 'targetLabel': SPECS_BY_ID['mid'].label, 'targetGroup': 'core',
+        'readerEngine': 'mido', 'outputs': receipts, 'outputDir': str(Path(plans[0]['path']).parent),
+        'warnings': _midi_option_warnings(info, 'mid', selected)[0], 'canSendToChorus': True,
+    }
+
+
+def _save_ustx_native(source, plans, info, selected, opts, *, cancel=None):
+    from vwa.formats.ustx_adapter import Layout, USTX_MAX_BYTES, encode, native_copy_document, read_ustx_bytes
+
+    check = cancel or (lambda: False)
+    if opts['pitch_mode'] != 'keep':
+        raise ValueError('USTX 原生保存不会剥离音高；请启用「保留原音高曲线」。')
+    if check():
+        raise InterruptedError('已取消工程互转操作。')
+    with source.open('rb') as file:
+        raw = file.read(USTX_MAX_BYTES + 1)
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != info.get('sha256'):
+        raise ValueError('USTX 源文件已更改，请重新载入。')
+    data = read_ustx_bytes(raw)
+    source_layout = Layout(data)
+    groups = [[row] for row in selected] if opts['split_tracks'] and len(selected) > 1 else [selected]
+    staged, receipts = [], []
+    try:
+        for plan, group in zip(plans, groups, strict=True):
+            if check():
+                raise InterruptedError('已取消工程互转操作。')
+            target = Path(plan['path'])
+            expected, rebased = native_copy_document(
+                data, [row['index'] for row in group], source_dir=source.parent, target_dir=target.parent,
+                include_instrumental=opts['include_instrumental'],
+            )
+            with tempfile.NamedTemporaryFile(prefix='.vwa-ustx-', dir=target.parent, delete=False) as file:
+                pending = Path(file.name)
+            staged.append((pending, target))
+            pending.write_bytes(raw if expected == data else encode(expected, raw))
+            saved = pending.read_bytes()
+            reread = read_ustx_bytes(saved)
+            if reread != expected:
+                raise ValueError('USTX 工程结构回读不一致，未写出文件。')
+            source_notes = sum(t.note_count for t in source_layout.tracks if any(r['index'] == t.index for r in group))
+            output_notes = sum(row.note_count for row in Layout(reread).tracks)
+            if output_notes != source_notes:
+                raise ValueError('USTX 工程结构回读不一致，未写出文件。')
+            receipts.append({
+                'path': str(target), 'fileName': target.name, 'sourceNotes': source_notes,
+                'outputNotes': output_notes, 'sizeBytes': len(saved), 'sha256': hashlib.sha256(saved).hexdigest(),
+                'verified': True, 'validationLevel': 'ustx_native', 'byteIdentical': saved == raw,
+                'rebasedAudioRefs': rebased,
+            })
+        if file_hash(source, check=check) != digest:
+            raise ValueError('USTX 源文件已更改，请重新载入。')
+        if check():
+            raise InterruptedError('已取消工程互转操作。')
+        _publish_verified_native_files(staged, check)
+    finally:
+        for pending, _ in staged:
+            pending.unlink(missing_ok=True)
+
+    warnings = []
+    if opts['split_tracks'] or opts['selected_tracks'] is not None:
+        warnings.append('原生分轨保留原轨道编号与设置，未选的演唱片段不会写出。')
+    if any(row['rebasedAudioRefs'] for row in receipts):
+        warnings.append('已更新伴奏相对路径，音频仍引用原文件，不会复制。')
+    return {
+        'operation': 'ustx_native', 'sourcePath': str(source), 'sourceFormat': 'ustx', 'targetFormat': 'ustx',
+        'targetLabel': SPECS_BY_ID['ustx'].label, 'targetGroup': 'core', 'outputs': receipts,
+        'outputDir': str(Path(plans[0]['path']).parent), 'canSendToChorus': True,
+        'warnings': warnings,
+    }
+
+
+def _save_musicxml_score(source, plan, info, *, cancel=None):
+    """Publish exactly the source XML (the primary score member for .mxl)."""
+    from vwa.formats.musicxml_io import read_score_document
+
+    check = cancel or (lambda: False)
+    if check():
+        raise InterruptedError('已取消工程互转操作。')
+    document = read_score_document(source)
+    digest = hashlib.sha256(document.raw).hexdigest()
+    if digest != info.get('sha256'):
+        raise ValueError('MusicXML 源文件已更改，请重新载入。')
+    compressed = source.suffix.lower() == '.mxl'
+    target = Path(plan['path'])
+    if compressed and (document.extra_members or document.has_references):
+        raise ValueError('MXL 含附件或资源引用；请保留完整容器。')
+    if target.parent != source.parent and document.has_references:
+        raise ValueError('此乐谱含资源引用，请在源目录保存。')
+    with tempfile.NamedTemporaryFile(prefix='.vwa-score-', dir=target.parent, delete=False) as file:
+        pending = Path(file.name)
+    try:
+        pending.write_bytes(document.score)
+        saved = pending.read_bytes()
+        if saved != document.score:
+            raise ValueError('MusicXML 主谱回读不一致，未保存。')
+        if file_hash(source, check=check) != digest:
+            raise ValueError('MusicXML 源文件已更改，请重新载入。')
+        if check():
+            raise InterruptedError('已取消工程互转操作。')
+        _publish_verified_native_files([(pending, target)], check)
+    finally:
+        pending.unlink(missing_ok=True)
+    spec = SPECS_BY_ID['musicxml']
+    return {
+        'operation': 'musicxml_score', 'sourcePath': str(source), 'sourceFormat': 'musicxml',
+        'targetFormat': 'musicxml', 'targetLabel': spec.label, 'targetGroup': spec.group,
+        'outputDir': str(target.parent), 'warnings': [], 'canSendToChorus': False,
+        'outputs': [{'path': str(target), 'fileName': target.name, 'sizeBytes': len(saved),
+                     'sha256': hashlib.sha256(saved).hexdigest(), 'verified': True,
+                     'validationLevel': 'musicxml_score', 'unpacked': compressed}],
+    }
+
+
+def publish_new_file(pending: Path, target: Path) -> None:
+    """Commit a staged file without replacing a name claimed by another writer."""
+    if os.name == 'nt':
+        pending.rename(target)  # Windows rename fails if target already exists.
+    else:
+        os.link(pending, target)
+
+
+def save_project_copy(source_path, *, cancel=None):
+    """Verified byte-copy, deliberately beside the source to keep relative links."""
+    from vwa.app.common import file_hash
+
+    source = Path(strip_extended_prefix(Path(source_path).expanduser().resolve()))
+    fmt = detect_format(source)
+    spec = SPECS_BY_ID[fmt]
+    if not spec.can_read or not source.is_file() or not source.stat().st_size:
+        raise ValueError('请选择可读取的非空源工程。')
+    target = _unique_non_clobbering_path(source.parent, source.stem, source.suffix, source_resolved=source)
+    with tempfile.NamedTemporaryFile(prefix='.vwa-copy-', dir=source.parent, delete=False) as work:
+        pending = Path(work.name)
+    check = cancel or (lambda: False)
+    hasher = hashlib.sha256()
+    try:
+        with source.open('rb') as src, pending.open('wb') as dst:
+            for block in iter(lambda: src.read(1024 * 1024), b''):
+                if check():
+                    raise InterruptedError('已取消原样另存。')
+                dst.write(block)
+                hasher.update(block)
+        digest = hasher.hexdigest()
+        size = pending.stat().st_size
+        if check():
+            raise InterruptedError('已取消原样另存。')
+        if not size or file_hash(source, check=check) != digest or file_hash(pending, check=check) != digest:
+            raise ValueError('原样另存时文件校验未通过，未生成副本。')
+        if check():
+            raise InterruptedError('已取消原样另存。')
+        publish_new_file(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
+    return {
+        'operation': 'native_copy', 'sourcePath': str(source), 'sourceFormat': fmt,
+        'targetFormat': fmt, 'targetLabel': spec.label, 'targetGroup': spec.group,
+        'outputDir': str(source.parent), 'warnings': [],
+        'outputs': [{'path': str(target), 'fileName': target.name, 'sizeBytes': size,
+                     'sha256': digest, 'verified': True, 'validationLevel': 'byte_identity'}],
+    }
+
+
+def _run_conversion_batch(payload, *, cancel=None, runner=None):
+    """The cancellable worker only stages files; the parent owns publication and cleanup."""
+    runner = runner or _run_worker
+    token = uuid4().hex
+    output_dir = Path(payload['output_dir'])
+    staged = []
+    for index, plan in enumerate(payload['planned_outputs']):
+        target = Path(plan['path'])
+        # Keep the converter's real parent and extension (some formats use both).
+        pending = target.with_name(f'.vwa-stage-{token}-{index}{target.suffix}')
+        staged.append((pending, target))
+    staged_payload = {
+        **payload,
+        'planned_outputs': [
+            {**plan, 'staged_path': str(pending)}
+            for plan, (pending, _) in zip(payload['planned_outputs'], staged, strict=True)
+        ],
+    }
+    companion_dir = None
+    published = []
+    retain_media = False
+    check = cancel or (lambda: False)
+    try:
+        if check():
+            raise InterruptedError('已取消工程互转操作。')
+        if (payload['source_format'] in ('vpr', 'vprx') and payload['options']['include_instrumental']
+                and SPECS_BY_ID[payload['target_format']].supports_instrumental):
+            companion_dir = Path(tempfile.mkdtemp(prefix='vwa-convert-media-', dir=output_dir))
+            staged_payload['audio_dir'] = str(companion_dir)
+        receipt = runner('convert', staged_payload, cancel=cancel, timeout=240.0)
+        rows = receipt.get('outputs', ())
+        if (len(rows) != len(staged)
+                or any(Path(row['path']) != target or not row['verified']
+                       for row, (_, target) in zip(rows, staged, strict=True))):
+            raise ValueError('工程互转结果与计划不一致，未发布文件。')
+        companions = sorted(companion_dir.glob('*.wav')) if companion_dir else []
+        if companions and payload['target_format'] not in ('vpr', 'vprx'):
+            receipt['companionFiles'] = [str(path) for path in companions]
+            receipt.setdefault('warnings', []).append(f'导出的工程仍引用 {companion_dir.name} 文件夹中的伴奏，请一起移动或备份。')
+        if check():
+            raise InterruptedError('已取消工程互转操作。')
+        # Commit point: cancellation before this publishes nothing. Once reached,
+        # complete the short publication and always return the resulting receipt.
+        for pending, target in staged:
+            identity = pending.stat()
+            publish_new_file(pending, target)
+            published.append((target, identity))
+        retain_media = bool(receipt.get('companionFiles'))
+        return receipt
+    except Exception as exc:
+        leftovers = []
+        for target, identity in reversed(published):
+            try:
+                # Do not delete a file that replaced ours after it was published.
+                if os.path.samestat(target.lstat(), identity):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                leftovers.append(str(target))
+        if leftovers:
+            retain_media = bool(companion_dir)
+            raise OSError(f'工程互转未完成，以下文件无法自动撤回：{", ".join(leftovers)}') from exc
+        raise
+    finally:
+        for pending, _ in staged:
+            pending.unlink(missing_ok=True)
+        if companion_dir is not None and not retain_media:
+            # This operation creates the directory. Remove only its known output
+            # filenames (including an interrupted extraction), never recurse.
+            for entry in companion_dir.iterdir():
+                if re.fullmatch(r'vwa-vprx-[0-9a-f]{20}-\d+-\d+\.wav|\.vwa-vprx-[A-Za-z0-9_]+', entry.name):
+                    entry.unlink(missing_ok=True)
+            companion_dir.rmdir()
 
 
 def convert_project_file(
@@ -517,6 +1006,9 @@ def convert_project_file(
     if target_format not in SPECS_BY_ID or not SPECS_BY_ID[target_format].can_write:
         raise ValueError(f'目标格式 {target_format!r} 不支持导出。')
 
+    if source_format == 'svip3' and target_format not in ('mid', 'ustx'):
+        raise ValueError('当前仅验证 SVIP3 转 MIDI 和 USTX。')
+
     opts = normalize_options(options)
     inspected_path = (
         Path(strip_extended_prefix(inspection.get('path', ''))).resolve()
@@ -529,8 +1021,22 @@ def convert_project_file(
         chosen_vocals = [t for t in vocals if t.get('vocalIndex') in opts['selected_tracks']]
     else:
         chosen_vocals = [t for t in vocals if t.get('noteCount', 0) > 0] or vocals
-    if not chosen_vocals:
+    if not chosen_vocals and not source_format == target_format == 'musicxml':
         raise ValueError('请至少选择 1 条人声轨后再开始转换。')
+
+    ustx_warning = ''
+    if source_format == 'ustx' and target_format != 'ustx':
+        ustx_warning = _ustx_marker_warning(chosen_vocals)
+        chosen_vocals = [row for row in chosen_vocals
+                         if row['noteCount'] > sum((row.get('ustxMarkers') or {}).values())]
+        if not chosen_vocals:
+            raise ValueError('选中的 USTX 轨没有可跨格式写出的发声音符。')
+
+    if source_format == target_format == 'musicxml':
+        all_active = {row['vocalIndex'] for row in vocals if row['noteCount']}
+        chosen = {row['vocalIndex'] for row in chosen_vocals}
+        if not all_active.issubset(chosen) or opts['split_tracks'] or opts['pitch_mode'] == 'strip':
+            raise ValueError('按原谱保存必须保留所有声部，不拆分，也不剥离音高。')
 
     out_dir = Path(strip_extended_prefix(Path(output_dir).expanduser().resolve())) if output_dir else resolved.parent
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -542,9 +1048,22 @@ def convert_project_file(
         split_tracks=opts['split_tracks'],
     )
 
+    if source_format == target_format == 'mid':
+        return _save_midi_events(resolved, planned, info, chosen_vocals, opts, cancel=cancel)
+
+    if source_format == target_format == 'ustx':
+        return _save_ustx_native(resolved, planned, info, chosen_vocals, opts, cancel=cancel)
+    if source_format == target_format == 'musicxml':
+        return _save_musicxml_score(resolved, planned[0], info, cancel=cancel)
     payload = {
         'source_path': str(resolved),
         'source_format': source_format,
+        'source_midi_sha256': info.get('sha256') if source_format == 'mid' else None,
+        'source_svip3_sha256': info.get('sha256') if source_format == 'svip3' else None,
+        'source_ccs_sha256': info.get('sha256') if source_format == 'ccs' else None,
+        'source_musicxml_sha256': info.get('sha256') if source_format == 'musicxml' else None,
+        'source_ustx_sha256': info.get('sha256') if source_format == 'ustx' else None,
+        'selected_ustx_track_indices': [t['index'] for t in chosen_vocals] if source_format == 'ustx' else None,
         'target_format': target_format,
         'output_dir': str(out_dir),
         'planned_outputs': planned,
@@ -555,4 +1074,11 @@ def convert_project_file(
             info.get('sv2') or info.get('hasGroupRefs') or source_format == 'acep'
         ),
     }
-    return _run_worker('convert', payload, cancel=cancel, timeout=240.0)
+    result = _run_conversion_batch(payload, cancel=cancel)
+    if source_format == 'mid':
+        notes, losses = _midi_option_warnings(info, target_format, chosen_vocals)
+        result['warnings'] = [*notes, *result.get('warnings', [])]
+        result['midiUnmappedEvents'] = losses
+    elif ustx_warning:
+        result['warnings'] = [ustx_warning, *result.get('warnings', [])]
+    return result

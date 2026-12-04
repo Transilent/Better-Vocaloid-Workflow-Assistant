@@ -318,6 +318,156 @@ class ProjectConvertServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 svc.plan_output_paths(svp, 'acep', root)
 
+    def test_svp_native_envelope_keeps_bom_and_mixed_trailer(self):
+        from vwa.formats import svp_adapter
+
+        doc = {'version': 126, 'time': {}, 'tracks': []}
+        for tail in (b'\0\r\n', b'\r\n\0', b'\0\0', b'', b'\r\n'):
+            raw = json.dumps(doc).encode('utf-8-sig') + tail
+            self.assertEqual(svp_adapter.read(raw), doc)
+            self.assertEqual(svp_adapter.encode(doc, raw), raw)
+            edited = {**doc, 'extension': 1}
+            saved = svp_adapter.encode(edited, raw)
+            self.assertTrue(saved.startswith(b'\xef\xbb\xbf'))
+            self.assertEqual(saved[len(svp_adapter.json_payload(saved)):], tail)
+            self.assertEqual(svp_adapter.read(saved), edited)
+        with self.assertRaises(ValueError):
+            svp_adapter.read(json.dumps(doc).encode() + b'\0\ncorrupt\0')
+
+    def test_native_midi_selection_keeps_events_and_rejects_shared_state(self):
+        import mido
+        with tempfile.TemporaryDirectory(prefix='vwa-event-midi-') as tmp:
+            root = Path(tmp)
+            source = root / 'source.mid'
+            mf = mido.MidiFile(type=1, ticks_per_beat=960, charset='latin1')
+            mf.add_track('clock').extend([
+                mido.MetaMessage('time_signature', numerator=5, denominator=8),
+                mido.MetaMessage('set_tempo', tempo=470000, time=240),
+                mido.MetaMessage('marker', text='cue'),
+            ])
+            for channel, velocity in ((2, 55), (4, 88)):
+                track = mf.add_track(f'Track {channel}')
+                track.extend([
+                    mido.Message('program_change', program=14, channel=channel),
+                    mido.Message('control_change', control=64, value=127, channel=channel, time=9),
+                    mido.Message('note_on', note=60, velocity=velocity, channel=channel, time=1),
+                    mido.Message('pitchwheel', pitch=99, channel=channel, time=11),
+                    mido.Message('note_off', note=60, velocity=30, channel=channel, time=12),
+                ])
+            mf.save(source)
+            original = source.read_bytes()
+            info = svc.inspect_project_file(source)
+            self.assertEqual(info['meterSummary'], '5/8')
+            warnings = svc.build_precheck_warnings(info, 'ustx')
+            self.assertTrue(any('力度 2 档' in w and '弯音 2 条' in w and '控制器' in w for w in warnings))
+            all_tracks, = svc.convert_project_file(source, 'mid', root / 'all')['outputs']
+            self.assertTrue(all_tracks['byteIdentical'])
+            self.assertEqual(Path(all_tracks['path']).read_bytes(), original)
+            row, = svc.convert_project_file(source, 'mid', root / 'subset', {
+                'selected_tracks': [1], 'pitch_mode': 'strip',
+            })['outputs']
+            self.assertEqual(row['retainedTracks'], [0, 2])
+            self.assertEqual(row['removedPitchWheelEvents'], 1)
+            inp, out = mido.MidiFile(source), mido.MidiFile(row['path'])
+            self.assertEqual(out.ticks_per_beat, 960)
+            self.assertEqual(list(out.tracks[0]), list(inp.tracks[0]))
+            expected = [m for m in inp.tracks[2] if m.type != 'pitchwheel']
+            expected[-2] = expected[-2].copy(time=23)
+            self.assertEqual(list(out.tracks[1]), expected)
+            self.assertEqual(source.read_bytes(), original)
+            mf.tracks[1].append(mido.Message('control_change', control=7, value=99, channel=4))
+            mf.save(source)
+            with self.assertRaisesRegex(ValueError, '请重新载入'):
+                svc.convert_project_file(source, 'mid', root / 'stale', inspection=info)
+            with self.assertRaisesRegex(ValueError, '不能安全拆分'):
+                svc.convert_project_file(source, 'mid', root / 'unsafe', {'selected_tracks': [1]})
+            self.assertEqual(list((root / 'unsafe').iterdir()), [])
+
+
+    def test_exact_copy_preserves_bytes_name_suffix_and_source_directory(self):
+        with tempfile.TemporaryDirectory(prefix='vwa-exact-copy-') as tmp:
+            root = Path(tmp)
+            source = root / '模版.midi'
+            original = b'MThd native data\x00\r\n'
+            source.write_bytes(original)
+            occupied = root / '模版_2.midi'
+            occupied.write_bytes(b'other user file')
+            receipt = svc.save_project_copy(source)
+            row, = receipt['outputs']
+            output = Path(row['path'])
+            self.assertEqual(receipt['operation'], 'native_copy')
+            self.assertEqual(row['validationLevel'], 'byte_identity')
+            self.assertEqual(output, root / '模版_3.midi')
+            self.assertEqual(output.read_bytes(), original)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(occupied.read_bytes(), b'other user file')
+            with self.assertRaises(InterruptedError):
+                svc.save_project_copy(source, cancel=lambda: True)
+            self.assertEqual(len(list(root.iterdir())), 3)
+
+    def test_output_publication_never_overwrites_a_racing_writer(self):
+        with tempfile.TemporaryDirectory(prefix='vwa-publish-') as tmp:
+            pending, target = Path(tmp)/'.pending', Path(tmp)/'same.svp'
+            pending.write_bytes(b'new')
+            target.write_bytes(b'existing')
+            with self.assertRaises(FileExistsError):
+                svc.publish_new_file(pending, target)
+            self.assertEqual(target.read_bytes(), b'existing')
+
+    def test_split_is_staged_before_publish_and_never_overwrites(self):
+        for scenario in ('failed readback', 'cancelled worker', 'late cancel', 'late claim', 'success'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                first, second = root / 'lead.svp', root / 'harmony.svp'
+                source = root / 'source.vprx'
+                source.write_bytes(b'original')
+                payload = {
+                    'output_dir': str(root), 'source_format': 'vprx', 'target_format': 'svp',
+                    'options': {'include_instrumental': True},
+                    'planned_outputs': [{'path': str(path)} for path in (first, second)],
+                }
+                cancelled = False
+
+                def worker(_cmd, request, **kwargs):
+                    nonlocal cancelled
+                    media = Path(request['audio_dir']) / 'vwa-vprx-0123456789abcdefabcd-1-1.wav'
+                    media.write_bytes(b'audio')
+                    for index, item in enumerate(request['planned_outputs']):
+                        pending = Path(item['staged_path'])
+                        self.assertEqual(pending.parent, root)
+                        self.assertEqual(pending.suffix, '.svp')
+                        self.assertFalse(first.exists())
+                        if index == 1 and scenario == 'failed readback':
+                            raise ValueError('failed second readback')
+                        if index == 1 and scenario == 'cancelled worker':
+                            raise InterruptedError('worker killed')
+                        pending.write_bytes(str(index).encode())
+                    if scenario == 'late claim':
+                        second.write_bytes(b'prior')
+                    cancelled = scenario == 'late cancel'
+                    return {'outputs': [{'path': str(path), 'verified': True} for path in (first, second)]}
+
+                def run():
+                    return svc._run_conversion_batch(payload, runner=worker, cancel=lambda: cancelled)
+
+                if scenario == 'success':
+                    receipt = run()
+                    self.assertEqual([path.read_bytes() for path in (first, second)], [b'0', b'1'])
+                    self.assertEqual(Path(receipt['companionFiles'][0]).read_bytes(), b'audio')
+                else:
+                    error = {'failed readback': ValueError, 'cancelled worker': InterruptedError,
+                             'late cancel': InterruptedError, 'late claim': FileExistsError}[scenario]
+                    with self.assertRaises(error):
+                        run()
+                    self.assertFalse(first.exists())
+                    if scenario == 'late claim':
+                        self.assertEqual(second.read_bytes(), b'prior')
+                    else:
+                        self.assertFalse(second.exists())
+                    self.assertFalse(list(root.glob('vwa-convert-media-*')))
+                self.assertFalse(list(root.glob('.vwa-stage-*')))
+                self.assertEqual(source.read_bytes(), b'original')
+
     def test_vsqx_language_options_and_still_image_detection(self):
         """Regression tests for ISS-006 (still image detection) and ISS-007 (Japanese VSQX voice)."""
         from vwa.formats import project_exports

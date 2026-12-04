@@ -436,7 +436,7 @@ def _repair_core(component_id, source, progress, check):
         return {'ready': True, 'component': component_id}
 
 
-def _core_row(component_id, check=None):
+def _core_row(component_id, check=None, *, include_download=True):
     try:
         report = _core_report(component_id, check)
         selector = _CORE_FILES[component_id][0]
@@ -447,8 +447,8 @@ def _core_row(component_id, check=None):
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return _error_row(component_id, exc)
     items, issues = report['items'], report['errors']
-    download_items = _core_download_items(report)
-    from_archive = _archive_item(component_id, items) if issues and not download_items else None
+    download_items = _core_download_items(report) if include_download else ()
+    from_archive = _archive_item(component_id, items) if include_download and issues and not download_items else None
     if from_archive:
         download_items = (from_archive,)
     if not issues:
@@ -829,6 +829,24 @@ def _roformer_onnx_row(precision=None):
         can_install=True, can_verify=can_verify, can_use=False, model=model,
         health=health, download_items=items,
     )
+
+
+def preparation_catalog(core_ids, *, alternate=None, check=None):
+    """Read only readiness and the relevant optional component's install estimates."""
+    rows = []
+    for key in dict.fromkeys(core_ids):
+        if check is not None and check():
+            raise InterruptedError('已取消组件检查。')
+        if key == 'builtin':
+            rows.append(_builtin_row(check))
+        elif key == 'chinese':
+            rows.append(_chinese_row())
+        else:
+            rows.append(_core_row(key, check, include_download=False))
+    if alternate is not None:
+        key, device, precision, _ = alternate
+        rows.append(_roformer_onnx_row(precision) if key == 'roformer_onnx' else _roformer_row(device))
+    return rows
 
 
 def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:

@@ -205,6 +205,7 @@ class PreparationDraft:
     revision: int = 0
     fields: dict = field(default_factory=_default_fields)
     lyric_reference: dict | None = None
+    recommended_devices: frozenset[str] = frozenset()
 
     @property
     def view(self):
@@ -224,7 +225,8 @@ class PreparationDraft:
         values['reference_mode'] = self.fields.get('reference_mode', 'local')
         return replace(self, fields=values, voice_mode='dual' if mode in ('roformer', 'roformer_onnx') else mode,
                        separator_model=mode if mode in ('roformer', 'roformer_onnx') else 'dual',
-                       roformer_device=options['roformer_device'], revision=self.revision + 1)
+                       roformer_device=options['roformer_device'], revision=self.revision + 1,
+                       recommended_devices=frozenset())
 
     def edit(self, name, value):
         if name in _CHOICES:
@@ -458,6 +460,28 @@ def bilibili_draft_bv(draft):
         raise ValueError('当前准备未选择 B站来源。')
     reject_unsupported_bilibili_subpage(data['source'])
     return extract_bv(data['source'])
+
+
+def apply_recommendation(draft, changes):
+    devices = frozenset(changes.keys() & {'separation_device', 'midi_device', 'roformer_device'})
+    for name, value in changes.items():
+        draft = draft.edit(name, value)
+    if devices != draft.recommended_devices:
+        draft = replace(draft, recommended_devices=devices, revision=draft.revision + 1)
+    return draft
+
+
+def configured_hardware(draft, hardware):
+    """Use global settings for devices that the current draft has not explicitly selected."""
+    threads = hardware.get('cpu_threads', 0)
+    if type(threads) is int and 0 <= threads <= 64:
+        draft = draft.edit('cpu_threads', threads)
+    accelerator = hardware.get('gpu_backend', 'auto')
+    for name, choices in (('separation_device', ('cpu', 'dml')), ('midi_device', ('cpu', 'dml')),
+                          ('roformer_device', ('cpu', 'cuda', 'webgpu'))):
+        if accelerator in choices and name not in draft.recommended_devices:
+            draft = draft.edit(name, accelerator)
+    return draft
 
 
 def _job_arguments(draft):

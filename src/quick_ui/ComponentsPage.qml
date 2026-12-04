@@ -414,6 +414,14 @@ Rectangle {
                                         onClicked: page.controller.openComponentDirectory(page.current.id)
                                     }
                                     Action {
+                                        objectName: "copyComponentFailure"
+                                        visible: !!page.current.has_shared_failure && page.current.id !== page.operation.component
+                                        quiet: true
+                                        text: page.t("复制脱敏诊断")
+                                        helpText: page.t("仅复制组件、操作阶段、错误码和所选下载源，不上传信息。")
+                                        onClicked: page.controller.copyComponentFailure(page.current.id)
+                                    }
+                                    Action {
                                         objectName: "componentUninstall"
                                         visible: !!page.current.can_remove
                                         enabled: page.idle; quiet: true

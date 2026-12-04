@@ -98,6 +98,13 @@ Rectangle {
         onMoved: page.controller.setStudioTrack(page.selectedId, key, value / factor)
     }
 
+    PreparedImportDialog {
+        id: preparedImport
+        theme: page.theme
+        onAccepted: page.controller.importPreparedSong()
+        onRejected: page.controller.discardPreparedSongPreview()
+    }
+
     Shortcut { sequences: page.shortcut("mix_eq", ["Alt+1"]); enabled: page.visible; onActivated: page.setTab(0) }
     Shortcut { sequences: page.shortcut("mix_dynamics", ["Alt+2"]); enabled: page.visible; onActivated: page.setTab(1) }
     Shortcut { sequences: page.shortcut("mix_reverb", ["Alt+3"]); enabled: page.visible; onActivated: page.setTab(2) }
@@ -127,7 +134,7 @@ Rectangle {
                     leadingGlyph: "music_note"; text: page.t("带入当前歌曲分轨")
                     enabled: !page.view.busy
                     helpText: page.t("从当前歌曲的准备或修音产物带入伴奏与人声分轨。")
-                    onClicked: page.controller.importPreparedSong()
+                    onClicked: preparedImport.showPlan(page.controller.previewPreparedSong())
                 }
                 Button {
                     text: page.t("混音预设"); trailingGlyph: "chevron_down"

@@ -234,7 +234,7 @@ def _ace_curve(clip, channel=PITCH_CHANNEL):
     return curves
 
 
-def _uf_curve(track, *, for_display=False):
+def _uf_curve(track):
     data = track.get('pitch')
     if data is None:
         return {'ticks': [], 'values': [], 'isAbsolute': True}
@@ -247,12 +247,12 @@ def _uf_curve(track, *, for_display=False):
     if (any(not _ticks(t) for t in ts) or any(a > b for a, b in zip(ts, ts[1:]))
             or any(not (x is None and absolute or type(x) in (int, float) and -128 <= x <= 128) for x in vs)):
         return None
-    # LibreSVIP emits an absolute zero and a pitched value at the same
-    # tick to start a segment. Retain both markers, not the last one alone.
+    # LibreSVIP delimits each absolute run with an ordered zero/pitch
+    # start pair and a pitch/zero end pair. Keep their order verbatim.
     for i, (a, b) in enumerate(zip(ts, ts[1:])):
         if a == b:
             seam = absolute and vs[i] == 0 and vs[i+1] is not None and vs[i+1] > 0
-            end = for_display and absolute and vs[i+1] == 0 and vs[i] is not None and vs[i] > 0
+            end = absolute and vs[i+1] == 0 and vs[i] is not None and vs[i] > 0
             if (not (seam or end) or i > 0 and ts[i-1] == a or i + 2 < len(ts) and ts[i+2] == a):
                 return None
     return data
@@ -512,7 +512,7 @@ def _ace_pitch_samples(curves, grid, _keys):
 
 
 def _uf_pitch_samples(curve, grid, keys):
-    """Sample v1 held values, protecting zero breaks and duplicate start markers."""
+    """Sample v1 held values, protecting zero breaks and duplicate boundary markers."""
     import numpy as np
 
     absolute = curve['isAbsolute']

@@ -107,3 +107,73 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
 
 assert not any(name == 'PyQt5' or name == 'PySide6' for name in sys.modules)
 print('PASS: shared draft preserves source/stems/preferences, rejects invalid jobs, isolates cancellation')
+
+
+def test_local_preparation_recommendation():
+    from dataclasses import replace
+    from vwa.preparation.preparation_commands import PreparationDraft, apply_recommendation, configured_hardware
+    from vwa.preparation.preparation_recommendation import Resources, recommend
+
+    gib = 1024**3
+    draft = PreparationDraft().edit('language', 'ja').edit('lyrics', 'reference').edit(
+        'backing_lyrics', 'harmony').edit('voice_mode', 'single').edit('bpm', '132')
+    ready = [
+        {'id': key, 'status': 'ready', 'can_use': key == 'builtin'}
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'tifa', 'chinese', 'romaji_asr', 'kashi_g2p', 'builtin')
+    ]
+    cuda = {'id': 'roformer', 'status': 'ready', 'download_bytes': 3500000000, 'required_bytes': 9000000000,
+            'health': {'target_runtime': 'cuda', 'installed_runtimes': ['cuda']}}
+    amd = {'id': 'roformer_onnx', 'status': 'ready', 'download_bytes': 300000000, 'required_bytes': 800000000,
+           'health': {'target_precision': 'fp16', 'installed_precisions': ['fp16']}}
+
+    for hardware, lang, priority, catalog, separator, backend in (
+        (Resources(ram=5*gib, dml=False), 'zh', 'speed', ready, 'builtin', 'cpu'),
+        (Resources(), 'mixed', 'balanced', ready, 'builtin', 'cpu'),
+        (Resources(ram=9*gib, dml=True, vram=9*gib, cuda=True), 'en', 'quality', ready+[cuda], 'roformer', 'dml'),
+        (Resources(ram=9*gib, dml=True, vram=12*gib, amd_onnx=True, precision='fp16'),
+         'ja', 'balanced', ready+[amd], 'roformer_onnx', 'dml'),
+        (Resources(ram=9*gib, dml=True, vram=gib, shared=5*gib, vendor='Intel'),
+         'mixed', 'quality', ready, 'builtin', 'dml'),
+        (Resources(ram=9*gib, dml=True, vram=9*gib, preference='cpu'),
+         'unsure', 'quality', ready, 'builtin', 'cpu'),
+    ):
+        result = recommend(draft, lang, priority, hardware, catalog)
+        assert (result['separator'], result['core_device']) == (separator, backend), result
+        assert result['can_apply'], result
+        updated = apply_recommendation(draft, result['changes'])
+        assert updated.fields['language'] == (lang if lang in ('zh', 'ja', 'en') else 'ja')
+        assert updated.fields['lyrics'] == 'reference' and updated.fields['backing_lyrics'] == 'harmony'
+        assert updated.voice_mode == 'single' and updated.fields['bpm'] == '132'
+        assert updated.fields['project_formats'] == draft.fields['project_formats']
+        executed = configured_hardware(updated, {'gpu_backend': 'dml', 'cpu_threads': 4})
+        assert executed.fields['midi_device'] == backend and executed.fields['cpu_threads'] == 4
+        if 'roformer_device' in result['changes']:
+            assert configured_hardware(updated, {'gpu_backend': 'cpu'}).roformer_device == updated.roformer_device
+
+    assert configured_hardware(draft, {'gpu_backend': 'cpu'}).fields['midi_device'] == 'cpu'
+
+    nvidia = Resources(ram=12*gib, dml=True, cuda=True, vram=8*gib, output_free=99*gib, install_free=gib)
+    missing_cuda = {**cuda, 'status': 'missing', 'health': {**cuda['health'], 'installed_runtimes': []}}
+    result = recommend(draft, 'en', 'quality', nvidia, ready+[missing_cuda])
+    assert result['can_apply'] and result['separator'] == 'builtin'
+    assert result['alternative']['download'] == 3500000000 and result['alternative']['reserve'] == 9000000000
+    assert not result['alternative']['space_ok']
+
+    amd_low = {**amd, 'health': {'target_precision': 'fp16_10s', 'installed_precisions': ['fp16_10s']}}
+    hardware = Resources(ram=9*gib, vram=8*gib, dml=True, amd_onnx=True, precision='fp16_10s')
+    assert recommend(draft, 'ja', 'quality', hardware, ready+[amd_low])['separator'] == 'roformer_onnx'
+    assert recommend(draft, 'ja', 'speed', hardware, ready+[amd_low])['separator'] == 'builtin'
+
+    missing_lyrics = [row for row in ready if row['id'] not in ('romaji_asr', 'kashi_g2p')]
+    result = recommend(draft, 'mixed', 'speed', Resources(), missing_lyrics)
+    assert result['can_apply'] and result['changes']['recognize_lyrics'] is False
+    assert result['missing_lyrics'] == ['romaji_asr', 'kashi_g2p']
+    assert not recommend(draft, 'en', 'speed', Resources(), [])['can_apply']
+    assert not recommend(draft, 'ja', 'speed', replace(hardware, output_free=10), ready)['can_apply']
+    imported = recommend(draft.edit('voice_mode', 'import'), 'mixed', 'quality', hardware, ready+[amd_low])
+    assert imported['can_apply'] and 'separator_model' not in imported['changes'] and not imported['alternative']
+
+
+if __name__ == '__main__':
+    test_local_preparation_recommendation()
+    print('PASS: recommendation matrix for CPU, unknown probe, CUDA, AMD tiers, Intel, missing components and constrained disk')

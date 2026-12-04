@@ -588,10 +588,11 @@ def _read_native_lyrics(project, native_tracks, label):
             raise ValueError(label + ' 英文工程还有未匹配音符。')
 
 
-def read_english_ustx_lyrics(path, project, *, ignored_lyrics=()):
+def read_english_ustx_lyrics(path, project, *, ignored_lyrics=(), source_data=None):
     """Recover exact USTX text after import without reviving filtered notes."""
     tracks = {}
-    for part in read_ustx(path).get('voice_parts', []):
+    data = read_ustx(path) if source_data is None else source_data
+    for part in data.get('voice_parts', []):
         for note in part['notes']:
             if note['lyric'] in ignored_lyrics:
                 continue
