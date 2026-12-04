@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 APP = Path(__file__).resolve().parents[1]
@@ -28,6 +29,22 @@ class GovernanceGuardTests(unittest.TestCase):
         self.assertGreater(stats['glyphs'], 20)
         self.assertGreater(stats['shortcuts'], 15)
         self.assertGreater(stats['controller_refs'], 50)
+        self.assertGreater(stats['visible_bindings'], 50)
+
+    def test_parent_child_visible_deadlock_detector_catches_regression(self):
+        with tempfile.TemporaryDirectory(prefix='vwa-qml-guard-') as tmp:
+            qml = Path(tmp) / 'src/quick_ui/Broken.qml'
+            qml.parent.mkdir(parents=True, exist_ok=True)
+            qml.write_text(
+                'RowLayout {\n'
+                '    visible: childBtn.visible\n'
+                '    Button { id: childBtn; visible: true }\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            _checked, errs = verify_qml_bindings.check_parent_child_visible_deadlocks(Path(tmp))
+            self.assertEqual(len(errs), 1)
+            self.assertIn('childBtn', errs[0])
 
 
 if __name__ == '__main__':

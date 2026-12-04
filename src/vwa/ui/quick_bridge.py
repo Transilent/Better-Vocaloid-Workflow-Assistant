@@ -423,6 +423,11 @@ class QuickBridge(QObject):
         if (support is not None and support.startup.get('update_open')
                 and support.startup.get('version')
                 and not support.startup.get('pending_banner_visible')):
+            # Already viewing Settings -> About/Updates: inline action buttons
+            # are right on screen, so don't cover them with a "go to Settings" modal.
+            if self.state.route == 'updates' and self._settings_tab == 'about':
+                support.state.update['update_open'] = False
+                return
             self.updateReminderRequested.emit()
 
     @Slot()

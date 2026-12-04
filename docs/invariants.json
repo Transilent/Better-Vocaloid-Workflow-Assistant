@@ -71,7 +71,7 @@
       "area": ["verification", "handoff", "release"],
       "severity": "must",
       "rule": "Always report the 4 verification dimensions separately: unit_isolated, real_material_dsp, quick_offscreen, and human_listening. Never claim machine/offscreen checks as human ear acceptance.",
-      "anchor": "AGENTS.md"
+      "anchor": "docs/DeveloperGuide.zh-CN.md"
     },
     {
       "id": "release.source_layout_canonical_src",

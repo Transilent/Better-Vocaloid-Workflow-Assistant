@@ -435,12 +435,23 @@ Rectangle {
                 }
                 Hint { objectName: "updateReleaseNotes"; visible: !!page.update.notes; text: String(page.update.notes || "") }
                 RowLayout {
+                    id: updateActions
+                    objectName: "settingsUpdateActions"
                     Layout.margins: 12
-                    visible: download.visible || applyUpdate.visible || release.visible || cancel.visible
-                    Action { id: download; visible: !!page.update.can_update && !page.update.apply_ready && page.update.update_state !== "downloading" && page.update.silent_download_state !== "downloading"; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
-                    Action { id: applyUpdate; visible: !!page.update.apply_ready; enabled: !page.controller.workBusy; text: page.t("立即重启并安装"); onClicked: page.controller.applyUpdate() }
-                    Action { id: release; visible: !!page.update.can_full_migrate; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
-                    Action { id: cancel; visible: page.update.update_state === "downloading" && !!page.update.can_cancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
+                    readonly property bool showDownload: !!page.update.can_update && !page.update.apply_ready
+                        && page.update.update_state !== "downloading" && page.update.silent_download_state !== "downloading"
+                    readonly property bool showApply: !!page.update.apply_ready
+                    readonly property bool showFullMigrate: !!page.update.can_full_migrate && !page.update.apply_ready
+                    readonly property bool showRelease: !!page.update.can_full_migrate
+                        || (!page.update.can_update && !!page.update.url && page.update.update_state === "available")
+                    readonly property bool showCancel: (page.update.update_state === "downloading"
+                        || !!page.update.auto_restart_active) && !!page.update.can_cancel
+                    visible: showDownload || showApply || showFullMigrate || showRelease || showCancel
+                    Action { id: download; objectName: "settingsDownloadUpdate"; primary: true; visible: updateActions.showDownload; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
+                    Action { id: applyUpdate; objectName: "settingsApplyUpdate"; primary: true; visible: updateActions.showApply; enabled: !page.controller.workBusy; text: page.t("立即重启并安装"); onClicked: page.controller.applyUpdate() }
+                    Action { id: fullMigrate; objectName: "settingsFullMigrate"; primary: true; visible: updateActions.showFullMigrate; enabled: !page.controller.workBusy; text: page.t("一键下载并自动迁移"); onClicked: page.controller.startFullMigration() }
+                    Action { id: release; objectName: "settingsOpenRelease"; visible: updateActions.showRelease; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
+                    Action { id: cancel; objectName: "settingsCancelUpdate"; visible: updateActions.showCancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
                 }
             }
             Group {

@@ -44,6 +44,8 @@ _GLYPH_PROP_RE = re.compile(r'\b(?:glyph|leadingGlyph|trailingGlyph|fileIcon)\s*
 _ICON_KEY_RE = re.compile(r'^\s*([A-Za-z0-9_]+)\s*:\s*"M', re.MULTILINE)
 _SHORTCUT_ID_RE = re.compile(r"'([a-z0-9_]+)'\s*:\s*\(")
 _CTRL_REF_RE = re.compile(r'\b(?:page\.)?controller\.([A-Za-z_][A-Za-z0-9_]*)')
+_QML_ID_RE = re.compile(r'\bid\s*:\s*([A-Za-z_][A-Za-z0-9_]*)')
+_VISIBLE_CHILD_REF_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\.visible\b')
 _QOBJECT_BUILTIN = frozenset({'objectName', 'parent', 'destroy'})
 
 
@@ -134,15 +136,72 @@ def check_qml_controller_bindings(root: Path) -> tuple[int, list[str]]:
     return checked_refs, errors
 
 
+def check_parent_child_visible_deadlocks(root: Path) -> tuple[int, list[str]]:
+    """Detect QML parent `visible:` bindings that depend on a descendant's `.visible`.
+
+    In Qt Quick, `child.visible` returns effective visibility (`ownVisible && parent.visible`).
+    Once the parent becomes `visible: false`, no child can emit `visibleChanged(true)`,
+    permanently deadlocking the entire subtree invisible.
+    """
+    errors: list[str] = []
+    checked = 0
+    for qml in sorted((root / 'src/quick_ui').rglob('*.qml')):
+        lines = qml.read_text(encoding='utf-8-sig').splitlines()
+        # Stack of (open_brace_depth, visible_bindings: list[(lineno, referenced_ids)], child_ids: set[str])
+        stack: list[tuple[int, list[tuple[int, set[str]]], set[str]]] = []
+        depth = 0
+        for lineno, raw in enumerate(lines, 1):
+            code = raw.split('//', 1)[0]
+            opens = code.count('{')
+            closes = code.count('}')
+            if opens:
+                for _ in range(opens):
+                    depth += 1
+                    stack.append((depth, [], set()))
+            if stack:
+                # Record id declared directly on current object into its parent's descendant set
+                for m in _QML_ID_RE.finditer(code):
+                    cid = m.group(1)
+                    for ancestor in stack[:-1]:
+                        ancestor[2].add(cid)
+                # Record `visible: ... <id>.visible ...` bindings on the current object
+                m_vis = re.search(r'(?<!\.)\bvisible\s*:\s*(.+)', code)
+                if m_vis:
+                    checked += 1
+                    refs = set(_VISIBLE_CHILD_REF_RE.findall(m_vis.group(1)))
+                    if refs:
+                        stack[-1][1].append((lineno, refs))
+            if closes:
+                for _ in range(closes):
+                    if stack:
+                        _d, vis_bindings, desc_ids = stack.pop()
+                        for vline, refs in vis_bindings:
+                            deadlocked = sorted(refs & desc_ids)
+                            if deadlocked:
+                                rel = qml.relative_to(root).as_posix()
+                                errors.append(
+                                    f'Parent-to-child visible deadlock at {rel}:{vline} '
+                                    f'(references descendant .visible: {", ".join(deadlocked)})'
+                                )
+                    depth = max(0, depth - 1)
+    return checked, errors
+
+
 def verify(root: Path = ROOT) -> dict[str, int]:
     root = Path(root).resolve()
     glyph_count, glyph_errs = check_icon_glyphs(root)
     shortcut_count, shortcut_errs = check_shortcuts(root)
     ref_count, ref_errs = check_qml_controller_bindings(root)
-    errors = [*glyph_errs, *shortcut_errs, *ref_errs]
+    vis_count, vis_errs = check_parent_child_visible_deadlocks(root)
+    errors = [*glyph_errs, *shortcut_errs, *ref_errs, *vis_errs]
     if errors:
         raise ValueError('QML binding audit failed:\n  - ' + '\n  - '.join(errors))
-    return {'glyphs': glyph_count, 'shortcuts': shortcut_count, 'controller_refs': ref_count}
+    return {
+        'glyphs': glyph_count,
+        'shortcuts': shortcut_count,
+        'controller_refs': ref_count,
+        'visible_bindings': vis_count,
+    }
 
 
 def main() -> int:
