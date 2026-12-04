@@ -1,0 +1,162 @@
+"""Static QML <-> Python binding, shortcut, and IconPaths glyph audit for CI.
+
+Pure standard-library AST + regex audit (zero PySide6 dependency) that catches:
+1. Nonexistent UiIcon glyph literals in src/quick_ui/**/*.qml vs IconPaths.js.
+2. Unbound shortcut IDs declared in src/vwa/ui/quick_ux_hub.py.
+3. Missing Python @Slot / @Property / Signal members referenced from QML pages.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PAGE_CONTROLLERS: dict[str, str] = {
+    'PreparationPage.qml': 'bridge',
+    'TuningPage.qml': 'tuning',
+    'StyleWorkshop.qml': 'styleBoard',
+    'ChorusPage.qml': 'chorus',
+    'MixdownPage.qml': 'mixdown',
+    'DeliveryPage.qml': 'delivery',
+    'ProjectConvertPage.qml': 'converter',
+    'ResultsPage.qml': 'bridge',
+    'SettingsPage.qml': 'support',
+}
+
+CONTROLLER_FILES: dict[str, str] = {
+    'bridge': 'src/vwa/ui/quick_bridge.py',
+    'songs': 'src/vwa/ui/quick_song_workspace.py',
+    'history': 'src/vwa/ui/quick_history.py',
+    'delivery': 'src/vwa/ui/quick_delivery.py',
+    'ux': 'src/vwa/ui/quick_ux_hub.py',
+    'tuning': 'src/vwa/ui/quick_tuning.py',
+    'styleBoard': 'src/vwa/ui/quick_style_board.py',
+    'chorus': 'src/vwa/ui/quick_chorus.py',
+    'mixdown': 'src/vwa/ui/quick_mixdown.py',
+    'converter': 'src/vwa/ui/quick_convert.py',
+    'support': 'src/vwa/ui/quick_support.py',
+}
+
+_GLYPH_PROP_RE = re.compile(r'\b(?:glyph|leadingGlyph|trailingGlyph|fileIcon)\s*:\s*"([A-Za-z0-9_]+)"')
+_ICON_KEY_RE = re.compile(r'^\s*([A-Za-z0-9_]+)\s*:\s*"M', re.MULTILINE)
+_SHORTCUT_ID_RE = re.compile(r"'([a-z0-9_]+)'\s*:\s*\(")
+_CTRL_REF_RE = re.compile(r'\b(?:page\.)?controller\.([A-Za-z_][A-Za-z0-9_]*)')
+_QOBJECT_BUILTIN = frozenset({'objectName', 'parent', 'destroy'})
+
+
+def _extract_python_qt_members(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding='utf-8-sig'), filename=str(path))
+    members: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            for dec in node.decorator_list:
+                text = ast.unparse(dec)
+                if 'Slot' in text or 'Property' in text:
+                    members.add(node.name)
+        elif isinstance(node, ast.Assign):
+            if isinstance(node.value, ast.Call):
+                call_text = ast.unparse(node.value.func)
+                if call_text.endswith('Signal') or call_text.endswith('Property'):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            members.add(target.id)
+    return members
+
+
+def check_icon_glyphs(root: Path) -> tuple[int, list[str]]:
+    icon_js = root / 'src/quick_ui/core/IconPaths.js'
+    valid = set(_ICON_KEY_RE.findall(icon_js.read_text(encoding='utf-8-sig')))
+    errors: list[str] = []
+    checked = 0
+    for qml in sorted((root / 'src/quick_ui').rglob('*.qml')):
+        text = qml.read_text(encoding='utf-8-sig')
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith('//'):
+                continue
+            for match in _GLYPH_PROP_RE.finditer(line):
+                name = match.group(1)
+                checked += 1
+                if name not in valid:
+                    rel = qml.relative_to(root).as_posix()
+                    errors.append(f'Unknown IconPaths glyph {name!r} at {rel}:{lineno}')
+    return checked, errors
+
+
+def check_shortcuts(root: Path) -> tuple[int, list[str]]:
+    ux_path = root / 'src/vwa/ui/quick_ux_hub.py'
+    ux_text = ux_path.read_text(encoding='utf-8-sig')
+    start = ux_text.find('_SHORTCUTS = {')
+    end = ux_text.find('_SHORTCUT_DEFAULTS =', start)
+    block = ux_text[start:end] if start >= 0 and end > start else ''
+    ids = _SHORTCUT_ID_RE.findall(block)
+    all_qml = '\n'.join(p.read_text(encoding='utf-8-sig') for p in (root / 'src/quick_ui').rglob('*.qml'))
+    missing = [sid for sid in ids if f'"{sid}"' not in all_qml and f"'{sid}'" not in all_qml]
+    errors = [f'Shortcut ID {sid!r} declared in quick_ux_hub._SHORTCUTS is never bound in QML' for sid in missing]
+    return len(ids), errors
+
+
+def check_qml_controller_bindings(root: Path) -> tuple[int, list[str]]:
+    py_members = {
+        key: _extract_python_qt_members(root / rel) | _QOBJECT_BUILTIN
+        for key, rel in CONTROLLER_FILES.items()
+    }
+    errors: list[str] = []
+    checked_refs = 0
+
+    for qname, cname in PAGE_CONTROLLERS.items():
+        qpath = root / 'src/quick_ui' / qname
+        if not qpath.is_file():
+            continue
+        text = qpath.read_text(encoding='utf-8-sig')
+        refs = sorted(set(_CTRL_REF_RE.findall(text)))
+        checked_refs += len(refs)
+        known = py_members[cname]
+        for ref in refs:
+            if ref not in known:
+                errors.append(f'{qname} references missing {cname}.{ref}')
+
+    # Verify direct bridge.* references in Main.qml & core/*.qml
+    main_files = [root / 'src/quick_ui/Main.qml', *sorted((root / 'src/quick_ui/core').rglob('*.qml'))]
+    bridge_re = re.compile(r'\bbridge\.([A-Za-z_][A-Za-z0-9_]*)')
+    for qpath in main_files:
+        if not qpath.is_file():
+            continue
+        refs = sorted(set(bridge_re.findall(qpath.read_text(encoding='utf-8-sig'))))
+        checked_refs += len(refs)
+        for ref in refs:
+            if not ref.startswith('on') and ref not in py_members['bridge']:
+                errors.append(f'{qpath.name} references missing bridge.{ref}')
+
+    return checked_refs, errors
+
+
+def verify(root: Path = ROOT) -> dict[str, int]:
+    root = Path(root).resolve()
+    glyph_count, glyph_errs = check_icon_glyphs(root)
+    shortcut_count, shortcut_errs = check_shortcuts(root)
+    ref_count, ref_errs = check_qml_controller_bindings(root)
+    errors = [*glyph_errs, *shortcut_errs, *ref_errs]
+    if errors:
+        raise ValueError('QML binding audit failed:\n  - ' + '\n  - '.join(errors))
+    return {'glyphs': glyph_count, 'shortcuts': shortcut_count, 'controller_refs': ref_count}
+
+
+def main() -> int:
+    try:
+        stats = verify(ROOT)
+    except (OSError, ValueError) as exc:
+        print(f'FAIL verify_qml_bindings: {exc}', file=sys.stderr)
+        return 1
+    print(
+        f"PASS verify_qml_bindings (glyphs={stats['glyphs']}, "
+        f"shortcuts={stats['shortcuts']}, controller_refs={stats['controller_refs']})"
+    )
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

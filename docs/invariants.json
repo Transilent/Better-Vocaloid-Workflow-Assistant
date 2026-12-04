@@ -1,0 +1,119 @@
+{
+  "schema_version": 2,
+  "updated_at": "2026-12-04",
+  "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
+  "invariants": [
+    {
+      "id": "chorus.signalsmith.tonality_8khz",
+      "area": ["chorus", "dsp", "pitch"],
+      "severity": "must",
+      "rule": "Signalsmith Stretch MUST keep tonalityLimit = 8000 Hz (and formants=1); removing or lowering it elevates 65/100 Hz low-band RMS by 2x-4x.",
+      "anchor": "src/vwa/chorus/chorus_pitch_dsp.py"
+    },
+    {
+      "id": "chorus.pitch.unified_span_path",
+      "area": ["chorus", "dsp", "pitch"],
+      "severity": "must",
+      "rule": "Auto, manual, split, and hand-drawn pitch edits MUST compile through compile_pitch_spans() and render_continuous_pitch(); never switch engine or smooth window based on edit.manual or edit.points.",
+      "anchor": "src/vwa/chorus/chorus_audio.py"
+    },
+    {
+      "id": "chorus.pitch.split_and_neighbor_exact",
+      "area": ["chorus", "dsp", "pitch"],
+      "severity": "must",
+      "rule": "Splitting a vocal note with unchanged pitch curve MUST preserve PCM bit-for-bit; editing one continuous voiced span MUST NOT perturb non-continuous neighbors.",
+      "anchor": "src/vwa/chorus/chorus_audio.py"
+    },
+    {
+      "id": "chorus.roles_and_cross_stage_score",
+      "area": ["chorus", "ui", "handoff"],
+      "severity": "must",
+      "rule": "Chorus Recording roles are strictly ('vocal', 'guide', 'backing', 'take')—never pass 'lead'. Prepared-song score discovery MUST scan both 'preparation' and 'tuning' stages because _song_files reclassifies vocal synth projects to 'tuning'.",
+      "anchor": "src/vwa/ui/quick_chorus.py"
+    },
+    {
+      "id": "chorus.cas_cache.test_isolation",
+      "area": ["chorus", "tests"],
+      "severity": "must",
+      "rule": "Cross-session CAS cache MUST stay disabled under BVWA_TESTING=1 unless VWA_CAS_CACHE_DIR is explicitly set, so monkeypatched unit tests never hit stale cache.",
+      "anchor": "src/vwa/chorus/chorus_cache.py"
+    },
+    {
+      "id": "ui.zero_race_navigation",
+      "area": ["ui", "handoff", "navigation"],
+      "severity": "must",
+      "rule": "Explicit file handoffs across pages MUST call bridge.navigate(route, skip_song_apply=True) (or pass tuning_source) so songs.apply_to_page() never races with target loading; QuickTuning._load() supersedes in-flight loads via _pending_load.",
+      "anchor": "src/vwa/ui/quick_bridge.py"
+    },
+    {
+      "id": "ui.stage_output_no_orphan_jobs",
+      "area": ["ui", "state", "recovery"],
+      "severity": "must",
+      "rule": "Stage exports MUST persist via QuickSongWorkspace.record_stage_output() to refresh project.vwa.json and ArtifactDrawer. Autosave/recovery MUST check existing_song_for()/_existing_song_dir() and route standalone external files to cache/recovery/ rather than creating orphan folders under jobs/.",
+      "anchor": "src/vwa/ui/quick_song_workspace.py"
+    },
+    {
+      "id": "mixdown.per_track_fx_persistence",
+      "area": ["mixdown", "state", "recovery"],
+      "severity": "must",
+      "rule": "Every editable per-track Mixdown state field (including bypass and per-track fx EQ/dynamics/reverb) MUST round-trip through mixdown_state_to_draft() and apply_mixdown_draft() so switching songs or restarting never drops mix settings.",
+      "anchor": "src/vwa/state/draft_recovery.py"
+    },
+    {
+      "id": "ui.icon_and_i18n_parity",
+      "area": ["ui", "qml", "i18n"],
+      "severity": "must",
+      "rule": "All QML UiIcon glyphs MUST exist in src/quick_ui/core/IconPaths.js, and every user-facing Chinese string MUST have matching en/ja entries in assets/i18n/additions.json with 0 missing keys.",
+      "anchor": "src/quick_ui/core/IconPaths.js"
+    },
+    {
+      "id": "verification.provenance_separation",
+      "area": ["verification", "handoff", "release"],
+      "severity": "must",
+      "rule": "Always report the 4 verification dimensions separately: unit_isolated, real_material_dsp, quick_offscreen, and human_listening. Never claim machine/offscreen checks as human ear acceptance.",
+      "anchor": "AGENTS.md"
+    },
+    {
+      "id": "release.source_layout_canonical_src",
+      "area": ["workspace", "release", "packaging"],
+      "severity": "must",
+      "rule": "All application Python and QML sources live exclusively under src/ and load directly from src/ (no root mirror copies); keep packaging/source-files.json, packaging/portable-files.json, and dependencies/manifest.json synced.",
+      "anchor": "packaging/source-files.json"
+    },
+    {
+      "id": "release.updater_qwen_canonical_names",
+      "area": ["release", "updater", "installer"],
+      "severity": "must",
+      "rule": "Canonical Qwen3-ASR offline weight filenames MUST match components/runtime-features.json (qwen3_asr_encoder_backend.fp16.onnx, qwen3_asr_encoder_frontend.fp16.onnx, qwen3_asr_llm.f16.gguf). Never guess filenames.",
+      "anchor": "components/runtime-features.json"
+    },
+    {
+      "id": "release.v1x_catalog_dual_schema",
+      "area": ["release", "updater"],
+      "severity": "must",
+      "rule": "release-assets.json MUST maintain backward-compatible schemas simultaneously for v2.x, v1.x, and v0.4.0 clients in tools/build_update_catalog.py.",
+      "anchor": "tools/build_update_catalog.py"
+    },
+    {
+      "id": "installer.dotnet48_zero_dependency",
+      "area": ["installer", "migrator", "windows"],
+      "severity": "must",
+      "rule": "Standalone Windows installer/migrator utilities MUST compile cleanly with built-in .NET Framework 4.8 csc.exe (C# 5.0 syntax, /warn:4, zero external DLLs) and preserve/merge config.json.",
+      "anchor": "packaging/online-installer/MigrationEngine.cs"
+    },
+    {
+      "id": "runtime.amd_roformer_onnx_isolation",
+      "area": ["runtime", "roformer", "amd"],
+      "severity": "must",
+      "rule": "Experimental BS-RoFormer ONNX MUST remain opt-in and isolated under dependencies/optional/ so default PyTorch CUDA/CPU BS-RoFormer is never disrupted.",
+      "anchor": "components/runtime-features.json"
+    },
+    {
+      "id": "tests.tempdir_and_qt_hygiene",
+      "area": ["tests", "windows", "qt"],
+      "severity": "must",
+      "rule": "Tests and tools MUST pass ignore_cleanup_errors=True to tempfile.TemporaryDirectory() (architecture guard) and initialize QGuiApplication (never QCoreApplication) when running Qt6 offscreen tests in shared processes.",
+      "anchor": "tests/test_architecture_guards.py"
+    }
+  ]
+}

@@ -37,7 +37,8 @@ diagnostics = (APP / 'tools/Start-Diagnostics.bat').read_text(encoding='utf-8')
 assert 'if exist' in diagnostics.lower() and 'prepare-source.ps1' in diagnostics.lower()
 assert r'src\launch.py' in diagnostics
 
-with tempfile.TemporaryDirectory(prefix='source-layout-', dir=APP / 'work') as folder:
+(APP / 'work').mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(prefix='source-layout-', dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     checkout = Path(folder) / 'checkout with spaces'
     for name in catalog:
         if name.startswith(('src/', 'packaging/')) or name == 'tools/Prepare-Source.ps1':

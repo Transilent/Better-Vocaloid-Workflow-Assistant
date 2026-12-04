@@ -10,6 +10,13 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 
+[project.optional-dependencies]
+l0 = ["ruff", "numpy", "mido", "pyyaml"]
+dev = ["ruff", "numpy", "mido", "pyyaml", "pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 120

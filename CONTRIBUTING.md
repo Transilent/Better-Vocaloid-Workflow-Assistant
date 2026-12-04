@@ -28,30 +28,36 @@ Use `type(scope): concise result` for PR titles and commit subjects. The scope i
 
 ## Development
 
-See the [Developer Guide (ZH)](docs/DeveloperGuide.zh-CN.md) for full onboarding and the [AMD GPU Adaptation Guide (ZH)](docs/AmdGpuAdaptation.zh-CN.md) if working on Radeon / DirectML / ROCm backends.
+See the [Developer Guide (ZH)](docs/DeveloperGuide.zh-CN.md), [Docs Index](docs/README.md), and [AGENTS.md](AGENTS.md) for onboarding, domain invariants, and scoped subsystem rules, plus the [AMD GPU Adaptation Guide (ZH)](docs/AmdGpuAdaptation.zh-CN.md) if working on Radeon / DirectML / ROCm backends.
 
-Edit application code in `src/`, native C/C++ audio libraries in `src/native/` (built via `CMakeLists.txt` + `CMakePresets.json` and verified with `ctest`), and build metadata in `packaging/`. Register new source/distribution files in both `packaging/source-files.json` and `packaging/portable-files.json` (and new `docs/*.md` files in `packaging/source-files.json`); register executable regression scripts in `tests/run_tests.py`. Run `tools/Prepare-Source.ps1` after source edits to refresh the ignored development files in the checkout root. Do not hand-edit or commit those generated copies.
+Edit application code in `src/` (VWA 4.0 loads Python packages under `src/vwa/` and QML under `src/quick_ui/` directly—no root mirror copies), native C/C++ audio libraries in `src/native/` (built via `CMakeLists.txt` + `CMakePresets.json` and verified with `ctest`), and build metadata in `packaging/`. Register new `src/vwa/` and `src/quick_ui/` files in both `packaging/source-files.json` and `packaging/portable-files.json` (and new `docs/` files in `packaging/source-files.json`); register executable regression scripts in `tests/run_tests.py`. For pure-Python L0 development, run `python -m pip install -e ".[dev]"`.
 
 Before opening a PR, run the CI-aligned local checks (`.github/workflows/ci.yml`):
 
 ```powershell
 & ./tools/Prepare-Source.ps1
 python -B tools/verify_source_layout.py
+python -B tools/ci_hygiene_check.py
+python -B tools/verify_invariants.py
+python -B tools/verify_qml_bindings.py
 ruff check src tools tests
 python -B tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0
 $env:VWA_TESTING = '1'; $env:BVWA_TESTING = '1'
+$env:PYTHONPATH = "$((Resolve-Path src).Path);$((Resolve-Path .).Path)"
 python -B tests/test_source_layout.py
 python -B tests/test_architecture_guards.py
+python -B tests/test_governance_guards.py
 python -B tests/test_tier1_infra.py
 python -B tests/test_tier2_infra.py
 python -B tests/test_tier3_ux.py
 ```
 
 Key enforced guardrails:
-- **Zero circular imports**: Tarjan full-graph `SCC == 0` across `src/*.py`, and zero Qt imports in domain/DSP modules.
-- **File-size ratchet**: new `src/*.py` and `src/quick_ui/*.qml` files must stay `<= 800` lines; existing legacy files may not exceed their ceiling in `tests/test_architecture_guards.py`.
+- **Zero circular imports**: Tarjan full-graph `SCC == 0` across `src/vwa/`, and zero Qt imports outside `src/vwa/ui/`.
+- **Invariants & QML binding integrity**: every anchor in `docs/invariants.json` must resolve, every QML icon glyph must exist in `src/quick_ui/core/IconPaths.js`, and every QML controller reference & shortcut must bind cleanly.
+- **File-size ratchet**: new `src/` Python and `src/quick_ui/` QML files must stay within `tests/test_architecture_guards.py` limits.
 - **100% EN/JA i18n coverage**: any new Chinese UI string must be translated in `assets/i18n/additions.json`.
-- **No silent exception swallowing**: bare `except:` and `except Exception: pass` are rejected.
+- **Exception & tempdir hygiene**: bare `except:` / `except Exception: pass` are rejected, and `TemporaryDirectory()` must pass `ignore_cleanup_errors=True`.
 
 Use a prepared development runtime for Qt 6 UI / inference checks; GitHub source archives are not complete installations. `tools/Start-Diagnostics.bat` starts diagnostics and writes a log; it does not install the runtime. See the [portable guide](docs/Portable.en.md) for runtime/package details. Run `tests/run_tests.py` with the project Python and select affected registered scripts using `BVWA_TEST_SELECTION`. The runner isolates state; do not point ad hoc tests at your personal projects or account folders. Inference weights and browser binaries are excluded from Git.
 
@@ -60,7 +66,7 @@ Use a prepared development runtime for Qt 6 UI / inference checks; GitHub source
 $projectPython = 'C:/path/to/development-runtime/python.exe'
 $previousSelection = $env:BVWA_TEST_SELECTION
 try {
-    $env:BVWA_TEST_SELECTION = 'test_source_layout.py,test_quick_desktop.py'
+    $env:BVWA_TEST_SELECTION = 'test_source_layout.py,test_workflow_handoff_wiring.py,test_v400_beta1_ux_regressions.py'
     & $projectPython -B tests/run_tests.py
 } finally {
     $env:BVWA_TEST_SELECTION = $previousSelection
