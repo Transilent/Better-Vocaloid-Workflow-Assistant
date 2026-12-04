@@ -178,6 +178,7 @@ Rectangle {
                 RowLayout {
                     spacing: 2
                     Action {
+                        leadingGlyph: "sparkles"
                         text: page.t("一键全套处理")
                         enabled: page.canProcess && (page.applyTiming || page.applyPitch || page.applyGain)
                         onClicked: page.runSuite()
@@ -224,6 +225,7 @@ Rectangle {
                 }
                 Action {
                     objectName: "chorusExport"
+                    leadingGlyph: "export_file"
                     text: page.t("导出修后分轨 WAV"); primary: true
                     enabled: page.canProcess
                     helpText: page.withKey("导出修后分轨 WAV", "chorus_export", ["Ctrl+E"])
@@ -235,16 +237,34 @@ Rectangle {
         Item {
             Layout.fillWidth: true; Layout.fillHeight: true
             visible: !page.ready
-            UiEmptyState {
+            Rectangle {
                 anchors.centerIn: parent
-                width: Math.min(440, parent.width - 24)
-                theme: page.theme; glyph: "nav_chorus"
-                title: page.t("先放入一条人声干声")
-                detail: page.t("可一次放入多条分轨。准备好的主唱、和声和伴奏也可从当前歌曲带入。")
-                actionText: page.t("导入人声干声 WAV…")
-                onTriggered: page.pick("vocal")
+                width: Math.min(480, parent.width - 32)
+                height: chorusEmptyState.implicitHeight + 36
+                radius: page.theme.radiusLg
+                color: emptyDrop.containsDrag ? page.theme.glassSelected
+                    : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgSurface)
+                border.width: emptyDrop.containsDrag ? 1.5 : 1
+                border.color: emptyDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                Rectangle {
+                    visible: page.theme.glassEnabled
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                    height: 1; color: page.theme.glassSpecular
+                }
+                UiEmptyState {
+                    id: chorusEmptyState
+                    anchors.centerIn: parent
+                    width: parent.width - 28
+                    theme: page.theme; glyph: "nav_chorus"
+                    title: page.t("先放入一条人声干声")
+                    detail: page.t("可一次放入多条分轨。准备好的主唱、和声和伴奏也可从当前歌曲带入。")
+                    actionText: page.t("导入人声干声 WAV…")
+                    onTriggered: page.pick("vocal")
+                }
             }
             DropArea {
+                id: emptyDrop
                 anchors.fill: parent
                 onDropped: drop => { if (drop.hasUrls) page.controller.importAudio("vocal", drop.urls) }
             }
@@ -313,10 +333,10 @@ Rectangle {
                 }
 
                 Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 36
-                    color: page.theme.bgSurface
+                    Layout.fillWidth: true; Layout.preferredHeight: 38
+                    color: page.theme.glassChrome
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 2
+                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 3
                         Tool {
                             glyph: "undo"; text: page.t("撤销")
                             enabled: page.view.undo && !page.view.busy
@@ -354,6 +374,7 @@ Rectangle {
                         }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
+                            leadingGlyph: "target"
                             text: page.t("吸附"); trailingGlyph: "chevron_down"
                             selected: page.snapDivision > 0
                             onClicked: snap.open()
@@ -375,6 +396,7 @@ Rectangle {
                             }
                         }
                         Tool {
+                            leadingGlyph: "music_note"
                             text: page.t("参考 MIDI"); trailingGlyph: "chevron_down"
                             selected: page.view.showScoreBackground && !!page.view.score
                             onClicked: scoreMenu.open()
@@ -417,6 +439,7 @@ Rectangle {
                             }
                         }
                         Tool {
+                            leadingGlyph: "headphones"
                             text: page.t("听 MIDI")
                             selected: page.view.midiAudition
                             enabled: !!page.view.score
@@ -424,13 +447,18 @@ Rectangle {
                         }
                         Item { Layout.fillWidth: true }
                         Tool {
+                            leadingGlyph: "issues"
+                            font.features: ({"tnum": 1})
                             text: page.t("待核对") + " (" + page.issues.length + ")"
+                            selected: page.issues.length > 0
+                            selectedTint: page.theme.warning
                             helpText: page.withKey("跳到下一处待核对", "chorus_review", ["N"])
                             enabled: page.issues.length > 0
                             onClicked: page.nextIssue()
                         }
                     }
                 }
+                UiDivider { theme: page.theme; Layout.fillWidth: true }
                 ChorusPitchLane {
                     id: pitch
                     visible: page.currentLayer === 0
@@ -610,7 +638,7 @@ Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     contentWidth: availableWidth
                     clip: true
-                    background: Rectangle { color: page.theme.bgSurface }
+                    background: Rectangle { color: page.theme.glassChrome }
                     ColumnLayout {
                         width: sidebar.availableWidth
                         spacing: 5
@@ -655,6 +683,7 @@ Rectangle {
                             Action {
                                 Layout.fillWidth: true
                                 visible: page.currentLayer < 2
+                                leadingGlyph: "refresh"
                                 text: page.t("还原选区")
                                 enabled: page.selectedRange
                                 onClicked: page.controller.clearSelectionEdits(page.layers[page.currentLayer])
@@ -662,6 +691,8 @@ Rectangle {
                             Action {
                                 objectName: "chorusApplyLayer"
                                 Layout.fillWidth: true
+                                primary: true
+                                leadingGlyph: "sparkles"
                                 text: page.actions[page.currentLayer]
                                 enabled: page.canProcess && (page.inspectAll || page.view.take.role === "vocal")
                                 onClicked: page.controller.processStudio([page.layers[page.currentLayer]], page.inspectAll ? "all" : "track")
@@ -718,6 +749,7 @@ Rectangle {
                                 Action {
                                     objectName: "chorusAutoAlignScore"
                                     Layout.fillWidth: true
+                                    leadingGlyph: "align_tracks"
                                     text: page.t("自动对齐")
                                     enabled: page.canProcess
                                     onClicked: page.controller.autoAlignScore()
@@ -725,6 +757,7 @@ Rectangle {
                                 Action {
                                     objectName: "chorusAutoTuneScore"
                                     Layout.fillWidth: true
+                                    leadingGlyph: "pitch_curve"
                                     text: page.t("对谱修音")
                                     enabled: page.canProcess
                                     onClicked: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", page.currentLayer === 1 ? "timing" : "pitch")
@@ -759,6 +792,7 @@ Rectangle {
                             }
                             Action {
                                 Layout.fillWidth: true
+                                leadingGlyph: "pitch_curve"
                                 text: page.t("应用参考音高")
                                 enabled: page.selectedRange && !!page.view.reference.id
                                     && page.view.reference.id !== page.view.selected
@@ -784,6 +818,7 @@ Rectangle {
                             }
                             Action {
                                 Layout.fillWidth: true
+                                leadingGlyph: "plus"
                                 text: page.t("在播放头加锚点")
                                 helpText: page.t("把播放头移到选区内再添加。在波形上拖动锚点可微调该处时间。")
                                 enabled: page.selectedRange && page.controller.position > page.view.rangeFirst + .015
@@ -792,6 +827,7 @@ Rectangle {
                             }
                             Action {
                                 Layout.fillWidth: true
+                                leadingGlyph: "check"
                                 text: page.t("接受这句对齐建议")
                                 enabled: page.selectedRange && page.view.canApplyTiming
                                 onClicked: page.controller.acceptPhraseTiming()
@@ -836,12 +872,14 @@ Rectangle {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Tool {
+                                    leadingGlyph: "sparkles"
                                     text: page.t("识别这句")
                                     enabled: page.selectedRange && !page.activeLyric.confirmed
                                     helpText: page.t("按歌词语言识别选区，识别完成后可核对文字。")
                                     onClicked: page.controller.recognizeLyrics(page.activeLyric.language || page.view.ensembleLanguage || "zh", false)
                                 }
                                 Tool {
+                                    leadingGlyph: "lyrics"
                                     text: page.t("核对歌词")
                                     enabled: page.selectedRange
                                     onClicked: page.openLyrics()
@@ -854,6 +892,7 @@ Rectangle {
                             title: page.t("逐音节响度")
                             Action {
                                 Layout.fillWidth: true
+                                leadingGlyph: "dynamics"
                                 text: page.t("分析这句各字的音量")
                                 enabled: page.selectedRange && !!page.syllables.ready
                                 helpText: page.t("按已确认的歌词逐字测量并给出增益建议。")
@@ -901,6 +940,7 @@ Rectangle {
                             }
                             Tool {
                                 visible: page.syllables.applied > 0
+                                leadingGlyph: "eraser"
                                 text: page.t("清除这句逐字增益")
                                 enabled: !page.view.busy
                                 onClicked: page.controller.clearSyllableGain()
@@ -957,6 +997,7 @@ Rectangle {
                         Action {
                             Layout.leftMargin: 10
                             visible: page.view.busy
+                            leadingGlyph: "close"
                             text: page.t("取消处理")
                             onClicked: page.controller.cancel()
                         }
@@ -971,17 +1012,19 @@ Rectangle {
                 }
                 UiDivider { theme: page.theme; Layout.fillWidth: true }
                 Rectangle {
-                    color: page.theme.bgSurface
-                    Layout.fillWidth: true; Layout.preferredHeight: 32
+                    color: page.theme.glassChrome
+                    Layout.fillWidth: true; Layout.preferredHeight: 34
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 6
                         Small {
                             Layout.fillWidth: true
                             text: page.t("底层引擎") + " · Signalsmith 8 kHz"
                             wrapMode: Text.Wrap; elide: Text.ElideNone
                         }
                         Tool {
-                            text: page.t("去设置"); trailingGlyph: "external"
+                            glyph: "sliders"
+                            text: page.t("去设置")
+                            helpText: page.t("去设置")
                             onClicked: page.controller.openHardwareSettings()
                         }
                     }
@@ -992,14 +1035,20 @@ Rectangle {
         UiDivider { theme: page.theme; Layout.fillWidth: true }
         Rectangle {
             objectName: "chorusTransport"
-            Layout.fillWidth: true; Layout.preferredHeight: 36
-            color: page.theme.bgSurface
+            Layout.fillWidth: true; Layout.preferredHeight: 44
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                height: 1; color: page.theme.glassSpecular
+            }
             RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                spacing: 5
+                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                spacing: 6
                 Tool {
                     objectName: "chorusPlay"
                     glyph: page.view.playing ? "pause" : "play"
+                    selected: page.view.playing
                     text: page.t("播放 / 暂停"); enabled: page.ready
                     helpText: page.withKey("播放 / 暂停", "chorus_play", ["Space"])
                     Accessible.name: page.view.playing ? page.t("暂停") : page.t("播放")
@@ -1007,6 +1056,7 @@ Rectangle {
                 }
                 Small {
                     font.family: page.theme.monoFont
+                    font.features: ({"tnum": 1})
                     text: page.clock(page.controller.position - page.view.first) + " / " + page.clock(page.view.last - page.view.first)
                 }
                 UiSlider {
@@ -1021,10 +1071,21 @@ Rectangle {
                     Accessible.name: page.t("播放位置")
                     onMoved: page.controller.seek(value)
                 }
-                Tool { text: page.t("循环"); helpText: page.withKey("循环选区", "chorus_loop", ["L"]); selected: page.view.loop; enabled: page.ready; onClicked: page.controller.setLoop(!page.view.loop) }
-                Tool { text: page.t("跟随"); helpText: page.withKey("视野跟随播放头", "chorus_follow", ["F"]); selected: page.view.followPlayhead; enabled: page.ready; onClicked: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
+                Tool {
+                    glyph: "loop"
+                    text: page.t("循环"); helpText: page.withKey("循环选区", "chorus_loop", ["L"])
+                    selected: page.view.loop; enabled: page.ready
+                    onClicked: page.controller.setLoop(!page.view.loop)
+                }
+                Tool {
+                    leadingGlyph: "target"
+                    text: page.t("跟随"); helpText: page.withKey("视野跟随播放头", "chorus_follow", ["F"])
+                    selected: page.view.followPlayhead; enabled: page.ready
+                    onClicked: page.controller.setFollowPlayhead(!page.view.followPlayhead)
+                }
                 Tool {
                     objectName: "chorusCompare"
+                    leadingGlyph: "headphones"
                     text: page.t("A/B 对比原声")
                     selected: page.view.variant === "original"
                     enabled: page.ready

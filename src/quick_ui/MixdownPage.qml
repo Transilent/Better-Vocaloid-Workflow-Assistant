@@ -145,6 +145,7 @@ Rectangle {
                     onClicked: preparedImport.showPlan(page.controller.previewPreparedSong())
                 }
                 Button {
+                    leadingGlyph: "layers"
                     text: page.t("混音预设"); trailingGlyph: "chevron_down"
                     enabled: !page.view.busy
                     onClicked: presets.open()
@@ -166,9 +167,10 @@ Rectangle {
                     }
                 }
                 Tool {
+                    glyph: "undo"
                     text: page.t("撤销预设")
                     enabled: page.view.canUndoPreset && !page.view.busy
-                    helpText: page.t("恢复到最近一次应用混音预设前的设置。")
+                    helpText: page.withKey("恢复到最近一次应用混音预设前的设置。", "mix_undo", ["Ctrl+Z"])
                     onClicked: page.controller.undoPreset()
                 }
                 Item { Layout.fillWidth: true }
@@ -177,10 +179,10 @@ Rectangle {
                     visible: !!page.view.busy
                     text: (page.view.exportProgress || {}).message || page.t(page.view.loading ? "正在准备实时试听…" : "正在处理混音…")
                 }
-                Tool { visible: !!page.view.busy; text: page.t("取消处理"); onClicked: page.controller.cancel() }
+                Tool { visible: !!page.view.busy; leadingGlyph: "close"; text: page.t("取消处理"); onClicked: page.controller.cancel() }
                 Button {
                     objectName: "mixdownExport"
-                    primary: true; text: page.t("导出混音 WAV")
+                    primary: true; leadingGlyph: "export_file"; text: page.t("导出混音 WAV")
                     enabled: page.view.canExport
                     helpText: page.withKey("导出混音 WAV", "mix_export", ["Ctrl+E"])
                     onClicked: page.exportDialog()
@@ -198,6 +200,7 @@ Rectangle {
                 spacing: 6
                 Small {
                     Layout.topMargin: 10
+                    font.features: ({"tnum": 1})
                     text: page.t("轨道列表") + " (" + page.tracks.length + ")"
                 }
                 ListView {
@@ -226,13 +229,14 @@ Rectangle {
                         UiCard {
                             id: shell
                             anchors.fill: parent
-                            theme: page.theme; highlighted: strip.active
+                            theme: page.theme; highlighted: strip.active || trackDrop.containsDrag
                             TapHandler { onTapped: page.select(strip.trackId) }
                             Rectangle {
                                 anchors.top: parent.top; anchors.left: parent.left; anchors.bottom: parent.bottom
                                 anchors.margins: 4; width: 3; radius: 1.5; color: strip.ink
                             }
                             DropArea {
+                                id: trackDrop
                                 anchors.fill: parent
                                 onDropped: drop => {
                                     if (drop.hasUrls) {
@@ -272,8 +276,9 @@ Rectangle {
                                         Keys.onEscapePressed: strip.renaming = false
                                     }
                                     Button {
-                                        Layout.preferredWidth: 86; Layout.minimumWidth: 58
+                                        Layout.preferredWidth: strip.rowData.fileName ? 88 : 98; Layout.minimumWidth: 58
                                         implicitHeight: 28; topPadding: 0; bottomPadding: 0
+                                        leadingGlyph: strip.rowData.fileName ? "" : "folder"
                                         text: strip.rowData.fileName || page.t("选音频…")
                                         Accessible.name: strip.rowData.fileName || page.t("选择音频")
                                         ToolTip.visible: hovered || visualFocus
@@ -370,17 +375,32 @@ Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
                 Rectangle {
                     Layout.fillWidth: true; Layout.preferredHeight: 76
-                    color: page.theme.bgSurface
+                    color: page.theme.glassChrome
+                    Rectangle {
+                        visible: page.theme.glassEnabled
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                            GradientStop { position: 1.0; color: "transparent" }
+                        }
+                    }
                     ColumnLayout {
-                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 7
+                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.topMargin: 6; anchors.bottomMargin: 6; spacing: 6
                         RowLayout {
-                            Layout.fillWidth: true
+                            Layout.fillWidth: true; spacing: 6
+                            Rectangle {
+                                width: 8; height: 8; radius: 4
+                                color: page.tone(page.selectedId)
+                            }
                             Small {
-                                Layout.preferredWidth: Math.min(175, implicitWidth)
+                                Layout.preferredWidth: Math.min(185, implicitWidth)
+                                color: page.theme.text
+                                font.weight: Font.Medium
                                 text: page.t("当前选中轨") + " · " + page.title(page.selected)
                             }
                             Tool {
                                 objectName: "mixdownTrackFx"
+                                leadingGlyph: "activity"
                                 text: page.t("本轨效果开关")
                                 selected: !!page.selected.id && !page.selected.bypass
                                 onClicked: page.controller.setStudioTrack(page.selectedId, "bypass", selected)
@@ -406,10 +426,17 @@ Rectangle {
                                 HoverHandler { id: effectsHover }
                             }
                             Item { Layout.fillWidth: true }
-                            Tool { id: resetTrackButton; text: page.t("重置本轨"); onClicked: resetTrack.open() }
+                            Tool {
+                                id: resetTrackButton
+                                glyph: "refresh"
+                                text: page.t("重置本轨")
+                                helpText: page.t("恢复这一轨的音量、声像和效果设置。")
+                                onClicked: resetTrack.open()
+                            }
                         }
                     }
                 }
+                UiDivider { theme: page.theme; Layout.fillWidth: true }
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true
@@ -476,6 +503,7 @@ Rectangle {
                                     FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
                                     Small {
                                         Layout.margins: 8
+                                        font.features: ({"tnum": 1})
                                         text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
                                     }
                                     Canvas {
@@ -606,6 +634,7 @@ Rectangle {
                                     }
                                     Small {
                                         Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+                                        font.features: ({"tnum": 1})
                                         text: decayGraph.points.length
                                             ? page.t("混响尾音 · 0 至 −60 dB") + " · " + decayGraph.points[decayGraph.points.length - 1].seconds.toFixed(2) + " s"
                                             : page.t("提高干湿比后，这里会显示当前轨混响的实测衰减。")
@@ -627,6 +656,7 @@ Rectangle {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Button {
+                                        leadingGlyph: "align_tracks"
                                         text: page.t("自动对齐")
                                         enabled: page.selectedId !== "instrumental" && !!page.selected.path
                                         onClicked: page.controller.alignStudioTrack(page.selectedId)
@@ -662,14 +692,20 @@ Rectangle {
         UiDivider { theme: page.theme; Layout.fillWidth: true }
         Rectangle {
             objectName: "mixdownFooter"
-            Layout.fillWidth: true; Layout.preferredHeight: 40
-            color: page.theme.bgSurface
+            Layout.fillWidth: true; Layout.preferredHeight: 44
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                height: 1; color: page.theme.glassSpecular
+            }
             RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
-                spacing: 5
+                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                spacing: 6
                 Tool {
                     objectName: "mixdownPlayPause"
                     glyph: page.view.playing ? "pause" : "play"; text: page.t("播放 / 暂停")
+                    selected: page.view.playing
                     helpText: page.withKey("播放 / 暂停", "mix_play", ["Space"])
                     Accessible.name: page.view.playing ? page.t("暂停") : page.t("播放")
                     enabled: page.view.canPlay
@@ -677,6 +713,7 @@ Rectangle {
                 }
                 Small {
                     font.family: page.theme.monoFont
+                    font.features: ({"tnum": 1})
                     text: page.clock(page.controller.position) + " / " + page.clock(page.view.duration)
                 }
                 UiSlider {
@@ -694,6 +731,7 @@ Rectangle {
                 }
                 Tool {
                     objectName: "mixdownLoop"
+                    glyph: "loop"
                     text: page.t("循环选区"); selected: page.view.loop
                     enabled: page.view.canPlay
                     helpText: page.t("在试听范围内反复播放。")
@@ -705,12 +743,14 @@ Rectangle {
                 }
                 Tool {
                     objectName: "mixdownGlobalCompare"
+                    leadingGlyph: "headphones"
                     text: page.t("全局 A/B 对比效果"); selected: page.view.selection === "A"
                     onClicked: page.controller.toggleStudioBypass()
                 }
                 Tool {
                     objectName: "mixdownLoudnessMatch"
                     readonly property string matchState: (page.view.loudnessMatch || {}).status || ""
+                    leadingGlyph: "activity"
                     text: matchState === "measuring" ? page.t("正在匹配响度…") : page.t("响度匹配 A/B")
                     selected: matchState === "ready" || matchState === "measuring"
                     enabled: selected || page.view.canMatchLoudness
@@ -728,6 +768,7 @@ Rectangle {
                 }
                 Tool {
                     objectName: "mixdownLoudness"
+                    font.features: ({"tnum": 1})
                     text: page.t("总响度") + " " + page.valueText(page.reading.integrated_lufs, 1)
                         + " LUFS · " + page.t("真峰值") + " " + page.valueText(page.reading.true_peak_dbtp, 1) + " dBTP"
                     selected: page.hot

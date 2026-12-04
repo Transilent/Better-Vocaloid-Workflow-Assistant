@@ -146,6 +146,11 @@ Button {
         readonly property int disclosureInset: control.disclosure >= 0 ? Math.round(21 * control.theme.scale) : 0
         readonly property int textLeftInset: disclosureInset + (hasLeading && !control.stackedIcon ? leadingSize + leadingGap : 0)
         readonly property int tail: control.trailingGlyph ? 18 : 0
+        readonly property bool centeredLeadingGroup: hasLeading && !control.stackedIcon && !control.leftAligned
+            && control.disclosure < 0 && !control.detail && tail === 0
+        readonly property int centeredGroupLeft: centeredLeadingGroup
+            ? Math.max(0, Math.round((width - Math.min(width, leadingSize + leadingGap + label.implicitWidth)) / 2))
+            : disclosureInset
         implicitWidth: control.glyph.length > 0 ? iconSize
             : (hasLeading && control.stackedIcon ? Math.max(leadingSize, label.implicitWidth)
                 : Math.max(label.implicitWidth, sublabel.implicitWidth) + textLeftInset + tail)
@@ -166,7 +171,7 @@ Button {
             id: leadingIcon
             objectName: control.leadingGlyph.length > 0 ? "leadingIcon_" + control.leadingGlyph : ""
             active: parent.hasLeading
-            x: control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.disclosureInset
+            x: control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.centeredGroupLeft
             y: control.stackedIcon ? Math.round((parent.height - (parent.leadingSize + Math.round(2 * control.theme.scale) + label.implicitHeight)) / 2)
                 : Math.round((parent.height - height) / 2)
             width: parent.leadingSize
@@ -183,7 +188,8 @@ Button {
             anchors.bottom: control.stackedIcon && parent.hasLeading ? undefined
                 : (control.detail ? sublabel.top : parent.bottom)
             anchors.rightMargin: parent.tail
-            anchors.leftMargin: parent.textLeftInset
+            anchors.leftMargin: parent.centeredLeadingGroup
+                ? (parent.centeredGroupLeft + parent.leadingSize + parent.leadingGap) : parent.textLeftInset
             visible: control.glyph.length === 0
             text: control.text
             font.family: control.font.family
@@ -191,7 +197,7 @@ Button {
             font.weight: control.font.weight
             color: parent.ink
             horizontalAlignment: control.stackedIcon && parent.hasLeading ? Text.AlignHCenter
-                : (control.leftAligned ? Text.AlignLeft : Text.AlignHCenter)
+                : (control.leftAligned || parent.centeredLeadingGroup ? Text.AlignLeft : Text.AlignHCenter)
             verticalAlignment: control.detail ? Text.AlignBottom : Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
