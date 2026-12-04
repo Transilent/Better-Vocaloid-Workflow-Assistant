@@ -42,8 +42,16 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 50
+            Layout.preferredHeight: 46
             color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.centerIn: parent
                 width: Math.min(760, parent.width - 32)

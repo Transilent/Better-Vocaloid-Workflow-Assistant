@@ -1290,7 +1290,9 @@ class QuickBridge(QObject):
             return
         try:
             directory = validate_job_root(url.toLocalFile())
-            self.setPreparationField('output_directory', str(directory))
+            default_dir = output_directory().resolve()
+            override = '' if directory.resolve() == default_dir else str(directory)
+            self.setPreparationField('output_directory', override)
         except (OSError, ValueError) as exc:
             self._error(exc)
 
@@ -1308,6 +1310,7 @@ class QuickBridge(QObject):
                 raise ValueError('请选择存在的任务目录。')
             save_output_directory(path)
             self._support.set_output(str(path))
+            self.resetPreparationOutput()
             if not self._exit_when_idle:
                 self.refreshTasks()
             self.pushToast(tr('默认工程目录已更新，历史目录仍保留在登记列表中。'), 'success')
@@ -1319,6 +1322,7 @@ class QuickBridge(QObject):
         try:
             path = reset_output_directory()
             self._support.set_output(str(path))
+            self.resetPreparationOutput()
             if not self._exit_when_idle:
                 self.refreshTasks()
             self.pushToast(tr('已恢复默认工程目录；此前自定义目录中的任务仍保留可见。'), 'info')

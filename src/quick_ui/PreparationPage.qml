@@ -150,8 +150,16 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
-            color: page.theme.bgSurface
+            Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.centerIn: parent
                 width: Math.min(820, parent.width - 32)
@@ -161,12 +169,14 @@ Rectangle {
                 Action {
                     objectName: "openPreparationRecommendation"
                     enabled: !page.locked
+                    leadingGlyph: "sparkles"
                     text: page.t("推荐方案…")
                     onClicked: recommendationDialog.open()
                 }
                 Action {
                     id: presetButton
                     objectName: "preparationPresetButton"
+                    leadingGlyph: "layers"
                     trailingGlyph: "chevron_down"
                     enabled: !page.locked
                     text: page.t("准备方案")
@@ -202,20 +212,37 @@ Rectangle {
                         spacing: 9
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 67
-                            radius: page.theme.radiusMd
-                            color: mediaDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
-                            border.color: mediaDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                            Layout.preferredHeight: 74
+                            radius: page.theme.radiusLg
+                            color: mediaDrop.containsDrag ? page.theme.glassSelected
+                                : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                            border.width: mediaDrop.containsDrag ? 1.5 : 1
+                            border.color: mediaDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                            Rectangle {
+                                visible: page.theme.glassEnabled
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                                height: 1; color: page.theme.glassSpecular
+                            }
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.margins: 12
-                                spacing: 10
-                                UiIcon {
-                                    Layout.preferredWidth: 24; Layout.preferredHeight: 24
-                                    glyph: "music_note"; tint: page.theme.accent
+                                spacing: 12
+                                Rectangle {
+                                    Layout.preferredWidth: 42; Layout.preferredHeight: 42
+                                    radius: 11
+                                    color: page.theme.glassSelected
+                                    border.width: 1
+                                    border.color: page.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.25) : Qt.rgba(0.39, 0.27, 0.83, 0.18)
+                                    UiIcon {
+                                        anchors.centerIn: parent
+                                        width: 20; height: 20
+                                        glyph: "music_note"; tint: page.theme.accent
+                                    }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    spacing: 2
                                     Caption {
                                         fullText: page.draft.input_mode === "local" ? page.draft.music_path || "" : ""
                                         font.bold: true; font.pixelSize: 14; color: page.theme.text
@@ -225,6 +252,16 @@ Rectangle {
                                                 ? page.draft.music_name : page.t("拖入音频或视频")
                                     }
                                     Caption { text: page.t("可一次放入多首歌曲，也可粘贴 B 站链接。") }
+                                }
+                                Action {
+                                    visible: page.draft.input_mode === "local" && !!page.draft.music_name
+                                    enabled: !page.locked
+                                    quiet: true
+                                    glyph: "close"
+                                    padding: 0
+                                    implicitWidth: 32; implicitHeight: 32
+                                    text: page.t("清除")
+                                    onClicked: page.controller.clearMusic()
                                 }
                                 Action {
                                     objectName: "choosePreparationMusic"
@@ -289,6 +326,7 @@ Rectangle {
                             Action {
                                 visible: (page.source.downloads || []).length > 0
                                 enabled: !page.locked
+                                leadingGlyph: "refresh"
                                 selected: !!page.source.selectedDownload
                                 text: page.t("复用本地已有素材")
                                 onClicked: page.sources.selectDownload(page.source.downloads[0].job)
@@ -296,6 +334,9 @@ Rectangle {
                             Action {
                                 quiet: true
                                 enabled: !page.locked
+                                glyph: "lock"
+                                padding: 0
+                                implicitWidth: 32; implicitHeight: 32
                                 text: page.t("导入 Cookie…")
                                 onClicked: cookies.open()
                             }
@@ -764,8 +805,12 @@ Rectangle {
                             action: RowLayout {
                                 spacing: 6
                                 Action {
+                                    objectName: "resetPreparationOutputButton"
                                     visible: !!page.draft.output_directory
                                     quiet: true; enabled: !page.locked
+                                    glyph: "refresh"
+                                    padding: 0
+                                    implicitWidth: 32; implicitHeight: 32
                                     text: page.t("恢复默认")
                                     onClicked: page.controller.resetPreparationOutput()
                                 }
@@ -784,8 +829,16 @@ Rectangle {
             objectName: "preparationActionBar"
             visible: !page.busy
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(52, preparationActions.implicitHeight + 12)
-            color: page.theme.bgSurface
+            Layout.preferredHeight: Math.max(54, preparationActions.implicitHeight + 14)
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 id: preparationActions
                 anchors.centerIn: parent
@@ -811,6 +864,7 @@ Rectangle {
                     visible: page.needsComponents
                     enabled: !page.locked
                     quiet: true
+                    leadingGlyph: "nav_components"
                     text: page.t("查看所需组件")
                     onClicked: page.reviewComponents()
                 }
@@ -824,43 +878,48 @@ Rectangle {
                 }
                 Action {
                     visible: !page.done && !page.canRetryCpu && !page.needsComponents
-                    quiet: true; trailingGlyph: "external"
+                    quiet: true; glyph: "sliders"
+                    padding: 0
+                    implicitWidth: 34; implicitHeight: 34
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
                 }
                 Action {
                     visible: page.done && page.projectMode
-                    quiet: true; trailingGlyph: "arrow_right"
+                    quiet: true; leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
                     text: page.t("去虚拟歌手调音"); enabled: !page.locked
                     onClicked: page.controller.openPreparedIn("tuning")
                 }
                 Action {
                     visible: page.done
-                    quiet: true; trailingGlyph: "arrow_right"
+                    quiet: true; leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
                     text: page.t("去人声修音"); enabled: !page.locked
                     onClicked: page.controller.openPreparedIn("chorus")
                 }
                 Action {
                     visible: page.done
-                    quiet: true; trailingGlyph: "arrow_right"
+                    quiet: true; leadingGlyph: "nav_mixdown"; trailingGlyph: "arrow_right"
                     text: page.t("去混音"); enabled: !page.locked
                     onClicked: page.controller.openPreparedIn("audio_mixdown")
                 }
                 Action {
                     visible: page.done
-                    leadingGlyph: "folder"
+                    glyph: "folder"
+                    padding: 0
+                    implicitWidth: 34; implicitHeight: 34
                     text: page.t("打开目录")
                     onClicked: page.controller.openPreparationFolder()
                 }
                 Action {
                     visible: page.done && page.queue.length > 0
-                    quiet: true
+                    quiet: true; leadingGlyph: "play"
                     text: page.t("继续处理下一首")
                     onClicked: page.begin()
                 }
                 Action {
                     objectName: "retryPreparationCpu"
                     visible: page.canRetryCpu
+                    leadingGlyph: "refresh"
                     text: page.t("改用 CPU 重试")
                     helpText: page.t("继续原来的歌曲，从未完成的步骤改用 CPU，保留已完成的文件。")
                     onClicked: page.controller.retryPreparation(true)

@@ -137,8 +137,16 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 44
-            color: page.theme.bgSurface
+            Layout.fillWidth: true; Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
                 spacing: 7

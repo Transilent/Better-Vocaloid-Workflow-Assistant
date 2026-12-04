@@ -313,6 +313,7 @@ class QuickSongWorkspace(QObject):
         try:
             self._set_job(None, persist=True)
             self._applied.clear()
+            self.bridge.resetPreparationOutput()
             self.apply_to_page('processing')
             return True
         except (OSError, ValueError) as error:

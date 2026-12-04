@@ -156,15 +156,19 @@ class PreparationPresetTests(unittest.TestCase):
             self.assertNotIn('private-source-token', serialized)
             self.assertNotIn('private lyric text', serialized)
             self.assertNotIn('current.wav', serialized)
-            self.assertEqual(saved['quick_preparation']['output_directory'], 'C:/private/output')
+            self.assertEqual(saved['quick_preparation']['output_directory'], '')
 
+            # Simulate a legacy ui-state.json carrying a stale per-run output override:
+            # restore_draft_settings must automatically revert it to Settings default ('').
+            saved['quick_preparation']['output_directory'] = 'C:/stale/old-vwa/jobs'
+            (root / 'cache/ui-state.json').write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
             restored = preparation.restore_draft_settings(preparation.PreparationDraft())
         self.assertEqual(restored.view['dml_adapter'], 2)
         self.assertEqual(restored.view['cpu_threads'], 8)
         self.assertTrue(restored.view['advanced_expanded'])
         self.assertEqual(restored.view['language'], 'ja')
         self.assertEqual(restored.view['target'], 'subtitles')
-        self.assertEqual(restored.view['output_directory'], 'C:/private/output')
+        self.assertEqual(restored.view['output_directory'], '')
         self.assertEqual(restored.view['input_mode'], 'bilibili')
         self.assertEqual(restored.music_path, '')
         self.assertEqual(restored.view['source'], '')
