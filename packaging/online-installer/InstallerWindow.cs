@@ -107,7 +107,7 @@ namespace VwaOnlineInstaller
 
         public InstallerWindow(
             string pinnedVersion, string manifestBase,
-            string initialTab = "install", string migSource = "", string migTarget = "")
+            string initialTab = "install", string migSource = "", string migTarget = "", string initialInstallDir = "")
         {
             _pinnedVersion = pinnedVersion ?? "";
             _manifestBase = manifestBase ?? "";
@@ -121,6 +121,8 @@ namespace VwaOnlineInstaller
             FontSize = 13;
 
             BuildUi(migSource, migTarget);
+            if (!string.IsNullOrEmpty(initialInstallDir) && _txtTargetDir != null)
+                _txtTargetDir.Text = initialInstallDir;
             ApplyTheme();
             ApplyLanguage();
             UpdateVariantCards();

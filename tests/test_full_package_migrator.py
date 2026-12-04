@@ -482,5 +482,43 @@ class CoreFullUpdateTests(unittest.TestCase):
             smoke.assert_not_called()
         self.assertFalse(self.target.exists())
 
+    def test_in_place_zero_copy_upgrade_and_rollback(self):
+        (self.old / 'stale_v3.bin').write_bytes(b'old-runtime-junk')
+        migrator.write_handoff(self.old, self.version)
+
+        # 1. If an error occurs mid-move, rollback MUST restore every moved folder/file back to self.old intact!
+        real_rename = migrator.os.rename
+        calls = {'n': 0}
+
+        def fail_second_rename(src, dst):
+            calls['n'] += 1
+            if calls['n'] == 2:
+                raise OSError('simulated mid-move I/O error')
+            return real_rename(src, dst)
+
+        with patch.object(migrator, '_core_smoke'), patch.object(migrator.os, 'rename', side_effect=fail_second_rename):
+            with self.assertRaisesRegex(OSError, 'simulated mid-move I/O error'):
+                self.run_core(in_place=True)
+        # Old installation and user data must still be completely intact after rollback
+        self.assertEqual((self.old / 'jobs/test.dat').read_bytes(), b'user data')
+        self.assertEqual((self.old / migrator.QWEN_WEIGHT_FILES[0]).read_bytes(), b'user data')
+        self.assertEqual((self.old / 'stale_v3.bin').read_bytes(), b'old-runtime-junk')
+        self.assertEqual(json.loads((self.old / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0-beta.1')
+
+        # 2. Successful zero-copy in-place overwrite upgrade!
+        with patch.object(migrator, '_core_smoke'):
+            receipt = self.run_core(in_place=True)
+        self.assertEqual(receipt['mode'], 'in_place_move')
+        self.assertEqual(receipt['target_root'], str(self.old))
+        self.assertTrue(receipt['startup_verified'])
+        self.assertEqual(json.loads((self.old / 'version.json').read_text(encoding='utf-8'))['version'], self.version)
+        self.assertFalse((self.old / 'stale_v3.bin').exists())
+        self.assertEqual((self.old / 'jobs/test.dat').read_bytes(), b'user data')
+        self.assertEqual((self.old / migrator.QWEN_WEIGHT_FILES[0]).read_bytes(), b'user data')
+        self.assertEqual(json.loads((self.old / 'config.json').read_text(encoding='utf-8'))['output'],
+                         str(self.old / 'jobs'))
+        self.assertEqual(list(self.root.glob('.vwa-upgrade-cache-*')), [])
+        self.assertEqual(list(self.root.glob('.vwa-inplace-*')), [])
+
 if __name__ == '__main__':
     unittest.main()

@@ -550,7 +550,7 @@ class OnlineInstallerTests(unittest.TestCase):
     def test_07_single_slow_route_completes_without_slow_abort(self):
         payload = bytes(range(256)) * 64
         pin = _sha256(payload)
-        with serve(payload) as (port, requests), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with serve(payload) as (port, requests), tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             target = Path(temp) / 'single_slow.bin'
             result = self.run_harness('download', target, len(payload), pin, f'http://127.0.0.1:{port}/slow')
             self.assertEqual(result.returncode, 0, (result.stderr, requests))
@@ -558,6 +558,84 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertEqual(outcome['routes'], ['/slow'])
             self.assertEqual(outcome['demoted'], [])
             self.assertEqual(target.read_bytes(), payload)
+
+    def test_08_zero_copy_in_place_upgrade_and_rollback(self):
+        if os.name != 'nt' or not self.exe_path:
+            self.skipTest('Windows .NET 4.8 csc.exe required')
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            target_dir = base / 'VWA-Live'
+            # Seed existing 3.0.0 installation with user jobs, presets, optional models, Qwen weight & obsolete file
+            (target_dir / 'jobs/song_keep').mkdir(parents=True)
+            (target_dir / 'jobs/song_keep/vocal.wav').write_bytes(b'RIFF-user-audio')
+            (target_dir / 'user-presets').mkdir(parents=True)
+            (target_dir / 'user-presets/custom.json').write_text('{"id":"p1"}', encoding='utf-8')
+            (target_dir / 'dependencies/optional/bs-roformer').mkdir(parents=True)
+            (target_dir / 'dependencies/optional/bs-roformer/model.bin').write_bytes(b'roformer-weights')
+            qwen_rel = 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/qwen3_asr_llm.f16.gguf'
+            (target_dir / qwen_rel).parent.mkdir(parents=True)
+            (target_dir / qwen_rel).write_bytes(b'old-user-qwen')
+            (target_dir / 'obsolete_v3_file.dll').write_bytes(b'stale-v3-binary')
+            (target_dir / 'version.json').write_text(json.dumps({'version': '3.0.0'}), encoding='utf-8')
+            (target_dir / 'config.json').write_text(json.dumps({
+                'python': str(target_dir / 'old-python.exe'),
+                'theme': 'light',
+                'user_pref': 'keep_me',
+            }), encoding='utf-8')
+
+            # Build split v4.0.0 JPN upgrade package (no Qwen bundled -> must move user's existing Qwen weight!)
+            jpn_zip = base / 'VWA-Windows-x64-JPN.zip'
+            jpn_bytes = _make_portable_zip(jpn_zip, version='4.0.0', include_qwen=False, pad_bytes=32000)
+            mid = len(jpn_bytes) // 2
+            p1, p2 = jpn_bytes[:mid], jpn_bytes[mid:]
+            meta = {
+                'version': '4.0.0',
+                'portable_variants': {
+                    'jpn': {
+                        'variant': 'jpn',
+                        'version': '4.0.0',
+                        'archive': {'name': 'VWA-Windows-x64-JPN.zip', 'bytes': len(jpn_bytes), 'sha256': _sha256(jpn_bytes)},
+                        'parts': [
+                            {'name': 'VWA-Windows-x64-JPN.zip.001', 'bytes': len(p1), 'sha256': _sha256(p1)},
+                            {'name': 'VWA-Windows-x64-JPN.zip.002', 'bytes': len(p2), 'sha256': _sha256(p2)},
+                        ],
+                    }
+                },
+            }
+            srv, url, _stats = _start_range_server({
+                'release-assets.json': json.dumps(meta).encode('utf-8'),
+                'VWA-Windows-x64-JPN.zip.001': p1,
+                'VWA-Windows-x64-JPN.zip.002': p2,
+            })
+            try:
+                res = subprocess.run(
+                    [
+                        str(self.exe_path), '--headless', '--version', '4.0.0', '--variant', 'jpn',
+                        '--manifest-base', url, '--target-dir', str(target_dir),
+                        '--no-shortcuts', '--no-launch',
+                    ],
+                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=90,
+                )
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            self.assertEqual(res.returncode, 0, f'In-place upgrade failed:\n{res.stdout}\n{res.stderr}')
+            self.assertEqual(json.loads((target_dir / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0')
+            self.assertFalse((target_dir / 'obsolete_v3_file.dll').exists())
+            self.assertEqual((target_dir / 'jobs/song_keep/vocal.wav').read_bytes(), b'RIFF-user-audio')
+            self.assertEqual((target_dir / 'user-presets/custom.json').read_text(encoding='utf-8'), '{"id":"p1"}')
+            self.assertEqual((target_dir / 'dependencies/optional/bs-roformer/model.bin').read_bytes(), b'roformer-weights')
+            self.assertEqual((target_dir / qwen_rel).read_bytes(), b'old-user-qwen')
+            merged_cfg = json.loads((target_dir / 'config.json').read_text(encoding='utf-8'))
+            self.assertEqual(merged_cfg['theme'], 'light')
+            self.assertEqual(merged_cfg['user_pref'], 'keep_me')
+            self.assertEqual(merged_cfg['python'], '@/dependencies/vocal2midi/python/python.exe')
+            receipt = json.loads((target_dir / 'cache/updates/migration-receipt.json').read_text(encoding='utf-8'))
+            self.assertEqual(receipt['mode'], 'in_place_move')
+            # Verify installer cache and .old backup directories were completely cleaned up
+            self.assertFalse((base / '.vwa-installer-cache').exists())
+            self.assertEqual(list(base.glob('VWA-Live.old-*')), [])
 
 
 if __name__ == '__main__':

@@ -42,6 +42,25 @@ namespace VwaOnlineInstaller
 
         public static string DefaultInstallDir()
         {
+            // Prefer previously registered VWA InstallLocation when present so VWA-Setup defaults to zero-copy in-place upgrade
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA"))
+                {
+                    if (key != null)
+                    {
+                        string existing = key.GetValue("InstallLocation") as string;
+                        if (!string.IsNullOrEmpty(existing))
+                        {
+                            string norm = existing.Trim();
+                            if (Directory.Exists(norm) && (File.Exists(Path.Combine(norm, MigrationRules.VersionFile))
+                                || File.Exists(Path.Combine(norm, "VWA.exe"))))
+                                return norm;
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return Path.Combine(local, "VWA");
         }

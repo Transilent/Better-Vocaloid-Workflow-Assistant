@@ -327,6 +327,35 @@ class DataMigratorTests(unittest.TestCase):
             self.assertIn('models=0', r3.stdout)
             self.assertFalse((skip_core / 'dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx').exists())
 
+    def test_05_move_with_cleanup_old_app_preserves_private_files(self):
+        if os.name != 'nt' or not self.exe_path:
+            self.skipTest('Windows .NET 4.8 csc.exe required')
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            old_dir = base / 'VWA-Old'
+            new_dir = base / 'VWA-New'
+            (old_dir / 'src').mkdir(parents=True)
+            (old_dir / 'src/old_code.py').write_text('pass\n', encoding='utf-8')
+            (old_dir / 'VWA.exe').write_bytes(b'old-exe')
+            (old_dir / 'version.json').write_text(json.dumps({'version': '3.0.0'}), encoding='utf-8')
+            (old_dir / 'jobs/s1').mkdir(parents=True)
+            (old_dir / 'jobs/s1/a.wav').write_bytes(b'audio')
+            (old_dir / 'my_private_notes.txt').write_text('do not delete me', encoding='utf-8')
+            _seed_new_install(new_dir, '4.0.0')
+
+            res = subprocess.run(
+                [str(self.exe_path), '--headless', '--source', str(old_dir), '--target', str(new_dir),
+                 '--mode', 'move', '--cleanup-old-app', '--no-launch'],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
+            )
+            self.assertEqual(res.returncode, 0, f'Move+cleanup failed:\n{res.stdout}\n{res.stderr}')
+            self.assertEqual((new_dir / 'jobs/s1/a.wav').read_bytes(), b'audio')
+            self.assertFalse((old_dir / 'VWA.exe').exists())
+            self.assertFalse((old_dir / 'src').exists())
+            self.assertFalse((old_dir / 'jobs').exists())
+            # Unrelated private file in old_dir MUST remain untouched!
+            self.assertEqual((old_dir / 'my_private_notes.txt').read_text(encoding='utf-8'), 'do not delete me')
+
 
 if __name__ == '__main__':
     unittest.main()

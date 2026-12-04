@@ -41,6 +41,7 @@ namespace VwaOnlineInstaller
         public string SourceDir = "";
         public string TargetDir = "";
         public bool MoveMode;
+        public bool CleanupOldApp;
         public bool IncludeConfig = true;
         public bool IncludeJobs = true;
         public bool IncludePresets = true;
@@ -71,6 +72,7 @@ namespace VwaOnlineInstaller
         public int StateFilesMigrated;
         public int BaseModelFilesTransferred;
         public int QwenWeightsTransferred;
+        public bool CleanedOldApp;
         public List<string> MissingV4DeltaModels = new List<string>();
         public string ReceiptPath = "";
     }
@@ -351,16 +353,368 @@ namespace VwaOnlineInstaller
             return false;
         }
 
+        internal sealed class MoveRecord
+        {
+            public string SourcePath;
+            public string TargetPath;
+            public bool IsDirectory;
+        }
+
+        internal sealed class UpgradeMoveJournal
+        {
+            public readonly List<MoveRecord> Records = new List<MoveRecord>();
+
+            public void Record(string src, string dst, bool isDirectory)
+            {
+                Records.Add(new MoveRecord { SourcePath = src, TargetPath = dst, IsDirectory = isDirectory });
+            }
+
+            public void Rollback()
+            {
+                for (int i = Records.Count - 1; i >= 0; i--)
+                {
+                    MoveRecord rec = Records[i];
+                    try
+                    {
+                        string srcLong = LongPath(rec.SourcePath);
+                        string dstLong = LongPath(rec.TargetPath);
+                        if (rec.IsDirectory)
+                        {
+                            if (Directory.Exists(dstLong) && !Directory.Exists(srcLong))
+                            {
+                                string parent = Path.GetDirectoryName(rec.SourcePath);
+                                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                                Directory.Move(dstLong, srcLong);
+                            }
+                        }
+                        else
+                        {
+                            if (File.Exists(dstLong) && !File.Exists(srcLong))
+                            {
+                                string parent = Path.GetDirectoryName(rec.SourcePath);
+                                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                                File.Move(dstLong, srcLong);
+                            }
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        public static bool IsReparsePoint(string path)
+        {
+            try
+            {
+                string longP = LongPath(path);
+                if (!File.Exists(longP) && !Directory.Exists(longP)) return false;
+                return (File.GetAttributes(longP) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch (Exception) { return false; }
+        }
+
         /// <summary>
-        /// Unified non-destructive user-data & model migration used by online in-place upgrades.
-        /// Copies missing user data, base models, and Qwen weights from oldRoot into stagingRoot,
-        /// rewriting source-rooted absolute paths to finalRoot.
+        /// Safely delete a directory tree without descending into NTFS junctions/symlinks.
+        /// </summary>
+        public static void SafeDeleteTree(string dirPath)
+        {
+            try
+            {
+                string longDir = LongPath(dirPath);
+                if (!Directory.Exists(longDir)) return;
+                if (IsReparsePoint(dirPath))
+                {
+                    Directory.Delete(longDir, false);
+                    return;
+                }
+                foreach (string file in Directory.GetFiles(longDir))
+                {
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(file);
+                        if ((attrs & FileAttributes.ReadOnly) != 0)
+                            File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                        File.Delete(file);
+                    }
+                    catch (Exception) { }
+                }
+                foreach (string sub in Directory.GetDirectories(longDir))
+                {
+                    SafeDeleteTree(sub);
+                }
+                Directory.Delete(longDir, false);
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// Step 1 of zero-copy in-place upgrade: verify no VWA lock and merge small config/state JSONs
+        /// into stagingRoot while oldRoot remains 100% untouched.
+        /// </summary>
+        public static void PrepareConfigAndStateForUpgrade(string oldRoot, string stagingRoot, string finalRoot)
+        {
+            oldRoot = Path.GetFullPath(oldRoot);
+            stagingRoot = Path.GetFullPath(stagingRoot);
+            finalRoot = Path.GetFullPath(finalRoot);
+
+            if (IsFolderLockedByVwa(oldRoot))
+                throw new IOException(I18n.T("err_dir_in_use"));
+
+            MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
+            MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
+        }
+
+        /// <summary>
+        /// Step 2 of zero-copy in-place upgrade: O(1) same-drive move of user data and models from
+        /// backupRoot into targetRoot with a full rollback journal (0 bytes copied on same drive).
+        /// </summary>
+        public static MigrationResult MoveUserDataForInPlaceUpgrade(
+            string backupRoot, string targetRoot, UpgradeMoveJournal journal, CancellationToken ct)
+        {
+            backupRoot = Path.GetFullPath(backupRoot);
+            targetRoot = Path.GetFullPath(targetRoot);
+
+            var res = new MigrationResult { ConfigMerged = true };
+            var dirCounts = new Dictionary<string, int>();
+
+            foreach (string rel in MigrationRules.UserDataDirectories)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(backupRoot, rel);
+                if (!Directory.Exists(LongPath(src))) continue;
+                int moved = MoveTreeMerge(src, Path.Combine(targetRoot, rel), journal, ct);
+                res.FilesTransferred += moved;
+                dirCounts[rel] = moved;
+            }
+
+            int baseMoved = 0;
+            foreach (string rel in BaseModelDirectories)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(backupRoot, rel);
+                if (!Directory.Exists(LongPath(src))) continue;
+                baseMoved += MoveTreeMerge(src, Path.Combine(targetRoot, rel), journal, ct);
+            }
+            res.BaseModelFilesTransferred = baseMoved;
+            res.FilesTransferred += baseMoved;
+            if (baseMoved > 0) dirCounts["base_models"] = baseMoved;
+
+            int qwenMoved = 0;
+            foreach (string rel in QwenWeightFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(backupRoot, rel);
+                string dst = Path.Combine(targetRoot, rel);
+                string srcLong = LongPath(src);
+                string dstLong = LongPath(dst);
+                if (File.Exists(srcLong) && !File.Exists(dstLong))
+                {
+                    string parent = Path.GetDirectoryName(dst);
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                    File.Move(srcLong, dstLong);
+                    journal.Record(src, dst, false);
+                    qwenMoved++;
+                }
+            }
+            res.QwenWeightsTransferred = qwenMoved;
+            res.FilesTransferred += qwenMoved;
+            if (qwenMoved > 0) dirCounts["qwen"] = qwenMoved;
+
+            foreach (string relDir in V4DeltaModelDirectories)
+            {
+                if (!DirHasAnyFile(Path.Combine(targetRoot, relDir)))
+                    res.MissingV4DeltaModels.Add(relDir);
+            }
+
+            try
+            {
+                res.ReceiptPath = WriteReceipt(backupRoot, targetRoot, "in_place_move", res, dirCounts);
+            }
+            catch (Exception) { }
+            return res;
+        }
+
+        private static int MoveTreeMerge(string srcDir, string dstDir, UpgradeMoveJournal journal, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string srcLong = LongPath(srcDir);
+            string dstLong = LongPath(dstDir);
+            if (!Directory.Exists(srcLong)) return 0;
+
+            // Fast O(1) path: target directory does not exist in the new package at all
+            // (always true for jobs/, user-presets/, publish-packages/, cache/accounts/, dependencies/optional/,
+            // and model dirs missing in Core). Moves whole tree in 1 NTFS metadata op with 0 extra disk space!
+            if (!Directory.Exists(dstLong))
+            {
+                string parent = Path.GetDirectoryName(dstDir);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                Directory.Move(srcLong, dstLong);
+                journal.Record(srcDir, dstDir, true);
+                return 1;
+            }
+
+            // Do not descend into NTFS junctions/symlinks when merging into an existing directory
+            if (IsReparsePoint(srcDir)) return 0;
+
+            int moved = 0;
+            foreach (string file in Directory.GetFiles(srcLong))
+            {
+                ct.ThrowIfCancellationRequested();
+                string fname = Path.GetFileName(file);
+                string srcFile = Path.Combine(srcDir, fname);
+                string dstFile = Path.Combine(dstDir, fname);
+                string dstFileLong = LongPath(dstFile);
+                if (!File.Exists(dstFileLong))
+                {
+                    File.Move(LongPath(srcFile), dstFileLong);
+                    journal.Record(srcFile, dstFile, false);
+                    moved++;
+                }
+            }
+            foreach (string sub in Directory.GetDirectories(srcLong))
+            {
+                string subName = Path.GetFileName(sub);
+                moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct);
+            }
+            return moved;
+        }
+
+        /// <summary>
+        /// Safely remove only known obsolete VWA application/runtime files from oldRoot after a Move migration,
+        /// preserving any unmoved user data or unknown custom files, and removing oldRoot only if completely empty.
+        /// </summary>
+        public static bool CleanupOldAppBody(string oldRoot)
+        {
+            string root = Path.GetFullPath(oldRoot);
+            if (!Directory.Exists(LongPath(root)) || IsFolderLockedByVwa(root)) return false;
+
+            string[] appDirs = {
+                "src", "runtime", "assets", "components", "tools", "packaging", "docs", "__pycache__",
+                "dependencies\\vocal2midi\\python", "dependencies\\ffmpeg", "cache\\updates"
+            };
+            foreach (string rel in appDirs)
+            {
+                string full = Path.Combine(root, rel);
+                if (Directory.Exists(LongPath(full)) && !IsReparsePoint(full))
+                    SafeDeleteTree(full);
+            }
+
+            string[] appFiles = {
+                "VWA.exe", "BVWA.exe", "version.json", "release-inventory.json",
+                "config.example.json", "dependencies\\manifest.json",
+                "cache\\VWA.lock", "cache\\BVWA.lock", "launch.py"
+            };
+            foreach (string rel in appFiles)
+            {
+                string full = Path.Combine(root, rel);
+                try { if (File.Exists(LongPath(full))) File.Delete(LongPath(full)); }
+                catch (Exception) { }
+            }
+
+            // Prune now-empty directories left behind by Move mode (never deletes non-empty user folders)
+            PruneEmptyDirectories(root);
+            try
+            {
+                if (Directory.Exists(LongPath(root)) && Directory.GetFileSystemEntries(LongPath(root)).Length == 0)
+                    Directory.Delete(LongPath(root), false);
+            }
+            catch (Exception) { }
+            return true;
+        }
+
+        private static void PruneEmptyDirectories(string dirPath)
+        {
+            try
+            {
+                string longDir = LongPath(dirPath);
+                if (!Directory.Exists(longDir) || IsReparsePoint(dirPath)) return;
+                foreach (string sub in Directory.GetDirectories(longDir))
+                {
+                    if (IsReparsePoint(sub)) continue;
+                    PruneEmptyDirectories(sub);
+                    try
+                    {
+                        if (Directory.GetFileSystemEntries(sub).Length == 0)
+                            Directory.Delete(sub, false);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// Unified upgrade entry point used by online in-place upgrades.
+        /// When oldRoot == finalRoot on the same drive as stagingRoot, performs an O(1) zero-copy
+        /// transactional swap + move with full LIFO rollback (0 bytes duplicate space for jobs/models).
+        /// Otherwise falls back to non-destructive copy into stagingRoot.
         /// </summary>
         public static void MigrateForUpgrade(string oldRoot, string stagingRoot, string finalRoot, CancellationToken ct)
         {
             oldRoot = Path.GetFullPath(oldRoot);
             stagingRoot = Path.GetFullPath(stagingRoot);
             finalRoot = Path.GetFullPath(finalRoot);
+
+            if (string.Equals(oldRoot, finalRoot, StringComparison.OrdinalIgnoreCase)
+                && WindowsIntegration.IsSameDrive(oldRoot, stagingRoot))
+            {
+                // 1. Validate no running lock & merge small config/state JSONs into stagingRoot while oldRoot is untouched.
+                PrepareConfigAndStateForUpgrade(oldRoot, stagingRoot, finalRoot);
+
+                // 2. Atomically move existing oldRoot -> backupDir, then stagingRoot -> finalRoot (O(1) on same drive).
+                string backupDir = oldRoot.TrimEnd('\\') + ".old-" + Process.GetCurrentProcess().Id;
+                if (Directory.Exists(LongPath(backupDir))) SafeDeleteTree(backupDir);
+                try
+                {
+                    Directory.Move(LongPath(oldRoot), LongPath(backupDir));
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException(I18n.T("err_dir_in_use"), ex);
+                }
+                try
+                {
+                    Directory.Move(LongPath(stagingRoot), LongPath(finalRoot));
+                }
+                catch (Exception)
+                {
+                    try
+                    {
+                        if (!Directory.Exists(LongPath(oldRoot)) && Directory.Exists(LongPath(backupDir)))
+                            Directory.Move(LongPath(backupDir), LongPath(oldRoot));
+                    }
+                    catch (Exception) { }
+                    throw;
+                }
+
+                // 3. Zero-copy move user data & models from backupDir -> finalRoot with complete LIFO rollback on any failure.
+                var journal = new UpgradeMoveJournal();
+                try
+                {
+                    MoveUserDataForInPlaceUpgrade(backupDir, finalRoot, journal, ct);
+                }
+                catch (Exception)
+                {
+                    journal.Rollback();
+                    try
+                    {
+                        if (Directory.Exists(LongPath(finalRoot)) && !Directory.Exists(LongPath(stagingRoot)))
+                            Directory.Move(LongPath(finalRoot), LongPath(stagingRoot));
+                    }
+                    catch (Exception) { }
+                    try
+                    {
+                        if (!Directory.Exists(LongPath(oldRoot)) && Directory.Exists(LongPath(backupDir)))
+                            Directory.Move(LongPath(backupDir), LongPath(oldRoot));
+                    }
+                    catch (Exception) { }
+                    throw;
+                }
+
+                // 4. Delete obsolete old runtime/app files now that all user data & models live in finalRoot.
+                SafeDeleteTree(backupDir);
+                return;
+            }
 
             if (IsFolderLockedByVwa(oldRoot))
                 throw new IOException(I18n.T("err_dir_in_use"));
@@ -622,6 +976,12 @@ namespace VwaOnlineInstaller
                 {
                     if (!DirHasAnyFile(Path.Combine(newRoot, relDir)))
                         result.MissingV4DeltaModels.Add(relDir);
+                }
+
+                // Optional post-move cleanup of obsolete old app body (preserves any unmoved user files)
+                if (opts.MoveMode && opts.CleanupOldApp)
+                {
+                    result.CleanedOldApp = CleanupOldAppBody(oldRoot);
                 }
 
                 // Step 3: Write migration-receipt.json in target cache/updates/

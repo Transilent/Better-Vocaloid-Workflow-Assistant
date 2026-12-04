@@ -28,6 +28,8 @@ namespace VwaOnlineInstaller
         private TextBox _txtMigOldDir, _txtMigNewDir;
         private Button _btnMigBrowseOld, _btnMigBrowseNew, _btnMigSwap;
         private RadioButton _radMigCopy, _radMigMove;
+        private CheckBox _chkMigCleanupOldApp;
+        private bool _migModeUserChosen;
         private readonly Dictionary<string, CheckBox> _migChecks = new Dictionary<string, CheckBox>();
         private readonly Dictionary<string, TextBlock> _migMetas = new Dictionary<string, TextBlock>();
 
@@ -116,10 +118,14 @@ namespace VwaOnlineInstaller
 
             _lblMigStepMode = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 11, 0, 6) };
             iStack.Children.Add(_lblMigStepMode);
-            _radMigCopy = new RadioButton { GroupName = "MigTransferMode", IsChecked = true, Margin = new Thickness(0, 2, 0, 4) };
-            _radMigMove = new RadioButton { GroupName = "MigTransferMode", IsChecked = false, Margin = new Thickness(0, 2, 0, 0) };
-            iStack.Children.Add(_radMigCopy);
+            _radMigMove = new RadioButton { GroupName = "MigTransferMode", IsChecked = true, Margin = new Thickness(0, 2, 0, 4) };
+            _radMigCopy = new RadioButton { GroupName = "MigTransferMode", IsChecked = false, Margin = new Thickness(0, 2, 0, 4) };
+            _chkMigCleanupOldApp = new CheckBox { IsChecked = false, Margin = new Thickness(22, 2, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
+            _radMigMove.Click += delegate { _migModeUserChosen = true; _chkMigCleanupOldApp.IsEnabled = true; };
+            _radMigCopy.Click += delegate { _migModeUserChosen = true; _chkMigCleanupOldApp.IsEnabled = false; _chkMigCleanupOldApp.IsChecked = false; };
             iStack.Children.Add(_radMigMove);
+            iStack.Children.Add(_chkMigCleanupOldApp);
+            iStack.Children.Add(_radMigCopy);
             _migratePane.Children.Add(_migItemsCard);
 
             // Card 3: Progress
@@ -200,6 +206,7 @@ namespace VwaOnlineInstaller
             foreach (var kv in _migMetas) kv.Value.Foreground = _pal.Muted;
             _radMigCopy.Foreground = _pal.Text;
             _radMigMove.Foreground = _pal.Text;
+            _chkMigCleanupOldApp.Foreground = _pal.Muted;
 
             _migProgressTrack.Background = _pal.InputBg;
             _migProgressFill.Background = _migHadError ? _pal.Error : (_migDone ? _pal.Success : _pal.Accent);
@@ -223,6 +230,7 @@ namespace VwaOnlineInstaller
             _lblMigStepMode.Text = I18n.T("mig_step_mode");
             _radMigCopy.Content = I18n.T("mig_mode_copy");
             _radMigMove.Content = I18n.T("mig_mode_move");
+            _chkMigCleanupOldApp.Content = I18n.T("mig_cleanup_old_app");
             if (!_migrating && !_migDone && !_migHadError)
                 _lblMigStatus.Text = I18n.T("mig_status_ready");
         }
@@ -253,6 +261,15 @@ namespace VwaOnlineInstaller
                 ? WindowsIntegration.GetAvailableFreeSpace(MigrationEngine.NormalizeInstallPath(_txtMigNewDir.Text))
                 : -1;
             _lblMigFreeSpace.Text = free >= 0 ? I18n.F("mig_free_space", ReleaseCatalog.FormatBytes(free)) : "—";
+
+            if (!_migModeUserChosen && _migScan.SourceInfo.Exists && _migScan.TargetInfo.Exists)
+            {
+                bool sameDrive = WindowsIntegration.IsSameDrive(_txtMigOldDir.Text.Trim(), _txtMigNewDir.Text.Trim());
+                _radMigMove.IsChecked = sameDrive;
+                _radMigCopy.IsChecked = !sameDrive;
+                _chkMigCleanupOldApp.IsEnabled = sameDrive;
+                if (!sameDrive) _chkMigCleanupOldApp.IsChecked = false;
+            }
 
             foreach (string k in MigCategoryKeys)
             {
@@ -344,6 +361,7 @@ namespace VwaOnlineInstaller
             _btnMigSwap.IsEnabled = enabled;
             _radMigCopy.IsEnabled = enabled;
             _radMigMove.IsEnabled = enabled;
+            _chkMigCleanupOldApp.IsEnabled = enabled && (_radMigMove.IsChecked == true);
             foreach (var kv in _migChecks) kv.Value.IsEnabled = enabled;
         }
 
@@ -379,6 +397,7 @@ namespace VwaOnlineInstaller
                 SourceDir = _txtMigOldDir.Text.Trim(),
                 TargetDir = _txtMigNewDir.Text.Trim(),
                 MoveMode = _radMigMove.IsChecked == true,
+                CleanupOldApp = (_radMigMove.IsChecked == true) && (_chkMigCleanupOldApp.IsChecked == true),
                 IncludeConfig = _migChecks["config"].IsChecked == true,
                 IncludeJobs = _migChecks["jobs"].IsChecked == true,
                 IncludePresets = _migChecks["presets"].IsChecked == true,
