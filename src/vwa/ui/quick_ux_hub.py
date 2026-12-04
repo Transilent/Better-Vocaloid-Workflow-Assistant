@@ -22,6 +22,8 @@ _SHORTCUTS = {
     '全局': {
         'spotlight': ('搜索歌曲与操作', 'Ctrl+K'),
         'artifacts': ('显示或收起产物栏', 'Ctrl+B'),
+        'sidebar_toggle': ('折叠或展开侧边栏', 'Ctrl+\\'),
+        'focus_mode': ('专注画布模式', 'F11'),
         'help': ('查看快捷键', 'F1', 'Ctrl+/'),
         'nav_processing': ('去准备', 'Alt+1'),
         'nav_tuning': ('去虚拟歌手调音', 'Alt+2'),

@@ -48,10 +48,13 @@ ComboBox {
         }
     }
     background: Rectangle {
-        radius: combo.theme.radiusMd !== undefined ? combo.theme.radiusMd : Math.round(8 * combo.theme.scale)
-        color: !combo.enabled ? combo.theme.base : combo.hovered || combo.popup.visible ? combo.theme.hover : combo.theme.raised
+        radius: combo.theme.radiusMd !== undefined ? combo.theme.radiusMd : Math.round(9 * combo.theme.scale)
+        color: !combo.enabled ? combo.theme.base
+            : combo.hovered || combo.popup.visible ? (combo.theme.glassControlHover !== undefined ? combo.theme.glassControlHover : combo.theme.hover)
+            : (combo.theme.glassControl !== undefined ? combo.theme.glassControl : combo.theme.raised)
         border.width: combo.visualFocus || combo.popup.visible ? 2 : 1
-        border.color: combo.activeFocus || combo.popup.visible ? combo.theme.accent : combo.theme.line
+        border.color: combo.activeFocus || combo.popup.visible ? combo.theme.accent
+            : (combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line)
         Behavior on color {
             enabled: !combo.theme.reduceMotion
             ColorAnimation { duration: 90 }
@@ -63,12 +66,13 @@ ComboBox {
             anchors.top: parent.top
             anchors.leftMargin: parent.radius
             anchors.rightMargin: parent.radius
+            anchors.topMargin: 1
             height: 1
-            color: combo.theme.highlightTop || "transparent"
+            color: combo.theme.glassSpecular !== undefined ? combo.theme.glassSpecular : (combo.theme.highlightTop || "transparent")
         }
     }
     popup: Popup {
-        y: combo.height + 4
+        y: combo.height + 5
         width: combo.width
         implicitHeight: Math.min(contentItem.implicitHeight + Math.round(10 * combo.theme.scale), Math.round(256 * combo.theme.scale))
         padding: Math.round(4 * combo.theme.scale)
@@ -80,17 +84,29 @@ ComboBox {
             ScrollIndicator.vertical: ScrollIndicator {}
         }
         background: Rectangle {
-            color: combo.theme.surface
-            border.color: combo.theme.line
-            radius: combo.theme.radiusMd !== undefined ? combo.theme.radiusMd : Math.round(8 * combo.theme.scale)
+            color: combo.theme.glassElevated !== undefined ? combo.theme.glassElevated : combo.theme.surface
+            border.width: 1
+            border.color: combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line
+            radius: combo.theme.radiusLg !== undefined ? combo.theme.radiusLg : Math.round(11 * combo.theme.scale)
+            Rectangle {
+                z: -1
+                anchors.fill: parent
+                anchors.leftMargin: -1
+                anchors.rightMargin: -1
+                anchors.topMargin: 1
+                anchors.bottomMargin: -4
+                radius: parent.radius + 1
+                color: combo.theme.glassShadow !== undefined ? combo.theme.glassShadow : "transparent"
+            }
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.leftMargin: parent.radius
                 anchors.rightMargin: parent.radius
+                anchors.topMargin: 1
                 height: 1
-                color: combo.theme.highlightTop || "transparent"
+                color: combo.theme.glassSpecular !== undefined ? combo.theme.glassSpecular : (combo.theme.highlightTop || "transparent")
             }
         }
     }

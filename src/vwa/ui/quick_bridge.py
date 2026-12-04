@@ -911,6 +911,54 @@ class QuickBridge(QObject):
         if panel is not None and panel._intent:
             panel.togglePlay()
 
+    @Slot(result='QVariantMap')
+    def backgroundPlaybackState(self):
+        """Return lightweight on-demand playback telemetry for the floating mini transport."""
+        song_title = str((self._songs.current or {}).get('title') or '').strip()
+        mix = self.loaded_panel('mixdown')
+        if mix is not None and mix.view.get('playing'):
+            pos_ms = max(0, int(mix.position or 0))
+            dur_ms = max(0, int(mix._state.duration or mix.view.get('duration') or 0))
+            return {
+                'active': True,
+                'kind': 'mixdown',
+                'title': song_title,
+                'positionSec': pos_ms / 1000.0,
+                'durationSec': dur_ms / 1000.0,
+                'fraction': min(1.0, max(0.0, pos_ms / dur_ms)) if dur_ms > 0 else 0.0,
+            }
+        chorus = self.loaded_panel('chorus')
+        if chorus is not None and chorus._intent:
+            pos_s = max(0.0, float(chorus.position or 0.0))
+            proj = getattr(chorus, 'project', None)
+            dur_s = max(0.0, float(getattr(proj, 'end', 0.0) or 0.0))
+            return {
+                'active': True,
+                'kind': 'chorus',
+                'title': song_title,
+                'positionSec': pos_s,
+                'durationSec': dur_s,
+                'fraction': min(1.0, max(0.0, pos_s / dur_s)) if dur_s > 0 else 0.0,
+            }
+        return {'active': False, 'kind': '', 'title': song_title, 'positionSec': 0.0, 'durationSec': 0.0, 'fraction': 0.0}
+
+    @Slot(float)
+    def seekBackgroundPlayback(self, fraction):
+        """Seek active background playback (mixdown or chorus) to a normalized [0, 1] fraction."""
+        frac = min(1.0, max(0.0, float(fraction)))
+        mix = self.loaded_panel('mixdown')
+        if mix is not None and mix.view.get('playing'):
+            dur_ms = max(0, int(mix._state.duration or mix.view.get('duration') or 0))
+            if dur_ms > 0 and hasattr(mix, 'seek'):
+                mix.seek(int(round(frac * dur_ms)))
+            return
+        chorus = self.loaded_panel('chorus')
+        if chorus is not None and chorus._intent:
+            proj = getattr(chorus, 'project', None)
+            dur_s = max(0.0, float(getattr(proj, 'end', 0.0) or 0.0))
+            if dur_s > 0 and hasattr(chorus, 'seek'):
+                chorus.seek(frac * dur_s)
+
     def restore_song_preparation(self, project):
         from vwa.preparation.preparation_commands import PreparationDraft
         saved = self._legacy_workflow
@@ -1242,7 +1290,9 @@ class QuickBridge(QObject):
             return
         try:
             directory = validate_job_root(url.toLocalFile())
-            self.setPreparationField('output_directory', str(directory))
+            default_dir = output_directory().resolve()
+            override = '' if directory.resolve() == default_dir else str(directory)
+            self.setPreparationField('output_directory', override)
         except (OSError, ValueError) as exc:
             self._error(exc)
 
@@ -1260,6 +1310,7 @@ class QuickBridge(QObject):
                 raise ValueError('请选择存在的任务目录。')
             save_output_directory(path)
             self._support.set_output(str(path))
+            self.resetPreparationOutput()
             if not self._exit_when_idle:
                 self.refreshTasks()
             self.pushToast(tr('默认工程目录已更新，历史目录仍保留在登记列表中。'), 'success')
@@ -1271,6 +1322,7 @@ class QuickBridge(QObject):
         try:
             path = reset_output_directory()
             self._support.set_output(str(path))
+            self.resetPreparationOutput()
             if not self._exit_when_idle:
                 self.refreshTasks()
             self.pushToast(tr('已恢复默认工程目录；此前自定义目录中的任务仍保留可见。'), 'info')

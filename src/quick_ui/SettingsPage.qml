@@ -42,8 +42,16 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 48
-            color: page.theme.bgSurface
+            Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.centerIn: parent
                 width: Math.min(760, parent.width - 32)
@@ -71,7 +79,7 @@ Rectangle {
             contentWidth: width
             contentHeight: pane.height + 40
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: UiScrollBar { theme: page.theme }
             Loader {
                 id: pane
                 y: 20
@@ -153,6 +161,7 @@ Rectangle {
                     detail: page.t("按工作区查看键位，或录制自己习惯的组合。")
                     action: Action {
                         objectName: "settingsShortcutButton"
+                        leadingGlyph: "sliders"
                         text: page.t("管理快捷键")
                         onClicked: shortcutSettings.open()
                     }
@@ -162,6 +171,7 @@ Rectangle {
                     detail: page.t("管理准备方案、唱腔风格和混音预设。")
                     action: Action {
                         objectName: "settingsPresetLibraryButton"
+                        leadingGlyph: "layers"
                         text: page.t("打开预设库")
                         onClicked: presetLibrary.open()
                     }
@@ -302,10 +312,10 @@ Rectangle {
                     helpText: detail
                     detail: String(page.settings.output_directory || "")
                     action: RowLayout {
-                        implicitWidth: 310
-                        Action { text: page.t("更改目录…"); onClicked: outputDialog.open() }
-                        Action { text: page.t("恢复默认"); quiet: true; onClicked: page.controller.resetOutputDirectory() }
-                        Action { text: page.t("打开目录"); onClicked: page.controller.openOutputDirectory() }
+                        spacing: 6
+                        Action { leadingGlyph: "folder"; text: page.t("更改目录…"); onClicked: outputDialog.open() }
+                        Action { glyph: "refresh"; quiet: true; text: page.t("恢复默认"); helpText: page.t("恢复默认"); onClicked: page.controller.resetOutputDirectory() }
+                        Action { glyph: "external"; quiet: true; text: page.t("打开目录"); helpText: page.t("打开目录"); onClicked: page.controller.openOutputDirectory() }
                     }
                 }
                 Setting {
@@ -337,8 +347,9 @@ Rectangle {
                             }
                             Action {
                                 visible: !!rootRow.modelData.removable
-                                quiet: true
+                                quiet: true; glyph: "close"
                                 text: page.t("移除登记")
+                                helpText: page.t("移除登记")
                                 onClicked: page.controller.unregisterJobRoot(rootRow.modelData.raw)
                             }
                         }
@@ -350,9 +361,9 @@ Rectangle {
                         ? page.t("可清理 {0} 项").replace("{0}", page.disposable.length)
                         : page.t("统计后可清理可重新生成的文件。")
                     action: RowLayout {
-                        implicitWidth: 265
-                        Action { text: page.t("重新统计"); enabled: !page.storage.busy; onClicked: page.controller.refreshStorage() }
-                        Action { text: page.t("一键清理临时缓存"); enabled: !page.storage.busy && page.disposable.length > 0; onClicked: cleanDialog.open() }
+                        spacing: 6
+                        Action { glyph: "refresh"; quiet: true; text: page.t("重新统计"); helpText: page.t("重新统计"); enabled: !page.storage.busy; onClicked: page.controller.refreshStorage() }
+                        Action { leadingGlyph: "eraser"; text: page.t("一键清理临时缓存"); enabled: !page.storage.busy && page.disposable.length > 0; onClicked: cleanDialog.open() }
                     }
                 }
                 Setting {
@@ -360,6 +371,7 @@ Rectangle {
                     detail: page.t("从旧目录复制歌曲和设置，保留这里已有的文件。")
                     action: Action {
                         objectName: "importLegacyFolder"
+                        leadingGlyph: "folder"
                         text: page.t("从旧版目录迁入数据…")
                         enabled: !page.storage.busy
                         onClicked: migrationFolder.open()
@@ -399,7 +411,7 @@ Rectangle {
                 Setting {
                     title: page.t("当前版本")
                     detail: page.controller.currentVersionDisplay
-                    action: Action { text: page.t("检查更新"); onClicked: page.controller.checkForUpdates() }
+                    action: Action { leadingGlyph: "refresh"; text: page.t("检查更新"); onClicked: page.controller.checkForUpdates() }
                 }
                 Setting { title: page.t("启动时自动检查更新"); action: Check { key: "check_for_updates"; Accessible.name: page.t("启动时自动检查更新") } }
                 Setting {
@@ -447,11 +459,11 @@ Rectangle {
                     readonly property bool showCancel: (page.update.update_state === "downloading"
                         || !!page.update.auto_restart_active) && !!page.update.can_cancel
                     visible: showDownload || showApply || showFullMigrate || showRelease || showCancel
-                    Action { id: download; objectName: "settingsDownloadUpdate"; primary: true; visible: updateActions.showDownload; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
-                    Action { id: applyUpdate; objectName: "settingsApplyUpdate"; primary: true; visible: updateActions.showApply; enabled: !page.controller.workBusy; text: page.t("立即重启并安装"); onClicked: page.controller.applyUpdate() }
-                    Action { id: fullMigrate; objectName: "settingsFullMigrate"; primary: true; visible: updateActions.showFullMigrate; enabled: !page.controller.workBusy; text: page.t("一键下载并自动迁移"); onClicked: page.controller.startFullMigration() }
-                    Action { id: release; objectName: "settingsOpenRelease"; visible: updateActions.showRelease; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
-                    Action { id: cancel; objectName: "settingsCancelUpdate"; visible: updateActions.showCancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
+                    Action { id: download; objectName: "settingsDownloadUpdate"; primary: true; leadingGlyph: "export_file"; visible: updateActions.showDownload; text: page.t("下载更新"); onClicked: page.controller.downloadUpdate() }
+                    Action { id: applyUpdate; objectName: "settingsApplyUpdate"; primary: true; leadingGlyph: "refresh"; visible: updateActions.showApply; enabled: !page.controller.workBusy; text: page.t("立即重启并安装"); onClicked: page.controller.applyUpdate() }
+                    Action { id: fullMigrate; objectName: "settingsFullMigrate"; primary: true; leadingGlyph: "sparkles"; visible: updateActions.showFullMigrate; enabled: !page.controller.workBusy; text: page.t("一键下载并自动迁移"); onClicked: page.controller.startFullMigration() }
+                    Action { id: release; objectName: "settingsOpenRelease"; leadingGlyph: "external"; visible: updateActions.showRelease; text: page.t("查看发布页"); onClicked: page.controller.openRelease() }
+                    Action { id: cancel; objectName: "settingsCancelUpdate"; leadingGlyph: "close"; visible: updateActions.showCancel; text: page.t("取消下载"); onClicked: page.controller.cancelUpdate() }
                 }
             }
             Group {
@@ -459,9 +471,9 @@ Rectangle {
                 Setting {
                     title: page.t("本机诊断")
                     action: RowLayout {
-                        implicitWidth: 275
-                        Action { objectName: "showLocalDiagnostics"; text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
-                        Action { text: page.t("复制环境摘要"); onClicked: { page.controller.showDiagnostics(); page.controller.copyDiagnostics() } }
+                        spacing: 6
+                        Action { objectName: "showLocalDiagnostics"; leadingGlyph: "activity"; text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
+                        Action { glyph: "copy"; quiet: true; text: page.t("复制环境摘要"); helpText: page.t("复制环境摘要"); onClicked: { page.controller.showDiagnostics(); page.controller.copyDiagnostics() } }
                     }
                 }
             }
@@ -469,14 +481,14 @@ Rectangle {
                 title: page.t("关于与交流")
                 Setting {
                     title: page.t("快速引导")
-                    action: Action { text: page.t("重新查看快速引导"); onClicked: page.workspace.showQuickGuide() }
+                    action: Action { leadingGlyph: "help_circle"; text: page.t("重新查看快速引导"); onClicked: page.workspace.showQuickGuide() }
                 }
-                Setting { title: page.t("官方交流 QQ 群"); detail: page.controller.qqGroup; action: Action { text: page.t("复制群号"); onClicked: page.controller.copyCommunity() } }
+                Setting { title: page.t("官方交流 QQ 群"); detail: page.controller.qqGroup; action: Action { leadingGlyph: "copy"; text: page.t("复制群号"); onClicked: page.controller.copyCommunity() } }
                 Setting {
                     title: page.t("项目主页与许可")
                     action: RowLayout {
-                        implicitWidth: 346
-                        Action { text: page.t("访问 GitHub 主页"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant") }
+                        spacing: 6
+                        Action { leadingGlyph: "external"; text: page.t("访问 GitHub 主页"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant") }
                         Action { text: page.t("提交问题反馈"); onClicked: page.controller.openFeedback() }
                         Action { text: page.t("开源许可"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/LICENSE") }
                     }

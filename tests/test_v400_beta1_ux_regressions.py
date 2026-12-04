@@ -228,10 +228,14 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 stack.extend(node.childItems())
 
     def _find(self, window, name: str):
+        from PySide6.QtQuick import QQuickItem
+        direct = window.findChild(QQuickItem, name)
+        if direct is not None:
+            return direct
         stack = [window.contentItem()]
         while stack:
             node = stack.pop()
-            if node is None:
+            if node is None or not hasattr(node, 'objectName'):
                 continue
             if node.objectName() == name:
                 return node

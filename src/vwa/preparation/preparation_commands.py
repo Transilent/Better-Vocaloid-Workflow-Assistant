@@ -323,7 +323,9 @@ def save_draft_settings(draft):
         'options': options,
         'input_mode': draft.view['input_mode'],
         'separator_model': draft.separator_model,
-        'output_directory': str(draft.view['output_directory'])[:4096],
+        # Per-run output override ("本次单独指定输出目录") must not stick across restarts;
+        # the persistent default lives in config.json (Settings -> Storage).
+        'output_directory': '',
         'advanced_expanded': bool(draft.view['advanced_expanded']),
     }
     save_ui_state({'quick_preparation': record,
@@ -381,9 +383,9 @@ def restore_draft_settings(draft):
         model = record.get('separator_model')
         if model in _CHOICES['separator_model']:
             restored = restored.edit('separator_model', model if _separator_model_ready(model) else default_separator_model())
-        output = record.get('output_directory', '')
-        if isinstance(output, str):
-            restored = restored.edit('output_directory', output[:4096])
+        # Always revert per-run output override back to Settings default on startup,
+        # clearing any stale path saved by earlier versions or migrations.
+        restored = restored.edit('output_directory', '')
         advanced = record.get('advanced_expanded', False)
         if type(advanced) is bool:
             restored = restored.edit('advanced_expanded', advanced)

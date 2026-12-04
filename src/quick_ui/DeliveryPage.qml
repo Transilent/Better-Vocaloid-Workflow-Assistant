@@ -77,9 +77,18 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        Item {
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
+            Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 20; anchors.rightMargin: 20
@@ -122,9 +131,17 @@ Item {
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: audioSelector.implicitHeight + 18
-                                color: audioDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
-                                border.color: audioDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
-                                radius: page.theme.radiusMd
+                                color: audioDrop.containsDrag ? page.theme.glassSelected
+                                    : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                                border.width: audioDrop.containsDrag ? 1.5 : 1
+                                border.color: audioDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                                radius: page.theme.radiusLg
+                                Rectangle {
+                                    visible: page.theme.glassEnabled
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                                    height: 1; color: page.theme.glassSpecular
+                                }
                                 MediaDrop {
                                     id: audioDrop
                                     objectName: "deliveryAudioDrop"
@@ -148,6 +165,9 @@ Item {
                                         onActivated: page.controller.pick("mix_audio_path", page.fileUrl(currentValue))
                                     }
                                     Action {
+                                        glyph: "folder"
+                                        padding: 0
+                                        implicitWidth: 34; implicitHeight: 34
                                         text: qsTr("选择本地音频…")
                                         enabled: !page.busy
                                         onClicked: audioFile.open()
@@ -158,10 +178,18 @@ Item {
                             Heading { text: qsTr("原 PV 视频") }
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 105
-                                radius: page.theme.radiusMd
-                                color: videoDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
-                                border.color: videoDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                Layout.preferredHeight: 108
+                                radius: page.theme.radiusLg
+                                color: videoDrop.containsDrag ? page.theme.glassSelected
+                                    : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                                border.width: videoDrop.containsDrag ? 1.5 : 1
+                                border.color: videoDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                                Rectangle {
+                                    visible: page.theme.glassEnabled
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                                    height: 1; color: page.theme.glassSpecular
+                                }
                                 MediaDrop {
                                     id: videoDrop
                                     anchors.fill: parent
@@ -172,7 +200,8 @@ Item {
                                     anchors.margins: 10
                                     spacing: 3
                                     Action {
-                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignHCenter
+                                        Layout.maximumWidth: parent.width
                                         quiet: true; leadingGlyph: "nav_video"
                                         text: page.hasVideo ? page.fileName(page.draft.video_path) : qsTr("拖入原视频，或点此选择")
                                         helpText: page.draft.video_path || qsTr("可从桌面或产物栏拖入原视频。")
@@ -182,13 +211,15 @@ Item {
                                     Caption {
                                         readonly property var info: page.draft.video_info || ({})
                                         Layout.alignment: Qt.AlignHCenter
+                                        font.family: info.duration ? page.theme.monoFont : page.theme.uiFont
+                                        font.features: ({"tnum": 1})
                                         text: info.duration ? (info.width && info.height ? info.width + " x " + info.height + " · " : "")
                                             + (info.fps ? info.fps + " fps · " : "") + info.duration.toFixed(1) + " s"
                                             : page.formats.join(" / ")
                                     }
                                     Action {
                                         Layout.alignment: Qt.AlignHCenter
-                                        quiet: true
+                                        quiet: true; leadingGlyph: "refresh"
                                         text: qsTr("复用准备阶段原视频")
                                         visible: !!page.draft.prepared_video
                                         enabled: !page.busy && page.draft.video_path !== page.draft.prepared_video
@@ -263,6 +294,7 @@ Item {
                                     objectName: "deliveryAdoptOffset"
                                     visible: typeof page.draft.suggested_offset_ms === "number"
                                     enabled: !page.busy
+                                    leadingGlyph: "check"
                                     text: qsTr("采用建议偏移")
                                     onClicked: page.controller.adoptOffset()
                                 }
@@ -319,13 +351,16 @@ Item {
                                     onClicked: page.draft.job ? page.controller.export("") : outputFile.open()
                                 }
                                 Action {
+                                    leadingGlyph: "external"
                                     text: qsTr("用外部播放器检查")
                                     enabled: !!page.draft.last_mp4_path
                                     onClicked: page.controller.openResult(false)
                                 }
                                 Action {
                                     objectName: "deliveryOpenVideoFolder"
-                                    leadingGlyph: "folder"
+                                    glyph: "folder"
+                                    padding: 0
+                                    implicitWidth: 34; implicitHeight: 34
                                     text: qsTr("打开视频目录")
                                     enabled: !!page.draft.last_mp4_path
                                     onClicked: page.controller.openResult(true)
@@ -337,10 +372,12 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Rectangle {
-                                    Layout.preferredWidth: 142; Layout.preferredHeight: 80
-                                    radius: page.theme.radiusMd
-                                    color: coverDrop.containsDrag ? page.theme.selected : page.theme.bgRaised
-                                    border.color: coverDrop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                                    Layout.preferredWidth: 146; Layout.preferredHeight: 82
+                                    radius: page.theme.radiusLg
+                                    color: coverDrop.containsDrag ? page.theme.glassSelected
+                                        : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                                    border.width: coverDrop.containsDrag ? 1.5 : 1
+                                    border.color: coverDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                                     clip: true
                                     HoverHandler { id: coverHover }
                                     ToolTip.visible: coverHover.hovered
@@ -354,9 +391,9 @@ Item {
                                     }
                                     UiIcon {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        anchors.top: parent.top; anchors.topMargin: 14
+                                        anchors.top: parent.top; anchors.topMargin: 15
                                         width: 24; height: 24
-                                        glyph: "nav_video"; tint: page.theme.muted
+                                        glyph: "image_frame"; tint: page.theme.muted
                                         visible: !coverImage.source.toString()
                                     }
                                     Caption {
@@ -378,11 +415,13 @@ Item {
                                     Layout.fillWidth: true
                                     Action {
                                         objectName: "deliveryOriginalCover"
+                                        leadingGlyph: "link"
                                         text: qsTr("获取本家原始封面")
                                         enabled: !!reference.text.trim() && !page.busy
                                         onClicked: page.controller.fetchOriginalCover(reference.text)
                                     }
                                     Action {
+                                        leadingGlyph: "image_frame"
                                         text: qsTr("从原视频取帧")
                                         enabled: page.hasVideo && !page.busy
                                         onClicked: {
@@ -391,18 +430,24 @@ Item {
                                             page.controller.frame(0, false)
                                         }
                                     }
-                                    Action {
-                                        text: qsTr("选择本地图片…")
-                                        enabled: !page.busy
-                                        onClicked: coverFile.open()
-                                    }
-                                    Action {
-                                        objectName: "deliveryOpenCoverFolder"
-                                        quiet: true; leadingGlyph: "folder"
-                                        text: qsTr("打开封面所在目录")
-                                        visible: !!page.draft.cover_path
-                                        enabled: !!page.draft.cover_path
-                                        onClicked: page.controller.openFolder("cover")
+                                    RowLayout {
+                                        spacing: 6
+                                        Action {
+                                            leadingGlyph: "folder"
+                                            text: qsTr("选择本地图片…")
+                                            enabled: !page.busy
+                                            onClicked: coverFile.open()
+                                        }
+                                        Action {
+                                            objectName: "deliveryOpenCoverFolder"
+                                            quiet: true; glyph: "folder"
+                                            padding: 0
+                                            implicitWidth: 32; implicitHeight: 32
+                                            text: qsTr("打开封面所在目录")
+                                            visible: !!page.draft.cover_path
+                                            enabled: !!page.draft.cover_path
+                                            onClicked: page.controller.openFolder("cover")
+                                        }
                                     }
                                 }
                             }
@@ -449,6 +494,7 @@ Item {
                                 Action {
                                     id: readReference
                                     objectName: "deliveryReadReference"
+                                    leadingGlyph: "refresh"
                                     text: quickTranslation.text("读取本家资料")
                                     enabled: !!reference.text.trim() && !page.busy
                                     onClicked: if (enabled) page.controller.readReference(reference.text)
@@ -487,11 +533,14 @@ Item {
                                 Heading { text: qsTr("简介与 Staff") }
                                 Item { Layout.fillWidth: true }
                                 Action {
+                                    leadingGlyph: "lyrics"
                                     text: qsTr("插入常用模板")
                                     trailingGlyph: "chevron_down"
                                     onClicked: templates.open()
-                                    Menu {
+                                    UiMenu {
                                         id: templates
+                                        theme: page.theme
+                                        y: parent.height + 4
                                         MenuItem {
                                             text: qsTr("翻唱制作")
                                             onTriggered: page.insertCredits(qsTr("原唱：\n作词 / 作曲：\n翻唱：\n混音：\n视频："))
@@ -522,9 +571,9 @@ Item {
                                         page.controller.edit("description", text)
                                     background: Rectangle {
                                         radius: page.theme.radiusMd
-                                        color: page.theme.bgRaised
+                                        color: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
                                         border.width: staff.activeFocus ? 2 : 1
-                                        border.color: staff.activeFocus ? page.theme.accent : page.theme.line
+                                        border.color: staff.activeFocus ? page.theme.accent : page.theme.glassBorder
                                     }
                                 }
                             }
@@ -559,13 +608,16 @@ Item {
                         }
                         Action {
                             objectName: "deliveryOpenAssetsFolder"
-                            leadingGlyph: "folder"
+                            glyph: "folder"
+                            padding: 0
+                            implicitWidth: 34; implicitHeight: 34
                             text: qsTr("打开资料文件夹")
                             enabled: !!page.draft.has_output_folder
                             onClicked: page.controller.openFolder("assets")
                         }
                         Action {
                             objectName: "deliveryBuildPack"
+                            leadingGlyph: "export_file"
                             text: qsTr("生成并打开发布包")
                             primary: !!page.draft.last_mp4_path || !!page.draft.cover_path
                             enabled: !page.busy && !page.draft.pack_blocker

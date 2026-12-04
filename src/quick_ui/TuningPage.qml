@@ -159,8 +159,16 @@ Rectangle {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
-            color: page.theme.bgSurface
+            Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12; anchors.rightMargin: 12
@@ -243,11 +251,12 @@ Rectangle {
                     helpText: page.t("编辑会自动防抖保存草稿；点击可立即保存当前进度。")
                     onClicked: page.controller.saveDraftRevision()
                 }
-                Button {
+                Tool {
                     visible: page.tab === 0
                     enabled: page.hasProject && !page.view.busy
-                    leadingGlyph: "external"
+                    glyph: "external"
                     text: page.t("在外部打开")
+                    helpText: page.t("在外部打开")
                     onClicked: page.controller.openInEditor()
                 }
                 Tool {
@@ -261,7 +270,7 @@ Rectangle {
                     objectName: "tuningExport"
                     visible: page.tab === 0
                     enabled: page.hasProject && !page.view.busy
-                    primary: true
+                    primary: true; leadingGlyph: "export_file"
                     text: page.t("导出虚拟歌手工程")
                     helpText: page.withKey("导出虚拟歌手工程", "tuning_export", ["Ctrl+E"])
                     onClicked: page.exportProject()
@@ -330,7 +339,7 @@ Rectangle {
                     objectName: "tuningTrackArrangement"
                     Layout.fillWidth: true
                     Layout.preferredHeight: page.tracksExpanded && page.hasProject ? page.trackHeight : 32
-                    color: page.theme.bgSurface
+                    color: page.theme.glassChrome
                     clip: true
                     RowLayout {
                         id: trackHeader
@@ -451,10 +460,10 @@ Rectangle {
 
                 Rectangle {
                     objectName: "tuningToolbar"
-                    Layout.fillWidth: true; Layout.preferredHeight: 36
-                    color: page.theme.bgSurface
+                    Layout.fillWidth: true; Layout.preferredHeight: 38
+                    color: page.theme.glassChrome
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 5; anchors.rightMargin: 5; spacing: 1
+                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 2
                         Tool {
                             glyph: "undo"; text: page.t("撤销")
                             helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
@@ -474,9 +483,9 @@ Rectangle {
                             onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
                         }
                         Tool { objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
-                        Tool { objectName: "tuningStyleTool"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
-                        Tool { objectName: "tuningDrawTool"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
-                        Tool { objectName: "tuningEraseTool"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                        Tool { objectName: "tuningStyleTool"; leadingGlyph: "sparkles"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
+                        Tool { objectName: "tuningDrawTool"; glyph: "edit"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                        Tool { objectName: "tuningEraseTool"; glyph: "eraser"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
                         Tool {
                             objectName: "tuningAutoApplyToggle"
                             visible: page.hasProject
@@ -489,6 +498,7 @@ Rectangle {
                         Tool {
                             objectName: "tuningTrackModeToggle"
                             visible: page.hasProject && page.tracks.length > 1
+                            leadingGlyph: "layers"
                             text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
                             helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
                             selected: page.view.mode === "multi"
@@ -497,6 +507,7 @@ Rectangle {
                         }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
+                            leadingGlyph: "target"
                             text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
                             enabled: page.hasProject
                             onClicked: grid.open()
@@ -519,12 +530,14 @@ Rectangle {
                         }
                         Tool {
                             objectName: "tuningParameterToggle"
+                            leadingGlyph: "pitch_curve"
                             text: page.t("参数轨"); helpText: page.withKey("显示或隐藏参数轨", "tuning_parameters", ["P"]); selected: page.view.parameterOpen
                             enabled: page.hasProject
                             onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
                         }
                         Tool {
                             objectName: "tuningLyricPanelOpen"
+                            leadingGlyph: "lyrics"
                             text: page.t("填词"); enabled: page.hasProject && !page.view.busy
                             helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
                             onClicked: lyrics.open()
@@ -537,6 +550,7 @@ Rectangle {
                         Item { Layout.fillWidth: true }
                         Tool {
                             objectName: "tuningCheckIssues"
+                            leadingGlyph: "issues"
                             text: page.t("检查")
                             helpText: page.t("查看音符与编辑问题，点击即可定位。")
                             enabled: page.hasProject && !page.view.busy
@@ -549,6 +563,7 @@ Rectangle {
                         }
                     }
                 }
+                UiDivider { theme: page.theme; Layout.fillWidth: true }
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     TuningTimeline {
@@ -566,8 +581,9 @@ Rectangle {
                         inspectionTime: parameters.visible && page.laneChannel === 0 ? parameters.inspectionTime : NaN
                     }
                     UiCard {
-                        anchors.centerIn: parent; width: Math.min(440, parent.width - 32)
-                        height: tuningEmpty.implicitHeight + 48; visible: !page.hasProject; theme: page.theme
+                        anchors.centerIn: parent; width: Math.min(460, parent.width - 32)
+                        height: tuningEmpty.implicitHeight + 48; visible: !page.hasProject
+                        theme: page.theme; highlighted: projectDrop.containsDrag
                         UiEmptyState {
                             id: tuningEmpty; anchors.centerIn: parent; width: parent.width - 40
                             theme: page.theme; glyph: "nav_tuning"; title: page.t("打开虚拟歌手工程")
@@ -593,9 +609,15 @@ Rectangle {
                         visible: page.searchOpen
                         anchors.right: parent.right; anchors.top: parent.top
                         anchors.margins: 12
-                        width: 265; height: 42; radius: 8; z: 10
-                        color: page.theme.bgSurface
-                        border.color: page.theme.line
+                        width: 272; height: 42; radius: page.theme.radiusLg; z: 10
+                        color: page.theme.glassEnabled ? page.theme.glassElevated : page.theme.bgSurface
+                        border.color: page.theme.glassBorder
+                        Rectangle {
+                            visible: page.theme.glassEnabled
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                            height: 1; color: page.theme.glassSpecular
+                        }
                         RowLayout {
                             anchors.fill: parent; anchors.margins: 4
                             Field {
@@ -727,7 +749,7 @@ Rectangle {
                 Layout.fillHeight: true
                 contentWidth: availableWidth
                 clip: true
-                background: Rectangle { color: page.theme.bgSurface }
+                background: Rectangle { color: page.theme.glassChrome }
                 ColumnLayout {
                     width: inspector.availableWidth
                     spacing: 4
@@ -744,6 +766,7 @@ Rectangle {
                         }
                         Caption {
                             Layout.fillWidth: true
+                            font.features: ({"tnum": 1})
                             text: page.t("音高") + " " + page.note.pitch + " · " + Number(page.note.start).toFixed(2) + "–" + Number(page.note.end).toFixed(2) + " s"
                         }
                         Field {
@@ -786,6 +809,7 @@ Rectangle {
                         }
                         Button {
                             Layout.fillWidth: true
+                            leadingGlyph: "refresh"
                             enabled: !page.view.busy && !page.note.drawReason && Number(page.view.pitchStrokeCount) > 0
                             text: page.t("恢复此音符原始曲线")
                             onClicked: page.controller.restoreNoteCurve(page.note.id)
@@ -803,6 +827,7 @@ Rectangle {
                         }
                         Caption {
                             Layout.fillWidth: true
+                            font.features: ({"tnum": 1})
                             text: String(page.regionInfo.trackName || "") + " · "
                                 + Number(page.regionInfo.start || 0).toFixed(2) + "–"
                                 + Number(page.regionInfo.end || 0).toFixed(2) + " s"
@@ -837,13 +862,14 @@ Rectangle {
                             Layout.fillWidth: true; spacing: 6
                             Button {
                                 Layout.fillWidth: true
+                                leadingGlyph: "sparkles"
                                 enabled: !page.view.busy
                                 text: page.t("套用当前笔刷")
                                 helpText: page.t("用右侧整体设置的唱腔风格和强度覆写该片段。")
                                 onClicked: page.controller.updateRegion(page.regionInfo.id)
                             }
-                            Button {
-                                quiet: true
+                            Tool {
+                                glyph: "trash"
                                 enabled: !page.view.busy
                                 text: page.t("删除片段")
                                 onClicked: page.controller.removeSelectedRegion()
@@ -877,6 +903,7 @@ Rectangle {
                         Button {
                             visible: page.referenceMode && !page.referenceReason && !page.controller.studioReference
                             Layout.fillWidth: true
+                            leadingGlyph: "folder"
                             text: page.t("点此载入参考原唱")
                             onClicked: referencePicker.open()
                         }
@@ -910,6 +937,7 @@ Rectangle {
                                 objectName: "tuningApplyStyleSong"
                                 Layout.fillWidth: true
                                 primary: true
+                                leadingGlyph: page.hasBrush ? "sparkles" : "eraser"
                                 enabled: page.hasProject && !page.view.busy && (page.hasBrush || page.hasTargetRegions)
                                 text: page.hasBrush ? page.t("应用到全曲") : page.t("清除所选轨风格")
                                 helpText: page.hasBrush
@@ -983,9 +1011,9 @@ Rectangle {
                                 text: page.t("当前选区设为片段")
                                 onClicked: page.controller.addRegion()
                             }
-                            Button {
+                            Tool {
                                 visible: page.controller.regions.length > 0
-                                quiet: true; enabled: !page.view.busy
+                                glyph: "trash"; enabled: !page.view.busy
                                 text: page.t("清空")
                                 onClicked: page.controller.clearRegions()
                             }
@@ -1008,7 +1036,7 @@ Rectangle {
                                         + (modelData.label || "") + " · " + modelData.trackName
                                     onClicked: page.controller.editRegion(modelData.id)
                                 }
-                                Tool { leadingGlyph: "close"; text: ""; Accessible.name: page.t("移除片段"); onClicked: page.controller.removeRegion(modelData.id) }
+                                Tool { glyph: "close"; text: page.t("移除片段"); onClicked: page.controller.removeRegion(modelData.id) }
                             }
                         }
                     }
@@ -1016,6 +1044,7 @@ Rectangle {
                         visible: !page.note.id
                         Layout.fillWidth: true; Layout.margins: 10
                         enabled: page.hasProject && page.controller.notes.length > 0 && !page.view.busy
+                        leadingGlyph: "nav_workshop"
                         trailingGlyph: "arrow_right"
                         text: page.t("提取为新风格")
                         onClicked: page.openExtractedStyle()

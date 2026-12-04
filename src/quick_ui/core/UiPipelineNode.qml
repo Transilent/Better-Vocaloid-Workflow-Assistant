@@ -9,15 +9,16 @@ UiButton {
     property int count: 0
     property real fraction: -1
     property bool active: false
+    property bool currentStage: false
     property string summary: ""
-    selected: active
+    selected: active || currentStage
     borderlessSelected: true
     quiet: true
-    leftPadding: 7
-    rightPadding: 7
+    leftPadding: 8
+    rightPadding: 8
     topPadding: 0
     bottomPadding: 0
-    implicitHeight: 30
+    implicitHeight: 26
     Accessible.description: summary
     ToolTip.visible: (hovered || visualFocus) && !!summary
     ToolTip.text: summary
@@ -70,10 +71,10 @@ UiButton {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: node.text
-            color: node.active ? node.theme.accent : node.status === "idle" ? node.theme.muted : node.theme.text
+            color: (node.active || node.currentStage) ? node.theme.accent : node.status === "idle" ? node.theme.muted : node.theme.text
             font.family: node.theme.uiFont
             font.pixelSize: 12
-            font.weight: node.active ? Font.DemiBold : Font.Medium
+            font.weight: (node.active || node.currentStage) ? Font.DemiBold : Font.Medium
         }
         UiBadge {
             anchors.verticalCenter: parent.verticalCenter

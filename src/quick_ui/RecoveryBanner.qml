@@ -20,15 +20,37 @@ Rectangle {
     visible: active
     Layout.fillWidth: true
     implicitHeight: active ? row.implicitHeight + Math.round(14 * theme.scale) : 0
-    color: theme.raised
+    color: theme.glassElevated !== undefined ? theme.glassElevated : theme.raised
     border.width: 0
 
+    Rectangle {
+        visible: banner.theme.glassEnabled === true
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: banner.theme.glassSheenTop }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 3
+        color: banner.theme.attention
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 1
+        color: banner.theme.glassSpecular !== undefined ? banner.theme.glassSpecular : "transparent"
+    }
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: theme.line
+        color: banner.theme.glassBorderSubtle !== undefined ? banner.theme.glassBorderSubtle : theme.line
     }
 
     RowLayout {

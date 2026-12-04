@@ -5,11 +5,13 @@ Rectangle {
     required property QtObject theme
     property string text: ""
     property color ink: theme.muted
-    property color fill: theme.bgRaised
-    implicitHeight: 18
-    implicitWidth: Math.max(18, label.implicitWidth + 10)
-    radius: 5
+    property color fill: theme.glassEnabled ? theme.glassPill : theme.bgRaised
+    implicitHeight: 19
+    implicitWidth: Math.max(19, label.implicitWidth + 11)
+    radius: 6
     color: fill
+    border.width: theme.glassEnabled ? 1 : 0
+    border.color: theme.glassBorderSubtle
 
     Text {
         id: label

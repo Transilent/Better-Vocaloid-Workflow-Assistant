@@ -76,9 +76,18 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        Item {
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 48
+            Layout.preferredHeight: 46
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: page.theme.glassSheenTop }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 16; anchors.rightMargin: 16
@@ -166,12 +175,14 @@ Item {
                         }
                         Action {
                             Layout.fillWidth: true
+                            leadingGlyph: "eraser"
                             text: qsTr("批量清缓存") + page.saving(page.bulkTotals.cache)
                             enabled: !page.busy && !!page.bulkTotals.ready && page.bulkTotals.cache > 0
                             onClicked: page.confirmCleanup(page.checked, true)
                         }
                         Action {
                             Layout.fillWidth: true
+                            leadingGlyph: "trash"
                             text: qsTr("批量删除") + page.saving(page.bulkTotals.bytes)
                             destructive: true
                             enabled: !page.busy && !!page.bulkTotals.ready
@@ -237,6 +248,7 @@ Item {
                                         TextNote {
                                             text: entry.modelData.sizeText || qsTr("计算中…")
                                             font.family: page.theme.monoFont
+                                            font.features: ({"tnum": 1})
                                         }
                                     }
                                     RowLayout {
@@ -252,7 +264,7 @@ Item {
                                             text: entry.modelData.statusText
                                             elide: Text.ElideRight
                                         }
-                                        TextNote { text: entry.modelData.updatedText }
+                                        TextNote { font.features: ({"tnum": 1}); text: entry.modelData.updatedText }
                                     }
                                     TextNote {
                                         objectName: "historySameTitleLocation"
@@ -340,11 +352,13 @@ Item {
                             onClicked: page.history.use(page.selected)
                         }
                         Action {
-                            text: qsTr("打开目录"); leadingGlyph: "folder"
+                            glyph: "folder"; quiet: true
+                            text: qsTr("打开目录")
                             enabled: page.detail.jobId === page.selected
                             onClicked: page.controller.openSelectedTaskFolder()
                         }
                         Action {
+                            glyph: "edit"; quiet: true
                             text: qsTr("重命名")
                             enabled: !page.busy && page.detail.jobId === page.selected && !page.isRunning
                             onClicked: {
@@ -359,6 +373,7 @@ Item {
                     TextNote {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
+                        font.features: ({"tnum": 1})
                         text: [page.selectedRow.updatedText, page.measured.sizeText,
                             qsTr("%1 项文件").arg(page.history ? page.history.fileCount : 0)].filter(Boolean).join(" · ")
                     }
@@ -388,8 +403,9 @@ Item {
                                     text: page.isRunning ? qsTr("这首歌正在处理。") : page.detail.creatorError || ""
                                 }
                             }
-                            ProgressBar {
+                            UiProgressBar {
                                 Layout.fillWidth: true
+                                theme: page.theme
                                 visible: page.isRunning
                                 indeterminate: !page.active.total
                                 value: page.active.fraction || 0
@@ -397,24 +413,28 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Action {
+                                    leadingGlyph: "pause"
                                     text: page.active.pausing ? qsTr("正在暂停…") : qsTr("安全暂停")
                                     visible: page.isRunning && !!page.active.canPause
                                     enabled: !page.active.pausing && !page.active.cancelling
                                     onClicked: page.controller.pauseActiveOperation(page.active.id)
                                 }
                                 Action {
+                                    leadingGlyph: "close"
                                     text: qsTr("取消任务")
                                     visible: page.isRunning && !!page.active.canCancel
                                     enabled: !page.active.cancelling
                                     onClicked: page.controller.cancelActiveOperation(page.active.id)
                                 }
                                 Action {
+                                    leadingGlyph: page.isResumableStopped ? "play" : "refresh"
                                     text: page.isResumableStopped ? qsTr("继续处理") : qsTr("一键重试")
                                     visible: (page.isFailed || page.isResumableStopped) && !!page.detail.canResume
                                     enabled: !page.busy
                                     onClicked: page.controller.resumeSelectedTask()
                                 }
                                 Action {
+                                    leadingGlyph: "file"
                                     text: qsTr("查看详细日志")
                                     visible: !!page.detail.hasLog
                                     onClicked: { detailsLog.body = page.history.log(); detailsLog.open() }
@@ -481,8 +501,9 @@ Item {
                                                 visible: !!fileLine.modelData.removable && (fileHover.hovered || file.showActions || activeFocus)
                                                 onClicked: page.history.fileAction("unlink", fileLine.modelData.path)
                                             }
-                                            Menu {
+                                            UiMenu {
                                                 id: fileOptions
+                                                theme: page.theme
                                                 MenuItem {
                                                     text: qsTr("定位文件")
                                                     onTriggered: page.history.fileAction("reveal", fileLine.modelData.path)
@@ -527,6 +548,7 @@ Item {
                         }
                         Action {
                             objectName: "clearProjectCache"
+                            leadingGlyph: "eraser"
                             text: qsTr("仅清中间缓存") + page.saving(page.measured.cache)
                             enabled: !page.busy && page.measured.cache > 0 && !page.isRunning
                             onClicked: page.confirmCleanup([page.selected], true)
@@ -611,7 +633,7 @@ Item {
                 spacing: 8
                 Action {
                     objectName: "copyDetailsLog"
-                    quiet: true
+                    quiet: true; leadingGlyph: "copy"
                     text: qsTr("复制日志")
                     enabled: detailsLogArea.length > 0
                     onClicked: {

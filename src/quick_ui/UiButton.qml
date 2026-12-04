@@ -51,44 +51,90 @@ Button {
     }
 
     background: Rectangle {
-        radius: control.theme.radiusMd !== undefined ? control.theme.radiusMd : Math.round(8 * control.theme.scale)
-        color: !control.enabled && control.primary ? (control.theme.disabledBg || control.theme.raised)
-            : control.destructive && control.enabled ? Qt.darker(control.theme.error, control.down ? 1.3 : control.hovered ? 1.12 : 1.0)
+        id: btnBg
+        radius: control.theme.radiusMd !== undefined ? control.theme.radiusMd : Math.round(9 * control.theme.scale)
+        readonly property bool isGlassSurface: control.theme.glassEnabled !== undefined ? control.theme.glassEnabled : false
+        readonly property color baseFill: !control.enabled && control.primary ? (control.theme.disabledBg || control.theme.raised)
+            : control.destructive && control.enabled ? Qt.darker(control.theme.error, control.down ? 1.24 : control.hovered ? 1.10 : 1.0)
             : control.primary ? (control.down ? control.theme.accentPressed : control.hovered ? (control.theme.accentHover || control.theme.accent) : control.theme.accent)
             : control.selected && control.selectedTint.a > 0 ? Qt.rgba(control.selectedTint.r, control.selectedTint.g, control.selectedTint.b, .22)
-            : control.selected ? control.theme.selected
-            : control.down ? control.theme.pressed
-            : control.hovered ? control.theme.hover
-            : control.quiet ? "transparent" : control.theme.raised
+            : control.selected ? (isGlassSurface && control.theme.glassSelected !== undefined ? control.theme.glassSelected : control.theme.selected)
+            : control.down ? (isGlassSurface && control.theme.glassControlPressed !== undefined ? control.theme.glassControlPressed : control.theme.pressed)
+            : control.hovered ? (isGlassSurface && control.theme.glassControlHover !== undefined ? control.theme.glassControlHover : control.theme.hover)
+            : control.quiet ? "transparent"
+            : (isGlassSurface && control.theme.glassControl !== undefined ? control.theme.glassControl : control.theme.raised)
+        color: baseFill
         border.width: control.visualFocus ? 2
-            : control.primary || control.destructive ? 0
-            : (control.selected && !control.borderlessSelected) || (!control.quiet && !control.selected) ? 1 : 0
+            : control.primary || control.destructive ? (isGlassSurface ? 1 : 0)
+            : (control.selected && !control.borderlessSelected) || (!control.quiet && !control.selected) ? 1
+            : (control.selected && control.borderlessSelected && isGlassSurface ? 1 : 0)
         border.color: control.visualFocus ? control.theme.accent
+            : control.primary ? (control.theme.dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.28))
+            : control.destructive ? Qt.rgba(1, 1, 1, 0.16)
             : control.selected && control.selectedTint.a > 0 ? control.selectedTint
-            : control.selected ? control.theme.selectedLine : control.theme.line
+            : control.selected ? (control.borderlessSelected ? (control.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.28) : Qt.rgba(0.39, 0.27, 0.83, 0.20)) : control.theme.selectedLine)
+            : (isGlassSurface && control.theme.glassBorder !== undefined ? control.theme.glassBorder : control.theme.line)
         opacity: control.enabled ? 1 : (control.primary ? 0.72 : 0.55)
         Behavior on color {
             enabled: !control.theme.reduceMotion && !control.down
             ColorAnimation { duration: 100 }
         }
+        // Subtle outer soft glow for primary buttons & light-mode glass contact shadow
+        Rectangle {
+            visible: control.enabled && !control.down && (control.primary || (!control.quiet && !control.selected && btnBg.isGlassSurface))
+            z: -1
+            anchors.fill: parent
+            anchors.leftMargin: control.primary ? -1 : 0
+            anchors.rightMargin: control.primary ? -1 : 0
+            anchors.topMargin: 1
+            anchors.bottomMargin: control.primary ? -2 : -1
+            radius: parent.radius + 1
+            color: control.primary
+                ? (control.theme.glassAccentGlow !== undefined ? control.theme.glassAccentGlow : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.18))
+                : (control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "transparent")
+            opacity: control.hovered ? 1.0 : 0.72
+        }
+        // Subtle vertical optical glass sheen
+        Rectangle {
+            visible: control.enabled && !control.down && btnBg.isGlassSurface && (control.primary || !control.quiet || control.selected || control.hovered)
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: Math.max(0, parent.radius - 1)
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: control.primary ? Qt.rgba(1, 1, 1, control.theme.dark ? 0.16 : 0.22)
+                        : (control.theme.glassSheenTop !== undefined ? control.theme.glassSheenTop : "transparent")
+                }
+                GradientStop { position: 0.52; color: "transparent" }
+                GradientStop {
+                    position: 1.0
+                    color: control.primary ? Qt.rgba(0, 0, 0, 0.12)
+                        : (control.theme.glassSheenBottom !== undefined ? control.theme.glassSheenBottom : "transparent")
+                }
+            }
+        }
         Rectangle {
             visible: control.navIndicator && control.selected
-            x: 0
+            x: 2
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: Math.max(8, parent.height - 14)
+            height: Math.max(10, parent.height - 16)
             radius: 1.5
             color: control.theme.accent
         }
+        // Crisp 1px top specular highlight
         Rectangle {
-            visible: control.enabled && !control.quiet && !control.down && (control.primary || !control.selected)
+            visible: control.enabled && !control.down && (control.primary || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: parent.radius
-            anchors.rightMargin: parent.radius
+            anchors.leftMargin: Math.min(parent.radius, parent.width / 3)
+            anchors.rightMargin: Math.min(parent.radius, parent.width / 3)
+            anchors.topMargin: 1
             height: 1
-            color: control.theme.highlightTop || "transparent"
+            color: control.primary ? Qt.rgba(1, 1, 1, 0.34)
+                : (control.theme.glassSpecular !== undefined ? control.theme.glassSpecular : (control.theme.highlightTop || "transparent"))
         }
     }
     contentItem: Item {
@@ -100,6 +146,11 @@ Button {
         readonly property int disclosureInset: control.disclosure >= 0 ? Math.round(21 * control.theme.scale) : 0
         readonly property int textLeftInset: disclosureInset + (hasLeading && !control.stackedIcon ? leadingSize + leadingGap : 0)
         readonly property int tail: control.trailingGlyph ? 18 : 0
+        readonly property bool centeredLeadingGroup: hasLeading && !control.stackedIcon && !control.leftAligned
+            && control.disclosure < 0 && !control.detail && tail === 0
+        readonly property int centeredGroupLeft: centeredLeadingGroup
+            ? Math.max(0, Math.round((width - Math.min(width, leadingSize + leadingGap + label.implicitWidth)) / 2))
+            : disclosureInset
         implicitWidth: control.glyph.length > 0 ? iconSize
             : (hasLeading && control.stackedIcon ? Math.max(leadingSize, label.implicitWidth)
                 : Math.max(label.implicitWidth, sublabel.implicitWidth) + textLeftInset + tail)
@@ -120,7 +171,7 @@ Button {
             id: leadingIcon
             objectName: control.leadingGlyph.length > 0 ? "leadingIcon_" + control.leadingGlyph : ""
             active: parent.hasLeading
-            x: control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.disclosureInset
+            x: control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.centeredGroupLeft
             y: control.stackedIcon ? Math.round((parent.height - (parent.leadingSize + Math.round(2 * control.theme.scale) + label.implicitHeight)) / 2)
                 : Math.round((parent.height - height) / 2)
             width: parent.leadingSize
@@ -137,7 +188,8 @@ Button {
             anchors.bottom: control.stackedIcon && parent.hasLeading ? undefined
                 : (control.detail ? sublabel.top : parent.bottom)
             anchors.rightMargin: parent.tail
-            anchors.leftMargin: parent.textLeftInset
+            anchors.leftMargin: parent.centeredLeadingGroup
+                ? (parent.centeredGroupLeft + parent.leadingSize + parent.leadingGap) : parent.textLeftInset
             visible: control.glyph.length === 0
             text: control.text
             font.family: control.font.family
@@ -145,7 +197,7 @@ Button {
             font.weight: control.font.weight
             color: parent.ink
             horizontalAlignment: control.stackedIcon && parent.hasLeading ? Text.AlignHCenter
-                : (control.leftAligned ? Text.AlignLeft : Text.AlignHCenter)
+                : (control.leftAligned || parent.centeredLeadingGroup ? Text.AlignLeft : Text.AlignHCenter)
             verticalAlignment: control.detail ? Text.AlignBottom : Text.AlignVCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
