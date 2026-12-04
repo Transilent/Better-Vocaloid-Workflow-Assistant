@@ -134,6 +134,13 @@ def _convert(src: Path, src_fmt: str, dst: Path, dst_fmt: str, *, use_hf: bool =
             'split_tracks': False,
         },
     }
+    # Include the source digest normally supplied by the public conversion service.
+    if src_fmt in ('ustx', 'mid'):
+        from hashlib import sha256
+        digest_key = 'source_ustx_sha256' if src_fmt == 'ustx' else 'source_midi_sha256'
+        payload[digest_key] = sha256(src.read_bytes()).hexdigest()
+        if src_fmt == 'ustx':
+            payload['selected_ustx_track_indices'] = [0]
     from vwa.formats.project_convert_service import _run_conversion_batch
     return _run_conversion_batch(payload, runner=lambda _command, request, **_kw: _handle_convert(request))
 
