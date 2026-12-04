@@ -11,6 +11,7 @@ Rectangle {
 
     readonly property var outputs: receipt.outputs || []
     readonly property var warnings: receipt.warnings || []
+    readonly property bool originalCopy: receipt.operation === "native_copy"
     readonly property bool allVerified: outputs.length > 0 && outputs.every(o => !!o.verified)
 
     function vwaTr(text) {
@@ -49,7 +50,7 @@ Rectangle {
                 objectName: "convertReceiptStatus"
                 Layout.fillWidth: true
                 text: card.allVerified
-                    ? card.vwaTr("转换完成，文件可打开")
+                    ? (card.originalCopy ? card.vwaTr("原样副本已通过字节校验") : card.vwaTr("转换已完成，请查看校验范围"))
                     : card.vwaTr("转换完成，请检查生成的文件")
                 color: card.theme.text
                 font.pixelSize: card.theme.fontBody
@@ -133,10 +134,19 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: card.receipt.targetGroup === "lyrics"
-                                ? ((modelData.lineCount || 0) + " " + card.vwaTr("行歌词") + " · " + card.formatBytes(modelData.sizeBytes))
+                            text: modelData.validationLevel === "byte_identity" ? card.formatBytes(modelData.sizeBytes)
+                                : modelData.validationLevel === "musicxml_score"
+                                ? (card.vwaTr(modelData.unpacked ? "已解包原谱" : "原谱字节一致")
+                                   + " · " + card.formatBytes(modelData.sizeBytes))
+                                : card.receipt.targetGroup === "lyrics" ? ((modelData.lineCount || 0) + " " + card.vwaTr("行歌词") + " · " + card.formatBytes(modelData.sizeBytes))
                                 : (qsTr("源 %1 个音符 · 输出 %2 个音符").arg(modelData.sourceNotes || 0).arg(modelData.outputNotes || 0)
-                                    + (modelData.verified ? (" · " + card.vwaTr("一致")) : (" · " + card.vwaTr("请复核")))
+                                    + (modelData.verified ? (" · " + card.vwaTr(modelData.validationLevel === "midi_events"
+                                        ? "保留的 MIDI 事件一致"
+                                        : modelData.validationLevel === "ustx_native" ? "USTX 原生结构回读一致"
+                                        : modelData.validationLevel === "note_count_and_timing" ? "数量、键位与时间已核对"
+                                        : "数量一致")) : (" · " + card.vwaTr("请复核")))
+                                    + (modelData.removedPitchWheelEvents > 0
+                                        ? (" · " + card.vwaTr("已删除弯音事件") + " " + modelData.removedPitchWheelEvents) : "")
                                     + " · " + card.formatBytes(modelData.sizeBytes))
                             color: modelData.verified ? card.theme.success : card.theme.attention
                             font.pixelSize: card.theme.fontXs

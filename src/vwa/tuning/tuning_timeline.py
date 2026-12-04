@@ -79,7 +79,7 @@ def split_batch_lyrics(text, mode='auto', *, language=''):
     """Pair Japanese moras, Han characters or Latin words with score notes."""
     if len(text) > 8192:
         raise ValueError('歌词太长，请分句粘贴。')
-    if mode not in ('auto', 'zh', 'ja-kana', 'ja-romaji'):
+    if mode not in ('auto', 'zh', 'en-words', 'ja-kana', 'ja-romaji'):
         raise ValueError('请选择歌词切分方式。')
     text = unicodedata.normalize('NFC', text)
     japanese = mode in ('ja-kana', 'ja-romaji') or mode == 'auto' and language == 'ja'

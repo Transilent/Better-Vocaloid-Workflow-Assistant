@@ -87,7 +87,10 @@ class UstxTuningTest(unittest.TestCase):
             a, _, slur, locked, *_ = baseline.visible([track], 0., 100.)
             with self.assertRaisesRegex(ValueError, '完整音符'):
                 baseline.lyric_batch(track, a['start'] + .01, locked['end'], '重、きゃー山')
-            rows, extra = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー山')
+            # This is a literal-text test, not an automatic reading test:
+            # pass the documented explicit split mode so the expected mixed
+            # script tokens do not depend on the optional Japanese model.
+            rows, extra = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー山', mode='zh')
             self.assertFalse(extra)
             self.assertEqual([row['after'] for row in rows], ['重', 'きゃー', '+', '山'])
             self.assertFalse(any(row['overlap'] for row in rows))
@@ -95,7 +98,7 @@ class UstxTuningTest(unittest.TestCase):
             self.assertTrue(rows[2]['preserved'])
             self.assertTrue(rows[3]['blocked'])
             self.assertIn('手工发音', rows[3]['reason'])
-            rows, _ = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー了')
+            rows, _ = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー了', mode='zh')
             self.assertFalse(rows[3]['blocked'])
             self.assertIn('手工发音', rows[3]['reason'])
             issues, truncated = baseline.editing_issues(track)

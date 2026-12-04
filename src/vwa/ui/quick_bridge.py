@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QUrl, Signal, Slot, QTimer
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import component_operations as components
 from vwa.app.common import (
@@ -23,7 +23,7 @@ from vwa.app.common import (
 )
 from vwa.preparation.download_sources import update_source_options
 from vwa.app.i18n import tr
-from vwa.app.operation_diagnostics import clock_text, describe, error_text, journal_for, operation_event
+from vwa.app.operation_diagnostics import clock_text, describe, error_text, failure_fields, journal_for, operation_event, phase
 from vwa.preparation import preparation_commands as preparation
 from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
@@ -232,6 +232,7 @@ class QuickBridge(QObject):
                                      ('status', 'status'), ('statusText', 'status_text'),
                                      ('componentGroup', 'component_group')))
         self._component_checks = {}
+        self._component_failures = {}
         self._tasks = RowsModel(self, tuple((key, key) for key in ('jobId', 'title', 'statusText', 'summary', 'sourceText')))
         self._exit_when_idle = False
         self._closed = False
@@ -316,9 +317,31 @@ class QuickBridge(QObject):
             key = self._component_check_key(row['id'], self.state.runtime, self.state.onnx_precision)
             rows.append({**{key: value for key, value in row.items() if key != 'search_files'},
                          'last_check': self._component_checks.get(key, {}),
+                         'has_shared_failure': key in self._component_failures or row.get('status') == 'error',
                          'volume_path': volume.get('path', ''), 'free_space': free, 'reserve_space': required,
                          'low_space': type(free) is int and type(required) is int and free < required})
         return rows
+
+    @Slot(str)
+    def copyComponentFailure(self, component_id):
+        row = next((row for row in self.state.rows if row['id'] == component_id), None)
+        if not row or component_id not in components.COMPONENT_IDS:
+            return
+        key = self._component_check_key(component_id, self.state.runtime, self.state.onnx_precision)
+        failure = self._component_failures.get(key)
+        if not failure and row.get('status') == 'error':
+            failure = {'action': 'health', 'phase': 'check',
+                       'code': failure_fields(raw=row.get('detail') or '', code='dependency')['code']}
+        if not failure:
+            return
+        # Only structured enums and numeric codes. Never copy messages, paths, URLs,
+        # traces, credentials, or any of the component's local manifest contents.
+        text = '\n'.join(['VWA component diagnostic', f'component: {component_id}',
+                          *(f'{key}: {value}' for key, value in failure.items())])
+        clipboard = QGuiApplication.clipboard()
+        clipboard.setText(text)
+        ok = clipboard.text() == text
+        self.pushToast('已复制诊断摘要。' if ok else '未能复制诊断摘要。', 'success' if ok else 'warning')
 
     @Slot(str)
     def retryComponentFrom(self, source):
@@ -361,7 +384,14 @@ class QuickBridge(QObject):
             if not stop.is_set():
                 components.uninstall(component_id, runtime=runtime, precision=precision)
         def finish(_value, error):
-            self._component_checks.pop(self._component_check_key(component_id, runtime, precision), None)
+            key = self._component_check_key(component_id, runtime, precision)
+            self._component_checks.pop(key, None)
+            if error is None:
+                self._component_failures.pop(key, None)
+            else:
+                self._component_failures[key] = {'action': 'remove', 'phase': 'finalize',
+                                                 'code': failure_fields(error)['code']}
+            self.selectionChanged.emit()
             self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
                            'success' if error is None else 'warning')
             self._sources.invalidate_component_check()
@@ -1497,15 +1527,7 @@ class QuickBridge(QObject):
         out_dir = draft.view['output_directory'].strip()
         if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
             draft = draft.edit('output_directory', str(output_directory()))
-        hardware = load_config(False)
-        threads = hardware.get('cpu_threads', 0)
-        if type(threads) is int and 0 <= threads <= 64:
-            draft = draft.edit('cpu_threads', threads)
-        accelerator = hardware.get('gpu_backend', 'auto')
-        if accelerator in ('cpu', 'dml'):
-            draft = draft.edit('separation_device', accelerator).edit('midi_device', accelerator)
-        if accelerator in ('cpu', 'cuda', 'webgpu'):
-            draft = draft.edit('roformer_device', accelerator)
+        draft = preparation.configured_hardware(draft, load_config(False))
         key = uuid4().hex
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
@@ -1699,7 +1721,12 @@ class QuickBridge(QObject):
             self.state.active = request
         self._notice = ''
 
+        latest_phase = 'verify' if action == 'verify' else 'download'
+        known_sources = {'auto', *(value for _, value in self.state.source_options)}
+
         def progress(value):
+            nonlocal latest_phase
+            latest_phase = phase(value.get('phase')) or latest_phase
             if self.state.progress(value['operation_id'], value['done'], value['total'], value['message']):
                 self.activityChanged.emit()
 
@@ -1710,6 +1737,16 @@ class QuickBridge(QObject):
                 value = status, message, {'state': status, 'errors': [{'message': message}]} if status == 'failed' else None
             status, message, report = value
             key = self._component_check_key(request.component_id, request.runtime, request.precision)
+            if status == 'failed':
+                explicit = 'checksum' if report and report.get('state') == 'corrupt' else ''
+                fields = failure_fields(error, raw=message, code=explicit)
+                diagnostic = {'action': action, 'phase': latest_phase, 'code': fields['code']}
+                if action == 'install' and request.source in known_sources:
+                    diagnostic['requested_source'] = request.source
+                diagnostic.update((name, fields[name]) for name in ('http', 'winerror', 'errno') if name in fields)
+                self._component_failures[key] = diagnostic
+            elif status == 'succeeded':
+                self._component_failures.pop(key, None)
             if request.action == 'verify' and report is not None:
                 self._component_checks[key] = {**components.verification_summary(report), 'message': message}
             elif request.action == 'install':

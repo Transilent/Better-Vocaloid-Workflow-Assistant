@@ -1,4 +1,5 @@
 """History library presentation and bounded per-song cleanup."""
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -133,6 +134,22 @@ def _actions(row, stage):
     return [{'id': route, 'text': tr(label)} for route, label in actions]
 
 
+def _same_title_locations(rows):
+    """Distinguish matching display titles without changing job identity or order."""
+    def title(row):
+        return str(row.get('title') or '').strip().casefold()
+
+    sources = {}
+    for row in rows:
+        if name := title(row):
+            if job := row.get('jobId'):
+                sources[job] = (name, Path(job).parent)
+    titles = Counter(name for name, _ in sources.values())
+    parents = Counter(sources.values())
+    return {job: str(Path(job) if parents[name, parent] > 1 else parent)
+            for job, (name, parent) in sources.items() if titles[name] > 1}
+
+
 class QuickHistory(QObject):
     changed = Signal()
 
@@ -150,7 +167,9 @@ class QuickHistory(QObject):
 
     @Property('QVariantList', notify=changed)
     def rows(self):
-        rows = [self._row(row) for row in self.bridge._task_rows()]
+        locations = _same_title_locations(self.bridge.state.task_rows)
+        rows = [{**self._row(row), 'sameTitleLocation': locations.get(row['jobId'], '')}
+                for row in self.bridge._task_rows()]
         if self._sort_size:
             rows.sort(key=lambda row: row.get('bytes', -1), reverse=True)
         return rows

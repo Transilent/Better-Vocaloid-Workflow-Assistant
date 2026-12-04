@@ -138,7 +138,7 @@ def _collect(data, format, part):
                 result.append(_curve('sampled', np.arange(start, end), values))
         return tuple(result)
     from vwa.formats.acep_adapter import _uf_curve
-    raw = _uf_curve(part, for_display=True)
+    raw = _uf_curve(part)
     if raw and raw['ticks']:
         values = np.asarray(raw['values'], dtype=float) * 100.
         if raw['isAbsolute']:

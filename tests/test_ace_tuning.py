@@ -147,6 +147,18 @@ def uf_value(curve, tick):
 
 
 class AceFormats(unittest.TestCase):
+    def test_ufdata_two_boundary_directions_preserve_curve(self):
+        from vwa.formats import acep_adapter
+        data = uf_score()
+        track = data['project']['tracks'][0]
+        track['pitch'] = {'ticks': [0, 0, 100, 150, 150, 500, 500, 700, 700],
+                          'values': [0, 60, 61, 61, 0, 0, 64, 64, 0],
+                          'isAbsolute': True}
+        self.assertIs(acep_adapter._uf_curve(track), track['pitch'])
+        self.assertIsNone(acep_adapter.UFDATA.Layout(data).tracks[0].placements[0].protection)
+        track['pitch']['values'][4] = 62
+        self.assertIsNone(acep_adapter._uf_curve(track))
+
     def setUp(self):
         (APP/'work').mkdir(exist_ok=True)
         temp = TemporaryDirectory(prefix='ace-workflow-',dir=APP/'work')

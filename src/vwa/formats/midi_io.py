@@ -44,6 +44,59 @@ def validate_midi(midi):
             raise ValueError('MIDI 时间事件超出标准文件范围。')
 
 
+def midi_event_profile(midi):
+    """Summary from the actual SMF events, with no text decoding or channel guessing."""
+    profiles = []
+    for track in midi.tracks:
+        counts = Counter(message.type for message in track)
+        attacks = [message for message in track if message.type == 'note_on' and message.velocity > 0]
+        profiles.append({
+            'events': dict(counts), 'attacks': len(attacks),
+            'velocities': sorted({m.velocity for m in attacks}),
+            'channels': sorted({m.channel for m in track if hasattr(m, 'channel')}),
+        })
+    return {'type': midi.type, 'ppq': midi.ticks_per_beat, 'tracks': profiles}
+
+
+def select_midi_events(midi, selected, *, strip_pitch=False):
+    """Return expected MIDI tracks; never split a physical track into channels."""
+    keep = set(selected)
+    profiles = midi_event_profile(midi)['tracks']
+    valid = {i for i, p in enumerate(profiles) if p['attacks']}
+    if not keep or not keep <= valid:
+        raise ValueError('选中的 MIDI 音符轨不存在，请重新载入。')
+    keep.update(set(range(len(profiles))) - valid)  # conductor and setup lanes
+    kept_channels = {ch for i in keep for ch in profiles[i]['channels']}
+    track_local_meta = {'track_name', 'instrument_name', 'lyrics', 'end_of_track'}
+    for i, track in enumerate(midi.tracks):
+        if i in keep:
+            continue
+        if any((m.is_meta and m.type not in track_local_meta)
+               or (not m.is_meta and getattr(m, 'channel', None) in kept_channels | {None})
+               for m in track):
+            raise ValueError('不能安全拆分 MIDI：未选轨包含全局事件或与保留轨共用通道。请保留这些轨道。')
+    expected = []
+    dropped_bends = 0
+    for i, track in enumerate(midi.tracks):
+        if i not in keep:
+            continue
+        out = []
+        delta = 0
+        for message in track:
+            if strip_pitch and message.type == 'pitchwheel':
+                delta += message.time
+                dropped_bends += 1
+                continue
+            if delta:
+                if message.time + delta > MAX_DELTA_TICKS:
+                    raise ValueError('删除弯音后 MIDI 事件间距超限，未另存。')
+                message = message.copy(time=message.time + delta)
+                delta = 0
+            out.append(message)
+        expected.append(out)
+    return expected, tuple(sorted(keep)), dropped_bends
+
+
 def inspect_midi(path, allow_empty=False, *, language=None):
     midi = read_midi(path, strict=True)
     notes = []

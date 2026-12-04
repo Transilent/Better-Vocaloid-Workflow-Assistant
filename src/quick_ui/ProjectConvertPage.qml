@@ -315,29 +315,84 @@ Rectangle {
                     font.pixelSize: 12; elide: Text.ElideRight
                     textFormat: Text.PlainText
                     objectName: "convertFooterNotice"
-                    text: !page.view.runtimeAvailable ? page.t("缺少 LibreSVIP 工程互转运行库。请用 VWA 安装程序修复当前安装。")
-                        : page.view.busy ? page.t("正在处理工程…")
-                        : page.view.error ? page.t("未能处理此工程，请检查文件格式后重试。") : String(page.view.notice || "")
+                    text: page.view.busy ? page.t("正在处理工程…")
+                        : (page.view.notice ? String(page.view.notice)
+                            : (!page.view.runtimeAvailable && !page.view.nativeFormat ? page.t("缺少 LibreSVIP 工程互转运行库。请用 VWA 安装程序修复当前安装。") : ""))
                 }
                 Action {
                     objectName: "convertRuntimeSupport"
                     theme: page.theme; quiet: true
-                    visible: !page.view.runtimeAvailable
+                    visible: !page.view.runtimeAvailable && !page.view.nativeFormat
                     text: page.t("打开支持与诊断")
                     onClicked: page.controller.openRuntimeSupport()
                 }
                 Action { theme: page.theme; visible: page.view.busy; text: page.t("取消"); onClicked: page.controller.cancel() }
                 Action {
+                    objectName: "convertSaveOriginal"
+                    theme: page.theme; quiet: true
+                    visible: !!page.view.canSaveCopy
+                    helpText: page.t("在源目录按原字节另存，不使用转换设置。")
+                    text: page.t("原样另存")
+                    onClicked: page.controller.saveOriginalCopy()
+                }
+                Action {
                     objectName: "convertStart"
                     theme: page.theme; primary: true
                     visible: !!page.view.hasSource && !page.view.busy
                     enabled: !!page.view.canConvert
-                    text: page.t(page.view.hasReceipt ? "再次转换" : "开始转换")
-                    onClicked: page.controller.startConvert()
+                    text: page.t(page.view.nativeFormat === "mid" ? "按 MIDI 事件保存"
+                        : page.view.nativeFormat === "ustx" ? "按原生 USTX 保存"
+                        : page.view.nativeFormat === "musicxml" ? "按原谱保存 MusicXML"
+                        : (page.view.source && page.view.source.format === page.view.targetFormat) ? "重建同格式工程"
+                        : page.view.hasReceipt ? "再次转换" : "开始转换")
+                    onClicked: {
+                        if ((page.view.knownLosses || []).length) lossReview.open()
+                        else page.controller.startConvert()
+                    }
                 }
             }
             UiDivider { theme: page.theme; anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right }
         }
+    }
+    UiDialog {
+        id: lossReview
+        objectName: "convertLossReview"
+        theme: page.theme
+        title: page.t("转换前确认不会保留的内容")
+        width: parent ? Math.min(parent.width - 40, 560 * theme.scale) : 560
+        contentItem: ColumnLayout {
+            spacing: 10
+            Repeater {
+                model: page.view.knownLosses || []
+                delegate: Label {
+                    required property string modelData
+                    objectName: "convertKnownLoss"
+                    Layout.fillWidth: true
+                    text: page.t(modelData)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: page.theme.text
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: page.t("这不是完整兼容性保证。实际结果以转换回执和目标编辑器为准。")
+                wrapMode: Text.Wrap
+                color: page.theme.muted
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Action { text: page.t("返回调整"); onClicked: lossReview.reject() }
+                Action {
+                    objectName: "confirmConvertLossReview"
+                    primary: true
+                    enabled: !!page.view.canConvert
+                    text: page.t("继续转换")
+                    onClicked: lossReview.accept()
+                }
+            }
+        }
+        onAccepted: if (page.view.canConvert) page.controller.startConvert()
     }
     component FormatButton: Action {
         required property var modelData

@@ -91,7 +91,7 @@ def _curve(data, format, part, name):
         value = _ace_curve(raw, name)
         return None, value, 'ace_expression_curve_preserved' if value is None else ''
     from vwa.formats.acep_adapter import _uf_curve
-    value = _uf_curve(raw, for_display=True)
+    value = _uf_curve(raw)
     return None, value, 'ufdata_pitch_controls' if value is None else ''
 
 

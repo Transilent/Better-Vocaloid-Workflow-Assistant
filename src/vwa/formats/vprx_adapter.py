@@ -1,5 +1,6 @@
 """VOCALOID7 archive support on top of the existing VOCALOID score geometry."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -69,7 +70,7 @@ class VprxConverter:
     """Use the pinned LibreSVIP VPR renderer and serialize track-owned V7 voice assignments."""
 
     @staticmethod
-    def dump(path, project, options):
+    def dump(path, project, options, *, version=7):
         from libresvip.model.base import InstrumentalTrack
         from libresvip.plugins.vpr.options import OutputOptions
         from libresvip.plugins.vpr.vpr_generator import VocaloidGenerator
@@ -77,10 +78,14 @@ class VprxConverter:
         generator = VocaloidGenerator(OutputOptions(**options))
         legacy = generator.generate_project(project)
         data = legacy.model_dump(mode='json', exclude_none=True, by_alias=True)
-        data.pop('vender', None)
-        data['version'] = {'major': 7, 'minor': 0, 'revision': 0}
-        data['masterTrack']['isAllAudioEffectsBypassed'] = False
-        for track in data['tracks']:
+        # Generated tempo events describe the intended timeline. A legacy
+        # default 120 BPM global override silently masks them in the editor.
+        data['masterTrack']['tempo']['global']['isEnabled'] = False
+        if version == 7:
+            data.pop('vender', None)
+            data['version'] = {'major': 7, 'minor': 0, 'revision': 0}
+            data['masterTrack']['isAllAudioEffectsBypassed'] = False
+        for track in data['tracks'] if version == 7 else ():
             track['soloState'] = int(track.pop('isSoloMode', False))
             track['isTrackOn'] = True
             track['isAllAudioEffectsBypassed'] = False
@@ -100,9 +105,14 @@ class VprxConverter:
                    if isinstance(track, InstrumentalTrack)]
         if (len({source.name.casefold() for source in sources}) != len(set(sources))
                 or sum(track['type'] == 1 for track in data['tracks']) != len(sources)):
-            raise ValueError('VPRX 伴奏导出需要 44.1 kHz、16 位 WAV，且不同文件不得同名。')
+            raise ValueError('VOCALOID 伴奏导出需要可读取的 44.1 kHz、16 位 WAV，且不同文件不得同名。')
         with ZipFile(path, 'w') as archive:
             archive.writestr(vpr.SEQUENCE, json.dumps(data, ensure_ascii=False, allow_nan=False))
             for name, source in generator.wav_paths.items():
                 archive.write(source, f'Project/Audio/{name}')
-        read(path)
+        (read if version == 7 else vpr.read)(path)
+        with ZipFile(path) as archive:
+            for name, source in generator.wav_paths.items():
+                with archive.open(f'Project/Audio/{name}') as audio:
+                    if hashlib.file_digest(audio, 'sha256').hexdigest() != file_hash(source):
+                        raise ValueError('VOCALOID 内嵌伴奏校验失败，未写出这个文件。')

@@ -24,7 +24,7 @@ STAGES = {
     'delivery': {'mix_audio_path': '', 'video_path': '', 'offset_ms': 0, 'cover_path': '',
                  'platform': 'bilibili', 'title': '', 'description': '', 'tags': [],
                  'reference_bv': '', 'reference_info': {},
-                 'ai_declaration': True, 'last_mp4_path': '', 'last_pack_dir': ''},
+                 'ai_declaration': True, 'last_mp4_path': '', 'last_pack_dir': '', 'export_provenance': None},
 }
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',

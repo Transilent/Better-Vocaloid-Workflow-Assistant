@@ -3,24 +3,51 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
-    id: dialog
+Pane {
+    id: panel
     objectName: "tuningLyricBatchDialog"
     required property QtObject controller
+    required property QtObject theme
     required property string sourceKey
     signal noteRequested(var note)
+    property bool opened: false
+    visible: opened
+    padding: Math.round(10 * uiScale)
+    background: Rectangle { color: panel.theme.bgSurface }
     readonly property real uiScale: theme.scale || 1
     readonly property var review: controller.lyricBatch || ({})
     property var slots: []
     property bool reviewed: false
+    property bool showOriginal: false
     property string previewText: ""
     property string previewMode: ""
     property bool awaitingRows: false
-    property bool peeking: false
-    readonly property bool current: reviewed && !awaitingRows
+    readonly property bool current: reviewed && !awaitingRows && !!review.scopeCurrent
                                     && previewText === words.text && previewMode === splitMode.currentValue
 
     function label(text) { return controller.text(text) }
+    function open() {
+        if (!opened) {
+            words.text = ""
+            slots = []
+            reviewed = false
+            awaitingRows = false
+            showOriginal = false
+            previewText = ""
+            previewMode = ""
+            splitMode.currentIndex = 0
+            opened = true
+            controller.previewLyricBatch("")
+        }
+        words.forceActiveFocus()
+    }
+    function close() {
+        if (!opened) return
+        opened = false
+        awaitingRows = false
+        slots = []
+        controller.dismissLyricBatch()
+    }
     function finishReview() {
         if (awaitingRows && !review.pending) {
             slots = review.rows || []
@@ -30,236 +57,229 @@ UiDialog {
     function refresh() {
         previewText = words.text
         previewMode = splitMode.currentValue
-        if (!controller.requestLyricBatch(previewText, previewMode))
-            return
+        if (!controller.requestLyricBatch(previewText, previewMode)) return
         reviewed = true
         awaitingRows = true
         finishReview()
     }
     onReviewChanged: finishReview()
-
-    title: label("整句贴词")
-    modal: true
-    focus: true
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(parent.width - 40, Math.round(710 * uiScale))
-    height: Math.min(parent.height - 56, Math.round(540 * uiScale))
-    closePolicy: Popup.CloseOnEscape
-    onSourceKeyChanged: {
-        peeking = false
-        if (visible) close()
-    }
-    onOpened: {
-        if (peeking) {
-            peeking = false
-            return
-        }
-        words.text = ""
-        slots = []
-        reviewed = false
-        previewText = ""
-        previewMode = ""
-        awaitingRows = false
-        splitMode.currentIndex = 0
-        controller.previewLyricBatch("")
-        words.forceActiveFocus()
-    }
-    onClosed: {
-        if (!peeking) {
-            controller.dismissLyricBatch()
-            slots = []
-        }
-    }
+    onSourceKeyChanged: close()
 
     contentItem: ColumnLayout {
-        spacing: Math.round(7 * dialog.uiScale)
+        spacing: Math.round(6 * panel.uiScale)
         RowLayout {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: String(dialog.review.track || "")
-                color: dialog.theme.text
+                text: panel.label("填词")
+                color: panel.theme.text
                 font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-            UiComboBox {
-                id: splitMode
-                objectName: "tuningLyricBatchMode"
-                theme: dialog.theme
-                fieldLabel: dialog.label("歌词切分方式")
-                Layout.preferredWidth: Math.round(260 * dialog.uiScale)
-                enabled: !dialog.awaitingRows
-                model: [
-                    { label: dialog.label("自动"), value: "auto" },
-                    { label: dialog.label("中文逐字"), value: "zh" },
-                    { label: dialog.label("日语假名（按音拍）"), value: "ja-kana" },
-                    { label: dialog.label("日语罗马音（按音拍）"), value: "ja-romaji" }
-                ]
+                font.pixelSize: Math.round(17 * panel.uiScale)
             }
             UiButton {
-                objectName: "tuningLyricBatchPreview"
-                theme: dialog.theme
-                text: dialog.label("核对配对")
-                enabled: !dialog.awaitingRows
-                onClicked: dialog.refresh()
+                objectName: "tuningLyricPanelClose"
+                theme: panel.theme
+                quiet: true
+                text: panel.label("关闭")
+                onClicked: panel.close()
             }
         }
-
-        ScrollView {
-            id: inputScroll
+        Text {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(72 * dialog.uiScale)
+            color: panel.theme.muted
+            text: String(panel.review.track || "")
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Text {
+                objectName: "tuningLyricSlotCount"
+                Layout.fillWidth: true
+                color: panel.theme.text
+                wrapMode: Text.Wrap
+                text: panel.review.scopeCurrent && panel.review.noteCount
+                    ? panel.label("可填 %1 处 · 延音或换气等保留 %2 处")
+                        .replace("%1", panel.review.fillableCount).replace("%2", panel.review.preservedCount)
+                    : panel.label("在卷帘框选一句完整音符。")
+            }
+            UiButton {
+                theme: panel.theme
+                quiet: true
+                visible: !!panel.review.original
+                objectName: "tuningLyricOriginalToggle"
+                text: panel.label(panel.showOriginal ? "收起原词" : "查看原词")
+                onClicked: panel.showOriginal = !panel.showOriginal
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: panel.showOriginal && !!panel.review.original && !!panel.review.scopeCurrent
+            objectName: "tuningLyricOriginal"
+            color: panel.theme.muted
+            text: String(panel.review.original || "")
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+        }
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(68 * panel.uiScale)
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             background: Rectangle {
-                color: dialog.theme.surface
-                border.color: words.activeFocus ? dialog.theme.accent : dialog.theme.line
-                radius: Math.round(6 * dialog.uiScale)
+                color: panel.theme.surface
+                border.color: words.activeFocus ? panel.theme.accent : panel.theme.line
+                radius: Math.round(5 * panel.uiScale)
             }
             UiTextArea {
-                theme: dialog.theme
                 id: words
+                theme: panel.theme
                 objectName: "tuningLyricBatchText"
-                width: inputScroll.availableWidth
-                placeholderText: dialog.label("粘贴这一句。可在下方逐个调整。")
+                placeholderText: panel.label("粘贴或输入新词，再核对配对。")
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 selectByMouse: true
-                padding: Math.round(8 * dialog.uiScale)
-                color: dialog.theme.text
-                font.pixelSize: Math.round(14 * dialog.uiScale)
+                padding: Math.round(7 * panel.uiScale)
+                color: panel.theme.text
                 background: null
             }
         }
-
-        Text {
+        RowLayout {
             Layout.fillWidth: true
-            color: dialog.review.reason || (dialog.review.extra || []).length
-                   ? dialog.theme.error : dialog.theme.muted
-            font.pixelSize: Math.round(12 * dialog.uiScale)
+            UiComboBox {
+                id: splitMode
+                objectName: "tuningLyricBatchMode"
+                theme: panel.theme
+                fieldLabel: panel.label("歌词切分方式")
+                Layout.fillWidth: true
+                Layout.minimumWidth: 90
+                enabled: !panel.awaitingRows
+                model: [
+                    { label: panel.label("自动"), value: "auto" },
+                    { label: panel.label("中文逐字"), value: "zh" },
+                    { label: panel.label("英文字词"), value: "en-words" },
+                    { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
+                    { label: panel.label("日语罗马音（按音拍）"), value: "ja-romaji" }
+                ]
+            }
+            UiButton {
+                objectName: "tuningLyricBatchPreview"
+                theme: panel.theme
+                text: panel.label("核对配对")
+                enabled: !panel.awaitingRows && words.text.trim().length > 0
+                onClicked: panel.refresh()
+            }
+        }
+        Text {
+            objectName: "tuningLyricReviewStatus"
+            Layout.fillWidth: true
+            color: panel.review.reason || (panel.review.extra || []).length ? panel.theme.error : panel.theme.muted
+            font.pixelSize: Math.round(12 * panel.uiScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: dialog.awaitingRows ? dialog.label("正在配对歌词…") : dialog.review.reason || (
-                dialog.reviewed && !dialog.current ? dialog.label("输入已修改，请重新核对配对。")
-                : dialog.current && (dialog.review.extra || []).length
-                    ? dialog.label("多出的歌词") + " · " + dialog.review.extra.join(" ")
-                : dialog.current && dialog.review.blocked
-                    ? dialog.label("请处理标出的问题，或保留对应音符的原词。")
-                : dialog.current ? dialog.label("拟修改音符") + " · " + String(dialog.review.changes || 0)
-                : dialog.label("按住 Shift 框选可只选区。延音和换气保留原样。"))
+            text: panel.awaitingRows ? panel.label("正在配对歌词…") : panel.review.reason || (
+                panel.reviewed && !panel.current ? panel.label("输入已修改，请重新核对配对。")
+                : panel.current && (panel.review.extra || []).length
+                    ? panel.label("多出的歌词") + " · " + panel.review.extra.join(" ")
+                : panel.current && panel.review.blocked
+                    ? panel.label("请处理标出的问题，或保留对应音符的原词。")
+                : panel.current ? panel.label("拟修改音符") + " · " + String(panel.review.changes || 0)
+                : panel.label("只改歌词与必要发音，不改旋律和参数。"))
         }
-
         ListView {
             id: list
             objectName: "tuningLyricBatchRows"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: dialog.slots
+            model: panel.slots
             clip: true
-            spacing: Math.round(4 * dialog.uiScale)
-            enabled: dialog.current
+            spacing: Math.round(4 * panel.uiScale)
+            enabled: panel.current
+            opacity: enabled ? 1 : 0.55
             ScrollBar.vertical: ScrollBar {}
             delegate: Rectangle {
                 id: slot
                 required property var modelData
                 required property int index
-                readonly property var currentRow: (dialog.review.rows || [])[index] || modelData
-                width: ListView.view.width - Math.round(12 * dialog.uiScale)
-                height: rowLayout.implicitHeight + Math.round(8 * dialog.uiScale)
-                radius: Math.round(5 * dialog.uiScale)
-                color: dialog.theme.base
+                readonly property var currentRow: (panel.review.rows || [])[index] || modelData
+                width: Math.max(0, ListView.view.width - Math.round(12 * panel.uiScale))
+                height: rowLayout.implicitHeight + Math.round(8 * panel.uiScale)
+                radius: Math.round(4 * panel.uiScale)
+                color: panel.theme.base
                 border.width: 1
-                border.color: currentRow.blocked ? dialog.theme.error : dialog.theme.line
-                RowLayout {
+                border.color: currentRow.blocked ? panel.theme.error : panel.theme.line
+                ColumnLayout {
                     id: rowLayout
-                    anchors.fill: parent
-                    anchors.margins: Math.round(4 * dialog.uiScale)
-                    spacing: Math.round(6 * dialog.uiScale)
-                    UiButton {
-                        objectName: "tuningLyricBatchLocate_" + slot.index
-                        theme: dialog.theme
-                        text: Number(slot.modelData.start).toFixed(2) + " s"
-                        quiet: true
-                        onClicked: {
-                            dialog.peeking = true
-                            dialog.close()
-                            dialog.noteRequested(slot.modelData)
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Math.round(4 * panel.uiScale)
+                    spacing: 2
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(4 * panel.uiScale)
+                        UiButton {
+                            objectName: "tuningLyricBatchLocate_" + slot.index
+                            theme: panel.theme
+                            text: Number(slot.modelData.start).toFixed(2) + " s"
+                            quiet: true
+                            onClicked: panel.noteRequested(slot.modelData)
                         }
-                    }
-                    Text {
-                        Layout.preferredWidth: Math.round(58 * dialog.uiScale)
-                        text: String(slot.modelData.before || "—")
-                        color: dialog.theme.text
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                    }
-                    UiIcon {
-                        glyph: "arrow_right"
-                        tint: dialog.theme.muted
-                        Layout.preferredWidth: 15
-                        Layout.preferredHeight: 15
-                        Accessible.ignored: true
-                    }
-                    UiTextField {
-                        theme: dialog.theme
-                        id: replacement
-                        objectName: "tuningLyricBatchSlot_" + slot.index
-                        Layout.preferredWidth: Math.round(105 * dialog.uiScale)
-                        Layout.minimumWidth: Math.round(75 * dialog.uiScale)
-                        text: String(slot.currentRow.after || "")
-                        readOnly: !!slot.currentRow.preserved
-                        selectByMouse: true
-                        maximumLength: 300
-                        Accessible.name: dialog.label("替换歌词")
-                        onTextEdited: dialog.controller.reviseLyricBatch(slot.modelData.id, text)
-                        background: Rectangle {
-                            color: dialog.theme.surface
-                            border.color: replacement.activeFocus ? dialog.theme.accent : dialog.theme.line
-                            radius: Math.round(4 * dialog.uiScale)
+                        Text {
+                            Layout.maximumWidth: Math.round(67 * panel.uiScale)
+                            text: String(slot.modelData.before || "—")
+                            color: panel.theme.text
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        UiTextField {
+                            theme: panel.theme
+                            objectName: "tuningLyricBatchSlot_" + slot.index
+                            Layout.minimumWidth: 35
+                            Layout.fillWidth: true
+                            text: String(slot.currentRow.after || "")
+                            readOnly: !!slot.currentRow.preserved
+                            selectByMouse: true
+                            maximumLength: 300
+                            Accessible.name: panel.label("替换歌词")
+                            onTextEdited: panel.controller.reviseLyricBatch(slot.modelData.id, text)
+                        }
+                        UiButton {
+                            theme: panel.theme
+                            text: panel.label("保留")
+                            quiet: true
+                            visible: !slot.currentRow.preserved
+                            enabled: String(slot.currentRow.after) !== String(slot.currentRow.before)
+                            onClicked: panel.controller.reviseLyricBatch(slot.modelData.id, slot.modelData.before)
                         }
                     }
                     Text {
                         Layout.fillWidth: true
+                        visible: text.length > 0
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        color: slot.currentRow.blocked ? dialog.theme.error : dialog.theme.muted
+                        color: slot.currentRow.blocked ? panel.theme.error : panel.theme.muted
                         text: [
                             slot.currentRow.reason || "",
-                            slot.currentRow.overlap ? dialog.label("同轨音符重叠") : "",
+                            slot.currentRow.overlap ? panel.label("同轨音符重叠") : "",
                             (slot.currentRow.readings || []).length > 1
-                                ? dialog.label("多音字") + " · " + slot.currentRow.readings.join(" / ") : ""
-                        ].filter(Boolean).join("\n")
-                    }
-                    UiButton {
-                        theme: dialog.theme
-                        text: dialog.label("保留")
-                        quiet: true
-                        visible: !slot.currentRow.preserved
-                        enabled: String(slot.currentRow.after) !== String(slot.currentRow.before)
-                        onClicked: dialog.controller.reviseLyricBatch(slot.modelData.id, slot.modelData.before)
+                                ? panel.label("多音字") + " · " + slot.currentRow.readings.join(" / ") : ""
+                        ].filter(Boolean).join(" · ")
                     }
                 }
             }
         }
-    }
-    footer: DialogButtonBox {
-        alignment: Qt.AlignRight
         UiButton {
-            theme: dialog.theme
-            text: dialog.label("取消")
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            onClicked: dialog.close()
-        }
-        UiButton {
+            Layout.fillWidth: true
             objectName: "tuningLyricBatchApply"
-            theme: dialog.theme
+            theme: panel.theme
             primary: true
-            text: dialog.label("应用整句")
-            enabled: dialog.current && !!dialog.review.canApply
-            DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-            onClicked: if (dialog.controller.applyLyricBatch()) dialog.close()
+            text: panel.label("应用整句")
+            enabled: panel.current && !!panel.review.canApply
+            onClicked: if (panel.controller.applyLyricBatch()) panel.close()
         }
     }
 }

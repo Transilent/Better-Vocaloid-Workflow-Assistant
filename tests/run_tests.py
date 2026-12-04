@@ -34,6 +34,10 @@ qt6_tests = (
     'test_process_recovery.py', 'test_amd_gpu_foundation.py',
     'test_core_timeline_canvas.py', 'test_chorus_user_journeys.py',
     'test_v400_beta1_ux_regressions.py',
+    'test_delivery_history_presentation.py',
+    'test_delivery_preflight_presentation.py',
+    'test_setup_import_component_presentation.py',
+    'test_tuning_lyric_panel.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.

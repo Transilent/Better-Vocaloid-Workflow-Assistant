@@ -1,5 +1,7 @@
 """The single-song delivery workflow used by the Quick workspace."""
+from os.path import normcase, normpath
 from pathlib import Path
+import stat
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
@@ -35,6 +37,53 @@ def _files(project, groups):
     return (mix, source,
             [{'value': path, 'label': Path(path).name} for path in audio if path and Path(path).is_file()])
 
+def _file_stamp(path):
+    try:
+        info = Path(path).stat()
+        if stat.S_ISREG(info.st_mode):
+            return [info.st_size, info.st_mtime_ns]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _path_key(path):
+    return normcase(normpath(strip_extended_prefix(path))) if path else ''
+
+
+def _export_provenance(path, video, audio, offset_ms, inputs):
+    return {'format': 1, 'output_path': path, 'video_path': video, 'mix_audio_path': audio,
+            'offset_ms': offset_ms, 'video_stamp': inputs[0], 'mix_stamp': inputs[1],
+            'output_stamp': _file_stamp(path)}
+
+
+def _export_status(draft):
+    output = draft['last_mp4_path']
+    if not output:
+        return 'none'
+    receipt = draft.get('export_provenance')
+    if not isinstance(receipt, dict) or receipt.get('format') != 1:
+        return 'unknown'
+    if any(not isinstance(receipt.get(key), str) or not receipt[key]
+           for key in ('output_path', 'video_path', 'mix_audio_path')) or type(receipt.get('offset_ms')) is not int:
+        return 'unknown'
+    if _path_key(receipt['output_path']) != _path_key(output):
+        return 'unknown'
+    # A different selection is definitively stale. Avoid hashing large media
+    # in a GUI binding; size and nanosecond mtime detect ordinary replacement.
+    if (any(_path_key(receipt[key]) != _path_key(draft[key]) for key in ('video_path', 'mix_audio_path'))
+            or receipt['offset_ms'] != draft['offset_ms']):
+        return 'stale'
+    verified = True
+    for field, stamp_key in (('video_path', 'video_stamp'), ('mix_audio_path', 'mix_stamp'),
+                             ('last_mp4_path', 'output_stamp')):
+        old, now = receipt.get(stamp_key), _file_stamp(draft[field])
+        if not isinstance(old, list) or len(old) != 2 or any(type(v) is not int for v in old) or now is None:
+            verified = False
+        elif old != now:
+            return 'stale'
+    return 'current' if verified else 'unknown'
+
 
 class QuickDelivery(QObject):
     changed = Signal()
@@ -46,7 +95,7 @@ class QuickDelivery(QObject):
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
         self.audio_options = []
-        self._suggested_offset = self._preview_input = self._export_input = None
+        self._suggested_offset = self._preview_input = None
         self.prepared_bv = ""
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._probe_error = ''
@@ -64,8 +113,8 @@ class QuickDelivery(QObject):
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
-        export_path = draft['last_mp4_path']
-        stale = bool(self._export_input and self._export_input[0] == export_path and self._export_input[1] != media)
+        export_status = _export_status(draft)
+        stale = export_status == 'stale'
         blocker = publication.pack_blocker(draft)
         if stale and not blocker:
             blocker = '请重新导出成品 MP4，再生成发布包。'
@@ -77,7 +126,7 @@ class QuickDelivery(QObject):
                 'pack_blocker': tr(blocker) if blocker else '',
                 'suggested_offset_ms': suggestion[1] if suggestion and suggestion[0] == media[:2] else None,
                 'preview_ready': self._preview_input == media,
-                'export_stale': stale,
+                'export_stale': stale, 'export_status': export_status,
                 'reference_bv': draft.get('reference_bv') or self.prepared_bv,
                 'has_output_folder': self._best_folder() is not None,
                 'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80)}
@@ -91,7 +140,7 @@ class QuickDelivery(QObject):
             self.draft, self.info = {}, {}
             self.message = self.cover_preview = self._probed = ''
             self._probe_error = ''
-            self._suggested_offset = self._preview_input = self._export_input = None
+            self._suggested_offset = self._preview_input = None
         try:
             project = resolve_paths(job, read_project(job)) if job else {}
             self.draft = {**self.draft, **project.get('delivery', {}), **self.pending}
@@ -408,14 +457,14 @@ class QuickDelivery(QObject):
                 send({'phase': phase, 'message': label, 'done': fraction,
                       'total': 1 if duration else 0, 'unit': 'fraction'})
 
+            inputs = (_file_stamp(video), _file_stamp(audio))
             with resilient_tempdir(prefix='delivery-mux-') as job:
                 if stop.is_set():
                     raise InterruptedError
                 video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
-            return str(output)
-        def finish(path):
-            self._export_input = path, (video, audio, round(offset * 1000))
-            self._change(last_mp4_path=path)
+            return _export_provenance(str(output.resolve()), video, audio, round(offset * 1000), inputs)
+        def finish(receipt):
+            self._change(last_mp4_path=receipt['output_path'], export_provenance=receipt)
             self.flush()
             self.bridge.songs.refreshFiles()
             self.message = tr('成品 MP4 已导出，可用外部播放器检查。')

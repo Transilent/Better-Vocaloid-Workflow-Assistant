@@ -103,11 +103,18 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
         note='经典 UTAU 单轨格式；多轨导出时建议开启「按人声轨拆分」。',
     ),
     FormatSpec(
-        id='svip', label='X Studio (.svip)', short_label='SVIP',
+        id='svip', label='旧版 X Studio (.svip)', short_label='SVIP',
         extensions=('.svip',), group='extended',
         can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
         supports_multitrack=True,
         note='支持 X Studio 二进制工程互转。',
+    ),
+    FormatSpec(
+        id='svip3', label='X Studio 3 (.svip3)', short_label='SVIP3',
+        extensions=('.svip3',), group='extended',
+        can_read=True, can_write=False, supports_pitch=False, supports_instrumental=False,
+        supports_multitrack=True,
+        note='读取 X Studio 3 和网易云音乐 X Studio 工程。可将已验证项目的唱音与时间轴转为 MIDI 或 USTX。',
     ),
     FormatSpec(
         id='ccs', label='CeVIO (.ccs)', short_label='CCS',
@@ -132,10 +139,11 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
     ),
     FormatSpec(
         id='musicxml', label='MusicXML (.musicxml)', short_label='MusicXML',
-        extensions=('.musicxml', '.xml'), group='extended',
+        extensions=('.musicxml', '.xml', '.mxl'), group='extended',
         can_read=True, can_write=True, supports_pitch=False, supports_instrumental=False,
         supports_multitrack=True,
-        note='通用五线谱交换格式，适合 MuseScore / Sibelius / Dorico。',
+        high_fidelity_reader=True,
+        note='通用五线谱交换格式，支持读取压缩 MXL；输出为未压缩 MusicXML。',
     ),
 )
 
@@ -150,7 +158,7 @@ NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep'
 CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
     'svp': ('libresvip.plugins.svp.synthv_studio_converter', 'SynthVStudioConverter'),
     'ustx': ('libresvip.plugins.ustx.ustx_converter', 'OpenUtauConverter'),
-    'vpr': ('libresvip.plugins.vpr.vpr_converter', 'VocaloidConverter'),
+    'vpr': ('vwa.formats.project_convert_worker', '_VprConverter'),
     'vprx': ('vwa.formats.project_convert_worker', '_VprxConverter'),
     'vsqx': ('libresvip.plugins.vsqx.vsqx_converter', 'VsqxConverter'),
     'acep': ('libresvip.plugins.acep.ace_studio_converter', 'ACEStudioConverter'),

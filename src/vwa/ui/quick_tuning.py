@@ -594,12 +594,36 @@ class QuickTuning(QObject):
             return 'preserve'
         return 'style'
 
+    def _studio_indices(self):
+        edits = self.project.edit_track_indices() if self.project else set()
+        return sorted(set(self._indices()) | edits)
+
+    def _studio_reference_reason(self, indices=None):
+        indices = self._studio_indices() if indices is None else indices
+        if not indices:
+            return '请选择至少一条可编辑的演唱轨。'
+        return self._source_mode_reason('reference', indices)
+
+    @Property(str, notify=changed)
+    def studioReferenceReason(self):
+        return tr(self._studio_reference_reason()) if self.project else ''
+
+    @Property('QVariantList', notify=changed)
+    def studioReferenceControls(self):
+        if not self.project or self._studio_reference_reason():
+            return []
+        return list(self.project.reference_controls(self._studio_indices()))
+
     @Slot(str)
     def setStudioModeKey(self, mode):
         if self._editing_blocked or mode not in ('preserve', 'style', 'reference'):
             return
+        self._studio_notice = ''
         if mode == 'reference':
-            self._bind_studio_reference()
+            if reason := self._studio_reference_reason():
+                self._studio_notice = tr(reason)
+            else:
+                self._bind_studio_reference()
         elif mode == 'preserve':
             self.setExpressionMode('preserve')
             self._set_options({'performance_style': style_catalog.DEFAULT_STYLE_ID,
@@ -622,6 +646,10 @@ class QuickTuning(QObject):
         if self._editing_blocked or not (url.isLocalFile() or url.isEmpty()):
             return
         path = url.toLocalFile()
+        if path and (reason := self._studio_reference_reason()):
+            self._studio_notice = tr(reason)
+            self.changed.emit()
+            return
         if self._studio_reference == path:
             return
         self._studio_reference, self._reference_points = path, []
@@ -635,12 +663,15 @@ class QuickTuning(QObject):
         self.changed.emit()
 
     def _bind_studio_reference(self):
-        self.setExpressionMode('reference')
-        if self._options['expression_mode'] == 'reference' and self.project:
-            path = self._studio_reference
-            rows = [{'track_index': self.project.tracks[key]['index'], 'path': path, 'voice': 'vocals'}
-                    for key in self._targets if path]
+        path = self._studio_reference
+        rows = [{'track_index': index, 'path': path, 'voice': 'vocals'}
+                for index in self._studio_indices() if path]
+        if self._options['expression_mode'] == 'reference':
             self._set_options({'reference_sources': rows}, detach=False)
+        else:
+            self._set_options({'expression_mode': 'reference', 'reference_sources': rows,
+                               'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
+                               **{key: key == 'reference_dynamics' for key in _REFERENCE_FLAGS}})
 
     def _measure_reference(self, path):
         from vwa.ui.quick_work import WorkerLane
@@ -747,7 +778,7 @@ class QuickTuning(QObject):
     def _studio_options(self):
         if not self._targets and not self.project.has_score_changes:
             return None
-        indices = sorted(set(self._indices()) | self.project.edit_track_indices())
+        indices = self._studio_indices()
         options = self._draft_options()
         options['track_indices'] = indices
         active_regions = [row for row in self._regions if row['id'] not in self._muted_regions
@@ -755,10 +786,16 @@ class QuickTuning(QObject):
         if options['expression_mode'] == 'reference':
             if not self._studio_reference:
                 options['expression_mode'] = 'preserve'
+            else:
+                if reason := self._studio_reference_reason(indices):
+                    raise ValueError(reason)
+                controls = set(self.project.reference_controls(indices))
+                for name in ('tension', 'breathiness'):
+                    options['reference_' + name] = name in controls and self._studio_amounts[name] > 0
+                for name in ('dynamics', 'voicing'):
+                    options['reference_' + name] = name in controls and options['reference_' + name]
             options['reference_sources'] = [{'track_index': index, 'path': self._studio_reference, 'voice': 'vocals'}
                                             for index in indices if self._studio_reference]
-            options['reference_tension'] = self._studio_amounts['tension'] > 0
-            options['reference_breathiness'] = self._studio_amounts['breathiness'] > 0
         brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
         if (options['expression_mode'] == 'preserve' and (
                 brush['preset'] != style_catalog.DEFAULT_STYLE_ID
@@ -2035,7 +2072,11 @@ class QuickTuning(QObject):
             reason = '轨道、选区或草稿已变化，请重新核对贴词。'
         blocked = sum(bool(row.get('blocked')) for row in rows)
         changes = sum(row['changed'] for row in rows)
+        preserved = sum(row['preserved'] for row in rows)
         return {'rows': [{**row, 'reason': tr(row['reason'])} for row in rows],
+                'scopeCurrent': scoped, 'noteCount': len(rows), 'preservedCount': preserved,
+                'fillableCount': len(rows) - preserved,
+                'original': ' '.join(row['before'] for row in rows if not row['preserved'] and row['before']),
                 'extra': extra, 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
                 'pending': bool(review.get('pending')),
                 'track': review['track'], 'canApply': bool(changes and not (reason or extra or blocked)

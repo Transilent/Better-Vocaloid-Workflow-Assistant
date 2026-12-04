@@ -267,6 +267,78 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         self._app.processEvents()
         return seen
 
+    def test_reference_segment_click_and_format_capabilities(self):
+        from PySide6.QtCore import QPointF, QUrl, Qt
+        from PySide6.QtTest import QTest
+        from tests.test_ace_tuning import uf_score
+        from tests.test_ustx_tuning import project, write_source
+        from vwa.ui.quick_app import create_workspace
+
+        engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
+        try:
+            owner.navigate('tuning')
+            owner.setTuningTab(0)
+
+            def tick_until(predicate):
+                deadline = monotonic() + 12
+                while monotonic() < deadline:
+                    self._app.processEvents()
+                    if predicate():
+                        return
+                    sleep(.015)
+                self.fail(f'Tuning did not settle: {owner.tuning.message}')
+
+            def open_score(source):
+                owner.tuning.chooseProject(QUrl.fromLocalFile(str(source)))
+                tick_until(lambda: owner.tuning.project is not None and not owner.tuning.worker.kind
+                           and Path(owner.tuning.view['source']) == source)
+
+            def click_reference():
+                tick_until(lambda: (item := self._find(window, 'tuningStudioModeSegment')) is not None
+                           and item.isVisible() and item.width() > 100)
+                segment = self._find(window, 'tuningStudioModeSegment')
+                point = segment.mapToScene(QPointF(segment.width() * 5 / 6, segment.height() / 2)).toPoint()
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.qWait(80)
+
+            ustx = write_source(self._tmp, project())
+            before = ustx.read_bytes()
+            open_score(ustx)
+            click_reference()
+            self.assertEqual(owner.tuning.studioModeKey, 'reference')
+            reference = self._tmp / 'voice.wav'
+            import wave
+            with wave.open(str(reference), 'wb') as out:
+                out.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
+                out.writeframes(b'\\x00\\x00' * 8000)
+            with patch.object(owner.tuning, '_measure_reference'):
+                owner.tuning.setStudioReference(QUrl.fromLocalFile(str(reference)))
+            options = owner.tuning._studio_options()
+            owner.tuning.project.validate_source(options, options['track_indices'])
+            self.assertTrue(options['reference_dynamics'])
+            self.assertFalse(options['reference_tension'])
+            self.assertFalse(options['reference_breathiness'])
+            self.assertEqual(ustx.read_bytes(), before)
+
+            import json
+            ufdata = self._tmp / 'reference-unsupported.ufdata'
+            ufdata.write_text(json.dumps(uf_score()), encoding='utf8')
+            open_score(ufdata)
+            click_reference()
+            self.assertNotEqual(owner.tuning.studioModeKey, 'reference')
+            self.assertNotEqual(owner.tuning.state, 'failed', 'Unsupported reference is a capability limit')
+            reason = self._find(window, 'tuningReferenceUnavailable')
+            self.assertIsNotNone(reason)
+            self.assertTrue(reason.isVisible())
+            self.assertIn('UFData', reason.property('text'))
+            owner.tuning.setStudioReference(QUrl.fromLocalFile(str(reference)))
+            self.assertFalse(owner.tuning.studioReference)
+            self.assertNotEqual(owner.tuning.studioModeKey, 'reference')
+        finally:
+            window.close()
+            modes.close()
+            owner.close()
+
     def test_full_workspace_slider_drag_eq_spectrum_delivery_and_style_workshop(self):
         from PySide6.QtCore import QUrl
         from vwa.formats.ustx_tuning import encode

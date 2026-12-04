@@ -113,9 +113,24 @@ Dialog {
                 onClicked: dialog.controller.copyDiagnostics()
             }
             UiButton {
-                objectName: "exportDiagnosticsBundle"
+                objectName: "copyLocalAgentPrompt"
+                theme: dialog.theme
+                text: dialog.tr("复制本地 Agent 排障提示")
+                enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text
+                onClicked: dialog.controller.copyAgentPrompt()
+            }
+            UiButton {
+                objectName: "previewIssuePackage"
                 theme: dialog.theme
                 primary: true
+                text: dialog.tr("预览并导出 Issue 包")
+                enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text
+                onClicked: issueDialog.open()
+            }
+            UiButton {
+                objectName: "exportDiagnosticsBundle"
+                theme: dialog.theme
+                quiet: true
                 text: dialog.tr("导出诊断包…")
                 enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text
                 onClicked: exportBundleDialog.open()
@@ -160,5 +175,144 @@ Dialog {
         nameFilters: [dialog.tr("ZIP 压缩包 (*.zip)")]
         onAccepted: { const f = selectedFile; Qt.callLater(() => dialog.controller.exportDiagnosticsBundle(f)) }
     }
+    UiDialog {
+        id: issueDialog
+        objectName: "issuePackageDialog"
+        theme: dialog.theme
+        title: dialog.tr("预览并导出 Issue 包")
+        width: Math.min(parent ? parent.width - 36 : 680, Math.round(680 * theme.scale))
+        height: Math.min(parent ? parent.height - 36 : 520, Math.round(520 * theme.scale))
+        readonly property var receipt: dialog.controller.issue
+        readonly property bool reviewing: !!receipt.preview
+        onClosed: {
+            dialog.controller.clearIssuePreview()
+            reproduction.text = ""
+            suggestedChange.text = ""
+            rollback.text = ""
+        }
+        onOpened: reproduction.forceActiveFocus()
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: dialog.theme.muted
+                text: issueDialog.reviewing
+                    ? dialog.tr("将按此预览保存 UTF-8 JSON（{0} 字节）。").replace("{0}", issueDialog.receipt.size)
+                    : dialog.tr("仅包含结构化诊断和手动填写的文字。请概述故障，避开账号、凭据、路径、歌词和工程内容。")
+            }
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: issueDialog.reviewing ? 1 : 0
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        width: parent.width
+                        Label { text: dialog.tr("复现步骤"); color: dialog.theme.text }
+                        UiTextArea {
+                            id: reproduction
+                            objectName: "issueReproduction"
+                            Accessible.name: dialog.tr("复现步骤")
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 72
+                            theme: dialog.theme
+                            color: dialog.theme.text
+                            wrapMode: TextEdit.Wrap
+                        }
+                        Label { text: dialog.tr("修改建议"); color: dialog.theme.text }
+                        UiTextArea {
+                            id: suggestedChange
+                            objectName: "issueSuggestedChange"
+                            Accessible.name: dialog.tr("修改建议")
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 72
+                            theme: dialog.theme
+                            color: dialog.theme.text
+                            wrapMode: TextEdit.Wrap
+                        }
+                        Label { text: dialog.tr("回滚方式"); color: dialog.theme.text }
+                        UiTextArea {
+                            id: rollback
+                            objectName: "issueRollback"
+                            Accessible.name: dialog.tr("回滚方式")
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 72
+                            theme: dialog.theme
+                            color: dialog.theme.text
+                            wrapMode: TextEdit.Wrap
+                        }
+                    }
+                }
+                ScrollView {
+                    id: issueScroll
+                    contentWidth: availableWidth
+                    clip: true
+                    UiTextArea {
+                        objectName: "issuePackagePreview"
+                        width: issueScroll.availableWidth
+                        Accessible.name: dialog.tr("Issue 包正文")
+                        theme: dialog.theme
+                        color: dialog.theme.text
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.WrapAnywhere
+                        textFormat: TextEdit.PlainText
+                        text: issueDialog.receipt.preview
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: dialog.theme.text
+                visible: !!text
+                text: issueDialog.receipt.message
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                UiButton {
+                    theme: dialog.theme
+                    text: dialog.tr("关闭")
+                    onClicked: issueDialog.close()
+                }
+                UiButton {
+                    theme: dialog.theme
+                    visible: issueDialog.reviewing
+                    text: dialog.tr("返回编辑")
+                    onClicked: dialog.controller.clearIssuePreview()
+                }
+                UiButton {
+                    objectName: "buildIssuePreview"
+                    theme: dialog.theme
+                    primary: true
+                    visible: !issueDialog.reviewing
+                    text: dialog.tr("生成预览")
+                    onClicked: dialog.controller.previewIssue(reproduction.text, suggestedChange.text, rollback.text)
+                }
+                UiButton {
+                    objectName: "saveIssuePackage"
+                    theme: dialog.theme
+                    primary: true
+                    visible: issueDialog.reviewing
+                    text: dialog.tr("保存本地 JSON…")
+                    onClicked: saveIssueDialog.open()
+                }
+            }
+        }
+        FileDialog {
+            id: saveIssueDialog
+            objectName: "issueSaveFileDialog"
+            title: dialog.tr("保存本地 Issue 包")
+            fileMode: FileDialog.SaveFile
+            defaultSuffix: "json"
+            nameFilters: ["JSON (*.json)"]
+            onAccepted: dialog.controller.exportIssue(selectedFile)
+        }
+    }
+
     onOpened: closeButton.forceActiveFocus()
 }

@@ -267,9 +267,13 @@ class Layout:
             row.placements.append(placement)
 
 
+def json_payload(raw):
+    """Separate the JSON object from the ASCII padding used by native files."""
+    return raw.rstrip(b'\x00 \t\r\n')
+
+
 def decode(raw):
-    """Read native JSON without discarding any fields or trailing NUL padding."""
-    return json.loads(raw.rstrip(b'\x00').decode('utf-8-sig'))
+    return json.loads(json_payload(raw).decode('utf-8-sig'))
 
 
 def read(raw):
@@ -287,13 +291,13 @@ def encode(output, raw):
     original = decode(raw)
     if output == original:
         return raw
-    nul = len(raw) - len(raw.rstrip(b'\x00'))
+    trailer = raw[len(json_payload(raw)):]
     encoding = 'utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8'
     version = original.get('version')
     if type(version) is int and version >= SV2_MIN:
         text = json.dumps(output, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
-        return text.encode(encoding) + b'\x00' * nul
-    return (json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
+        return text.encode(encoding) + trailer
+    return json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False).encode(encoding) + trailer
 
 
 def curve_points(data, part):

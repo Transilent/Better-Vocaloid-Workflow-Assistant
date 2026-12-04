@@ -5,6 +5,7 @@ ColumnLayout {
     id: group
     required property QtObject theme
     property string title: ""
+    readonly property alias surface: background
     default property alias rows: content.data
     spacing: 7
 
@@ -20,6 +21,7 @@ ColumnLayout {
         color: group.theme.muted
     }
     Rectangle {
+        id: background
         Layout.fillWidth: true
         implicitHeight: content.implicitHeight + 8
         radius: group.theme.radiusLg

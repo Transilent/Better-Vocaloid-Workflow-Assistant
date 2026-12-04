@@ -194,9 +194,12 @@ Item {
                         ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: UiCard {
                             id: entry
+                            objectName: "historyProjectCard"
                             required property var modelData
                             width: library.width - 5
-                            height: 90
+                            readonly property bool currentProject: modelData.jobId === page.current.id
+                            readonly property string locationHint: modelData.sameTitleLocation || ""
+                            height: locationHint ? 108 : 90
                             theme: page.theme
                             highlighted: modelData.jobId === page.selected
 
@@ -220,6 +223,16 @@ Item {
                                             Layout.fillWidth: true
                                             text: entry.modelData.title
                                             elide: Text.ElideRight
+                                            HoverHandler { id: titleHover }
+                                            ToolTip.visible: titleHover.hovered && truncated
+                                            ToolTip.text: text
+                                        }
+                                        UiBadge {
+                                            objectName: "historyCurrentProjectBadge"
+                                            theme: page.theme
+                                            visible: entry.currentProject
+                                            text: qsTr("当前工程")
+                                            ink: page.theme.accent
                                         }
                                         TextNote {
                                             text: entry.modelData.sizeText || qsTr("计算中…")
@@ -240,6 +253,17 @@ Item {
                                             elide: Text.ElideRight
                                         }
                                         TextNote { text: entry.modelData.updatedText }
+                                    }
+                                    TextNote {
+                                        objectName: "historySameTitleLocation"
+                                        Layout.fillWidth: true
+                                        visible: !!entry.locationHint
+                                        text: entry.locationHint
+                                        elide: Text.ElideMiddle
+                                        Accessible.name: text
+                                        HoverHandler { id: locationHover }
+                                        ToolTip.visible: locationHover.hovered && !!text
+                                        ToolTip.text: text
                                     }
                                     RowLayout {
                                         Layout.fillWidth: true

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import stat
 from urllib.parse import parse_qs, urlencode, urlparse
 import urllib.request
 
@@ -129,6 +130,70 @@ def fetch(value, reader=request_api):
         raise ValueError('没有找到可用于校准的歌词。')
     return LyricReference(text,cues,{'provider':'netease','song_id':identifier,
         'url':'https://music.163.com/song?id='+identifier,'format':format_name},raw)
+
+
+# Preparation takes text in file order. The cue readers above still serve timed consumers.
+_PREPARATION_LRC_LIMIT = 256 * 1024
+_LRC_CLOCK = r'\d{1,4}:[0-5]?\d(?:[.:]\d{1,3})?'
+_LRC_TIME = re.compile(r'^\s*(?:\[' + _LRC_CLOCK + r'\]\s*)+')
+_LRC_WORD = re.compile(r'<' + _LRC_CLOCK + r'>|\[' + _LRC_CLOCK + r'\]')
+_LRC_FIELD = re.compile(r'^\s*\[(?:ar|al|ti|au|by|offset|re|ve|length|id|la|tool|language):[^\]]*\]\s*', re.I)
+_LRC_TRANSLATION = re.compile(
+    r'^(?:\[(?:tr|trans|translation|tlyric|翻译|翻譯)(?::[^\]]*)?\]'
+    r'|(?:translation|翻译|翻譯|译文|譯文)\s*[:：])', re.I)
+
+
+def preparation_lrc(path):
+    """Extract untimed reference lines without expanding or sorting timestamp tags."""
+    path = Path(path)
+    if path.suffix.casefold() != '.lrc':
+        raise ValueError('请选择一个本地 .lrc 文件。')
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError
+        if info.st_size > _PREPARATION_LRC_LIMIT:
+            raise ValueError('LRC 文件超过 256 KiB。')
+        with path.open('rb') as stream:
+            raw = stream.read(_PREPARATION_LRC_LIMIT + 1)
+    except OSError as error:
+        raise ValueError('无法读取本地 LRC 文件。') from error
+    if len(raw) > _PREPARATION_LRC_LIMIT:
+        raise ValueError('LRC 文件超过 256 KiB。')
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        encodings = ('utf-16',)
+    elif raw.startswith(b'\xef\xbb\xbf'):
+        encodings = ('utf-8-sig',)
+    else:
+        encodings = ('utf-8', 'gb18030', 'big5')
+    for encoding in encodings:
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise ValueError('歌词文件编码无法识别，请保存为 UTF-8 文本后重试。')
+    if any(ord(char) < 32 and char not in '\r\n\t' for char in text) or '\ufffd' in text:
+        raise ValueError('LRC 文件包含损坏或非文本内容。')
+    lines, has_lyric = [], False
+    for line in text.splitlines():
+        line = line.strip()
+        timing = _LRC_TIME.match(line)
+        if timing:
+            line = line[timing.end():]
+        while (metadata := _LRC_FIELD.match(line)):
+            line = line[metadata.end():]
+        if not line or _LRC_TRANSLATION.match(line) or is_credit(line):
+            continue
+        line = _LRC_WORD.sub('', line).strip()
+        if line:
+            lines.append(line)
+            has_lyric |= timing is not None
+    if not has_lyric:
+        raise ValueError('LRC 文件没有可用的歌词。')
+    return LyricReference('\n'.join(lines), [],
+                          {'provider': 'file', 'name': path.name, 'format': 'lrc'})
 
 
 def from_file(path):

@@ -54,7 +54,7 @@ from vwa.mixdown.mixdown_workspace_state import (
 from vwa.state.preset_store import PresetStore
 from vwa.app.common import ROOT
 from vwa.app.vwa_paths import strip_extended_prefix
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import WorkerLane, prepared_import_identity
 
 
 _METER_INTERVAL_SECONDS = .05
@@ -2034,7 +2034,7 @@ class QuickMixdown(QObject):
             self._notice(error)
 
     @staticmethod
-    def _discover_song_stems(job, song_project=None):
+    def _discover_song_stems(job, song_project=None, *, origins=None):
         """Return (backing_path, vocal_paths) discovered from a song's project or files."""
         doc = song_project
         if doc is None and job:
@@ -2048,6 +2048,8 @@ class QuickMixdown(QObject):
         inst = stems.get('instrumental')
         if isinstance(inst, str) and inst and Path(inst).is_file():
             backing = Path(inst).resolve()
+            if origins is not None:
+                origins[backing] = 'preparation'
         vocals = []
         seen = set()
         chorus_exports = (doc.get('chorus') or {}).get('last_export_paths') or []
@@ -2056,10 +2058,15 @@ class QuickMixdown(QObject):
                 p = Path(raw).resolve()
                 stem_name = p.stem.casefold()
                 if 'instrumental' in stem_name or '伴奏' in stem_name:
-                    backing = backing or p
+                    if backing is None:
+                        backing = p
+                        if origins is not None:
+                            origins[p] = 'chorus'
                 elif p not in seen:
                     seen.add(p)
                     vocals.append(p)
+                    if origins is not None:
+                        origins[p] = 'chorus'
         if not vocals:
             for key in ('lead', 'vocals', 'backing'):
                 raw = stems.get(key)
@@ -2068,6 +2075,8 @@ class QuickMixdown(QObject):
                     if p not in seen:
                         seen.add(p)
                         vocals.append(p)
+                        if origins is not None:
+                            origins[p] = 'preparation'
         return backing, vocals
 
     def _populate_stems_locked(self, backing, vocals):
@@ -2095,20 +2104,45 @@ class QuickMixdown(QObject):
                 pass
         return loaded
 
-    @Slot()
-    def importPreparedSong(self):
-        if not self._ensure_entered() or self._active_kind:
-            return
+    def _prepared_import(self):
         songs = getattr(self.parent(), 'songs', None)
         current = songs.current if songs is not None else {}
         job = str(current.get('id') or self._state.job or '')
-        if not job:
-            self._notice('请先选择一首已准备的歌曲。')
+        origins = {}
+        backing, vocals = self._discover_song_stems(job, origins=origins) if job else (None, [])
+        files = [(str(backing), 'instrumental', origins[backing])] if backing else []
+        files.extend((str(path), 'vocal', origins[path]) for path in vocals)
+        return (job, tuple(files)), str(current.get('title') or Path(job).name), backing, vocals
+
+    @Slot(result='QVariantMap')
+    def previewPreparedSong(self):
+        if self._closed or self._active_kind:
+            return {}
+        signature, title, _backing, _vocals = self._prepared_import()
+        job, files = signature
+        self._prepared_import_preview = prepared_import_identity(signature)
+        if not self._prepared_import_preview:
+            self._notice('当前歌曲没有可带入的 WAV 分轨。' if job else '请先选择一首已准备的歌曲。')
+            return {}
+        return {'title': title, 'job': job, 'files': [
+            {'name': Path(path).name, 'path': path, 'role': role, 'stage': stage}
+            for path, role, stage in files]}
+
+    @Slot()
+    def discardPreparedSongPreview(self):
+        self._prepared_import_preview = None
+
+    @Slot()
+    def importPreparedSong(self):
+        expected = getattr(self, '_prepared_import_preview', None)
+        self._prepared_import_preview = None
+        if not expected or not self._ensure_entered() or self._active_kind:
             return
-        backing, vocals = self._discover_song_stems(job)
-        if backing is None and not vocals:
-            self._notice('当前歌曲没有可带入的 WAV 分轨。')
+        signature, _title, backing, vocals = self._prepared_import()
+        if prepared_import_identity(signature) != expected:
+            self._notice('来源工程或文件清单已变化，请重新查看。')
             return
+        job = signature[0]
         with self._lock:
             old_has_media = self._state.has_media()
             if not self._state.job:

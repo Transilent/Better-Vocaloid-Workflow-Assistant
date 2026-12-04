@@ -32,6 +32,7 @@ class QuickConvert(QObject):
         self.worker.changed.connect(self.changed)
         self._catalog = _svc.catalog()
         self._inspection: dict | None = None
+        self._copy_source = ''
         self._selected_tracks: list[int] = []
         self._target_format: str = 'ustx'
         self._output_dir: str = ''
@@ -73,7 +74,9 @@ class QuickConvert(QObject):
             t for t in self._inspection.get('tracks', [])
             if t.get('kind') == 'vocal' and t.get('vocalIndex') in self._selected_tracks
         ]
-        if not vocals:
+        if self._inspection.get('format') == 'ustx' and self._target_format != 'ustx':
+            vocals = [t for t in vocals if t['noteCount'] > sum((t.get('ustxMarkers') or {}).values())]
+        if not vocals and self._inspection.get('format') != self._target_format:
             return []
         try:
             return _svc.plan_output_paths(
@@ -104,11 +107,21 @@ class QuickConvert(QObject):
         warnings = _svc.build_precheck_warnings(info, self._target_format, self._current_options()) if info else []
         planned = self._planned_preview()
         busy = bool(self.worker.kind)
+        native_format = (self._target_format if info and info.get('format') == self._target_format
+                         and self._target_format in ('mid', 'ustx', 'musicxml') else '')
         can_convert = bool(
             info
             and not busy
-            and self._selected_tracks
-            and self._catalog.get('runtimeAvailable', False)
+            and (self._selected_tracks or native_format == 'musicxml')
+            and planned
+            and (native_format != 'ustx' or self._pitch_mode == 'keep')
+            and (native_format or self._catalog.get('runtimeAvailable', False))
+            and (info.get('format') != 'svip3' or self._target_format in ('mid', 'ustx'))
+            and (info.get('format') != 'musicxml'
+                 or (native_format == 'musicxml' and info['musicxmlCanUnpack']
+                     and not self._split_tracks and self._pitch_mode == 'keep'
+                     and all(not t['noteCount'] or t['selected'] for t in tracks))
+                 or (native_format != 'musicxml' and info['musicxmlBridgeReady']))
         )
         return {
             'busy': busy,
@@ -140,8 +153,11 @@ class QuickConvert(QObject):
             'splitTracks': self._split_tracks,
             'exportLyrics': self._export_lyrics,
             'warnings': warnings,
+            'knownLosses': _svc.known_conversion_losses(info, self._target_format, self._current_options()),
             'plannedOutputs': planned,
             'canConvert': can_convert,
+            'nativeFormat': native_format,
+            'canSaveCopy': bool(self._copy_source and not busy),
             'runtimeAvailable': bool(self._catalog.get('runtimeAvailable', False)),
             'receipt': self._receipt or {},
             'hasReceipt': bool(self._receipt),
@@ -158,6 +174,14 @@ class QuickConvert(QObject):
             self._say('请选择本机工程文件。', error=True)
             return
         self._receipt = None
+        self._inspection = None
+        self._selected_tracks = []
+        try:
+            copy_path = Path(local).resolve()
+            spec = _svc.SPECS_BY_ID.get(_svc.detect_format(copy_path))
+            self._copy_source = str(copy_path) if spec and spec.can_read and copy_path.is_file() else ''
+        except (OSError, ValueError):
+            self._copy_source = ''
 
         def work(stop, send):
             send('正在体检源工程结构与轨道信息…')
@@ -176,7 +200,14 @@ class QuickConvert(QObject):
                 self._output_dir = strip_extended_prefix(result.get('defaultOutputDir', ''))
             # Pick a sensible default target different from the source format
             src_fmt = result.get('format', '')
-            if src_fmt == self._target_format:
+            if src_fmt == 'musicxml' and (not result.get('musicxmlBridgeReady')
+                                           or not self._catalog.get('runtimeAvailable')):
+                self._target_format = 'musicxml'
+            elif src_fmt in ('mid', 'ustx') and not self._catalog.get('runtimeAvailable'):
+                self._target_format = src_fmt
+            elif src_fmt == 'svip3' and self._target_format not in ('mid', 'ustx'):
+                self._target_format = 'mid'
+            elif src_fmt == self._target_format:
                 if src_fmt == 'acep':
                     self._target_format = 'ufdata'
                 elif src_fmt == 'ustx':
@@ -194,6 +225,7 @@ class QuickConvert(QObject):
         if self.worker.kind:
             return
         self._inspection = None
+        self._copy_source = ''
         self._selected_tracks = []
         if not self._custom_output_dir:
             self._output_dir = ''
@@ -314,10 +346,30 @@ class QuickConvert(QObject):
         self.parent().returnFromConversion()
 
     @Slot()
+    def saveOriginalCopy(self):
+        if self._closed or self.worker.kind or not self._copy_source:
+            return
+        path = self._copy_source
+        self._receipt = None
+
+        def work(stop, send):
+            send('正在核对原样副本…')
+            return _svc.save_project_copy(path, cancel=stop.is_set)
+
+        def finish(result, error):
+            if error is not None:
+                self._say(error, error=True)
+                return
+            self._receipt = result
+            self._say('已在源目录保存原样副本。')
+
+        self.worker.start('project-convert-original-copy', work, finish, route='project_convert')
+
+    @Slot()
     def startConvert(self):
         if self._closed or self.worker.kind or not self._inspection:
             return
-        if not self._selected_tracks:
+        if not self._selected_tracks and not self._inspection.get('format') == self._target_format == 'musicxml':
             self._say('请至少勾选 1 条人声轨再开始转换。', error=True)
             return
         snapshot = dict(self._inspection)
@@ -358,8 +410,7 @@ class QuickConvert(QObject):
                 self._say(error, error=True)
                 return
             self._receipt = result
-            count = len(result.get('outputs', []))
-            self._say(f"转换完成：已生成 {count} 个 {result['targetLabel']} 文件并完成核验。")
+            self._say('已生成转换文件，请查看回读与格式限制。')
 
         self.worker.start('project-convert-run', work, finish, route='project_convert')
 

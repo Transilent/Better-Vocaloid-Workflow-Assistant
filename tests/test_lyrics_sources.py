@@ -5,7 +5,7 @@ import tempfile
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP))
-from vwa.preparation.lyrics_sources import song_id,parse_lrc,parse_yrc,search,fetch,from_file
+from vwa.preparation.lyrics_sources import song_id,parse_lrc,parse_yrc,search,fetch,from_file,preparation_lrc
 
 assert song_id('12345')=='12345'
 assert song_id('https://music.163.com/#/song?id=12345')=='12345'
@@ -35,3 +35,38 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='lyrics-') as temp:
     repaired=fetch('12345',reader=lambda *args:{'code':200,'yrc':{'lyric':'invalid YRC'},'lrc':{'lyric':'[00:01.00]有效歌词'}})
     assert repaired.text=='有效歌词' and repaired.origin['format']=='lrc'
 print('PASS: IDs/URLs, timing offsets, repeated LRC rows, YRC, original text, credit filtering and file import')
+
+
+def test_preparation_lrc_preserves_source_lines(tmp_path):
+    lyrics = tmp_path / 'reference.LRC'
+    text = ('[ar:Artist]\n[offset:-500]\n[00:18.500][00:02.300]<00:18.500>首[00:18.700]行\n'
+            '[00:02.300][tr]translated\n[00:02.300]訳の印のない行\n'
+            '[00:04.11]副歌\n[00:03:50]副歌\n[00:07.00]翻譯：translated')
+    for encoding in ('utf-8', 'utf-8-sig', 'utf-16', 'gb18030'):
+        source = text.encode(encoding)
+        lyrics.write_bytes(source)
+        reference = preparation_lrc(lyrics)
+        assert reference.text_for('en') == '首行\n訳の印のない行\n副歌\n副歌'
+        assert reference.cues == []
+        assert lyrics.read_bytes() == source
+
+
+def test_preparation_lrc_rejects_invalid_files(tmp_path):
+    for name, raw in [('bad.txt', b'[00:01]text'), ('empty.lrc', b''),
+                      ('metadata.lrc', b'[ar:Artist]\n[00:01][tr]text'),
+                      ('bad.lrc', b'\xef\xbb\xbf\xff'), ('binary.lrc', b'[00:01]\0text'),
+                      ('big.lrc', b'a' * (256 * 1024 + 1))]:
+        path = tmp_path / name
+        path.write_bytes(raw)
+        try:
+            preparation_lrc(path)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(name)
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(dir=APP/'work', prefix='preparation-lrc-') as temp:
+        test_preparation_lrc_preserves_source_lines(Path(temp))
+        test_preparation_lrc_rejects_invalid_files(Path(temp))
+    print('PASS: preparation LRC preserves source lines and rejects invalid files')

@@ -155,5 +155,38 @@ class LocalJournal(unittest.TestCase):
         self.assertEqual(diag.failure_fields(PermissionError('cannot write'))['code'], 'permission')
 
 
+class IssuePackageTests(unittest.TestCase):
+    def test_strict_projection_drops_free_form_values_and_identifiers(self):
+        payload = {'schema': 1, 'event': 'failure', 'route': 'processing', 'code': 'invalid_input',
+                   'kind': 'private-username', 'version': '1.0.0-secret', 'id': 'ab12ab12ab12',
+                   'session': '000000000001', 'exception': 'PrivateName', 'frames': [['private_song.py', 2]],
+                   'target': 'private.github.com', 'message': 'token=fixture-secret',
+                   'audio': 'source.wav', 'lyrics': 'private lyric', 'project': 'private project',
+                   'env': {'HOME': '/home/private'}}
+        snapshot = diag.issue_diagnostics('4.0.0-beta.2', '6.10.3', 22631, 'idle', [payload, {}])
+        raw = diag.issue_package_bytes(snapshot, ('Open the preparation page.', 'Inspect the state.', 'Restore default.'))
+        self.assertEqual(snapshot['events'], [{'event': 'failure', 'route': 'processing', 'code': 'invalid_input'}])
+        self.assertEqual(snapshot['vwa'], '4.0.0-beta.2')
+        for value in (b'private', b'PrivateName', b'fixture-secret', b'ab12ab12ab12', b'source.wav'):
+            self.assertNotIn(value, raw)
+        self.assertEqual(json.loads(raw)['notes']['rollback'], 'Restore default.')
+        self.assertEqual(raw.decode('utf-8').encode('utf-8'), raw)
+
+    def test_flags_manual_leaks_and_limits(self):
+        values = (r'C:\Users\Fixture\recording', r'\\fixture\private\song', '/home/fixture/secret',
+                  '../private/draft', 'https://example.invalid/?token=value', '?auth=fixture',
+                  'someone@example.invalid', 'username: Fixture', 'FixtureUser',
+                  'Authorization: Bearer test-token', 'password: demo', 'ghp_1234567890fake',
+                  'private.WAV', '[00:01.00] lyric', 'lyrics: original', 'source.ustx',
+                  'project: internal data', '%USERPROFILE%', 'PERSONAL_VAR=private', '$env:PRIVATE',
+                  'https%3A%2F%2Fexample.invalid%2F%3Fkey%3Dsecret', '隐' * 900, 'control\0value')
+        for value in values:
+            with self.subTest(value=value):
+                self.assertTrue(diag.issue_note_problem(value, ('FixtureUser',)))
+        self.assertFalse(diag.issue_note_problem('单击开始。\n恢复原来的开关设置。'))
+        with self.assertRaises(ValueError):
+            diag.issue_package_bytes({}, ('x' * (diag.ISSUE_PACKAGE_LIMIT + 1), '', ''))
+
+
 if __name__ == '__main__':
     unittest.main()

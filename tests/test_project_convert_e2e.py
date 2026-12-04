@@ -55,6 +55,81 @@ def _write_svp(path: Path, *, version: int = 122) -> Path:
 
 
 class ProjectConvertE2ETests(unittest.TestCase):
+    def test_vocaloid_preserves_effective_tempo_and_embedded_wav(self):
+        if not svc.export_runtime_available():
+            self.skipTest('dependencies/export runtime not present')
+        import io
+        import wave
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory(prefix='vwa-vocaloid-clock-') as tmp:
+            root = Path(tmp)
+            src = _write_svp(root / 'clock.svp')
+            result = svc.convert_project_file(src, 'vpr', root / 'base', {'selected_tracks': [0]})
+            with ZipFile(result['outputs'][0]['path']) as archive:
+                score = json.loads(archive.read('Project/sequence.json'))
+            score['masterTrack']['tempo']['global'] = {'isEnabled': True, 'value': 17500}
+            score['masterTrack']['tempo']['events'] = [{'pos': 0, 'value': 12000}]
+            wav = io.BytesIO()
+            with wave.open(wav, 'wb') as media:
+                media.setparams((2, 2, 44100, 0, 'NONE', 'not compressed'))
+                media.writeframes(b'\0' * 44100 * 4)
+            score['tracks'].append({'type': 1, 'name': 'Backing', 'parts': [
+                {'pos': 480, 'name': 'Instrumental', 'wav': {'name': 'opaque.wav', 'originalName': 'user.wav'}}
+            ]})
+            archive_source = root / 'global.vpr'
+            with ZipFile(archive_source, 'w') as archive:
+                archive.writestr('Project/sequence.json', json.dumps(score))
+                archive.writestr('Project/Audio/opaque.wav', wav.getvalue())
+            for fmt in ('vpr', 'vprx'):
+                dest = root / fmt
+                receipt = svc.convert_project_file(archive_source, fmt, dest)
+                row, = receipt['outputs']
+                self.assertEqual(row['validationLevel'], 'note_count_and_timing')
+                with ZipFile(row['path']) as archive:
+                    data = json.loads(archive.read('Project/sequence.json'))
+                    clock = data['masterTrack']['tempo']
+                    self.assertFalse(clock['global']['isEnabled'])
+                    self.assertEqual(clock['events'][0]['value'], 17500)
+                    audio_track, = [t for t in data['tracks'] if t['type'] == 1]
+                    clip, = audio_track['parts']
+                    self.assertEqual(clip['pos'], 480)
+                    self.assertEqual(archive.read('Project/Audio/' + clip['wav']['name']), wav.getvalue())
+                self.assertEqual(len(list(dest.iterdir())), 1)
+            self.assertFalse((root / 'user.wav').exists())
+
+    def test_vsqx_prepare_bars_ignore_later_meter_changes(self):
+        if not svc.export_runtime_available():
+            self.skipTest('dependencies/export runtime not present')
+        import copy
+        import xml.etree.ElementTree as ET
+        from vwa.formats.project_io import read_source
+
+        def notes(path):
+            return sorted((n.pitch, n.start_sec, n.end_sec) for t in read_source(path).score.tracks
+                          if t.role == 'vocal' for n in t.notes)
+
+        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-origin-') as tmp:
+            root = Path(tmp)
+            source = _write_svp(root / 'origin.svp')
+            result = svc.convert_project_file(source, 'vsqx', root / 'base', {'selected_tracks': [0]})
+            xml = ET.parse(result['outputs'][0]['path'])
+            master = xml.find('./{*}masterTrack')
+            base = master.find('./{*}timeSig')
+            self.assertIsNotNone(base)
+            for bar, numer in ((1, 4), (2, 3), (4, 5)):
+                added = copy.deepcopy(base)
+                added.find('./{*}m').text = str(bar)
+                added.find('./{*}nu').text = str(numer)
+                master.insert(list(master).index(base)+bar, added)
+            original = root / 'edited.vsqx'
+            xml.write(original, encoding='utf-8', xml_declaration=True)
+            for fmt in ('vsqx','vprx'):
+                rec = svc.convert_project_file(original, fmt, root / fmt)
+                output = Path(rec['outputs'][0]['path'])
+                self.assertEqual(rec['outputs'][0]['validationLevel'], 'note_count_and_timing')
+                self.assertEqual(notes(original), notes(output))
+
     def test_vsqx4_ustx_continuations_in_adapt_and_raw_modes(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
@@ -94,6 +169,45 @@ class ProjectConvertE2ETests(unittest.TestCase):
             self.assertEqual([lyric for lyric, _ in adapted], ['あ', '-', '-', 'スーパー'])
             self.assertEqual([lyric for lyric, _ in rows('raw')], marks)
             self.assertEqual(ustx.read_bytes(), original)
+
+    def test_failed_readback_does_not_publish_or_replace_a_file(self):
+        if not svc.export_runtime_available():
+            self.skipTest('dependencies/export runtime not present')
+        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-') as tmp:
+            root = Path(tmp)
+            source = _write_svp(root / 'song.svp')
+            target_dir = root / 'existing'
+            target_dir.mkdir()
+            previous = target_dir / 'song.ustx'
+            previous.write_bytes(b'previously exported')
+            inspection = svc.inspect_project_file(source)
+            # Inject an already-inspected note which is lost during model import.
+            inspection['tracks'][0]['noteCount'] += 1
+            with self.assertRaisesRegex(ValueError, '回读音符数不符'):
+                svc.convert_project_file(source, 'ustx', target_dir,
+                                         {'selected_tracks': [0]}, inspection=inspection)
+            self.assertEqual(list(target_dir.iterdir()), [previous])
+            self.assertEqual(previous.read_bytes(), b'previously exported')
+
+    def test_second_split_readback_failure_does_not_publish_first(self):
+        if not svc.export_runtime_available():
+            self.skipTest('dependencies/export runtime not present')
+        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-split-') as tmp:
+            root = Path(tmp)
+            source = _write_svp(root / 'song.svp')
+            original = source.read_bytes()
+            output = root / 'output'
+            output.mkdir()
+            previous = output / 'prior.ustx'
+            previous.write_bytes(b'already published')
+            inspection = svc.inspect_project_file(source)
+            inspection['tracks'][1]['noteCount'] += 1
+            with self.assertRaises(ValueError):
+                svc.convert_project_file(source, 'ustx', output,
+                                         {'split_tracks': True}, inspection=inspection)
+            self.assertEqual(list(output.iterdir()), [previous])
+            self.assertEqual(previous.read_bytes(), b'already published')
+            self.assertEqual(source.read_bytes(), original)
 
     def test_core_format_matrix_split_and_lyrics_export(self):
         if not svc.export_runtime_available():

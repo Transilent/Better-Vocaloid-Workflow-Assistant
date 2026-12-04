@@ -1,4 +1,11 @@
 {
+  "仅复制组件、操作阶段、错误码和所选下载源，不上传信息。": "Only copies the component, stage, error code, and selected download source. Nothing is uploaded.",
+  "复制脱敏诊断": "Copy safe diagnostics",
+  "带入这些文件": "Import these files",
+  "来源工程：%1": "Source project: %1",
+  "确认带入的文件": "Review files to import",
+  "来源工程或文件清单已变化，请重新查看。": "The source project or file list changed. Review it again before importing.",
+  "未能复制诊断摘要。": "Couldn't copy the diagnostic summary.",
   "\n{0} 个音符": "\n{0} notes",
   "\n可切换下载源重试，或退出后下次继续升级。": "\nYou can change the download source and retry, or exit and continue the upgrade next time.",
   "\n处理后点击开始 / 重试。": "\nAfter resolving it, click Start / Retry.",

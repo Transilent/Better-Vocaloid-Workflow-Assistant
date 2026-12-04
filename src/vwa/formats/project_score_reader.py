@@ -401,6 +401,8 @@ def _midi_score(parsed: _ParsedMidi) -> dict[str, Any]:
             "lyric_events": [dict(row) for row in track.lyrics],
             "end_tick": track.end_tick,
         })
+    from vwa.formats.midi_io import midi_event_profile
+
     warnings = []
     if any(note.pairing_ambiguous for track in parsed.tracks for note in track.notes):
         warnings.append("存在同轨、同通道、同音高的重叠音符；可读取，但补丁规划会拒绝这种无法唯一配对的情形。")
@@ -412,12 +414,17 @@ def _midi_score(parsed: _ParsedMidi) -> dict[str, Any]:
         "source_sha256": parsed.source_sha256,
         "path": parsed.path_text,
         "midi_type": midi.type,
+        "event_profile": midi_event_profile(midi),
         "ticks_per_beat": midi.ticks_per_beat,
         "timing": {
             "tick_unit": "MIDI ticks (PPQ)",
             "ticks_per_beat": midi.ticks_per_beat,
             "seconds_basis": "all set_tempo meta events in MIDI playback order",
             "tempo_events": [dict(row) for row in parsed.tempo_events],
+            "meter_events": [
+                {"tick": e.tick, "numerator": e.message.numerator, "denominator": e.message.denominator}
+                for track in parsed.tracks for e in track.events if e.message.type == 'time_signature'
+            ],
         },
         "tracks": tracks,
         "notes": notes,

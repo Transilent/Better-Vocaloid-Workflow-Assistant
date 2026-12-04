@@ -62,6 +62,10 @@
       "source": "src/vwa/formats/midi_io.py"
     },
     {
+      "file": "src/vwa/formats/musicxml_io.py",
+      "source": "src/vwa/formats/musicxml_io.py"
+    },
+    {
       "file": "src/vwa/formats/lyrics_io.py",
       "source": "src/vwa/formats/lyrics_io.py"
     },
@@ -398,6 +402,10 @@
       "source": "src/vwa/preparation/preparation_commands.py"
     },
     {
+      "file": "src/vwa/preparation/preparation_recommendation.py",
+      "source": "src/vwa/preparation/preparation_recommendation.py"
+    },
+    {
       "file": "src/vwa/preparation/preparation_languages.py",
       "source": "src/vwa/preparation/preparation_languages.py"
     },
@@ -636,6 +644,10 @@
     {
       "file": "src/quick_ui/UiComboBox.qml",
       "source": "src/quick_ui/UiComboBox.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparedImportDialog.qml",
+      "source": "src/quick_ui/PreparedImportDialog.qml"
     },
     {
       "file": "src/quick_ui/UiDialog.qml",
