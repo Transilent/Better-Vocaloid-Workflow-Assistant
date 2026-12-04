@@ -56,7 +56,7 @@ class ProjectStateTests(unittest.TestCase):
 
     def test_entire_song_moves_with_all_stage_paths(self):
         with TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             job = root / 'first' / 'song'
             audio = job / 'audio' / 'dry.wav'
             audio.parent.mkdir(parents=True)

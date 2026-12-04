@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 APP = Path(__file__).resolve().parents[1]
+(APP / 'work').mkdir(parents=True, exist_ok=True)
 if str(APP / 'src') not in sys.path:
     sys.path.insert(0, str(APP / 'src'))
 
