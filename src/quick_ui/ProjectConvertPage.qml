@@ -88,7 +88,7 @@ Rectangle {
                 contentHeight: form.implicitHeight + 36
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: UiScrollBar { theme: page.theme }
                 ColumnLayout {
                     id: form
                     width: Math.min(1060, scroll.width - 40)
@@ -103,17 +103,32 @@ Rectangle {
                             visible: !page.view.hasSource
                             Layout.fillWidth: true
                             Layout.margins: 10
-                            Layout.preferredHeight: 68
-                            radius: page.theme.radiusMd
-                            color: drop.containsDrag ? page.theme.selected : page.theme.bgRaised
-                            border.color: drop.containsDrag ? page.theme.accent : page.theme.lineSubtle
+                            Layout.preferredHeight: 74
+                            radius: page.theme.radiusLg
+                            color: drop.containsDrag ? page.theme.glassSelected
+                                : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                            border.width: drop.containsDrag ? 1.5 : 1
+                            border.color: drop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                            Rectangle {
+                                visible: page.theme.glassEnabled
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                                height: 1; color: page.theme.glassSpecular
+                            }
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 10
-                                UiIcon {
-                                    Layout.preferredWidth: 24; Layout.preferredHeight: 24
-                                    glyph: "nav_convert"; tint: page.theme.accent
+                                anchors.margins: 14
+                                spacing: 12
+                                Rectangle {
+                                    Layout.preferredWidth: 40; Layout.preferredHeight: 40
+                                    radius: page.theme.radiusMd
+                                    color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.16 : 0.12)
+                                    border.width: 1
+                                    border.color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, 0.28)
+                                    UiIcon {
+                                        anchors.centerIn: parent; width: 20; height: 20
+                                        glyph: "nav_convert"; tint: page.theme.accent
+                                    }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -155,7 +170,7 @@ Rectangle {
                                     onClicked: sourceFileDialog.open()
                                 }
                                 Action {
-                                    theme: page.theme; quiet: true
+                                    theme: page.theme; quiet: true; glyph: "close"
                                     enabled: !page.view.busy
                                     text: page.t("清除")
                                     onClicked: page.controller.clearSource()
@@ -313,8 +328,13 @@ Rectangle {
         }
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 50
-            color: page.theme.bgSurface
+            Layout.preferredHeight: 52
+            color: page.theme.glassChrome
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                height: 1; color: page.theme.glassSpecular
+            }
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 18; anchors.rightMargin: 18
                 Caption {
@@ -329,15 +349,15 @@ Rectangle {
                 }
                 Action {
                     objectName: "convertRuntimeSupport"
-                    theme: page.theme; quiet: true
+                    theme: page.theme; quiet: true; leadingGlyph: "activity"
                     visible: !page.view.runtimeAvailable && !page.view.nativeFormat
                     text: page.t("打开支持与诊断")
                     onClicked: page.controller.openRuntimeSupport()
                 }
-                Action { theme: page.theme; visible: page.view.busy; text: page.t("取消"); onClicked: page.controller.cancel() }
+                Action { theme: page.theme; visible: page.view.busy; leadingGlyph: "close"; text: page.t("取消"); onClicked: page.controller.cancel() }
                 Action {
                     objectName: "convertSaveOriginal"
-                    theme: page.theme; quiet: true
+                    theme: page.theme; quiet: true; leadingGlyph: "save"
                     visible: !!page.view.canSaveCopy
                     helpText: page.t("在源目录按原字节另存，不使用转换设置。")
                     text: page.t("原样另存")
@@ -345,7 +365,7 @@ Rectangle {
                 }
                 Action {
                     objectName: "convertStart"
-                    theme: page.theme; primary: true
+                    theme: page.theme; primary: true; leadingGlyph: "nav_convert"
                     visible: !!page.view.hasSource && !page.view.busy
                     enabled: !!page.view.canConvert
                     text: page.t(page.view.nativeFormat === "mid" ? "按 MIDI 事件保存"

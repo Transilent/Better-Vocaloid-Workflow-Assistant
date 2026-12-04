@@ -192,7 +192,7 @@ Rectangle {
                     objectName: "componentBuiltinFallback"
                     visible: page.controller.componentTaskPlan.builtinReady
                         && (page.controller.componentTaskPlan.missingIds || []).some(id => ["roformer", "roformer_onnx"].includes(id))
-                    enabled: page.idle
+                    enabled: page.idle; leadingGlyph: "refresh"
                     text: page.t("改用内置分离"); helpText: page.t("保留现有素材和设置，使用内置引擎继续。")
                     onClicked: page.controller.useBuiltinComponent()
                 }
@@ -246,7 +246,7 @@ Rectangle {
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 3
                         model: page.cards
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: ColumnLayout {
                             id: groupEntry
                             required property var modelData
@@ -271,6 +271,7 @@ Rectangle {
                                     Layout.fillWidth: false
                                     text: String(page.categoryCounts[groupEntry.row.category] || 0)
                                     font.family: page.theme.monoFont
+                                    font.features: ({"tnum": 1})
                                 }
                             }
                             Action {
@@ -320,6 +321,7 @@ Rectangle {
                                             visible: entry.row.disk_bytes > 0
                                             text: page.size(entry.row.disk_bytes)
                                             font.family: page.theme.monoFont
+                                            font.features: ({"tnum": 1})
                                         }
                                     }
                                 }
@@ -329,6 +331,7 @@ Rectangle {
                     Caption {
                         objectName: "componentInstalledTotal"
                         Layout.leftMargin: 6
+                        font.features: ({"tnum": 1})
                         text: page.category === "all"
                             ? page.t("全部已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes.all))
                             : page.t("此类已安装占用 {0}").replace("{0}", page.size(page.controller.componentInstalledBytes[page.category]))
@@ -371,6 +374,7 @@ Rectangle {
                                 }
                                 Caption {
                                     visible: Number(page.current.disk_bytes) > 0 || Number(page.current.download_bytes) > 0
+                                    font.features: ({"tnum": 1})
                                     text: page.t("占用空间") + " · " + page.size(page.current.disk_bytes)
                                         + (page.current.download_bytes ? "  /  " + page.t("下载大小") + " · " + page.size(page.current.download_bytes) : "")
                                 }
@@ -390,41 +394,41 @@ Rectangle {
                                     spacing: 6
                                     Action {
                                         visible: !!page.current.can_install && page.current.status !== "ready"
-                                        enabled: page.idle; primary: true
+                                        enabled: page.idle; primary: true; leadingGlyph: "plus"
                                         text: page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
                                         onClicked: { page.selectCurrent(); page.controller.installSelected() }
                                     }
                                     Action {
                                         visible: page.current.managed_kind === "optional" && !!page.current.can_use
                                             && !!page.current.model && !page.inUse.includes(page.current.id)
-                                        enabled: page.idle; primary: page.current.status === "ready"
+                                        enabled: page.idle; primary: page.current.status === "ready"; leadingGlyph: "check"
                                         text: page.t("设为默认"); helpText: page.t("在准备页默认使用这套分离方案。")
                                         onClicked: { page.selectCurrent(); page.controller.setSelectedDefault() }
                                     }
                                     Action {
                                         visible: !!page.current.can_install
-                                        enabled: page.idle; quiet: true; trailingGlyph: "chevron_down"
+                                        enabled: page.idle; quiet: true; leadingGlyph: "refresh"; trailingGlyph: "chevron_down"
                                         text: page.t("换源重试"); helpText: page.t("换一个下载源，保留可继续下载的部分。")
                                         onClicked: { page.selectCurrent(); sourceMenu.popup() }
                                     }
                                     Action {
                                         objectName: "componentVerify"
                                         visible: !!page.current.can_verify
-                                        enabled: page.idle; quiet: true
+                                        enabled: page.idle; quiet: true; leadingGlyph: "check_circle"
                                         text: page.t("校验完整性"); helpText: page.t("逐份核对组件文件是否完整。")
                                         onClicked: { page.selectCurrent(); page.controller.verifySelected() }
                                     }
                                     Action {
                                         objectName: "componentOpenDirectory"
                                         visible: !!page.current.install_path
-                                        enabled: !!page.current.can_open; quiet: true; leadingGlyph: "folder"
+                                        enabled: !!page.current.can_open; quiet: true; glyph: "folder"
                                         text: page.t("打开目录"); helpText: page.t("在文件管理器中查看此组件。")
                                         onClicked: page.controller.openComponentDirectory(page.current.id)
                                     }
                                     Action {
                                         objectName: "copyComponentFailure"
                                         visible: !!page.current.has_shared_failure && page.current.id !== page.operation.component
-                                        quiet: true
+                                        quiet: true; leadingGlyph: "copy"
                                         text: page.t("复制脱敏诊断")
                                         helpText: page.t("仅复制组件、操作阶段、错误码和所选下载源，不上传信息。")
                                         onClicked: page.controller.copyComponentFailure(page.current.id)
@@ -432,7 +436,7 @@ Rectangle {
                                     Action {
                                         objectName: "componentUninstall"
                                         visible: !!page.current.can_remove
-                                        enabled: page.idle; quiet: true
+                                        enabled: page.idle; quiet: true; leadingGlyph: "trash"
                                         text: page.t("卸载"); helpText: page.t("释放当前版本占用的空间，保留歌曲工程。")
                                         onClicked: { page.removeId = page.current.id; removeDialog.open() }
                                     }

@@ -321,23 +321,28 @@ Item {
                     id: sourceBasket
                     title: board.t("1. 素材筐")
                     Layout.leftMargin: 16; Layout.rightMargin: 16
-                    DropArea {
-                        id: basketDrop
-                        anchors.fill: parent
-                        enabled: !board.dataView.busy
-                        onDropped: event => {
-                            if (!event.hasUrls) return
-                            board.clearPendingRefs()
-                            board.addPendingFiles(event.urls)
-                            if (board.pendingPairs.length > 0) {
-                                const batch = board.referenceBatch()
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: basketColumn.implicitHeight + 20
+                        DropArea {
+                            id: basketDrop
+                            anchors.fill: parent
+                            enabled: !board.dataView.busy
+                            onDropped: event => {
+                                if (!event.hasUrls) return
                                 board.clearPendingRefs()
-                                board.controller.addBoardReferences(batch)
+                                board.addPendingFiles(event.urls)
+                                if (board.pendingPairs.length > 0) {
+                                    const batch = board.referenceBatch()
+                                    board.clearPendingRefs()
+                                    board.controller.addBoardReferences(batch)
+                                }
                             }
                         }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true; Layout.margins: 10; spacing: 6
+                        ColumnLayout {
+                            id: basketColumn
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 10; spacing: 6
                         Flow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: childrenRect.height
@@ -414,8 +419,7 @@ Item {
                                         onMoved: if (sourceRow.entry.id) board.controller.weightBoardSource(sourceRow.entry.id, value)
                                     }
                                     Action {
-                                        quiet: true; leadingGlyph: "close"; text: ""
-                                        Accessible.name: board.t("移除素材")
+                                        quiet: true; glyph: "close"; text: board.t("移除素材")
                                         onClicked: if (sourceRow.entry.id) board.controller.removeBoardSource(sourceRow.entry.id)
                                     }
                                 }
@@ -434,6 +438,7 @@ Item {
                                     text: board.t("独立音频未核验为人声，请试听原素材。")
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -705,6 +710,7 @@ Item {
                                         Item { Layout.fillWidth: true }
                                         Label {
                                             font.pixelSize: 11; font.family: board.theme.monoFont
+                                            font.features: ({"tnum": 1})
                                             color: Math.abs(feature.deltaVal) > .5 ? board.theme.accent : board.theme.muted
                                             text: board.dataView.hasSources
                                                 ? (Math.abs(feature.deltaVal) > .5
@@ -831,9 +837,8 @@ Item {
                                     onClicked: board.controller.editBoardStyle(styleCard.modelData.id, styleCard.modelData.version)
                                 }
                                 Action {
-                                    text: ""; quiet: true; leadingGlyph: "more"
+                                    text: board.t("更多风格操作"); quiet: true; glyph: "more"
                                     enabled: !board.dataView.busy
-                                    Accessible.name: board.t("更多风格操作")
                                     onClicked: rowMenu.open()
                                     UiMenu {
                                         id: rowMenu
@@ -865,7 +870,12 @@ Item {
         objectName: "styleSaveBar"
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
         height: saveContent.implicitHeight + 20
-        color: board.theme.bgSurface
+        color: board.theme.glassChrome
+        Rectangle {
+            visible: board.theme.glassEnabled
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            height: 1; color: board.theme.glassSpecular
+        }
         UiDivider { theme: board.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top }
         ColumnLayout {
             id: saveContent
@@ -889,13 +899,14 @@ Item {
                 }
                 Action {
                     objectName: "styleSaveOnly"
+                    leadingGlyph: "save"
                     enabled: titleEntry.text.trim().length > 0 && !board.dataView.busy
                     text: board.t("仅保存")
                     onClicked: board.controller.saveBoardStyle(false)
                 }
                 Action {
                     objectName: "saveAndApplyStyle"
-                    primary: true
+                    primary: true; leadingGlyph: "check"
                     enabled: titleEntry.text.trim().length > 0 && board.dataView.canApply && !board.dataView.busy
                     text: board.t("保存并在调音中选用")
                     onClicked: board.controller.saveBoardStyle(true)
@@ -932,9 +943,10 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
-                radius: board.theme.radiusMd
-                color: refDrop.containsDrag ? board.theme.selected : board.theme.bgRaised
-                border.color: refDrop.containsDrag ? board.theme.accent : board.theme.lineSubtle
+                radius: board.theme.radiusLg
+                color: refDrop.containsDrag ? board.theme.glassSelected
+                    : (board.theme.glassEnabled ? board.theme.glassControl : board.theme.bgRaised)
+                border.color: refDrop.containsDrag ? board.theme.accent : board.theme.glassBorder
                 DropArea {
                     id: refDrop
                     anchors.fill: parent
@@ -956,7 +968,7 @@ Item {
                     }
                     Item { Layout.fillWidth: true }
                     Action {
-                        quiet: true
+                        quiet: true; glyph: "trash"
                         visible: board.pendingScores.length > 0 || board.pendingAudios.length > 0
                         text: board.t("清空列表")
                         onClicked: board.clearPendingRefs()
