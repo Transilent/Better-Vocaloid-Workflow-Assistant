@@ -180,6 +180,7 @@ ApplicationWindow {
     function go(route) {
         songPopover.close()
         spotlight.close()
+        stagePeekPopover.close()
         controller.navigate(route)
     }
     function setTool(route) {
@@ -423,26 +424,35 @@ ApplicationWindow {
                     Repeater {
                         model: window.pipeline
                         delegate: RowLayout {
+                            id: pipeItem
                             required property var modelData
                             required property int index
+                            readonly property var prevStep: index > 0 ? window.pipeline[index - 1] : null
+                            readonly property var prevRow: prevStep ? (window.controller.songs.pipeline[prevStep.stage] || ({})) : ({})
+                            readonly property bool prevReady: prevRow.state === "ready" || (prevRow.count || 0) > 0
                             spacing: 0
-                            UiDivider {
-                                visible: parent.index > 0
-                                theme: window.tokens
+                            Rectangle {
+                                visible: pipeItem.index > 0
                                 Layout.preferredWidth: window.compact ? 8 : 16
-                                Layout.preferredHeight: 1
+                                Layout.preferredHeight: pipeItem.prevReady ? 2 : 1
                                 Layout.leftMargin: 2
                                 Layout.rightMargin: 2
+                                radius: 1
+                                color: pipeItem.prevReady
+                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.dark ? 0.55 : 0.45)
+                                    : theme.lineSubtle
                             }
                             UiPipelineNode {
-                                readonly property var step: parent.modelData
+                                id: pipeNode
+                                readonly property var step: pipeItem.modelData
                                 readonly property var dataRow: window.controller.songs.pipeline[step.stage] || ({})
                                 readonly property var task: window.operationFor(step.stage)
                                 readonly property string failure: window.issue.route === step.route && window.issue.id
                                     ? String(window.issue.hint || window.issue.title || "") : ""
                                 objectName: "pipeline_" + step.stage
                                 theme: window.tokens
-                                active: window.drawerDocked && window.focusedStage === step.stage
+                                active: (window.drawerDocked && window.focusedStage === step.stage)
+                                    || (stagePeekPopover.visible && stagePeekPopover.stageKey === step.stage)
                                 currentStage: window.sameSection(window.workPage, step.route)
                                 text: step.label
                                 status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
@@ -450,7 +460,7 @@ ApplicationWindow {
                                 fraction: task.total ? task.fraction : -1
                                 summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
                                     : failure || window.pipelineFiles(step.stage) || window.t("查看这一阶段的文件")
-                                onClicked: window.focusArtifacts(step.stage)
+                                onClicked: stagePeekPopover.openFor(step, pipeNode)
                             }
                         }
                     }
@@ -589,11 +599,192 @@ ApplicationWindow {
         UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens }
     }
 
+    // Frosted glass Stage Quick Peek Popover anchored under pipeline nodes
+    Popup {
+        id: stagePeekPopover
+        objectName: "shellStagePeekPopover"
+        parent: Overlay.overlay
+        width: 348
+        padding: 12
+        focus: true
+        property string stageKey: ""
+        property string stageRoute: ""
+        property string stageTitle: ""
+        property Item anchorItem: null
+        readonly property var stageGroup: window.controller.songs.files.find(row => row.stage === stageKey) || ({files: []})
+        readonly property var stageFiles: stageGroup.files || []
+        readonly property var stageTask: stageKey ? window.operationFor(stageKey) : ({})
+        function openFor(step, anchor) {
+            if (visible && stageKey === step.stage) {
+                close()
+                return
+            }
+            songPopover.close()
+            spotlight.close()
+            stageKey = step.stage
+            stageRoute = step.route
+            stageTitle = step.label
+            anchorItem = anchor
+            window.controller.songs.refreshFiles()
+            reposition()
+            open()
+        }
+        function reposition() {
+            const host = Overlay.overlay || window.contentItem
+            if (!host || !anchorItem) return
+            const pt = anchorItem.mapToItem(host, 0, anchorItem.height + 10)
+            const maxX = Math.max(8, host.width - width - 8)
+            x = Math.max(8, Math.min(Math.round(pt.x), maxX))
+            y = Math.max(48, Math.round(pt.y))
+        }
+        enter: Transition {
+            enabled: !theme.reduceMotion
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
+        }
+        background: UiGlassSurface {
+            theme: window.tokens; elevated: true; highlighted: true; radius: 13
+            blurSource: shellBody
+            blurOffsetX: Math.max(0, stagePeekPopover.x - shellBody.x)
+            blurOffsetY: Math.max(0, stagePeekPopover.y - shellBody.y)
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Label {
+                    text: stagePeekPopover.stageTitle
+                    color: theme.text
+                    font.pixelSize: theme.fontTitle
+                    font.weight: Font.DemiBold
+                }
+                UiBadge {
+                    theme: window.tokens
+                    visible: stagePeekPopover.stageFiles.length > 0
+                    text: String(stagePeekPopover.stageFiles.length)
+                }
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    objectName: "stagePeekGoWorkspace"
+                    theme: window.tokens
+                    primary: true
+                    implicitHeight: 28
+                    leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
+                    font.pixelSize: 12
+                    text: window.t("进入工作区")
+                    onClicked: {
+                        const r = stagePeekPopover.stageRoute
+                        stagePeekPopover.close()
+                        if (r) window.go(r)
+                    }
+                }
+            }
+            UiDivider { theme: window.tokens; Layout.fillWidth: true }
+            Label {
+                visible: !!stagePeekPopover.stageTask.id
+                Layout.fillWidth: true
+                color: theme.accent
+                font.pixelSize: 12
+                text: [stagePeekPopover.stageTask.label, stagePeekPopover.stageTask.remaining || stagePeekPopover.stageTask.timing].filter(Boolean).join(" · ")
+                elide: Text.ElideRight
+            }
+            ColumnLayout {
+                visible: stagePeekPopover.stageFiles.length > 0
+                Layout.fillWidth: true
+                spacing: 3
+                Repeater {
+                    model: stagePeekPopover.stageFiles.slice(0, 5)
+                    delegate: Rectangle {
+                        id: peekRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 34
+                        radius: 8
+                        color: peekHover.hovered ? theme.glassControlHover : "transparent"
+                        HoverHandler { id: peekHover }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6; anchors.rightMargin: 4
+                            spacing: 6
+                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: theme.muted; width: 15; height: 15 }
+                            Label {
+                                Layout.fillWidth: true
+                                text: peekRow.modelData.name || ""
+                                color: theme.text
+                                font.pixelSize: 12
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                            }
+                            Label {
+                                visible: !!peekRow.modelData.sizeText && !peekHover.hovered
+                                text: peekRow.modelData.sizeText || ""
+                                color: theme.muted
+                                font.family: theme.monoFont
+                                font.pixelSize: 11
+                                font.features: ({"tnum": 1})
+                            }
+                            UiButton {
+                                visible: peekHover.hovered && (peekRow.modelData.actions || []).length > 0
+                                theme: window.tokens
+                                quiet: true
+                                implicitHeight: 24
+                                leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
+                                font.pixelSize: 11
+                                text: (peekRow.modelData.actions && peekRow.modelData.actions.length > 0) ? peekRow.modelData.actions[0].label : ""
+                                onClicked: {
+                                    const act = peekRow.modelData.actions[0]
+                                    stagePeekPopover.close()
+                                    window.controller.songs.sendFileTo(act.id, peekRow.modelData.path)
+                                }
+                            }
+                            UiButton {
+                                visible: peekHover.hovered
+                                theme: window.tokens
+                                quiet: true
+                                glyph: "folder"
+                                padding: 0
+                                implicitWidth: 24; implicitHeight: 24
+                                text: window.t("在文件夹中显示")
+                                onClicked: window.controller.songs.fileAction("reveal", peekRow.modelData.path)
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                visible: stagePeekPopover.stageFiles.length === 0 && !stagePeekPopover.stageTask.id
+                Layout.fillWidth: true
+                padding: 6
+                color: theme.muted
+                font.pixelSize: 12
+                text: window.t("暂无此阶段文件，可进入工作区开始创作。")
+                wrapMode: Text.Wrap
+            }
+            UiDivider { theme: window.tokens; Layout.fillWidth: true }
+            UiButton {
+                objectName: "stagePeekOpenDrawer"
+                theme: window.tokens
+                leftAligned: true
+                quiet: true
+                Layout.fillWidth: true
+                implicitHeight: 30
+                leadingGlyph: "panel_right"
+                text: window.t("在右侧产物栏展开全部")
+                onClicked: {
+                    const key = stagePeekPopover.stageKey
+                    stagePeekPopover.close()
+                    window.focusArtifacts(key)
+                }
+            }
+        }
+    }
+
     Popup {
         id: songPopover
         objectName: "shellSongPopover"
         parent: Overlay.overlay
-        width: 320
+        width: 356
         padding: 10
         focus: true
         function reposition() {
@@ -605,9 +796,15 @@ ApplicationWindow {
             x = Math.max(8, Math.min(Math.round(pt.x), maxX))
             y = Math.max(8, Math.min(Math.round(pt.y), maxY))
         }
-        background: UiGlassSurface { theme: window.tokens; elevated: true; highlighted: true; radius: 12 }
+        background: UiGlassSurface {
+            theme: window.tokens; elevated: true; highlighted: true; radius: 13
+            blurSource: shellBody
+            blurOffsetX: Math.max(0, songPopover.x - shellBody.x)
+            blurOffsetY: Math.max(0, songPopover.y - shellBody.y)
+        }
         onAboutToShow: {
             spotlight.close()
+            stagePeekPopover.close()
             window.controller.songs.refreshRecent()
             reposition()
         }
@@ -635,7 +832,7 @@ ApplicationWindow {
             }
             ScrollView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(260, songRecentCol.implicitHeight)
+                Layout.preferredHeight: Math.min(276, songRecentCol.implicitHeight)
                 clip: true
                 contentWidth: availableWidth
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -646,18 +843,58 @@ ApplicationWindow {
                     Repeater {
                         model: window.controller.songs.recent.filter(song =>
                             song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
-                        delegate: UiButton {
+                        delegate: Item {
+                            id: songRowWrap
                             required property var modelData
-                            theme: window.tokens
-                            leftAligned: true
-                            quiet: true
                             Layout.fillWidth: true
-                            selected: modelData.id === window.controller.songs.current.id
-                            text: modelData.title
-                            explainTruncation: true
-                            onClicked: {
-                                if (window.controller.songs.switchSong(modelData.id))
-                                    songPopover.close()
+                            implicitHeight: 36
+                            HoverHandler { id: songRowHover }
+                            UiButton {
+                                anchors.fill: parent
+                                theme: window.tokens
+                                leftAligned: true
+                                quiet: true
+                                selected: songRowWrap.modelData.id === window.controller.songs.current.id
+                                text: songRowWrap.modelData.title
+                                explainTruncation: true
+                                rightPadding: songRowHover.hovered ? 86 : 62
+                                onClicked: {
+                                    if (window.controller.songs.switchSong(songRowWrap.modelData.id))
+                                        songPopover.close()
+                                }
+                            }
+                            Row {
+                                anchors.right: songFolderBtn.visible ? songFolderBtn.left : parent.right
+                                anchors.rightMargin: songFolderBtn.visible ? 4 : 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+                                Repeater {
+                                    model: songRowWrap.modelData.stages || []
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        width: 6; height: 6; radius: 3
+                                        color: modelData === "ready" ? theme.success
+                                            : modelData === "error" ? theme.error
+                                            : "transparent"
+                                        border.width: modelData === "idle" ? 1 : 0
+                                        border.color: theme.muted
+                                        opacity: modelData === "idle" ? 0.45 : 0.92
+                                    }
+                                }
+                            }
+                            UiButton {
+                                id: songFolderBtn
+                                visible: songRowHover.hovered
+                                anchors.right: parent.right
+                                anchors.rightMargin: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                theme: window.tokens
+                                quiet: true
+                                glyph: "folder"
+                                padding: 0
+                                implicitWidth: 26; implicitHeight: 26
+                                text: window.t("打开歌曲目录")
+                                onClicked: window.controller.songs.openSongFolder(songRowWrap.modelData.id)
                             }
                         }
                     }
@@ -671,7 +908,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Rectangle { Layout.fillWidth: true; height: 1; color: theme.line }
+            Rectangle { Layout.fillWidth: true; height: 1; color: theme.glassBorderSubtle }
             UiButton {
                 theme: window.tokens
                 leftAligned: true
@@ -698,8 +935,8 @@ ApplicationWindow {
         objectName: "shellSpotlight"
         parent: Overlay.overlay
         x: Math.max(16, Math.round(((parent ? parent.width : window.width) - width) / 2))
-        y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .28))
-        width: Math.min(600, (parent ? parent.width : window.width) - 48)
+        y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .26))
+        width: Math.min(620, (parent ? parent.width : window.width) - 48)
         padding: 12
         modal: true
         focus: true
@@ -708,52 +945,75 @@ ApplicationWindow {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
-        background: UiGlassSurface { theme: window.tokens; elevated: true; highlighted: true; radius: 16 }
+        background: UiGlassSurface {
+            theme: window.tokens; elevated: true; highlighted: true; radius: 16
+            blurSource: shellBody
+            blurOffsetX: Math.max(0, spotlight.x - shellBody.x)
+            blurOffsetY: Math.max(0, spotlight.y - shellBody.y)
+        }
         readonly property var actions: {
             const nav = []
             for (const group of window.navGroups) {
                 for (const row of group.pages) {
                     nav.push({
+                        group: window.t("工作区"),
                         label: row.label, hint: window.t("打开工作区"), icon: row.icon,
                         key: window.keyLabel(({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[row.route] || "nav_" + row.route),
                         run: () => window.go(row.route)
                     })
                 }
             }
-            return nav.concat([
-                {label: window.t("模型与组件"), icon: "nav_components", run: () => {
+            const cmds = [
+                {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
+                    run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
+                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: theme.dark ? "sun" : "moon",
+                    run: () => window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")},
+                {group: window.t("快捷命令"), label: window.t("切换玻璃或纯色材质"), icon: "sparkles",
+                    run: () => window.controller.support.setSetting("material", theme.glassEnabled ? "solid" : "auto")},
+                {group: window.t("快捷命令"), label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
+                    run: () => window.toggleSidebar()},
+                {group: window.t("快捷命令"), label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
+                    run: () => window.toggleFocusMode()},
+                {group: window.t("快捷命令"), label: window.t("模型与组件"), icon: "nav_components", run: () => {
                     if (window.stageTool !== "components") window.setTool("components")
                 }},
-                {label: window.t("切换深色或浅色"), icon: "nav_settings",
-                    run: () => window.controller.support.setSetting("theme", theme.dark ? "light" : "dark")},
-                {label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
-                    run: () => window.toggleSidebar()},
-                {label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
-                    run: () => window.toggleFocusMode()},
-                {label: window.t("切换混音 A/B"), icon: "nav_mixdown",
+                {group: window.t("快捷命令"), label: window.t("检查更新"), icon: "refresh", run: () => {
+                    window.controller.openSettingsTab("about")
+                    window.controller.support.checkForUpdates()
+                }},
+                {group: window.t("快捷命令"), label: window.t("切换混音 A/B"), icon: "nav_mixdown",
                     run: () => { window.go("audio_mixdown"); window.controller.mixdown.toggleStudioBypass() }},
-                {label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
+                {group: window.t("快捷命令"), label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
                     run: () => {
                         window.go("chorus")
                         const item = chorusLoader.item
                         if (item) item.nextIssue()
                     }},
-                {label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
+                {group: window.t("快捷命令"), label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
                     run: () => window.controller.saveAllAndFlush()},
-                {label: window.t("安全保存并退出"), icon: "save",
+                {group: window.t("快捷命令"), label: window.t("安全保存并退出"), icon: "save",
                     run: () => safeExitDialog.open()},
-                {label: window.t("查看诊断信息"), icon: "activity",
+                {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
                     run: () => window.controller.support.showDiagnostics()}
-            ], window.spotlightHelpActions)
+            ]
+            if (window.controller.songs.current.id) {
+                cmds.unshift({
+                    group: window.t("快捷命令"), label: window.t("打开当前歌曲目录"), icon: "folder",
+                    run: () => window.controller.songs.openSongFolder("")
+                })
+            }
+            const help = window.spotlightHelpActions.map(row => Object.assign({group: window.t("快捷命令")}, row))
+            return nav.concat(cmds, help)
         }
         readonly property var matches: {
             const query = spotlightSearch.text.trim().toLocaleLowerCase()
             const songs = window.controller.songs.recent.map(song => ({
+                group: window.t("最近歌曲"),
                 label: song.title, hint: window.t("最近歌曲"), icon: "music_note",
                 run: () => window.controller.songs.switchSong(song.id)
             }))
             return songs.concat(actions).filter(row =>
-                (row.label + " " + (row.hint || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
+                (row.label + " " + (row.hint || "") + " " + (row.group || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
         }
         function run(row) {
             if (!row) return
@@ -765,7 +1025,10 @@ ApplicationWindow {
             spotlightList.currentIndex = (spotlightList.currentIndex + step + matches.length) % matches.length
             spotlightList.positionViewAtIndex(spotlightList.currentIndex, ListView.Contain)
         }
-        onAboutToShow: window.controller.songs.refreshRecent()
+        onAboutToShow: {
+            stagePeekPopover.close()
+            window.controller.songs.refreshRecent()
+        }
         onOpened: spotlightSearch.forceActiveFocus()
         onClosed: spotlightSearch.clear()
         onMatchesChanged: if (spotlightList) spotlightList.currentIndex = matches.length ? 0 : -1
@@ -795,13 +1058,31 @@ ApplicationWindow {
                 id: spotlightList
                 objectName: "shellSpotlightResults"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(0, Math.min(8, count) * (rowHeight + spacing) - spacing)
+                Layout.preferredHeight: Math.min(344, Math.max(0, spotlight.matches.length * (rowHeight + spacing) + 52))
+                Layout.maximumHeight: 344
                 readonly property int rowHeight: 40
                 model: spotlight.matches
                 spacing: 2
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
+                section.property: "group"
+                section.criteria: ViewSection.FullString
+                section.delegate: Item {
+                    required property string section
+                    width: ListView.view.width
+                    height: 24
+                    Text {
+                        anchors.left: parent.left; anchors.leftMargin: 8
+                        anchors.bottom: parent.bottom; anchors.bottomMargin: 3
+                        text: section
+                        color: theme.muted
+                        font.family: theme.uiFont
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.3
+                    }
+                }
                 delegate: UiButton {
                     required property var modelData
                     required property int index
@@ -1362,6 +1643,17 @@ ApplicationWindow {
         active: visited
         visible: selected && status === Loader.Ready
         enabled: visible
+        opacity: visible ? 1.0 : 0.0
+        NumberAnimation {
+            id: pageFadeIn
+            target: pageLoader
+            property: "opacity"
+            from: 0.86
+            to: 1.0
+            duration: 95
+            easing.type: Easing.OutCubic
+        }
+        onVisibleChanged: if (visible && !theme.reduceMotion) pageFadeIn.restart()
         function preload() {
             if (!completed || visited)
                 return

@@ -1431,5 +1431,14 @@
   "展开侧边栏": "Expand sidebar",
   "切换为浅色": "Switch to light mode",
   "切换为深色": "Switch to dark mode",
-  "当前计算引擎：{0}（点击打开硬件设置）": "Compute engine: {0} (click for hardware settings)"
+  "当前计算引擎：{0}（点击打开硬件设置）": "Compute engine: {0} (click for hardware settings)",
+  "进入工作区": "Open Workspace",
+  "暂无此阶段文件，可进入工作区开始创作。": "No files in this stage yet. Open the workspace to start.",
+  "在右侧产物栏展开全部": "Show All in Artifact Drawer",
+  "打开歌曲目录": "Open song folder",
+  "打开当前歌曲目录": "Open current song folder",
+  "切换玻璃或纯色材质": "Toggle glass or solid material",
+  "工作区": "Workspaces",
+  "快捷命令": "Quick Commands",
+  "在文件夹中显示": "Reveal in Folder"
 }

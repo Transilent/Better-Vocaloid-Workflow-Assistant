@@ -1,7 +1,9 @@
 import QtQuick
+import QtQuick.Effects
 
-// Reusable frosted glass surface layer with soft outer shadow, subtle optical sheen,
-// hairline border, and crisp top specular catch-light. Degrades cleanly in solid mode.
+// Reusable frosted glass surface layer with optional hardware-accelerated MultiEffect
+// backdrop blur, soft outer shadow, subtle optical sheen, hairline border, and crisp
+// top specular catch-light. Degrades cleanly in solid / software / reduced-motion modes.
 Item {
     id: surface
     required property QtObject theme
@@ -10,6 +12,12 @@ Item {
     property bool highlighted: false
     property bool showShadow: true
     property color tintColor: "transparent"
+    property Item blurSource: null
+    property real blurOffsetX: 0
+    property real blurOffsetY: 0
+    readonly property bool useBackdropBlur: blurSource !== null
+        && theme.backdropBlurEnabled === true
+        && width > 4 && height > 4
 
     // Soft outer contact + ambient shadow (zero GPU shader overhead)
     Rectangle {
@@ -21,6 +29,47 @@ Item {
         anchors.bottomMargin: surface.elevated ? -4 : -2
         radius: surface.radius + 1
         color: surface.elevated ? surface.theme.glassShadow : surface.theme.glassShadowSoft
+    }
+
+    // Optional rounded-corner hardware backdrop blur sampled from underlying workspace
+    Loader {
+        id: blurLoader
+        anchors.fill: body
+        active: surface.useBackdropBlur
+        sourceComponent: Item {
+            anchors.fill: parent
+            ShaderEffectSource {
+                id: backdropSample
+                visible: false
+                sourceItem: surface.blurSource
+                sourceRect: Qt.rect(surface.blurOffsetX, surface.blurOffsetY, surface.width, surface.height)
+                live: surface.visible
+                hideSource: false
+                smooth: true
+            }
+            Item {
+                id: roundedMask
+                anchors.fill: parent
+                visible: false
+                layer.enabled: true
+                Rectangle {
+                    anchors.fill: parent
+                    radius: surface.radius
+                    color: "#ffffff"
+                }
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: backdropSample
+                blurEnabled: true
+                blurMax: 48
+                blur: surface.theme.richGlass ? 0.92 : 0.80
+                autoPaddingEnabled: false
+                maskEnabled: true
+                maskSource: roundedMask
+                opacity: surface.theme.dark ? 0.70 : 0.55
+            }
+        }
     }
 
     Rectangle {

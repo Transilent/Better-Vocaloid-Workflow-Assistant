@@ -51,8 +51,8 @@ QtObject {
                 : Qt.rgba(1, 1, 1, richGlass ? 0.72 : 0.86))
         : bgSurface
     readonly property color glassElevated: glassEnabled
-        ? (dark ? Qt.rgba(0.14, 0.16, 0.22, richGlass ? 0.76 : 0.88)
-                : Qt.rgba(1, 1, 1, richGlass ? 0.84 : 0.93))
+        ? (dark ? Qt.rgba(0.11, 0.13, 0.18, richGlass ? 0.80 : 0.88)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.86 : 0.94))
         : bgRaised
     readonly property color glassChrome: glassEnabled
         ? (dark ? Qt.rgba(0.09, 0.11, 0.15, richGlass ? 0.70 : 0.82)

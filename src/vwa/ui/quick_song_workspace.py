@@ -123,6 +123,25 @@ def _song_files(job, project):
             for key, label in STAGE_LABELS if grouped[key] or key in PIPELINE_STAGES]
 
 
+def _song_stage_dots(project: dict) -> list[str]:
+    """Fast pure-JSON 5-stage progress summary for recent-song selector dots."""
+    dots: list[str] = []
+    prep = project.get('preparation') if isinstance(project, dict) else None
+    for stage in PIPELINE_STAGES:
+        section = project.get(stage) if isinstance(project, dict) else None
+        if stage == 'preparation' and isinstance(prep, dict):
+            st = str(prep.get('status') or '').lower()
+            if st in ('failed', 'error'):
+                dots.append('error')
+                continue
+            if st in ('done', 'completed'):
+                dots.append('ready')
+                continue
+        has_paths = any(True for _ in _paths(section)) if section else False
+        dots.append('ready' if has_paths else 'idle')
+    return dots
+
+
 def file_action(action, raw_path):
     path = Path(raw_path)
     if action == 'copy':
@@ -246,7 +265,11 @@ class QuickSongWorkspace(QObject):
                     project = read_project(job)
                 except (OSError, ValueError):
                     continue
-                result.append({'id': str(job.resolve()), 'title': str(project.get('title') or job.name)})
+                result.append({
+                    'id': str(job.resolve()),
+                    'title': str(project.get('title') or job.name),
+                    'stages': _song_stage_dots(project),
+                })
                 if len(result) == 8:
                     break
             return result
@@ -402,6 +425,19 @@ class QuickSongWorkspace(QObject):
     def unlinkFile(self, path):
         if self._job:
             self._edit_links(lambda _rows: [path], remove=True)
+
+    @Slot(str)
+    def openSongFolder(self, song_id=''):
+        """Open the active song directory or one of the known recent song directories."""
+        target = None
+        if not song_id:
+            target = self._job
+        elif self._job and str(self._job) == song_id:
+            target = self._job
+        elif any(row.get('id') == song_id for row in self._recent):
+            target = Path(song_id)
+        if target is not None and target.is_dir():
+            file_action('open', str(target))
 
     @Slot(str, str)
     def fileAction(self, action, raw_path):
