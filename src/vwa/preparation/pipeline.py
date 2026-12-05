@@ -390,6 +390,9 @@ def prepare_metadata(job, request):
         print(f"已准备本地音乐：{title}；本家与 STAFF 可在发布页手填。", flush=True)
         return
     data = get_view(request["bv"], request.get('tools', {}))
+    candidate = singer_candidate(data.get('desc') or '', data.get('title') or '')
+    if not candidate.startswith('[虚拟歌手待核对]'):
+        data['singer_candidate'] = candidate
     atomic_json(job / "source-info.json", data)
     (job / "原视频简介.txt").write_text(data.get("desc", ""), encoding="utf-8")
     linked = [x for x in dict.fromkeys(BV_PATTERN.findall(data.get("desc", ""))) if x != request["bv"]]
@@ -1274,7 +1277,9 @@ def planned_steps(request, until=None):
 
 def _run(job, until):
     job = Path(job).resolve()
-    from vwa.state.task_contract import read as read_contract, begin_stage, index_stage, fail_stage, reconcile
+    from vwa.state.task_contract import (
+        read as read_contract, begin_stage, index_stage, fail_stage, reconcile, record_skipped_style_profile,
+    )
     read_contract(job)
     request = load_preparation_request(job)
     from vwa.state.progress_state import publish
@@ -1380,6 +1385,11 @@ def _run(job, until):
                 save_preparation_status(job, status)
             if key == until:
                 break
+        if until == target == 'separation':
+            try:
+                record_skipped_style_profile(job, 'no_reference_project')
+            except (OSError, ValueError) as error:
+                print(f'Style profile report skipped: {error}', flush=True)
         status["state"] = "done" if until == target else "partial"
         status.pop("error", None)
         status.pop("error_details", None)

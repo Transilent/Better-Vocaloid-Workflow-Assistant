@@ -16,6 +16,8 @@ FEATURES = {
 RECIPE_CAPABILITY = 'style.note-envelope'
 REFERENCE_MEASUREMENT = 'reference_measurement'
 MEASUREMENT_COUNTS = ('notes', 'pitch_notes', 'loudness_notes')
+MEASUREMENT_CURVES = (('pitch', 21, 240), ('loudness', 9, 12),
+                      ('tension', 9, 1.), ('breathiness', 9, 1.), ('voicing', 9, 1.))
 
 
 def read_style_sources(raw):
@@ -34,7 +36,7 @@ def reference_measurement(sources):
         if not isinstance(curves, dict) or not isinstance(counts, dict):
             continue
         restored = {}
-        for channel, count, limit in (('pitch', 21, 240), ('loudness', 9, 12)):
+        for channel, count, limit in MEASUREMENT_CURVES:
             points = curves.get(channel)
             if isinstance(points, list) and len(points) == count and all(
                 isinstance(pair, list) and len(pair) == 2

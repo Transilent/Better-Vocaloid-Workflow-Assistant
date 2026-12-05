@@ -11,6 +11,7 @@ Item {
     required property QtObject controller
     readonly property QtObject history: controller ? controller.history : null
     readonly property var detail: controller ? controller.taskDetail : ({})
+    readonly property var preparedStyle: controller ? controller.taskStyleProfile : ({})
     readonly property string selected: controller ? controller.selectedTaskId : ""
     readonly property var current: controller ? controller.songs.current : ({})
     readonly property var selectedRow: history ? history.selectedRow : ({})
@@ -382,6 +383,13 @@ Item {
                         Layout.fillWidth: true; elide: Text.ElideMiddle
                         text: page.selected
                     }
+                    Action {
+                        objectName: "resultsPreparedStyle"
+                        visible: page.preparedStyle.available === true
+                        text: qsTr("收藏原唱风格…")
+                        enabled: !page.busy && !page.isRunning
+                        onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
+                    }
                     UiCard {
                         Layout.fillWidth: true
                         Layout.preferredHeight: activityContents.implicitHeight + 20
@@ -567,6 +575,8 @@ Item {
             }
         }
     }
+
+    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
 
     FileDialog {
         id: linkFile

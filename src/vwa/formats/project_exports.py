@@ -7,6 +7,7 @@ if __package__ in (None, ""):
 
 import argparse
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ from uuid import uuid4
 from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
-from vwa.app.vwa_io import publish_without_overwrite
+from vwa.app.vwa_io import cached_file_hash, publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
 
@@ -37,6 +38,7 @@ from vwa.formats.export_receipts import (
     project_signatures, read_receipts,
 )
 from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
+from vwa.state.task_contract import STYLE_PROFILE_FILE, read_style_profile, style_profile_path
 from vwa.formats.project_io import (
     AUDIO_FORMATS,
     PROJECT_FORMATS,
@@ -198,7 +200,11 @@ def outputs_intact(job, request):
                 item = cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts)
                 if not item or (fmt in base_signatures and not _verified_base(job, item, base_signatures[fmt], receipts)):
                     return False
-            if not (job / 'exports/report.json').is_file():
+            report = json.loads((job / 'exports/report.json').read_text(encoding='utf-8'))
+            profile = report.get('style_profile', {})
+            if profile.get('status') not in ('ready', 'skipped'):
+                return False
+            if profile['status'] == 'ready' and not read_style_profile(job):
                 return False
         if not _style_intact(job,request,receipts):
             return False
@@ -213,7 +219,7 @@ def outputs_intact(job, request):
                 if not cached_output(job, path, audio_signature(source_hash, fmt, gain), receipts):
                     return False
         return True
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
 
@@ -1061,11 +1067,82 @@ def export_job(job, request):
     gain = compressed[0].get('gain',1.) if compressed else 1.
     report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':3,
             'base_outputs':project['base_outputs'],'reference_handoff':project['reference_handoff'],
+            'style_profile': export_style_profile(job, request, project),
             'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
                               'policy':'shared_peak_headroom','original_wav_preserved':True}}
     atomic_json(job/'exports/report.json',report)
     print('工程与分轨音频导出完成。',flush=True)
     return report
+
+
+def _style_snapshot_name(job, request):
+    try:
+        info = json.loads((job / 'source-info.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        info = {}
+    if not isinstance(info, dict):
+        info = {}
+    title = request.get('source_title') or info.get('title') or request.get('title')
+    singer = request.get('singer_candidate') or info.get('singer_candidate')
+    parts = [' '.join(value.split()) for value in (title, singer) if isinstance(value, str) and value.strip()]
+    return (' · '.join(dict.fromkeys(parts)) or job.name)[:80].strip()
+
+
+def export_style_profile(job, request, project):
+    """Publish a job-local style snapshot as an optional Preparation output."""
+    formats = {Path(row['file']).suffix: row for row in project['outputs']}
+    source = next((formats[ext] for ext in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vprx', '.ufdata')
+                   if ext in formats), None)
+    if source is None:
+        return {'status': 'skipped', 'reason': 'no_reference_project'}
+    try:
+        tracks = {row['voice']: handoff for row, handoff in
+                  zip(project['tracks'], project['reference_handoff']['tracks'], strict=True) if row['notes'] > 0}
+        if not tracks.keys() & {'lead', 'vocals'}:
+            return {'status': 'skipped', 'reason': 'no_vocal_notes'}
+        for voice in ('lead', 'vocals'):
+            audio = style_profile_path(job, f'audio/{voice}.wav')
+            if voice in tracks and audio.is_file():
+                break
+        else:
+            return {'status': 'skipped', 'reason': 'no_reference_audio'}
+        from vwa.tuning import style_authoring
+
+        track_index = tracks[voice]['track_index']
+        project_path = style_profile_path(job, source.get('base_output') or source['file'])
+        feature_cache = style_profile_path(job, 'temp/reference-features')
+        source_hashes = {'project_sha256': cached_file_hash(project_path), 'audio_sha256': cached_file_hash(audio)}
+        profile = style_authoring.extract_prepared_style(
+            project_path, audio, track_index=track_index, voice=voice,
+            voice_mode=request.get('voice_mode', 'dual'), name=_style_snapshot_name(job, request),
+            feature_cache=feature_cache, cancel=lambda: cancelled(job),
+        )
+        if profile['status'] != 'ready':
+            return {'status': 'skipped', 'reason': profile.get('reason') or 'unusable_reference'}
+        profile.update(audio_path=audio.relative_to(job).as_posix(), track_index=track_index,
+                       project_path=project_path.relative_to(job).as_posix(), voice=voice, **source_hashes)
+        # Keep the library identity stable when a repeat export learns the same style.
+        try:
+            previous = read_style_profile(job)
+        except (OSError, ValueError, KeyError, TypeError):
+            previous = {}
+        prior_recipe = previous.get('recipe', {})
+        if (previous.get('project_path') == profile['project_path'] and previous.get('audio_path') == profile['audio_path']
+                and prior_recipe.get('payload') == profile['recipe']['payload']
+                and previous.get('evidence') == profile['evidence']):
+            profile['recipe']['id'] = prior_recipe['id']
+        path = style_profile_path(job, STYLE_PROFILE_FILE)
+        cancelled(job)
+        atomic_json(path, profile)
+        return {'file': STYLE_PROFILE_FILE, 'sha256': file_hash(path), **{
+            key: profile[key] for key in ('status', 'span', 'quality_tier', 'source_purity', 'channels', 'suggested_name')
+        }}
+    except InterruptedError:
+        raise
+    except Exception as error:
+        # Model/runtime failures are optional here, including when resuming an older job.
+        logging.getLogger(__name__).warning('Prepared style skipped (%s): %s', type(error).__name__, error)
+        return {'status': 'skipped', 'reason': 'extraction_failed'}
 
 
 if __name__=='__main__':

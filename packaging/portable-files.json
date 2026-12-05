@@ -378,6 +378,10 @@
       "source": "src/quick_ui/PreparationSourcesDialog.qml"
     },
     {
+      "file": "src/quick_ui/PreparedStyleDialog.qml",
+      "source": "src/quick_ui/PreparedStyleDialog.qml"
+    },
+    {
       "file": "src/quick_ui/TuningLyricBatchDialog.qml",
       "source": "src/quick_ui/TuningLyricBatchDialog.qml"
     },

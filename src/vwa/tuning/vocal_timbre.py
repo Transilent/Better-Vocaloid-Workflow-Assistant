@@ -354,20 +354,25 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
         identity['channel_mode'] = channel_mode
     signature = hashlib.sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
     cache = Path(cache)
-    try:
-        with np.load(native_path(cache), allow_pickle=False) as stored:
-            matching = str(stored['signature']) == signature
-            frames = stored['frames'] if matching else None
-            metadata = json.loads(str(stored['metadata'])) if matching else {}
-        if (isinstance(metadata, dict) and metadata.get('channel_mode', 'standard') == channel_mode
-                and frames is not None and frames.dtype.kind == 'f'
-                and frames.ndim == 2 and frames.shape[1] == 7 and len(frames)
-                and np.isfinite(frames).all() and np.all(np.diff(frames[:, 0]) > 0)):
-            cancel()
-            return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
-                            'cache_bytes': Path(native_path(cache)).stat().st_size}
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
-        pass
+    candidates = [cache]
+    if cache.name in ('lead.timbre.npz', 'backing.timbre.npz', 'vocals.timbre.npz'):
+        # Preparation's tuning pipeline keys its features by track index.
+        candidates.extend(sorted(cache.parent.glob('track-*.timbre.npz')))
+    for candidate in candidates:
+        cancel()
+        try:
+            with np.load(native_path(candidate), allow_pickle=False) as stored:
+                matching = str(stored['signature']) == signature
+                frames = stored['frames'] if matching else None
+                metadata = json.loads(str(stored['metadata'])) if matching else {}
+            if (isinstance(metadata, dict) and metadata.get('channel_mode', 'standard') == channel_mode
+                    and frames is not None and frames.dtype.kind == 'f'
+                    and frames.ndim == 2 and frames.shape[1] == 7 and len(frames)
+                    and np.isfinite(frames).all() and np.all(np.diff(frames[:, 0]) > 0)):
+                return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
+                                'cache_bytes': Path(native_path(candidate)).stat().st_size}
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            continue
     pitch_option = {'rmvpe_pitch': pitch} if hz is not None else {}
     frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode, **pitch_option)
     cancel()

@@ -163,6 +163,8 @@ class QuickBridge(QObject):
     taskSafetyChanged = Signal()
     taskArtifactChanged = Signal()
     taskPrimaryActionChanged = Signal()
+    taskStyleProfileChanged = Signal()
+    preparedStyleActionChanged = Signal()
     toastRequested = Signal(str, str)
     closeReady = Signal()
     shellAppearanceChanged = Signal()
@@ -181,6 +183,8 @@ class QuickBridge(QObject):
         self._appearance = appearance
         self._settings_tab = 'general'
         self._tuning_tab = 0
+        self._prepared_style_action = {}
+        self.taskChanged.connect(self.taskStyleProfileChanged)
         self._convert_return = 'processing'
         self.journal = journal_for()
         config = load_config(False)
@@ -517,6 +521,7 @@ class QuickBridge(QObject):
         panel = QuickTuning(self, self._tuning_work)
         self._observe_panel(panel.changed)
         panel.presetLibraryChanged.connect(self._refresh_mixdown_presets)
+        panel.catalogChanged.connect(self.taskStyleProfileChanged)
         self._observe_recent('tuning', panel)
         return panel
 
@@ -1236,6 +1241,87 @@ class QuickBridge(QObject):
         detail = dict(self.state.task_detail)
         job = detail.get('jobId') or self.state.selected_task_id
         return quick_results.protect_task_detail(detail, self._task_blockers_cached(job))
+
+    @Property('QVariantMap', notify=taskStyleProfileChanged)
+    def taskStyleProfile(self):
+        detail = self.state.task_detail
+        if detail.get('jobId') != self.state.selected_task_id:
+            return {'available': False}
+        profile = detail.get('styleProfile', {'available': False})
+        tuning = self.loaded_panel('tuning')
+        return {**profile, 'saved': bool(tuning and tuning.has_prepared_style(profile.get('recipeId')))}
+
+    @Property('QVariantMap', notify=preparedStyleActionChanged)
+    def preparedStyleAction(self):
+        return self._prepared_style_action
+
+    @Slot(str, str, str, result='QVariantMap')
+    def savePreparedStyle(self, job_id, name, tags):
+        name = name.strip()
+        if not 1 <= len(name) <= 80:
+            return {'ok': False, 'error': tr('风格名称应为 1 到 80 个字符。')}
+        return self._start_prepared_style_action(job_id, name, tags)
+
+    @Slot(str, result='QVariantMap')
+    def openPreparedStyleInWorkshop(self, job_id):
+        return self._start_prepared_style_action(job_id)
+
+    def _start_prepared_style_action(self, job_id, name=None, tags=''):
+        from copy import deepcopy
+        from vwa.state.task_store import known_job
+        from vwa.tuning.tuning_timeline import stop_check
+
+        tuning = self._tuning
+        board = tuning.styleBoard
+        if board.worker.kind or (name is None and tuning.worker.kind not in ('', 'tuning-loading', 'tuning-load', None)):
+            return {'ok': False, 'error': tr('请等待当前操作完成后再试。')}
+        route = self.route
+        action = 'save' if name is not None else 'workshop'
+        self._prepared_style_action = {'jobId': job_id, 'action': action, 'busy': True}
+
+        def work(stop, _send):
+            job = known_job(job_id)
+            profile = quick_results.load_prepared_style(job)
+            if not profile:
+                raise ValueError('原唱风格已不可用，请重新导出准备结果。')
+            stop_check(stop)
+            if name is None:
+                return str(job), profile
+            document = deepcopy(profile['recipe'])
+            document['metadata']['name'] = name
+            document['metadata']['tags'] = list(dict.fromkeys(
+                value.strip()[:40] for value in tags.replace('，', ',').split(',') if value.strip()
+            ))[:16]
+            snapshot = board.library.snapshot()
+            if not any(row['id'] == document['id'] for row in snapshot['entries']):
+                board.library.put_document(document, expected_revision=snapshot['revision'],
+                                           style_sources=[quick_results.prepared_style_measurement(profile)])
+                snapshot = board.library.snapshot()
+            return snapshot
+
+        def finish(value, error):
+            if self._exit_when_idle:
+                return
+            if error is None and name is not None:
+                board.refreshBoardLibrary(value)
+                self.pushToast('已保存唱腔风格。', 'success')
+            elif error is None and self.route == route:
+                job, profile = value
+                self.navigate('tuning', skip_song_apply=True)
+                if not tuning.open_prepared_workshop(job, profile):
+                    error = ValueError('请等待当前操作完成后再试。')
+            self._prepared_style_action = {
+                'jobId': job_id, 'action': action, 'busy': False, 'ok': error is None,
+                'error': tr(str(error)) if error else '',
+            }
+            self.preparedStyleActionChanged.emit()
+
+        started = board.worker.start('style-board-prepared-' + action, work, finish, route='tuning', facts={'job': job_id})
+        if not started:
+            self._prepared_style_action = {}
+            return {'ok': False, 'error': tr('请等待当前操作完成后再试。')}
+        self.preparedStyleActionChanged.emit()
+        return {'ok': True}
 
     @Property(str, notify=taskArtifactChanged)
     def selectedTaskArtifactId(self):

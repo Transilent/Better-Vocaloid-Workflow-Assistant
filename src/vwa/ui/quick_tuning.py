@@ -159,6 +159,7 @@ class QuickTuning(QObject):
         self._expression_gestures = []
         self._studio_reference = ''
         self._prepared_reference = {}
+        self._prepared_style = {'available': False}
         self._unbound_prepared_references = set()
         self._reference_points = []
         self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
@@ -559,6 +560,28 @@ class QuickTuning(QObject):
     @Property(QObject, constant=True)
     def styleBoard(self):
         return self._style_board
+
+    preparedStyleProfileChanged = Signal()
+
+    @Property('QVariantMap', notify=preparedStyleProfileChanged)
+    def preparedStyleProfile(self):
+        return {**self._prepared_style, 'saved': self.has_prepared_style(self._prepared_style.get('recipeId'))}
+
+    def has_prepared_style(self, identity):
+        return bool(identity and any(row['id'] == identity for row in self._presets.values()))
+
+    def open_prepared_workshop(self, job, profile):
+        source = str(Path(job) / profile['project_path'])
+        if self.project and self.job == job and not self.worker.kind:
+            self._show_prepared_workshop(job, profile)
+            return True
+        return self._load(source, job, None, profile)
+
+    def _show_prepared_workshop(self, job, profile):
+        from vwa.ui.quick_results import prepared_style_view
+
+        self.styleBoard.add_prepared_source(job, profile, prepared_style_view(job, profile)['suggestedTags'])
+        self.parent().setTuningTab(1)
 
     @Slot()
     def activateStudio(self):
@@ -1351,6 +1374,7 @@ class QuickTuning(QObject):
         self._presets = {row['id'] + '@' + row['version']: row for row in snapshot['entries']
                          if row['type'] in ('tuning', 'style_recipe')}
         self.catalogChanged.emit()
+        self.preparedStyleProfileChanged.emit()
 
     def refresh_presets(self):
         if self.worker.kind:
@@ -1519,14 +1543,17 @@ class QuickTuning(QObject):
             self._autosave.schedule()
             self._flush_draft()
 
-    def _load(self, path, job='', artifact=None):
+    def _load(self, path, job='', artifact=None, workshop=None):
+        from vwa.ui.quick_results import load_prepared_style
+
         if self.worker.kind:
             if self.worker.kind in ('tuning-loading', 'tuning-load'):
-                self._pending_load = (path, job, artifact)
+                self._pending_load = (path, job, artifact, workshop)
                 self.worker.cancel()
-            return
+                return True
+            return False
         if not self._flush_draft():
-            return
+            return False
         self._pending_load = None
         sessions = (Path(job) / 'tuning-sessions') if job else self._session_parent
 
@@ -1534,16 +1561,20 @@ class QuickTuning(QObject):
             value = _load_project(path, job, artifact, self._drafts, sessions, stop)
             project = value[0]
             indices = [project.tracks[key]['index'] for key in project.editable]
-            return value, workflow.prepared_reference_handoff(job, path, indices)
+            return value, workflow.prepared_reference_handoff(job, path, indices), workshop or load_prepared_style(job)
 
         def finish(result):
-            value, handoff = result
+            value, handoff, profile = result
             self._install_loaded(value, job=job, artifact=artifact, display_source=path,
-                                 reload_session=None, handoff=handoff)
+                                 reload_session=None, handoff=handoff, style_profile=profile)
+            if workshop and getattr(self.parent(), 'route', '') == 'tuning':
+                self._show_prepared_workshop(job, profile)
 
-        self._command('loading', '正在读取工程、歌词和草稿…', work, finish)
+        return self._command('loading', '正在读取工程、歌词和草稿…', work, finish)
 
-    def _install_loaded(self, value, *, job, artifact, display_source, reload_session, handoff=None):
+    def _install_loaded(self, value, *, job, artifact, display_source, reload_session, handoff=None, style_profile=None):
+        from vwa.ui.quick_results import prepared_style_view
+
         project, stored, old_draft, session, receipt, warning = value
         marker = self._recovery_marker(project, job, display_source)
         was_ours = marker == self._owned_recovery_marker
@@ -1572,6 +1603,8 @@ class QuickTuning(QObject):
         self._adopt_draft(stored)
         self._draft_review = review
         self._prepared_reference = handoff or {}
+        self._prepared_style = prepared_style_view(job, style_profile)
+        self.preparedStyleProfileChanged.emit()
         self._unbound_prepared_references.clear()
         if self._prepared_reference.get('tier') == 'full_reference' and not payload:
             strength = self._prepared_reference['strength']
@@ -1641,6 +1674,8 @@ class QuickTuning(QObject):
         return bool(self.worker.kind or self._draft_conflict or self._draft_review)
 
     def _resume(self, session):
+        from vwa.ui.quick_results import load_prepared_style
+
         if self.worker.kind or not self._flush_draft():
             return
 
@@ -1648,12 +1683,12 @@ class QuickTuning(QObject):
             value = _resume_project(session, self._drafts, stop)
             project = value[0]
             indices = [project.tracks[key]['index'] for key in project.editable]
-            return value, workflow.prepared_reference_handoff(value[7], value[6], indices)
+            return value, workflow.prepared_reference_handoff(value[7], value[6], indices), load_prepared_style(value[7])
 
         def finish(result):
-            value, handoff = result
+            value, handoff, profile = result
             self._install_loaded(value[:6], job=value[7], artifact=None, display_source=value[6],
-                                 reload_session=value[3], handoff=handoff)
+                                 reload_session=value[3], handoff=handoff, style_profile=profile)
 
         self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…', work, finish)
 
@@ -1708,6 +1743,8 @@ class QuickTuning(QObject):
             self.session, self.candidate = None, None
             self._display_source = self._saved_copy = ''
             self._prepared_reference, self._studio_reference, self._reference_points = {}, '', []
+            self._prepared_style = {'available': False}
+            self.preparedStyleProfileChanged.emit()
             self._unbound_prepared_references.clear()
             self.studioReferencePitchChanged.emit()
             self._reload_session = None

@@ -139,6 +139,40 @@ Item {
         value: board.dataView.features[field] || 0
         onMoved: board.controller.setBoardFeature(field, value)
     }
+    component TimbreCurve: Canvas {
+        id: timbreGraph
+        required property string channel
+        required property real limit
+        readonly property var curve: board.dataView.timbrePreview[channel] || []
+        readonly property var evidence: board.dataView.learnedCurves[channel] || []
+        onCurveChanged: requestPaint()
+        onEvidenceChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        Connections {
+            target: board.theme
+            function onDarkChanged() { timbreGraph.requestPaint() }
+        }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const y = value => height * (0.5 - 0.45 * Math.max(-1, Math.min(1, value / limit)))
+            const trace = (points, color, dashed) => {
+                if (points.length < 2) return
+                ctx.beginPath()
+                ctx.setLineDash(dashed ? [3, 3] : [])
+                ctx.strokeStyle = color
+                points.forEach((point, index) => {
+                    if (index === 0) ctx.moveTo(point[0] * width, y(point[1]))
+                    else ctx.lineTo(point[0] * width, y(point[1]))
+                })
+                ctx.stroke()
+            }
+            trace([[0, 0], [1, 0]], board.theme.line, false)
+            trace(evidence, board.theme.muted, true)
+            trace(curve.map((value, index) => [index / (curve.length - 1), value]), board.theme.accent, false)
+        }
+    }
     component Expert: UiSettingRow {
         required property string field
         required property int minimum
@@ -419,6 +453,23 @@ Item {
                                         onMoved: if (sourceRow.entry.id) board.controller.weightBoardSource(sourceRow.entry.id, value)
                                     }
                                     Action {
+                                        objectName: "styleRefinePreparedSpan"
+                                        quiet: true
+                                        visible: !!(sourceRow.entry.prepared || {}).audio
+                                        enabled: !board.dataView.busy
+                                        text: board.t("选段与试听")
+                                        onClicked: {
+                                            const source = sourceRow.entry.prepared
+                                            clipRange.audio = source.audio
+                                            clipRange.anchorKey = ""
+                                            clipRange.preparedId = sourceRow.entry.id
+                                            clipRange.autoSpan = source.autoSpan
+                                            rangeStart.text = source.span[0].toFixed(2)
+                                            rangeEnd.text = source.span[1].toFixed(2)
+                                            clipRange.open()
+                                        }
+                                    }
+                                    Action {
                                         quiet: true; glyph: "close"; text: board.t("移除素材")
                                         onClicked: if (sourceRow.entry.id) board.controller.removeBoardSource(sourceRow.entry.id)
                                     }
@@ -588,7 +639,7 @@ Item {
 
                                     // Phase labels along top
                                     ctx.fillStyle = board.theme.muted
-                                    ctx.font = "10px " + board.theme.uiFont
+                                    ctx.font = "10px '" + board.theme.uiFont + "'"
                                     ctx.fillText(board.t("起音"), n1x + 4, 12)
                                     ctx.fillText(board.t("衔接"), n2x - 10, 12)
                                     ctx.fillText(board.t("颤音"), n2x + n2w * 0.36, 12)
@@ -740,6 +791,36 @@ Item {
                                         from: -12; to: 12; stepSize: .1; resetValue: 0
                                         valueText: value.toFixed(1) + " dB"
                                     }
+                                }
+                            }
+                        }
+                    }
+                    UiInspectorSection {
+                        theme: board.theme; Layout.fillWidth: true
+                        title: board.t("音色")
+                        expanded: true
+                        Repeater {
+                            model: [
+                                {key: "tension", label: board.t("张力"), low: -.35, high: .35},
+                                {key: "breathiness", label: board.t("气声"), low: -.30, high: .30},
+                                {key: "voicing", label: board.t("发声强度"), low: -.18, high: 0}
+                            ]
+                            delegate: ColumnLayout {
+                                id: timbreRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Strength {
+                                    objectName: "styleFeature_" + timbreRow.modelData.key
+                                    field: timbreRow.modelData.key
+                                    fieldLabel: timbreRow.modelData.label
+                                    from: timbreRow.modelData.low; to: timbreRow.modelData.high
+                                    stepSize: .001; resetValue: 0
+                                    valueText: value.toFixed(3)
+                                }
+                                TimbreCurve {
+                                    Layout.fillWidth: true; Layout.preferredHeight: 28
+                                    channel: timbreRow.modelData.key
+                                    limit: -timbreRow.modelData.low
                                 }
                             }
                         }
@@ -1016,6 +1097,7 @@ Item {
                                 text: board.t(pair.mode === "paired" ? "对齐位置" : "选段与试听")
                                 onClicked: {
                                     clipRange.audio = pair.audio
+                                    clipRange.preparedId = ""
                                     clipRange.anchorKey = pair.mode === "paired" ? board.pairKey(pair) : ""
                                     const span = clipRange.anchorKey ? board.pendingPairAnchors[clipRange.anchorKey]
                                                                     : board.pendingAudioRanges[pair.audio]
@@ -1072,6 +1154,8 @@ Item {
         title: anchorKey ? board.t("手动对齐") : board.t("选段与试听")
         property string audio: ""
         property string anchorKey: ""
+        property string preparedId: ""
+        property var autoSpan: []
         readonly property real startTime: Number(rangeStart.text)
         readonly property real endTime: Number(rangeEnd.text)
         readonly property bool validRange: rangeStart.acceptableInput && rangeEnd.acceptableInput
@@ -1108,7 +1192,9 @@ Item {
                     quiet: true; text: clipRange.anchorKey ? board.t("恢复自动对齐") : board.t("恢复自动选段")
                     enabled: !board.dataView.busy
                     onClicked: {
-                        if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
+                        if (clipRange.preparedId)
+                            board.controller.refinePreparedSource(clipRange.preparedId, clipRange.autoSpan[0], clipRange.autoSpan[1])
+                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
                         else board.setPendingRange(clipRange.audio, null)
                         clipRange.close()
                     }
@@ -1127,7 +1213,9 @@ Item {
                     enabled: clipRange.validRange && !board.dataView.busy
                     onClicked: {
                         const values = [clipRange.startTime, clipRange.endTime]
-                        if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
+                        if (clipRange.preparedId)
+                            board.controller.refinePreparedSource(clipRange.preparedId, values[0], values[1])
+                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
                         else board.setPendingRange(clipRange.audio, values)
                         clipRange.close()
                     }

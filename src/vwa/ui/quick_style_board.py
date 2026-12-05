@@ -11,7 +11,9 @@ from PySide6.QtGui import QDesktopServices
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning.preset_documents import read_regular_bytes
-from vwa.tuning.style_patch import MEASUREMENT_COUNTS, REFERENCE_MEASUREMENT, read_style_sources, reference_measurement
+from vwa.tuning.style_patch import (
+    MEASUREMENT_COUNTS, MEASUREMENT_CURVES, REFERENCE_MEASUREMENT, read_style_sources, reference_measurement,
+)
 from vwa.tuning.tuning_timeline import stop_check
 from vwa.ui.quick_work import WorkerLane
 
@@ -54,6 +56,8 @@ class QuickStyleBoard(QObject):
             'onset': pitch['onset']['cents'], 'connection': pitch['connection']['cents_per_semitone'],
             'vibrato': pitch['vibrato']['depth'], 'release': pitch['release']['cents'],
             'loudness': draft['controls']['loudness']['note']['release'],
+            **{channel: draft['controls'][channel]['note']['sustain']
+               for channel in ('tension', 'breathiness', 'voicing')},
             'onsetMs': round(pitch['onset']['seconds'] * 1000),
             'connectionMs': round(pitch['connection']['seconds'] * 1000),
             'vibratoMs': round(pitch['vibrato']['delay'] * 1000),
@@ -63,6 +67,8 @@ class QuickStyleBoard(QObject):
 
     @Property('QVariantMap', notify=boardChanged)
     def board(self):
+        from vwa.tuning.style_authoring import TIMBRE_CHANNELS, structure_preview
+
         baseline_draft = self._board_mix(include_overrides=False)
         draft = self._board_mix(include_overrides=True)
         picked = self.tuning.project
@@ -73,11 +79,14 @@ class QuickStyleBoard(QObject):
                 'id': row['id'], 'title': row['title'], 'weight': row['weight'],
                 'summary': row.get('summary', ''), 'hasSignal': bool(row.get('has_signal', True)),
                 'warning': row.get('vocal_unverified', False),
+                'prepared': {**row['prepared'], 'audio': QUrl.fromLocalFile(row['prepared']['audio']).toString()}
+                if row['prepared'] else {},
             } for row in self._board_sources],
             'hasSources': bool(self._board_sources),
             'baseline': self._features_map(baseline_draft),
             'features': self._features_map(draft),
             'learnedCurves': self._mix_learned_curves(),
+            'timbrePreview': {channel: structure_preview(draft, channel)['note'] for channel in TIMBRE_CHANNELS},
             'canApply': bool(picked and self.tuning._targets and not self.tuning._editing_blocked and not self.tuning._legacy),
             'targetTitle': Path(self.tuning._display_source).name if picked else '',
             'targetTracks': len(self.tuning._targets) if picked else 0,
@@ -94,9 +103,10 @@ class QuickStyleBoard(QObject):
         return list(self._factory_templates.values())
 
     @Slot()
-    def refreshBoardLibrary(self):
+    def refreshBoardLibrary(self, snapshot=None):
         try:
-            snapshot = self.library.snapshot()
+            if snapshot is None:
+                snapshot = self.library.snapshot()
             latest = {}
             for row in snapshot['entries']:
                 if row['type'] != 'style_recipe' or row['id'].startswith('builtin.'):
@@ -131,6 +141,8 @@ class QuickStyleBoard(QObject):
 
     @staticmethod
     def _board_controls(draft):
+        from vwa.tuning.style_authoring import TIMBRE_BOUNDS
+
         pitch = draft['pitch']
         return {
             'onset': (pitch['onset'], 'cents', -240., 240., 1.),
@@ -138,6 +150,8 @@ class QuickStyleBoard(QObject):
             'vibrato': (pitch['vibrato'], 'depth', 0., 60., 1.),
             'release': (pitch['release'], 'cents', -240., 240., 1.),
             'loudness': (draft['controls']['loudness']['note'], 'release', -12., 12., 1.),
+            **{name: (draft['controls'][name]['note'], 'sustain', *bounds, 1.)
+               for name, bounds in TIMBRE_BOUNDS.items()},
             'onsetMs': (pitch['onset'], 'seconds', 25., 300., .001),
             'connectionMs': (pitch['connection'], 'seconds', 25., 240., .001),
             'vibratoMs': (pitch['vibrato'], 'delay', 100., 800., .001),
@@ -175,7 +189,11 @@ class QuickStyleBoard(QObject):
             if pitch:
                 base['pitch'] = mix(base['pitch'], pitch)
             for channel, defaults in base['controls'].items():
-                inputs = dynamics if channel == 'loudness' else [(w, row['controls'][channel]) for w, row in shapes]
+                inputs = dynamics if channel == 'loudness' else [
+                    (row['weight'], controls) for row in sources
+                    for controls in (row['shape']['controls'][channel],)
+                    if row['curves'].get(channel) or any((*controls['note'].values(), *controls['phrase'].values()))
+                ]
                 if inputs:
                     base['controls'][channel] = mix(defaults, inputs)
             base['timing'] = mix(base['timing'], [(w, row['timing']) for w, row in shapes])
@@ -195,29 +213,18 @@ class QuickStyleBoard(QObject):
             self.boardChanged.emit()
 
     def _mix_learned_curves(self):
-        """Blend real extracted pitch & loudness contours across weighted imported sources."""
-        pitch_acc = {}
-        pitch_w = 0.0
-        loud_acc = {}
-        loud_w = 0.0
-        for row in self._board_sources:
-            w = float(row.get('weight', 0.0))
-            if w <= 0.0:
-                continue
-            curves = row.get('curves') or {}
-            pc = curves.get('pitch') or []
-            if pc:
-                pitch_w += w
-                for idx, pair in enumerate(pc):
-                    pitch_acc[idx] = (pair[0], pitch_acc.get(idx, (pair[0], 0.0))[1] + w * float(pair[1]))
-            lc = curves.get('loudness') or []
-            if lc:
-                loud_w += w
-                for idx, pair in enumerate(lc):
-                    loud_acc[idx] = (pair[0], loud_acc.get(idx, (pair[0], 0.0))[1] + w * float(pair[1]))
-        pitch_out = [[x, round(y / pitch_w, 2)] for _i, (x, y) in sorted(pitch_acc.items())] if pitch_w > 0 else []
-        loud_out = [[x, round(y / loud_w, 3)] for _i, (x, y) in sorted(loud_acc.items())] if loud_w > 0 else []
-        return {'pitch': pitch_out, 'loudness': loud_out}
+        """Blend homologous phases independently for each observed channel."""
+        mixed = {}
+        for channel, count, _ in MEASUREMENT_CURVES:
+            inputs = [(row['weight'], row['curves'][channel]) for row in self._board_sources
+                      if row['weight'] > 0 and len(row['curves'].get(channel, ())) == count]
+            total = sum(weight for weight, _ in inputs)
+            digits = 2 if channel == 'pitch' else 3 if channel == 'loudness' else 4
+            mixed[channel] = [
+                [inputs[0][1][index][0], round(sum(weight * points[index][1] for weight, points in inputs) / total, digits)]
+                for index in range(count)
+            ] if inputs else []
+        return mixed
 
     @staticmethod
     def _summarize_draft(draft, curves):
@@ -237,12 +244,15 @@ class QuickStyleBoard(QObject):
             parts.append('响度曲线')
         if has_pc and not any(k in ' '.join(parts) for k in ('起音', '衔接', '颤音', '收腔')):
             parts.append('音高走势')
+        for channel, label in (('tension', tr('张力')), ('breathiness', tr('气声')), ('voicing', tr('发声强度'))):
+            if curves.get(channel) or f[channel]:
+                parts.append(label)
         if parts:
             return True, tr('已学得：') + ' · '.join(parts)
         return False, tr('未检测到调音曲线（建议配对参考干声或改用已调音工程）')
 
     def _add_board_source(self, title, kind, draft, *, curves=None, counts=None, vocal_unverified=False,
-                          covered_range=None, anchors=0, manual_alignment=False, notify=True):
+                          covered_range=None, anchors=0, manual_alignment=False, notify=True, prepared=None):
         from uuid import uuid4
 
         curves = curves or {}
@@ -256,16 +266,19 @@ class QuickStyleBoard(QObject):
         if counts:
             summary += ' · ' + tr('音高观察 {0}/{2}，力度观察 {1}/{2}').format(
                 counts['pitch_notes'], counts['loudness_notes'], counts['notes'])
-        self._board_sources.append({
+        source = {
             'id': uuid4().hex, 'title': title, 'kind': kind, 'weight': 1.,
             'shape': draft, 'curves': curves, 'summary': summary, 'has_signal': has_signal,
             'counts': counts or {}, 'vocal_unverified': vocal_unverified,
-        })
+            'prepared': prepared or {},
+        }
+        self._board_sources.append(source)
         # Reset stale manual overrides whenever a new reference is added so the learned baseline takes effect immediately.
         self._board_overrides = {}
         self._board_notice = ''
         if notify:
             self.boardChanged.emit()
+        return source
 
     @Slot(str, float)
     def weightBoardSource(self, identity, weight):
@@ -353,12 +366,12 @@ class QuickStyleBoard(QObject):
                     break
         return best_span
 
-    def _extract_single_source(self, path, audio, sha, track, span, options, stop, send, *, audio_zero=None):
+    def _extract_single_source(self, path, audio, sha, track, span, options, stop, send, *,
+                               audio_zero=None, feature_cache=None, voice='lead'):
         from dataclasses import replace
         from vwa.tuning import tuning_workflow
         from vwa.tuning.style_authoring import (
-            adopt_reference_part, adopt_reference_position, analyze_dry_vocal,
-            analyze_reference, structure_draft,
+            adopt_reference_part, adopt_reference_position, analyze_dry_vocal, analyze_reference, structure_draft,
         )
 
         cancel = lambda: stop_check(stop)
@@ -381,12 +394,13 @@ class QuickStyleBoard(QObject):
                     wav_audio, _ = _ensure_dry_wav(audio, tmp)
                     measured = analyze_reference(
                         path, track, effective_span, audio=wav_audio, audio_zero=audio_zero,
-                        pitch=True, snapshot=snapshot, cancel=cancel, progress=send,
+                        pitch=True, timbre=True, snapshot=snapshot, cancel=cancel, progress=send,
                     )
             else:
                 measured = analyze_reference(
                     path, track, effective_span, audio=audio, audio_zero=audio_zero,
-                    pitch=True, snapshot=snapshot, cancel=cancel, progress=send,
+                    pitch=True, timbre=bool(audio), feature_cache=feature_cache, voice=voice,
+                    snapshot=snapshot, cancel=cancel, progress=send,
                 )
         draft = structure_draft()
         for key, matches in (('loudness', 'points'), ('pitch', 'gestures')):
@@ -400,9 +414,16 @@ class QuickStyleBoard(QObject):
             kind = row['id']
             if kind in ('repeated', 'rising', 'falling', 'sustain') and row.get('adoptable'):
                 adopt_reference_position(draft, measured, kind)
+        if measured.get('timbre'):
+            try:
+                adopt_reference_part(draft, measured, 'timbre')
+            except ValueError:
+                # Weak observations remain available as evidence alongside neutral controls.
+                pass
         curves = {
             'pitch': measured.get('pitch_curve') or [],
             'loudness': measured.get('points') or [],
+            **{key: value['points'] for key, value in measured.get('timbre', {}).items()},
         }
         report = measured['report']
         alignment = report.get('alignment') or {}
@@ -411,6 +432,53 @@ class QuickStyleBoard(QObject):
                 'covered_range': report['range_seconds'] if path is None else None,
                 'anchors': len(alignment.get('anchors', [])),
                 'manual_alignment': alignment.get('mode') == 'manual_audio_zero'}
+
+    def add_prepared_source(self, job, profile, tags):
+        from vwa.tuning.style_authoring import structure_draft
+        from vwa.ui.quick_results import prepared_style_measurement
+
+        document = profile['recipe']
+        if any(row['prepared'].get('recipeId') == document['id'] for row in self._board_sources):
+            return
+        job = Path(job)
+        prepared = {'recipeId': document['id'], 'project': str(job / profile['project_path']),
+                    'audio': str(job / profile['audio_path']), 'cache': str(job / 'temp/reference-features'),
+                    'span': profile['span'], 'autoSpan': profile['span'], 'track': profile['track_index'],
+                    'voice': profile['voice']}
+        evidence = prepared_style_measurement(profile)
+        if not self._board_name:
+            self._board_name, self._board_tags = document['metadata']['name'], tags
+        self._add_board_source(document['metadata']['name'], 'recording', structure_draft(document=document),
+                               curves=evidence['curves'], counts=evidence['counts'],
+                               covered_range=prepared['span'], prepared=prepared)
+
+    @Slot(str, float, float)
+    def refinePreparedSource(self, identity, start, end):
+        source = next((row for row in self._board_sources if row['id'] == identity and row['prepared']), None)
+        if source is None or start < 0 or not .24 <= end - start <= 120:
+            return
+        prepared = {**source['prepared'], 'span': [start, end]}
+
+        def work(stop, send):
+            return self._extract_single_source(
+                Path(prepared['project']), Path(prepared['audio']), None, prepared['track'], (start, end),
+                None, stop, send, audio_zero=0., feature_cache=prepared['cache'], voice=prepared['voice'],
+            )
+
+        def finish(extracted):
+            if source not in self._board_sources:
+                return
+            index = self._board_sources.index(source)
+            overrides = self._board_overrides
+            updated = self._add_board_source(source['title'], 'recording', **{
+                **extracted, 'covered_range': prepared['span'],
+            }, prepared=prepared, notify=False)
+            updated.update(id=identity, weight=source['weight'])
+            self._board_sources[index] = self._board_sources.pop()
+            self._board_overrides = overrides
+
+        self._board_command('source', '正在对齐素材和演唱音符…',
+                            '未能提取唱腔。请确认干声和工程是同一段演唱，或换一个唱段。', work, finish)
 
     @Slot(QUrl, float, float)
     def auditionReferenceSpan(self, audio, start, end):

@@ -189,6 +189,14 @@ Rectangle {
                     onActivated: index => page.studio.setTuningTab(index)
                 }
                 Button {
+                    objectName: "tuningPreparedStyle"
+                    visible: page.tab === 0 && page.controller.preparedStyleProfile.available === true
+                    enabled: !page.view.busy
+                    Layout.preferredWidth: Math.min(implicitWidth, 155)
+                    text: page.t("收藏原唱风格…")
+                    onClicked: preparedStyleDialog.showProfile(page.controller.preparedStyleProfile)
+                }
+                Button {
                     objectName: "tuningOpenProject"
                     visible: page.tab === 0
                     Layout.preferredWidth: Math.min(implicitWidth, page.width > 840 ? 210 : 157)
@@ -1079,6 +1087,8 @@ Rectangle {
         studio.setTuningTab(1)
         controller.styleBoard.addBoardSelection()
     }
+    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.studio }
+
     UiDialog {
         id: checks
         objectName: "tuningIssuesDialog"

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import copy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -18,6 +19,9 @@ from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
 
 SCHEMA = 1
+STYLE_PROFILE_FILE = 'exports/style_profile.json'
+STYLE_PROFILE_SCHEMA = 1
+STYLE_PROFILE_CHANNELS = ('pitch', 'loudness', 'tension', 'breathiness', 'voicing')
 MAX_BYTES = 8 * 1024**2
 MAX_ENTRIES = 4096
 STAGES = ('metadata', 'download', 'audio', 'separation', 'midi', 'subtitles', 'exports')
@@ -136,6 +140,63 @@ def resolve(job, entry, *, _job_root=None, _verified_dirs=None):
     if loc.get('kind') != 'external' or not (name.startswith('@/') or Path(name).is_absolute()):
         raise ContractError('外部引用必须使用明确的完整路径。')
     return _safe(app_path(name), _verified_dirs=_verified_dirs)
+
+
+def style_profile_path(job, name):
+    return resolve(job, {'location': {'kind': 'task', 'path': name}})
+
+
+def record_skipped_style_profile(job, reason):
+    path = style_profile_path(job, 'exports/report.json')
+    report = _json(path)
+    report['style_profile'] = {'status': 'skipped', 'reason': reason}
+    atomic_json(path, report)
+
+
+def read_style_profile(job):
+    """Read an advertised snapshot and verify its recipe and job-local sources."""
+    from vwa.tuning.preset_documents import STYLE_STRUCTURE_CONTRACT, validate_document
+    from vwa.tuning.style_patch import MEASUREMENT_COUNTS, REFERENCE_MEASUREMENT, reference_measurement
+
+    report = _json(style_profile_path(job, 'exports/report.json')).get('style_profile')
+    if not isinstance(report, dict) or report.get('status') != 'ready' or report.get('file') != STYLE_PROFILE_FILE:
+        return {}
+    path = style_profile_path(job, STYLE_PROFILE_FILE)
+    if not path.is_file() or file_hash(path) != report.get('sha256'):
+        return {}
+    profile = _json(path)
+    if profile.get('schema_version') != STYLE_PROFILE_SCHEMA or profile.get('status') != 'ready':
+        return {}
+    audio_name, project_name = profile['audio_path'], profile['project_path']
+    if (audio_name not in ('audio/lead.wav', 'audio/vocals.wav')
+            or not isinstance(project_name, str) or not project_name.startswith('exports/')
+            or Path(project_name).suffix not in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vprx', '.ufdata')):
+        return {}
+    for key in ('audio', 'project'):
+        source = style_profile_path(job, profile[key + '_path'])
+        if not source.is_file() or cached_file_hash(source) != profile[key + '_sha256']:
+            return {}
+    span = profile['span']
+    if (not isinstance(span, list) or len(span) != 2
+            or not all(type(value) in (int, float) and math.isfinite(value) for value in span)
+            or span[1] <= span[0] or type(profile['note_count']) is not int or profile['note_count'] <= 0
+            or profile['quality_tier'] not in ('high', 'medium', 'low')
+            or profile['source_purity'] not in ('independent_lead', 'mixed_vocal')
+            or any(not isinstance(profile[key], dict) for key in ('summary', 'evidence'))
+            or not isinstance(profile['warnings'], list)
+            or profile['voice'] != Path(audio_name).stem
+            or not isinstance(profile['channels'], list) or not profile['channels']
+            or any(channel not in STYLE_PROFILE_CHANNELS for channel in profile['channels'])
+            or type(profile['track_index']) is not int or profile['track_index'] < 0):
+        return {}
+    recipe = validate_document(profile['recipe'])
+    if recipe['type'] != 'style_recipe' or recipe['requires']['engine_contract'] != STYLE_STRUCTURE_CONTRACT:
+        return {}
+    counts = {'notes': profile['note_count'], **{key: profile['summary'].get(key, 0) for key in MEASUREMENT_COUNTS[1:]}}
+    evidence, _, _ = reference_measurement([
+        {'kind': REFERENCE_MEASUREMENT, 'curves': profile['evidence'], 'counts': counts},
+    ])
+    return {**profile, 'recipe': recipe, 'evidence': evidence}
 
 
 def read(job, *, _resolved_cache=None):

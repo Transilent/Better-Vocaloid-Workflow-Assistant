@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from vwa.app.i18n import tr
+from vwa.app.process_control import job_lock
 
 from vwa.state import task_contract
 from vwa.state import task_store
@@ -212,6 +213,60 @@ def _cancelled(check):
 def _job_id(path):
     """Return the stable task-directory identity used by model and commands."""
     return str(Path(path).resolve())
+
+
+def load_prepared_style(job):
+    try:
+        return task_contract.read_style_profile(job) if job else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def prepared_style_measurement(profile):
+    from vwa.tuning.style_patch import MEASUREMENT_COUNTS, REFERENCE_MEASUREMENT
+
+    return {'kind': REFERENCE_MEASUREMENT, 'curves': profile['evidence'],
+            'counts': {'notes': profile['note_count'], **{
+                key: profile['summary'].get(key, 0) for key in MEASUREMENT_COUNTS[1:]
+            }}}
+
+
+def prepared_style_view(job, profile):
+    if not profile:
+        return {'available': False}
+
+    def clock(seconds):
+        minutes, seconds = divmod(max(0, round(seconds)), 60)
+        return f'{minutes:02d}:{seconds:02d}'
+
+    recipe = profile['recipe']
+    pitch = recipe['payload']['pitch']
+    summary = {
+        key: f'{pitch[key][field]:+.1f} ¢' for key, field in
+        (('onset', 'cents'), ('connection', 'cents_per_semitone'), ('vibrato', 'depth'), ('release', 'cents'))
+        if key in pitch
+    }
+    for channel, unit in (('pitch', ' ¢'), ('loudness', ' dB'), ('tension', ''), ('breathiness', ''), ('voicing', '')):
+        measured = profile['evidence'].get(channel)
+        if measured:
+            values = [row[1] for row in measured]
+            summary[channel] = f'{min(values):+.2f} / {max(values):+.2f}{unit}'
+    mixed = profile['source_purity'] == 'mixed_vocal'
+    wet = 'wet_vocal' in profile['warnings']
+    notes = []
+    if mixed:
+        notes.append(tr('混合人声可能包含和声，建议先试听参考唱段。'))
+    if wet:
+        notes.append(tr('检测到较强的立体声残响或叠唱，请核对唱段。'))
+    start, end = profile['span']
+    return {
+        'available': True, 'jobId': str(job), 'recipeId': recipe['id'],
+        'suggestedName': recipe['metadata']['name'],
+        'suggestedTags': tr('原唱参考') + (', ' + tr('混合人声') if mixed else ''),
+        'spanText': f'{clock(start)}–{clock(end)}', 'noteCount': profile['note_count'],
+        'qualityTier': profile['quality_tier'], 'sourcePurity': profile['source_purity'],
+        'qualityNote': ' '.join(notes), 'channels': profile['channels'], 'summary': summary,
+    }
 
 
 def _text(value):
@@ -468,10 +523,8 @@ def _delivery(job, action, rows):
                                 else exports[0] if len(exports) == 1 else None)
         return exports + midi, Path(selected['path']) if selected else None
     if action == 'audio_ready':
-        from vwa.preparation.pipeline import requirements
-
         request = task_store.read_json(job / 'request.json')
-        stems = [job / name for name in requirements('separation', request) if name.startswith('audio/')]
+        stems = [job / name for name in task_contract.requirements('separation', request) if name.startswith('audio/')]
         if all(path in by_path and by_path[path]['role'] == 'audio' for path in stems):
             return [by_path[path] for path in stems], None
     return [], None
@@ -615,6 +668,8 @@ def detail(job, check=None, *, include_history=False):
         'bindings': binding_rows if manageable else {},
         **request,
         'artifacts': artifacts,
+        'styleProfile': prepared_style_view(path, load_prepared_style(path))
+        if not locked and not error_message and state in ('done', 'partial', 'completed') else {'available': False},
         'referenceVocalRoles': vocals if not locked and not error_message and action != 'processing' else {},
         'artifactDetails': artifact_details,
         'handoff': action,
@@ -689,8 +744,6 @@ def register_external(job, kind, path, *, expected_binding_id, expected_binding_
     """Validate and bind an external SVP/USTX/VSQX project or Mixdown without moving it."""
     if kind not in ('project', 'mixdown'):
         raise ValueError('Quick 只从此入口登记 SVP/USTX/VSQX 工程或 Mixdown。')
-    from vwa.preparation.pipeline import job_lock
-
     job = task_store.known_job(job)
     source = Path(path).resolve()
     with job_lock(job):
@@ -703,8 +756,6 @@ def unlink_external(job, kind, *, expected_binding_id, expected_binding_revision
     """Remove one task reference while leaving the referenced file untouched."""
     if kind not in BINDING_KINDS:
         raise ValueError('未知的人工登记类型。')
-    from vwa.preparation.pipeline import job_lock
-
     job = task_store.known_job(job)
     with job_lock(job):
         _cancelled(check)
@@ -729,8 +780,6 @@ def rebuild_artifacts(job, *, expected_index_revision, check=None):
 
 def register_existing_video(job, path, check=None):
     """Explicitly bind an independent local video without inferred upstreams."""
-    from vwa.preparation.pipeline import job_lock
-
     job = task_store.known_job(job)
     video = Path(path).resolve()
     with job_lock(job):
