@@ -183,8 +183,9 @@ Rectangle {
                     onClicked: page.controller.toggleReviewAudio(reviewCard.reviewId)
                 }
                 Tool {
+                    objectName: "tuningReviewFix"
                     visible: reviewCard.modelData.canFix; enabled: !page.view.busy
-                    quiet: false; primary: true; text: page.t("一键修正")
+                    quiet: false; primary: true; text: reviewCard.modelData.fixLabel || page.t("一键修正")
                     onClicked: page.controller.applyReviewFix(reviewCard.reviewId)
                 }
                 Tool {
@@ -558,97 +559,114 @@ Rectangle {
                 }
 
                 Rectangle {
+                    id: tuningToolbar
                     objectName: "tuningToolbar"
-                    Layout.fillWidth: true; Layout.preferredHeight: 38
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(38, toolbarRow.implicitHeight + 8)
                     color: page.theme.glassChrome
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 2
-                        Tool {
-                            glyph: "undo"; text: page.t("撤销")
-                            helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
-                            enabled: !!page.editStatus.canUndoRegions && !page.view.busy
-                            onClicked: page.controller.undoRegions()
-                        }
-                        Tool {
-                            glyph: "redo"; text: page.t("重做")
-                            helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
-                            enabled: !!page.editStatus.canRedoRegions && !page.view.busy
-                            onClicked: page.controller.redoRegions()
-                        }
-                        Tool { glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
-                        Tool { glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
-                        Tool {
-                            glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
-                            onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
-                        }
-                        Tool { objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
-                        Tool { objectName: "tuningStyleTool"; leadingGlyph: "sparkles"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
-                        Tool { objectName: "tuningDrawTool"; glyph: "edit"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
-                        Tool { objectName: "tuningEraseTool"; glyph: "eraser"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
-                        Tool {
-                            objectName: "tuningAutoApplyToggle"
-                            visible: page.hasProject
-                            text: page.t("拖选即应用")
-                            helpText: page.t("开启后，在「框选风格」模式下拖出时间区间会立即生成局部风格片段并自动覆盖重叠部分。")
-                            selected: !!page.view.autoApplySelection
-                            enabled: !page.view.busy
-                            onClicked: page.controller.setAutoApplySelection(!page.view.autoApplySelection)
-                        }
-                        Tool {
-                            objectName: "tuningTrackModeToggle"
-                            visible: page.hasProject && page.tracks.length > 1
-                            leadingGlyph: "layers"
-                            text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
-                            helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
-                            selected: page.view.mode === "multi"
-                            enabled: !page.view.busy
-                            onClicked: page.controller.setMode(page.view.mode === "multi" ? "single" : "multi")
-                        }
-                        UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
-                        Tool {
-                            leadingGlyph: "target"
-                            text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
-                            enabled: page.hasProject
-                            onClicked: grid.open()
-                            UiMenu {
-                                id: grid; theme: page.theme; y: parent.height + 4
-                                Repeater {
-                                    model: [4, 8, 16, 0]
-                                    delegate: MenuItem {
-                                        required property int modelData
-                                        text: modelData ? "1/" + modelData : page.t("关闭吸附")
-                                        checkable: true
-                                        checked: modelData ? page.view.snapEnabled && page.view.beatDivision === modelData : !page.view.snapEnabled
-                                        onTriggered: {
-                                            page.controller.setSnapEnabled(modelData > 0)
-                                            if (modelData) page.controller.setBeatDivision(modelData)
+                        id: toolbarRow
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 4
+                        Flow {
+                            Layout.fillWidth: true; spacing: 2
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "undo"; text: page.t("撤销")
+                                helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
+                                enabled: !!page.editStatus.canUndoRegions && !page.view.busy
+                                onClicked: page.controller.undoRegions()
+                            }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "redo"; text: page.t("重做")
+                                helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
+                                enabled: !!page.editStatus.canRedoRegions && !page.view.busy
+                                onClicked: page.controller.redoRegions()
+                            }
+                            Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
+                            Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
+                                onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
+                            }
+                            Tool { leftPadding: 7; rightPadding: 7; objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
+                            Tool { leftPadding: 7; rightPadding: 7; objectName: "tuningStyleTool"; leadingGlyph: "sparkles"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
+                            Tool { leftPadding: 6; rightPadding: 6; objectName: "tuningDrawTool"; glyph: "edit"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                            Tool { leftPadding: 6; rightPadding: 6; objectName: "tuningEraseTool"; glyph: "eraser"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningAutoApplyToggle"
+                                visible: page.hasProject
+                                text: page.t("拖选即应用")
+                                helpText: page.t("开启后，在「框选风格」模式下拖出时间区间会立即生成局部风格片段并自动覆盖重叠部分。")
+                                selected: !!page.view.autoApplySelection
+                                enabled: !page.view.busy
+                                onClicked: page.controller.setAutoApplySelection(!page.view.autoApplySelection)
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningTrackModeToggle"
+                                visible: page.hasProject && page.tracks.length > 1
+                                leadingGlyph: "layers"
+                                text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
+                                helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
+                                selected: page.view.mode === "multi"
+                                enabled: !page.view.busy
+                                onClicked: page.controller.setMode(page.view.mode === "multi" ? "single" : "multi")
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                leadingGlyph: "target"
+                                text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
+                                enabled: page.hasProject
+                                onClicked: grid.open()
+                                UiMenu {
+                                    id: grid; theme: page.theme; y: parent.height + 4
+                                    Repeater {
+                                        model: [4, 8, 16, 0]
+                                        delegate: MenuItem {
+                                            required property int modelData
+                                            text: modelData ? "1/" + modelData : page.t("关闭吸附")
+                                            checkable: true
+                                            checked: modelData ? page.view.snapEnabled && page.view.beatDivision === modelData : !page.view.snapEnabled
+                                            onTriggered: {
+                                                page.controller.setSnapEnabled(modelData > 0)
+                                                if (modelData) page.controller.setBeatDivision(modelData)
+                                            }
                                         }
                                     }
                                 }
                             }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningParameterToggle"
+                                leadingGlyph: "pitch_curve"
+                                text: page.t("参数轨"); helpText: page.withKey("显示或隐藏参数轨", "tuning_parameters", ["P"]); selected: page.view.parameterOpen
+                                enabled: page.hasProject
+                                onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningLyricPanelOpen"
+                                leadingGlyph: "lyrics"
+                                text: page.t("填词"); enabled: page.hasProject && !page.view.busy
+                                helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
+                                onClicked: { page.controller.setReviewPanelOpen(false); lyrics.open() }
+                            }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "search"; text: page.t("搜词"); enabled: page.hasProject
+                                helpText: page.withKey("搜词", "tuning_find", ["Ctrl+F"])
+                                onClicked: page.search()
+                            }
                         }
-                        Tool {
-                            objectName: "tuningParameterToggle"
-                            leadingGlyph: "pitch_curve"
-                            text: page.t("参数轨"); helpText: page.withKey("显示或隐藏参数轨", "tuning_parameters", ["P"]); selected: page.view.parameterOpen
-                            enabled: page.hasProject
-                            onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
-                        }
-                        Tool {
-                            objectName: "tuningLyricPanelOpen"
-                            leadingGlyph: "lyrics"
-                            text: page.t("填词"); enabled: page.hasProject && !page.view.busy
-                            helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
-                            onClicked: { page.controller.setReviewPanelOpen(false); lyrics.open() }
-                        }
-                        Tool {
-                            glyph: "search"; text: page.t("搜词"); enabled: page.hasProject
-                            helpText: page.withKey("搜词", "tuning_find", ["Ctrl+F"])
-                            onClicked: page.search()
-                        }
-                        Item { Layout.fillWidth: true }
                         Tool {
                             objectName: "tuningCheckIssues"
+                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                            leftPadding: 8; rightPadding: 8
                             leadingGlyph: "issues"
                             text: page.controller.issueCount > 0
                                 ? page.t("检查（{0}）").replace("{0}", page.controller.issueCount) : page.t("检查")
@@ -1411,6 +1429,12 @@ Rectangle {
                                     text: page.t("当前筛选下没有待核对的音符。")
                                     wrapMode: Text.Wrap; elide: Text.ElideNone
                                 }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: primaryItems.model.length === 0 && secondaryItems.model.length > 0
+                                    text: page.t("高优先项已全部处理，以下为次要提示。")
+                                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                                }
                                 Repeater {
                                     id: primaryItems
                                     model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "high") : []
@@ -1421,7 +1445,8 @@ Rectangle {
                                     objectName: "tuningSecondaryReview"
                                     visible: secondaryItems.model.length > 0
                                     title: page.t("次要提示（{0}）").replace("{0}", secondaryItems.model.length)
-                                    expanded: false
+                                    expanded: (primaryItems.model.length === 0 && secondaryItems.model.length > 0)
+                                        || secondaryItems.model.some(row => row.id === page.controller.reviewActiveId)
                                     Repeater {
                                         id: secondaryItems
                                         model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "secondary") : []

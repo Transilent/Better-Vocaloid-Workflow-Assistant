@@ -5240,7 +5240,17 @@
     "WORLD 已由 Python 运行库提供。": "WORLD is included in the Python runtime.",
     "无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。": "The clean score could not be verified. Keep the existing expression or export the prepared project again.",
     "参考强度必须是 0 到 1 之间的有限数值。": "Reference strength must be a finite number between 0 and 1.",
-    "导出期间来源或配置发生变化，请重试。": "The source or settings changed during export. Try again."
+    "导出期间来源或配置发生变化，请重试。": "The source or settings changed during export. Try again.",
+    "降八度": "Drop octave",
+    "升八度": "Raise octave",
+    "改为 {0}": "Set to {0}",
+    "删除碎音": "Delete ghost note",
+    "合并为单音符": "Merge into one note",
+    "在变音处拆分": "Split at pitch change",
+    "补回音符": "Insert missing note",
+    "高优先项已全部处理，以下为次要提示。": "All high-priority items resolved; secondary notes below.",
+    "次要提示 %1 项": "%1 secondary notes",
+    "查看次要核对提示（%1）": "View secondary notes (%1)"
   },
   "ja": {
     "BPM：{0}（自动测速）": "BPM：{0}（自動検出）",
@@ -10483,6 +10493,16 @@
     "WORLD 已由 Python 运行库提供。": "WORLD は Python ランタイムに含まれています。",
     "无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。": "音符のみの下書きを検証できません。既存の歌唱表現を保持するか、準備工程を再書き出ししてください。",
     "参考强度必须是 0 到 1 之间的有限数值。": "参照の強さは 0～1 の有限値にしてください。",
-    "导出期间来源或配置发生变化，请重试。": "書き出し中にソースまたは設定が変更されました。もう一度お試しください。"
+    "导出期间来源或配置发生变化，请重试。": "書き出し中にソースまたは設定が変更されました。もう一度お試しください。",
+    "降八度": "1オクターブ下げる",
+    "升八度": "1オクターブ上げる",
+    "改为 {0}": "{0} に変更",
+    "删除碎音": "ゴーストノートを削除",
+    "合并为单音符": "1つのノートに結合",
+    "在变音处拆分": "音高変化で分割",
+    "补回音符": "欠落ノートを補完",
+    "高优先项已全部处理，以下为次要提示。": "優先度の高い項目はすべて処理済みです。以下は補足メモです。",
+    "次要提示 %1 项": "補足メモ %1 件",
+    "查看次要核对提示（%1）": "補足メモを確認（%1）"
   }
 }

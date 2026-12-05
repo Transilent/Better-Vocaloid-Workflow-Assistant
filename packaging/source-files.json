@@ -654,6 +654,7 @@
     "tests/test_p0_bpm_and_review_diagnostics.py",
     "tests/test_p0_review_ui.py",
     "tests/test_p0_structural_note_edits.py",
+    "tests/test_p0_user_journeys.py",
     "tests/test_preparation_presets.py",
     "tests/test_preparation_vsqx_pitch.py",
     "tests/test_preset_cli.py",

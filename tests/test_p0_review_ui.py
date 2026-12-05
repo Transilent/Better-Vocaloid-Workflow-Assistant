@@ -209,7 +209,7 @@ class ReviewWorkspaceTests(unittest.TestCase):
             bridge.state.set_task_detail(job_id, detail)
             bridge.taskChanged.emit()
             cta = item('resultsReviewNotesButton')
-            self.assertIn('8', cta.property('text'))
+            self.assertIn('7', cta.property('text'))
             with patch.object(bridge.songs, 'apply_to_page', wraps=bridge.songs.apply_to_page) as apply_song:
                 cta.clicked.emit()
                 self.wait_for(lambda: bridge.route == 'tuning' and tuning.reviewPanelOpen and not tuning.worker.kind)

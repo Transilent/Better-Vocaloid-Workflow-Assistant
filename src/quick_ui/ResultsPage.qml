@@ -399,15 +399,19 @@ Item {
                         }
                         UiBadge {
                             theme: page.theme; visible: page.diagnostics.reviewTotalCount > 0
-                            text: qsTr("待核对 %1 项").arg(page.diagnostics.reviewTotalCount || 0)
+                            text: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? qsTr("待核对 %1 项").arg(page.diagnostics.reviewHighCount || 0)
+                                : qsTr("次要提示 %1 项").arg(page.diagnostics.reviewSecondaryCount || 0)
                         }
                     }
                     Action {
                         objectName: "resultsReviewNotesButton"
                         visible: page.diagnostics.hasReviewTarget === true
                         enabled: !page.busy && !page.isRunning
-                        primary: true
-                        text: qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewTotalCount || 0)
+                        primary: (page.diagnostics.reviewHighCount || 0) > 0
+                        text: (page.diagnostics.reviewHighCount || 0) > 0
+                            ? qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewHighCount || 0)
+                            : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
                         onClicked: page.controller.reviewTaskNotes(page.selected)
                     }
                     Action {

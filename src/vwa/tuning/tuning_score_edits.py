@@ -664,6 +664,14 @@ class ScoreEdits:
             raise ValueError(TIMING)
         if self.format in ('ustx', 'vpr') and raw.get('duration') is None:
             maximum = 2**30 - 1 - max(0, place.offset // step)
+        elif self.format == 'ustx' and isinstance(raw.get('duration'), int):
+            later = [other[0].offset for (t_idx, _), other in self.parts.items()
+                     if t_idx == track and other[0].offset > place.offset]
+            if not later:
+                maximum = 2**30 - 1 - max(0, place.offset // step)
+            else:
+                maximum = min(2**30 - 1 - max(0, place.offset // step),
+                              max(maximum, (min(later) - place.offset) // step))
         interval = self._interval(place.offset, step, onset, duration)
         if remainder or onset < minimum or onset + duration > maximum:
             raise ValueError('插入音符超出片段的可编辑范围。')
@@ -937,6 +945,10 @@ class ScoreEdits:
             onset = {'svp': 'onset', 'ustx': 'position'}.get(self.format, 'pos')
             ordered = sorted([*remaining, *added_by_part.get(path, ())], key=lambda entry: entry[1][onset])
             group['notes'] = [note for _, note in ordered]
+            if self.format == 'ustx' and isinstance(group.get('duration'), int) and group['notes']:
+                tail_end = max(n['position'] + n['duration'] for n in group['notes'])
+                if tail_end > group['duration']:
+                    group['duration'] = tail_end
             if self.vsqx_sequence is not None:
                 note_origins[path[1], path[3]] = [origin for origin, _ in ordered]
         if self.vsqx_sequence is not None:

@@ -2828,6 +2828,27 @@ class QuickTuning(QObject):
                 'autoGhostCount': len(self._auto_review_ghosts()),
                 'truncated': bool(self._review_summary.get('truncated'))}
 
+    @staticmethod
+    def _review_fix_label(action, note_pitch):
+        kind = action.get('type')
+        if kind == 'set_pitch':
+            target = action.get('pitch')
+            if type(target) is int and 0 <= target <= 127:
+                delta = target - note_pitch if type(note_pitch) is int else action.get('delta')
+                if delta == -12:
+                    return tr('降八度') + ' (-12)'
+                if delta == 12:
+                    return tr('升八度') + ' (+12)'
+                names = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
+                note_name = f'{names[target % 12]}{target // 12 - 1}'
+                return tr('改为 {0}').format(note_name)
+        return tr({
+            'delete_note': '删除碎音',
+            'merge_next': '合并为单音符',
+            'split_note': '在变音处拆分',
+            'insert_note': '补回音符',
+        }.get(kind, '一键修正'))
+
     @Property('QVariantList', notify=reviewChanged)
     def reviewItems(self):
         rows = []
@@ -2836,12 +2857,18 @@ class QuickTuning(QObject):
             kind = row['action'].get('type')
             track = self.project.tracks.get(row['trackId'], {})
             minutes, tenths = divmod(round(row['start'] * 10), 600)
+            can_fix = kind in _REVIEW_FIXES and (
+                (kind == 'insert_note' and bool(track))
+                or (kind == 'merge_next' and bool(note) and bool(row['partner']) and row['partner'] in self.project.notes)
+                or (kind not in ('insert_note', 'merge_next') and bool(note))
+            )
             rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(row['reason']),
                          'label': tr(row['label']), 'tags': [tr(label) for label in row['tags']],
                          'trackName': track.get('name') or tr('声部未匹配'),
                          'timeText': f'{minutes:02d}:{tenths / 10:04.1f}',
                          'lyric': note.get('lyric', row['lyric']), 'canLocate': bool(track),
-                         'canFix': kind in _REVIEW_FIXES and (bool(note) or kind == 'insert_note' and bool(track)),
+                         'canFix': can_fix,
+                         'fixLabel': self._review_fix_label(row['action'], note.get('pitch', row['pitch'])),
                          'hasDry': bool(self._review_sources.get(row['voice'], {}).get('dry')),
                          'editLyric': kind == 'edit_lyric' and bool(note)})
         return rows
