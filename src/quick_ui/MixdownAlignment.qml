@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Vwa.AudioGraphs 1.0
 
 ColumnLayout {
     id: root
@@ -32,6 +33,8 @@ ColumnLayout {
     readonly property var inks: [theme.attention, theme.success, theme.accent, theme.text]
     readonly property string lanePositions: lanes.map(row => row.id + ":" + row.offset).join("|")
     property var windows: ({})
+    property real windowStart: 0
+    property real windowSpan: 0
     property string selectedId: ""
     property string draggingId: ""
     property real dragMs: 0
@@ -65,23 +68,34 @@ ColumnLayout {
             controller.commitSeek(Math.round(start + clamp(fraction, 0, 1) * span));
     }
     function refresh() {
-        if (visible && state.status !== "empty")
-            windows = controller.alignmentWindow(start, start + span);
-        else
+        if (!visible || state.status === "empty") {
             windows = ({});
+            windowSpan = 0;
+            return;
+        }
+        const margin = Math.min(30000, windowSpan * .25);
+        if (windowSpan === span && Math.abs(start - windowStart) <= margin)
+            return;
+        windowStart = start;
+        windowSpan = span;
+        windows = controller.alignmentWindow(start, start + span);
     }
     function clearDrag() { draggingId = ""; dragMs = 0; }
+    function invalidateWindows() {
+        windowSpan = 0;
+        Qt.callLater(refresh);
+    }
 
     onVisibleChanged: {
         if (!visible) clearDrag();
-        Qt.callLater(refresh);
+        invalidateWindows();
     }
     onStateChanged: {
         if (state.status === "empty") resetView();
         else if (draggingId && !durations[draggingId]) clearDrag();
-        Qt.callLater(refresh);
+        invalidateWindows();
     }
-    onLanePositionsChanged: Qt.callLater(refresh)
+    onLanePositionsChanged: invalidateWindows()
     onStartChanged: Qt.callLater(refresh)
     onSpanChanged: Qt.callLater(refresh)
 
@@ -234,66 +248,28 @@ ColumnLayout {
                         color: lane.selected ? root.theme.selected : root.theme.surface
                         clip: true
 
-                        Canvas {
-                            id: wave
-                            anchors.fill: parent
-                            readonly property var segment: root.windows[lane.identifier]
-                            readonly property real viewStart: root.start
-                            readonly property real viewSpan: root.span
-                            readonly property real shift: root.draggingId === lane.identifier ? root.dragMs : 0
-                            readonly property color ink: lane.ink
-                            readonly property color grid: root.theme.line
-                            onSegmentChanged: requestPaint()
-                            onViewStartChanged: requestPaint()
-                            onViewSpanChanged: requestPaint()
-                            onShiftChanged: requestPaint()
-                            onInkChanged: requestPaint()
-                            onGridChanged: requestPaint()
-                            onWidthChanged: requestPaint()
-                            onHeightChanged: requestPaint()
-                            onPaint: {
-                                const ctx = getContext("2d");
-                                ctx.clearRect(0, 0, width, height);
-                                ctx.strokeStyle = grid;
-                                ctx.lineWidth = 1;
-                                ctx.beginPath();
-                                for (let i = 1; i < 4; i++) {
-                                    const x = Math.round(width * i / 4) + .5;
-                                    ctx.moveTo(x, 0); ctx.lineTo(x, height);
-                                }
-                                ctx.moveTo(0, height * .5); ctx.lineTo(width, height * .5);
-                                ctx.stroke();
-                                if (!segment || !segment.peaks || viewSpan <= 0)
-                                    return;
-                                const samples = segment.peaks;
-                                const step = segment.step * width / viewSpan;
-                                const left = (segment.start + shift - viewStart) * width / viewSpan;
-                                const half = height * .42 / 32767;
-                                const first = Math.max(0, Math.floor(-left / step));
-                                const last = Math.min(samples.length / 2, Math.ceil((width - left) / step));
-                                ctx.fillStyle = ink;
-                                const extent = (lane.offset + shift + Number(root.durations[lane.identifier] || 0)
-                                    - viewStart) * width / viewSpan;
-                                if (last <= first)
-                                    return;
-                                ctx.beginPath();
-                                for (let i = first; i < last; i++) {
-                                    const x = Math.min(extent, left + (i + .5) * step);
-                                    const y = height * .5 - samples[2 * i + 1] * half - .5;
-                                    if (i === first) ctx.moveTo(left + i * step, y);
-                                    ctx.lineTo(x, y);
-                                    if (i + 1 === last) ctx.lineTo(Math.min(extent, left + last * step), y);
-                                }
-                                for (let i = last - 1; i >= first; i--) {
-                                    const x = Math.min(extent, left + (i + .5) * step);
-                                    const y = height * .5 - samples[2 * i] * half + .5;
-                                    if (i + 1 === last) ctx.lineTo(Math.min(extent, left + last * step), y);
-                                    ctx.lineTo(x, y);
-                                    if (i === first) ctx.lineTo(left + i * step, y);
-                                }
-                                ctx.closePath();
-                                ctx.fill();
+                        Repeater {
+                            model: 3
+                            Rectangle {
+                                required property int index
+                                x: Math.round(plot.width * (index + 1) / 4)
+                                width: 1
+                                height: plot.height
+                                color: root.theme.line
                             }
+                        }
+                        Rectangle {
+                            y: Math.floor(plot.height / 2)
+                            width: plot.width
+                            height: 1
+                            color: root.theme.line
+                        }
+                        MixdownWaveformItem {
+                            anchors.fill: parent
+                            segment: root.windows[lane.identifier] || ({})
+                            viewport: [root.start, root.span, root.draggingId === lane.identifier ? root.dragMs : 0,
+                                lane.offset + Number(root.durations[lane.identifier] || 0)]
+                            ink: lane.ink
                         }
                         Text {
                             visible: !lane.loaded
@@ -330,8 +306,10 @@ ColumnLayout {
                                 pressOffset = lane.offset;
                                 pressPath = String(lane.row.path || "");
                                 moved = false;
-                                if (!lane.backing && pressPath)
+                                if (!lane.backing && pressPath) {
                                     root.selectedId = lane.identifier;
+                                    root.invalidateWindows();
+                                }
                             }
                             onPositionChanged: mouse => {
                                 if (!pressed || !canDrag || pressPath !== lane.row.path) return;

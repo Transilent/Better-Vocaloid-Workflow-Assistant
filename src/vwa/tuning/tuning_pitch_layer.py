@@ -1,17 +1,21 @@
 """A note-anchored manual pitch layer over the original native performance."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from copy import deepcopy
 from dataclasses import dataclass
+from itertools import groupby
 import json
 import math
 import re
+from types import SimpleNamespace
 
 import numpy as np
 
 from vwa.tuning.style_presets import _curve
+from vwa.tuning.tuning_clock import SV_QUARTER
+from vwa.tuning.tuning_expression_helpers import singing_lyric as _singing_lyric
 from vwa.tuning.tuning_native import at_path as _get
 from vwa.tuning.tuning_native_pitch import NativePitch
 from vwa.tuning.tuning_score_edits import DIRECT_FORMATS, FORMATS, VOCALOID_FORMATS, native_group_path
-from vwa.tuning.vocal_expression import SV_QUARTER
 
 
 MAX_CENTS = 200
@@ -30,10 +34,23 @@ BOUNDS = '手绘范围超出当前音符，请先擦除相关笔触。'
 
 
 def normalize_strokes(rows):
+    return _normalize_strokes(rows)[0]
+
+
+def _normalize_strokes(rows, known_sizes=None):
     if not isinstance(rows, list) or len(rows) > 1024:
         raise ValueError('手绘音高笔触无效或过多。')
-    result, count = [], 0
+    result, sizes, count = [], {}, 0
+    known_sizes = known_sizes or {}
+    byte_count = 2 + max(0, len(rows) - 1)  # Array brackets and separators.
     for row in rows:
+        known = known_sizes.get(id(row))
+        if known is not None and known[0] is row:
+            result.append(row)
+            sizes[id(row)] = known
+            count += len(row['points'])
+            byte_count += known[1]
+            continue
         if (not isinstance(row, dict) or set(row) != {'note_id', 'points'}
                 or not isinstance(row['note_id'], str) or not re.fullmatch(r'note_[0-9a-f]{24}', row['note_id'])
                 or not isinstance(row['points'], list) or len(row['points']) < 2):
@@ -48,14 +65,18 @@ def normalize_strokes(rows):
                 raise ValueError('手绘音高笔触无效或过多。')
             points.append(point.copy())
             previous = point[0]
-        result.append({'note_id': row['note_id'], 'points': points})
+        normalized = {'note_id': row['note_id'], 'points': points}
+        size = len(json.dumps(normalized, separators=(',', ':')))
+        sizes[id(normalized)] = normalized, size
+        result.append(normalized)
+        byte_count += size
     result.sort(key=lambda row: (row['note_id'], row['points'][0][0]))
     if any(a['note_id'] == b['note_id'] and a['points'][-1][0] >= b['points'][0][0]
            for a, b in zip(result, result[1:])):
         raise ValueError('同一音符的手绘范围不能重叠。')
-    if len(json.dumps(result, separators=(',', ':')).encode()) > MAX_BYTES:
+    if count > MAX_POINTS or byte_count > MAX_BYTES:
         raise ValueError(CAPACITY)
-    return result
+    return result, sizes
 
 
 def _clip_points(points, first, last):
@@ -104,20 +125,47 @@ def _simplify(points, tolerance):
     return points[sorted(keep)]
 
 
+def _pchip_values(x, y, grid):
+    """Evaluate the monotone cubic Hermite interpolant on an in-range grid."""
+    dx = np.diff(x).astype(float)
+    slopes = np.diff(y) / dx
+    derivatives = np.zeros(len(x))
+    left, right = slopes[:-1], slopes[1:]
+    valid = (np.sign(left) == np.sign(right)) & (left != 0)
+    w1, w2 = 2 * dx[1:] + dx[:-1], dx[1:] + 2 * dx[:-1]
+    derivatives[1:-1][valid] = 1 / (
+        (w1[valid] / left[valid] + w2[valid] / right[valid]) / (w1[valid] + w2[valid]))
+
+    def endpoint(h0, h1, m0, m1):
+        value = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1)
+        if np.sign(value) != np.sign(m0):
+            return 0.
+        if np.sign(m0) != np.sign(m1) and abs(value) > 3 * abs(m0):
+            return 3 * m0
+        return value
+
+    derivatives[0] = endpoint(dx[0], dx[1], slopes[0], slopes[1])
+    derivatives[-1] = endpoint(dx[-1], dx[-2], slopes[-1], slopes[-2])
+    segment = np.clip(np.searchsorted(x, grid, side='right') - 1, 0, len(dx) - 1)
+    h, slope = dx[segment], slopes[segment]
+    d0, d1 = derivatives[segment], derivatives[segment + 1]
+    t = (d0 + d1 - 2 * slope) / h
+    offset = grid - x[segment]
+    return ((t / h * offset + (slope - d0) / h - t) * offset + d0) * offset + y[segment]
+
+
 def _brush_curve(points):
     """Bake a shape-preserving curve to the same note-relative grid as the line tool."""
-    from scipy.interpolate import PchipInterpolator
-
     pivots = _simplify(np.asarray(points, dtype=np.int64), 1.5)
     if len(pivots) <= 2:
         return pivots.tolist()
     x, y = pivots.T
     grid = np.unique(np.r_[x, np.rint(np.linspace(x[0], x[-1], min(257, len(x) * 5))).astype(np.int64)])
-    values = np.rint(PchipInterpolator(x, y)(grid)).astype(np.int64)
+    values = np.rint(_pchip_values(x, y, grid)).astype(np.int64)
     return _simplify(np.column_stack((grid, values)), 1).tolist()
 
 
-def _replace_spans(rows, kind, replacements):
+def _replace_spans(rows, kind, replacements, normalize):
     changed = []
     for row in rows:
         identity, old = row['note_id'], row['points']
@@ -134,7 +182,7 @@ def _replace_spans(rows, kind, replacements):
         # An eraser click removes the complete hit span.
     if kind == 'draw':
         changed.extend({'note_id': identity, 'points': points} for identity, points in replacements.items())
-    return normalize_strokes(changed)
+    return changed if normalize is None else normalize(changed)
 
 
 @dataclass(frozen=True)
@@ -266,11 +314,13 @@ class PitchLayer:
         if identity not in self.notes:
             raise ValueError(UNSUPPORTED if self.format not in FORMATS else PROTECTED)
         target = self.notes[identity]
+        if patch.get('deleted'):
+            raise ValueError(BOUNDS)
         if not _singing_lyric(patch.get('lyric', target.lyric)):
             raise ValueError(PROTECTED)
         step = target.step
         onset = patch.get('onset', target.onset)
-        duration = patch.get('duration', target.duration)
+        duration = patch['split']['onset'] - onset if 'split' in patch else patch.get('duration', target.duration)
         absolute = target.offset + onset * step
         clock = self.clock
         start, end = clock.to_seconds(absolute), clock.to_seconds(absolute + duration * step)
@@ -279,6 +329,20 @@ class PitchLayer:
         inner_a = max(2, math.ceil((clock.to_position(start + EDGE_SECONDS) - absolute) / step))
         inner_b = min(duration - 2, math.floor((clock.to_position(end - EDGE_SECONDS) - absolute) / step))
         return target, onset, absolute, duration, inner_a, inner_b
+
+    def validate(self, strokes, patches, previous, previous_patches):
+        """Check native bounds only where a span or its note patch changed."""
+        bases = {}
+        for row in strokes:
+            identity, points = row['note_id'], row['points']
+            patch = patches.get(identity, {})
+            if id(row) in previous and patch == previous_patches.get(identity, {}):
+                continue
+            if identity not in bases:
+                bases[identity] = self._basis(identity, patch)[-2:]
+            lower, upper = bases[identity]
+            if points[0][0] < lower or points[-1][0] > upper:
+                raise ValueError(BOUNDS)
 
     def resolve(self, strokes, patches):
         """Resolve normalized spans to the native curve grid and cap their fades to the note."""
@@ -300,14 +364,14 @@ class PitchLayer:
                              patch.get('pitch', target.pitch)))
         return rows
 
-    def gesture(self, rows, patches, identity, kind, samples):
+    def gesture(self, rows, patches, identity, kind, samples, *, normalize=normalize_strokes):
         if kind not in ('draw', 'erase'):
             raise ValueError(SPAN)
         basis = self._basis(identity, patches.get(identity, {}))
         points = self._local_points(basis, _pointer_samples(samples))
         if kind == 'draw' and not self._drawable(basis, points):
             raise ValueError(SPAN)
-        return _replace_spans(rows, kind, {identity: points})
+        return _replace_spans(rows, kind, {identity: points}, normalize)
 
     def _local_points(self, basis, samples):
         target, _, absolute, _, lower, upper = basis
@@ -324,7 +388,7 @@ class PitchLayer:
         start, end = (self.clock.to_seconds(absolute + points[i][0] * target.step) for i in (0, -1))
         return end - start >= MIN_STROKE_SECONDS
 
-    def brush(self, rows, patches, visible, kind, samples):
+    def brush(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
         """Intersect a gesture with writable note interiors and commit it as one edit."""
         if kind not in ('draw', 'erase'):
             raise ValueError(SPAN)
@@ -357,9 +421,9 @@ class PitchLayer:
                 replacements[identity] = _brush_curve(local)
         if not replacements and kind == 'draw':
             raise ValueError('请划过可编辑音符的内部，留出一小段曲线。')
-        return _replace_spans(rows, kind, replacements)
+        return _replace_spans(rows, kind, replacements, normalize)
 
-    def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents):
+    def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents, *, normalize=normalize_strokes):
         """Move a real saved node, or insert one within an existing stroke."""
         target, _, absolute, _, lower, upper = self._basis(identity, patches.get(identity, {}))
         if not all(type(v) in (int, float) and math.isfinite(v) for v in (first_tick, seconds, cents)):
@@ -386,16 +450,18 @@ class PitchLayer:
             a, b = (self.clock.to_seconds(absolute + points[k][0] * target.step) for k in (0, -1))
             if b - a < MIN_STROKE_SECONDS:
                 raise ValueError('节点靠得太近，请保留一小段手绘范围。')
-            return normalize_strokes([*rows[:i], {'note_id': identity, 'points': points}, *rows[i+1:]])
+            updated = [*rows[:i], {'note_id': identity, 'points': points}, *rows[i + 1:]]
+            return updated if normalize is None else normalize(updated)
         raise ValueError('手绘线段已变化，请重新选择节点。')
 
-    def remove_node(self, rows, identity, first_tick, index):
+    def remove_node(self, rows, identity, first_tick, index, *, normalize=normalize_strokes):
         for i, row in enumerate(rows):
             points = row['points']
             if row['note_id'] == identity and points[0][0] == first_tick and 0 <= index < len(points):
                 remaining = points[:index] + points[index + 1:]
                 replacement = [{'note_id': identity, 'points': remaining}] if len(remaining) >= 2 else []
-                return normalize_strokes([*rows[:i], *replacement, *rows[i + 1:]])
+                updated = [*rows[:i], *replacement, *rows[i + 1:]]
+                return updated if normalize is None else normalize(updated)
         raise ValueError('手绘线段已变化，请重新选择节点。')
 
     def display(self, strokes, patches, visible):
@@ -413,11 +479,6 @@ class PitchLayer:
         return result
 
 
-def _singing_lyric(lyric):
-    text = (lyric or '').strip().casefold()
-    return text not in ('', 'r', 'ap', '-', 'sil', 'pau', 'sp', 'br') and not (text.startswith('br') and text[2:].isdigit())
-
-
 # mix_pitch_samples and pitch_tick_grid re-exported from tuning_pitch_math above.
 
 
@@ -425,7 +486,6 @@ def apply_layer(base, output, format, spans, *, cancel):
     """Write only the supported pitch channel on each owning native placement."""
     if format != 'vsqx':
         return _apply_native_layer(base, output, format, spans, cancel=cancel)
-    from copy import deepcopy
     from vwa.formats.vsqx_adapter import Layout, merge_sequence, verify_sequence
 
     original, styled = Layout(base).sequence, Layout(output).sequence
@@ -436,6 +496,143 @@ def apply_layer(base, output, format, spans, *, cancel):
         verify_sequence(candidate, edited)
         output.update(candidate)
     return changes
+
+
+def _reference_segments(part, step, clock, measure, index, stabilize, cancel):
+    from vwa.analysis.pitch_accuracy import absolute_note_curve
+    from vwa.tuning.tuning_sources import _voiced_notes
+
+    notes = [SimpleNamespace(start_pos=round(clock.to_position(start) / step),
+                             end_pos=round(clock.to_position(end) / step), key_number=pitch,
+                             lyric=raw['lyrics'])
+             for start, end, pitch, raw in _voiced_notes(part, clock)]
+    if not notes:
+        return []
+    if any(a.end_pos > b.start_pos for a, b in zip(notes, notes[1:])):
+        raise ValueError('同片段音符重叠，无法重新绑定参考音高。')
+    curve = absolute_note_curve(
+        notes, measure, lambda seconds: clock.to_position(seconds) / step,
+        lambda tick: clock.to_seconds(tick * step), vocal_track_index=index,
+        stabilize_intonation=stabilize, axis_offset_ticks=0, guard_before_ticks=0,
+        guard_after_ticks=0, cancel=cancel)
+    points = curve['points']
+    ticks = [tick for tick, _ in points]
+    offset = part.offset // step
+    segments = []
+    for note in notes:
+        cancel()
+        left, right = (bisect_left(ticks, tick) for tick in (note.start_pos, note.end_pos))
+        for active, run in groupby(points[left:right], key=lambda point: point[1] != -100):
+            if active:
+                segments.append([(tick - offset, cents - note.key_number * 100) for tick, cents in run])
+    return segments
+
+
+def _reference_native_pitch(data, format, part, raw, segments):
+    """Write absolute-derived offsets only where a native pitch lane is available."""
+    guards = {position: 0 for run in segments for position in (max(0, run[0][0] - 1), run[-1][0] + 1)}
+    guards.update(point for run in segments for point in run)
+    points = sorted(guards.items())
+    if format == 'svp':
+        parameters = raw.setdefault('parameters', {})
+        if _curve(parameters.get('pitchDelta'))[0] or raw.get('pitchControls'):
+            raise ValueError(PROTECTED)
+        if points:
+            parameters['pitchDelta'] = {'mode': 'linear', 'points': [value for point in points for value in point]}
+        return 'pitchDelta'
+    if format == 'ustx':
+        from vwa.formats.ustx_adapter import MAX_SAMPLES, _native_curve
+
+        slot, original, _ = _native_curve(data, raw, 'pitd')
+        if original is None or original['xs']:
+            raise ValueError(PROTECTED)
+        if len(points) > MAX_SAMPLES:
+            raise ValueError(CAPACITY)
+        if points:
+            xs, ys = zip(*points)
+            curve = {**original, 'xs': list(xs), 'ys': [int(np.clip(value, -1200, 1200)) for value in ys]}
+            if slot is None:
+                raw.setdefault('curves', []).append(curve)
+            else:
+                raw['curves'][slot] = curve
+        return 'pitd'
+    if format == 'acep':
+        from vwa.formats.acep_adapter import CURVE_LIMIT, _ace_curve
+
+        original = _ace_curve(raw)
+        if original is None or original:
+            raise ValueError(PROTECTED)
+        if len(segments) > CURVE_LIMIT or sum(run[-1][0] - run[0][0] + 1 for run in segments) > 2_000_000:
+            raise ValueError(CAPACITY)
+        curves = []
+        for run in segments:
+            xs, values = zip(*run)
+            cents = np.interp(np.arange(xs[0], xs[-1] + 1), xs, values)
+            curves.append({'type': 'data', 'offset': xs[0], 'values': np.round(cents / 100., 6).tolist()})
+        if curves:
+            raw.setdefault('parameters', {})['pitchDelta'] = curves
+        return 'pitchDelta'
+
+    from vwa.formats.vocaloid_pitch import step_values
+    from vwa.formats.vpr_adapter import MAX_EDIT_TICKS, PBS, PBS_SPEC, PIT, PIT_SPEC, _curve as controller
+
+    slot, original = controller(raw, PIT)
+    _, sensitivity = controller(raw, PBS)
+    if original is None or original['events'] or sensitivity is None or part.direct_pitch_spans:
+        raise ValueError(PROTECTED)
+    if not points:
+        return PIT
+    if len(points) > MAX_EDIT_TICKS:
+        raise ValueError(CAPACITY)
+    xs, values = zip(*points)
+    pbs = step_values(np.asarray(xs), sensitivity['events'], PBS_SPEC[0])
+    cents = np.asarray(values, dtype=float)
+    if np.any(np.abs(cents) > pbs * 100):
+        if sensitivity['events']:
+            raise ValueError('参考音高超出此片段原有的弯音灵敏度。')
+        # Establish sufficient sensitivity when the project still uses the default.
+        pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], math.ceil(max(abs(cents)) / 100.)))
+        if np.any(np.abs(cents) > pbs * 100):
+            raise ValueError('参考音高超出 VOCALOID 的弯音灵敏度。')
+        if raw.get('controllers') is None:
+            raw['controllers'] = []
+        raw['controllers'].append({'name': PBS, 'events': [{'pos': xs[0], 'value': pbs}]})
+    encoded = np.clip(np.rint(cents * 8192 / (pbs * 100.)), PIT_SPEC[1], PIT_SPEC[2]).astype(int)
+    curve = {**original, 'events': [{'pos': tick, 'value': int(value)} for tick, value in zip(xs, encoded)]}
+    if slot is None:
+        if raw.get('controllers') is None:
+            raw['controllers'] = []
+        raw['controllers'].append(curve)
+    else:
+        raw['controllers'][slot] = curve
+    return PIT
+
+
+def rebind_reference_pitch(data, format, layout, measurements, stabilize, *, cancel):
+    """Recompute a format's relative pitch lane from measured F0 and edited notes."""
+    original = layout.sequence if format == 'vsqx' else data
+    output = deepcopy(original)
+    changes = []
+    for index, measure in measurements.items():
+        for part in layout.tracks[index].style_placements:
+            step = getattr(part, 'step', layout.clock.step)
+            if format == 'svp' and part.library_index is not None:
+                path = ('library', part.library_index)
+            else:
+                path = native_group_path(format, index, getattr(part, 'index', None))
+            raw = _get(output, path)
+            segments = _reference_segments(part, step, layout.clock, measure, index, stabilize, cancel)
+            if not segments:
+                continue
+            parameter = _reference_native_pitch(output, format, part, raw, segments)
+            changes.append({'track_index': index, 'group_placement': part.key, 'parameter': parameter})
+    if format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+
+        candidate = merge_sequence(data, original, output)
+        verify_sequence(candidate, output)
+        output = candidate
+    return output, changes
 
 
 def _apply_native_layer(base, output, format, spans, *, cancel):

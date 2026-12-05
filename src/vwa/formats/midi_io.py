@@ -97,6 +97,39 @@ def select_midi_events(midi, selected, *, strip_pitch=False):
     return expected, tuple(sorted(keep)), dropped_bends
 
 
+def review_midi_notes(path):
+    """Read note times and nearby lyric events on the existing seconds timeline."""
+    midi = read_midi(path, strict=True)
+    seconds = 0.
+    active, notes, lyrics = {}, [], []
+    for message in midi:
+        seconds += message.time
+        if message.type == 'lyrics' and message.text:
+            lyrics.append((seconds, message.text))
+        elif message.type == 'note_on' and message.velocity > 0:
+            active[(message.channel, message.note)] = seconds
+        elif message.type == 'note_off' or (message.type == 'note_on' and message.velocity == 0):
+            start = active.pop((message.channel, message.note), None)
+            if start is not None:
+                notes.append({'start': start, 'end': seconds, 'pitch': message.note, 'lyric': ''})
+    notes.sort(key=lambda note: (note['start'], note['pitch']))
+    for time, lyric in lyrics:
+        candidates = [note for note in notes if note['start'] - .03 <= time < note['end']]
+        if candidates:
+            candidates[0]['lyric'] = lyric
+    return notes
+
+
+def write_review_csv(path, items):
+    import csv
+    with Path(path).open('w', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['声部', '开始秒数', '结束秒数', 'MIDI音高', '原因'])
+        for item in items:
+            writer.writerow([item.get('voice', ''), round(item['start'], 4),
+                             round(item['end'], 4), item['pitch'], item['reason']])
+
+
 def inspect_midi(path, allow_empty=False, *, language=None):
     midi = read_midi(path, strict=True)
     notes = []

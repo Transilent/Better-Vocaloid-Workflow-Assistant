@@ -504,8 +504,8 @@ Rectangle {
                     transportEnabled: page.shortcutReady && activeFocus
                     renderPianoGrid: false
                     timeInset: 58
-                    timeStart: page.controller && page.controller.viewFirst !== undefined ? page.controller.viewFirst : page.view.viewFirst
-                    timeSpan: page.controller && page.controller.viewSpan !== undefined ? page.controller.viewSpan : page.view.viewSpan
+                    timeStart: page.controller.viewFirst
+                    timeSpan: page.controller.viewSpan
                     timeLimit: page.view.last; timeOrigin: page.view.first
                     snapDivision: page.snapDivision
                     bpm: page.studio.tempo
@@ -620,8 +620,8 @@ Rectangle {
                     leadingInset: page.currentLayer === 1 ? 110 : 58
                     timelineStart: page.view.first
                     timelineDuration: page.view.last - page.view.first
-                    viewportStart: page.controller && page.controller.viewFirst !== undefined ? page.controller.viewFirst : page.view.viewFirst
-                    viewportSpan: page.controller && page.controller.viewSpan !== undefined ? page.controller.viewSpan : page.view.viewSpan
+                    viewportStart: page.controller.viewFirst
+                    viewportSpan: page.controller.viewSpan
                     playheadPosition: page.controller.position
                     onViewportRequested: (start, span) => page.controller.viewport(start, span)
                 }

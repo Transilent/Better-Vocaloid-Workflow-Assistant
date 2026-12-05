@@ -57,21 +57,27 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                local_music=None, roformer_device='auto', zh_lyric_mode='hanzi',
                workflow_graph=None, separation_device=None, midi_device=None,
                midi_backend=None, alignment_engine=None, project_formats=None,
-               audio_formats=None, export_pitch=False, include_instrumental=True, lyric_reference=None,
+               audio_formats=None, export_pitch=None, include_instrumental=True, lyric_reference=None,
                reference_mode='local', subtitles_mode='midi', dml_adapter=None, cpu_threads=None,
                reference_dynamics=False, dynamics_strength=.6,
                reference_tension=False, reference_breathiness=False, reference_voicing=False,
                separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='dense',
                project_export_enabled=None, audio_export_enabled=None, export_preferences=None,
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
-               source_provenance=None, local_audio_sha256=None, single_separator=None):
+               source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
+               stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
+               reference_auto_breath=False):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     separator = single_separator or voice_mode
     if type(prepare_only) is not bool:raise ValueError('准备工作流开关必须为布尔值。')
     if prepare_only:
-        reference_dynamics=reference_tension=reference_breathiness=reference_voicing=False
-        reference_calibration=None;performance_style='none';style_pitch=False;expression_density='original'
+        if expression_tier is None:
+            reference_dynamics = reference_tension = reference_breathiness = reference_voicing = False
+        performance_style = 'none'
+        style_pitch = False
+        style_detail = None
+        expression_density = 'original'
     from vwa.formats.music_timing import validate_bpm
     bpm = validate_bpm(bpm)
     from vwa.tuning.tuning_expression_helpers import density_settings
@@ -103,13 +109,17 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     expression = {'reference_dynamics':reference_dynamics, 'dynamics_strength':dynamics_strength,
                   'reference_tension':reference_tension, 'reference_breathiness':reference_breathiness,
                   'reference_voicing':reference_voicing}
-    _, _, timbre = expression_settings(expression)
-    if (reference_dynamics or timbre) and 'svp' not in projects:
-        raise ValueError('参考演唱参数需要选择 Synthesizer V · SVP 工程。')
-    if timbre and dynamics_strength > 0:
-        from vwa.analysis.expression_component import status as expression_status
-        if not expression_status()['ready']:
-            raise FileNotFoundError('参考音色组件尚未安装，请在“模型与组件”下载 WORLD 分析器。')
+    from vwa.preparation.workflow import REFERENCE_DETAIL_DEFAULTS, REFERENCE_FLAGS, expression_options, requires_world
+    tier_options = expression_options({**expression, 'expression_tier': expression_tier,
+                                       'export_pitch': True if export_pitch is None else export_pitch,
+                                       'stabilize_pitch_intonation': stabilize_pitch_intonation,
+                                       'reference_phoneme_timing': reference_phoneme_timing,
+                                       'reference_mouth_opening': reference_mouth_opening,
+                                       'reference_auto_breath': reference_auto_breath})
+    if expression_tier is not None:
+        expression.update({key: tier_options[key] for key in REFERENCE_FLAGS})
+    expression_settings(expression)
+    export_pitch = tier_options['export_pitch'] if expression_tier is not None or export_pitch is None else export_pitch
     if reference_mode not in ('local','netease') or subtitles_mode not in ('midi','netease'):
         raise ValueError('歌词或字幕匹配方式无效。')
     if midi_backend not in (None, DEFAULT_MIDI_BACKEND) or alignment_engine not in (None, DEFAULT_ALIGNMENT_ENGINE):
@@ -121,12 +131,16 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     if workflow_graph is not None:
         end_stage = validate_graph(workflow_graph)
         if end_stage=='separation': projects=[]
-        if end_stage=='separation' and (reference_dynamics or timbre or reference_calibration):
-            raise ValueError('参考演唱参数需要启用 MIDI 与工程导出。')
         if end_stage == 'subtitles' and not recognize_lyrics:
             raise ValueError('字幕节点需要歌词事件，请开启歌词识别或移除字幕节点。')
         if end_stage=='subtitles' and subtitles_mode!='midi':
             raise ValueError('自动字幕使用 MIDI 匹配；网易云时间轴请在字幕卡片中编辑并导出。')
+    if expression_tier is None and not projects and any(expression[key] for key in REFERENCE_FLAGS):
+        raise ValueError('参考演唱参数需要启用 MIDI 与工程导出。')
+    if requires_world({'project_formats': projects}):
+        from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
+        if not status()['ready']:
+            raise FileNotFoundError(REPAIR_GUIDANCE)
     tools = load_config(resolve_paths=False)
     tools['vocal2midi'] = 'dependencies/vocal2midi2'
     for key, value in [('separation_device', separation_device), ('midi_device', midi_device)]:
@@ -207,10 +221,13 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),
         **({'export_preferences':export_preferences} if export_preferences is not None else {}),
         'include_instrumental':bool(include_instrumental),'alignment_engine':alignment_engine,
-        'reference_dynamics':reference_dynamics,'dynamics_strength':float(dynamics_strength),'expression_density':expression_density,
+        **({'expression_tier': tier_options['expression_tier']}
+           if expression_tier is not None or not any(expression[key] for key in REFERENCE_FLAGS) else {}),
+        'dynamics_strength':tier_options['dynamics_strength'],'expression_density':expression_density,
+        **{key: expression[key] for key in REFERENCE_FLAGS},
+        **{key: tier_options[key] for key in REFERENCE_DETAIL_DEFAULTS},
         'performance_style':performance_style,'style_strength':style_strength,'style_scope':style_scope,'style_pitch':style_pitch,'style_detail':style_detail,
         'prepare_only':prepare_only,
-        'reference_tension':reference_tension,'reference_breathiness':reference_breathiness,'reference_voicing':reference_voicing,
         'reference_mode':reference_mode,'subtitles_mode':subtitles_mode,
         **({'midi_backend':midi_backend} if midi_backend else {}),
         **({'lyric_reference':lyric_reference} if lyric_reference else {}),
@@ -334,8 +351,9 @@ def _reuse_download_locked(previous, **options):
     if 'metadata' in copied['steps']:
         from vwa.delivery.cover_art import reuse_cached_cover
         reuse_cached_cover(previous, job)
-    from vwa.tuning.tuning_expression_helpers import inherit_expression
-    inherit_expression(previous,job,new_request)
+    if not (new_request.get('prepare_only') and 'expression_tier' in new_request):
+        from vwa.tuning.tuning_expression_helpers import inherit_expression
+        inherit_expression(previous,job,new_request)
     save_preparation_status(job, copied)
     remember_job(job)
     return job
@@ -379,6 +397,9 @@ def prepare_metadata(job, request):
         print(f"已准备本地音乐：{title}；本家与 STAFF 可在发布页手填。", flush=True)
         return
     data = get_view(request["bv"], request.get('tools', {}))
+    candidate = singer_candidate(data.get('desc') or '', data.get('title') or '')
+    if not candidate.startswith('[虚拟歌手待核对]'):
+        data['singer_candidate'] = candidate
     atomic_json(job / "source-info.json", data)
     (job / "原视频简介.txt").write_text(data.get("desc", ""), encoding="utf-8")
     linked = [x for x in dict.fromkeys(BV_PATTERN.findall(data.get("desc", ""))) if x != request["bv"]]
@@ -890,6 +911,23 @@ def _sep_pass2_signature(vocals_sha, mode, request, config):
     })
 
 
+def _separation_diagnostics(job, request, report):
+    from vwa.analysis.tempo_estimator import estimate_tempo
+    from vwa.analysis.vocal_analyzer import analyze_dry_vocal_health
+    from vwa.formats.music_timing import resolve_tempo
+
+    audio = Path(job) / 'audio'
+    source = next((audio / name for name in ('instrumental.wav', 'source.wav', 'vocals.wav')
+                   if (audio / name).is_file()), None)
+    if source is not None:
+        estimate = estimate_tempo(source, cancel=lambda: cancelled(job))
+        report['tempo_analysis'] = {**estimate, **resolve_tempo(request, estimated=estimate)}
+    vocal_name = 'vocals.wav' if request.get('voice_mode', 'single') == 'single' else 'lead.wav'
+    vocal = audio / vocal_name
+    if vocal.is_file():
+        report['dry_vocal_health'] = analyze_dry_vocal_health(vocal, cancel=lambda: cancelled(job))
+
+
 def separate(job, request):
     mode = request.get("voice_mode", "single")
     if request.get("imported_stems"):
@@ -947,6 +985,7 @@ def separate(job, request):
             pending.unlink(missing_ok=True)
         report = {"method": "imported_stems", "sources": request["imported_stems"],
                   "samples": original.frames, "sample_rate": 44100, "timeline_offset_seconds": 0}
+        _separation_diagnostics(job, request, report)
         atomic_json(job / "separation-report.json", report)
         print("已导入分轨，时间长度检查通过。", flush=True)
         return
@@ -1010,6 +1049,7 @@ def separate(job, request):
     for name in (("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav") if mode in ("dual", "roformer", "roformer_onnx") else ("vocals.wav", "instrumental.wav")):
         if check_audio(job / "audio" / name).frames != original.frames:
             raise RuntimeError("分离输出长度与原音频不一致。")
+    _separation_diagnostics(job, request, report)
     atomic_json(job / "separation-report.json", report)
     (Path(job) / "separation-checkpoints.json").unlink(missing_ok=True)
     print("人声、伴奏验证通过，采样数与原音频一致。", flush=True)
@@ -1101,20 +1141,41 @@ def midi(job, request):
         previous_merge = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))
     except (OSError,ValueError):
         previous_merge = {}
+    from vwa.formats.music_timing import effective_bpm
+    try:
+        separation = json.loads((job / 'separation-report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        separation = {}
     report = merge_voices([("Lead Vocal", job / "midi/lead/lead.mid"),
                            ("Backing Vocal", job / "midi/backing/backing.mid")], job / "midi/voices.mid",
                           job=job, expected_sha256=previous_merge.get('merged_sha256'),
-                          bpm=request.get('bpm'))
+                          bpm=effective_bpm({**request, 'tempo_analysis': separation.get('tempo_analysis')}))
+    report.update({key: separation[key] for key in ('tempo_analysis', 'dry_vocal_health') if key in separation})
     report["voices"] = {voice: json.loads((job / "midi" / voice / "report.json").read_text(encoding="utf-8"))
                          for voice in ("lead", "backing")}
     report["merged_sha256"] = file_hash(job / "midi/voices.mid")
-    import csv
-    with (job / "midi/需要核对的音符.csv").open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["声部", "开始秒数", "结束秒数", "MIDI音高", "原因"])
-        for voice, details in report["voices"].items():
-            for note in details.get("review_hints", []):
-                writer.writerow([voice, round(note["start"], 4), round(note["end"], 4), note["pitch"], note["reason"]])
+    from vwa.formats.midi_io import write_review_csv
+    items = []
+    for voice, details in report['voices'].items():
+        items.extend({**note, 'voice': voice} for note in details.get('review_items', details.get('review_hints', [])))
+    items.sort(key=lambda item: (item.get('tier') == 'secondary',
+                                 {'high': 0, 'medium': 1, 'low': 2}.get(item.get('severity'), 1),
+                                 item['start']))
+    truncated = len(items) > 60 or any(details.get('review_summary', {}).get('truncated', False)
+                                      for details in report['voices'].values())
+    items = items[:60]
+    categories = {}
+    for item in items:
+        category = item.get('category', 'legacy')
+        categories[category] = categories.get(category, 0) + 1
+    high = sum(item.get('tier', 'high') == 'high' for item in items)
+    report['review_items'] = items
+    report['review_summary'] = {'total': len(items), 'high_count': high,
+        'secondary_count': len(items) - high, 'by_category': categories,
+        'auto_cleanable_ghost_count': sum(item.get('category') == 'ghost_note' and
+            item.get('suggested_action', {}).get('high_confidence', False) for item in items),
+        'truncated': truncated}
+    write_review_csv(job / 'midi/需要核对的音符.csv', items)
     atomic_json(job / "midi/report.json", report)
     print("已合并双轨 MIDI：voices.mid（Lead Vocal / Backing Vocal）。", flush=True)
 
@@ -1263,7 +1324,9 @@ def planned_steps(request, until=None):
 
 def _run(job, until):
     job = Path(job).resolve()
-    from vwa.state.task_contract import read as read_contract, begin_stage, index_stage, fail_stage, reconcile
+    from vwa.state.task_contract import (
+        read as read_contract, begin_stage, index_stage, fail_stage, reconcile, record_skipped_style_profile,
+    )
     read_contract(job)
     request = load_preparation_request(job)
     from vwa.state.progress_state import publish
@@ -1369,6 +1432,11 @@ def _run(job, until):
                 save_preparation_status(job, status)
             if key == until:
                 break
+        if until == target == 'separation':
+            try:
+                record_skipped_style_profile(job, 'no_reference_project')
+            except (OSError, ValueError) as error:
+                print(f'Style profile report skipped: {error}', flush=True)
         status["state"] = "done" if until == target else "partial"
         status.pop("error", None)
         status.pop("error_details", None)
@@ -1444,7 +1512,13 @@ def main():
     audio_export = parser.add_mutually_exclusive_group()
     audio_export.add_argument('--audio-formats',nargs='+',choices=('wav','flac','mp3','ogg'),default=['wav'])
     audio_export.add_argument('--no-audio-export',action='store_true',help='Keep internal WAV stems without selecting audio exports')
-    parser.add_argument('--no-pitch-curve',action='store_true')
+    parser.add_argument('--no-pitch-curve', action='store_true')
+    parser.add_argument('--no-stabilize-pitch-intonation', dest='stabilize_pitch_intonation', action='store_false')
+    parser.add_argument('--reference-phoneme-timing', action='store_true')
+    parser.add_argument('--reference-mouth-opening', action='store_true')
+    parser.add_argument('--reference-auto-breath', action='store_true')
+    from vwa.preparation.workflow import EXPRESSION_TIERS
+    parser.add_argument('--expression-tier', choices=EXPRESSION_TIERS)
     parser.add_argument('--reference-dynamics', action='store_true', help='Transfer reference dynamics to SVP loudness (experimental)')
     parser.add_argument('--dynamics-strength', type=float, default=.6, help='Reference dynamics amount, from 0 to 1')
     parser.add_argument('--expression-density', choices=('original','dense'), default='dense', help='SVP expression sampling; dense preserves the original linear contour at 5 ms')
@@ -1489,7 +1563,11 @@ def main():
                              local_music=args.audio_file,
                              midi_backend=args.midi_backend,project_formats=args.project_formats,
                              audio_formats=[] if args.no_audio_export else args.audio_formats,
-                             export_pitch=bool(args.project_formats) and not args.no_pitch_curve,
+                             export_pitch=not args.no_pitch_curve,expression_tier=args.expression_tier,
+                             stabilize_pitch_intonation=args.stabilize_pitch_intonation,
+                             reference_phoneme_timing=args.reference_phoneme_timing,
+                             reference_mouth_opening=args.reference_mouth_opening,
+                             reference_auto_breath=args.reference_auto_breath,
                              reference_dynamics=args.reference_dynamics,dynamics_strength=args.dynamics_strength,expression_density=args.expression_density,
                              performance_style=args.performance_style,style_strength=args.style_strength,style_scope=args.style_scope,style_pitch=args.style_pitch,
                              style_detail=args.style_detail,prepare_only=args.prepare_only,

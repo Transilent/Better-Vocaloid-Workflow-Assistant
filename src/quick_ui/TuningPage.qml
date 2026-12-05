@@ -14,10 +14,15 @@ Rectangle {
     readonly property QtObject studio: controller.studio
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
-    readonly property var note: view.selectedNote || ({})
-    readonly property var regionInfo: view.selectedRegionInfo || ({})
+    readonly property var editStatus: controller.editStatus
+    readonly property var selection: controller.selection
+    property var inspectorSelection: ({note: ({}), region: ({}), brush: ({})})
+    readonly property var note: inspectorSelection.note
+    readonly property var regionInfo: inspectorSelection.region
+    onSelectionChanged: Qt.callLater(updateInspectorSelection)
+    function updateInspectorSelection() { inspectorSelection = controller.inspectorSelection() }
     readonly property bool hasProject: !!view.source
-    readonly property bool marked: view.end > view.start
+    readonly property bool marked: selection.end > selection.start
     readonly property var songFiles: {
         const files = []
         for (const group of studio.songs.files || [])
@@ -33,30 +38,70 @@ Rectangle {
     property string laneTool: "note"
     readonly property bool canDrawExpression: hasProject && ["svp", "ustx"].includes(String(view.format || "").toLowerCase())
     property bool searchOpen: false
-    property var issues: []
-    property bool issuesTruncated: false
-    readonly property var draftReview: view.draftReview || ({})
+    readonly property bool reviewOpen: controller.reviewPanelOpen
+    readonly property var reviewProgress: controller.reviewProgress
+    readonly property var reviewItems: controller.reviewItems
+    property var protectionIssues: ({rows: [], truncated: false})
+    readonly property var draftReview: editStatus.draftReview || ({})
     function showDraftReview() {
         if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.opened)
             draftDialog.open()
     }
     onDraftReviewChanged: Qt.callLater(showDraftReview)
-    onVisibleChanged: { if (!visible && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
-    onTabChanged: { if (tab !== 0 && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
-    readonly property string studioModeKey: controller.studioModeKey || "preserve"
-    property bool referenceMode: studioModeKey === "reference"
+    onVisibleChanged: {
+        if (!visible) {
+            if (lyrics) lyrics.close()
+            if (controller) controller.stopReviewAudio()
+        }
+        Qt.callLater(showDraftReview)
+    }
+    onTabChanged: {
+        if (tab !== 0) {
+            if (lyrics) lyrics.close()
+            if (controller) controller.stopReviewAudio()
+        }
+        Qt.callLater(showDraftReview)
+    }
+    onReviewOpenChanged: {
+        if (reviewOpen) {
+            if (lyrics) lyrics.close()
+            protectionIssues = controller.editingIssues()
+        } else if (secondaryReview) {
+            secondaryReview.expanded = false
+        }
+    }
+    Connections {
+        target: page.controller
+        function onEditingIssuesChanged() {
+            if (page.reviewOpen) page.protectionIssues = page.controller.editingIssues()
+        }
+        function onReviewFocusChanged() {
+            if (!page.reviewOpen) return
+            const active = page.controller.reviewActiveId
+            if (secondaryItems.model.some(row => row.id === active)) secondaryReview.expanded = true
+            Qt.callLater(page.scrollReviewCard)
+        }
+    }
+    readonly property bool referencePanel: controller.studioPanelMode === "reference"
+    readonly property bool referenceActive: controller.studioModeKey === "reference"
+    readonly property bool hasReference: !!controller.studioReference
     readonly property string referenceReason: controller.studioReferenceReason
-    readonly property bool preserveMode: studioModeKey === "preserve"
-    readonly property bool styleMode: studioModeKey === "style"
+    readonly property var referenceControls: controller.studioReferenceControls
+    readonly property var referenceDefaults: controller.studioReferenceDefaults
+    readonly property var studioAmounts: controller.studioAmounts
+    readonly property var preparedStyle: controller.preparedStyleProfile
     readonly property var styleChoices: controller.styles.concat(controller.studioStyles)
-    readonly property var brush: view.styleBrush || ({})
+    readonly property var brush: regionInfo.id ? inspectorSelection.brush : view.styleBrush
     readonly property bool hasBrush: controller.studioStyle !== "none" || (brush.technique || "none") !== "none"
     readonly property var styleTargets: (view.selectedTracks || []).length ? view.selectedTracks : [view.activeTrack]
     readonly property bool hasTargetRegions: controller.regions.some(row => styleTargets.includes(row.trackId))
     readonly property int selectedTrackCount: (view.selectedTracks || []).length
     color: theme.pageBackground ?? theme.bgBase
     clip: true
-    Component.onCompleted: controller.activateStudio()
+    Component.onCompleted: {
+        controller.activateStudio()
+        updateInspectorSelection()
+    }
 
     function t(value) { return controller.text(value) }
     function withKey(label, action, fallback) {
@@ -65,12 +110,6 @@ Rectangle {
     }
     function zoom(factor) {
         roll.zoomAt(factor, roll.visibleStart + roll.visibleSpan / 2)
-    }
-    function showIssues() {
-        const result = controller.editingIssues()
-        issues = result.rows || []
-        issuesTruncated = !!result.truncated
-        checks.open()
     }
     function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function tool(mode) {
@@ -108,6 +147,93 @@ Rectangle {
     }
     component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
     component Field: UiTextField { theme: page.theme; Layout.fillWidth: true }
+    component ReviewCard: UiCard {
+        id: reviewCard
+        required property var modelData
+        readonly property string reviewId: modelData.id
+        readonly property bool auditioning: page.controller.reviewAudioPlayingId === reviewId
+        objectName: "tuningReviewCard"
+        theme: page.theme; Layout.fillWidth: true
+        implicitHeight: cardContent.implicitHeight + 16
+        highlighted: page.controller.reviewActiveId === reviewId
+        ColumnLayout {
+            id: cardContent
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            anchors.margins: 8; spacing: 4
+            Flow {
+                Layout.fillWidth: true; spacing: 5
+                UiBadge { theme: page.theme; text: reviewCard.modelData.timeText }
+                UiBadge { theme: page.theme; text: reviewCard.modelData.trackName }
+                UiBadge { theme: page.theme; text: reviewCard.modelData.label }
+            }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                text: [reviewCard.modelData.reason, ...reviewCard.modelData.tags].filter(Boolean).join(" · ")
+            }
+            Flow {
+                Layout.fillWidth: true; spacing: 3
+                Tool {
+                    text: page.t("定位"); enabled: reviewCard.modelData.canLocate && !page.view.busy
+                    onClicked: page.controller.focusReviewItem(reviewCard.reviewId)
+                }
+                Tool {
+                    objectName: "tuningReviewAudio"
+                    text: page.t(reviewCard.auditioning ? "停止" : "试听原唱")
+                    enabled: page.controller.reviewAudioMode === "mix" ? page.controller.reviewMixAvailable : reviewCard.modelData.hasDry
+                    onClicked: page.controller.toggleReviewAudio(reviewCard.reviewId)
+                }
+                Tool {
+                    objectName: "tuningReviewFix"
+                    visible: reviewCard.modelData.canFix; enabled: !page.view.busy
+                    quiet: false; primary: true; text: reviewCard.modelData.fixLabel || page.t("一键修正")
+                    onClicked: page.controller.applyReviewFix(reviewCard.reviewId)
+                }
+                Tool {
+                    text: page.t("忽略"); enabled: !page.view.busy
+                    onClicked: page.controller.dismissReviewItem(reviewCard.reviewId)
+                }
+            }
+            RowLayout {
+                visible: reviewCard.modelData.editLyric
+                Layout.fillWidth: true
+                Field {
+                    id: reviewLyric
+                    objectName: "tuningReviewLyric"
+                    text: reviewCard.modelData.lyric
+                    placeholderText: page.t("修改歌词"); Accessible.name: placeholderText
+                    enabled: !page.view.busy
+                    onAccepted: page.controller.applyReviewLyric(reviewCard.reviewId, text)
+                }
+                Tool {
+                    text: page.t("保存歌词"); enabled: reviewLyric.enabled
+                    onClicked: page.controller.applyReviewLyric(reviewCard.reviewId, reviewLyric.text)
+                }
+            }
+        }
+    }
+
+    function scrollReviewCard() {
+        if (!reviewOpen || !controller) return
+        const active = controller.reviewActiveId
+        const primaryIndex = primaryItems.model.findIndex(row => row.id === active)
+        const secondaryIndex = secondaryItems.model.findIndex(row => row.id === active)
+        const card = primaryIndex >= 0 ? primaryItems.itemAt(primaryIndex)
+            : secondaryIndex >= 0 ? secondaryItems.itemAt(secondaryIndex) : null
+        if (!card || !card.visible) return
+        const top = card.mapToItem(reviewList, 0, 0).y
+        if (top < reviewFlick.contentY || top + card.height > reviewFlick.contentY + reviewFlick.height)
+            reviewFlick.contentY = Math.max(0, Math.min(top, reviewFlick.contentHeight - reviewFlick.height))
+    }
+    component StudioAmount: UiSlider {
+        required property string channel
+        property bool supported: true
+        Layout.fillWidth: true
+        theme: page.theme; compact: true
+        from: 0; to: 1; stepSize: .01
+        resetValue: channel === "strength" ? .6 : page.referenceDefaults[channel]
+        value: page.studioAmounts[channel]
+        valueText: supported || !page.hasProject ? Math.round(value * 100) + "%" : page.t("当前格式不支持")
+    }
     component TechniqueChoice: UiComboBox {
         property string regionId: ""
         theme: page.theme
@@ -117,7 +243,10 @@ Rectangle {
         textRole: "label"; valueRole: "id"
         model: page.controller.techniques
         currentIndex: model.findIndex(row => row.id === (page.brush.technique || "none"))
-        onActivated: index => page.controller.setBrushValue(regionId, "technique", valueAt(index))
+        onActivated: index => {
+            if (!regionId) page.controller.clearStudioReferenceEffect()
+            page.controller.setBrushValue(regionId, "technique", valueAt(index))
+        }
     }
     component TechniqueDetails: ColumnLayout {
         id: fields
@@ -149,7 +278,7 @@ Rectangle {
 
     Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
     Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: lyrics.open() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: { page.controller.setReviewPanelOpen(false); lyrics.open() } }
     Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
     Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
     Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && lyrics.opened; onActivated: lyrics.close() }
@@ -208,45 +337,16 @@ Rectangle {
                     visible: page.tab === 0 && page.hasProject && page.width > 870
                     text: page.view.trackReadOnlyReason ? page.t("部分只读") : (page.view.projectFormat || "").split(" · ")[0]
                 }
-                Button {
-                    objectName: "tuningReference"
-                    visible: page.tab === 0
-                    Layout.preferredWidth: Math.min(implicitWidth, page.width > 840 ? 190 : 130)
-                    helpText: page.referenceReason || page.controller.studioReference || page.t("指定参考原唱，可分析唱腔并用在选区。")
-                    leadingGlyph: page.controller.studioReference ? "music_note" : "plus"
-                    text: page.controller.studioReference ? page.fileName(page.controller.studioReference) : page.t("参考原唱")
-                    enabled: page.hasProject && !page.view.busy && (!page.referenceReason || !!page.controller.studioReference)
-                    onClicked: references.open()
-                    UiMenu {
-                        id: references
-                        theme: page.theme; y: parent.height + 4
-                        MenuItem {
-                            text: page.t("选择参考原唱…")
-                            enabled: !page.referenceReason
-                            onTriggered: referencePicker.open()
-                        }
-                        MenuItem {
-                            text: page.t("使用准备好的主唱干声")
-                            enabled: !!page.vocal && !page.referenceReason
-                            onTriggered: page.controller.setStudioReference(page.vocal.url)
-                        }
-                        MenuItem {
-                            text: page.t("移除参考原唱")
-                            enabled: !!page.controller.studioReference
-                            onTriggered: page.controller.setStudioReference("")
-                        }
-                    }
-                }
                 Item { Layout.fillWidth: true }
                 Tool {
                     objectName: "tuningAutoSaveStatus"
                     visible: page.tab === 0 && page.hasProject
                     enabled: !!page.view.canSaveDraftRevision
                     leadingGlyph: "save"
-                    text: page.view.draftDirty
+                    text: page.editStatus.draftDirty
                         ? page.t("未保存草稿")
-                        : (page.view.draftSavedAt
-                            ? page.t("已自动保存 · {0}").replace("{0}", page.view.draftSavedAt)
+                        : (page.editStatus.draftSavedAt
+                            ? page.t("已自动保存 · {0}").replace("{0}", page.editStatus.draftSavedAt)
                             : page.t("自动保存已开启"))
                     helpText: page.t("编辑会自动防抖保存草稿；点击可立即保存当前进度。")
                     onClicked: page.controller.saveDraftRevision()
@@ -268,7 +368,7 @@ Rectangle {
                 }
                 Button {
                     objectName: "tuningExport"
-                    visible: page.tab === 0
+                    visible: page.tab === 0 && !page.reviewOpen
                     enabled: page.hasProject && !page.view.busy
                     primary: true; leadingGlyph: "export_file"
                     text: page.t("导出虚拟歌手工程")
@@ -459,107 +559,123 @@ Rectangle {
                 }
 
                 Rectangle {
+                    id: tuningToolbar
                     objectName: "tuningToolbar"
-                    Layout.fillWidth: true; Layout.preferredHeight: 38
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(38, toolbarRow.implicitHeight + 8)
                     color: page.theme.glassChrome
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 2
-                        Tool {
-                            glyph: "undo"; text: page.t("撤销")
-                            helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
-                            enabled: !!page.view.canUndoRegions && !page.view.busy
-                            onClicked: page.controller.undoRegions()
-                        }
-                        Tool {
-                            glyph: "redo"; text: page.t("重做")
-                            helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
-                            enabled: !!page.view.canRedoRegions && !page.view.busy
-                            onClicked: page.controller.redoRegions()
-                        }
-                        Tool { glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
-                        Tool { glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
-                        Tool {
-                            glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
-                            onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
-                        }
-                        Tool { objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
-                        Tool { objectName: "tuningStyleTool"; leadingGlyph: "sparkles"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
-                        Tool { objectName: "tuningDrawTool"; glyph: "edit"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
-                        Tool { objectName: "tuningEraseTool"; glyph: "eraser"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
-                        Tool {
-                            objectName: "tuningAutoApplyToggle"
-                            visible: page.hasProject
-                            text: page.t("拖选即应用")
-                            helpText: page.t("开启后，在「框选风格」模式下拖出时间区间会立即生成局部风格片段并自动覆盖重叠部分。")
-                            selected: !!page.view.autoApplySelection
-                            enabled: !page.view.busy
-                            onClicked: page.controller.setAutoApplySelection(!page.view.autoApplySelection)
-                        }
-                        Tool {
-                            objectName: "tuningTrackModeToggle"
-                            visible: page.hasProject && page.tracks.length > 1
-                            leadingGlyph: "layers"
-                            text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
-                            helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
-                            selected: page.view.mode === "multi"
-                            enabled: !page.view.busy
-                            onClicked: page.controller.setMode(page.view.mode === "multi" ? "single" : "multi")
-                        }
-                        UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
-                        Tool {
-                            leadingGlyph: "target"
-                            text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
-                            enabled: page.hasProject
-                            onClicked: grid.open()
-                            UiMenu {
-                                id: grid; theme: page.theme; y: parent.height + 4
-                                Repeater {
-                                    model: [4, 8, 16, 0]
-                                    delegate: MenuItem {
-                                        required property int modelData
-                                        text: modelData ? "1/" + modelData : page.t("关闭吸附")
-                                        checkable: true
-                                        checked: modelData ? page.view.snapEnabled && page.view.beatDivision === modelData : !page.view.snapEnabled
-                                        onTriggered: {
-                                            page.controller.setSnapEnabled(modelData > 0)
-                                            if (modelData) page.controller.setBeatDivision(modelData)
+                        id: toolbarRow
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 6; anchors.rightMargin: 6; spacing: 4
+                        Flow {
+                            Layout.fillWidth: true; spacing: 2
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "undo"; text: page.t("撤销")
+                                helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
+                                enabled: !!page.editStatus.canUndoRegions && !page.view.busy
+                                onClicked: page.controller.undoRegions()
+                            }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "redo"; text: page.t("重做")
+                                helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
+                                enabled: !!page.editStatus.canRedoRegions && !page.view.busy
+                                onClicked: page.controller.redoRegions()
+                            }
+                            Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
+                            Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
+                                onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
+                            }
+                            Tool { leftPadding: 7; rightPadding: 7; objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
+                            Tool { leftPadding: 7; rightPadding: 7; objectName: "tuningStyleTool"; leadingGlyph: "sparkles"; text: page.t("框选风格"); helpText: page.t("在钢琴卷帘拖动时间段应用唱腔风格，同轨重叠自动按新风格覆盖。"); selected: !!page.view.styleTool && !page.view.noteTool && !page.view.pitchTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("style") }
+                            Tool { leftPadding: 6; rightPadding: 6; objectName: "tuningDrawTool"; glyph: "edit"; text: page.t("画笔"); helpText: page.withKey("画笔", "tuning_draw", ["B"]); selected: page.laneChannel ? page.laneTool === "draw" : page.view.pitchTool === "draw"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("draw") }
+                            Tool { leftPadding: 6; rightPadding: 6; objectName: "tuningEraseTool"; glyph: "eraser"; text: page.t("橡皮"); helpText: page.withKey("橡皮", "tuning_erase", ["E"]); selected: page.laneChannel ? page.laneTool === "erase" : page.view.pitchTool === "erase"; enabled: !page.view.busy && (page.laneChannel ? page.canDrawExpression : page.hasProject && !page.view.pitchEditReason); onClicked: page.tool("erase") }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningAutoApplyToggle"
+                                visible: page.hasProject
+                                text: page.t("拖选即应用")
+                                helpText: page.t("开启后，在「框选风格」模式下拖出时间区间会立即生成局部风格片段并自动覆盖重叠部分。")
+                                selected: !!page.view.autoApplySelection
+                                enabled: !page.view.busy
+                                onClicked: page.controller.setAutoApplySelection(!page.view.autoApplySelection)
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningTrackModeToggle"
+                                visible: page.hasProject && page.tracks.length > 1
+                                leadingGlyph: "layers"
+                                text: page.view.mode === "multi" ? page.t("多轨泳道") : page.t("单轨编辑")
+                                helpText: page.t("切换单轨编辑（可改谱和手绘）与多轨泳道（批量框选风格）。")
+                                selected: page.view.mode === "multi"
+                                enabled: !page.view.busy
+                                onClicked: page.controller.setMode(page.view.mode === "multi" ? "single" : "multi")
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                leadingGlyph: "target"
+                                text: page.t("吸附"); trailingGlyph: "chevron_down"; selected: page.view.snapEnabled
+                                enabled: page.hasProject
+                                onClicked: grid.open()
+                                UiMenu {
+                                    id: grid; theme: page.theme; y: parent.height + 4
+                                    Repeater {
+                                        model: [4, 8, 16, 0]
+                                        delegate: MenuItem {
+                                            required property int modelData
+                                            text: modelData ? "1/" + modelData : page.t("关闭吸附")
+                                            checkable: true
+                                            checked: modelData ? page.view.snapEnabled && page.view.beatDivision === modelData : !page.view.snapEnabled
+                                            onTriggered: {
+                                                page.controller.setSnapEnabled(modelData > 0)
+                                                if (modelData) page.controller.setBeatDivision(modelData)
+                                            }
                                         }
                                     }
                                 }
                             }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningParameterToggle"
+                                leadingGlyph: "pitch_curve"
+                                text: page.t("参数轨"); helpText: page.withKey("显示或隐藏参数轨", "tuning_parameters", ["P"]); selected: page.view.parameterOpen
+                                enabled: page.hasProject
+                                onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
+                            }
+                            Tool {
+                                leftPadding: 7; rightPadding: 7
+                                objectName: "tuningLyricPanelOpen"
+                                leadingGlyph: "lyrics"
+                                text: page.t("填词"); enabled: page.hasProject && !page.view.busy
+                                helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
+                                onClicked: { page.controller.setReviewPanelOpen(false); lyrics.open() }
+                            }
+                            Tool {
+                                leftPadding: 6; rightPadding: 6
+                                glyph: "search"; text: page.t("搜词"); enabled: page.hasProject
+                                helpText: page.withKey("搜词", "tuning_find", ["Ctrl+F"])
+                                onClicked: page.search()
+                            }
                         }
-                        Tool {
-                            objectName: "tuningParameterToggle"
-                            leadingGlyph: "pitch_curve"
-                            text: page.t("参数轨"); helpText: page.withKey("显示或隐藏参数轨", "tuning_parameters", ["P"]); selected: page.view.parameterOpen
-                            enabled: page.hasProject
-                            onClicked: page.controller.setParameterOpen(!page.view.parameterOpen)
-                        }
-                        Tool {
-                            objectName: "tuningLyricPanelOpen"
-                            leadingGlyph: "lyrics"
-                            text: page.t("填词"); enabled: page.hasProject && !page.view.busy
-                            helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
-                            onClicked: lyrics.open()
-                        }
-                        Tool {
-                            glyph: "search"; text: page.t("搜词"); enabled: page.hasProject
-                            helpText: page.withKey("搜词", "tuning_find", ["Ctrl+F"])
-                            onClicked: page.search()
-                        }
-                        Item { Layout.fillWidth: true }
                         Tool {
                             objectName: "tuningCheckIssues"
+                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                            leftPadding: 9; rightPadding: 9
                             leadingGlyph: "issues"
-                            text: page.t("检查")
+                            warning: page.hasProject && page.controller.issueCount > 0
+                            quiet: !(page.hasProject && page.controller.issueCount > 0)
+                            text: page.controller.issueCount > 0
+                                ? page.t("检查（{0}）").replace("{0}", page.controller.issueCount) : page.t("检查")
                             helpText: page.t("查看音符与编辑问题，点击即可定位。")
+                            selected: page.reviewOpen
                             enabled: page.hasProject && !page.view.busy
-                            onClicked: page.showIssues()
-                        }
-                        UiBadge {
-                            theme: page.theme
-                            readonly property int count: page.controller.issueCount
-                            visible: count > 0; text: String(count)
+                            onClicked: page.controller.toggleReviewPanel()
                         }
                     }
                 }
@@ -575,6 +691,9 @@ Rectangle {
                         tracks: page.tracks
                         notes: page.controller.notes
                         regions: page.controller.regions.filter(row => row.enabled)
+                        reviewMarkers: page.controller.reviewMarkers
+                        reviewActiveId: page.controller.reviewActiveId
+                        reviewTimelineEnd: page.controller.reviewTimelineEnd
                         showPlayhead: false
                         enableAudioTransport: false
                         compact: width < 640
@@ -675,7 +794,7 @@ Rectangle {
                         visible: page.laneChannel !== 0
                         Layout.fillWidth: true; Layout.preferredHeight: 106
                         readonly property string channel: ["", "loudness", "tension", "breathiness"][page.laneChannel]
-                        readonly property var curves: page.controller.studioExpression[channel] || []
+                        readonly property var curves: visible ? page.controller.studioExpression[channel] || [] : []
                         property var samples: []
                         function capture(x, y) {
                             const at = roll.timeForPlotX(x)
@@ -705,8 +824,8 @@ Rectangle {
                         readonly property real viewportStart: roll.visibleStart
                         readonly property real viewportSpan: roll.visibleSpan
                         onCurvesChanged: requestPaint()
-                        onViewportStartChanged: requestPaint()
-                        onViewportSpanChanged: requestPaint()
+                        onViewportStartChanged: if (visible) requestPaint()
+                        onViewportSpanChanged: if (visible) requestPaint()
                         onWidthChanged: requestPaint()
                         onVisibleChanged: requestPaint()
                         onPaint: {
@@ -742,9 +861,9 @@ Rectangle {
             }
             ScrollView {
                 id: inspector
-                visible: !lyrics.opened
+                visible: !lyrics.opened && !page.reviewOpen
                 objectName: "tuningInspectorPanel"
-                Layout.preferredWidth: page.width < 740 ? 220 : 304
+                Layout.preferredWidth: page.width < 740 ? 220 : page.width < 1050 ? 304 : 328
                 Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
                 Layout.fillHeight: true
                 contentWidth: availableWidth
@@ -810,7 +929,7 @@ Rectangle {
                         Button {
                             Layout.fillWidth: true
                             leadingGlyph: "refresh"
-                            enabled: !page.view.busy && !page.note.drawReason && Number(page.view.pitchStrokeCount) > 0
+                            enabled: !page.view.busy && !page.note.drawReason && Number(page.editStatus.pitchStrokeCount) > 0
                             text: page.t("恢复此音符原始曲线")
                             onClicked: page.controller.restoreNoteCurve(page.note.id)
                         }
@@ -876,131 +995,306 @@ Rectangle {
                             }
                         }
                     }
-                    Section {
+                    ColumnLayout {
                         visible: !page.note.id && !page.regionInfo.id
-                        title: page.t("自动调音")
+                        Layout.fillWidth: true; Layout.margins: 10
+                        spacing: 10
                         UiSegmentedControl {
                             objectName: "tuningStudioModeSegment"
                             theme: page.theme; Layout.fillWidth: true
-                            enabled: page.hasProject && !page.view.busy
-                            labels: [page.t("关闭"), page.t("风格与唱腔"), page.t("参考模仿")]
-                            currentIndex: page.preserveMode ? 0 : (page.styleMode ? 1 : 2)
-                            onActivated: index => page.controller.setStudioModeKey(["preserve", "style", "reference"][index])
+                            enabled: !page.view.busy
+                            labels: [page.t("照原唱模仿"), page.t("套用风格")]
+                            currentIndex: page.referencePanel ? 0 : 1
+                            onActivated: index => page.controller.setStudioPanelMode(index === 0 ? "reference" : "style")
+                        }
+                        UiCard {
+                            objectName: "tuningReferenceCard"
+                            visible: page.referencePanel
+                            theme: page.theme; Layout.fillWidth: true
+                            implicitHeight: referenceBody.implicitHeight + 20
+                            border.color: referenceDrop.containsDrag ? page.theme.accent : page.theme.glassBorderSubtle
+                            ColumnLayout {
+                                id: referenceBody
+                                anchors.fill: parent; anchors.margins: 10
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    UiIcon {
+                                        glyph: "music_note"; tint: page.theme.accent
+                                        Layout.preferredWidth: 16; Layout.preferredHeight: 16
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        color: page.theme.text; font.weight: Font.DemiBold
+                                        text: page.t("参考原唱干声")
+                                    }
+                                }
+                                Caption {
+                                    objectName: "tuningReferenceFilename"
+                                    visible: page.hasReference
+                                    Layout.fillWidth: true
+                                    color: page.theme.text; font.pixelSize: 14
+                                    text: page.fileName(page.controller.studioReference)
+                                }
+                                Caption {
+                                    objectName: "tuningReferenceSource"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                                    text: page.hasReference
+                                        ? (page.controller.studioReferenceFromPreparation ? page.t("来自准备任务") : page.t("本地载入"))
+                                        : page.t("将原唱干声拖到这里（WAV、MP3 或 FLAC）。")
+                                }
+                                RowLayout {
+                                    visible: page.hasReference
+                                    Layout.fillWidth: true
+                                    Button {
+                                        objectName: "tuningReplaceReference"
+                                        Layout.fillWidth: true
+                                        quiet: true
+                                        enabled: !page.view.busy && !page.referenceReason
+                                        text: page.t("更换")
+                                        onClicked: referencePicker.open()
+                                    }
+                                    Button {
+                                        objectName: "tuningClearReference"
+                                        Layout.fillWidth: true
+                                        quiet: true
+                                        enabled: !page.view.busy
+                                        text: page.t("移除")
+                                        onClicked: page.controller.setStudioReference("")
+                                    }
+                                }
+                                Button {
+                                    objectName: "tuningChooseReference"
+                                    visible: !page.hasReference
+                                    Layout.fillWidth: true
+                                    primary: true; leadingGlyph: "folder"
+                                    enabled: page.hasProject && !page.view.busy && !page.referenceReason
+                                    text: page.t("选择原唱干声…")
+                                    onClicked: referencePicker.open()
+                                }
+                                Button {
+                                    objectName: "tuningUsePreparedVocal"
+                                    visible: !page.hasReference && (page.controller.studioHasPreparedLead || !!page.vocal)
+                                    Layout.fillWidth: true
+                                    quiet: true
+                                    enabled: page.hasProject && !page.view.busy && !page.referenceReason
+                                    text: page.t("使用本曲主唱干声")
+                                    onClicked: {
+                                        if (page.controller.studioHasPreparedLead)
+                                            page.controller.useStudioPreparedLead()
+                                        else if (page.vocal)
+                                            page.controller.setStudioReference(page.vocal.url)
+                                    }
+                                }
+                            }
+                            DropArea {
+                                id: referenceDrop
+                                objectName: "tuningReferenceDrop"
+                                anchors.fill: parent
+                                enabled: page.hasProject && !page.view.busy && !page.referenceReason
+                                onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropStudioReference(drag.urls)
+                                onDropped: drop => {
+                                    if (drop.hasUrls && page.controller.canDropStudioReference(drop.urls)) {
+                                        const file = drop.urls[0]
+                                        drop.acceptProposedAction()
+                                        Qt.callLater(() => page.controller.setStudioReference(file))
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            objectName: "tuningPreparedStyle"
+                            visible: page.referencePanel && (page.preparedStyle.available === true || (page.hasProject && page.hasReference))
+                            Layout.fillWidth: true
+                            quiet: true; leadingGlyph: "sparkles"
+                            enabled: !page.view.busy && !page.studio.preparedStyleAction.busy
+                            text: page.t("把这首原唱收藏为风格…")
+                            onClicked: {
+                                if (page.preparedStyle.available)
+                                    preparedStyleDialog.showProfile(page.preparedStyle)
+                                else if (page.controller.styleBoard.addStudioReference())
+                                    page.studio.setTuningTab(1)
+                            }
                         }
                         Caption {
                             objectName: "tuningReferenceUnavailable"
-                            visible: page.hasProject && !!page.referenceReason
+                            visible: page.referencePanel && page.hasProject && !!page.referenceReason
                             Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: page.referenceReason
+                            wrapMode: Text.Wrap; elide: Text.ElideNone
+                            text: page.t("当前格式不支持参考模仿") + " · " + page.referenceReason
                         }
-                        Caption {
-                            visible: page.referenceMode && !page.referenceReason
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: page.t("参考模仿叠加在最新音符上，模仿后仍可直接改谱或手绘微调。")
-                        }
-                        Button {
-                            visible: page.referenceMode && !page.referenceReason && !page.controller.studioReference
-                            Layout.fillWidth: true
-                            leadingGlyph: "folder"
-                            text: page.t("点此载入参考原唱")
-                            onClicked: referencePicker.open()
-                        }
-                        Caption { visible: !page.referenceMode; text: page.t("风格") }
-                        UiComboBox {
-                            objectName: "tuningStyleCombo"
-                            theme: page.theme; Layout.fillWidth: true
-                            visible: !page.referenceMode
-                            enabled: page.hasProject && !page.view.busy
-                            fieldLabel: page.t("风格")
-                            textRole: "label"; valueRole: "id"; model: page.styleChoices
-                            currentIndex: model.findIndex(row => row.id === page.controller.studioStyle)
-                            displayText: currentText || page.brush.recipeName || page.t(page.controller.studioStyle)
-                            onActivated: index => page.controller.applyStudioStyle(valueAt(index))
-                        }
-                        Caption { visible: !page.referenceMode; text: page.t("唱腔") }
-                        TechniqueChoice { objectName: "tuningTechniqueCombo"; visible: !page.referenceMode }
-                        Caption {
-                            objectName: "tuningStyleScope"
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            visible: page.hasProject && !page.referenceMode
-                            text: page.t("全曲 · {0} 条演唱轨").replace("{0}", page.styleTargets.filter(Boolean).length)
-                                + (page.marked ? "\n" + page.t("选区 · {0} 条演唱轨 · {1}–{2} s")
-                                    .replace("{0}", page.selectedTrackCount)
-                                    .replace("{1}", page.view.start.toFixed(2)).replace("{2}", page.view.end.toFixed(2)) : "")
-                        }
-                        RowLayout {
-                            visible: !page.referenceMode
-                            Layout.fillWidth: true; spacing: 6
-                            Button {
-                                objectName: "tuningApplyStyleSong"
-                                Layout.fillWidth: true
-                                primary: true
-                                leadingGlyph: page.hasBrush ? "sparkles" : "eraser"
-                                enabled: page.hasProject && !page.view.busy && (page.hasBrush || page.hasTargetRegions)
-                                text: page.hasBrush ? page.t("应用到全曲") : page.t("清除所选轨风格")
-                                helpText: page.hasBrush
-                                    ? page.t("替换所选演唱轨的全曲风格和唱腔，包括已有片段。可以撤销。")
-                                    : page.t("移除所选演唱轨的风格片段。可以撤销。")
-                                onClicked: page.controller.applyStyleToSong()
+                        ColumnLayout {
+                            visible: page.referencePanel && page.hasProject && !page.referenceReason
+                            Layout.fillWidth: true; spacing: 5
+                            Caption {
+                                objectName: "tuningReferenceStatus"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                color: page.hasReference ? page.theme.accent : page.theme.muted
+                                text: page.referenceActive && page.hasReference ? page.t("正在使用参考模仿")
+                                    : page.hasReference
+                                        ? (page.controller.studioPreparedReferenceRetained
+                                            ? page.t("已保留准备参考 · 拖动滑块将从底稿干净重调")
+                                            : page.t("已载入干声，可启用模仿或直接调整滑块。"))
+                                        : page.t("绑定干声后可调整这四项模仿强度。")
                             }
                             Button {
-                                objectName: "tuningApplyStyleSelection"
+                                objectName: "tuningToggleReferenceEffect"
+                                visible: page.hasReference
                                 Layout.fillWidth: true
-                                enabled: page.hasProject && page.hasBrush && page.marked && page.selectedTrackCount > 0 && !page.view.busy
-                                text: page.t("应用到选区")
-                                helpText: page.t("只对当前选中时间段生成片段，同轨重叠自动覆盖。")
-                                onClicked: page.controller.addRegion()
+                                enabled: !page.view.busy
+                                quiet: page.referenceActive
+                                text: page.referenceActive ? page.t("清除参考效果") : page.t("启用参考模仿")
+                                onClicked: {
+                                    if (page.referenceActive)
+                                        page.controller.clearStudioReferenceEffect()
+                                    else
+                                        page.controller.setStudioModeKey("reference")
+                                }
                             }
-                        }
-                        TechniqueDetails { visible: !page.referenceMode && (page.brush.technique || "none") !== "none" }
-                        Caption {
-                            visible: !page.referenceMode && page.hasTargetRegions
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: page.t("已有片段按时间轴设置。点击片段可单独调整。")
-                        }
-                        Caption {
-                            visible: page.styleMode
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: page.t("提示：切到工具栏「框选风格」在卷帘拖选区间，即可分段套用风格并自动覆盖重叠片段。")
-                        }
-                        Button {
-                            visible: page.styleMode
-                            Layout.fillWidth: true
-                            quiet: true; trailingGlyph: "arrow_right"
-                            text: page.t("去风格工坊微调")
-                            onClicked: page.studio.setTuningTab(1)
-                        }
-                        Repeater {
-                            model: [{key:"strength", label:"风格强度", reset:.6}, {key:"loudness", label:"动态力度", reset:.6},
-                                    {key:"tension", label:"张力", reset:1}, {key:"breathiness", label:"气声", reset:1}]
-                            delegate: UiSlider {
-                                required property var modelData
-                                readonly property string referenceChannel: modelData.key === "loudness" ? "dynamics" : modelData.key
-                                readonly property bool supported: page.referenceMode
-                                    ? page.controller.studioReferenceControls.includes(referenceChannel)
-                                    : (modelData.key === "tension" ? !!page.view.supportsTension
-                                        : (modelData.key === "breathiness" ? !!page.view.supportsBreathiness : true))
-                                visible: !page.preserveMode && (modelData.key !== "strength" || (!page.referenceMode && page.controller.studioStyle !== "none"))
+                            Repeater {
+                                model: [{key:"loudness", label:"动态力度"}, {key:"tension", label:"张力"},
+                                        {key:"breathiness", label:"气声"}, {key:"voicing", label:"发声强度"}]
+                                delegate: StudioAmount {
+                                    required property var modelData
+                                    objectName: "tuningReferenceAmount_" + channel
+                                    channel: modelData.key
+                                    fieldLabel: page.t(modelData.label)
+                                    supported: page.referenceControls.includes(channel === "loudness" ? "dynamics" : channel)
+                                    enabled: page.hasReference && !page.view.busy && supported
+                                    onMoved: page.controller.setStudioReferenceAmount(channel, value)
+                                }
+                            }
+                            Button {
+                                objectName: "tuningResetReferenceAmounts"
+                                quiet: true; leadingGlyph: "refresh"
+                                enabled: page.hasReference && !page.view.busy
+                                text: page.t("恢复默认强度")
+                                onClicked: page.controller.resetStudioReferenceAmounts()
+                            }
+                            UiInspectorSection {
+                                objectName: "tuningReferenceDetails"
                                 Layout.fillWidth: true
                                 theme: page.theme
-                                enabled: page.hasProject && !page.view.busy && supported
-                                fieldLabel: page.t(modelData.label)
-                                from: 0; to: 1; stepSize: .01; resetValue: modelData.reset
-                                value: page.controller.studioAmounts[modelData.key]
-                                valueText: supported ? (Math.round(value * 100) + "%") : page.t("格式不支持")
-                                onMoved: page.controller.setStudioAmount(modelData.key, value)
+                                title: page.t("进阶细节（实验）")
+                                expanded: false
+                                visible: page.controller.studioReferenceDetails.length > 0
+                                Repeater {
+                                    model: [
+                                        {key: "stabilize_pitch_intonation", name: "tuningStabilizePitch",
+                                            label: page.t("修正原唱微跑调（保留滑音颤音）")},
+                                        {key: "reference_phoneme_timing", name: "tuningPhonemeTiming",
+                                            label: page.t("音素咬字微时序")},
+                                        {key: "reference_mouth_opening", name: "tuningMouthOpening",
+                                            label: page.t("开口度参考（SV2）")},
+                                        {key: "reference_auto_breath", name: "tuningAutoBreath",
+                                            label: page.t("自动检测句间换气（br）")},
+                                        {key: "reference_falsetto", name: "tuningFalsetto",
+                                            label: page.t("假声参考（ACEP）")}
+                                    ]
+                                    delegate: UiCheckBox {
+                                        required property var modelData
+                                        readonly property bool intonation: modelData.key === "stabilize_pitch_intonation"
+                                        objectName: modelData.name
+                                        Layout.fillWidth: true
+                                        theme: page.theme
+                                        visible: page.controller.studioReferenceDetails.includes(modelData.key)
+                                        enabled: page.hasReference && !page.view.busy
+                                            && (!intonation || page.controller.studioCanRebuildReferencePitch)
+                                        text: modelData.label
+                                        checked: page.view[modelData.key] ?? intonation
+                                        onToggled: page.controller.setStudioReferenceDetail(modelData.key, checked)
+                                    }
+                                }
                             }
                         }
-                        Caption {
-                            visible: page.styleMode && page.hasProject && (!page.view.supportsTension || !page.view.supportsBreathiness)
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: page.t("当前工程格式仅支持音高与力度参数，张力/气声已自动停用。")
+                        ColumnLayout {
+                            visible: !page.referencePanel
+                            Layout.fillWidth: true; spacing: 6
+                            Caption { color: page.theme.text; text: page.t("唱腔风格") }
+                            UiComboBox {
+                                objectName: "tuningStyleCombo"
+                                theme: page.theme; Layout.fillWidth: true
+                                enabled: page.hasProject && !page.view.busy
+                                fieldLabel: page.t("唱腔风格")
+                                textRole: "label"; valueRole: "id"; model: page.styleChoices
+                                currentIndex: model.findIndex(row => row.id === page.controller.studioStyle)
+                                displayText: currentText || page.brush.recipeName || page.t(page.controller.studioStyle)
+                                onActivated: index => page.controller.applyStudioStyle(valueAt(index))
+                            }
+                            Caption { color: page.theme.text; text: page.t("叠加特色唱腔（可选）") }
+                            TechniqueChoice {
+                                objectName: "tuningTechniqueCombo"
+                                fieldLabel: page.t("叠加特色唱腔（可选）")
+                            }
+                            Caption {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                text: page.t("可叠加在上方风格之上，用于戏腔或转音点缀。")
+                            }
+                            TechniqueDetails {}
+                            Caption {
+                                objectName: "tuningStyleScope"
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: page.hasProject
+                                text: page.t("全曲 · {0} 条演唱轨").replace("{0}", page.styleTargets.filter(Boolean).length)
+                                    + (page.marked ? "\n" + page.t("选区 · {0} 条演唱轨 · {1}–{2} s")
+                                        .replace("{0}", page.selectedTrackCount)
+                                        .replace("{1}", page.selection.start.toFixed(2)).replace("{2}", page.selection.end.toFixed(2)) : "")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Button {
+                                    objectName: "tuningApplyStyleSong"
+                                    Layout.fillWidth: true
+                                    primary: true
+                                    enabled: page.hasProject && !page.view.busy && (page.hasBrush || page.hasTargetRegions)
+                                    text: page.hasBrush ? page.t("套用到全曲") : page.t("清除所选轨风格")
+                                    helpText: page.hasBrush
+                                        ? page.t("替换所选演唱轨的全曲风格和唱腔，包括已有片段。可以撤销。")
+                                        : page.t("移除所选演唱轨的风格片段。可以撤销。")
+                                    onClicked: {
+                                        page.controller.clearStudioReferenceEffect()
+                                        page.controller.applyStyleToSong()
+                                    }
+                                }
+                                Button {
+                                    objectName: "tuningApplyStyleSelection"
+                                    Layout.fillWidth: true
+                                    enabled: page.hasProject && page.hasBrush && page.marked && page.selectedTrackCount > 0 && !page.view.busy
+                                    text: page.t("套用到选区")
+                                    helpText: page.t("只对当前选中时间段生成片段，同轨重叠自动覆盖。")
+                                    onClicked: {
+                                        page.controller.clearStudioReferenceEffect()
+                                        page.controller.addRegion()
+                                    }
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                text: page.t("用「框选风格」在钢琴卷帘拖出选区。")
+                            }
+                            Repeater {
+                                model: [{key:"strength", label:"风格强度"}, {key:"loudness", label:"动态力度"},
+                                        {key:"tension", label:"张力"}, {key:"breathiness", label:"气声"}]
+                                delegate: StudioAmount {
+                                    required property var modelData
+                                    objectName: "tuningStyleAmount_" + channel
+                                    channel: modelData.key
+                                    fieldLabel: page.t(modelData.label)
+                                    supported: channel === "tension" ? !!page.view.supportsTension
+                                        : channel === "breathiness" ? !!page.view.supportsBreathiness : true
+                                    enabled: page.hasProject && !page.view.busy && supported
+                                        && (channel !== "strength" || page.controller.studioStyle !== "none")
+                                    onMoved: {
+                                        page.controller.clearStudioReferenceEffect()
+                                        page.controller.setStudioAmount(channel, value)
+                                    }
+                                }
+                            }
                         }
                     }
                     Section {
-                        visible: !page.note.id && page.hasProject
+                        visible: !page.note.id && !page.regionInfo.id && !page.referencePanel && page.hasProject
                         title: page.t("局部片段") + " (" + page.controller.regions.length + ")"
                         expanded: page.controller.regions.length > 0
                         RowLayout {
@@ -1031,7 +1325,7 @@ Rectangle {
                                 Tool {
                                     Layout.fillWidth: true
                                     leftAligned: true
-                                    selected: modelData.id === page.view.selectedRegion
+                                    selected: modelData.id === page.selection.regionId
                                     text: Number(modelData.start).toFixed(1) + "–" + Number(modelData.end).toFixed(1) + "s · "
                                         + (modelData.label || "") + " · " + modelData.trackName
                                     onClicked: page.controller.editRegion(modelData.id)
@@ -1041,19 +1335,162 @@ Rectangle {
                         }
                     }
                     Button {
-                        visible: !page.note.id
+                        objectName: "tuningOpenStyleWorkshop"
+                        visible: !page.note.id && !page.regionInfo.id && !page.referencePanel
                         Layout.fillWidth: true; Layout.margins: 10
-                        enabled: page.hasProject && page.controller.notes.length > 0 && !page.view.busy
-                        leadingGlyph: "nav_workshop"
-                        trailingGlyph: "arrow_right"
-                        text: page.t("提取为新风格")
-                        onClicked: page.openExtractedStyle()
+                        quiet: true; leadingGlyph: "nav_workshop"; trailingGlyph: "arrow_right"
+                        text: page.t("去风格工坊制作 / 管理风格")
+                        onClicked: page.studio.setTuningTab(1)
                     }
                     Caption {
                         Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10
                         visible: !!page.controller.studioNotice
                         text: page.controller.studioNotice
                         elide: Text.ElideNone; wrapMode: Text.Wrap
+                    }
+                }
+            }
+            Rectangle {
+                objectName: "tuningReviewPanel"
+                visible: page.reviewOpen && !lyrics.opened
+                Layout.preferredWidth: page.width < 740 ? 240 : page.width < 1050 ? 304 : 328
+                Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
+                Layout.fillHeight: true
+                color: page.theme.glassChrome
+                ColumnLayout {
+                    anchors.fill: parent; spacing: 6
+                    RowLayout {
+                        Layout.fillWidth: true; Layout.margins: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 2
+                            Label {
+                                text: page.t("待核对清单"); color: page.theme.text
+                                font.weight: Font.DemiBold
+                            }
+                            Caption {
+                                text: page.t("已处理 {0} / {1}").replace("{0}", page.reviewProgress.resolved)
+                                    .replace("{1}", page.reviewProgress.total)
+                            }
+                        }
+                        Tool { text: page.t("返回调音"); onClicked: page.controller.setReviewPanelOpen(false) }
+                    }
+                    Flow {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 3
+                        Repeater {
+                            model: [
+                                {key: "all", label: page.t("全部")}, {key: "pitch", label: page.t("音高")},
+                                {key: "split_ghost", label: page.t("碎音与切分")},
+                                {key: "lyric_gap", label: page.t("漏音与词")}
+                            ]
+                            delegate: Tool {
+                                required property var modelData
+                                selected: page.controller.reviewCategoryFilter === modelData.key
+                                text: modelData.label
+                                onClicked: page.controller.setReviewCategoryFilter(modelData.key)
+                            }
+                        }
+                    }
+                    Flow {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 3
+                        visible: page.controller.reviewMixAvailable || page.reviewProgress.autoGhostCount > 0
+                        Tool {
+                            visible: page.controller.reviewMixAvailable
+                            text: page.t("干声"); selected: page.controller.reviewAudioMode === "dry"
+                            onClicked: page.controller.setReviewAudioMode("dry")
+                        }
+                        Tool {
+                            visible: page.controller.reviewMixAvailable
+                            text: page.t("原曲"); selected: page.controller.reviewAudioMode === "mix"
+                            onClicked: page.controller.setReviewAudioMode("mix")
+                        }
+                        Tool {
+                            visible: page.reviewProgress.autoGhostCount > 0; enabled: !page.view.busy
+                            text: page.t("清理幽灵碎音（{0}）").replace("{0}", page.reviewProgress.autoGhostCount)
+                            onClicked: page.controller.cleanAllHighConfidenceGhosts()
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                        visible: !!page.controller.reviewNotice
+                        text: page.controller.reviewNotice; wrapMode: Text.Wrap; elide: Text.ElideNone
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    ScrollView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true; contentWidth: availableWidth
+                        Flickable {
+                            id: reviewFlick
+                            contentWidth: width; contentHeight: reviewList.implicitHeight + 12
+                            boundsBehavior: Flickable.StopAtBounds
+                            ColumnLayout {
+                                id: reviewList
+                                x: 8; y: 4; width: Math.max(0, reviewFlick.width - 20); spacing: 6
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: !page.reviewItems.length
+                                    text: page.t("当前筛选下没有待核对的音符。")
+                                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: primaryItems.model.length === 0 && secondaryItems.model.length > 0
+                                    text: page.t("高优先项已全部处理，以下为次要提示。")
+                                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                                }
+                                Repeater {
+                                    id: primaryItems
+                                    model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "high") : []
+                                    delegate: ReviewCard {}
+                                }
+                                Section {
+                                    id: secondaryReview
+                                    objectName: "tuningSecondaryReview"
+                                    visible: secondaryItems.model.length > 0
+                                    title: page.t("次要提示（{0}）").replace("{0}", secondaryItems.model.length)
+                                    expanded: (primaryItems.model.length === 0 && secondaryItems.model.length > 0)
+                                        || secondaryItems.model.some(row => row.id === page.controller.reviewActiveId)
+                                    Repeater {
+                                        id: secondaryItems
+                                        model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "secondary") : []
+                                        delegate: ReviewCard {}
+                                    }
+                                }
+                                Section {
+                                    objectName: "tuningIssuesList"
+                                    visible: page.protectionIssues.rows.length > 0
+                                    title: page.t("编辑保护")
+                                    Repeater {
+                                        model: page.protectionIssues.rows
+                                        delegate: Tool {
+                                            required property var modelData
+                                            objectName: "tuningIssueRow"
+                                            Layout.fillWidth: true; leftAligned: true
+                                            text: [(modelData.lyric || page.t("无歌词音符")), modelData.reason].join(" · ")
+                                            onClicked: page.focusNote(modelData)
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                                        visible: page.protectionIssues.truncated
+                                        text: page.t("还有更多问题。处理当前清单后可重新检查。")
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    visible: !!page.reviewProgress.truncated
+                                    text: page.t("准备报告仅保留了优先级最高的核对项。")
+                                }
+                            }
+                        }
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    Button {
+                        objectName: "tuningReviewExport"
+                        Layout.fillWidth: true; Layout.margins: 8
+                        enabled: page.hasProject && !page.view.busy
+                        primary: true; leadingGlyph: "export_file"
+                        text: page.t("导出候选工程")
+                        onClicked: page.exportProject()
                     }
                 }
             }
@@ -1067,52 +1504,8 @@ Rectangle {
         }
     }
 
-    function openExtractedStyle() {
-        studio.setTuningTab(1)
-        controller.styleBoard.addBoardSelection()
-    }
-    UiDialog {
-        id: checks
-        objectName: "tuningIssuesDialog"
-        theme: page.theme
-        title: page.t("检查音符与编辑问题")
-        width: Math.min(560, page.width - 32)
-        footer: Item {
-            implicitHeight: 50
-            Button {
-                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                anchors.rightMargin: 12
-                text: page.t("关闭")
-                onClicked: checks.close()
-            }
-        }
-        contentItem: ColumnLayout {
-            spacing: 7
-            Caption {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: !page.issues.length ? page.t("当前轨道没有发现问题。") : page.t("点击一项可定位到对应音符。")
-            }
-            ListView {
-                objectName: "tuningIssuesList"
-                visible: page.issues.length > 0
-                Layout.fillWidth: true; Layout.preferredHeight: Math.min(350, contentHeight)
-                model: page.issues; clip: true
-                delegate: Tool {
-                    required property var modelData
-                    objectName: "tuningIssueRow"
-                    width: ListView.view.width; leftAligned: true
-                    text: [(modelData.lyric || page.t("无歌词音符")), modelData.reason].filter(Boolean).join(" · ")
-                    onClicked: { page.focusNote(modelData); checks.close() }
-                }
-                ScrollBar.vertical: ScrollBar {}
-            }
-            Caption {
-                visible: page.issuesTruncated
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: page.t("还有更多问题。处理当前清单后可重新检查。")
-            }
-        }
-    }
+    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.studio }
+
     UiDialog {
         id: draftDialog
         objectName: "tuningDraftReviewDialog"
@@ -1153,9 +1546,11 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: roll.activeFocus; onActivated: page.tool("note") }
     Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: roll.activeFocus; onActivated: page.tool("draw") }
     Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
-    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.view.selectedRegion; onActivated: page.controller.removeSelectedRegion() }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canUndoRegions; onActivated: page.controller.undoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
+    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.selection.regionId; onActivated: page.controller.removeSelectedRegion() }
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {
         id: projectPicker

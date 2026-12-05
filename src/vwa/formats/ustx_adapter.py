@@ -94,6 +94,14 @@ BLICK = QUARTER // RESOLUTION
 VERSIONS = frozenset(f'0.{minor}' for minor in range(6, 11))
 STYLE_ONLY = 'USTX 支持「保留原表现」下的响度和音高偏差风格编辑。'
 CHANNELS = {'dyn': ('loudness', 10, -240, 120), 'pitd': ('pitchDelta', 1, -1200, 1200)}
+REFERENCE_CURVES = {
+    'tenc': ('tension', 100, -100, 100),
+    'brec': ('breathiness', 100, -100, 100),
+    'voic': ('voicing', 100, 0, 100),
+    'ene': ('energy', 10, -100, 100),
+    'velc': ('velocity', 1, 0, 200),
+}
+CURVE_NEUTRALS = {'voic': 100, 'velc': 100}
 MAX_SAMPLES = 750_000
 MAX_POINTS = 250_000
 
@@ -247,6 +255,12 @@ USTX_BRIDGE_BREATH = ('Asp', 'AP')
 USTX_BRIDGE_SILENCE = ('R', 'SP')
 
 
+def score_note(onset, duration, pitch, lyric):
+    return {'position': onset, 'duration': duration, 'tone': pitch, 'lyric': lyric,
+            'pitch': {'data': [{'x': x, 'y': 0, 'shape': 'io'} for x in (-40, 40)], 'snap_first': True},
+            'vibrato': dict.fromkeys(('length', 'period', 'depth', 'in', 'out', 'shift', 'drift', 'vol_link'), 0)}
+
+
 def bridge_note_inventory(data):
     """Written notes partitioned into ordinary musical events and named controls."""
     from collections import Counter
@@ -350,14 +364,16 @@ def selected_indices(data, options, *, layout=None):
 
 def _native_curve(data, part, abbr, *, limits=None):
     """Return the exact curve and index, or preserve a custom/invalid channel."""
-    low, high = limits if limits is not None else CHANNELS[abbr][2:]
+    spec = (CHANNELS | REFERENCE_CURVES)[abbr] if limits is None else None
+    low, high = limits if limits is not None else spec[2:]
+    neutral = CURVE_NEUTRALS.get(abbr, 0)
     expressions = data.get('expressions', {})
     if not isinstance(expressions, dict):
         return None, None, 'ustx_custom_expression_preserved'
     descriptor = expressions.get(abbr)
     if abbr in expressions and (not isinstance(descriptor, dict)
             or descriptor.get('abbr') != abbr or descriptor.get('type') != 'Curve'
-            or (descriptor.get('min'), descriptor.get('max'), descriptor.get('default_value')) != (low, high, 0)):
+            or (descriptor.get('min'), descriptor.get('max'), descriptor.get('default_value')) != (low, high, neutral)):
         return None, None, 'ustx_custom_expression_preserved'
     curves = part.get('curves', [])
     if not isinstance(curves, list) or any(not isinstance(c, dict) for c in curves):
@@ -377,10 +393,19 @@ def _native_curve(data, part, abbr, *, limits=None):
     return index, curve, ''
 
 
-def _native_samples(grid, xs, ys):
+def declare_reference_curve(data, abbr):
+    if abbr in REFERENCE_CURVES:
+        name, _, low, high = REFERENCE_CURVES[abbr]
+        data.setdefault('expressions', {}).setdefault(abbr, {
+            'name': f'{name} (curve)', 'abbr': abbr, 'type': 'Curve',
+            'min': low, 'max': high, 'default_value': CURVE_NEUTRALS.get(abbr, 0), 'is_flag': False,
+        })
+
+
+def _native_samples(grid, xs, ys, neutral=0):
     import numpy as np
 
-    result = np.zeros(len(grid), dtype=np.int64)
+    result = np.full(len(grid), neutral, dtype=np.int64)
     if len(xs):
         xs, ys = np.asarray(xs, dtype=np.int64), np.asarray(ys, dtype=np.int64)
         right = np.searchsorted(xs, grid, side='right')
@@ -397,7 +422,7 @@ def _add_native_delta(original, rendered, abbr, *, saturate=False):
     """Quantize once on the OpenUtau tick grid and prove equality outside the edit."""
     import numpy as np
 
-    _, multiplier, low, high = CHANNELS[abbr]
+    _, multiplier, low, high = (CHANNELS | REFERENCE_CURVES)[abbr]
     points = rendered['points']
     style_x = np.asarray(points[::2], dtype=np.float64) / BLICK
     style_y = np.asarray(points[1::2], dtype=np.float64) * multiplier
@@ -408,7 +433,7 @@ def _add_native_delta(original, rendered, abbr, *, saturate=False):
         return None, 'ustx_curve_capacity'
     grid = np.arange(lo, hi + 1, dtype=np.int64)
     # OpenUtau UCurve.Sample returns the descriptor default outside its knots.
-    base = _native_samples(grid, xs, ys)
+    base = _native_samples(grid, xs, ys, CURVE_NEUTRALS.get(abbr, 0))
     delta = np.interp(grid, style_x, style_y, left=0., right=0.)
     if abbr == 'dyn':
         delta[base == low] = 0  # The minimum is native hard mute, not -24 dB.

@@ -28,6 +28,7 @@ FORMAT_VERSION = 1
 FRAME = .01
 ENERGY_HOP = .02
 ENERGY_WINDOW = .06
+PERCEPTUAL_WINDOW = .03
 FEATURE_RATE = 8000
 
 
@@ -67,7 +68,7 @@ def _target(identity, cache):
     return folder / f'{sha[:16]}-{info.samplerate}.npz' if folder is not None else None
 
 
-def _read(target, identity):
+def _read(target, identity, keys=None):
     import numpy as np
 
     if target is None or not target.is_file():
@@ -75,7 +76,7 @@ def _read(target, identity):
     try:
         with np.load(native_path(target), allow_pickle=False) as archive:
             if (archive['format_version'].item(), archive['sha256'].item()) == (FORMAT_VERSION, identity[2]):
-                return {key: archive[key] for key in archive.files}
+                return {key: archive[key] for key in archive.files if keys is None or key in keys}
     except (OSError, ValueError, KeyError, EOFError, BadZipFile):
         pass
     return {}
@@ -168,6 +169,203 @@ def _wetness(audio):
     return round(20. * float(np.log10(max(sides, 1e-12) / max(middle, 1e-12))), 1)
 
 
+def expression_signal(audio, rate):
+    """Suppress diffuse stereo energy in memory when a centered vocal is present."""
+    import numpy as np
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import istft, stft
+
+    audio = audio - audio.mean(axis=0)
+    side_mid_db = _wetness(audio)
+    if audio.shape[1] != 2 or side_mid_db <= -14. or len(audio) < round(.04 * rate):
+        return audio, side_mid_db, False
+    mid = audio.mean(axis=1)
+    side = .5 * (audio[:, 0] - audio[:, 1])
+    mid_power, side_power = np.mean(mid ** 2), np.mean(side ** 2)
+    # A polarity reversal or a gain mismatch can also produce strong side energy.
+    if mid_power < .03 * side_power or np.mean(mid * side) ** 2 > .8 * mid_power * side_power:
+        return audio, side_mid_db, False
+    size = 2 * round(.02 * rate)
+    _, _, center = stft(mid, nperseg=size, noverlap=3 * size // 4)
+    _, _, diffuse = stft(side, nperseg=size, noverlap=3 * size // 4)
+    floor = uniform_filter1d(abs(diffuse) ** 2, 3, axis=1, mode='nearest')
+    residual = 1. - 1.5 * floor / np.maximum(abs(center) ** 2, 1e-20)
+    gain = np.sqrt(np.clip(residual, .01, 1.))
+    _, clean = istft(center * gain, nperseg=size, noverlap=3 * size // 4)
+    return clean[:len(audio), None], side_mid_db, True
+
+
+def _k_weighting(rate):
+    """BS.1770 shelf and RLB high-pass, bilinear coefficients at the input rate."""
+    shelf_k = math.tan(math.pi * 1681.974450955533 / rate)
+    shelf_q = .7071752369554196
+    high_gain = 10 ** (3.999843853973347 / 20)
+    middle_gain = high_gain ** .4996667741545416
+    shelf_norm = 1 + shelf_k / shelf_q + shelf_k ** 2
+    shelf = [(high_gain + middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
+             2 * (shelf_k ** 2 - high_gain) / shelf_norm,
+             (high_gain - middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
+             1., 2 * (shelf_k ** 2 - 1) / shelf_norm,
+             (1 - shelf_k / shelf_q + shelf_k ** 2) / shelf_norm]
+    rlb_k = math.tan(math.pi * 38.13547087602444 / rate)
+    rlb_q = .5003270373238773
+    rlb_norm = 1 + rlb_k / rlb_q + rlb_k ** 2
+    return [shelf, [1., -2., 1., 1., 2 * (rlb_k ** 2 - 1) / rlb_norm,
+                    (1 - rlb_k / rlb_q + rlb_k ** 2) / rlb_norm]]
+
+
+def perceptual_loudness_frames(path, cancel=lambda: None):
+    """Return 10 ms, K-weighted, short-window relative dynamics from a reference."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly, sosfilt
+
+    cancel()
+    audio, rate = sf.read(native_path(path), dtype='float64', always_2d=True)
+    if not len(audio) or not np.isfinite(audio).all():
+        raise ValueError('音频包含无效采样，或读取时文件发生变化。')
+    signal, side_mid_db, dereverb = expression_signal(audio, rate)
+    cancel()
+    analysis_rate = max(rate, FEATURE_RATE)
+    if analysis_rate != rate:
+        divisor = math.gcd(rate, analysis_rate)
+        signal = resample_poly(signal, analysis_rate // divisor, rate // divisor, axis=0)
+    weighted = sosfilt(_k_weighting(analysis_rate), signal, axis=0)
+    power = np.mean(weighted ** 2, axis=1)
+    centers = np.rint(np.arange(0., len(audio) / rate, FRAME) * analysis_rate).astype(int)
+    half = round(analysis_rate * PERCEPTUAL_WINDOW / 2)
+    start, end = np.maximum(0, centers - half), np.minimum(len(power), centers + half + 1)
+    energy = np.r_[0., np.cumsum(power)]
+    window_power = (energy[end] - energy[start]) / (end - start)
+    db = 10 * np.log10(np.maximum(_smooth(window_power, 2), 1e-24)) - .691
+    cancel()
+    return np.arange(len(centers)) * FRAME, db, {
+        'samplerate': rate, 'channels': audio.shape[1], 'duration_seconds': len(audio) / rate,
+        'hop_seconds': FRAME, 'window_seconds': PERCEPTUAL_WINDOW, 'weighting': 'ITU-R BS.1770 K',
+        'side_mid_db': side_mid_db, 'dereverb_bypass_applied': dereverb,
+    }
+
+
+def analyze_dry_vocal_health(audio_path, cancel=lambda: None):
+    """Summarize signal strength, periodicity, and diffuse decay evidence."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import fftconvolve, resample_poly
+    from math import gcd
+
+    cancel()
+    audio, rate = sf.read(native_path(audio_path), dtype='float32', always_2d=True)
+    if not len(audio) or not np.isfinite(audio).all():
+        raise ValueError('Invalid vocal audio')
+    _, levels, metadata = perceptual_loudness_frames(audio_path, cancel)
+    peak = float(np.percentile(levels, 95))
+    floor = float(np.percentile(levels, 10))
+    voiced = float(np.mean(levels > max(-55., peak - 30.)))
+    side_db = _wetness(audio)
+    ratio = float(10 ** (side_db / 20))
+    divisor = gcd(rate, 8000)
+    mono = resample_poly(audio.mean(axis=1), 8000 // divisor, rate // divisor)
+    frame_size, hop = 320, 160
+    periodicities, energies = [], []
+    for pos in range(0, max(0, len(mono) - frame_size + 1), hop):
+        if pos % (hop * 500) == 0:
+            cancel()
+        frame = mono[pos:pos + frame_size].astype(np.float64)
+        frame -= frame.mean()
+        energy = float(np.mean(frame * frame))
+        energies.append(energy)
+        if energy < 1e-8:
+            periodicities.append(0.)
+            continue
+        correlation = fftconvolve(frame, frame[::-1], mode='full')[frame_size - 1:]
+        lag_min, lag_max = 8, 114
+        # Normalize each lag for the shorter overlap at low fundamentals.
+        squares = np.r_[0., np.cumsum(frame * frame)]
+        lags = np.arange(lag_min, lag_max + 1)
+        norm = np.sqrt(squares[frame_size - lags] * (squares[frame_size] - squares[lags]))
+        periodicities.append(float(np.max(correlation[lags] / np.maximum(norm, 1e-12))))
+    energies = np.asarray(energies)
+    periodicities = np.asarray(periodicities)
+    active = energies > max(1e-8, float(np.max(energies, initial=0.)) * .001)
+    periodicity = float(np.median(periodicities[active])) if active.any() else 0.
+    # Decay frames are well below local peaks but remain above the noise gate.
+    if len(energies):
+        from scipy.ndimage import maximum_filter1d
+        local_peak = maximum_filter1d(energies, size=31, mode='nearest')
+        tail = active & (energies < local_peak * .12) & (local_peak > 1e-7)
+        tail_ratio = float(tail.sum() / max(1, active.sum()))
+    else:
+        tail_ratio = 0.
+    if peak < -50. or voiced < .05:
+        clarity, summary = 'weak_signal', '有效人声偏弱，建议检查分离或素材'
+    elif side_db > -10. or (tail_ratio > .35 and periodicity < .995):
+        clarity, summary = 'heavy_reverb', '混响较重，建议检查去混响处理'
+    # Natural articulation leaves some low-energy decay even in a dry recording.
+    elif side_db > -20. or (tail_ratio > .18 and periodicity < .90) or (tail_ratio > .25 and periodicity < .995):
+        clarity, summary = 'light_reverb', '轻度混响，整体可用'
+    else:
+        clarity, summary = 'clean', '干声清晰'
+    return {'clarity': clarity, 'wetness_ratio': ratio, 'voiced_ratio': voiced,
+            'periodicity': periodicity, 'tail_smear_ratio': tail_ratio,
+            'snr_like_db': max(0., peak - floor), 'dereverb_recommended': clarity == 'heavy_reverb',
+            'summary_zh': summary, 'side_mid_db': metadata['side_mid_db']}
+
+
+def expression_note_spans(intervals):
+    """Allocate at most 50 ms of lead-in and 120 ms of release around each note."""
+    ordered = sorted(enumerate(intervals), key=lambda item: item[1])
+    prior_end = 0.
+    for position, (index, (start, end)) in enumerate(ordered):
+        next_start = ordered[position + 1][1][0] if position + 1 < len(ordered) else end + .24
+        # In a shared rest the two extensions meet at a common neutral boundary.
+        previous_edge = (prior_end + start) / 2 if position else 0.
+        before = min(start, max(start - .05, previous_edge))
+        after = max(end, min(end + .12, (end + next_start) / 2))
+        yield index, before, start, end, after
+        prior_end = max(prior_end, end)
+
+
+def expression_boundaries(times, level, intervals, gate, hop, *, accepted=None):
+    """Trim extensions at the first quiet frame and return a symmetric edge taper."""
+    import numpy as np
+
+    inside = np.zeros(len(times), dtype=bool)
+    weight = np.zeros(len(times))
+    boundaries = []
+    accepted = None if accepted is None else set(accepted)
+    for _, before, start, end, after in expression_note_spans(intervals):
+        if accepted is not None and (start, end) not in accepted:
+            continue
+        left, onset, release, right = np.searchsorted(times, [before, start, end, after])
+        if onset >= release:
+            continue
+        inside[onset:release] = True
+        weight[onset:release] = 1.
+        local = level[onset:release]
+        local = local[np.isfinite(local)]
+        local_gate = max(gate, np.percentile(local, 75) - 30.) if len(local) else gate
+        lead_quiet = np.flatnonzero(~(level[left:onset] > local_gate))
+        tail = level[release:right]
+        previous = np.minimum.accumulate(np.r_[level[release - 1], tail])[:-1]
+        # End the decay when the signal falls below the floor or a new attack rises out of it.
+        tail_boundary = np.flatnonzero(~(tail > local_gate) | (tail > previous + 7.))
+        first = left + lead_quiet[-1] + 1 if len(lead_quiet) else left
+        last = release + tail_boundary[0] if len(tail_boundary) else right
+        if first < onset:
+            edge = max(before, times[first] - hop)
+            ramp = np.clip((times[first:onset] - edge) / .03, 0., 1.)
+            weight[first:onset] = np.maximum(weight[first:onset], ramp)
+            boundaries.append(edge)
+        if last > release:
+            edge = min(after, times[last - 1] + hop)
+            ramp = np.clip((edge - times[release:last]) / .03, 0., 1.)
+            weight[release:last] = np.maximum(weight[release:last], ramp)
+            boundaries.append(edge)
+        elif end < after:
+            boundaries.append(end)
+    return inside, weight, boundaries
+
+
 def _activity_boundaries(active):
     import numpy as np
 
@@ -258,17 +456,39 @@ def _model_key(model):
 def _pitch_item(target, identity, key):
     import numpy as np
 
-    data = _read(target, identity)
+    data = _read(target, identity, {'pitch_model', 'midi', 'voiced', 'step'})
     try:
-        if data['pitch_model'].item() != key:
+        model = data['pitch_model'].item()
+        if not isinstance(model, str) or not model or (key is not None and model != key):
             return None
         midi, voiced = data['midi'], np.asarray(data['voiced'], dtype=bool)
         step = float(data['step'].item())
     except (KeyError, ValueError, TypeError):
         return None
-    if midi.ndim != 1 or midi.shape != voiced.shape or not .001 <= step <= .1 or not np.isfinite(midi[voiced]).all():
+    if (midi.ndim != 1 or midi.shape != voiced.shape or midi.dtype.kind not in 'fiu'
+            or not .001 <= step <= .1 or not np.isfinite(midi[voiced]).all()):
         return None
     return PitchResult(step, midi, voiced)
+
+
+def cached_rmvpe_pitch(path, cancel=lambda: None, *, cache=None):
+    """Read the full-recording RMVPE track without starting a model or writing cache."""
+    cancel()
+    directory = Path(cache) if cache is not None else cache_directory(path)
+    if directory is None or not directory.is_dir():
+        return None
+    try:
+        identity = _identity(path, cancel)
+    except InterruptedError:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        return None
+    pitch = _pitch_item(_target(identity, directory), identity, None)
+    if (pitch is None or not math.isclose(pitch.time_step_seconds, FRAME, abs_tol=1e-6)
+            or not pitch.voiced_mask.any()
+            or abs(len(pitch.midi_pitch) * FRAME - identity[1].duration) > .1):
+        return None
+    return pitch
 
 
 def _save_pitch(target, identity, key, result, check):

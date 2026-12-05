@@ -373,7 +373,10 @@ class QuickSongWorkspace(QObject):
             bridge.restore_song_preparation(project)
         elif route == 'tuning':
             tuning = project.get('tuning', {})
-            candidates = [tuning.get('active_project_path', ''), *(project.get('preparation', {}).get('projects') or [])]
+            prepared = project.get('preparation', {}).get('projects') or []
+            preferred = sorted((path for path in prepared if isinstance(path, str)),
+                               key=lambda path: Path(path).name.casefold() != 'voices.svp')
+            candidates = [tuning.get('active_project_path', ''), *preferred]
             source = tuning_source or next(
                 (path for path in candidates if isinstance(path, str) and path and Path(path).is_file()), '',
             )

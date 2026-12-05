@@ -92,7 +92,9 @@ button:disabled{opacity:.45;cursor:not-allowed}.sp{flex:1}
   <option value="direct">GitHub 官方直连</option><option value="gitproxy">GitProxy 加速</option>
   <option value="gh-proxy">GH-Proxy 加速</option><option value="ghfast">ghfast.top 加速</option></select>
   <span class="pill" id="net_info"></span></div>
-<div class="row"><span class="lbl">新安装目录</span>
+<div class="row"><span class="lbl">安装方式</span>
+  <label class="opt"><input type="checkbox" id="in_place"> 原地覆盖升级（推荐 · 省空间，同盘秒移保留全部歌曲、设置与模型）</label></div>
+<div class="row" id="target_row"><span class="lbl">新安装目录</span>
   <input type="text" id="target_dir"><button id="btn_browse" type="button">浏览…</button></div>
 <div class="bar"><div class="fill" id="fill"></div></div>
 <div class="meta"><span id="pct">0%</span><span id="speed"></span><span id="route"></span></div>
@@ -105,15 +107,26 @@ button:disabled{opacity:.45;cursor:not-allowed}.sp{flex:1}
 const TOKEN="__TOKEN__", INIT=__INIT_JSON__, $=id=>document.getElementById(id);
 (INIT.variant==="jpn"?$("v_jpn"):$("v_full")).checked=true;
 $("source").value=INIT.source; $("target_dir").value=INIT.target_dir;
+$("in_place").checked=!!INIT.default_in_place;
+const syncInPlace=()=>{const ip=$("in_place").checked;$("target_row").hidden=ip;if(plan)renderPlan();};
+$("in_place").onchange=syncInPlace;
 $("net_info").textContent=`代理: ${INIT.proxy_mode} · ${INIT.workers} 线程`;
 const post=(p,b={})=>fetch(p,{method:"POST",headers:{"Content-Type":"application/json","X-VWA-Token":TOKEN},body:JSON.stringify(b)}).then(r=>r.json());
 $("btn_browse").onclick=async()=>{const r=await post("/api/browse");if(r.path)$("target_dir").value=r.path;};
 let plan=null;
+const renderPlan=()=>{
+  if(!plan)return;
+  const ip=$("in_place").checked;
+  $("asset").textContent=ip
+    ?(plan.variant.toUpperCase()+"，下载 "+fmt(plan.bytes)+"；原地覆盖升级仅需约 "+fmt(plan.in_place_budget)+" 临时解包空间，零拷贝保留全部歌曲与模型。")
+    :(plan.variant.toUpperCase()+"，下载 "+fmt(plan.bytes)+"；旧版保留，另预留最多 "+fmt(plan.target_budget)+" 解包及复制数据。已下载模型随迁移复用。");
+};
+syncInPlace();
 $("old_variants").hidden=INIT.modern;
 $("new_variant").hidden=!INIT.modern;
 $("btn_start").disabled=INIT.modern;
 $("btn_start").onclick=async()=>{
-  const r=await post("/api/start",{variant:INIT.modern?INIT.variant:($("v_jpn").checked?"jpn":"full"),asset_sha:plan?.sha256,source:$("source").value,target_dir:$("target_dir").value});
+  const r=await post("/api/start",{variant:INIT.modern?INIT.variant:($("v_jpn").checked?"jpn":"full"),asset_sha:plan?.sha256,source:$("source").value,target_dir:$("target_dir").value,in_place:$("in_place").checked});
   if(r.error)$("msg").textContent=r.error;
 };
 $("btn_cancel").onclick=()=>post("/api/cancel");
@@ -129,7 +142,7 @@ async function poll(){try{const s=await(await fetch("/api/status")).json();
 if(INIT.modern)post("/api/plan").then(r=>{
   if(r.error){$("asset").textContent=r.error;return;}
   plan=r;
-  $("asset").textContent=r.variant.toUpperCase()+"，下载 "+fmt(r.bytes)+"；旧版保留，另预留最多 "+fmt(r.target_budget)+" 解包及复制数据。已下载模型随迁移复用。";
+  renderPlan();
 }).catch(()=>{$("asset").textContent="无法读取官方清单，请刷新重试。";});
 poll();
 </script></body></html>"""
@@ -171,21 +184,25 @@ def create_web_server(
             state.update(done=int(done), total=int(total),
                          percent=int(min(100, (done * 100) / max(1, total))), message=msg)
 
-    def _worker(variant: str, source: str, target_dir: str, asset_sha: str | None) -> None:
+    def _worker(variant: str, source: str, target_dir: str, asset_sha: str | None, in_place: bool) -> None:
         try:
             receipt = run_migration(
                 old_root, target_version, Path(target_dir), variant=variant, source=source,
                 auto_launch=auto_launch, progress=_on_progress,
                 route_cb=lambda lbl: state.__setitem__('route', lbl),
                 check_cancel=cancel_flag.is_set, reader=reader, downloader=downloader,
-                expected_asset_sha=asset_sha,
+                expected_asset_sha=asset_sha, in_place=in_place,
             )
             with lock:
-                state.update(
-                    state='done', percent=100, speed_bps=0.0, receipt=receipt, exit_code=0,
-                    message=f'安装和数据迁移完成：{receipt["target_root"]}' + ('；已请求打开新版本。' if receipt.get('launched') else ''),
+                msg = (
+                    f'原地覆盖升级已就绪：{receipt["target_root"]}；迁移器关闭后将自动完成替换并启动新版本。'
+                    if receipt.get('deferred_swap') else
+                    f'安装和数据迁移完成：{receipt["target_root"]}' + ('；已请求打开新版本。' if receipt.get('launched') else '')
                 )
-            threading.Timer(2.0, done_event.set).start()
+                state.update(
+                    state='done', percent=100, speed_bps=0.0, receipt=receipt, exit_code=0, message=msg,
+                )
+            threading.Timer(1.2 if receipt.get('deferred_swap') else 2.0, done_event.set).start()
         except InterruptedError:
             with lock:
                 state.update(state='cancelled', speed_bps=0.0, message='已取消；已下载分片保留在缓存中，下次可断点续传。')
@@ -195,7 +212,8 @@ def create_web_server(
 
     init_payload = {
         'variant': init_variant, 'source': init_source, 'target_dir': init_target,
-        'proxy_mode': prefs['proxy_mode'], 'workers': prefs['workers'], 'bridge_mode': bridge_mode, 'modern': modern,
+        'proxy_mode': prefs['proxy_mode'], 'workers': prefs['workers'], 'bridge_mode': bridge_mode,
+        'modern': modern, 'default_in_place': modern,
     }
     html_bytes = (
         _HTML_TEMPLATE.replace('__TARGET__', target_version.removeprefix('v'))
@@ -246,10 +264,12 @@ def create_web_server(
                     op = build_opener(prefs['proxy_mode'], prefs['proxy_url'])
                     offer = fetch_portable_plan(target_version, init_variant, reader=reader, opener=op)
                     unpack_budget = MIGRATION_RULES['portable_variants'][offer['variant']]['max_uncompressed_mib'] * 1024**2
+                    in_place_budget = unpack_budget + 128 * 1024**2
                     target_budget = unpack_budget + estimate_migration_bytes(old_root) + 128 * 1024**2
                     offered_sha = offer['archive']['sha256']
                     self._send_json(200, {'variant': offer['variant'], 'bytes': offer['archive']['bytes'],
-                                          'sha256': offered_sha, 'target_budget': target_budget})
+                                          'sha256': offered_sha, 'target_budget': target_budget,
+                                          'in_place_budget': in_place_budget})
                 except (OSError, ValueError, TypeError, AttributeError):
                     self._send_json(503, {'error': '无法读取或验证官方发行清单，请刷新后重试。'})
                 return
@@ -269,7 +289,7 @@ def create_web_server(
                     target=_worker, daemon=True,
                     args=(init_variant if modern else str(body.get('variant') or init_variant),
                           str(body.get('source') or init_source), str(body.get('target_dir') or init_target),
-                          asset_sha if modern else None),
+                          asset_sha if modern else None, bool(body.get('in_place', False))),
                 ).start()
                 self._send_json(200, {'ok': True})
             elif self.path == '/api/cancel':

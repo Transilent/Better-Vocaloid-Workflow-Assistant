@@ -11,9 +11,10 @@ import json
 import math
 
 from vwa.formats.svp_adapter import GROUP_STYLE_ONLY, Layout
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
 
 VERSION = 3
-REFERENCE_CONTROLS = ("dynamics", "tension", "breathiness", "voicing")
+REFERENCE_CONTROLS = ("dynamics", "tension", "breathiness", "voicing", "falsetto")
 EXPRESSION = ("loudness", "tension", "breathiness", "voicing", "gender", "toneShift")
 DEFAULTS = {
     "expression_mode": "preserve",
@@ -23,6 +24,8 @@ DEFAULTS = {
     "reference_tension": False,
     "reference_breathiness": False,
     "reference_voicing": False,
+    "reference_falsetto": False,
+    **REFERENCE_DETAIL_DEFAULTS,
     "dynamics_strength": 0.6,
     "reference_calibration": None,
     "retained_project": None,
@@ -56,6 +59,7 @@ def settings(options):
     if unknown:
         raise ValueError("未知调音选项：" + ",".join(sorted(unknown)))
     result = {key: copy.deepcopy(options.get(key, value)) for key, value in DEFAULTS.items()}
+    result.update(reference_detail_options(options))
     mode = result["expression_mode"]
     if mode not in ("preserve", "reference", "calibrated", "retained"):
         raise ValueError("请选择有效的参数来源。")
@@ -114,7 +118,9 @@ def settings(options):
         raise ValueError("沿用工程与当前参数来源冲突。")
     if mode not in ("reference", "calibrated") and result["reference_sources"]:
         raise ValueError("当前参数来源不使用参考音频。")
-    if mode == "reference" and not has_reference:
+    if mode == "reference" and not (has_reference or any(
+        result[key] for key in REFERENCE_DETAIL_DEFAULTS if key.startswith("reference_")
+    )):
         raise ValueError("请至少选择一种参考演唱参数。")
     if mode == "calibrated" and not result["reference_calibration"]:
         raise ValueError("请选择当前乐谱对应的声库校准配置。")

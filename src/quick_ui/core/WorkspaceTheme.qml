@@ -106,6 +106,11 @@ QtObject {
     readonly property color success: dark ? "#4fd195" : "#15804f"
     readonly property color error: dark ? "#f87171" : "#c92a3b"
     readonly property color warning: dark ? "#f5b841" : "#b86509"
+    readonly property color warningFill: dark ? "#f5b841" : "#f5c43d"
+    readonly property color warningHover: dark ? "#f8c75e" : "#ebb524"
+    readonly property color warningPressed: dark ? "#dfa12a" : "#d9a216"
+    readonly property color warningInk: "#1d1404"
+    readonly property color warningGlow: dark ? Qt.rgba(0.96, 0.72, 0.25, 0.26) : Qt.rgba(0.92, 0.68, 0.12, 0.24)
     readonly property color attention: warning
     readonly property color muteTone: warning
     readonly property color soloTone: dark ? "#f7d44c" : "#c48b06"

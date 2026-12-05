@@ -223,10 +223,10 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-queue-") as 
     assert q.remove(e1["id"]) is True
     assert q.list_items() == []
 
-# 4. Dual-layer GPU-composited Canvas verification
+# 4. Dual-layer GPU-composited Canvas / native SceneGraph verification
 pitch_qml = (APP / "src/quick_ui/ChorusPitchLane.qml").read_text(encoding="utf-8")
-assert "Canvas.FramebufferObject" in pitch_qml and "id: marqueeOverlay" in pitch_qml and "id: splitHoverLine" in pitch_qml
+assert "schedulePlotPaint" in pitch_qml and "id: marqueeOverlay" in pitch_qml and "id: splitHoverLine" in pitch_qml
 tuning_qml = (APP / "src/quick_ui/TuningTimeline.qml").read_text(encoding="utf-8")
-assert "Canvas.FramebufferObject" in tuning_qml and "id: tuningMarqueeOverlay" in tuning_qml
+assert "TuningScorePaintItem" in tuning_qml and "id: tuningMarqueeOverlay" in tuning_qml
 
 print("PASS: Tier 3 M1-M5 (full UX infra, WASAPI recovery, 60fps Canvas, mirror racing, prep queue)")

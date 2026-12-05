@@ -200,8 +200,13 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     def is_cancelled():
         return cancellation_requested(job)
 
-    from vwa.formats.music_timing import effective_bpm, install_midi_tempo
-    tempo = effective_bpm(request)
+    from vwa.formats.music_timing import install_midi_tempo, resolve_tempo
+    try:
+        separation = json.loads((job / 'separation-report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        separation = {}
+    tempo_analysis = resolve_tempo(request, estimated=separation.get('tempo_analysis'))
+    tempo = tempo_analysis['effective_bpm']
     install_midi_tempo(tempo)
     mode = lyric_output_mode(request, value)
     t0, nsteps = value("t0", 0.0), request.get("midi_steps", value("nsteps", 8))
@@ -304,9 +309,24 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
     alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None
     quality_path = pending / (voice + '.quality.json')
+    quality = json.loads(quality_path.read_text(encoding='utf-8')) if quality_path.is_file() else {}
+    from vwa.analysis.transcription_quality import build_transcription_review_items
+    from vwa.analysis.pitch_accuracy import load_pitch
+    from vwa.formats.midi_io import review_midi_notes, write_review_csv
+    pitch_path = pending / (voice + '.pitch.npz')
+    review = build_transcription_review_items(
+        review_midi_notes(pending / (voice + '.mid')), voice=voice,
+        pitch_result=load_pitch(pitch_path) if pitch_path.is_file() else None,
+        aligned_phonemes=quality.get('aligned_phonemes'),
+        coverage_gaps=quality.get('aligned_coverage'),
+        pitch_spike_hints=quality.get('pitch_spike_hints'),
+        reference_lyrics=reference_lyrics, quality_report=quality,
+        audio_path=cfg.audio_path)
+    report['review_items'] = review['items']
+    report['review_summary'] = review['summary']
+    report.update({name: quality[name] for name in ('aligned_phonemes', 'unvoiced_phonemes') if name in quality})
     if language == 'en':
         word_events = report['word_events']
-        quality = json.loads(quality_path.read_text(encoding='utf-8')) if quality_path.is_file() else {}
         english = quality.get('english_alignment', {})
         fallback = english.get('fallback', [])
         pitch_only = max(len(fallback), sum(warnings))
@@ -352,11 +372,15 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         'cache_schema': 6,
         "silent_input": empty_voice_reason == 'below_silence_threshold',
         "empty_voice_reason": empty_voice_reason,
-        "tempo": tempo, "tempo_source": "manual" if request.get('bpm') is not None else "time_reference",
+        "tempo": tempo, "tempo_source": tempo_analysis['tempo_source'],
+        'tempo_analysis': tempo_analysis,
+        'dry_vocal_health': separation.get('dry_vocal_health'),
         "quantization": "disabled",
         "note": "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。",
     })
     atomic_json(out / "report.json", report)
+    if voice == 'vocals':
+        write_review_csv(out / '需要核对的音符.csv', report['review_items'])
     from vwa.state.task_contract import index_voice
     index_voice(job, voice, replace=True)
     print(f"MIDI 验证通过：{report['notes']} 个音符，{report['lyrics_events']} 个歌词事件。", flush=True)

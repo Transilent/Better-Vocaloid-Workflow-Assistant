@@ -10,7 +10,7 @@ Covers all 7 user-reported issues with real Qt mouse gestures and real audio/pro
 4. Style Workshop non-looping batch reference dialog + full-song (>128 notes) automatic
    phrase window selection + batch import (`addBoardReferences`).
 5. Style Workshop live baseline vs adjusted demonstration curves (`baseline` + `features` + `hasSources`).
-6. Preparation workflow format expansion (all 12 formats including mid/vpr/ufdata/svp/ustx)
+6. Preparation workflow format expansion (including mid/vpr/acep/ufdata/svp/ustx)
    and safe Core-mode default separator fallback + real-material end-to-end dry-vocal job creation.
 7. Relaxed source-file line ceiling in architecture guards (keeps structural guards intact).
 """
@@ -71,7 +71,7 @@ class Beta1PureBackendTests(unittest.TestCase):
     def tearDown(self):
         vwa_io.safe_rmtree(self._tmp)
 
-    def test_preparation_accepts_all_12_project_formats(self):
+    def test_preparation_accepts_all_project_formats(self):
         draft = prep_cmd.PreparationDraft()
         for fmt in PROJECT_FORMATS:
             draft = draft.with_export_format('project_formats', fmt, True)
@@ -202,16 +202,24 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
     def setUpClass(cls):
         from PySide6.QtGui import QGuiApplication
         cls._app = QGuiApplication.instance() or QGuiApplication([])
-        cls._keep_refs = None
 
     @classmethod
     def tearDownClass(cls):
-        if cls._keep_refs is not None:
-            engine, window, owner, modes = cls._keep_refs
-            cls._keep_refs = None
+        cls._app.processEvents()
+
+    def _close_workspace(self, engine, window, owner, modes):
+        import gc
+        from PySide6.QtTest import QTest
+        if window is not None:
+            window.close()
+        if modes is not None:
             modes.close()
+        if owner is not None:
             owner.close()
-            del window, engine, owner, modes
+        QTest.qWait(60)
+        self._app.processEvents()
+        del window, engine, owner, modes
+        gc.collect()
 
     def setUp(self):
         self._tmp = Path(tempfile.mkdtemp(prefix='vwa-beta1-ui-')).resolve()
@@ -297,38 +305,71 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 tick_until(lambda: owner.tuning.project is not None and not owner.tuning.worker.kind
                            and Path(owner.tuning.view['source']) == source)
 
-            def click_reference():
+            def click_mode(index):
                 tick_until(lambda: (item := self._find(window, 'tuningStudioModeSegment')) is not None
                            and item.isVisible() and item.width() > 100)
                 segment = self._find(window, 'tuningStudioModeSegment')
-                point = segment.mapToScene(QPointF(segment.width() * 5 / 6, segment.height() / 2)).toPoint()
+                point = segment.mapToScene(QPointF(segment.width() * (index + .5) / 2, segment.height() / 2)).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
                 QTest.qWait(80)
 
             ustx = write_source(self._tmp, project())
             before = ustx.read_bytes()
             open_score(ustx)
-            click_reference()
-            self.assertEqual(owner.tuning.studioModeKey, 'reference')
+            initial_mode = owner.tuning.studioModeKey
+            self.assertEqual(owner.tuning.studioPanelMode, 'style')
+            self.assertIsNone(self._find(window, 'tuningReference'))
+            self.assertTrue(self._find(window, 'tuningStyleCombo').isVisible())
+            click_mode(0)
+            self.assertEqual(owner.tuning.studioPanelMode, 'reference')
+            self.assertEqual(owner.tuning.studioModeKey, initial_mode)
+            self.assertFalse(self._find(window, 'tuningStyleCombo').isVisible())
+            self.assertTrue(self._find(window, 'tuningChooseReference').isVisible())
             reference = self._tmp / 'voice.wav'
             import wave
             with wave.open(str(reference), 'wb') as out:
                 out.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
                 out.writeframes(b'\\x00\\x00' * 8000)
+            url = QUrl.fromLocalFile(str(reference))
+            self.assertTrue(owner.tuning.canDropStudioReference([url]))
+            self.assertFalse(owner.tuning.canDropStudioReference([QUrl.fromLocalFile(str(ustx))]))
             with patch.object(owner.tuning, '_measure_reference'):
-                owner.tuning.setStudioReference(QUrl.fromLocalFile(str(reference)))
+                owner.tuning.setStudioReference(url)
+            self.assertEqual(self._find(window, 'tuningReferenceFilename').property('text'), 'voice.wav')
+            for name in ('tuningReplaceReference', 'tuningClearReference', 'tuningPreparedStyle'):
+                control = self._find(window, name)
+                self.assertTrue(control.isVisible(), name)
+                inspector = self._find(window, 'tuningInspectorPanel')
+                self.assertGreaterEqual(control.mapToScene(QPointF()).x(), inspector.mapToScene(QPointF()).x())
             options = owner.tuning._studio_options()
             owner.tuning.project.validate_source(options, options['track_indices'])
             self.assertTrue(options['reference_dynamics'])
-            self.assertFalse(options['reference_tension'])
-            self.assertFalse(options['reference_breathiness'])
+            self.assertTrue(options['reference_tension'])
+            self.assertTrue(options['reference_breathiness'])
+            self.assertTrue(options['reference_voicing'])
+            details = self._find(window, 'tuningReferenceDetails')
+            self.assertFalse(details.property('expanded'))
+            details.setProperty('expanded', True)
+            self.assertTrue(self._find(window, 'tuningPhonemeTiming').isVisible())
+            self.assertFalse(self._find(window, 'tuningMouthOpening').isVisible())
+            self.assertFalse(self._find(window, 'tuningAutoBreath').isVisible())
+            self.assertFalse(self._find(window, 'tuningFalsetto').isVisible())
             self.assertEqual(ustx.read_bytes(), before)
+            self._find(window, 'tuningToggleReferenceEffect').clicked.emit()
+            self.assertEqual(owner.tuning.studioModeKey, initial_mode)
+            self.assertEqual(owner.tuning.studioReference, str(reference))
+            click_mode(1)
+            self.assertTrue(self._find(window, 'tuningTechniqueCombo').isVisible())
+            self.assertTrue(self._find(window, 'tuningOpenStyleWorkshop').isVisible())
+            click_mode(0)
+            self._find(window, 'tuningClearReference').clicked.emit()
+            self.assertFalse(owner.tuning.studioReference)
 
             import json
             ufdata = self._tmp / 'reference-unsupported.ufdata'
             ufdata.write_text(json.dumps(uf_score()), encoding='utf8')
             open_score(ufdata)
-            click_reference()
+            click_mode(0)
             self.assertNotEqual(owner.tuning.studioModeKey, 'reference')
             self.assertNotEqual(owner.tuning.state, 'failed', 'Unsupported reference is a capability limit')
             reason = self._find(window, 'tuningReferenceUnavailable')
@@ -339,18 +380,190 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertFalse(owner.tuning.studioReference)
             self.assertNotEqual(owner.tuning.studioModeKey, 'reference')
         finally:
-            window.close()
-            modes.close()
-            owner.close()
+            self._close_workspace(engine, window, owner, modes)
 
-    def test_full_workspace_slider_drag_eq_spectrum_delivery_and_style_workshop(self):
+    def test_stage_a2_prepared_reference_pages_offscreen(self):
+        from copy import deepcopy
+        import json
+        from PySide6.QtCore import QPointF, Qt, QUrl, qInstallMessageHandler
+        from PySide6.QtTest import QTest
+        from tests.test_ace_tuning import ace_score, wrap_ace
+        from tests.test_tuning_workflow import project, write_job, write_svp
+        from vwa.app import component_operations
+        from vwa.app.common import file_hash
+        from vwa.tuning import tuning_workflow
+        from vwa.ui.quick_app import create_workspace
+
+        warnings = []
+        handler = qInstallMessageHandler(lambda _level, _context, message:
+                                         warnings.append(message) if '.qml:' in message else None)
+        window = None
+        try:
+            engine, window, owner, modes = create_workspace(self._app, root=APP, viewport=(1440, 900), scale=100)
+            def wait_for(predicate):
+                deadline = monotonic() + 10
+                while monotonic() < deadline:
+                    self._app.processEvents()
+                    if result := predicate():
+                        return result
+                    sleep(.01)
+                self.fail('The requested Quick state did not settle.')
+
+            def item(name):
+                return wait_for(lambda: (control if (control := self._find(window, name)) is not None
+                                         and control.isVisible() else None))
+
+            def click_segment(name, index):
+                control = item(name)
+                point = control.mapToScene(QPointF(control.width() * (index + .5) / 3, control.height() / 2))
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+                QTest.qWait(50)
+
+            owner.resetPreparationOptions()
+            owner.navigate('processing', skip_song_apply=True)
+            tier = item('preparationExpressionTier')
+            self.assertEqual(tier.property('currentIndex'), 1)
+            advanced = item('preparationAdvancedOptions')
+            self.assertFalse(advanced.property('expanded'))
+            self.assertFalse(self._find(window, 'preparationStabilizePitch').isVisible())
+            advanced.setProperty('expanded', True)
+            intonation = item('preparationStabilizePitch')
+            self.assertTrue(intonation.property('checked'))
+            click_segment('preparationExpressionTier', 0)
+            self.assertFalse(owner.state.draft.view['export_pitch'])
+            self.assertFalse(intonation.isEnabled())
+            click_segment('preparationExpressionTier', 2)
+            slider = item('preparationReferenceStrength')
+            self.assertAlmostEqual(slider.property('value'), .6)
+            self.assertEqual(owner.state.draft.view['expression_tier'], 'full_reference')
+            owner.setPreparationField('dynamics_strength', .8)
+            self.assertAlmostEqual(slider.property('value'), .8)
+            self.assertTrue(intonation.isEnabled())
+            for name in ('preparationPhonemeTiming', 'preparationMouthOpening', 'preparationAutoBreath'):
+                self.assertFalse(item(name).property('checked'))
+            owner.setPreparationField('reference_phoneme_timing', True)
+            self.assertTrue(item('preparationPhonemeTiming').property('checked'))
+            advanced.setProperty('expanded', False)
+            self.assertFalse(intonation.isVisible())
+
+            with patch.object(owner, 'refresh'), patch.object(component_operations.expression_component, 'status',
+                                                             return_value={'ready': False}):
+                row = component_operations._expression_row()
+                owner.state.set_catalog(owner.state.runtime, [row])
+                owner._update_rows()
+                self.assertIn('expression', owner.componentTaskPlan['missingIds'])
+                owner.navigate('components')
+                owner.selectComponent('expression')
+                self.assertTrue(item('componentInstall').isEnabled())
+                uninstall = self._find(window, 'componentUninstall')
+                self.assertTrue(uninstall is None or not uninstall.isVisible())
+
+            job = self._tmp / 'prepared'
+            data = project()
+            data['tracks'].pop()
+            source = write_job(job, data)
+            clean = project()
+            clean['tracks'].pop()
+            clean['tracks'][0]['mainGroup']['parameters'] = {}
+            base = write_svp(job / 'exports/base/voices.svp', clean)
+            voice = job / 'audio/lead.wav'
+            import wave
+            with wave.open(str(voice), 'wb') as stream:
+                stream.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                stream.writeframes(bytes(32000))
+            (job / 'exports/report.json').write_text(json.dumps({'reference_handoff': {
+                'expression_tier': 'full_reference', 'dynamics_strength': .6,
+                'feature_cache_dir': 'temp/reference-features', 'base_outputs': {'svp': 'exports/base/voices.svp'},
+                'tracks': [{'track_index': 0, 'voice': 'lead', 'audio_path': 'audio/lead.wav',
+                            'applied_controls': ['loudness', 'tension']}],
+            }}), encoding='utf-8')
+            (job / 'exports/receipts.json').write_text(json.dumps({
+                'exports/voices.svp': {'sha256': file_hash(source), 'base_output': 'exports/base/voices.svp'},
+                'exports/base/voices.svp': {'sha256': file_hash(base), 'kind': 'clean_base'},
+            }), encoding='utf-8')
+            owner.navigate('tuning', skip_song_apply=True)
+            owner.setTuningTab(0)
+            with patch.object(owner.tuning, '_measure_reference'), patch.object(owner.tuning, '_schedule_studio_curves'):
+                owner.tuning.load_song_project(str(source), job)
+                wait_for(lambda: owner.tuning.studioReference == str(voice) and not owner.tuning.worker.kind)
+                self.assertEqual(owner.tuning.studioModeKey, 'preserve')
+                self.assertEqual(owner.tuning.studioPanelMode, 'reference')
+                self.assertTrue(owner.tuning.studioPreparedReferenceRetained)
+                self.assertTrue(owner.tuning.studioReferenceFromPreparation)
+                self.assertEqual(item('tuningReferenceFilename').property('text'), 'lead.wav')
+                details = item('tuningReferenceDetails')
+                self.assertFalse(details.property('expanded'))
+                self.assertFalse(self._find(window, 'tuningStabilizePitch').isVisible())
+                details.setProperty('expanded', True)
+                self.assertTrue(item('tuningStabilizePitch').property('checked'))
+                for name in ('tuningPhonemeTiming', 'tuningMouthOpening', 'tuningAutoBreath'):
+                    self.assertFalse(item(name).property('checked'))
+                self.assertFalse(self._find(window, 'tuningFalsetto').isVisible())
+                details.setProperty('expanded', False)
+                original = tuning_workflow.read_source(source)
+                self.assertIs(tuning_workflow.reference_snapshot(original, owner.tuning._studio_options(),
+                                                                 owner.tuning._prepared_reference), original)
+                item('tuningReferenceAmount_loudness').setProperty('value', .8)
+                item('tuningReferenceAmount_loudness').moved.emit()
+                options = owner.tuning._studio_options()
+                self.assertEqual(options['expression_mode'], 'reference')
+                self.assertEqual(options['dynamics_strength'], .8)
+                self.assertEqual(options['reference_sources'], [{'track_index': 0, 'voice': 'lead', 'path': str(voice)}])
+                self.assertTrue(all(options['reference_' + name] for name in
+                                    ('dynamics', 'tension', 'breathiness', 'voicing')))
+                owner.tuning.setStudioReferenceDetail('reference_mouth_opening', True)
+                self.assertTrue(owner.tuning._studio_options()['reference_mouth_opening'])
+                remap = tuning_workflow.reference_snapshot(original, options, owner.tuning._prepared_reference)
+                for channel in ('loudness', 'tension'):
+                    self.assertNotIn(channel, remap.data['tracks'][0]['mainGroup']['parameters'])
+                self.assertEqual(tuning_workflow.read_source(source).sha256, original.sha256)
+                owner.tuning.setStudioReferenceAmount('voicing', .35)
+                self.assertEqual(owner.tuning.studioAmounts['voicing'], .35)
+                output = deepcopy(remap.data)
+                output['tracks'][0]['mainGroup']['parameters']['voicing'] = {'points': [0, -.1, 100, -.2]}
+                blended = tuning_workflow.blend_studio_expression(remap.data, output, 'svp', {'voicing': .5})
+                self.assertEqual(blended['tracks'][0]['mainGroup']['parameters']['voicing']['points'],
+                                 [0, -.05, 100, -.1])
+                item('tuningResetReferenceAmounts').clicked.emit()
+                self.assertEqual(owner.tuning.studioAmounts['voicing'], 1.)
+                owner.tuning.setStudioReference(QUrl())
+                self.assertEqual(owner.tuning.studioReference, '')
+                self.assertEqual(owner.tuning.studioModeKey, 'preserve')
+                item('tuningUsePreparedVocal').clicked.emit()
+                self.assertEqual(owner.tuning.studioReference, str(voice))
+                try:
+                    acep_bytes = wrap_ace(ace_score())
+                except ModuleNotFoundError:
+                    acep_bytes = None
+                if acep_bytes is not None:
+                    acep = self._tmp / 'advanced.acep'
+                    acep.write_bytes(acep_bytes)
+                    owner.tuning.chooseProject(QUrl.fromLocalFile(str(acep)))
+                    wait_for(lambda: owner.tuning.view['source'] == str(acep) and not owner.tuning.worker.kind)
+                    owner.tuning.setStudioPanelMode('reference')
+                    details = item('tuningReferenceDetails')
+                    details.setProperty('expanded', True)
+                    self.assertTrue(item('tuningFalsetto').isVisible())
+                    self.assertFalse(self._find(window, 'tuningPhonemeTiming').isVisible())
+                    owner.tuning.setStudioReference(QUrl.fromLocalFile(str(voice)))
+                    self.assertTrue(item('tuningFalsetto').property('checked'))
+                    owner.tuning.setStudioReferenceDetail('reference_falsetto', False)
+                    self.assertFalse(item('tuningFalsetto').property('checked'))
+            self.assertEqual(warnings, [])
+        finally:
+            qInstallMessageHandler(handler)
+            if window is not None:
+                self._close_workspace(engine, window, owner, modes)
+
+    # Keep the QTest drag + QQuickPopup multi-route test last so Qt 6 offscreen popup delivery
+    # teardown never races a subsequent QQuickWindow in the same QGuiApplication process.
+    def test_workspace_slider_drag_eq_spectrum_delivery_and_style_workshop(self):
         from PySide6.QtCore import QUrl
         from vwa.formats.ustx_tuning import encode
         from vwa.ui.quick_app import create_workspace
 
         engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
-        type(self)._keep_refs = (engine, window, owner, modes)
-        if True:
+        try:
             # 1. Mixdown: real continuous drag on track volume & pan sliders + binding preserved on track reset
             owner.navigate('audio_mixdown')
             for _ in range(8):
@@ -481,9 +694,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertGreater(weight_trace[-1], weight_trace[0], f'Weight did not increase across drag: {weight_trace}')
 
             # Drag Style Workshop onset feature slider continuously and verify baseline stays distinct from features
-            onset_card = self._find(window, 'styleFeature_onset')
-            self.assertIsNotNone(onset_card)
-            onset_slider = next((c for c in self._iter_items(onset_card) if c.property('field') == 'onset'), None)
+            onset_slider = self._find(window, 'styleFeature_onset')
             self.assertIsNotNone(onset_slider)
             onset_trace = self._drag_slider(window, onset_slider, steps=6)
             self.assertGreaterEqual(len(set(onset_trace)), 4, f'Onset feature slider did not drag continuously: {onset_trace}')
@@ -610,8 +821,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self._app.processEvents()
 
             # 7. Tuning always-editable + continuous parameter curves:
-            #    Automatic tuning modes are [关闭, 风格与唱腔, 参考模仿]; staying in reference mode
-            #    STILL allows direct pitch drawing and lyric/note edits without any lockout!
+            # Reference imitation keeps pitch drawing and score editing available.
             owner.setTuningTab(0)
             owner.tuning.chooseProject(QUrl.fromLocalFile(str(p1)))
             deadline = monotonic() + 10
@@ -625,7 +835,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertIsNotNone(seg)
             labels = seg.property('labels')
             labels = labels.toVariant() if hasattr(labels, 'toVariant') else list(labels)
-            self.assertEqual(labels, ['关闭', '风格与唱腔', '参考模仿'], f'Unexpected tuning mode labels: {labels}')
+            self.assertEqual(labels, ['照原唱模仿', '套用风格'])
             owner.tuning.setStudioModeKey('reference')
             self._app.processEvents()
             self.assertEqual(owner.tuning.studioModeKey, 'reference')
@@ -654,6 +864,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertIsNotNone(self._find(window, 'tuningTechniqueCombo'))
             self.assertTrue(owner.tuning.applyStyleToSong(), f'applyStyleToSong failed: {owner.tuning.message}')
             self.assertEqual(len(owner.tuning.regions), 1)
+            layered = owner.tuning._studio_options()['style_regions'][0]
+            self.assertEqual((layered['preset'], layered['technique']), ('sad', 'chinese_opera'))
             self.assertFalse(owner.tuning.view['selectedRegion'])
             owner.tuning.setBrushValue('', 'technique', 'none')
             self.assertTrue(owner.tuning.applyStyleToSong())
@@ -704,6 +916,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             owner.support.dismissPendingBanner()
             self._app.processEvents()
             self.assertFalse(bool(banner.property('visible')), 'Dismissing pending update banner should hide it')
+        finally:
+            self._close_workspace(engine, window, owner, modes)
 
 
 if __name__ == '__main__':

@@ -23,12 +23,14 @@ namespace VwaOnlineInstaller
             string manifestBase = "";
             string variant = "full";
             string targetDir = WindowsIntegration.DefaultInstallDir();
+            bool explicitTargetDir = false;
             string route = "auto";
             string proxyMode = "system";
             string proxyUrl = "";
             int workers = 4;
             int chunkBytes = 16 * 1024 * 1024;
             long parallelMin = 8 * 1024 * 1024;
+            int waitPid = 0;
             bool headless = false;
             bool noShortcuts = false;
             bool noLaunch = false;
@@ -59,7 +61,8 @@ namespace VwaOnlineInstaller
                 else if (a == "--version" && i + 1 < args.Length) pinnedVersion = args[++i];
                 else if (a == "--manifest-base" && i + 1 < args.Length) manifestBase = args[++i];
                 else if (a == "--variant" && i + 1 < args.Length) variant = args[++i].ToLowerInvariant();
-                else if (a == "--target-dir" && i + 1 < args.Length) targetDir = args[++i];
+                else if (a == "--target-dir" && i + 1 < args.Length) { targetDir = args[++i]; explicitTargetDir = true; }
+                else if (a == "--wait-pid" && i + 1 < args.Length) int.TryParse(args[++i], out waitPid);
                 else if (a == "--route" && i + 1 < args.Length) route = args[++i].ToLowerInvariant();
                 else if (a == "--proxy-mode" && i + 1 < args.Length) proxyMode = args[++i].ToLowerInvariant();
                 else if (a == "--proxy-url" && i + 1 < args.Length) proxyUrl = args[++i];
@@ -70,6 +73,7 @@ namespace VwaOnlineInstaller
                 else if (a == "--source" && i + 1 < args.Length) migSource = args[++i];
                 else if (a == "--target" && i + 1 < args.Length) migTarget = args[++i];
                 else if (a == "--mode" && i + 1 < args.Length) migMode = args[++i].ToLowerInvariant();
+                else if (a == "--cleanup-old-app") migOpts.CleanupOldApp = true;
                 else if (a == "--skip-config") migOpts.IncludeConfig = false;
                 else if (a == "--skip-jobs") migOpts.IncludeJobs = false;
                 else if (a == "--skip-presets") migOpts.IncludePresets = false;
@@ -79,6 +83,8 @@ namespace VwaOnlineInstaller
                 else if (a == "--skip-models") migOpts.IncludeBaseModels = false;
                 else if (a == "--skip-qwen") migOpts.IncludeQwen = false;
             }
+
+            if (waitPid > 0) WaitForProcessExit(waitPid, 20000);
 
             bool isMigrateAction = (action == "migrate") || (string.IsNullOrEmpty(action) && !string.IsNullOrEmpty(migSource));
 
@@ -105,7 +111,8 @@ namespace VwaOnlineInstaller
                 initialTab = isMigrateAction ? "migrate" : "install";
 
             var app = new Application();
-            var win = new InstallerWindow(pinnedVersion, manifestBase, initialTab, migSource, migTarget);
+            var win = new InstallerWindow(pinnedVersion, manifestBase, initialTab, migSource, migTarget,
+                explicitTargetDir ? targetDir : "");
             if (themeArg == "light") win.SetThemeDark(false);
             if (smokeUi || !string.IsNullOrEmpty(capturePng))
             {
@@ -118,6 +125,18 @@ namespace VwaOnlineInstaller
             }
             app.Run(win);
             return 0;
+        }
+
+        private static void WaitForProcessExit(int pid, int timeoutMs)
+        {
+            try
+            {
+                using (var proc = System.Diagnostics.Process.GetProcessById(pid))
+                {
+                    if (!proc.HasExited) proc.WaitForExit(timeoutMs);
+                }
+            }
+            catch (Exception) { }
         }
 
         private static int RunHeadlessMigration(MigrationOptions opts, bool launch)

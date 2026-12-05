@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as
     assert signature == common.midi_signature(job, dict(changed, project_formats=['svp']), 'lead')
     assert signature == common.midi_signature(job, dict(changed, reference_dynamics=True, dynamics_strength=.3), 'lead')
     assert signature == common.midi_signature(job, dict(changed, tools=dict(changed['tools'], theme='dark', download_workers=8)), 'lead')
-    for edit in ({'lyrics': '改变歌词'}, {'language': 'ja'}, {'midi_steps': 32}, {'zh_lyric_mode': 'pinyin'}, {'export_pitch': True}):
+    for edit in ({'lyrics': '改变歌词'}, {'language': 'ja'}, {'midi_steps': 32}, {'zh_lyric_mode': 'pinyin'}, {'export_pitch': not bool(changed.get('export_pitch'))}):
         assert signature != common.midi_signature(job, dict(changed, **edit), 'lead'), edit
     # MIDI-only v2 still verifies f0. Its sidecar is checked and participates in
     # backing deduplication even when no editor curve is requested.

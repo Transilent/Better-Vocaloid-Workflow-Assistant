@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
+import Vwa.AudioGraphs 1.0
 import "core"
 
 CoreTimelineCanvas {
@@ -40,11 +42,20 @@ CoreTimelineCanvas {
     property var hoveredNote: null
     property var contextNote: null
     property real contextTime: 0
+    property real curveWindowFirst: 0
+    property real curveWindowSpan: 1
+    property real curveWindowScale: 1
+    readonly property var gridViewport: [timeStart, timeSpan, timeInset, timeRight, timeOrigin, bpm, snapDivision]
+    function gridStyle(ruler) {
+        return [theme.gridSub, theme.gridBeat, theme.gridBar, theme.bgRaised, theme.lineSubtle,
+            theme.muted, theme.uiFont, ruler]
+    }
 
     timelineTheme: theme
     showPlayhead: true
     enableAudioTransport: true
     renderPlayhead: false
+    renderRuler: false
     renderPianoGrid: false
     interactionEnabled: false
     timeStart: Number(controller && controller.viewFirst !== undefined ? controller.viewFirst : (view.viewFirst || 0))
@@ -177,7 +188,7 @@ CoreTimelineCanvas {
     }
 
     function plotWidth() {
-        return Math.max(1, plot.width - lane.headerWidth)
+        return Math.max(1, lane.width - lane.headerWidth - 2)
     }
 
     function rowHeight() {
@@ -269,7 +280,12 @@ CoreTimelineCanvas {
             lastFocusRevision = curFocusRev
             manualPitchRange = false
         }
-        curve = lane.controller.curve(lane.view.selected)
+        curveWindowScale = lane.timeSpan
+        const guard = lane.timeSpan * .25
+        curveWindowFirst = Math.max(lane.timeOrigin, lane.timeStart - guard)
+        const windowEnd = Math.min(lane.timeLimit, lane.timeStart + lane.timeSpan + guard)
+        curveWindowSpan = Math.max(lane.timeSpan, windowEnd - curveWindowFirst)
+        curve = lane.controller.curveWindow(lane.view.selected, curveWindowFirst, curveWindowSpan)
         const notes = curve.notes || []
         const synced = []
         for (let i = 0; i < notes.length; i++) {
@@ -281,7 +297,10 @@ CoreTimelineCanvas {
 
         let vLow = 128, vHigh = 0
         for (const line of [curve.midi || [], curve.target || []]) {
-            for (const val of line) {
+            const first = Math.max(0, Math.ceil((timeStart - curve.first) / curve.step))
+            const last = Math.min(line.length, 1 + Math.floor((timeStart + timeSpan - curve.first) / curve.step))
+            for (let i = first; i < last; i++) {
+                const val = line[i]
                 if (val < 0)
                     continue
                 vLow = Math.min(vLow, val)
@@ -291,6 +310,8 @@ CoreTimelineCanvas {
         let low = vLow, high = vHigh
         if (lane.showScoreBg) {
             for (const sn of (curve.scoreNotes || [])) {
+                if (sn.end < timeStart || sn.start > timeStart + timeSpan)
+                    continue
                 // Only widen vertical range to MIDI notes near the vocal register (avoid squashing on unaligned octaves)
                 if (vLow <= vHigh && (sn.pitch < vLow - 8 || sn.pitch > vHigh + 8))
                     continue
@@ -307,50 +328,95 @@ CoreTimelineCanvas {
 
     property bool _plotPaintQueued: false
     function schedulePlotPaint() { if (!_plotPaintQueued) { _plotPaintQueued = true; Qt.callLater(() => { _plotPaintQueued = false; plot.requestPaint() }) } }
-    onVisibleChanged: rebuild(); onTimeStartChanged: schedulePlotPaint(); onTimeSpanChanged: schedulePlotPaint()
-    onShowScoreBgChanged: schedulePlotPaint(); onStrokeChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
-    onDragDeltaSemitonesChanged: schedulePlotPaint(); onDraggingNoteChanged: schedulePlotPaint()
+    function extendCurveWindow() {
+        if (visible && (timeStart < curveWindowFirst - .001 ||
+                        timeStart + timeSpan > curveWindowFirst + curveWindowSpan + .001))
+            Qt.callLater(rebuild)
+    }
+    onVisibleChanged: rebuild()
+    onTimeStartChanged: extendCurveWindow()
+    onTimeSpanChanged: extendCurveWindow()
+    onLowNoteChanged: pianoBackground.requestPaint()
+    onHighNoteChanged: pianoBackground.requestPaint()
+    onShowScoreBgChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
+    onDragDeltaSemitonesChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
+    onDraggingNoteChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
     Connections {
         target: lane.controller
-        function onChanged() { lane.rebuild() }
+        function onChanged() { Qt.callLater(lane.rebuild) }
+        function onViewportSettled() { Qt.callLater(lane.rebuild) }
+    }
+
+    Canvas {
+        id: pianoBackground
+        anchors.fill: parent
+        anchors.margins: 1
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
+        Connections {
+            target: lane.theme
+            function onDarkChanged() { pianoBackground.requestPaint() }
+        }
+        onPaint: {
+            const c = getContext("2d")
+            c.reset()
+            const rh = lane.rowHeight()
+            const active = lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones) : -999
+            lane.paintPianoGrid(c, lane.headerWidth, width, 0, height,
+                lane.highNote, lane.lowNote, rh, note => (lane.highNote - note) * rh, active)
+        }
+    }
+
+    PitchTimeGridItem {
+        y: lane.timeRulerHeight
+        width: lane.width
+        height: Math.max(0, lane.height - y)
+        viewport: lane.gridViewport
+        style: lane.gridStyle(false)
+    }
+
+    Item {
+        id: plotViewport
+        x: lane.timeInset
+        y: 1
+        width: lane.plotWidth()
+        height: Math.max(1, lane.height - 2)
+        clip: true
     }
 
     Canvas {
         id: plot
-        anchors.fill: parent
-        anchors.margins: 1
-        renderTarget: Canvas.FramebufferObject
+        parent: plotViewport
+        x: lane.timeToPlotX(lane.curveWindowFirst)
+        width: Math.ceil(lane.plotWidth() * lane.curveWindowSpan / lane.curveWindowScale)
+        height: parent.height
+        transformOrigin: Item.TopLeft
+        transform: Scale { xScale: lane.curveWindowScale / lane.timeSpan }
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
             const c = getContext("2d")
             c.reset()
-            const widthOfPlot = Math.max(1, width - lane.headerWidth)
-            const span = Math.max(.01, lane.timeSpan)
             const source = lane.curve.midi || []
             const target = lane.curve.target || []
             const notes = lane.curve.notes || []
             const scoreNotes = lane.curve.scoreNotes || []
-            const low = lane.lowNote
             const high = lane.highNote
-            const rh = height / Math.max(1, high - low + 1)
-            const activeDragRow = lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones) : -999
-            lane.paintPianoGrid(c, lane.headerWidth, width, 0, height,
-                high, low, rh, note => (high - note) * rh, activeDragRow)
-            lane.paintTimeGrid(c, lane.timeRulerHeight - 1, height, -1)
+            const rh = lane.rowHeight()
 
             c.save()
             c.beginPath()
-            c.rect(lane.headerWidth, 0, widthOfPlot, height)
+            c.rect(0, 0, width, height)
             c.clip()
 
-            function tx(t) { return lane.headerWidth + (t - lane.timeStart) * widthOfPlot / span }
+            function tx(t) { return (t - lane.curveWindowFirst) * lane.plotWidth() / lane.curveWindowScale }
             function py(m) { return (high - m + .5) * rh }
 
             // 1b. Selection / loop range highlight
             const selA = tx(lane.view.rangeFirst)
             const selB = tx(lane.view.rangeLast)
-            if (selB - selA > 1 && selB - selA < widthOfPlot - 1) {
+            if (selB - selA > 1 && selB - selA < lane.plotWidth() - 1) {
                 c.fillStyle = lane.theme.accent
                 c.globalAlpha = .08
                 c.fillRect(selA, 0, selB - selA, height)
@@ -502,10 +568,17 @@ CoreTimelineCanvas {
                 1.1, false, guide ? lane.referenceCurveDash : [])
             if (!guide)
                 drawCurve(target, lane.currentCurveColor, 1.9, true, [])
-            lane.paintPitchCurve(c, lane.stroke.length, i =>
-                Qt.point(tx(lane.stroke[i].time), py(lane.stroke[i].note)), lane.drawnCurveColor, 2.4, [])
             c.restore()
         }
+    }
+
+
+    PitchTimeGridItem {
+        z: 3
+        width: lane.width
+        height: lane.timeRulerHeight
+        viewport: lane.gridViewport
+        style: lane.gridStyle(true)
     }
 
     // GPU-composited interactive overlays (zero Canvas repaints on hover/marquee)
@@ -759,6 +832,20 @@ CoreTimelineCanvas {
         width: Math.max(1, parent.width - x - 1)
         height: Math.max(1, parent.height - 2)
         clip: true
+        Shape {
+            anchors.fill: parent
+            visible: lane.stroke.length > 1
+            ShapePath {
+                strokeColor: lane.drawnCurveColor
+                strokeWidth: 2.4
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                fillColor: "transparent"
+                PathPolyline {
+                    path: lane.stroke.map(point => Qt.point(lane.timeToPlotX(point.time), lane.midiToY(point.note)))
+                }
+            }
+        }
         Item {
             objectName: "chorusPitchPlayhead"
             readonly property real px: Math.round((lane.controller.position - lane.timeStart)

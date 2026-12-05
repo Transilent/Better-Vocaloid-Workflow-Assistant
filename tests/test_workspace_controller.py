@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
     draft = controller.draft
     assert controller.navigate('components') and controller.draft == draft
     assert controller.set_catalog('cpu', rows)
+    assert 'expression' in controller.component_plan['missingIds']
     assert not controller.source_options and controller.source == 'auto'
     assert controller.select('expression') and controller.source == 'auto'
     assert not controller.set_download_source('modelscope')

@@ -47,7 +47,9 @@ def catalog(runtime='cuda', *, core=CORE, check_result=PASSED,
     sample = operations._core_row
     model_ready = operations._row('builtin', 'ready', detail='Fixture', can_verify=True,
                                   installed=40, required=40)
-    with patch.object(operations, '_core_row', side_effect=lambda key, check=None:
+    core_files = {'items': [{'file': 'fixture.bin', 'bytes': 40}], 'errors': [], 'installed': 40}
+    with patch.object(operations, '_core_report', return_value=core_files), \
+         patch.object(operations, '_core_row', side_effect=lambda key, check=None:
                       model_ready.copy() if key == 'builtin' else sample(key, check)), \
          patch.object(operations.dependency_profiles, 'status', return_value=core), \
          patch.object(operations.check_dependencies, 'check', return_value=check_result), \
@@ -72,7 +74,11 @@ assert all(row['category_label'] == operations._CATEGORIES[row['category']] for 
 assert {row['id'] for row in rows if row['managed_kind'] == 'builtin_core'} == operations.CORE_COMPONENT_IDS
 for row in rows:
     if row['managed_kind'] == 'builtin_core':
-        assert row['required_bytes'] > 0 and row['can_verify'] and not row['can_remove'] and not row['can_install']
+        assert row['required_bytes'] > 0 and not row['can_remove']
+        if row['id'] == 'expression':
+            assert row['can_install']
+        else:
+            assert row['can_verify'] and not row['can_install']
         try:
             operations.uninstall(row['id'])
         except ValueError as exc:
@@ -91,6 +97,36 @@ assert by_id['chinese']['status'] == 'partial'
 assert by_id['chinese']['installed_bytes'] == 250
 assert by_id['chinese']['can_verify']
 assert by_id['expression']['status'] == 'missing'
+
+world = operations.expression_component
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+    root = Path(temporary) / 'legacy-world'
+    module = SimpleNamespace(__file__=str(Path(temporary) / 'site-packages/pyworld/__init__.py'),
+                             __version__='0.3.5')
+    with patch.object(world, 'COMPONENT', root), patch.object(world.importlib, 'import_module', return_value=module):
+        state = world.status()
+        assert state['ready'] and state['source'] == 'bundled' and world.verify() and world.load() is module
+        rows = catalog(expression=state, expression_root=root)
+        row = next(row for row in rows if row['id'] == 'expression')
+        assert row['managed_kind'] == 'builtin_core' and not row['can_remove']
+    package = root / 'current/packages/pyworld/__init__.py'
+    package.parent.mkdir(parents=True)
+    package.write_text('# Verified fixture', encoding='utf-8')
+    (root / 'current/installed.json').write_text(json.dumps({
+        'wheel_sha256': world.SPEC['sha256'],
+        'files': [{'file': 'packages/pyworld/__init__.py', 'bytes': package.stat().st_size,
+                   'sha256': world.file_hash(package)}],
+    }), encoding='utf-8')
+    with patch.object(world, 'COMPONENT', root), patch.object(world.sys, 'path', world.sys.path[:]), \
+            patch.object(world.importlib, 'import_module', return_value=module):
+        state = world.status()
+        assert state['ready'] and state['source'] == 'installed' and world.verify() and world.load() is module
+        rows = catalog(expression=state, expression_root=root)
+        assert not next(row for row in rows if row['id'] == 'expression')['can_remove']
+    package.write_bytes(b'changed')
+    with patch.object(world.importlib, 'import_module', side_effect=ImportError):
+        assert world.status(root)['source'] == 'missing' and not world.verify(root)
+
 
 # Basic dependencies are checked by both the project tools and manifest scan.
 failed_core = {'core': {'ready': False, 'state': 'missing', 'bytes': 40,

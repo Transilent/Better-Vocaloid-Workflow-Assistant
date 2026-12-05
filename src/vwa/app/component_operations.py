@@ -64,7 +64,7 @@ _CORE_FILES = {
 }
 _QWEN_DIR = 'dependencies/vocal2midi/' + QWEN_MODEL + '/'
 COMPONENT_IDS = tuple(_COMPONENTS)
-CORE_COMPONENT_IDS = frozenset(_CORE_FILES)
+CORE_COMPONENT_IDS = frozenset((*_CORE_FILES, 'expression'))
 ROW_KEYS = (
     'id', 'title', 'summary', 'status', 'status_text', 'detail',
     'download_bytes', 'installed_bytes', 'required_bytes',
@@ -128,7 +128,7 @@ def _row(component_id, status, *, detail, download=0, installed=0,
         'download_sources': download_sources.component_source_options(download_items) if can_install else (),
         'category': category,
         'category_label': _CATEGORIES[category],
-        'managed_kind': 'builtin_core' if component_id in _CORE_FILES else 'optional',
+        'managed_kind': 'builtin_core' if component_id in CORE_COMPONENT_IDS else 'optional',
         'install_path': '',
         'can_open': False,
         'can_remove': False,
@@ -510,7 +510,7 @@ def _optional_storage(row, root, check):
         removable = folder.is_dir() and not folder.is_symlink() and not folder.is_junction()
         size = sum(_directory_bytes(path, check) for name in versions if (path := root / name).is_dir()
                    and not path.is_symlink() and not path.is_junction())
-    return {**_path_fields(folder), 'can_remove': removable, 'disk_bytes': size, 'search_files': ' '.join(names)}
+    return {**_path_fields(folder), 'can_remove': removable and component_id not in CORE_COMPONENT_IDS, 'disk_bytes': size, 'search_files': ' '.join(names)}
 
 
 def _roformer_manifest_items(spec, runtime):
@@ -703,7 +703,8 @@ def _expression_row():
     ready = bool(state.get('ready'))
     if ready:
         status = 'ready'
-        detail = 'WORLD 安装收据与列出的文件摘要检查通过；校验不会加载扩展。'
+        detail = ('WORLD 已由 Python 运行库提供。' if state.get('source') == 'bundled'
+                  else 'WORLD 安装收据与列出的文件摘要检查通过；校验不会加载扩展。')
     else:
         status_value = state.get('state')
         if status_value in _FEATURE_STATUS and status_value != 'ready':
@@ -716,19 +717,22 @@ def _expression_row():
             'damaged': 'WORLD 组件目录存在，但收据或文件摘要检查未通过；可重新安装修复。',
             'partial': '检测到未完成的 WORLD 下载或暂存；组件尚未就绪。',
             'error': 'WORLD 组件状态报告为错误；请检查安装目录。',
-            'missing': 'WORLD 参考音色组件尚未安装；下载后可用于张力、气声与发声强度分析。',
+            'missing': expression_component.REPAIR_GUIDANCE,
         }.get(status, 'WORLD 参考音色组件尚未就绪。')
     installed = _nonnegative_int(state.get('bytes')) if ready else 0
     can_verify = ready or status == 'damaged'
-    return _row(
+    row = _row(
         'expression', status, detail=detail,
         download=download, installed=installed, required=max(16 * 1024**2, download, installed),
         can_install=status != 'error', can_verify=can_verify,
         can_use=status == 'ready', model=None,
         download_items=(spec,),
         health={'version': str(state.get('version') or ''), 'scope': '安装收据和列出的文件摘要',
-                'source': '固定 PyPI 组件'},
+                'source': state.get('source', ''), 'path': state.get('path', '')},
     )
+    if state.get('path'):
+        row.update(_path_fields(Path(state['path'])))
+    return row
 
 
 def _roformer_onnx_row(precision=None):
@@ -841,6 +845,8 @@ def preparation_catalog(core_ids, *, alternate=None, check=None):
             rows.append(_builtin_row(check))
         elif key == 'chinese':
             rows.append(_chinese_row())
+        elif key == 'expression':
+            rows.append(_expression_row())
         else:
             rows.append(_core_row(key, check, include_download=False))
     if alternate is not None:
@@ -869,7 +875,7 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
             'roformer': optional_components.COMPONENT,
             'roformer_onnx': roformer_onnx_component.COMPONENT,
             'chinese': feature_components.ROOT,
-            'expression': expression_component.COMPONENT,
+            'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
         if row['id'] == 'builtin':
             row['model'] = 'dual'
@@ -920,12 +926,11 @@ def install(component_id, *, runtime=None, precision=None, source='auto', progre
 
 def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
     """Remove a managed installation tier while holding its existing install lock."""
-    if component_id in _CORE_FILES:
+    if component_id in CORE_COMPONENT_IDS:
         raise ValueError('内置核心组件不能卸载。')
     if component_id == 'chinese':
         return feature_components.uninstall(component_id)
 
-    from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree, rmtree_checked
     if component_id == 'roformer':
         owner = optional_components.COMPONENT
@@ -935,10 +940,6 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         owner = roformer_onnx_component.COMPONENT
         target = roformer_onnx_component.precision_directory(precision, owner)
         lock = roformer_onnx_component._component_lock(owner, install=True)
-    elif component_id == 'expression':
-        owner = expression_component.COMPONENT
-        target = owner / 'current'
-        lock = job_lock(owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
     checked_tree(owner, ROOT)
@@ -975,11 +976,12 @@ def verify(component_id, *, runtime=None, precision=None, progress=None, check=N
             callback(1, 1, 'WORLD 组件校验结束')
             return result
         verified = bool(result)
+        bundled = verified and expression_component.status().get('source') == 'bundled'
         callback(1, 1, 'WORLD 组件校验结束')
         return {
             'component': 'expression',
-            'level': 'receipt-files',
-            'scope': 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
+            'level': 'runtime-import' if bundled else 'receipt-files',
+            'scope': 'WORLD 已由 Python 运行库提供。' if bundled else 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
             'verified': verified,
             'state': 'verified' if verified else 'corrupt',
         }

@@ -15,6 +15,7 @@ from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state import task_contract, task_store
 from vwa.state.project_state import read_project, resolve_paths
 from vwa.state.ui_state import VIDEO_EXTS
+from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_song_workspace import _paths, _song_files, file_action
 from vwa.ui.quick_work import WorkerLane
 
@@ -152,27 +153,61 @@ def _same_title_locations(rows):
 
 class QuickHistory(QObject):
     changed = Signal()
+    rowsChanged = Signal()
+    sizesChanged = Signal()
 
     def __init__(self, bridge):
         super().__init__(bridge)
         self.bridge = bridge
         self.sizes = {}
+        self._size_revision = 0
         self._measured = ()
         self._groups = []
+        self._group_job = ''
+        self._group_detail = None
         self._sort_size = False
+        self._indexed_tasks = None
+        self._indexed_sizes = None
+        self._display_rows = {}
+        self._visible_rows = {}
+        self._model = VwaListModel(lambda row: row['jobId'], self)
+        self.changed.connect(self._sync_rows)
+        bridge.taskListChanged.connect(self._sync_rows)
         self._measure_lane = WorkerLane(self, 'vwa-history-sizes')
-        bridge.taskChanged.connect(self._refresh)
-        bridge.songs.changed.connect(self._refresh)
-        self._refresh()
+        bridge.taskChanged.connect(lambda: self._refresh())
+        bridge.songs.changed.connect(lambda: self._refresh(force=True))
+        self._refresh(force=True)
 
-    @Property('QVariantList', notify=changed)
+    @Property(QObject, constant=True)
+    def model(self):
+        return self._model
+
+    @Property('QVariantMap', notify=rowsChanged)
+    def selectedRow(self):
+        return self._visible_rows.get(self.bridge.selectedTaskId, {})
+
+    @Property('QVariantList', notify=rowsChanged)
     def rows(self):
-        locations = _same_title_locations(self.bridge.state.task_rows)
-        rows = [{**self._row(row), 'sameTitleLocation': locations.get(row['jobId'], '')}
-                for row in self.bridge._task_rows()]
+        self._index_rows()
+        rows = [self._display_rows[row['jobId']] for row in self.bridge._task_rows()]
         if self._sort_size:
             rows.sort(key=lambda row: row.get('bytes', -1), reverse=True)
         return rows
+
+    def _index_rows(self):
+        tasks = self.bridge.state.task_rows
+        if tasks is self._indexed_tasks and self.sizes is self._indexed_sizes:
+            return
+        locations = _same_title_locations(tasks)
+        self._display_rows = {row['jobId']: {**self._row(row), 'sameTitleLocation': locations.get(row['jobId'], '')}
+                              for row in tasks}
+        self._indexed_tasks, self._indexed_sizes = tasks, self.sizes
+
+    def _sync_rows(self):
+        rows = self.rows
+        self._visible_rows = {row['jobId']: row for row in rows}
+        self._model.sync_rows(rows, replace_dense_projection=True)
+        self.rowsChanged.emit()
 
     @Property('QVariantList', notify=changed)
     def groups(self):
@@ -181,6 +216,10 @@ class QuickHistory(QObject):
     @Property('QVariantMap', notify=changed)
     def selectedSize(self):
         return self.sizes.get(self.bridge.selectedTaskId, {})
+
+    @Property(int, notify=sizesChanged)
+    def sizeRevision(self):
+        return self._size_revision
 
     @Property(int, notify=changed)
     def fileCount(self):
@@ -191,13 +230,16 @@ class QuickHistory(QObject):
         stats = self.sizes.get(row['jobId'], {})
         return {**row, **stats, 'updatedText': datetime.fromtimestamp(modified).strftime('%Y-%m-%d %H:%M') if modified else ''}
 
-    def _refresh(self):
+    def _refresh(self, *, force=False):
         job = self.bridge.selectedTaskId
-        if job:
-            self._open_groups(job)
-        else:
-            self._groups = []
-        self.changed.emit()
+        detail = self.bridge.state.task_detail
+        if force or job != self._group_job or detail is not self._group_detail:
+            self._group_job, self._group_detail = job, detail
+            if job:
+                self._open_groups(job)
+            else:
+                self._groups = []
+            self.changed.emit()
         self._measure()
 
     def _open_groups(self, job):
@@ -230,6 +272,8 @@ class QuickHistory(QObject):
             if error is None:
                 self.sizes = value
                 self._measured = jobs
+                self._size_revision += 1
+                self.sizesChanged.emit()
             self.changed.emit()
             current_jobs = tuple(row['jobId'] for row in self.bridge.state.task_rows)
             if jobs != current_jobs:

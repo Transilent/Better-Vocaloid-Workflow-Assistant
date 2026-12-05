@@ -825,6 +825,143 @@ def stabilize_isolated_pitch_spikes(pitch, voiced_mask, owner, time_step_seconds
         'review_hints_truncated': retained_count > len(hints),
     }
 
+def _steady_center(times, offsets):
+    """Estimate the DC pitch independently of a linear trend and periodic vibrato."""
+    import numpy as np
+
+    clock = times - np.mean(times)
+    linear = np.column_stack((np.ones(len(clock)), clock))
+    coefficients = np.linalg.lstsq(linear, offsets, rcond=None)[0]
+    residual = offsets - linear @ coefficients
+    error = float(residual @ residual)
+    best = None
+    if error > len(clock) * 9.:
+        for rate in np.arange(3.5, 9.01, .25):
+            if np.ptp(clock) * rate < 1.:
+                continue
+            angle = 2 * np.pi * rate * clock
+            design = np.column_stack((linear, np.sin(angle), np.cos(angle)))
+            fit = np.linalg.lstsq(design, offsets, rcond=None)[0]
+            remainder = offsets - design @ fit
+            loss = float(remainder @ remainder)
+            if loss < .45 * error and (best is None or loss < best[0]):
+                best = loss, rate, fit, remainder
+    if best is None:
+        center, trend = np.median(offsets), coefficients[1]
+        rate, oscillation = 0., (0., 0.)
+    else:
+        _, rate, fit, residual = best
+        center, trend = fit[0] + np.median(residual), fit[1]
+        oscillation = fit[2:]
+    # A continuing glide or unresolved ornament is weak evidence of a steady center.
+    if abs(trend) * np.ptp(clock) > 32. or np.percentile(abs(residual), 80) > 32.:
+        return None
+    return float(center), rate, oscillation, float(np.mean(times))
+
+
+def stabilize_note_intonation(midi_pitch, voiced_mask, step, notes, *, enabled=True,
+                              max_correction_cents=65., deadzone_cents=6., max_candidate_offset_cents=85.):
+    """Return a stabilized copy and a receipt. Notes use seconds and MIDI keys.
+
+    Accept (start, end, key) rows, transcription notes, or pitch note descriptors.
+    """
+    return _stabilize_note_intonation(midi_pitch, voiced_mask, step, notes, enabled,
+                                     max_correction_cents, deadzone_cents, max_candidate_offset_cents)
+
+
+def _stabilize_note_intonation(midi_pitch, voiced_mask, step, notes, enabled,
+                               max_correction, deadzone, max_offset, *, origin=0.):
+    import numpy as np
+
+    report = {'enabled': enabled, 'status': 'unchanged' if enabled else 'disabled',
+              'corrected_notes': 0, 'max_correction_cents': 0.,
+              'median_before_cents': None, 'median_after_cents': None}
+    if not enabled:
+        return midi_pitch, report
+    pitch = np.asarray(midi_pitch, dtype=float)
+    voiced = np.asarray(voiced_mask, dtype=bool)
+    if pitch.ndim != 1 or pitch.shape != voiced.shape or not math.isfinite(step) or step <= 0:
+        raise ValueError('Invalid pitch samples, voicing, or frame step.')
+    if any(not math.isfinite(value) or value < 0 for value in (max_correction, deadzone, max_offset)):
+        raise ValueError('Invalid intonation stabilization limits.')
+    timed_notes = []
+    for note in notes:
+        if isinstance(note, dict):
+            if note.get('lyric') in ('br', 'SP', 'AP'):
+                continue
+            start = note.get('start_seconds', note.get('start', note.get('onset')))
+            end = note.get('end_seconds', note.get('end', note.get('offset')))
+            key = note.get('center_midi', note.get('key', note.get('pitch')))
+        elif hasattr(note, 'onset'):
+            start, end, key = note.onset, note.offset, note.pitch
+        elif hasattr(note, 'start'):
+            start, end, key = note.start, note.end, note.key
+        else:
+            start, end, key = note
+        if all(value is not None and math.isfinite(value) for value in (start, end, key)) and end > start:
+            timed_notes.append((start, end, key))
+    times = np.arange(len(pitch)) * step + origin
+    owner = assign_note_owners(times, [(a, b) for a, b, _ in timed_notes])
+    valid = voiced & np.isfinite(pitch) & (pitch >= 0) & (pitch <= 127)
+    output = pitch.copy()
+    before, after, corrections = [], [], []
+    for index, (start, end, key) in enumerate(timed_notes):
+        duration = end - start
+        if duration < .18 - 1e-9 or not 0 <= key <= 127:
+            continue
+        left, right = np.searchsorted(times, (start, end))
+        local = times[left:right]
+        owned = valid[left:right] & (owner[left:right] == index)
+        core = (local >= start + .25 * duration) & (local <= end - .25 * duration)
+        reliable = core & owned
+        if reliable.sum() < max(5, math.ceil(.7 * core.sum())):
+            continue
+        cents = (pitch[left:right] - key) * 100.
+        steady = _steady_center(local[reliable], cents[reliable])
+        if steady is None:
+            continue
+        center, rate, (sine, cosine), epoch = steady
+        before.append(abs(center))
+        if not deadzone + .001 < abs(center) <= max_offset + .001 or max_correction == 0:
+            after.append(abs(center))
+            continue
+        # Remove the modeled vibrato only while locating ornaments. Apply a
+        # constant DC shift through the plateau, leaving the original waveform.
+        angle = 2 * np.pi * rate * (local - epoch)
+        remaining = cents - center - sine * np.sin(angle) - cosine * np.cos(angle)
+        ornament = owned & (abs(remaining) > 32.)
+        head = np.flatnonzero(ornament & (local < local[reliable][0]))
+        tail = np.flatnonzero(ornament & (local > local[reliable][-1]))
+        first, last = local[owned][[0, -1]]
+        if len(head):
+            clear = local[(local > local[head[-1]]) & owned & (abs(remaining) <= 8.)]
+            first = clear[0] if len(clear) else local[reliable][0]
+        if len(tail):
+            clear = local[(local < local[tail[0]]) & owned & (abs(remaining) <= 8.)]
+            last = clear[-1] if len(clear) else local[reliable][-1]
+        ramp = min(.06, .22 * duration)
+        progress = np.clip(np.minimum(local - first, last - local) / ramp, 0., 1.)
+        envelope = .5 - .5 * np.cos(np.pi * progress)
+        if not np.all(envelope[reliable] >= 1. - 1e-9):
+            after.append(abs(center))
+            continue
+        correction = float(np.clip(-center, -max_correction, max_correction))
+        shifted = owned & (envelope > 0)
+        corrected = output[left:right]
+        candidate = corrected[shifted] + correction / 100. * envelope[shifted]
+        if np.any((candidate < 0.) | (candidate > 127.)):
+            after.append(abs(center))
+            continue
+        corrected[shifted] = candidate
+        after.append(abs(center + correction))
+        corrections.append(abs(correction))
+    report.update(status='applied' if corrections else 'unchanged', corrected_notes=len(corrections),
+                  max_correction_cents=round(max(corrections, default=0.), 3),
+                  median_before_cents=round(float(np.median(before)), 3) if before else None,
+                  median_after_cents=round(float(np.median(after)), 3) if after else None)
+    return output, report
+
+
 def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_intervals,
                             seconds_to_tick, tick_to_seconds, *, time_origin_seconds=0.,
                             axis_offset_ticks=ABSOLUTE_F0_PITCH_AXIS_OFFSET_TICKS,
@@ -834,11 +971,11 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
                             guard_after_ticks=ABSOLUTE_F0_ENDPOINT_GUARD_AFTER_TICKS,
                             bridge_evidence_intervals=(), note_descriptors=(),
                             source_sha256=None, vocal_track_index=None,
-                            diagnostic_pagination=None, cancel=None):
+                            diagnostic_pagination=None, cancel=None, stabilize_intonation=False):
     """Build one absolute-F0 curve representation for GUI and MCP export.
 
-    Source-active frames are emitted verbatim except for an isolated same-note
-    spike above 300 cents.  ``voiced_mask=false`` is treated as a real silence
+    Source-active frames are emitted verbatim except for isolated same-note
+    spikes and explicitly enabled intonation stabilization. ``voiced_mask=false`` is treated as a real silence
     or phoneme guard by default.  A short gap is bridged only when it belongs
     to one note and the caller supplies explicit bridge evidence covering the
     gap.  Long rests and all unsupported gaps keep an explicit ``-100`` break.
@@ -902,6 +1039,8 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
     inside = owner != -1
     values, spike_audit = stabilize_isolated_pitch_spikes(
         values, mask, owner, step, origin, note_intervals=intervals)
+    values, intonation = _stabilize_note_intonation(
+        values, mask, step, note_descriptors, stabilize_intonation, 65., 6., 85., origin=origin)
     active = mask & np.isfinite(values) & (values >= 0) & (values <= 127) & inside
     written = np.zeros(values.size, dtype=bool)
     short_runs = duplicate_frames = 0
@@ -1025,6 +1164,7 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
     non_break_values = [value for _tick, value in points if value != -100]
     return {
         'algorithm': ABSOLUTE_F0_ALGORITHM,
+        'intonation_stabilization': intonation,
         'points': points,
         'times': times,
         'active_mask': active,
@@ -1058,9 +1198,20 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         'curve_pitch_span_cents': (max(non_break_values) - min(non_break_values)) if non_break_values else None,
     }
 
-def absolute_curve(track, project, result):
+def absolute_note_curve(notes, result, seconds_to_tick, tick_to_seconds, *, vocal_track_index=None,
+                        stabilize_intonation=True, **options):
+    """Build measured F0 against the supplied score and playback clock."""
+    intervals, descriptors = pitch_note_descriptors(notes, tick_to_seconds, vocal_track_index=vocal_track_index)
+    return build_absolute_f0_curve(
+        result.midi_pitch, result.voiced_mask, result.time_step_seconds, intervals,
+        seconds_to_tick, tick_to_seconds, note_descriptors=descriptors,
+        source_sha256=getattr(result, 'source_sha256', None), vocal_track_index=vocal_track_index,
+        stabilize_intonation=stabilize_intonation, **options,
+    )
+
+
+def absolute_curve(track, project, result, *, stabilize_intonation=True):
     """Install measured absolute F0 through the shared GUI/MCP export core."""
-    import numpy as np
     from libresvip.core.time_sync import TimeSynchronizer
     from libresvip.model.point import Point
     from libresvip.model.base import ParamCurve
@@ -1069,15 +1220,9 @@ def absolute_curve(track, project, result):
                     if hasattr(candidate, 'note_list') and hasattr(candidate, 'edited_params')]
     vocal_track_index = next(
         (index for index, candidate in enumerate(vocal_tracks) if candidate is track), None)
-    intervals, descriptors = pitch_note_descriptors(
-        track.note_list, clock, vocal_track_index=vocal_track_index)
-    curve = build_absolute_f0_curve(
-        result.midi_pitch, result.voiced_mask, result.time_step_seconds, intervals,
-        clock.get_actual_ticks_from_secs, clock.get_actual_secs_from_ticks,
-        note_descriptors=descriptors,
-        source_sha256=getattr(result, 'source_sha256', None),
-        vocal_track_index=vocal_track_index,
-    )
+    curve = absolute_note_curve(
+        track.note_list, result, clock.get_actual_ticks_from_secs, clock.get_actual_secs_from_ticks,
+        vocal_track_index=vocal_track_index, stabilize_intonation=stabilize_intonation)
     points = [Point.start_point()]
     points.extend(Point(tick, value) for tick, value in curve['points'])
     points.append(Point.end_point())
@@ -1096,6 +1241,7 @@ def absolute_curve(track, project, result):
         'retained_gap_samples': curve['retained_gap_samples'],
         'bridge_policy': curve['bridge_policy'],
         'isolated_spike_policy': curve['isolated_spike_policy'],
+        'intonation_stabilization': curve['intonation_stabilization'],
         'pitch_offset_diagnostics': curve['pitch_offset_diagnostics'],
         'source_sha256': curve['pitch_offset_diagnostics']['source_sha256'],
         'native_guard_points': curve['native_guard_points'],

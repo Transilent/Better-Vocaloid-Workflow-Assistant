@@ -5,9 +5,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from vwa.state.workspace_routes import PAGE_SPECS
-from vwa.app.i18n import tr
+from vwa.app.i18n import current_language, tr
 from vwa.preparation.preparation_commands import PreparationDraft
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
+from vwa.preparation.workflow import requires_world
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,9 @@ class WorkspaceController:
         self.query = ''
         self.selected_id = 'builtin'
         self.rows = ()
+        self._component_search = ()
+        self._component_search_language = None
+        self._visible_components = None
         self.rows_runtime = None
         self.rows_onnx_precision = None
         self.active = None
@@ -46,6 +50,7 @@ class WorkspaceController:
                                  'current': '', 'completed': 0, 'total': 0, 'elapsed': 0,
                                  'can_retry': False, 'recovery_action': ''}
         self.task_rows = ()
+        self._task_index = {None: (), 'recent': (), 'title': ()}
         self.task_query = ''
         self.selected_task_id = ''
         self.selected_task_artifact_id = ''
@@ -96,12 +101,22 @@ class WorkspaceController:
 
     @property
     def visible_tasks(self):
+        return self.find_tasks()
+
+    def find_tasks(self, order=None, states=None):
         needle = self.task_query.strip().casefold()
-        return tuple(row for row in self.task_rows if not needle or needle in
-                     str(row.get('searchText') or row['title']).casefold())
+        index = self._task_index[order]
+        return tuple(row for row, text in index
+                     if (not needle or needle in text) and (states is None or row.get('state') in states))
 
     def set_task_rows(self, rows):
         self.task_rows = tuple(rows)
+        index = tuple((row, str(row.get('searchText') or row['title']).casefold()) for row in self.task_rows)
+        title = tuple(sorted(index, key=lambda pair: (str(pair[0].get('title') or '').casefold(),
+                                                      pair[0].get('jobId') or '')))
+        self._task_index = {None: index, 'title': title,
+                            'recent': tuple(sorted(title, key=lambda pair: float(pair[0].get('modified') or 0),
+                                                   reverse=True))}
 
     def focus_task(self, job_id):
         """Switch the inspected task without keeping an unrelated file selected."""
@@ -148,10 +163,19 @@ class WorkspaceController:
     @property
     def visible_rows(self):
         needle = self.query.strip().casefold()
-        return tuple(row for row in self.rows if not needle or needle in
-                     ' '.join([row.get('search_files', ''), *(tr(row.get(key, ''))
+        if not needle:
+            return self.rows
+        language = current_language()
+        if self._component_search_language != language:
+            self._component_search_language = language
+            self._component_search = tuple(' '.join([row.get('search_files', ''), *(tr(row.get(key, ''))
                          for key in ('title', 'summary', 'status_text', 'category_label')),
-                         row.get('title', ''), row.get('summary', '')]).casefold())
+                         row.get('title', ''), row.get('summary', '')]).casefold() for row in self.rows)
+            self._visible_components = None
+        if self._visible_components is None or self._visible_components[0] != needle:
+            self._visible_components = needle, tuple(row for row, text in zip(self.rows, self._component_search)
+                                                     if needle in text)
+        return self._visible_components[1]
 
     @property
     def selected(self):
@@ -163,6 +187,7 @@ class WorkspaceController:
         if onnx_precision is not None and onnx_precision != self.onnx_precision:
             return False
         self.rows = tuple(dict(row) for row in rows)
+        self._component_search_language = None
         self.rows_runtime = runtime
         self.rows_onnx_precision = onnx_precision or self.onnx_precision
         return True
@@ -215,23 +240,25 @@ class WorkspaceController:
     @property
     def component_plan(self):
         """Separate what preparation chose from the target browsed in the catalog."""
-        draft = self.draft_view
-        voice = draft['voice_mode']
+        draft = self.draft
+        voice = draft.voice_mode
         if voice == 'import':
             separator = ''
-        elif voice == 'roformer_onnx' or (voice == 'dual' and draft['separator_model'] == 'roformer_onnx'):
+        elif voice == 'roformer_onnx' or (voice == 'dual' and draft.separator_model == 'roformer_onnx'):
             separator = 'roformer_onnx'
-        elif voice == 'roformer' or (voice == 'dual' and draft['separator_model'] == 'roformer'):
+        elif voice == 'roformer' or (voice == 'dual' and draft.separator_model == 'roformer'):
             separator = 'roformer'
         else:
             separator = 'builtin'
         required = [separator] if separator else []
-        if (draft['target'] != 'separation' and draft['recognize_lyrics']
-                and PROFILES[draft['language']].asr_feature == QWEN_FEATURE):
+        if (draft.fields['target'] != 'separation' and draft.fields['recognize_lyrics']
+                and PROFILES[draft.fields['language']].asr_feature == QWEN_FEATURE):
             required.append(QWEN_FEATURE)
 
         known = self.rows_runtime == self.runtime and bool(self.rows)
         by_id = {row['id']: row for row in self.rows} if known else {}
+        if requires_world(draft.fields) and (not known or 'expression' in by_id):
+            required.append('expression')
         ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
         if by_id.get('builtin', {}).get('can_use') is False:
             ready.discard('builtin')
@@ -243,7 +270,7 @@ class WorkspaceController:
             else:
                 installed = roformer_health.get('ready_runtime')
                 installed_set = {installed} if installed in ('cpu', 'cuda') else set()
-            requested = draft['roformer_device']
+            requested = draft.roformer_device
             # A CUDA build can run the CPU path; an explicit CUDA request needs
             # that build. This is a file check, not a GPU/driver guarantee.
             if ('cuda' in installed_set) or (requested != 'cuda' and 'cpu' in installed_set):

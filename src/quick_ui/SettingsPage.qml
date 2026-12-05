@@ -26,16 +26,17 @@ Rectangle {
     }
     function indexOf(rows, value) { return Math.max(0, rows.findIndex(row => row.value === value)) }
 
-    onTabChanged: {
-        scroll.contentY = 0
-        if (detailStorage && !storage.scanned && !storage.busy)
+    function refreshVisibleTab() {
+        if (!controller) return
+        controller.setMonitorActive(visible && tab === "about")
+        if (visible && detailStorage && !storage.scanned && !storage.busy)
             controller.refreshStorage()
     }
-    onVisibleChanged: if (controller) controller.setMonitorActive(visible && tab === "about")
-    Connections {
-        target: page.workspace
-        function onSettingsTabChanged() { if (page.controller) page.controller.setMonitorActive(page.visible && page.tab === "about") }
+    onTabChanged: {
+        scroll.contentY = 0
+        refreshVisibleTab()
     }
+    onVisibleChanged: refreshVisibleTab()
 
     ColumnLayout {
         anchors.fill: parent
@@ -80,15 +81,29 @@ Rectangle {
             contentHeight: pane.height + 40
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: UiScrollBar { theme: page.theme }
-            Loader {
+            Item {
                 id: pane
                 y: 20
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(760, scroll.width - 40)
-                sourceComponent: page.tab === "hardware" ? hardware
-                    : page.tab === "storage" ? storageTab : page.tab === "about" ? about : general
+                height: (page.tab === "hardware" ? hardwarePane
+                    : page.tab === "storage" ? storagePane : page.tab === "about" ? aboutPane : generalPane).height
+                TabPane { id: generalPane; key: "general"; sourceComponent: general }
+                TabPane { id: hardwarePane; key: "hardware"; sourceComponent: hardware }
+                TabPane { id: storagePane; key: "storage"; sourceComponent: storageTab }
+                TabPane { id: aboutPane; key: "about"; sourceComponent: about }
             }
         }
+    }
+
+    component TabPane: Loader {
+        required property string key
+        property bool visited: false
+        width: pane.width
+        visible: page.tab === key
+        active: visible || visited
+        asynchronous: true
+        onLoaded: visited = true
     }
 
     component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }

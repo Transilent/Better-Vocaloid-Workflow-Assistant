@@ -117,6 +117,7 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
 
             class _FakeBridge(QObject):
                 taskChanged = Signal()
+                taskListChanged = Signal()
                 def __init__(self):
                     super().__init__()
                     self.selectedTaskId = str(job)

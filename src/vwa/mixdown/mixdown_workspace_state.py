@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import copy
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -40,9 +41,9 @@ from vwa.mixdown.mixdown_nodes import (
     DEFAULT_BANDS,
     RESPONSE_POINTS,
     default_bands as _shared_default_bands,
-    frequency_to_unit,
+    biquad_coefficients,
+    logarithmic_frequencies,
     normalize_band,
-    response_curve,
 )
 from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
 from vwa.mixdown.mixdown_request import build_mixdown_request, build_processing_state
@@ -182,18 +183,32 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+@lru_cache(maxsize=16)
+def _eq_display_grid(rate, count):
+    import numpy as np
+
+    frequency = np.asarray(logarithmic_frequencies(count, sample_rate=rate))
+    z = np.exp(-2j * np.pi / rate * frequency)
+    x = tuple(round(index / (count - 1), 7) for index in range(count))
+    return x, z, z * z
+
+
 def eq_curve(bands: Sequence[Mapping[str, Any]], sample_rate: Any = DEFAULT_SAMPLE_RATE,
              points: int = EQ_CURVE_POINTS) -> list[dict[str, float]]:
     """Project the shared RBJ response into QML normalized curve points."""
+    import numpy as np
+
     count = max(32, int(points))
     rate = valid_sample_rate(sample_rate)
-    frequencies, values = response_curve(
-        bands, sample_rate=rate, points=count, enabled_only=True)
-    return [
-        {'x': round(max(0.0, min(1.0, frequency_to_unit(frequency, rate))), 7),
-         'y': round(float(value), 5)}
-        for frequency, value in zip(frequencies, values, strict=True)
-    ]
+    x, z, z2 = _eq_display_grid(rate, count)
+    total = np.zeros(count)
+    for index, raw in enumerate(bands):
+        band = normalize_band(raw, index, sample_rate=rate)
+        if band['enabled']:
+            b0, b1, b2, a0, a1, a2 = biquad_coefficients(band, rate)
+            magnitude = np.abs(b0 + b1 * z + b2 * z2) / np.maximum(np.abs(a0 + a1 * z + a2 * z2), 1e-15)
+            total += 20 * np.log10(np.maximum(magnitude, 1e-15))
+    return [{'x': unit, 'y': gain} for unit, gain in zip(x, total.round(5).tolist(), strict=True)]
 
 
 def _finite_or_none(value: Any) -> float | None:
@@ -1155,6 +1170,17 @@ class MixdownWorkspaceState:
 
     def request(self, output_path: Any, *, bypass_processing: bool = False) -> dict[str, Any]:
         vocals, backing = self.validate_sources()
+        return self._build_request(Path(output_path).resolve(), vocals, backing, bypass_processing)
+
+    def preview_sources(self) -> tuple:
+        return tuple((row['id'], row['path'], _source_stat(row['path']))
+                     for row in self._tracks if row['path'])
+
+    def preview_parameters(self, output_path: Path, *, bypass_processing: bool) -> dict[str, Any]:
+        """Build parameters for a resident session with already validated sources."""
+        return self._build_request(output_path, self.active_vocals(), self.instrumental(), bypass_processing)
+
+    def _build_request(self, output_path, vocals, backing, bypass_processing):
         request = build_mixdown_request(
             self.processing_state(),
             vocals=[{
@@ -1165,7 +1191,7 @@ class MixdownWorkspaceState:
                 **self.track_request_effects(row),
             } for row in vocals],
             instrumental_path=backing['path'],
-            output_path=Path(output_path).resolve(),
+            output_path=output_path,
             instrumental_db=float(backing['gain']),
             instrumental_mute=bool(backing['muted']),
             instrumental_solo=bool(backing['solo']),

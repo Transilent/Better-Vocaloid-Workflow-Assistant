@@ -204,7 +204,7 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
     """Zero-subprocess inspection using VWA's own verified parsers for SVP/USTX/VPR/VSQX/ACEP/UFData."""
     from vwa.formats.project_io import read_source, score_layout
     from vwa.tuning.tuning_native import at_path
-    from vwa.tuning.tuning_native_pitch import _collect
+    from vwa.tuning.tuning_native_pitch import has_authored_pitch
 
     snapshot = read_source(path)
     score, layout = score_layout(snapshot.data, fmt)
@@ -236,10 +236,10 @@ def _inspect_native_project(path: Path, fmt: str) -> dict[str, Any]:
         if not is_inst:
             for placement in row.placements:
                 part_ref = layout.native.parts.get((row.index, placement.key))
-                if part_ref is not None:
+                if part_ref is not None and not has_pitch:
                     try:
                         part_obj = at_path(curve_data, part_ref.path)
-                        if (_collect(curve_data, fmt, part_obj) or _has_protected_pitch(fmt, part_obj)
+                        if (has_authored_pitch(curve_data, fmt, part_obj) or _has_protected_pitch(fmt, part_obj)
                                 or fmt == 'vsqx' and has_pitch_content(part_ref.raw, layout.version)):
                             has_pitch = True
                     except (KeyError, TypeError, ValueError, OverflowError):

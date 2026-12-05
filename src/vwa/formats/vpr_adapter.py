@@ -35,6 +35,11 @@ MAX_EVENTS = 250_000
 _CHUNK = 1024**2
 
 
+def score_note(onset, duration, pitch, lyric, language, phoneme):
+    return {'pos': onset, 'duration': duration, 'number': pitch, 'lyric': lyric, 'velocity': 64,
+            'phoneme': phoneme, 'langID': language, 'isProtected': False, 'vibrato': {'duration': 0}}
+
+
 def _authored_vibrato(note):
     if note.get('isAiVibratoEnabled'):
         return True

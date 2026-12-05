@@ -20,6 +20,7 @@ from vwa.preparation.preparation_languages import (
 
 _STEMS = ('lead', 'backing', 'instrumental')
 _CHOICES = {
+    'expression_tier': workflow.EXPRESSION_TIERS,
     'input_mode': ('local', 'bilibili'), 'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx'),
     'separator_model': ('dual', 'roformer', 'roformer_onnx'), 'target': ('separation', 'midi', 'subtitles'),
     'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'),
@@ -30,7 +31,8 @@ _CHOICES = {
 }
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
-_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded'}
+_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded',
+         *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
@@ -40,7 +42,8 @@ _PERSIST_OPTION_KEYS = (
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats',
     'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch',
-    'include_instrumental', 'subtitles_mode',
+    'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
+    *workflow.REFERENCE_DETAIL_DEFAULTS,
 )
 
 
@@ -110,7 +113,8 @@ def apply_preset(draft, payload):
     graph = deepcopy(payload.get('graph'))
     if not isinstance(graph, dict):
         raise ValueError('准备预设工作流格式无效。')
-    values = {**draft.preferences(), **deepcopy(payload['options'])}
+    preset_options = deepcopy(payload['options'])
+    values = {**draft.preferences(), **preset_options, **workflow.expression_options(preset_options)}
     return draft.with_options(workflow.validate_options(values), graph)
 
 
@@ -242,6 +246,8 @@ class PreparationDraft:
             if not isinstance(value, list) or any(item not in _FORMATS[name] for item in value):
                 raise ValueError('导出格式无效。')
             value = [item for item in _FORMATS[name] if item in value]
+        elif name == 'dynamics_strength':
+            value = workflow.expression_options({'dynamics_strength': value})['dynamics_strength']
         elif name == 'dml_adapter':
             if value != 'auto' and (type(value) is not int or value < 0):
                 raise ValueError('DirectML 显卡选择无效。')
@@ -255,6 +261,10 @@ class PreparationDraft:
         if self.fields[name] == value:
             return self
         fields = {**self.fields, name: value}
+        if name == 'export_pitch':
+            fields['expression_tier'] = 'pitch_only' if value else 'notes_only'
+        if name in ('expression_tier', 'export_pitch'):
+            fields.update(workflow.expression_options(fields))
         if name == 'lyrics' and not value.strip():
             fields['reference_mode'] = 'local'
             return replace(self, fields=fields, lyric_reference=None, revision=self.revision + 1)
@@ -310,34 +320,45 @@ class PreparationDraft:
 
 def save_draft_settings(draft):
     """Persist reusable preparation choices in common workspace settings."""
+    if changes := draft_settings_changes(draft):
+        save_ui_state(changes, ROOT)
+
+
+def draft_settings_changes(draft):
     try:
         values = draft.preferences()
     except (TypeError, ValueError, OverflowError):
         # Intermediate text such as a partially typed BPM is allowed in the
         # draft; retain the last valid persisted choices until it becomes valid.
-        return
+        return {}
+    fields = draft.fields
     options = {key: deepcopy(values[key]) for key in _PERSIST_OPTION_KEYS}
-    options['target'] = draft.view['target']
+    options['target'] = fields['target']
     record = {
         'version': 1,
         'options': options,
-        'input_mode': draft.view['input_mode'],
+        'input_mode': fields['input_mode'],
         'separator_model': draft.separator_model,
         # Per-run output override ("本次单独指定输出目录") must not stick across restarts;
         # the persistent default lives in config.json (Settings -> Storage).
         'output_directory': '',
-        'advanced_expanded': bool(draft.view['advanced_expanded']),
+        'advanced_expanded': bool(fields['advanced_expanded']),
     }
-    save_ui_state({'quick_preparation': record,
-                   'preparation_formats': options.get('project_formats', [])}, ROOT)
+    return {'quick_preparation': record, 'preparation_formats': options.get('project_formats', [])}
 
 
 def default_separator_model():
-    """Prefer BS-RoFormer only when already installed locally; otherwise use built-in Karaoke 2."""
+    """Prefer BS-RoFormer whenever installed locally (PyTorch or ONNX); otherwise use built-in Karaoke 2."""
     try:
         from vwa.app import optional_components
         if optional_components.status().get('ready'):
             return 'roformer'
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        from vwa.preparation import roformer_onnx_component
+        if roformer_onnx_component.status().get('ready'):
+            return 'roformer_onnx'
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         pass
     return 'dual'
@@ -371,10 +392,14 @@ def restore_draft_settings(draft):
         return draft
     try:
         options = {key: deepcopy(saved[key]) for key in (*_PERSIST_OPTION_KEYS, 'target') if key in saved}
+        # Pre-tier ui-state files persisted legacy export_pitch=False before the
+        # 3-tier selector defaulted to 'pitch_only'; migrate unless tier was explicitly saved.
+        if 'expression_tier' not in options and not any(options.get(key) for key in workflow.REFERENCE_FLAGS):
+            options.pop('export_pitch', None)
         target = options.get('target', 'midi')
         if target not in ('separation', 'midi', 'subtitles'):
             raise ValueError('保存的准备步骤无效。')
-        values = {**draft.preferences(), **options}
+        values = {**draft.preferences(), **options, **workflow.expression_options(options)}
         restored = draft.with_options(workflow.validate_options(values), graph_for(target))
         input_mode = record.get('input_mode', 'local')
         if input_mode not in ('local', 'bilibili'):
@@ -438,6 +463,10 @@ def selected_component_issues(draft):
         from vwa.preparation import roformer_onnx_component
         if not roformer_onnx_component.status()['ready']:
             issues.append('BS-RoFormer ONNX（实验性）尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
+    if workflow.requires_world(data):
+        from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
+        if not status()['ready']:
+            issues.append(REPAIR_GUIDANCE)
     if data['target'] == 'separation' or not data['recognize_lyrics']:
         return issues
     if PROFILES[data['language']].asr_feature == QWEN_FEATURE:
@@ -559,14 +588,20 @@ def progress_view(job):
                         lyric_notices.append({'voice': voice, 'state': alignment['state'],
                                               'chunks': alignment.get('pitch_only_chunks', 0)})
     pronunciation_reviews = 0
+    reference_notice = ''
     if steps.get('exports', {}).get('state') == 'done':
         from vwa.formats.project_exports import read_receipts
         vsqx = read_receipts(Path(job)).get('exports/voices.vsqx', {})
         pronunciation_reviews = vsqx.get('english_pronunciation', {}).get('review_count', 0)
+        try:
+            export_report = json.loads((Path(job) / 'exports/report.json').read_bytes())
+            reference_notice = export_report.get('projects', {}).get('reference_notice', '')
+        except (OSError, ValueError, AttributeError):
+            pass
     return {'state': state, 'job': str(job), 'current': data['current'] or '', 'message': message,
             'completed': data['completed'], 'total': len(stages), 'elapsed': data['elapsed'],
             'stage_progress': stage_progress, 'stages': stages, 'lyric_notices': lyric_notices,
-            'vsqx_pronunciation_reviews': pronunciation_reviews}
+            'vsqx_pronunciation_reviews': pronunciation_reviews, 'reference_notice': reference_notice}
 
 
 def recovery_view(job):

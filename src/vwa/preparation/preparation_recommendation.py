@@ -8,6 +8,7 @@ import shutil
 from vwa.app import component_operations, gpu_backend, runtime_devices
 from vwa.app.common import ROOT, output_directory
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
+from vwa.preparation.workflow import requires_world
 
 _GIB = 1024**3
 _OUTPUT_HEADROOM = 512 * 1024**2
@@ -131,8 +132,8 @@ def _plan_inputs(draft, language):
     core, lyric = ['ffmpeg'], []
     if project:
         core.append('rmvpe')
-        if data['project_formats']:
-            core.append('export_engine')
+        if requires_world(data):
+            core.extend(('export_engine', 'expression'))
         if data['recognize_lyrics']:
             lyric = ['tifa', 'romaji_asr', 'kashi_g2p'] if active_language == 'ja' else ['tifa', QWEN_FEATURE]
     return active_language, core, lyric
@@ -222,3 +223,167 @@ def probe_recommendation(draft, language, priority, preference, check):
         alternate = _higher_quality(resources)
     rows = component_operations.preparation_catalog((*core, *lyric), alternate=alternate, check=check)
     return resources, recommend(draft, language, priority, resources, rows)
+
+
+def _preferred_roformer_candidate(resources):
+    """Select the ideal BS-RoFormer component for this machine without gating on transient free RAM."""
+    if resources.cuda and resources.preference in ('auto', 'cuda'):
+        return ('roformer', 'cuda', '', '推荐安装 BS-RoFormer（CUDA 加速）以获得最佳人声与和声分离质量。')
+    if (resources.preference in ('auto', 'webgpu') and resources.amd_onnx
+            and resources.precision in ('fp16', 'fp16_10s')):
+        return ('roformer_onnx', 'webgpu', resources.precision,
+                '推荐安装 BS-RoFormer ONNX（WebGPU 加速）以获得最佳人声与和声分离质量。')
+    return ('roformer', 'cpu', '', '推荐安装 BS-RoFormer 以获得最佳人声与和声分离质量。')
+
+
+def _detect_installed_roformer(row_map, resources):
+    """Return (component_id, device, precision) if any usable BS-RoFormer installation exists locally."""
+    rf = row_map.get('roformer') or {}
+    rf_health = rf.get('health') or {}
+    runtimes = list(rf_health.get('installed_runtimes') or ())
+    if not runtimes and rf.get('status') == 'ready':
+        rt = rf_health.get('ready_runtime') or rf_health.get('runtime') or ('cuda' if resources.cuda else 'cpu')
+        if rt in ('cuda', 'cpu'):
+            runtimes = [rt]
+    if runtimes:
+        # CUDA runtime in VWA includes CPU inference capability as well.
+        if 'cuda' in runtimes:
+            if resources.preference == 'cpu' or not resources.cuda:
+                return ('roformer', 'cpu', '')
+            return ('roformer', 'cuda', '')
+        if 'cpu' in runtimes:
+            return ('roformer', 'cpu', '')
+
+    onnx = row_map.get('roformer_onnx') or {}
+    onnx_health = onnx.get('health') or {}
+    precisions = list(onnx_health.get('installed_precisions') or ())
+    if not precisions and onnx.get('status') == 'ready':
+        prec = onnx_health.get('target_precision') or resources.precision or 'fp16'
+        precisions = [prec]
+    if precisions:
+        chosen = resources.precision if resources.precision in precisions else precisions[0]
+        return ('roformer_onnx', 'webgpu', chosen)
+    return None
+
+
+def probe_recommendation_cards(draft, language, preference, check, *, cache=None):
+    """Probe hardware/components once and build 3 scene cards.
+
+    Separation rule: BS-RoFormer is always the best separator.
+    - If BS-RoFormer (PyTorch CUDA/CPU or ONNX WebGPU) is installed locally, ALL 3 cards default to it.
+    - If not installed, ALL 3 cards temporarily default to built-in Karaoke 2 and expose a top-right
+      install recommendation banner pointing to the right BS-RoFormer variant for this machine.
+    """
+    active_lang = language if language in PROFILES else draft.fields['language']
+    cache = {} if cache is None else cache
+    resource_key = (preference, draft.fields['dml_adapter'], draft.fields['output_directory'])
+    if cache.get('resource_key') != resource_key:
+        resources = local_resources(draft, preference)
+        cache.clear()
+        cache.update(resource_key=resource_key, resources=resources)
+    else:
+        resources = cache['resources']
+    _language, core, lyric = _plan_inputs(draft, active_lang)
+    importing = draft.voice_mode == 'import'
+    project = draft.fields['target'] != 'separation'
+    preferred_bs = None if importing else _preferred_roformer_candidate(resources)
+    if not importing:
+        core.append('builtin')
+    core_key = tuple(core), preferred_bs
+    if cache.get('core_key') != core_key:
+        core_rows = component_operations.preparation_catalog(core, alternate=preferred_bs, check=check)
+        core_map = {row['id']: row for row in core_rows}
+        installed_bs = None if importing else _detect_installed_roformer(core_map, resources)
+        # A sibling variant can already be installed when the preferred one is unavailable.
+        if preferred_bs is not None and installed_bs is None:
+            fallback_alt = (
+                ('roformer', 'cuda' if resources.cuda else 'cpu', '', '')
+                if preferred_bs[0] == 'roformer_onnx'
+                else ('roformer_onnx', 'webgpu', resources.precision or 'fp16', '')
+            )
+            for row in component_operations.preparation_catalog((), alternate=fallback_alt, check=check):
+                core_map.setdefault(row['id'], row)
+            installed_bs = _detect_installed_roformer(core_map, resources)
+        cache.update(core_key=core_key, core_map=core_map, installed_bs=installed_bs)
+    else:
+        core_map, installed_bs = cache['core_map'], cache['installed_bs']
+    lyric_rows = component_operations.preparation_catalog(lyric, check=check)
+    row_map = {**core_map, **{row['id']: row for row in lyric_rows}}
+
+    bs_banner = {}
+    if not importing and installed_bs is None and preferred_bs is not None:
+        comp_id, dev, prec, cond = preferred_bs
+        comp_row = row_map.get(comp_id) or {}
+        download = int(comp_row.get('download_bytes') or 0)
+        reserve = int(comp_row.get('required_bytes') or 0)
+        bs_banner = {
+            'component': comp_id,
+            'device': dev,
+            'precision': prec,
+            'title': comp_row.get('title') or ('BS-RoFormer ONNX' if comp_id == 'roformer_onnx' else 'BS-RoFormer'),
+            'condition': cond,
+            'download': download,
+            'reserve': reserve,
+            'space_ok': resources.install_free is None or reserve <= 0 or resources.install_free >= reserve,
+        }
+
+    missing_lyric_ids = [key for key in lyric if not _component_ready(row_map, key)]
+    use_dml = resources.preference != 'cpu' and resources.dml and (
+        (resources.vram or 0) >= 2 * _GIB or ((resources.shared or 0) >= 4 * _GIB and (resources.ram or 0) >= 4 * _GIB))
+    core_device = 'dml' if use_dml else 'cpu'
+    disk_blocked = resources.output_free is not None and resources.output_free < _OUTPUT_HEADROOM
+    tier_steps = {'speed': 8, 'balanced': 16, 'quality': 32}
+
+    cards = {}
+    for priority in ('speed', 'balanced', 'quality'):
+        changes = {}
+        required = list(core)
+        if project:
+            changes['language'] = active_lang
+            changes['midi_device'] = core_device
+            changes['midi_steps'] = tier_steps[priority]
+            if missing_lyric_ids:
+                changes['recognize_lyrics'] = False
+
+        separator = ''
+        if not importing:
+            legacy = draft.voice_mode in ('roformer', 'roformer_onnx')
+            if installed_bs is not None:
+                bs_comp, bs_dev, _bs_prec = installed_bs
+                separator = bs_comp
+                if not legacy:
+                    changes['separator_model'] = bs_comp
+                changes['roformer_device'] = bs_dev
+                # Built-in Karaoke 2 is not required when BS-RoFormer is active.
+                required = [k for k in required if k != 'builtin']
+            else:
+                separator = 'builtin'
+                if not legacy:
+                    changes['separator_model'] = 'dual'
+                changes['separation_device'] = core_device
+
+        missing = [key for key in required if not _component_ready(row_map, key)]
+        missing_install_id = ''
+        missing_install_title = ''
+        missing_install_bytes = 0
+        if missing_lyric_ids:
+            missing_install_id = missing_lyric_ids[0]
+            missing_install_title = (row_map.get(missing_install_id) or {}).get('title') or missing_install_id
+            missing_install_bytes = int((row_map.get(missing_install_id) or {}).get('download_bytes') or 0)
+
+        cards[priority] = {
+            'changes': changes,
+            'core_device': core_device,
+            'separator': separator,
+            'bs_installed': installed_bs is not None,
+            'bs_banner': bs_banner,
+            'missing': [row_map.get(key, {}).get('title') or key for key in missing],
+            'missing_lyrics': [row_map.get(key, {}).get('title') or key for key in missing_lyric_ids]
+            if 'recognize_lyrics' in changes else [],
+            'missing_lyric_ids': list(missing_lyric_ids),
+            'missing_install_id': missing_install_id,
+            'missing_install_title': missing_install_title,
+            'missing_install_bytes': missing_install_bytes,
+            'can_apply': not missing and not disk_blocked and (not project or bool(draft.fields['project_formats'])),
+        }
+    return resources, active_lang, cards

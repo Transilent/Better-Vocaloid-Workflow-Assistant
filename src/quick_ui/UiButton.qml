@@ -7,6 +7,7 @@ Button {
     property bool selected: false
     property color selectedTint: "transparent"
     property bool primary: false
+    property bool warning: false
     property bool destructive: false
     property bool quiet: false
     property bool borderlessSelected: false
@@ -30,7 +31,7 @@ Button {
 
     font.family: theme.uiFont || "Microsoft YaHei UI"
     font.pixelSize: Math.max(12, Math.round(13 * theme.scale))
-    font.weight: selected || primary ? Font.DemiBold : Font.Normal
+    font.weight: selected || primary || warning ? Font.DemiBold : Font.Normal
     leftPadding: Math.round(11 * theme.scale)
     rightPadding: leftPadding
     topPadding: Math.round(7 * theme.scale)
@@ -54,8 +55,11 @@ Button {
         id: btnBg
         radius: control.theme.radiusMd !== undefined ? control.theme.radiusMd : Math.round(9 * control.theme.scale)
         readonly property bool isGlassSurface: control.theme.glassEnabled !== undefined ? control.theme.glassEnabled : false
-        readonly property color baseFill: !control.enabled && control.primary ? (control.theme.disabledBg || control.theme.raised)
+        readonly property color baseFill: !control.enabled && (control.primary || control.warning) ? (control.theme.disabledBg || control.theme.raised)
             : control.destructive && control.enabled ? Qt.darker(control.theme.error, control.down ? 1.24 : control.hovered ? 1.10 : 1.0)
+            : control.warning && control.enabled ? (control.down ? (control.theme.warningPressed || Qt.darker(control.theme.warning, 1.14))
+                : control.hovered ? (control.theme.warningHover || Qt.lighter(control.theme.warning, 1.08))
+                : (control.theme.warningFill || control.theme.warning))
             : control.primary ? (control.down ? control.theme.accentPressed : control.hovered ? (control.theme.accentHover || control.theme.accent) : control.theme.accent)
             : control.selected && control.selectedTint.a > 0 ? Qt.rgba(control.selectedTint.r, control.selectedTint.g, control.selectedTint.b, .22)
             : control.selected ? (isGlassSurface && control.theme.glassSelected !== undefined ? control.theme.glassSelected : control.theme.selected)
@@ -65,51 +69,57 @@ Button {
             : (isGlassSurface && control.theme.glassControl !== undefined ? control.theme.glassControl : control.theme.raised)
         color: baseFill
         border.width: control.visualFocus ? 2
+            : control.warning && control.enabled ? (control.selected ? 2 : 1)
             : control.primary || control.destructive ? (isGlassSurface ? 1 : 0)
             : (control.selected && !control.borderlessSelected) || (!control.quiet && !control.selected) ? 1
             : (control.selected && control.borderlessSelected && isGlassSurface ? 1 : 0)
         border.color: control.visualFocus ? control.theme.accent
+            : control.warning && control.enabled ? (control.selected
+                ? (control.theme.dark ? "#fff3c4" : "#8a5a00")
+                : (control.theme.dark ? Qt.rgba(1, 0.96, 0.80, 0.34) : Qt.rgba(0.48, 0.30, 0.0, 0.32)))
             : control.primary ? (control.theme.dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.28))
             : control.destructive ? Qt.rgba(1, 1, 1, 0.16)
             : control.selected && control.selectedTint.a > 0 ? control.selectedTint
             : control.selected ? (control.borderlessSelected ? (control.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.28) : Qt.rgba(0.39, 0.27, 0.83, 0.20)) : control.theme.selectedLine)
             : (isGlassSurface && control.theme.glassBorder !== undefined ? control.theme.glassBorder : control.theme.line)
-        opacity: control.enabled ? 1 : (control.primary ? 0.72 : 0.55)
+        opacity: control.enabled ? 1 : (control.primary || control.warning ? 0.72 : 0.55)
         Behavior on color {
             enabled: !control.theme.reduceMotion && !control.down
             ColorAnimation { duration: 100 }
         }
-        // Subtle outer soft glow for primary buttons & light-mode glass contact shadow
+        // Subtle outer soft glow for primary/warning buttons & light-mode glass contact shadow
         Rectangle {
-            visible: control.enabled && !control.down && (control.primary || (!control.quiet && !control.selected && btnBg.isGlassSurface))
+            visible: control.enabled && !control.down && (control.primary || control.warning || (!control.quiet && !control.selected && btnBg.isGlassSurface))
             z: -1
             anchors.fill: parent
-            anchors.leftMargin: control.primary ? -1 : 0
-            anchors.rightMargin: control.primary ? -1 : 0
+            anchors.leftMargin: (control.primary || control.warning) ? -1 : 0
+            anchors.rightMargin: (control.primary || control.warning) ? -1 : 0
             anchors.topMargin: 1
-            anchors.bottomMargin: control.primary ? -2 : -1
+            anchors.bottomMargin: (control.primary || control.warning) ? -2 : -1
             radius: parent.radius + 1
-            color: control.primary
+            color: control.warning
+                ? (control.theme.warningGlow !== undefined ? control.theme.warningGlow : Qt.rgba(0.96, 0.72, 0.25, 0.24))
+                : control.primary
                 ? (control.theme.glassAccentGlow !== undefined ? control.theme.glassAccentGlow : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.18))
                 : (control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "transparent")
             opacity: control.hovered ? 1.0 : 0.72
         }
         // Subtle vertical optical glass sheen
         Rectangle {
-            visible: control.enabled && !control.down && btnBg.isGlassSurface && (control.primary || !control.quiet || control.selected || control.hovered)
+            visible: control.enabled && !control.down && btnBg.isGlassSurface && (control.primary || control.warning || !control.quiet || control.selected || control.hovered)
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
-                    color: control.primary ? Qt.rgba(1, 1, 1, control.theme.dark ? 0.16 : 0.22)
+                    color: (control.primary || control.warning) ? Qt.rgba(1, 1, 1, control.theme.dark ? 0.18 : 0.24)
                         : (control.theme.glassSheenTop !== undefined ? control.theme.glassSheenTop : "transparent")
                 }
                 GradientStop { position: 0.52; color: "transparent" }
                 GradientStop {
                     position: 1.0
-                    color: control.primary ? Qt.rgba(0, 0, 0, 0.12)
+                    color: (control.primary || control.warning) ? Qt.rgba(0, 0, 0, 0.10)
                         : (control.theme.glassSheenBottom !== undefined ? control.theme.glassSheenBottom : "transparent")
                 }
             }
@@ -125,7 +135,7 @@ Button {
         }
         // Crisp 1px top specular highlight
         Rectangle {
-            visible: control.enabled && !control.down && (control.primary || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
+            visible: control.enabled && !control.down && (control.primary || control.warning || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -133,7 +143,7 @@ Button {
             anchors.rightMargin: Math.min(parent.radius, parent.width / 3)
             anchors.topMargin: 1
             height: 1
-            color: control.primary ? Qt.rgba(1, 1, 1, 0.34)
+            color: (control.primary || control.warning) ? Qt.rgba(1, 1, 1, 0.36)
                 : (control.theme.glassSpecular !== undefined ? control.theme.glassSpecular : (control.theme.highlightTop || "transparent"))
         }
     }
@@ -158,10 +168,12 @@ Button {
             : (hasLeading && control.stackedIcon ? leadingSize + Math.round(2 * control.theme.scale) + label.implicitHeight
                 : Math.max(label.implicitHeight + (control.detail ? sublabel.implicitHeight : 0), hasLeading ? leadingSize : 0))
         readonly property color ink: control.destructive && control.enabled ? (control.theme.dark ? "#201316" : "#ffffff")
+            : control.warning && control.enabled
+            ? (control.theme.warningInk !== undefined ? control.theme.warningInk : "#1d1404")
             : (control.primary && control.enabled)
             ? (control.theme.accentInk !== undefined ? control.theme.accentInk : (control.theme.dark ? "#141022" : "#ffffff"))
             : control.theme.text
-        readonly property color leadingInk: control.destructive && control.enabled ? ink
+        readonly property color leadingInk: (control.destructive || control.warning) && control.enabled ? ink
             : (control.primary && control.enabled)
             ? (control.theme.accentInk !== undefined ? control.theme.accentInk : (control.theme.dark ? "#141022" : "#ffffff"))
             : control.selected ? control.theme.accent
@@ -223,7 +235,11 @@ Button {
             anchors.verticalCenter: parent.verticalCenter
             width: 14
             height: 14
-            sourceComponent: UiIcon { glyph: control.trailingGlyph; tint: control.theme.muted }
+            sourceComponent: UiIcon {
+                glyph: control.trailingGlyph
+                tint: (control.primary || control.warning || control.destructive) && control.enabled
+                    ? control.contentItem.ink : control.theme.muted
+            }
         }
         Loader {
             anchors.centerIn: parent

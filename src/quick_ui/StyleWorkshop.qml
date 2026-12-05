@@ -10,6 +10,18 @@ Item {
     required property QtObject theme
     required property QtObject controller
     readonly property var dataView: controller.board
+    readonly property var pitchFeatures: [
+        {key:"onset", label:qsTr("起音滑入"), low:-240, high:240},
+        {key:"connection", label:qsTr("音间连滑"), low:0, high:25},
+        {key:"vibrato", label:qsTr("长音颤音"), low:0, high:60},
+        {key:"release", label:qsTr("句尾滑落"), low:-240, high:240}
+    ]
+    readonly property var timbreFeatures: [
+        {key:"loudness", label:qsTr("句尾力度"), low:-12, high:12},
+        {key:"tension", label:qsTr("发声紧度（张力）"), low:-.35, high:.35},
+        {key:"breathiness", label:qsTr("气声轻重"), low:-.30, high:.30},
+        {key:"voicing", label:qsTr("发声强度"), low:-.18, high:0}
+    ]
     property string chosenTag: ""
     property var target: ({})
     property var pendingScores: []
@@ -138,6 +150,40 @@ Item {
         theme: board.theme; Layout.fillWidth: true; compact: true
         value: board.dataView.features[field] || 0
         onMoved: board.controller.setBoardFeature(field, value)
+    }
+    component TimbreCurve: Canvas {
+        id: timbreGraph
+        required property string channel
+        required property real limit
+        readonly property var curve: board.dataView.timbrePreview[channel] || []
+        readonly property var evidence: board.dataView.learnedCurves[channel] || []
+        onCurveChanged: requestPaint()
+        onEvidenceChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        Connections {
+            target: board.theme
+            function onDarkChanged() { timbreGraph.requestPaint() }
+        }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const y = value => height * (0.5 - 0.45 * Math.max(-1, Math.min(1, value / limit)))
+            const trace = (points, color, dashed) => {
+                if (points.length < 2) return
+                ctx.beginPath()
+                ctx.setLineDash(dashed ? [3, 3] : [])
+                ctx.strokeStyle = color
+                points.forEach((point, index) => {
+                    if (index === 0) ctx.moveTo(point[0] * width, y(point[1]))
+                    else ctx.lineTo(point[0] * width, y(point[1]))
+                })
+                ctx.stroke()
+            }
+            trace([[0, 0], [1, 0]], board.theme.line, false)
+            trace(evidence, board.theme.muted, true)
+            trace(curve.map((value, index) => [index / (curve.length - 1), value]), board.theme.accent, false)
+        }
     }
     component Expert: UiSettingRow {
         required property string field
@@ -317,9 +363,12 @@ Item {
                 width: workbench.availableWidth
                 spacing: 14
                 Heading { Layout.leftMargin: 16; Layout.topMargin: 17; text: board.t("制作唱腔风格") }
+                Hint {
+                    Layout.fillWidth: true; Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: -8
+                    text: board.t("把一首歌的唱法提炼为风格卡，保存到风格库后可跨歌曲复用。")
+                }
                 Box {
-                    id: sourceBasket
-                    title: board.t("1. 素材筐")
+                    title: board.t("1. 选择唱法参考")
                     Layout.leftMargin: 16; Layout.rightMargin: 16
                     Item {
                         Layout.fillWidth: true
@@ -341,116 +390,142 @@ Item {
                         }
                         ColumnLayout {
                             id: basketColumn
+                            property bool addingReference: false
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                             anchors.margins: 10; spacing: 6
-                        Flow {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: childrenRect.height
-                            spacing: 5
-                            Action {
-                                objectName: "styleBatchImportButton"
-                                quiet: true; leadingGlyph: "plus"
-                                text: board.t("添加参考干声 / 工程（支持批量）")
-                                enabled: !board.dataView.busy
-                                onClicked: referenceImportDialog.open()
-                            }
-                            Action {
-                                quiet: true; leadingGlyph: "plus"
-                                text: board.t("提取当前工程唱段")
-                                enabled: board.dataView.hasProject && !board.dataView.busy
-                                onClicked: board.controller.addBoardSelection()
-                            }
-                            Action {
-                                quiet: true; leadingGlyph: "plus"; trailingGlyph: "chevron_down"
-                                text: board.t("选择内置风格底板")
-                                enabled: !board.dataView.busy
-                                onClicked: templates.open()
-                                UiMenu {
-                                    id: templates
-                                    theme: board.theme; y: parent.height + 3
-                                    Repeater {
-                                        model: board.controller.boardTemplates
-                                        delegate: MenuItem {
-                                            required property var modelData
-                                            text: board.t(modelData.label)
-                                            onTriggered: board.controller.addBoardTemplate(modelData.id)
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: childrenRect.height
+                                visible: board.dataView.sources.length === 0 || basketColumn.addingReference
+                                spacing: 5
+                                Action {
+                                    objectName: "styleBatchImportButton"
+                                    primary: true; leadingGlyph: "plus"
+                                    text: board.t("导入干声 / 工程")
+                                    enabled: !board.dataView.busy
+                                    onClicked: {
+                                        basketColumn.addingReference = false
+                                        referenceImportDialog.open()
+                                    }
+                                }
+                                Action {
+                                    quiet: true; leadingGlyph: "plus"
+                                    text: board.t("从当前工程提取")
+                                    enabled: board.dataView.hasProject && !board.dataView.busy
+                                    onClicked: {
+                                        basketColumn.addingReference = false
+                                        board.controller.addBoardSelection()
+                                    }
+                                }
+                                Action {
+                                    quiet: true; leadingGlyph: "plus"; trailingGlyph: "chevron_down"
+                                    text: board.t("从内置风格起步")
+                                    enabled: !board.dataView.busy
+                                    onClicked: templates.open()
+                                    UiMenu {
+                                        id: templates
+                                        theme: board.theme; y: parent.height + 3
+                                        Repeater {
+                                            model: board.controller.boardTemplates
+                                            delegate: MenuItem {
+                                                required property var modelData
+                                                text: board.t(modelData.label)
+                                                onTriggered: {
+                                                    basketColumn.addingReference = false
+                                                    board.controller.addBoardTemplate(modelData.id)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        Hint {
-                            Layout.fillWidth: true
-                            visible: !!board.dataView.notice
-                            color: board.dataView.busy ? board.theme.accent : board.theme.muted
-                            text: board.dataView.notice
-                        }
-                        Hint {
-                            Layout.fillWidth: true
-                            visible: !board.dataView.sources.length && !board.dataView.notice
-                            text: basketDrop.containsDrag
-                                ? board.t("松开即可自动分析导入的干声或参考工程。")
-                                : board.t("拖入或点击添加人声干声（WAV/MP3/FLAC）或已调音工程，自动提取参考基线。")
-                        }
-                        Repeater {
-                            model: (board.dataView.sources || []).length
-                            delegate: ColumnLayout {
-                                id: sourceRow
-                                required property int index
-                                readonly property var entry: (board.dataView.sources || [])[index] || ({})
-                                Layout.fillWidth: true; spacing: 2
-                                RowLayout {
-                                    Layout.fillWidth: true; spacing: 6
-                                    UiIcon { Layout.preferredWidth: 16; Layout.preferredHeight: 16; glyph: "music_note"; tint: board.theme.muted }
+                            Hint {
+                                Layout.fillWidth: true
+                                visible: board.dataView.sources.length === 0
+                                text: basketDrop.containsDrag
+                                    ? board.t("松开即可自动分析导入的干声或参考工程。")
+                                    : board.t("也可以将原唱干声或已调音工程拖到这里。")
+                            }
+                            Repeater {
+                                model: (board.dataView.sources || []).length
+                                delegate: ColumnLayout {
+                                    id: sourceRow
+                                    required property int index
+                                    readonly property var entry: (board.dataView.sources || [])[index] || ({})
+                                    Layout.fillWidth: true; spacing: 2
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        UiIcon { Layout.preferredWidth: 16; Layout.preferredHeight: 16; glyph: "music_note"; tint: board.theme.muted }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: sourceRow.entry.title || ""
+                                            color: board.theme.text; font.pixelSize: 13; elide: Text.ElideRight
+                                            textFormat: Text.PlainText
+                                        }
+                                        UiSlider {
+                                            objectName: "styleSourceWeight_" + sourceRow.index
+                                            visible: board.dataView.sources.length >= 2
+                                            theme: board.theme; Layout.preferredWidth: 150; compact: true
+                                            fieldLabel: board.t("权重")
+                                            from: 0; to: 1; stepSize: .01
+                                            value: typeof sourceRow.entry.weight === "number" ? sourceRow.entry.weight : 1
+                                            resetValue: 1
+                                            valueText: Math.round(value * 100) + "%"
+                                            onMoved: if (sourceRow.entry.id) board.controller.weightBoardSource(sourceRow.entry.id, value)
+                                        }
+                                        Action {
+                                            objectName: "styleRefinePreparedSpan"
+                                            quiet: true
+                                            visible: !!(sourceRow.entry.reference || {}).audio
+                                            enabled: !board.dataView.busy
+                                            text: board.t("选段与试听")
+                                            onClicked: {
+                                                const source = sourceRow.entry.reference
+                                                clipRange.audio = source.audio
+                                                clipRange.anchorKey = ""
+                                                clipRange.sourceId = sourceRow.entry.id
+                                                clipRange.autoSpan = source.autoSpan
+                                                rangeStart.text = source.span[0].toFixed(2)
+                                                rangeEnd.text = source.span[1].toFixed(2)
+                                                clipRange.open()
+                                            }
+                                        }
+                                        Action {
+                                            quiet: true; glyph: "close"; text: board.t("移除素材")
+                                            onClicked: if (sourceRow.entry.id) board.controller.removeBoardSource(sourceRow.entry.id)
+                                        }
+                                    }
                                     Label {
-                                        Layout.fillWidth: true
-                                        text: sourceRow.entry.title || ""
-                                        color: board.theme.text; font.pixelSize: 13; elide: Text.ElideRight
-                                        textFormat: Text.PlainText
+                                        visible: !!(sourceRow.entry.summary)
+                                        Layout.fillWidth: true; Layout.leftMargin: 22
+                                        font.pixelSize: 11; elide: Text.ElideRight; textFormat: Text.PlainText
+                                        color: sourceRow.entry.hasSignal === false ? (board.theme.warning || "#e7b671") : board.theme.muted
+                                        text: sourceRow.entry.summary || ""
                                     }
-                                    UiSlider {
-                                        objectName: "styleSourceWeight_" + sourceRow.index
-                                        theme: board.theme; Layout.preferredWidth: 150; compact: true
-                                        fieldLabel: board.t("权重")
-                                        from: 0; to: 1; stepSize: .01
-                                        value: typeof sourceRow.entry.weight === "number" ? sourceRow.entry.weight : 1
-                                        resetValue: 1
-                                        valueText: Math.round(value * 100) + "%"
-                                        onMoved: if (sourceRow.entry.id) board.controller.weightBoardSource(sourceRow.entry.id, value)
+                                    Label {
+                                        visible: !!sourceRow.entry.warning
+                                        Layout.fillWidth: true; Layout.leftMargin: 22
+                                        font.pixelSize: 11; wrapMode: Text.WordWrap; textFormat: Text.PlainText
+                                        color: board.theme.warning || "#e7b671"
+                                        text: board.t("独立音频未核验为人声，请试听原素材。")
                                     }
-                                    Action {
-                                        quiet: true; glyph: "close"; text: board.t("移除素材")
-                                        onClicked: if (sourceRow.entry.id) board.controller.removeBoardSource(sourceRow.entry.id)
-                                    }
-                                }
-                                Label {
-                                    visible: !!(sourceRow.entry.summary)
-                                    Layout.fillWidth: true; Layout.leftMargin: 22
-                                    font.pixelSize: 11; elide: Text.ElideRight; textFormat: Text.PlainText
-                                    color: sourceRow.entry.hasSignal === false ? (board.theme.warning || "#e7b671") : board.theme.muted
-                                    text: sourceRow.entry.summary || ""
-                                }
-                                Label {
-                                    visible: !!sourceRow.entry.warning
-                                    Layout.fillWidth: true; Layout.leftMargin: 22
-                                    font.pixelSize: 11; wrapMode: Text.WordWrap; textFormat: Text.PlainText
-                                    color: board.theme.warning || "#e7b671"
-                                    text: board.t("独立音频未核验为人声，请试听原素材。")
                                 }
                             }
-                        }
+                            Action {
+                                objectName: "styleBlendAnotherReference"
+                                visible: board.dataView.sources.length > 0
+                                enabled: !board.dataView.busy
+                                quiet: true; leadingGlyph: "plus"
+                                disclosure: basketColumn.addingReference ? 1 : 0
+                                text: board.t("叠加另一份参考混调（进阶）")
+                                onClicked: basketColumn.addingReference = !basketColumn.addingReference
+                            }
                         }
                     }
                 }
                 Box {
-                    title: board.t("2. 调整唱腔特征")
+                    title: board.t("2. 微调唱法手感")
                     Layout.leftMargin: 16; Layout.rightMargin: 16
-                    Hint {
-                        Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10; Layout.topMargin: 6
-                        text: board.dataView.hasSources
-                            ? board.t("虚线：导入参考提取基线 · 实线：调整后的最终调音示意（拖动下方滑块实时预览整体变化）")
-                            : board.t("虚线：未修饰原始音符 · 实线：套用唱腔后的最终调音示意（导入参考后将自动叠加参考基线）")
-                    }
                     UiCard {
                         objectName: "styleCompositePreviewCard"
                         Layout.fillWidth: true
@@ -461,19 +536,15 @@ Item {
                             id: compositeBody
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                             anchors.margins: 8; spacing: 5
-                            RowLayout {
-                                Layout.fillWidth: true; spacing: 8
-                                Label {
-                                    text: board.t("双音符最终效果总览")
-                                    color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
-                                }
-                                Item { Layout.fillWidth: true }
-                                Label {
-                                    font.pixelSize: 11; color: board.theme.muted
-                                    text: board.dataView.hasSources
-                                        ? board.t("虚线：参考基线   实线：最终音高   底栏：句尾力度")
-                                        : board.t("虚线：原音符   实线：最终音高   底栏：句尾力度")
-                                }
+                            Label {
+                                text: board.t("唱法总览示意")
+                                color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                            }
+                            Hint {
+                                Layout.fillWidth: true
+                                text: board.dataView.hasSources
+                                    ? board.t("虚线是参考唱法，实线是调整后的音高，下方显示力度。")
+                                    : board.t("虚线是原始音高，实线是调整后的音高，下方显示力度。")
                             }
                             Canvas {
                                 id: compositeCanvas
@@ -588,7 +659,7 @@ Item {
 
                                     // Phase labels along top
                                     ctx.fillStyle = board.theme.muted
-                                    ctx.font = "10px " + board.theme.uiFont
+                                    ctx.font = "10px '" + board.theme.uiFont + "'"
                                     ctx.fillText(board.t("起音"), n1x + 4, 12)
                                     ctx.fillText(board.t("衔接"), n2x - 10, 12)
                                     ctx.fillText(board.t("颤音"), n2x + n2w * 0.36, 12)
@@ -678,76 +749,87 @@ Item {
                     }
                     GridLayout {
                         Layout.fillWidth: true; Layout.margins: 10
-                        columns: 2; columnSpacing: 8; rowSpacing: 8
-                        Repeater {
-                            model: [
-                                {key:"onset", title:"起音入滑", control:"滑入幅度", min:-240, max:240, unit:" 音分"},
-                                {key:"connection", title:"音间衔接", control:"衔接幅度", min:0, max:25, unit:" 音分"},
-                                {key:"vibrato", title:"长音颤音", control:"颤音深度", min:0, max:60, unit:" 音分"},
-                                {key:"release", title:"句尾收腔与力度", control:"收腔幅度", min:-240, max:240, unit:" 音分"}
-                            ]
-                            delegate: UiCard {
-                                id: feature
-                                required property var modelData
-                                required property int index
-                                objectName: "styleFeature_" + modelData.key
-                                readonly property real curVal: (board.dataView.features || ({}))[modelData.key] || 0
-                                readonly property real baseVal: (board.dataView.baseline || ({}))[modelData.key] || 0
-                                readonly property real deltaVal: curVal - baseVal
-                                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 200
-                                implicitHeight: featureBody.implicitHeight + 16
-                                theme: board.theme; elevated: true
-                                ColumnLayout {
-                                    id: featureBody
-                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                    anchors.margins: 8; spacing: 4
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Label {
-                                            text: board.t(feature.modelData.title)
-                                            color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        Label {
-                                            font.pixelSize: 11; font.family: board.theme.monoFont
-                                            font.features: ({"tnum": 1})
-                                            color: Math.abs(feature.deltaVal) > .5 ? board.theme.accent : board.theme.muted
-                                            text: board.dataView.hasSources
-                                                ? (Math.abs(feature.deltaVal) > .5
-                                                    ? board.t("较参考 ") + (feature.deltaVal > 0 ? "+" : "") + Math.round(feature.deltaVal) + "¢"
-                                                    : board.t("参考基线 ") + Math.round(feature.baseVal) + "¢")
-                                                : (Math.abs(feature.curVal) > .5 ? (feature.curVal > 0 ? "+" : "") + Math.round(feature.curVal) + "¢" : board.t("原音符"))
-                                        }
-                                    }
-                                    Envelope {
-                                        Layout.fillWidth: true; Layout.preferredHeight: 74
-                                        kind: feature.index
-                                        features: board.dataView.features
-                                        baseFeatures: board.dataView.baseline
-                                        hasReference: !!board.dataView.hasSources
-                                    }
-                                    Strength {
-                                        field: feature.modelData.key
-                                        fieldLabel: board.t(feature.modelData.control)
-                                        from: feature.modelData.min; to: feature.modelData.max; stepSize: 1
-                                        resetValue: 0
-                                        valueText: Math.round(value) + board.t(feature.modelData.unit)
-                                    }
-                                    Strength {
-                                        visible: feature.index === 3
-                                        field: "loudness"
-                                        fieldLabel: board.t("句尾力度")
-                                        from: -12; to: 12; stepSize: .1; resetValue: 0
-                                        valueText: value.toFixed(1) + " dB"
-                                    }
+                        columns: workbench.availableWidth >= 540 ? 2 : 1
+                        columnSpacing: 18; rowSpacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true; Layout.preferredWidth: 1
+                            spacing: 3
+                            Label {
+                                text: board.t("音高习惯")
+                                color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                            }
+                            Repeater {
+                                model: board.pitchFeatures
+                                delegate: Strength {
+                                    required property var modelData
+                                    objectName: "styleFeature_" + modelData.key
+                                    field: modelData.key
+                                    fieldLabel: modelData.label
+                                    from: modelData.low; to: modelData.high; stepSize: 1
+                                    resetValue: 0; valueText: Math.round(value) + " ¢"
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; Layout.preferredWidth: 1
+                            spacing: 3
+                            Label {
+                                text: board.t("音色与力度")
+                                color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                            }
+                            Repeater {
+                                model: board.timbreFeatures
+                                delegate: Strength {
+                                    required property var modelData
+                                    objectName: "styleFeature_" + modelData.key
+                                    field: modelData.key
+                                    fieldLabel: modelData.label
+                                    from: modelData.low; to: modelData.high; stepSize: field === "loudness" ? .1 : .001
+                                    resetValue: 0
+                                    valueText: field === "loudness" ? value.toFixed(1) + " dB" : value.toFixed(3)
                                 }
                             }
                         }
                     }
                     UiInspectorSection {
+                        objectName: "styleAdvancedDetails"
                         theme: board.theme; Layout.fillWidth: true
-                        title: board.t("专家数值（毫秒 / 音分）")
+                        title: board.t("曲线详情与精细数值（进阶）")
                         expanded: false
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: workbench.availableWidth >= 540 ? 2 : 1
+                            columnSpacing: 10; rowSpacing: 8
+                            Repeater {
+                                model: board.pitchFeatures
+                                delegate: ColumnLayout {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                                    Hint { text: modelData.label }
+                                    Envelope {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 74
+                                        kind: index
+                                        features: board.dataView.features
+                                        baseFeatures: board.dataView.baseline
+                                        hasReference: board.dataView.hasSources
+                                    }
+                                }
+                            }
+                            Repeater {
+                                model: board.timbreFeatures.slice(1)
+                                delegate: ColumnLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                                    Hint { text: modelData.label }
+                                    TimbreCurve {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 28
+                                        channel: modelData.key
+                                        limit: -modelData.low
+                                    }
+                                }
+                            }
+                        }
                         Expert { field: "onsetMs"; title: board.t("滑音时长（毫秒）"); minimum: 25; maximum: 300; unit: "ms" }
                         Expert { field: "connectionMs"; title: board.t("衔接时长（毫秒）"); minimum: 25; maximum: 240; unit: "ms" }
                         Expert { field: "vibratoMs"; title: board.t("颤音开始时间（毫秒）"); minimum: 100; maximum: 800; unit: "ms" }
@@ -893,7 +975,7 @@ Item {
                 }
                 Field {
                     Layout.fillWidth: true
-                    placeholderText: board.t("标签，用逗号分隔")
+                    placeholderText: board.t("标签（可选）")
                     maximumLength: 656; text: board.dataView.tags
                     onTextEdited: board.controller.editBoardText("tags", text)
                 }
@@ -901,7 +983,7 @@ Item {
                     objectName: "styleSaveOnly"
                     leadingGlyph: "save"
                     enabled: titleEntry.text.trim().length > 0 && !board.dataView.busy
-                    text: board.t("仅保存")
+                    text: board.t("保存到风格库")
                     onClicked: board.controller.saveBoardStyle(false)
                 }
                 Action {
@@ -1016,6 +1098,7 @@ Item {
                                 text: board.t(pair.mode === "paired" ? "对齐位置" : "选段与试听")
                                 onClicked: {
                                     clipRange.audio = pair.audio
+                                    clipRange.sourceId = ""
                                     clipRange.anchorKey = pair.mode === "paired" ? board.pairKey(pair) : ""
                                     const span = clipRange.anchorKey ? board.pendingPairAnchors[clipRange.anchorKey]
                                                                     : board.pendingAudioRanges[pair.audio]
@@ -1072,6 +1155,8 @@ Item {
         title: anchorKey ? board.t("手动对齐") : board.t("选段与试听")
         property string audio: ""
         property string anchorKey: ""
+        property string sourceId: ""
+        property var autoSpan: []
         readonly property real startTime: Number(rangeStart.text)
         readonly property real endTime: Number(rangeEnd.text)
         readonly property bool validRange: rangeStart.acceptableInput && rangeEnd.acceptableInput
@@ -1108,7 +1193,9 @@ Item {
                     quiet: true; text: clipRange.anchorKey ? board.t("恢复自动对齐") : board.t("恢复自动选段")
                     enabled: !board.dataView.busy
                     onClicked: {
-                        if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
+                        if (clipRange.sourceId)
+                            board.controller.refinePreparedSource(clipRange.sourceId, clipRange.autoSpan[0], clipRange.autoSpan[1])
+                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
                         else board.setPendingRange(clipRange.audio, null)
                         clipRange.close()
                     }
@@ -1127,7 +1214,9 @@ Item {
                     enabled: clipRange.validRange && !board.dataView.busy
                     onClicked: {
                         const values = [clipRange.startTime, clipRange.endTime]
-                        if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
+                        if (clipRange.sourceId)
+                            board.controller.refinePreparedSource(clipRange.sourceId, values[0], values[1])
+                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
                         else board.setPendingRange(clipRange.audio, values)
                         clipRange.close()
                     }

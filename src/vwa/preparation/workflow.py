@@ -7,24 +7,55 @@ from vwa.preparation.preparation_languages import (
     DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, LANGUAGES, effective_preparation_options,
 )
 from vwa.tuning import style_catalog
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
+
+EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
+REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
+
+
+def expression_options(options):
+    """Resolve the preparation tier and its derived export options."""
+    tier = options.get('expression_tier')
+    pitch = options.get('export_pitch', True)
+    flags = [options.get(key, False) for key in REFERENCE_FLAGS]
+    if type(pitch) is not bool or any(type(flag) is not bool for flag in flags):
+        raise ValueError('工程导出参数无效。')
+    if tier is None:
+        tier = 'full_reference' if any(flags) else 'pitch_only' if pitch else 'notes_only'
+    if tier not in EXPRESSION_TIERS:
+        raise ValueError('选项无效。')
+    strength = options.get('dynamics_strength', .6)
+    if (isinstance(strength, bool) or not isinstance(strength, (int, float))
+            or not math.isfinite(strength) or not 0 <= strength <= 1):
+        raise ValueError('参考强度必须是 0 到 1 之间的有限数值。')
+    return {'expression_tier': tier, 'export_pitch': tier != 'notes_only',
+            'dynamics_strength': float(strength),
+            **reference_detail_options(options),
+            **dict.fromkeys(REFERENCE_FLAGS, tier == 'full_reference')}
+
+
+def requires_world(options):
+    return options.get('target') != 'separation' and bool(options.get('project_formats'))
+
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi',
                    'voice_mode': 'dual', 'midi_steps': 16, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
                    'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
-                   'export_pitch':True,'include_instrumental':True,'expression_density':'dense',
+                   'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'dense',
                    'performance_style':style_catalog.DEFAULT_STYLE_ID,'style_strength':.6,'style_scope':'lead','style_pitch':False,'style_detail':None,
                    'style_technique':style_catalog.DEFAULT_TECHNIQUE_ID,'technique_strength':.6,'technique_pitch':True,
                    'reference_dynamics':False,'dynamics_strength':.6,
                    'reference_tension':False,'reference_breathiness':False,'reference_voicing':False,
-                   'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0}
+                   'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0,
+                   **REFERENCE_DETAIL_DEFAULTS}
 EXPORT_PREFERENCE_KEYS = ('project_export_enabled', 'audio_export_enabled', 'project_formats', 'audio_formats',
-                          'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
+                          'expression_tier', 'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
                           'reference_breathiness', 'reference_voicing', 'dynamics_strength', 'expression_density',
                           'performance_style', 'style_strength', 'style_scope','style_pitch','style_detail',
-                          'style_technique','technique_strength','technique_pitch')
+                          'style_technique','technique_strength','technique_pitch', *REFERENCE_DETAIL_DEFAULTS)
 
 
 def validate_options(options):
@@ -32,6 +63,7 @@ def validate_options(options):
     if not isinstance(options, dict):
         raise ValueError('预设参数格式无效。')
     result = effective_preparation_options({key: options.get(key, value) for key, value in DEFAULT_OPTIONS.items()})
+    result.update(expression_options(options))
     # Legacy presets encode disabled exports only as an empty format list.
     for kind in ('project', 'audio'):
         key = kind + '_export_enabled'
@@ -79,16 +111,10 @@ def execution_options(preferences, *, midi_enabled=True):
         result['project_formats'] = []
     if not result['audio_export_enabled']:
         result['audio_formats'] = []
-    for name in ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing'):
-        result[name] = result[name] and bool(midi_enabled) and 'svp' in result['project_formats']
-    if not result['project_export_enabled'] or 'svp' not in result['project_formats']:
-        result['performance_style'] = style_catalog.DEFAULT_STYLE_ID
-    # This surface prepares sources/scores. Tuning preferences remain stored but
-    # run only in the separate transaction, never implicitly during preparation.
-    result['prepare_only']=True
-    for name in ('reference_dynamics','reference_tension','reference_breathiness','reference_voicing','style_pitch'):
-        result[name]=False
-    result['performance_style']=style_catalog.DEFAULT_STYLE_ID;result['expression_density']='original'
+    result['prepare_only'] = True
+    result['style_pitch'] = False
+    result['performance_style'] = style_catalog.DEFAULT_STYLE_ID
+    result['expression_density'] = 'original'
     # These belong to the independent tuning transaction. Preparation's public
     # create_job API keeps its existing signature; export_preferences stores
     # the user's technique choices separately for later tuning.
@@ -113,6 +139,8 @@ def request_options(request):
     if not isinstance(saved, dict):
         raise ValueError('任务中的导出偏好格式无效。')
     values.update({key: saved[key] for key in EXPORT_PREFERENCE_KEYS if key in saved})
+    if 'expression_tier' not in saved and (saved.keys() & {'export_pitch', *REFERENCE_FLAGS}):
+        values.update(expression_options(saved))
     return validate_options(values)
 
 

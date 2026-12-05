@@ -1,7 +1,8 @@
-"""Revision-bound edits to existing native notes. No format conversion or rendering."""
+"""Revision-bound edits to native scores without format conversion."""
 from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 import re
@@ -23,9 +24,11 @@ ADAPTED_FIELDS = {
     'ufdata': {'lyric': 'lyric', 'pitch': 'key', 'onset': 'tickOn', 'duration': 'tickOff'},
 }
 FORMATS = DIRECT_FORMATS | frozenset(ADAPTED_FIELDS)
+STRUCTURAL_FORMATS = frozenset(('svp', 'ustx', 'acep', 'vpr', 'vsqx'))
 FIELDS = frozenset(('lyric', 'pitch', 'onset', 'duration', 'pronunciation')) | DETAILS.keys()
 MAX_EDITS = 4096
 MAX_EDIT_BYTES = 640 * 1024  # Leave room in the shared draft for styles and metadata.
+MIN_STRUCTURAL_SECONDS = .025
 UNSUPPORTED = '此工程格式暂不支持改词或改音符。'
 PHONEMES = '此音符有手工发音或延音设置，请在原编辑器改词。'
 TIMING = '此音符或片段有手工时序、曲线或音素，已保护原位置和时长。'
@@ -52,41 +55,88 @@ def _pronunciation(value):
     return value.strip()
 
 
+def _score_integer(field, value):
+    lower = 1 if field == 'duration' else 0
+    upper = 127 if field == 'pitch' else 2**52 - 1
+    if type(value) is not int or not lower <= value <= upper:
+        raise ValueError('音符音高、位置或时长无效。')
+    return value
+
+
+def _normalize_insert(row):
+    required = {'op', 'insert_id', 'track_index', 'onset', 'duration', 'pitch', 'lyric'}
+    if not required <= row.keys() <= required | {'part_key'}:
+        raise ValueError('插入音符的字段无效。')
+    identity = row['insert_id']
+    if not isinstance(identity, str) or not re.fullmatch(r'ins_[0-9a-f]{12,24}', identity):
+        raise ValueError('插入音符的身份无效。')
+    item = dict(row, lyric=_lyric(row['lyric']))
+    if _special_lyric(item['lyric']):
+        raise ValueError('请输入可演唱的插入歌词。')
+    for field in ('track_index', 'onset', 'duration', 'pitch'):
+        item[field] = _score_integer(field, row[field])
+    if 'part_key' in row and (not isinstance(row['part_key'], str) or not 0 < len(row['part_key']) <= 128):
+        raise ValueError('插入音符的片段无效。')
+    return item
+
+
+def _normalize_split(value):
+    if not isinstance(value, dict) or not {'onset'} <= value.keys() <= {'onset', 'pitch', 'lyric'}:
+        raise ValueError('拆分音符的字段无效。')
+    split = {field: _score_integer(field, value[field]) for field in ('onset', 'pitch') if field in value}
+    if 'lyric' in value:
+        split['lyric'] = '-' if value['lyric'] == '-' else _lyric(value['lyric'])
+        if split['lyric'] != '-' and _special_lyric(split['lyric']):
+            raise ValueError('请输入可演唱的拆分歌词。')
+    return split
+
+
+def _normalize_note_edit(row):
+    if not row.keys() <= FIELDS | {'note_id', 'deleted', 'split'} or len(row) < 2:
+        raise ValueError('音符修改含有未知字段。')
+    identity = row.get('note_id')
+    if not isinstance(identity, str) or not re.fullmatch(r'note_[0-9a-f]{24}', identity):
+        raise ValueError('音符修改的身份无效。')
+    if 'deleted' in row:
+        if row['deleted'] is not True or len(row) != 2:
+            raise ValueError('删除不能与同一音符的其他修改一起保存。')
+        return {'note_id': identity, 'deleted': True}
+    item = {'note_id': identity}
+    if 'split' in row:
+        item['split'] = _normalize_split(row['split'])
+    for key in FIELDS & row.keys():
+        value = row[key]
+        if key == 'lyric':
+            item[key] = _lyric(value)
+        elif key == 'pronunciation':
+            item[key] = _pronunciation(value)
+        elif key in DETAILS:
+            if not valid_value(key, value):
+                raise ValueError('音符参数超出可编辑范围。')
+            item[key] = int(value) if int(value) == value else value
+        else:
+            item[key] = _score_integer(key, value)
+    return item
+
+
 def normalize_edits(rows):
     if not isinstance(rows, list) or len(rows) > MAX_EDITS:
         raise ValueError('音符修改清单无效或过长。')
     output, seen = [], set()
     size = 0
     for row in rows:
-        if (not isinstance(row, dict) or not row.keys() <= FIELDS | {'note_id'}
-                or len(row) < 2):
+        if not isinstance(row, dict):
             raise ValueError('音符修改含有未知字段。')
-        identity = row.get('note_id')
-        if (not isinstance(identity, str) or not re.fullmatch(r'note_[0-9a-f]{24}', identity)
-                or identity in seen):
+        item = _normalize_insert(row) if row.get('op') == 'insert' else _normalize_note_edit(row)
+        identity = item.get('note_id', item.get('insert_id'))
+        if identity in seen:
             raise ValueError('音符修改的身份无效或重复。')
         seen.add(identity)
-        item = {'note_id': identity}
-        for key in FIELDS & row.keys():
-            value = row[key]
-            if key == 'lyric':
-                item[key] = _lyric(value)
-            elif key == 'pronunciation':
-                item[key] = _pronunciation(value)
-            elif key in DETAILS:
-                if not valid_value(key, value):
-                    raise ValueError('音符参数超出可编辑范围。')
-                item[key] = int(value) if int(value) == value else value
-            elif (type(value) is not int or value < (1 if key == 'duration' else 0)
-                  or value > (127 if key == 'pitch' else 2**52 - 1)):
-                raise ValueError('音符音高、位置或时长无效。')
-            else:
-                item[key] = value
         size += len(json.dumps(item, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) + 1
         if size > MAX_EDIT_BYTES:
             raise ValueError('音符修改清单无效或过长。')
         output.append(item)
-    return sorted(output, key=lambda row: row['note_id'])
+    return sorted(output, key=lambda row: (row.get('note_id', ''), row.get('insert_id', '')))
 
 
 def _nonempty(value):
@@ -122,6 +172,7 @@ class NativeGroup:
     pitch_ends: tuple = ()
     pitch_absolute: bool = False
     unknown_pitch: bool = False
+    native_bend: bool = False
 
     def pitch_window(self, start, end):
         i = bisect_right(self.pitch_ends, start)
@@ -137,7 +188,7 @@ def _adapted_group(data, format, place):
     offset = place.offset // step
     lower = max(0, -offset)
     if format in VOCALOID_FORMATS:
-        from vwa.formats.vpr_adapter import score_automation_changes_in_part
+        from vwa.formats.vpr_adapter import PIT, _curve as controller, score_automation_changes_in_part
         upper = place.length
         if upper is None:
             upper = max((note.end - place.offset) // step for note in place.notes)
@@ -145,8 +196,10 @@ def _adapted_group(data, format, place):
         timed = (raw.get('timingProtected') or score_automation_changes_in_part(raw, lower)
                  or track_effects and score_automation_changes_in_part({'midiEffects': track_effects}, lower)
                  or len(place.notes) != len(raw['notes']))
+        _, bend = controller(raw, PIT)
+        native_bend = bend is None or any(event['value'] != 0 for event in bend['events'])
         return NativeGroup(path, raw, lower, min(upper, 2**30 - 1 - max(0, offset)),
-                           timed, frozenset(place.overlap_spans))
+                           timed, frozenset(place.overlap_spans), native_bend=native_bend)
     if format == 'acep':
         first = int(raw.get('clipPos', 0))
         upper = first + int(raw.get('clipDur', raw.get('dur')))
@@ -266,6 +319,7 @@ class Target:
     language: int | None = None
     phoneme_slots: int = 0
     linked_notes: tuple = ()
+    structural_reason: str = ''
 
     def reason(self, field):
         if field not in self.fields:
@@ -287,6 +341,8 @@ class ScoreEdits:
         native_data = self.vsqx_sequence if self.vsqx_sequence is not None else data
         self.clock = layout.clock if format in FORMATS else None
         self.targets = {}
+        self.parts = {}
+        self.track_ids = {row['track_index']: row['track_id'] for row in context['tracks']}
         self.editable_tracks = set()
         self.japanese_tracks = set()
         if format == 'svp':
@@ -305,7 +361,7 @@ class ScoreEdits:
         placements = {(track.index, place.key): place for track in layout.tracks if track.writable
                       for place in track.style_placements}
         part_limits = {}
-        native_groups = {}
+        self.native_groups = {}
         self.group_rows = {}
         self.track_notes = {}
         for row in context['notes']:
@@ -321,9 +377,9 @@ class ScoreEdits:
             if adapted:
                 group_key = track, place.key
                 self.group_rows.setdefault(group_key, []).append(row)
-                if group_key not in native_groups:
-                    native_groups[group_key] = _adapted_group(native_data, format, place)
-                group = native_groups[group_key]
+                if group_key not in self.native_groups:
+                    self.native_groups[group_key] = _adapted_group(native_data, format, place)
+                group = self.native_groups[group_key]
                 path = group.path
                 note = group.raw['notes'][local_index]
                 fields = ADAPTED_FIELDS[format]
@@ -372,6 +428,8 @@ class ScoreEdits:
                                   bool(note.get('pitchControls') or note.get('retakes')))
                 pitched = absolute_pitch or _nonempty(params.get('pitchDelta'))
                 timed = timed or pitched
+            raw_group = group.raw if adapted else group
+            self.parts.setdefault((track, place.key), (place, path, step, minimum, maximum, raw_group))
             old = {key: note.get(raw, '' if key == 'lyric' else None) for key, raw in fields.items()}
             if format == 'ufdata':
                 old['duration'] -= old['onset']
@@ -400,6 +458,29 @@ class ScoreEdits:
                     self.vpr_words[word] = phones if self.vpr_words.get(word, phones) == phones else None
             else:
                 lyric_reason = PHONEMES if manual_phones or _special_lyric(old['lyric'], extended=False) else ''
+            structural_reason = ''
+            if any(note.get(key) for key in ('locked', 'isLocked', 'isProtected', 'timingProtected')):
+                structural_reason = TIMING
+            if format == 'ustx' and (anchor := note.get('pitch')):
+                points = anchor.get('data') if isinstance(anchor, dict) else None
+                if (not isinstance(points, list) or anchor.get('snap_first') is False
+                        or points and (len(points) != 2 or any(
+                            not isinstance(point, dict) or point.get('y') != 0 or point.get('x') != x
+                            or point.get('shape', 'io') != 'io' for x, point in zip((-40, 40), points)))):
+                    structural_reason = PITCH
+            if format in VOCALOID_FORMATS:
+                if group.native_bend:
+                    structural_reason = PITCH
+                elif slots:
+                    structural_reason = TIMING
+            if _special_lyric(old['lyric']) or not row['singing']:
+                structural_reason = PHONEMES
+            if (not adapted or format == 'acep') and local_index + 1 < len(raw_group['notes']):
+                following = raw_group['notes'][local_index + 1]
+                lyric = following.get(fields['lyric'])
+                if (isinstance(lyric, str) and (lyric_continuation(lyric) is not None or lyric == '/')
+                        and following.get(fields['onset']) == old['onset'] + old['duration']):
+                    structural_reason = PHONEMES
             fields = {key: (value,) for key, value in fields.items()}
             if row['singing'] and not _special_lyric(old['lyric']):
                 consonant_protected = format in ('vpr', 'vprx') and (
@@ -422,7 +503,8 @@ class ScoreEdits:
             target = Target(
                 track, (*path, 'notes', local_index), place.offset, step, minimum, maximum, old, fields,
                 lyric_reason, TIMING if timed else '', PITCH if pitched else '',
-                phones.strip()[:300] if isinstance(phones, str) else '', floor, language, slots, linked)
+                phones.strip()[:300] if isinstance(phones, str) else '', floor, language, slots, linked,
+                structural_reason)
             self.targets[row['note_id']] = target
             if not (lyric_reason and timed and pitched) or (DETAILS.keys() | {'pronunciation'}) & fields.keys():
                 self.editable_tracks.add(track)
@@ -494,20 +576,137 @@ class ScoreEdits:
                          if self.format in VOCALOID_FORMATS and 'lyric' in patch else target.pronunciation)
         return field_views(target.fields, {**target.old, **patch}), patch.get('pronunciation', pronunciation)
 
+    def _structural_target(self, identity):
+        if self.format not in STRUCTURAL_FORMATS:
+            raise ValueError(UNSUPPORTED)
+        target = self.targets.get(identity)
+        if target is None:
+            raise ValueError('所选音符不能进行结构修改。')
+        if reason := (target.structural_reason or target.timing_reason or target.pitch_reason
+                      or target.lyric_reason or (VOCALOID_LINKED_LYRIC if target.linked_notes else '')):
+            raise ValueError(reason)
+        return target
+
+    def _interval(self, offset, step, onset, duration):
+        start = offset + onset * step
+        end = start + duration * step
+        return {'onset_tick': onset * step, 'duration_tick': duration * step,
+                'project_onset_tick': start, 'project_end_tick': end,
+                'start_seconds': self.clock.to_seconds(start), 'end_seconds': self.clock.to_seconds(end)}
+
+    def _new_note(self, track, raw_group, onset, duration, pitch, lyric, *, target=None, head_lyric=None):
+        if self.format == 'svp':
+            from vwa.formats.svp_adapter import score_note
+        elif self.format == 'ustx':
+            from vwa.formats.ustx_adapter import score_note
+        elif self.format == 'acep':
+            from vwa.formats.acep_adapter import score_note
+        else:
+            from vwa.formats.vpr_adapter import score_language, score_note, score_phoneme
+            language = target.language if target else score_language(raw_group, {})
+            if language is None:
+                anchor = (raw_group['notes'][0] if self.format == 'vsqx'
+                          else min(raw_group['notes'], key=lambda note: abs(note['pos'] - onset)))
+                language = score_language(raw_group, anchor)
+            if language is None:
+                raise ValueError(VPR_PHONEME)
+            head_phones = None
+            if lyric == '-':
+                phoneme = '-'
+                if language == 1:
+                    from vwa.formats.vocaloid_english import split_held_phonemes
+                    phones = (self._pronunciations(target, head_lyric)[0]
+                              if head_lyric != target.old['lyric'] or not target.pronunciation
+                              else target.pronunciation)
+                    head_phones, phoneme = split_held_phonemes(phones.split())
+            else:
+                word = self._word_key(track, language, lyric)
+                phoneme = self.vpr_words[word] if word in self.vpr_words else score_phoneme(language, lyric)
+                if not phoneme:
+                    raise ValueError(VPR_PHONEME)
+            return score_note(onset, duration, pitch, lyric, language, phoneme), head_phones
+        return score_note(onset, duration, pitch, lyric), None
+
+    def _insert_part(self, edit):
+        if self.format not in STRUCTURAL_FORMATS:
+            raise ValueError(UNSUPPORTED)
+        track, key = edit['track_index'], edit.get('part_key')
+        candidates = [(part_key, part) for (index, part_key), part in self.parts.items()
+                      if index == track and (key is None or part_key == key)]
+        if track not in self.editable_tracks or not candidates:
+            raise ValueError('请选择可编辑的演唱轨和片段。')
+
+        def covers(candidate):
+            _, (place, _, step, minimum, maximum, _) = candidate
+            onset = edit['onset'] * step - place.offset
+            return minimum * step <= onset and onset + edit['duration'] * step <= maximum * step
+
+        covering = [candidate for candidate in candidates if covers(candidate)]
+        if len(covering) > 1:
+            # SVP's unbounded main group can coexist with a bounded or visible library group.
+            visible = [candidate for candidate in covering if candidate[1][0].notes[0].start
+                       <= edit['onset'] * candidate[1][2] < candidate[1][0].notes[-1].end]
+            covering = visible or covering
+        return next(iter(covering), candidates[0])
+
+    def _plan_insert(self, edit):
+        track = edit['track_index']
+        key, (place, path, step, minimum, maximum, raw) = self._insert_part(edit)
+        onset, remainder = divmod(edit['onset'] * step - place.offset, step)
+        duration, pitch, lyric = (edit[field] for field in ('duration', 'pitch', 'lyric'))
+        if self.format in ('ustx', 'acep') and _nonempty(raw.get('curves' if self.format == 'ustx' else 'parameters')):
+            raise ValueError(TIMING)
+        if self.format in VOCALOID_FORMATS:
+            group = self.native_groups[track, key]
+            if group.timed or group.native_bend:
+                raise ValueError(PITCH if group.native_bend else TIMING)
+        if self.format == 'svp' and (_nonempty(raw.get('parameters')) or _nonempty(raw.get('pitchControls'))):
+            raise ValueError(TIMING)
+        if self.format in ('ustx', 'vpr') and raw.get('duration') is None:
+            maximum = 2**30 - 1 - max(0, place.offset // step)
+        elif self.format == 'ustx' and isinstance(raw.get('duration'), int):
+            later = [other[0].offset for (t_idx, _), other in self.parts.items()
+                     if t_idx == track and other[0].offset > place.offset]
+            if not later:
+                maximum = 2**30 - 1 - max(0, place.offset // step)
+            else:
+                maximum = min(2**30 - 1 - max(0, place.offset // step),
+                              max(maximum, (min(later) - place.offset) // step))
+        interval = self._interval(place.offset, step, onset, duration)
+        if remainder or onset < minimum or onset + duration > maximum:
+            raise ValueError('插入音符超出片段的可编辑范围。')
+        if interval['end_seconds'] - interval['start_seconds'] < MIN_STRUCTURAL_SECONDS - 1e-9:
+            raise ValueError('插入音符至少需要 25 毫秒。')
+        return path, None, {**interval, 'note_id': edit['insert_id'], 'note_index': len(raw['notes']),
+                            'track_id': self.track_ids[track], 'track_index': track,
+                            'track_offset_tick': place.offset, 'group_placement': key,
+                            'pitch': pitch, 'pitch_known': True, 'lyric': lyric, 'lyric_raw': lyric,
+                            'lyric_known': True, 'singing': True}
+
     def projected(self, rows):
         edits = normalize_edits(rows)
-        if not edits:
-            return self.context
+        return self._plan(edits)[0] if edits else self.context
+
+    def _plan(self, edits):
         if self.format not in FORMATS:
             raise ValueError(UNSUPPORTED)
         changed, changed_timing = {}, set()
+        field_edits, deleted, added, split_phones = [], set(), [], {}
         for edit in edits:
+            if edit.get('op') == 'insert':
+                added.append(self._plan_insert(edit))
+                continue
             identity = edit['note_id']
             target = self.targets.get(identity)
             if target is None:
                 raise ValueError('所选音符的身份或原生编辑能力已变化，请重新载入。')
+            if edit.get('deleted'):
+                self._structural_target(identity)
+                deleted.add(identity)
+                continue
             local = dict(target.old)
-            for field in edit.keys() - {'note_id'}:
+            patch = {key: value for key, value in edit.items() if key != 'split'}
+            for field in edit.keys() & FIELDS:
                 if field in local and edit[field] == local[field]:
                     continue
                 if field == 'lyric':
@@ -526,30 +725,61 @@ class ScoreEdits:
                 if duration < target.minimum_duration:
                     raise ValueError('音符过短，会截断原有音素位置。')
                 changed_timing.add(identity)
-            start = target.offset + onset * target.step
-            end = start + duration * target.step
             row = self.rows[identity]
+            if split := edit.get('split'):
+                self._structural_target(identity)
+                second = split['onset']
+                first_duration, second_duration = second - onset, onset + duration - second
+                first_interval = self._interval(target.offset, target.step, onset, first_duration)
+                second_interval = self._interval(target.offset, target.step, second, second_duration)
+                if (min(first_duration, second_duration) < target.minimum_duration
+                        or any(interval['end_seconds'] - interval['start_seconds'] < MIN_STRUCTURAL_SECONDS - 1e-9
+                               for interval in (first_interval, second_interval))):
+                    raise ValueError('拆分后的每个音符至少需要 25 毫秒，并须保留原有最短时长。')
+                pitch, lyric = split.get('pitch', local['pitch']), split.get('lyric', '-')
+                key = target.track, row.get('group_placement', 'main')
+                path = target.path[:-2]
+                native, head = self._new_note(target.track, self.parts[key][-1], second, second_duration,
+                                              pitch, lyric, target=target, head_lyric=local['lyric'])
+                if head is not None:
+                    split_phones[identity] = head
+                # Split children stay stable across draft reload and Undo/Redo.
+                child = 'note_' + hashlib.sha256((identity + ':split').encode()).hexdigest()[:24]
+                added.append((path, native, {**row, **second_interval, 'note_id': child, 'pitch': pitch,
+                                             'lyric': lyric, 'lyric_raw': lyric, 'lyric_known': True}))
+                duration = patch['duration'] = first_duration
+                changed_timing.add(identity)
+            field_edits.append(patch)
+            interval = self._interval(target.offset, target.step, onset, duration)
+            if 'project_end_tick' not in row:
+                del interval['project_end_tick']
             lyric = ({'lyric': local['lyric'], 'lyric_raw': local['lyric'], 'lyric_known': True}
                      if local['lyric'] != target.old['lyric'] else {})
-            changed[identity] = {**row, **lyric,
-                                 'pitch': local['pitch'], 'onset_tick': onset * target.step,
-                                 'duration_tick': duration * target.step, 'project_onset_tick': start,
-                                 **({'project_end_tick': end} if 'project_end_tick' in row else {}),
-                                 'start_seconds': self.clock.to_seconds(start), 'end_seconds': self.clock.to_seconds(end)}
+            changed[identity] = {**row, **lyric, **interval, 'pitch': local['pitch']}
         for group in {(self.rows[i]['track_index'], self.rows[i].get('group_placement', 'main'))
                       for i in changed_timing} & self.group_rows.keys():
             # Preserve native note order and stable IDs. Crossing an adjacent
             # note would otherwise silently leave the native note list unsorted.
-            rows = self.group_rows[group]
+            rows = [row for row in self.group_rows[group] if row['note_id'] not in deleted]
             for a, b in zip(rows, rows[1:]):
                 ai, bi = a['note_id'], b['note_id']
                 if ((ai in changed_timing or bi in changed_timing)
                         and a['project_onset_tick'] <= b['project_onset_tick']
                         and changed.get(ai, a)['project_onset_tick'] > changed.get(bi, b)['project_onset_tick']):
                     raise ValueError('音符不能移到同片段的相邻音符之外。')
-        for track in {self.targets[identity].track for identity in changed_timing}:
-            ordered = sorted((changed.get(row['note_id'], row) for row in self.track_notes[track]),
+        deleted_tracks = {self.targets[identity].track for identity in deleted}
+        affected = {self.targets[identity].track for identity in changed_timing} | deleted_tracks
+        additions = {}
+        for _, _, row in added:
+            additions.setdefault(row['track_index'], []).append(row)
+            changed_timing.add(row['note_id'])
+        for track in affected | additions.keys():
+            ordered = sorted([*(changed.get(row['note_id'], row) for row in self.track_notes[track]
+                                if row['note_id'] not in deleted), *additions.get(track, ())],
                              key=lambda row: (row['start_seconds'], row['end_seconds']))
+            if (track in deleted_tracks
+                    and not any(note['singing'] and not _special_lyric(note['lyric'] or '') for note in ordered)):
+                raise ValueError('每条演唱轨必须保留至少一个可演唱的音符。')
             furthest = touched_end = -math.inf
             for note in ordered:
                 start, end = note['start_seconds'], note['end_seconds']
@@ -559,13 +789,30 @@ class ScoreEdits:
                 furthest = max(furthest, end)
                 if touched:
                     touched_end = max(touched_end, end)
-        return {**self.context, 'notes': [changed.get(row['note_id'], row) for row in self.context['notes']]}
+        notes = [changed.get(row['note_id'], row) for row in self.context['notes'] if row['note_id'] not in deleted]
+        tracks = self.context['tracks']
+        if deleted or added:
+            notes.extend(row for _, _, row in added)
+            notes.sort(key=lambda row: (row['track_index'], row['project_onset_tick'], row['note_index']))
+            counts = {index: len(additions.get(index, ())) for index in deleted_tracks | additions.keys()}
+            for identity in deleted:
+                counts[self.targets[identity].track] -= 1
+            tracks = [{**row, **{name: row[name] + counts.get(row['track_index'], 0)
+                                 for name in ('note_count_raw', 'note_count_parsed')}} for row in tracks]
+        for index, (path, native, row) in enumerate(added):
+            if native is None:
+                track = row['track_index']
+                _, _, step, _, _, raw = self.parts[track, row['group_placement']]
+                native, _ = self._new_note(track, raw, row['onset_tick'] // step, row['duration_tick'] // step,
+                                           row['pitch'], row['lyric'])
+                added[index] = path, native, row
+        return {**self.context, 'notes': notes, 'tracks': tracks}, field_edits, deleted, added, split_phones
 
     def update(self, rows, identity, changes):
         return self.update_many(rows, {identity: changes})
 
     def update_many(self, rows, changes_by_note):
-        other = {row['note_id']: dict(row) for row in rows}
+        other = {row.get('note_id', row.get('insert_id')): dict(row) for row in rows}
         for identity, changes in changes_by_note.items():
             target = self.targets.get(identity)
             if target is None:
@@ -630,10 +877,12 @@ class ScoreEdits:
 
     def materialize(self, data, rows):
         edits = normalize_edits(rows)
-        self.projected(edits)
         output = deepcopy(self.vsqx_sequence if self.vsqx_sequence is not None else data)
+        if not edits:
+            return deepcopy(data), []
+        _, field_edits, deleted, added, split_phones = self._plan(edits)
         details = []
-        for edit in edits:
+        for edit in field_edits:
             target = self.targets[edit['note_id']]
             native = _native(output, target.path)
             changed = {}
@@ -671,11 +920,68 @@ class ScoreEdits:
                             derived.setdefault('continuation_phonemes', []).append({
                                 'note_index': index, 'before': previous, 'after': value})
                             peer['phoneme'] = value
+            if target_id := split_phones.get(edit['note_id']):
+                if native['phoneme'] != target_id:
+                    current = derived.get('phoneme', {}).get('before', native['phoneme'])
+                    native['phoneme'] = target_id
+                    derived['phoneme'] = {'before': current, 'after': target_id}
+            if changed or derived:
                 details.append({'note_id': edit['note_id'], 'track_index': target.track, 'fields': changed,
                                 **({'native_fields': derived} if derived else {})})
+        removed_by_part, added_by_part = {}, {}
+        for identity in sorted(deleted):
+            target = self.targets[identity]
+            removed_by_part.setdefault(target.path[:-2], set()).add(target.path[-1])
+            details.append({'note_id': identity, 'track_index': target.track, 'operation': 'delete'})
+        for path, native, row in added:
+            added_by_part.setdefault(path, []).append((None, native))
+            details.append({'note_id': row['note_id'], 'track_index': row['track_index'],
+                            'operation': 'insert' if row['note_id'].startswith('ins_') else 'split'})
+        note_origins = {}
+        for path in sorted(removed_by_part.keys() | added_by_part.keys()):
+            group = _native(output, path)
+            remaining = [(index, note) for index, note in enumerate(group['notes'])
+                         if index not in removed_by_part.get(path, ())]
+            onset = {'svp': 'onset', 'ustx': 'position'}.get(self.format, 'pos')
+            ordered = sorted([*remaining, *added_by_part.get(path, ())], key=lambda entry: entry[1][onset])
+            group['notes'] = [note for _, note in ordered]
+            if self.format == 'ustx' and isinstance(group.get('duration'), int) and group['notes']:
+                tail_end = max(n['position'] + n['duration'] for n in group['notes'])
+                if tail_end > group['duration']:
+                    group['duration'] = tail_end
+            if self.vsqx_sequence is not None:
+                note_origins[path[1], path[3]] = [origin for origin, _ in ordered]
         if self.vsqx_sequence is not None:
             from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
             edited = output
-            output = merge_sequence(data, self.vsqx_sequence, output)
+            output = merge_sequence(data, self.vsqx_sequence, output, note_origins=note_origins)
             verify_sequence(output, edited)
         return output, details
+
+
+def plan_merge_notes(score_edits, first_note_id, second_note_id, existing_edits=()):
+    """Extend the first note and delete its immediate successor as one validated draft."""
+    first = score_edits._structural_target(first_note_id)
+    second = score_edits._structural_target(second_note_id)
+    if first_note_id == second_note_id or first.track != second.track or first.path[:-1] != second.path[:-1]:
+        raise ValueError('合并需要同一片段内的两个相邻音符。')
+    edits = normalize_edits(list(existing_edits))
+    patches = {edit.get('note_id'): edit for edit in edits if 'note_id' in edit}
+    if any(patches.get(identity, {}).keys() & {'deleted', 'split'} for identity in (first_note_id, second_note_id)):
+        raise ValueError('请先撤销这两个音符已有的删除或拆分。')
+    context = score_edits.projected(edits)
+    part_key = score_edits.rows[first_note_id].get('group_placement', 'main')
+    neighbors = [row for row in context['notes'] if row['track_index'] == first.track
+                 and row.get('group_placement', 'main') == part_key]
+    neighbors.sort(key=lambda row: (row['project_onset_tick'], row['note_index']))
+    for left, right in zip(neighbors, neighbors[1:]):
+        if (left['note_id'], right['note_id']) == (first_note_id, second_note_id):
+            if left['onset_tick'] + left['duration_tick'] > right['onset_tick']:
+                break
+            duration = (right['onset_tick'] + right['duration_tick'] - left['onset_tick']) // first.step
+            pending = [edit for edit in edits if edit.get('note_id') != second_note_id]
+            pending = score_edits.update(pending, first_note_id, {'duration': duration})
+            merged = normalize_edits([*pending, {'note_id': second_note_id, 'deleted': True}])
+            score_edits.projected(merged)
+            return merged
+    raise ValueError('合并需要同一片段内按时间排列且不重叠的两个相邻音符。')

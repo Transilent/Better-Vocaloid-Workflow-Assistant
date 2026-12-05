@@ -103,6 +103,25 @@ def make_profile(root):
 
 
 class TuningWorkflowTests(unittest.TestCase):
+    def test_legacy_prepared_vocal_handoff_uses_corresponding_stems(self):
+        from vwa.tuning.tuning_workflow import prepared_reference_handoff
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+            job = Path(temporary)
+            source = write_job(job)
+            for name in ('lead', 'backing'):
+                (job / 'audio' / f'{name}.wav').touch()
+            result = prepared_reference_handoff(job, source, [1, 3])
+            self.assertEqual(result['sources'], {
+                1: {'track_index': 1, 'voice': 'lead', 'path': str(job / 'audio/lead.wav')},
+                3: {'track_index': 3, 'voice': 'backing', 'path': str(job / 'audio/backing.wav')},
+            })
+            self.assertEqual(result['cache'], job / 'temp/reference-features')
+            (job / 'audio/vocals.wav').touch()
+            self.assertEqual(prepared_reference_handoff(job, source, [0])['sources'][0]['voice'], 'vocals')
+            self.assertEqual(prepared_reference_handoff(job, job / 'exports/other.svp', [0]), {})
+
+
     def test_ustx_expression_and_pronunciation_write_native_fields(self):
         from vwa.formats.ustx_adapter import encode
         from vwa.tuning.tuning_timeline import ProjectNotes

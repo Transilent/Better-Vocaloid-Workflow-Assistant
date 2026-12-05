@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Vwa.Tuning 1.0
 
 Rectangle {
     id: lane
@@ -19,7 +20,7 @@ Rectangle {
     readonly property real leftInset: roll.x + roll.plotLeft
     readonly property real rightInset: roll.x + roll.plotRight
     readonly property bool canEdit: !view.busy && !String(view.pitchEditReason || "")
-    readonly property bool hasStrokes: Number(view.pitchStrokeCount || 0) > 0
+    readonly property bool hasStrokes: Number(controller.editStatus.pitchStrokeCount || 0) > 0
     readonly property bool rangeTool: tool === "freehand" || tool === "erase"
     readonly property var brushWindows: rangeTool && canEdit
         ? roll.visibleNotes.filter(note => !note.drawReason) : []
@@ -43,6 +44,15 @@ Rectangle {
     border.width: 1
     implicitHeight: Math.round(150 * uiScale)
     clip: true
+
+    component ParameterTexture: TuningCurvePaintItem {
+        x: (lane.roll.curveBuffer.start - lane.roll.visibleStart) * lane.roll.pixelsPerSecond
+        width: lane.roll.curveBuffer.span * lane.roll.plotWidth / Math.max(.001, lane.roll.curveBuffer.viewportSpan)
+        height: parent.height
+        transform: Scale { xScale: lane.roll.curveBuffer.viewportSpan / lane.roll.visibleSpan }
+        projection: [lane.roll.curveBuffer.start, lane.roll.curveBuffer.span, 0, width,
+            lane.yForValue(0), (lane.yForValue(1) - lane.yForValue(-1)) / 2]
+    }
 
     function label(text) { return roll.vwaTr(text) }
 
@@ -72,7 +82,7 @@ Rectangle {
         const candidates = roll.visibleNotes.filter(
             note => note.start <= seconds && seconds < note.end)
         return candidates.length === 1 ? candidates[0]
-            : candidates.find(note => note.id === (view.selectedNote || {}).id) || null
+            : candidates.find(note => note.id === roll.selection.noteId) || null
     }
 
     function pointAt(x, y, modifiers, note) {
@@ -127,7 +137,6 @@ Rectangle {
         pointer = null
         pointerTime = Number.NaN
         hoverNote = hoverNode = null
-        graph.requestPaint()
     }
 
     function switchTool(value) {
@@ -157,6 +166,7 @@ Rectangle {
             }
             return
         }
+        if (canEdit && tool !== "inspect") controller.deferInteractiveWork()
         if (note) roll.selectNote(note)
         if (!canEdit || tool === "inspect" || (!rangeTool && (!note || note.drawReason)))
             return
@@ -169,7 +179,6 @@ Rectangle {
                 x: mouse.x, y: mouse.y, first: pair, points: [pair]}
         }
         pointer = gesture && gesture.initial ? gesture.initial : pair
-        graph.requestPaint()
     }
 
     function dragPoint(current, mouse) {
@@ -200,6 +209,7 @@ Rectangle {
         }
         pointerTime = timeForX(mouse.x)
         if (gesture) {
+            controller.deferInteractiveWork()
             pointer = dragPoint(gesture, mouse)
             if (gesture.kind === "freehand") {
                 const points = gesture.points
@@ -214,7 +224,6 @@ Rectangle {
             hoverNote = noteAt(pointerTime)
             hoverNode = tool === "nodes" ? nodeAt(mouse.x, mouse.y) : null
         }
-        graph.requestPaint()
     }
 
     function finishEdit(mouse) {
@@ -246,10 +255,8 @@ Rectangle {
                     controller.brushPitch(current.track, "draw", samples)
             }
         }
-        graph.requestPaint()
     }
 
-    onPlotChanged: graph.requestPaint()
     onStudioModeChanged: if (studioMode) switchTool("inspect")
     Component.onCompleted: if (studioMode) switchTool("inspect")
     Connections {
@@ -261,16 +268,8 @@ Rectangle {
             }
         }
     }
-    onManualChanged: graph.requestPaint()
     onHasStrokesChanged: if (!hasStrokes && (tool === "nodes" || tool === "erase")) switchTool("line")
-    onShowOriginalChanged: graph.requestPaint()
-    onShowStyleChanged: graph.requestPaint()
-    onShowManualChanged: {
-        if (!showManual) switchTool("inspect")
-        graph.requestPaint()
-    }
-    onExtentChanged: graph.requestPaint()
-    onToolChanged: graph.requestPaint()
+    onShowManualChanged: if (!showManual) switchTool("inspect")
     onCanEditChanged: if (!canEdit) resetPointer()
     onVisibleChanged: if (!visible) resetPointer()
 
@@ -280,10 +279,6 @@ Rectangle {
         function onActiveTrackChanged() { lane.resetPointer() }
         function onVisibleStartChanged() { if (!lane.gesture || !lane.gesture.pan) lane.resetPointer() }
         function onVisibleSpanChanged() { lane.resetPointer() }
-        function onSelectionStartChanged() { graph.requestPaint() }
-        function onSelectionEndChanged() { graph.requestPaint() }
-        function onBeatMarksChanged() { graph.requestPaint() }
-        function onCursorTimeChanged() { graph.requestPaint() }
     }
 
     component LaneButton: UiButton {
@@ -417,7 +412,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            Canvas {
+            Item {
                 id: graph
                 objectName: "tuningParameterGraph"
                 // The control lane and the piano roll share their physical x origin.
@@ -427,7 +422,7 @@ Rectangle {
                 activeFocusOnTab: true
                 Accessible.name: lane.label("音高参数轨")
 
-                function stroke(ctx, points, color, nodes, anchorsOnly) {
+                function stroke(ctx, points, color, nodes) {
                     ctx.strokeStyle = color
                     ctx.lineWidth = 1.5 * lane.uiScale
                     ctx.lineCap = "round"
@@ -444,8 +439,7 @@ Rectangle {
                         else ctx.moveTo(x, y)
                         started = true
                     }
-                    if (!anchorsOnly)
-                        ctx.stroke()
+                    ctx.stroke()
                     if (!nodes)
                         return
                     ctx.fillStyle = color
@@ -461,92 +455,157 @@ Rectangle {
                     }
                 }
 
-                function brushPreview(ctx, points) {
-                    ctx.save()
-                    ctx.globalAlpha = .25
-                    stroke(ctx, points, lane.manualColor, false)
-                    ctx.globalAlpha = 1
-                    ctx.beginPath()
-                    const guard = Number(lane.view.pitchEdgeSeconds || .018)
-                    for (const note of lane.brushWindows) {
-                        const left = lane.xForTime(note.start + guard)
-                        const right = lane.xForTime(note.end - guard)
-                        if (right > left && right >= lane.leftInset && left <= lane.rightInset)
-                            ctx.rect(left, 0, right - left, height)
-                    }
-                    ctx.clip()
-                    stroke(ctx, points, lane.manualColor, false)
-                    ctx.restore()
-                }
-
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.reset()
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.font = Math.round(10 * lane.uiScale) + "px sans-serif"
-                    ctx.textBaseline = "middle"
-                    for (const value of [lane.extent, 0, -lane.extent]) {
-                        const y = lane.yForValue(value)
-                        ctx.fillStyle = lane.theme.line
-                        ctx.fillRect(lane.leftInset, y, lane.rightInset - lane.leftInset, 1)
-                        ctx.fillStyle = lane.theme.muted
-                        ctx.fillText(value > 0 ? "+" + value : String(value), 7 * lane.uiScale, y)
-                    }
-                    ctx.save()
-                    ctx.beginPath()
-                    ctx.rect(lane.leftInset, 0, lane.rightInset - lane.leftInset, height)
-                    ctx.clip()
-                    if (lane.roll.selectionEnd > lane.roll.selectionStart) {
-                        const x = lane.xForTime(lane.roll.selectionStart)
-                        ctx.fillStyle = lane.theme.accent
-                        ctx.globalAlpha = 0.1
-                        ctx.fillRect(x, 0, lane.xForTime(lane.roll.selectionEnd) - x, height)
-                        ctx.globalAlpha = 1
-                    }
-                    ctx.fillStyle = lane.theme.line
-                    for (const mark of lane.roll.beatMarks) {
-                        ctx.globalAlpha = mark[1] === 2 ? 0.85 : mark[1] === 1 ? 0.6 : 0.32
-                        ctx.fillRect(Math.round(lane.xForTime(mark[0])), 0, 1, height)
-                    }
-                    ctx.globalAlpha = 1
-                    if (lane.showOriginal)
-                        for (const row of lane.plot.original || [])
-                            stroke(ctx, row.points, lane.originalColor, !!row.anchors && lane.tool === "nodes", false)
-                    if (lane.showStyle)
-                        for (const row of lane.plot.style || [])
-                            stroke(ctx, row.points, lane.styleColor, !!row.anchors && lane.tool === "nodes", false)
-                    const g = lane.gesture
-                    if (g && g.note) {
-                        ctx.fillStyle = lane.theme.accent
-                        ctx.globalAlpha = .09
-                        ctx.fillRect(lane.xForTime(g.note.start), 0,
-                            lane.xForTime(g.note.end) - lane.xForTime(g.note.start), height)
-                        ctx.globalAlpha = 1
-                    }
-                    if (lane.showManual) {
-                        for (const row of lane.manual) {
-                            const moving = g && g.hit && g.hit.index >= 0 && g.hit.row === row
-                            const points = moving ? row.offsets.slice() : row.offsets
-                            if (moving) points[g.hit.index] = lane.pointer || g.initial
-                            stroke(ctx, points, lane.manualColor, lane.tool === "nodes")
+                Repeater {
+                    model: [lane.extent, 0, -lane.extent]
+                    Item {
+                        required property real modelData
+                        x: 0
+                        y: lane.yForValue(modelData)
+                        Rectangle {
+                            x: lane.leftInset
+                            width: Math.max(0, lane.rightInset - x)
+                            height: 1
+                            color: lane.theme.line
+                        }
+                        Text {
+                            x: 7 * lane.uiScale
+                            y: -height / 2
+                            text: parent.modelData > 0 ? "+" + parent.modelData : String(parent.modelData)
+                            color: lane.theme.muted
+                            font.pixelSize: Math.round(10 * lane.uiScale)
                         }
                     }
-                    if (g && lane.pointer && g.kind === "line")
-                        stroke(ctx, [g.first, lane.pointer], lane.manualColor, true)
-                    if (g && lane.pointer && g.kind === "freehand")
-                        brushPreview(ctx, [...g.points, lane.pointer])
-                    if (g && lane.pointer && g.kind === "erase") {
-                        const first = lane.xForTime(g.first[0]), last = lane.xForTime(lane.pointer[0])
-                        ctx.fillStyle = lane.theme.error
-                        ctx.globalAlpha = .28
-                        ctx.fillRect(Math.min(first, last), 0, Math.max(2, Math.abs(first - last)), height)
+                }
+
+                Item {
+                    x: lane.leftInset
+                    width: Math.max(0, lane.rightInset - x)
+                    height: parent.height
+                    clip: true
+
+                    Rectangle {
+                        visible: lane.roll.selectionEnd > lane.roll.selectionStart
+                        x: visible ? lane.xForTime(lane.roll.selectionStart) - lane.leftInset : 0
+                        width: visible ? lane.xForTime(lane.roll.selectionEnd) - lane.leftInset - x : 0
+                        height: parent.height
+                        color: lane.theme.accent
+                        opacity: .1
+                    }
+
+                    Repeater {
+                        model: lane.roll.beatMarks
+                        Rectangle {
+                            required property var modelData
+                            x: Math.round(lane.xForTime(modelData[0])) - lane.leftInset
+                            width: 1
+                            height: parent.height
+                            color: lane.theme.line
+                            opacity: modelData[1] === 2 ? .85 : modelData[1] === 1 ? .6 : .32
+                        }
+                    }
+
+                    ParameterTexture {
+                        objectName: "tuningParameterCurves"
+                        layers: {
+                            function band(rows, color) {
+                                return {rows: (rows || []).map(row => ({points: row.points,
+                                    nodes: lane.tool === "nodes" && !!row.anchors})),
+                                    color: color, width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}
+                            }
+                            const result = []
+                            if (lane.showOriginal)
+                                result.push(band(lane.plot.original, lane.originalColor))
+                            if (lane.showStyle)
+                                result.push(band(lane.plot.style, lane.styleColor))
+                            return result
+                        }
+                    }
+                    Rectangle {
+                        visible: !!(lane.gesture && lane.gesture.note)
+                        x: visible ? lane.xForTime(lane.gesture.note.start) - lane.leftInset : 0
+                        width: visible ? lane.xForTime(lane.gesture.note.end) - lane.leftInset - x : 0
+                        height: parent.height
+                        color: lane.theme.accent
+                        opacity: .09
+                    }
+                    ParameterTexture {
+                        objectName: "tuningParameterManualCurves"
+                        visible: lane.showManual && lane.manual.length > 0
+                        layers: {
+                            const hit = lane.gesture && lane.gesture.hit
+                            const moving = hit && hit.index >= 0 ? hit.row : null
+                            const rows = lane.manual.filter(row => row !== moving)
+                                .map(row => ({points: row.offsets, nodes: lane.tool === "nodes"}))
+                            return [{rows: rows, color: lane.manualColor,
+                                width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}]
+                        }
+                    }
+                }
+
+                Canvas {
+                    id: liveGraph
+                    objectName: "tuningParameterLiveInk"
+                    anchors.fill: parent
+                    renderTarget: Canvas.Image
+                    Connections {
+                        target: lane
+                        function onPointerChanged() { liveGraph.requestPaint() }
+                        function onGestureChanged() { liveGraph.requestPaint() }
+                    }
+
+                    function brushPreview(ctx, points) {
+                        ctx.save()
+                        ctx.globalAlpha = .25
+                        graph.stroke(ctx, points, lane.manualColor, false)
                         ctx.globalAlpha = 1
+                        ctx.beginPath()
+                        const guard = Number(lane.view.pitchEdgeSeconds || .018)
+                        for (const note of lane.brushWindows) {
+                            const left = lane.xForTime(note.start + guard)
+                            const right = lane.xForTime(note.end - guard)
+                            if (right > left && right >= lane.leftInset && left <= lane.rightInset)
+                                ctx.rect(left, 0, right - left, height)
+                        }
+                        ctx.clip()
+                        graph.stroke(ctx, points, lane.manualColor, false)
+                        ctx.restore()
                     }
-                    if (isFinite(lane.roll.cursorTime)) {
-                        ctx.fillStyle = lane.theme.accent
-                        ctx.fillRect(lane.xForTime(lane.roll.cursorTime), 0, 1, height)
+
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.clearRect(0, 0, width, height)
+                        const g = lane.gesture
+                        if (!g || !lane.pointer)
+                            return
+                        ctx.save()
+                        ctx.beginPath()
+                        ctx.rect(lane.leftInset, 0, lane.rightInset - lane.leftInset, height)
+                        ctx.clip()
+                        if (g.kind === "nodes" && g.hit.index >= 0 && lane.showManual) {
+                            const points = g.hit.row.offsets.slice()
+                            points[g.hit.index] = lane.pointer
+                            graph.stroke(ctx, points, lane.manualColor, true)
+                        } else if (g.kind === "line") {
+                            graph.stroke(ctx, [g.first, lane.pointer], lane.manualColor, true)
+                        } else if (g.kind === "freehand") {
+                            brushPreview(ctx, [...g.points, lane.pointer])
+                        } else if (g.kind === "erase") {
+                            const first = lane.xForTime(g.first[0]), last = lane.xForTime(lane.pointer[0])
+                            ctx.fillStyle = lane.theme.error
+                            ctx.globalAlpha = .28
+                            ctx.fillRect(Math.min(first, last), 0, Math.max(2, Math.abs(first - last)), height)
+                        }
+                        ctx.restore()
                     }
-                    ctx.restore()
+                }
+
+                Rectangle {
+                    visible: isFinite(lane.roll.cursorTime) && x >= lane.leftInset && x < lane.rightInset
+                    x: isFinite(lane.roll.cursorTime) ? lane.xForTime(lane.roll.cursorTime) : 0
+                    width: 1
+                    height: parent.height
+                    color: lane.theme.accent
                 }
 
                 MouseArea {

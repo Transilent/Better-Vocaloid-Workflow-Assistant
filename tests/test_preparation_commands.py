@@ -23,7 +23,7 @@ def make_audio(path):
     return path
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     from vwa.preparation.preparation_queue import PrepQueueStore
 
@@ -85,7 +85,23 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     lead_only.set_preparation_field('voice_mode', 'import')
     lead_only.set_preparation_field('recognize_lyrics', False)
     lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
-    lead_job = create_from_draft(lead_only.draft)
+    with patch('vwa.analysis.expression_component.status', return_value={'ready': False}):
+        try:
+            create_from_draft(lead_only.draft)
+        except ValueError as exc:
+            assert 'WORLD' in str(exc)
+        else:
+            raise AssertionError('Missing WORLD was accepted for a project export')
+    with patch('vwa.analysis.expression_component.status', return_value={'ready': True}):
+        lead_job = create_from_draft(lead_only.draft)
+        full = lead_only.draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
+        full = full.edit('project_formats', ['ustx', 'acep'])
+        full_job = create_from_draft(full)
+    full_request = json.loads((full_job / 'request.json').read_bytes())
+    assert full_request['prepare_only'] and full_request['expression_tier'] == 'full_reference'
+    assert full_request['export_pitch'] and full_request['dynamics_strength'] == .8
+    assert all(full_request[key] for key in workflow.REFERENCE_FLAGS)
+    assert full_request['project_formats'] == ['ustx', 'acep']
     lead_request = json.loads((lead_job / 'request.json').read_text(encoding='utf-8'))
     assert set(lead_request['imported_stems']) == {'lead'}
     assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
@@ -94,6 +110,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
         defaults = restore_draft_settings(lead_only.draft)
         assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['ustx', 'svp']
+    legacy_ui = {'quick_preparation': {'version': 1, 'options': {'export_pitch': False, 'target': 'midi'}}}
+    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=legacy_ui):
+        migrated = restore_draft_settings(lead_only.draft)
+        assert migrated.view['expression_tier'] == 'pitch_only' and migrated.view['export_pitch'] is True
+    explicit_notes = {'quick_preparation': {'version': 1, 'options': {'expression_tier': 'notes_only', 'export_pitch': False, 'target': 'midi'}}}
+    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=explicit_notes):
+        kept = restore_draft_settings(lead_only.draft)
+        assert kept.view['expression_tier'] == 'notes_only' and kept.view['export_pitch'] is False
 
     token_a, token_b = 'a' * 32, 'b' * 32
     (job / f'.cancel-{token_a}.flag').touch()
@@ -119,7 +143,7 @@ def test_local_preparation_recommendation():
         'backing_lyrics', 'harmony').edit('voice_mode', 'single').edit('bpm', '132')
     ready = [
         {'id': key, 'status': 'ready', 'can_use': key == 'builtin'}
-        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'tifa', 'chinese', 'romaji_asr', 'kashi_g2p', 'builtin')
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'expression', 'tifa', 'chinese', 'romaji_asr', 'kashi_g2p', 'builtin')
     ]
     cuda = {'id': 'roformer', 'status': 'ready', 'download_bytes': 3500000000, 'required_bytes': 9000000000,
             'health': {'target_runtime': 'cuda', 'installed_runtimes': ['cuda']}}
@@ -174,6 +198,70 @@ def test_local_preparation_recommendation():
     assert imported['can_apply'] and 'separator_model' not in imported['changes'] and not imported['alternative']
 
 
+def test_recommendation_cards_language_matching():
+    from unittest import mock
+    from vwa.preparation import preparation_recommendation as rec
+    from vwa.preparation.preparation_commands import PreparationDraft
+
+    gib = 1024**3
+    # Low transient free RAM (4 GiB) must NOT blind BS-RoFormer detection!
+    nvidia_low_free_ram = rec.Resources(ram=4*gib, dml=True, cuda=True, vram=8*gib,
+                                        output_free=50*gib, install_free=50*gib, vendor='NVIDIA')
+    base_ready = [
+        {'id': key, 'title': f'title_{key}', 'status': 'ready', 'can_use': key == 'builtin'}
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'expression', 'tifa', 'builtin')
+    ]
+    missing_cuda = {
+        'id': 'roformer', 'title': 'BS-RoFormer', 'status': 'missing',
+        'download_bytes': 1600_000_000, 'required_bytes': 4000_000_000,
+        'health': {'target_runtime': 'cuda', 'installed_runtimes': []},
+    }
+    installed_cuda = {
+        **missing_cuda, 'status': 'ready',
+        'health': {'target_runtime': 'cuda', 'installed_runtimes': ['cuda']},
+    }
+    zh_missing = {'id': 'chinese', 'title': '中文歌词', 'status': 'missing', 'download_bytes': 250_000_000}
+    zh_ready = {**zh_missing, 'status': 'ready'}
+    ja_missing = {'id': 'romaji_asr', 'title': '日语歌词', 'status': 'missing', 'download_bytes': 400_000_000}
+    kashi_ready = {'id': 'kashi_g2p', 'title': '日语读音', 'status': 'ready'}
+
+    draft_zh = PreparationDraft().edit('language', 'zh')
+    # 1. When BS-RoFormer is NOT installed: all 3 tiers temporarily default to Karaoke 2 + recommend install banner
+    with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
+         mock.patch.object(rec.component_operations, 'preparation_catalog',
+                           return_value=base_ready + [zh_missing, missing_cuda]):
+        _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh, 'zh', 'auto', lambda: False)
+        assert active_lang == 'zh'
+        assert set(cards.keys()) == {'speed', 'balanced', 'quality'}
+        for key, expected_steps in (('speed', 8), ('balanced', 16), ('quality', 32)):
+            assert cards[key]['separator'] == 'builtin'
+            assert cards[key]['changes']['separator_model'] == 'dual'
+            assert cards[key]['changes']['midi_steps'] == expected_steps
+            assert cards[key]['can_apply'] is True
+            assert cards[key]['bs_installed'] is False
+            assert cards[key]['bs_banner']['component'] == 'roformer'
+        assert cards['speed']['missing_lyric_ids'] == ['chinese']
+        assert cards['balanced']['missing_install_id'] == 'chinese'
+
+    # 2. When BS-RoFormer IS installed (even with only 4 GiB free RAM!): ALL 3 tiers default to BS-RoFormer
+    with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
+         mock.patch.object(rec.component_operations, 'preparation_catalog',
+                           return_value=base_ready + [zh_ready, ja_missing, kashi_ready, installed_cuda]):
+        _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh.edit('language', 'ja'), '', 'auto', lambda: False)
+        assert active_lang == 'ja'
+        for key, expected_steps in (('speed', 8), ('balanced', 16), ('quality', 32)):
+            assert cards[key]['separator'] == 'roformer'
+            assert cards[key]['changes']['separator_model'] == 'roformer'
+            assert cards[key]['changes']['roformer_device'] == 'cuda'
+            assert cards[key]['changes']['midi_steps'] == expected_steps
+            assert cards[key]['bs_installed'] is True
+            assert cards[key]['bs_banner'] == {}
+        assert cards['balanced']['missing_lyric_ids'] == ['romaji_asr']
+        assert cards['balanced']['missing_install_id'] == 'romaji_asr'
+        assert cards['speed']['changes']['language'] == 'ja'
+
+
 if __name__ == '__main__':
     test_local_preparation_recommendation()
-    print('PASS: recommendation matrix for CPU, unknown probe, CUDA, AMD tiers, Intel, missing components and constrained disk')
+    test_recommendation_cards_language_matching()
+    print('PASS: recommendation matrix & 3-card language auto-matching')

@@ -42,6 +42,29 @@ def _anchors(pairs, scale=1.):
     return _curve('anchors', xs, ys)
 
 
+def has_authored_pitch(data, format, part):
+    """Check presence without materializing SVP curves for the renderer."""
+    if format != 'svp':
+        return bool(_collect(data, format, part))
+    params = part.get('parameters')
+    param = params.get('pitchDelta') if isinstance(params, dict) else None
+    if param is not None:
+        try:
+            if _curve_points(param, track_index=None, channel='pitchDelta', source='style', collect=False):
+                return True
+        except ValueError:
+            pass
+    controls = part.get('pitchControls')
+    for item in controls if isinstance(controls, list) else ():
+        if not isinstance(item, dict) or not _number(item.get('pos')) or not _number(item.get('pitch')):
+            continue
+        if item.get('type') == 'point':
+            return True
+        if item.get('type') == 'curve' and any(_number(x) and _number(y) for x, y in _pairs(item.get('points'))):
+            return True
+    return False
+
+
 def _collect(data, format, part):
     if format == 'svp':
         params = part.get('parameters')

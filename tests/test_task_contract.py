@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     assert rows and all(row['state'] == 'verified' for row in rows), [(r['role'],r['state']) for r in rows]
     assert contract.handoff(job) == 'audio_ready'
     assert read_preparation_status(job)['planned_steps'] == ['metadata','download','audio','separation']
+    assert load(job/'exports/report.json')['style_profile'] == {'status': 'skipped', 'reason': 'no_reference_project'}
+    assert not (job/contract.STYLE_PROFILE_FILE).exists()
     index_hash = {r['id']: r['sha256'] for r in rows}
     # A cache hit must not rehash all audio for indexing or rewrite request options.
     with patch.object(contract, 'file_hash', side_effect=AssertionError('Known files rehashed during migration')):
@@ -82,7 +84,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     contract.fail_stage(job,'midi','failed','backing inference failed')
     assert next(r for r in contract.inspect(job) if r['role']=='midi')['state']=='verified'
     # Export each format immediately. Failure to produce another format cannot erase it.
-    project = job/'exports/voices.svp'; project.parent.mkdir()
+    project = job/'exports/voices.svp'
     common.atomic_json(project, {'tracks':[{'mainGroup':{'notes':[{'onset':0,'duration':100,'pitch':60,'lyrics':'a'}]},'mainRef':{}}]})
     from vwa.formats.project_exports import commit_receipt
     contract.begin_stage(job,'exports')

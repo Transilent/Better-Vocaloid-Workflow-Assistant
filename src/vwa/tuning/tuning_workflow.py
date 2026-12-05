@@ -14,7 +14,7 @@ def canonical_kind(value):
 import argparse
 from contextlib import contextmanager
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime,timezone
 import hashlib
 from importlib import import_module
@@ -31,10 +31,14 @@ import uuid
 from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
-from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,selected_indices
+from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch,selected_indices
 from vwa.tuning.tuning_clock import ProjectClock
 from vwa.tuning.tuning_native import NativeProject
-from vwa.tuning.tuning_sources import all_standard_vpr, apply_native_source, validate_source
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, SVP_PHONEME_ATTRIBUTES, reference_detail_options
+from vwa.tuning.tuning_sources import (
+    RETAINED_CHANNELS, all_standard_vpr, apply_native_source, reference_pitch_measure,
+    restore_prepared_curves, restore_prepared_pitch, sources_for, validate_source,
+)
 from vwa.formats.svp_adapter import Layout, encode as encode_svp
 from vwa.formats.project_io import (
     STYLE_ADAPTERS,
@@ -166,6 +170,223 @@ def job_projects(job):
             candidate=(job/name).resolve()
             if candidate.is_relative_to(job):add(candidate,'已有风格候选（独立导入）','style_candidate',row.get('sha256'))
     return results
+
+
+PREPARED_REFERENCE_CONTROLS = ('loudness', 'tension', 'breathiness', 'voicing', 'mouthOpening',
+                               'phoneme_timing', 'auto_breath')
+PREPARED_BASE_UNAVAILABLE = '无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。'
+
+
+def prepared_reference_handoff(job, source, indices=()):
+    """Read a prepared editor project’s reference bindings using job-owned paths."""
+    from vwa.analysis.transcription_quality import job_phoneme_reports
+
+    if not job:
+        return {}
+    job, source = Path(job).resolve(), Path(source).resolve()
+    clean_source = source.parent == job / 'exports/base'
+    if (source.parent not in (job / 'exports', job / 'exports/base')
+            or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES):
+        return {}
+    report = _object(job / 'exports/report.json') or {}
+    metadata = report.get('reference_handoff')
+    metadata = metadata if isinstance(metadata, dict) else {}
+    receipts = _object(job / 'exports/receipts.json') or {}
+    receipt = receipts.get(source.relative_to(job).as_posix(), {})
+    receipt = receipt if isinstance(receipt, dict) else {}
+    base_outputs = metadata.get('base_outputs', {})
+    name = base_outputs.get(source.suffix[1:]) if isinstance(base_outputs, dict) else None
+    base = None
+    if isinstance(name, str) and name == receipt.get('base_output'):
+        candidate = (job / name).resolve()
+        base_receipt = receipts.get(name)
+        if (candidate.parent == job / 'exports/base' and candidate.suffix == source.suffix
+                and isinstance(base_receipt, dict) and base_receipt.get('kind') == 'clean_base'
+                and _isfile(candidate) and isinstance(base_receipt.get('sha256'), str)):
+            base = (candidate, base_receipt['sha256'])
+
+    fmt = source.suffix[1:]
+    by_format = metadata.get('tracks_by_format')
+    tracks = by_format.get(fmt, metadata.get('tracks')) if isinstance(by_format, dict) else metadata.get('tracks')
+    if not isinstance(tracks, list):
+        tracks = []
+    sources, applied, note_details = {}, {}, {}
+    controls_for_format = PREPARED_REFERENCE_CONTROLS if fmt == 'svp' else RETAINED_CHANNELS.get(fmt, ())
+    for row in tracks:
+        if not isinstance(row, dict) or type(row.get('track_index')) is not int or row['track_index'] < 0:
+            continue
+        index, voice = row['track_index'], row.get('voice')
+        if voice not in ('lead', 'backing', 'vocals'):
+            continue
+        controls = row.get('applied_controls', [])
+        if isinstance(controls, list):
+            applied[index] = tuple(name for name in controls_for_format if name in controls)
+        path = job / 'audio' / (voice + '.wav')
+        if row.get('audio_path') == path.relative_to(job).as_posix() and path.resolve() == path and _isfile(path):
+            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
+            report_path = row.get('phoneme_report')
+            for candidate in job_phoneme_reports(job, voice):
+                if (report_path == candidate.relative_to(job).as_posix()
+                        and candidate.resolve() == candidate and _isfile(candidate)):
+                    sources[index]['phoneme_report'] = str(candidate)
+                    break
+
+    rows = receipt.get('native_reference_changes')
+    native_changes = [row for row in rows if isinstance(row, dict)
+                      and type(row.get('track_index')) is int
+                      and isinstance(row.get('group_placement'), str)
+                      and row.get('parameter') in controls_for_format] if isinstance(rows, list) else []
+    if fmt == 'svp':
+        # Prefer the per-output receipt when it records the actual curve writes.
+        transaction = receipt.get('tuning_transaction')
+        primary = receipt.get('reference_dynamics')
+        if isinstance(transaction, dict) and isinstance(primary, dict):
+            for index, row in zip(transaction.get('track_indices', ()), primary.get('tracks', ())):
+                states = row.get('parameter_status', {})
+                applied[index] = tuple(name for name in PREPARED_REFERENCE_CONTROLS
+                                       if states.get(name, {}).get('status') == 'applied')
+                timing, breaths = row.get('phoneme_timing_notes', []), row.get('inserted_breath_notes', [])
+                note_details[index] = {'timing': timing, 'breaths': breaths}
+                if timing:
+                    applied[index] += ('phoneme_timing',)
+                if breaths:
+                    applied[index] += ('auto_breath',)
+    else:
+        # Older reports only listed SVP controls in the shared track bindings.
+        # Use the native output's receipt to identify exactly what was written.
+        applied = {}
+        for row in native_changes:
+            applied.setdefault(row['track_index'], set()).add(row['parameter'])
+        applied = {index: tuple(sorted(names)) for index, names in applied.items()}
+
+    vocals = job / 'audio/vocals.wav'
+    voices = ('vocals',) if len(indices) == 1 and _isfile(vocals) else ('lead', 'backing')
+    for index, voice in zip(indices, voices):
+        path = job / 'audio' / (voice + '.wav')
+        if index not in sources and path.resolve() == path and _isfile(path):
+            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
+
+    cache = (job / 'temp/reference-features').resolve()
+    strength = metadata.get('dynamics_strength', .6)
+    if type(strength) not in (int, float) or not 0 <= strength <= 1:
+        strength = .6
+    details = reference_detail_options({key: metadata[key] for key in REFERENCE_DETAIL_DEFAULTS
+                                        if type(metadata.get(key)) is bool})
+    pitch = {}
+    project_tracks = (report.get('projects') or {}).get('tracks', [])
+    if not clean_source and base and len(tracks) == len(project_tracks):
+        for binding, track in zip(tracks, project_tracks):
+            index = binding.get('track_index')
+            measured = (track.get('pitch_source') or {}).get('source_sha256')
+            if index in sources and isinstance(measured, str):
+                pitch[index] = measured
+    return {'sources': sources, 'cache': cache if cache.is_relative_to(job) else None,
+            'strength': strength, 'tier': 'notes_only' if clean_source else metadata.get('expression_tier'),
+            'base': base, 'applied': applied if not clean_source else {}, 'note_details': note_details,
+            'options': details, 'measured_pitch': pitch, 'job': job,
+            'native_changes': native_changes,
+            'source_sha256': receipt.get('sha256')}
+
+
+def _reference_base(handoff, options, sha256):
+    if not handoff or options.get('expression_mode') != 'reference':
+        return None, {}
+    indices = options.get('track_indices')
+    if indices is None:
+        indices = [row['track_index'] for row in options.get('reference_sources', ())]
+    applied = {index: handoff['applied'][index] for index in indices if handoff['applied'].get(index)}
+    if not applied:
+        return None, {}
+    base = handoff['base']
+    if not base or handoff['source_sha256'] != sha256 or not _isfile(base[0]) or file_hash(base[0]) != base[1]:
+        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    return base, applied
+
+
+def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
+    """Restore the generated expression channels while preserving measured pitch and score identity."""
+    base, applied = _reference_base(handoff, options, snapshot.sha256)
+    pitch = {} if for_score_edits else _prepared_pitch_inputs(handoff, options)
+    edited_pitch = _prepared_edited_pitch(handoff, options, for_score_edits=for_score_edits, snapshot=snapshot)
+    if not base and not pitch and not edited_pitch:
+        return snapshot
+    baseline = base or handoff['base']
+    clean = read_source(baseline[0])
+    if clean.sha256 != baseline[1] or snapshot.sha256 != handoff['source_sha256']:
+        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    if snapshot.format != 'svp':
+        output = restore_prepared_curves(snapshot.data, clean.data, snapshot.format, applied, handoff['native_changes'])
+        if edited_pitch:
+            output = restore_prepared_pitch(output, clean.data, snapshot.format, edited_pitch)
+        return replace(snapshot, data=output)
+    data = copy.deepcopy(snapshot.data)
+    for index, names in applied.items():
+        group = data['tracks'][index]['mainGroup']
+        base_group = clean.data['tracks'][index]['mainGroup']
+        parameters = group.setdefault('parameters', {})
+        original = base_group.get('parameters', {})
+        for name in names:
+            if name in ('phoneme_timing', 'auto_breath'):
+                continue
+            if name in original:
+                parameters[name] = copy.deepcopy(original[name])
+            else:
+                parameters.pop(name, None)
+        detail = handoff['note_details'].get(index, {})
+        if detail.get('breaths'):
+            group['notes'] = [note for note in group['notes'] if note not in detail['breaths']]
+        for slot in detail.get('timing', []):
+            note = group['notes'][slot]
+            original_note = base_group['notes'][slot]
+            attributes = note['attributes']
+            for name in (*SVP_PHONEME_ATTRIBUTES, *SVP_PHONEME_ATTRIBUTES.values()):
+                if name in original_note.get('attributes', {}):
+                    attributes[name] = copy.deepcopy(original_note['attributes'][name])
+                else:
+                    attributes.pop(name, None)
+            if not attributes and 'attributes' not in original_note:
+                note.pop('attributes', None)
+    if edited_pitch:
+        data = restore_prepared_pitch(data, clean.data, snapshot.format, edited_pitch)
+    elif pitch:
+        rebuild_prepared_svp_pitch(data, handoff['job'], pitch, options.get('stabilize_pitch_intonation', True))
+    return replace(snapshot, data=data)
+
+
+def _prepared_pitch_inputs(handoff, options):
+    base = handoff.get('base') if handoff else None
+    if (not base or base[0].suffix != '.svp' or options.get('expression_mode') != 'reference'
+            or options.get('note_edits')):
+        return {}
+    if options.get('stabilize_pitch_intonation', True) == handoff.get('options', {}).get('stabilize_pitch_intonation', True):
+        return {}
+    selected = options.get('track_indices') or [row['track_index'] for row in options.get('reference_sources', ())]
+    return {index: (handoff['sources'][index]['voice'], sha)
+            for index, sha in handoff.get('measured_pitch', {}).items() if index in selected}
+
+
+def _prepared_edited_pitch(handoff, options, *, for_score_edits=False, snapshot=None):
+    if not handoff or not (for_score_edits or options.get('note_edits')):
+        return set()
+    measured = handoff.get('measured_pitch', {})
+    mode = options.get('expression_mode', 'preserve')
+    if mode == 'reference':
+        selected = options.get('track_indices') or [row['track_index'] for row in options.get('reference_sources', ())]
+        return set(selected) & measured.keys()
+    if mode != 'preserve' or not handoff.get('base'):
+        return set()
+    selected = {index for index in (options.get('track_indices') or measured)
+                if index in measured and not handoff.get('applied', {}).get(index)}
+    if not selected or snapshot is None:
+        return selected
+    edits = options['note_edits']
+    identities = {row['note_id'] for row in edits if 'note_id' in row}
+    changed = {row['track_index'] for row in edits if row.get('op') == 'insert'}
+    from vwa.formats.project_io import context_for_snapshot
+
+    if identities:
+        changed.update(row['track_index'] for row in context_for_snapshot(snapshot)['notes'] if row['note_id'] in identities)
+    return selected & changed
 
 
 def _owned(root,path):
@@ -319,11 +540,49 @@ def _dependencies(options,format):
                 contributors+=((DICTIONARY_PATH.as_posix(), dict_path),)
     if options.get('pitch_strokes') or (format in STYLE_ADAPTERS and options['expression_mode'] == 'reference'):
         contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
+    if options.get('note_edits'):
+        contributors+=('src/vwa/analysis/pitch_accuracy.py',)
+        if format == 'svp':
+            contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
     return _execution_dependencies(options,contributors,ROOT)
 
 
-def _run_dependencies(options,binding,format='svp'):
+def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha256=None,
+                      score_snapshot=None, cancel=lambda: None):
     result=_dependencies(options,format)
+    base, applied = _reference_base(handoff, options, input_sha256)
+    if base:
+        result['prepared_reference_base'] = {'sha256': base[1], 'controls': [
+            [index, list(names)] for index, names in sorted(applied.items())]}
+    if pitch := _prepared_pitch_inputs(handoff, options):
+        result['prepared_reference_pitch'] = {'base': handoff['base'][1], 'scores': {}, 'code': {
+            name: file_hash(ROOT / name) for name in ('src/vwa/analysis/pitch_accuracy.py', 'src/vwa/formats/project_io.py')
+        }}
+        for voice, _ in pitch.values():
+            folder = handoff['job'] / 'midi' / ('' if voice == 'vocals' else voice)
+            result['prepared_reference_pitch']['scores'][voice] = {
+                name: file_hash(folder / name) for name in ('report.json', voice + '.ustx', voice + '.pitch.npz')
+            }
+    rebound = _prepared_edited_pitch(handoff, options, snapshot=score_snapshot)
+    if options.get('note_edits') and (options['expression_mode'] == 'reference' or rebound):
+        if rebound:
+            path, expected = handoff['base']
+            if file_hash(path) != expected:
+                raise ValueError(PREPARED_BASE_UNAVAILABLE)
+            result['reference_pitch_base'] = expected
+        measured = {}
+        sources = (options['reference_sources'] if options['expression_mode'] == 'reference'
+                   else [handoff['sources'][index] for index in sorted(rebound)])
+        for reference in sources:
+            measure = reference_pitch_measure(reference, handoff or {}, cancel)
+            sha = getattr(measure, 'source_sha256', None)
+            if sha is None:
+                fingerprint = hashlib.sha256(measure.midi_pitch.tobytes())
+                fingerprint.update(measure.voiced_mask.tobytes())
+                fingerprint.update(str(measure.time_step_seconds).encode())
+                sha = fingerprint.hexdigest()
+            measured[str(reference['track_index'])] = sha
+        result['reference_pitch'] = measured
     if binding is not None:result['preset']=preset_dependency(binding)
     return result
 
@@ -367,7 +626,7 @@ def _exclusive(root):
 # check_targets re-exported from tuning_execution above.
 
 
-def apply_project(data,options,format,*,cancel,progress,cache=None):
+def apply_project(data,options,format,*,cancel,progress,cache=None,pitch_bindings=None):
     if adapter:=style_adapter(format):
         options=settings(options)
         if options['expression_mode']=='preserve':
@@ -379,7 +638,8 @@ def apply_project(data,options,format,*,cancel,progress,cache=None):
                            **{'reference_'+name:False for name in REFERENCE})
         style_options['track_indices']=indices
         primary,changes,skips,transfer=apply_native_source(data,format,layout,indices,options,
-                                                          cancel=cancel,progress=progress,cache=cache)
+                                                          cancel=cancel,progress=progress,cache=cache,
+                                                          pitch_bindings=pitch_bindings)
         output,report=adapter.process_project(primary,style_options,cancel=cancel,progress=progress)
         curves=changes+[row for row in report['curve_changes'] if row not in changes]
         changed=output!=data
@@ -390,10 +650,33 @@ def apply_project(data,options,format,*,cancel,progress,cache=None):
                       pitch_changed=report['pitch_changed'] or any(row['parameter']=='pitch' for row in changes),
                       source_content_sha256=digest(data),expression_source_exclusive=True)
         return output,report
-    return process_project(data,options,cancel=cancel,progress=progress,cache=cache)
+    return process_project(data,options,cancel=cancel,progress=progress,cache=cache,
+                           **({'pitch_bindings':pitch_bindings} if pitch_bindings else {}))
 
 
-def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=None):
+def score_edit_context(snapshot, geometry, identity_snapshot):
+    from collections import defaultdict, deque
+    from vwa.formats.project_io import context_for_snapshot
+
+    context = context_for_snapshot(snapshot, geometry)
+    if identity_snapshot is None or identity_snapshot.data is snapshot.data:
+        return context
+
+    def identity_key(row):
+        return (row['track_index'], row.get('group_placement', 'main'), row['project_onset_tick'],
+                row['duration_tick'], row['pitch'], row['lyric_raw'])
+
+    ids = defaultdict(deque)
+    for row in context_for_snapshot(identity_snapshot)['notes']:
+        ids[identity_key(row)].append(row['note_id'])
+    for row in context['notes']:
+        if original := ids.get(identity_key(row)):
+            row['note_id'] = original.popleft()
+    return context
+
+
+def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=None,handoff=None,
+                   identity_snapshot=None):
     """Resolve edits against the native baseline, then apply style and manual pitch."""
     data,format=snapshot.data,snapshot.format
     edits,strokes=options.get('note_edits',[]),options.get('pitch_strokes',[])
@@ -402,11 +685,10 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
         if observe_style is not None and report.get('pitch_changed'):
             observe_style(output)
         return output,report
-    from vwa.formats.project_io import context_for_snapshot
     from vwa.tuning.tuning_score_edits import ScoreEdits
     cancel()
     geometry=score_layout(data,format)
-    model=ScoreEdits(data,format,geometry,context_for_snapshot(snapshot,geometry))
+    model=ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot))
     if edits:
         progress('正在核对歌词和音符的修改…')
         edited,changes=model.materialize(data,edits)
@@ -414,26 +696,57 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
         edited,changes=data,[]
     if strokes:
         from vwa.tuning.tuning_pitch_layer import PitchLayer, apply_layer
-        spans=PitchLayer(data,model,geometry[1],preview=False).resolve(strokes,{row['note_id']:row for row in edits})
+        spans=PitchLayer(data,model,geometry[1],preview=False).resolve(
+            strokes,{row['note_id']:row for row in edits if 'note_id' in row})
     cancel()
     indices={row['track_index'] for row in changes}
+    style_options = {key: value for key, value in options.items() if key not in EDITOR_OPTION_KEYS}
+    if options.get('style_regions') and options.get('expression_mode') != 'reference':
+        # Only tracks with explicit time regions participate in a style-only pass.
+        style_options['track_indices'] = sorted({row['track_index'] for row in options['style_regions']})
+    reference_pitch = []
+    pitch_bindings = {}
+    pitch_only = (_prepared_edited_pitch(handoff, options, snapshot=identity_snapshot or snapshot)
+                  if options.get('expression_mode', 'preserve') == 'preserve' else set())
+    if edits and (options.get('expression_mode') == 'reference' or pitch_only):
+        from vwa.tuning.tuning_pitch_layer import rebind_reference_pitch
+        from vwa.tuning.tuning_sources import _voiced_notes
+
+        normalized = settings(style_options)
+        _, layout = score_layout(edited, format)
+        if pitch_only:
+            measurements = {index: reference_pitch_measure(handoff['sources'][index], handoff, cancel)
+                            for index in sorted(pitch_only)}
+        else:
+            selected = check_targets(edited, normalized, format, layout=layout)
+            sources_for(normalized, selected)
+            measurements = {row['track_index']: reference_pitch_measure(row, handoff or {}, cancel)
+                            for row in normalized['reference_sources'] if row['track_index'] in selected}
+            before = geometry[1]
+            for index, measure in measurements.items():
+                notes = [(a, b, pitch) for part in before.tracks[index].style_placements
+                         for a, b, pitch, _ in _voiced_notes(part, before.clock)]
+                pitch_bindings[index] = measure, notes
+        edited, reference_pitch = rebind_reference_pitch(
+            edited, format, layout, measurements, normalized['stabilize_pitch_intonation'], cancel=cancel)
     has_auto_pass = bool(
         options.get('style_regions')
         or options.get('expression_mode', 'preserve') != 'preserve'
     )
     if has_auto_pass:
-        style_options={key:value for key,value in options.items() if key not in EDITOR_OPTION_KEYS}
-        if options.get('style_regions'):
-            # Only tracks with explicit time regions participate in the regional style pass.
-            style_options['track_indices']=sorted({row['track_index'] for row in options['style_regions']})
-        output,report=apply_project(edited,style_options,format,cancel=cancel,progress=progress,cache=cache)
-        if observe_style is not None and report.get('pitch_changed'):
-            observe_style(output)
+        output,report=apply_project(edited,style_options,format,cancel=cancel,progress=progress,cache=cache,
+                                    **({'pitch_bindings':pitch_bindings} if pitch_bindings else {}))
         indices.update(report['track_indices'])
     else:
         output=copy.deepcopy(edited) if strokes else edited
         report={'mode':options.get('expression_mode','preserve'),'status':'unchanged',
                 'curve_changes':[],'pitch_changed':False}
+    report['curve_changes'] = reference_pitch + [row for row in report['curve_changes'] if row not in reference_pitch]
+    report['pitch_changed'] |= bool(reference_pitch)
+    if reference_pitch and report['status'] == 'unchanged':
+        report['status'] = 'applied'
+    if observe_style is not None and report['pitch_changed']:
+        observe_style(output)
     manual=[]
     if strokes:
         progress('正在合成风格和手绘音高…')
@@ -449,7 +762,7 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
         report['status']='applied'
     report.update(track_indices=sorted(indices),note_changes=changes,
                   changed=bool(changes or manual or report.get('changed')),
-                  notes_and_timing_unchanged=not changes)
+                  notes_and_timing_unchanged=not changes and report.get('notes_and_timing_unchanged', True))
     return output,report
 
 
@@ -462,8 +775,15 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             cancel();snapshot=_check_source(root,spec)
             raw=None if format in ('vpr', 'vprx') else _raw(snapshot)
             data=_project(snapshot if raw is None else raw,format)
+            original=SourceSnapshot(snapshot,format,spec['input_sha256'],_stat(snapshot).st_size,data)
             preset_binding=_preset_context(preset_binding,spec,options,data)
-            deps=_run_dependencies(options,preset_binding,format)
+            handoff = prepared_reference_handoff(spec.get('job'), spec['source'])
+
+            def dependencies():
+                return _run_dependencies(options, preset_binding, format, handoff=handoff,
+                                         input_sha256=spec['input_sha256'], score_snapshot=original, cancel=cancel)
+
+            deps = dependencies()
             signature=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':deps})
             target=_owned(root,root/'outputs'/('tuned-'+signature[:16]+'.'+format))
             receipt_path=_owned(root,receipt_path_for(target))
@@ -477,7 +797,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             verified_old=_verified_receipt(receipt_path,target,signature,spec,options,deps) if _isfile(target) else None
             if verified_old is not None:
                 _check_source(root,spec)
-                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                if dependencies()!=deps:raise ValueError('调音依赖发生变化，请重试。')
                 cancel();result={**verified_old,'cached':True,'receipt':str(receipt_path),'output':str(target),
                     'project_commit_count':0,'commit_state':'receipted','receipt_verified':True,
                     'recovered_from_intent':False,'observer_errors':[]}
@@ -489,7 +809,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             prepared=_intent(root,intent_path,path,spec,options,deps,signature,target) if _isfile(target) else None
             if prepared is not None:
                 _check_source(root,spec)
-                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                if dependencies()!=deps:raise ValueError('调音依赖发生变化，请重试。')
                 # This output crossed the commit boundary in an earlier run;
                 # metadata repair must not turn it into an ordinary failure.
                 cancel();committed=True
@@ -514,8 +834,10 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 if status_error:result['observer_errors'].append(status_error)
                 return result
             progress('从固定输入快照开始处理')
-            source=SourceSnapshot(snapshot,format,spec['input_sha256'],_stat(snapshot).st_size,data)
-            output,report=apply_snapshot(source,options,cancel=cancel,progress=progress,cache=root/'cache/features')
+            source = reference_snapshot(original, options, handoff)
+            cache = handoff.get('cache') or root / 'cache/features'
+            output,report=apply_snapshot(source,options,cancel=cancel,progress=progress,cache=cache,handoff=handoff,
+                                         identity_snapshot=original)
             if not isinstance(report,dict) or not isinstance(report.get('status'),str):
                 raise ValueError('调音引擎没有返回有效报告，未提交。')
             media=_relocate_media(output,Path(spec['source']),format)
@@ -534,7 +856,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 raise ValueError('VPR 原样复制的文件摘要不一致，未提交。')
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件写入校验失败。')
             _check_source(root,spec)
-            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音期间参考音频、配置或算法发生变化，未提交，请重试。')
+            if dependencies()!=deps:raise ValueError('调音期间参考音频、配置或算法发生变化，未提交，请重试。')
             cancel();expected=old.get('output_sha256') if isinstance(old,dict) else None
             before_existing=file_hash(target) if _exists(target) else None
             preserved=preserve_changed_file(root,target,expected,payload_sha)
@@ -562,7 +884,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             atomic_json(intent_path,intent_doc)
             # Recheck cancellation and inputs while the transaction is still abortable.
             cancel();_check_source(root,spec)
-            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音提交前参考音频、配置或算法发生变化，未提交，请重试。')
+            if dependencies()!=deps:raise ValueError('调音提交前参考音频、配置或算法发生变化，未提交，请重试。')
             if (file_hash(target) if _exists(target) else None)!=before_existing:
                 raise ValueError('提交意图写入后现有工程发生变化，未覆盖；请重试。')
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件在提交前发生变化，未覆盖；请重试。')
@@ -622,8 +944,12 @@ def verified_result(session):
         raise ValueError('调音回执结构或会话身份不完整，不能登记。')
     options=_normalize(receipt.get('options'))
     snapshot=_check_source(root,spec)
-    preset_binding=_preset_context(receipt.get('preset_binding'),spec,options,read_project(snapshot,format))
-    dependencies=_run_dependencies(options,preset_binding,format)
+    data=read_project(snapshot,format)
+    original=SourceSnapshot(snapshot,format,spec['input_sha256'],_stat(snapshot).st_size,data)
+    preset_binding=_preset_context(receipt.get('preset_binding'),spec,options,data)
+    handoff = prepared_reference_handoff(spec.get('job'), spec['source'])
+    dependencies = _run_dependencies(options, preset_binding, format, handoff=handoff,
+                                     input_sha256=spec['input_sha256'], score_snapshot=original)
     expected=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':dependencies})
     if signature!=expected or receipt.get('dependencies')!=dependencies:
         raise ValueError('调音回执与当前输入、选项或算法依赖不匹配，不能登记。')
@@ -646,7 +972,7 @@ def _publish_new_file(pending,destination):
 EXPRESSION_CHANNELS = ('loudness', 'tension', 'breathiness')
 _USTX_EXPRESSION = {
     'loudness': ('dyn', -240, 120), 'tension': ('tenc', -100, 100),
-    'breathiness': ('brec', -100, 100),
+    'breathiness': ('brec', -100, 100), 'voicing': ('voic', 0, 100),
 }
 
 
@@ -688,7 +1014,7 @@ def _expression_parts(data, format):
     elif format == 'ustx':
         for part in data.get('voice_parts', []):
             yield part['track_no'], part.get('position', 0) * layout.clock.step, {
-                name: _ustx_expression(data, part, name)[1] for name in EXPRESSION_CHANNELS
+                name: _ustx_expression(data, part, name)[1] for name in _USTX_EXPRESSION
             }, layout.clock
     elif format in ('vpr', 'vprx'):
         # Native channel protection and archive media stay with the adapter.
@@ -722,8 +1048,18 @@ def studio_expression(data, format, track_index):
     return result
 
 
+def studio_blend_amounts(options, amounts):
+    if options and options.get('expression_mode') == 'reference':
+        # The reference mapper already uses the loudness slider as its strength.
+        return {**amounts, 'loudness': 1.}
+    return {**amounts, 'voicing': 1.}
+
+
 def blend_studio_expression(original, output, format, amounts):
     """Scale only generated changes. Untouched native and shared groups remain intact."""
+    if format == 'acep' and original != output:
+        from vwa.formats.acep_adapter import blend_reference_expression
+        return blend_reference_expression(original, output, amounts)
     if format not in ('svp', 'ustx') or original == output:
         return output
     from bisect import bisect_right
@@ -731,10 +1067,10 @@ def blend_studio_expression(original, output, format, amounts):
     for before, after in zip(_expression_parts(original, format), _expression_parts(result, format)):
         if before[:2] != after[:2]:
             continue
-        for name in ('loudness', 'tension', 'breathiness'):
-            amount = amounts[name]
+        for name in (*EXPRESSION_CHANNELS, 'voicing'):
+            amount = amounts.get(name, 1.)
             curve = after[2].get(name)
-            base = before[2].get(name, {})
+            base = before[2].get(name) or {}
             if amount == 1 or not isinstance(curve, dict) or curve == base:
                 continue
             if format == 'ustx':
@@ -746,10 +1082,10 @@ def blend_studio_expression(original, output, format, amounts):
                 original_points = base.get('points', [])
                 bx, by = original_points[::2], original_points[1::2]
             mix = []
-            default = base.get('default', 0)
+            default = base.get('default', 100 if format == 'ustx' and name == 'voicing' else 0)
             for x, value in zip(positions, values):
                 pos = bisect_right(bx, x)
-                if not bx:
+                if not bx or (format == 'ustx' and (x < bx[0] or x > bx[-1])):
                     old = default
                 elif pos == 0 or pos == len(bx):
                     old = by[0 if pos == 0 else -1]
@@ -852,7 +1188,7 @@ def paint_studio_expression(data, format, gestures):
     return result
 
 
-def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(),
+def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None,
                            cancel=lambda: None, progress=lambda _text: None):
     """Write current edits directly to a verified native project copy."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
@@ -864,8 +1200,12 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         raise ValueError('请选择同格式的新工程文件名。')
     if format in ('acep', 'ufdata') and destination.parent.resolve() != source.parent:
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
-    output, _ = apply_snapshot(snapshot, options, cancel=cancel, progress=progress) if options else (snapshot.data, {})
-    output = blend_studio_expression(snapshot.data, output, format, amounts)
+    handoff = prepared_reference_handoff(job, source)
+    baseline = reference_snapshot(snapshot, options or {}, handoff)
+    output, _ = apply_snapshot(baseline, options, cancel=cancel, progress=progress,
+                               cache=handoff.get('cache'), handoff=handoff,
+                               identity_snapshot=snapshot) if options else (baseline.data, {})
+    output = blend_studio_expression(baseline.data, output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures)
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)

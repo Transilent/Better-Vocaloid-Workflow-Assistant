@@ -10,14 +10,15 @@ Item {
     required property QtObject theme
     required property QtObject controller
     readonly property QtObject history: controller ? controller.history : null
-    readonly property var rows: history ? history.rows : []
     readonly property var detail: controller ? controller.taskDetail : ({})
+    readonly property var diagnostics: detail.preparationDiagnostics || ({})
+    readonly property var preparedStyle: controller ? controller.taskStyleProfile : ({})
     readonly property string selected: controller ? controller.selectedTaskId : ""
     readonly property var current: controller ? controller.songs.current : ({})
-    readonly property var selectedRow: rows.find(row => row.jobId === selected) || ({})
+    readonly property var selectedRow: history ? history.selectedRow : ({})
     readonly property var measured: history ? history.selectedSize : ({})
     readonly property var bulkTotals: {
-        const observed = rows
+        const observed = history ? history.sizeRevision : 0
         return history && checked.length ? history.totals(checked) : ({})
     }
     readonly property var detailGroups: history ? history.groups : []
@@ -201,12 +202,14 @@ Item {
                         clip: true
                         spacing: 4
                         boundsBehavior: Flickable.StopAtBounds
-                        model: page.rows
+                        model: page.history ? page.history.model : null
+                        reuseItems: true
                         ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: UiCard {
                             id: entry
                             objectName: "historyProjectCard"
-                            required property var modelData
+                            required property var rowData
+                            readonly property var modelData: rowData
                             width: library.width - 5
                             readonly property bool currentProject: modelData.jobId === page.current.id
                             readonly property string locationHint: modelData.sameTitleLocation || ""
@@ -380,6 +383,49 @@ Item {
                     TextNote {
                         Layout.fillWidth: true; elide: Text.ElideMiddle
                         text: page.selected
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        visible: !!page.diagnostics.bpmLabel || !!page.diagnostics.vocalHealthLabel
+                            || page.diagnostics.reviewTotalCount > 0
+                        spacing: 6
+                        UiBadge {
+                            theme: page.theme; visible: !!page.diagnostics.bpmLabel
+                            text: page.diagnostics.bpmLabel || ""
+                        }
+                        UiBadge {
+                            theme: page.theme; visible: !!page.diagnostics.vocalHealthLabel
+                            text: page.diagnostics.vocalHealthLabel || ""
+                        }
+                        UiBadge {
+                            theme: page.theme; visible: page.diagnostics.reviewTotalCount > 0
+                            fill: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? page.theme.warningFill
+                                : (page.theme.glassEnabled ? page.theme.glassPill : page.theme.bgRaised)
+                            ink: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? page.theme.warningInk : page.theme.muted
+                            text: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? qsTr("待核对 %1 项").arg(page.diagnostics.reviewHighCount || 0)
+                                : qsTr("次要提示 %1 项").arg(page.diagnostics.reviewSecondaryCount || 0)
+                        }
+                    }
+                    Action {
+                        objectName: "resultsReviewNotesButton"
+                        visible: page.diagnostics.hasReviewTarget === true
+                        enabled: !page.busy && !page.isRunning
+                        warning: (page.diagnostics.reviewHighCount || 0) > 0
+                        leadingGlyph: "issues"
+                        text: (page.diagnostics.reviewHighCount || 0) > 0
+                            ? qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewHighCount || 0)
+                            : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
+                        onClicked: page.controller.reviewTaskNotes(page.selected)
+                    }
+                    Action {
+                        objectName: "resultsPreparedStyle"
+                        visible: page.preparedStyle.available === true
+                        text: qsTr("收藏原唱风格…")
+                        enabled: !page.busy && !page.isRunning
+                        onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
                     }
                     UiCard {
                         Layout.fillWidth: true
@@ -566,6 +612,8 @@ Item {
             }
         }
     }
+
+    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
 
     FileDialog {
         id: linkFile

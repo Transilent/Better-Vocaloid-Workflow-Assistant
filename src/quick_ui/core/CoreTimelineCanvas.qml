@@ -263,8 +263,8 @@ Item {
     }
 
     function repaintTime() {
-        ruler.requestPaint()
-        piano.requestPaint()
+        if (ruler.visible) ruler.requestPaint()
+        if (piano.visible) piano.requestPaint()
     }
 
     Canvas {
@@ -274,6 +274,7 @@ Item {
         anchors.fill: parent
         z: -1
         visible: timeline.renderPianoGrid
+        onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()

@@ -623,6 +623,13 @@ def download_and_merge_package(
         if written != total_bytes or digest.hexdigest() != archive_meta['sha256']:
             raise ValueError('合并后的完整安装包 SHA-256 校验失败。')
         os.replace(_native_path(tmp_merged), _native_path(merged))
+        # Immediately delete verified split parts to reclaim ~1x archive disk space before extraction
+        for part_path in part_paths:
+            if part_path != merged:
+                try:
+                    part_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return merged
     finally:
         tmp_merged.unlink(missing_ok=True)
@@ -717,14 +724,152 @@ def _copy_tree_merge(src: Path, dst: Path, check_cancel: Callable[[], bool] | No
     return copied
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+    except OSError:
+        return False
+
+
+def _move_tree_merge(
+    src: Path, dst: Path, journal: list[tuple[Path, Path, bool]],
+    check_cancel: Callable[[], bool] | None = None,
+) -> int:
+    """Zero-copy same-drive directory/file move with LIFO rollback journal (O(1) when dst does not exist)."""
+    if check_cancel and check_cancel():
+        raise InterruptedError('数据迁移已取消。')
+    src_n, dst_n = Path(_native_path(src)), Path(_native_path(dst))
+    if not src_n.is_dir():
+        return 0
+    if _is_link(src):
+        raise ValueError(f'迁移目录包含链接或联接，请先检查：{src.name}')
+    if not dst_n.exists():
+        dst_n.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(_native_path(src), _native_path(dst))
+        journal.append((src, dst, True))
+        return 1
+    moved = 0
+    for entry in os.scandir(_native_path(src)):
+        if check_cancel and check_cancel():
+            raise InterruptedError('数据迁移已取消。')
+        child_src = src / entry.name
+        child_dst = dst / entry.name
+        if entry.is_dir(follow_symlinks=False):
+            moved += _move_tree_merge(child_src, child_dst, journal, check_cancel)
+        else:
+            if _is_link(child_src):
+                raise ValueError(f'迁移目录包含链接或联接，请先检查：{child_src.name}')
+            if not Path(_native_path(child_dst)).exists():
+                Path(_native_path(child_dst.parent)).mkdir(parents=True, exist_ok=True)
+                os.rename(_native_path(child_src), _native_path(child_dst))
+                journal.append((child_src, child_dst, False))
+                moved += 1
+    return moved
+
+
+def _rollback_move_journal(journal: list[tuple[Path, Path, bool]]) -> None:
+    for src, dst, is_dir in reversed(journal):
+        try:
+            src_n, dst_n = Path(_native_path(src)), Path(_native_path(dst))
+            if is_dir:
+                if dst_n.is_dir() and not src_n.exists():
+                    src_n.parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(_native_path(dst), _native_path(src))
+            else:
+                if dst_n.is_file() and not src_n.exists():
+                    src_n.parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(_native_path(dst), _native_path(src))
+        except OSError:
+            pass
+
+
+def _is_vwa_locked(root: Path) -> bool:
+    for rel in ('cache/VWA.lock', 'cache/BVWA.lock'):
+        lock_path = root / rel
+        if not lock_path.is_file():
+            continue
+        if os.name == 'nt':
+            try:
+                import msvcrt
+                with open(_native_path(lock_path), 'r+b') as handle:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                return True
+    return False
+
+
+def _spawn_deferred_inplace_swap(old_root: Path, staged_dir: Path, auto_launch: bool) -> None:
+    """When migrator runs on old_root's own python.exe, swap dirs after this process exits."""
+    if os.name != 'nt':
+        return
+    pid = os.getpid()
+    backup_dir = old_root.parent / f'{old_root.name}.old-{pid}'
+    ps_path = Path(tempfile.gettempdir()) / f'vwa-inplace-swap-{pid}.ps1'
+    q = lambda p: str(p).replace("'", "''")
+    launch_line = (
+        f"if (Test-Path -LiteralPath '{q(old_root / 'VWA.exe')}') {{ "
+        f"Start-Process -FilePath '{q(old_root / 'VWA.exe')}' -WorkingDirectory '{q(old_root)}' }}\n"
+        if auto_launch else ''
+    )
+    script = (
+        f"$pidToWait = {pid}\n"
+        "$deadline = (Get-Date).AddSeconds(30)\n"
+        "while ((Get-Date) -lt $deadline) {\n"
+        "  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }\n"
+        "  Start-Sleep -Milliseconds 250\n"
+        "}\n"
+        "Start-Sleep -Milliseconds 300\n"
+        f"$old = '{q(old_root)}'\n"
+        f"$stg = '{q(staged_dir)}'\n"
+        f"$bak = '{q(backup_dir)}'\n"
+        "$swapped = $false\n"
+        "for ($i = 0; $i -lt 20; $i++) {\n"
+        "  try {\n"
+        "    if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Recurse -Force -ErrorAction SilentlyContinue }\n"
+        "    [System.IO.Directory]::Move($old, $bak)\n"
+        "    try {\n"
+        "      [System.IO.Directory]::Move($stg, $old)\n"
+        "      $swapped = $true\n"
+        "      break\n"
+        "    } catch {\n"
+        "      if (-not (Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $bak)) {\n"
+        "        [System.IO.Directory]::Move($bak, $old)\n"
+        "      }\n"
+        "      throw\n"
+        "    }\n"
+        "  } catch {\n"
+        "    Start-Sleep -Milliseconds 300\n"
+        "  }\n"
+        "}\n"
+        "if ($swapped) {\n"
+        "  Remove-Item -LiteralPath $bak -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "  $stageParent = Split-Path -Parent $stg\n"
+        "  if ($stageParent -and (Test-Path -LiteralPath $stageParent) -and -not (Get-ChildItem -LiteralPath $stageParent -Force)) {\n"
+        "    Remove-Item -LiteralPath $stageParent -Force -ErrorAction SilentlyContinue\n"
+        "  }\n"
+        + launch_line +
+        "}\n"
+        f"Remove-Item -LiteralPath '{q(ps_path)}' -Force -ErrorAction SilentlyContinue\n"
+    )
+    ps_path.write_text(script, encoding='utf-8-sig')
+    subprocess.Popen(
+        ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', str(ps_path)],
+        cwd=tempfile.gettempdir(),
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'DETACHED_PROCESS', 0),
+    )
+
+
 def migrate_user_data(
     source_root: Path, new_root: Path, *,
     progress: Callable[[int, int, str], None] = lambda d, t, m: None, check_cancel: Callable[[], bool] | None = None,
     preserve_target: bool = False, include_models: bool = True,
-    final_root: Path | None = None,
+    final_root: Path | None = None, move_mode: bool = False,
+    journal: list[tuple[Path, Path, bool]] | None = None,
 ) -> dict:
     old_root, dst_root = Path(source_root).resolve(), Path(new_root).resolve()
     rewrite_root = Path(final_root).resolve() if final_root is not None else dst_root
+    move_log = journal if journal is not None else []
     migrated: dict[str, object] = {'directories': {}, 'config_migrated': False, 'qwen_weights_migrated': 0}
     total_steps, step = len(MIGRATED_DIRS) + 2, 0
     config = MIGRATION_RULES['config']
@@ -759,7 +904,10 @@ def migrate_user_data(
         if not include_models and rel == MIGRATION_RULES["directories"]["optional"]:
             continue
         if (old_root / rel).is_dir():
-            migrated['directories'][rel] = _copy_tree_merge(old_root / rel, dst_root / rel, check_cancel)
+            if move_mode:
+                migrated['directories'][rel] = _move_tree_merge(old_root / rel, dst_root / rel, move_log, check_cancel)
+            else:
+                migrated['directories'][rel] = _copy_tree_merge(old_root / rel, dst_root / rel, check_cancel)
         step += 1
         progress(step, total_steps, f'已迁移 {rel}')
 
@@ -783,19 +931,30 @@ def migrate_user_data(
         state_files += 1
     migrated['state_files_migrated'] = state_files
 
-    migrated['base_model_files_migrated'] = sum(_copy_tree_merge(old_root / r, dst_root / r, check_cancel)
-        for r in (BASE_MODEL_DIRS if include_models else ()) if (old_root / r).is_dir())
+    if move_mode:
+        migrated['base_model_files_migrated'] = sum(
+            _move_tree_merge(old_root / r, dst_root / r, move_log, check_cancel)
+            for r in (BASE_MODEL_DIRS if include_models else ()) if (old_root / r).is_dir()
+        )
+    else:
+        migrated['base_model_files_migrated'] = sum(_copy_tree_merge(old_root / r, dst_root / r, check_cancel)
+            for r in (BASE_MODEL_DIRS if include_models else ()) if (old_root / r).is_dir())
     qwen_copied = 0
     for rel in (QWEN_WEIGHT_FILES if include_models else ()):
         src_w, dst_w = old_root / rel, dst_root / rel
         if src_w.is_file() and not dst_w.is_file():
             dst_w.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(_native_path(src_w), _native_path(dst_w))
+            if move_mode:
+                os.rename(_native_path(src_w), _native_path(dst_w))
+                move_log.append((src_w, dst_w, False))
+            else:
+                shutil.copy2(_native_path(src_w), _native_path(dst_w))
             qwen_copied += 1
     migrated['qwen_weights_migrated'] = qwen_copied
     progress(total_steps, total_steps, '用户数据迁移完成')
     receipt = {
-        'schema_version': 1, 'migrated_at': datetime.now(timezone.utc).isoformat(),
+        'schema_version': 1, 'mode': 'in_place_move' if move_mode else 'copy',
+        'migrated_at': datetime.now(timezone.utc).isoformat(),
         'source_root': str(old_root), 'source_version': installed_version(old_root),
         'target_root': str(rewrite_root), 'target_version': installed_version(dst_root), 'summary': migrated}
     receipt_path = dst_root / RECEIPT_REL
@@ -864,16 +1023,21 @@ def run_migration(
     reader: Callable[[str, str], dict] | None = None,
     downloader: Callable[[dict, Path, Callable[[int], None]], Path] | None = None,
     expected_asset_sha: str | None = None,
+    in_place: bool = False,
 ) -> dict:
     old_root = Path(source_root).resolve()
     prefs = load_network_preferences(old_root)
     resolved_source = normalize_source(source if source else prefs['source'])
     opener = build_opener(prefs['proxy_mode'], prefs['proxy_url'])
-    target = Path(target_dir).resolve()
-    if target.is_relative_to(old_root) or old_root.is_relative_to(target):
-        raise ValueError('新版目录必须与旧版分开，且不能互相包含。')
-    if target.exists() and (not target.is_dir() or any(target.iterdir())):
-        raise FileExistsError('新版目录已有内容；请另选空目录。')
+    target = old_root if in_place else Path(target_dir).resolve()
+    if in_place:
+        if _is_vwa_locked(old_root):
+            raise OSError('旧版 VWA 正在运行（检测到活动锁文件），请先完全关闭 VWA 后重试。')
+    else:
+        if target.is_relative_to(old_root) or old_root.is_relative_to(target):
+            raise ValueError('新版目录必须与旧版分开，且不能互相包含。')
+        if target.exists() and (not target.is_dir() or any(target.iterdir())):
+            raise FileExistsError('新版目录已有内容；请另选空目录。')
     modern = is_core_era(target_version)
     if modern and _version_key(target_version) <= _version_key(installed_version(old_root)):
         raise ValueError('只能更新到比当前版本新的 Windows 安装包。')
@@ -883,12 +1047,87 @@ def run_migration(
     if expected_asset_sha and expected_asset_sha != plan['archive']['sha256']:
         raise ValueError('发行包已变化，请刷新后重新确认。')
     target.parent.mkdir(parents=True, exist_ok=True)
-    cache_dir = old_root / 'cache/updates' / f'full-{plan["version"]}-{plan["variant"]}'
+    cache_dir = (
+        old_root.parent / f'.vwa-upgrade-cache-{plan["version"]}-{plan["variant"]}'
+        if in_place else old_root / 'cache/updates' / f'full-{plan["version"]}-{plan["variant"]}'
+    )
     archive = download_and_merge_package(
         plan, cache_dir, source=resolved_source, opener=opener, workers=prefs['workers'],
         progress=progress, route_cb=route_cb, check_cancel=check_cancel, downloader=downloader,
     )
-    if modern:
+    if in_place:
+        with zipfile.ZipFile(_native_path(archive)) as zf:
+            unpacked = sum(info.file_size for info in zf.infolist())
+        if modern and unpacked > MIGRATION_RULES['portable_variants'][plan['variant']]['max_uncompressed_mib'] * 1024**2:
+            raise ValueError('安装包解压大小超过该版本上限。')
+        # Zero-copy in-place move needs only the new app's unpacked size (0 bytes duplicate user data/models!)
+        needed = unpacked + 128 * 1024**2
+        if shutil.disk_usage(old_root.parent).free < needed:
+            raise OSError(f'磁盘空间不足：原地解包还需约 {needed / 1024**3:.2f} GiB。')
+        stage_root = Path(tempfile.mkdtemp(prefix='.vwa-inplace-', dir=_native_path(old_root.parent)))
+        staged = stage_root / 'VWA'
+        move_journal: list[tuple[Path, Path, bool]] = []
+        deferred_swap = False
+        try:
+            extract_verified_archive(archive, staged, expected_version=plan['version'],
+                                     progress=progress, check_cancel=check_cancel)
+            # Reclaim merged zip immediately after verified extraction
+            shutil.rmtree(_native_path(cache_dir), ignore_errors=True)
+            if modern:
+                manifest = staged / 'dependencies/manifest.json'
+                inventory = staged / 'release-inventory.json'
+                if (not manifest.is_file() or _sha256_file(manifest, check_cancel) != plan['runtime_sha256']
+                        or not inventory.is_file()
+                        or json.loads(inventory.read_text(encoding='utf-8-sig')).get('variant') != plan['variant']):
+                    raise ValueError('安装包的运行库或包类型与发行清单不符。')
+                _core_smoke(staged, progress)
+            if check_cancel and check_cancel():
+                raise InterruptedError('更新已取消。')
+
+            # Zero-copy move user data & models from old_root into staged (full rollback on failure!)
+            receipt = migrate_user_data(
+                old_root, staged, progress=progress, check_cancel=check_cancel,
+                final_root=old_root, move_mode=True, journal=move_journal,
+            )
+            receipt['startup_verified'] = bool(modern)
+            clear_handoff(old_root)
+
+            # If this Python interpreter itself lives inside old_root, defer atomic dir swap until exit
+            self_locked = False
+            try:
+                self_locked = Path(sys.executable).resolve().is_relative_to(old_root)
+            except OSError:
+                self_locked = False
+
+            if self_locked and os.name == 'nt':
+                receipt['mode'] = 'in_place_move_deferred'
+                receipt['deferred_swap'] = True
+                receipt['launched'] = bool(auto_launch)
+                (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                _spawn_deferred_inplace_swap(old_root, staged, auto_launch)
+                deferred_swap = True
+                return receipt
+
+            (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            backup_dir = old_root.parent / f'{old_root.name}.old-{os.getpid()}'
+            if backup_dir.exists():
+                shutil.rmtree(_native_path(backup_dir), ignore_errors=True)
+            os.rename(_native_path(old_root), _native_path(backup_dir))
+            try:
+                os.rename(_native_path(staged), _native_path(old_root))
+            except BaseException:
+                if not old_root.exists() and backup_dir.exists():
+                    os.rename(_native_path(backup_dir), _native_path(old_root))
+                raise
+            shutil.rmtree(_native_path(backup_dir), ignore_errors=True)
+            shutil.rmtree(_native_path(stage_root), ignore_errors=True)
+        except BaseException:
+            if not deferred_swap:
+                _rollback_move_journal(move_journal)
+                shutil.rmtree(_native_path(stage_root), ignore_errors=True)
+            raise
+        new_root = old_root
+    elif modern:
         # Plan with actual uncompressed size, including the data copied alongside the old install.
         with zipfile.ZipFile(_native_path(archive)) as zf:
             unpacked = sum(info.file_size for info in zf.infolist())
@@ -942,12 +1181,13 @@ def main(argv=None) -> int:
     parser.add_argument('--target-dir', type=Path, default=None)
     parser.add_argument('--variant', choices=('auto', *VARIANTS), default='auto')
     parser.add_argument('--source', default='auto')
+    parser.add_argument('--in-place', action='store_true')
     parser.add_argument('--no-launch', action='store_true')
     args = parser.parse_args(argv)
-    target_dir = args.target_dir or default_target_directory(args.source_root, args.target_version)
+    target_dir = args.source_root if args.in_place else (args.target_dir or default_target_directory(args.source_root, args.target_version))
     receipt = run_migration(
         args.source_root, args.target_version, target_dir, variant=args.variant, source=args.source,
-        auto_launch=not args.no_launch,
+        auto_launch=not args.no_launch, in_place=args.in_place,
         progress=lambda d, t, m: print(f'[{int(d * 100 / max(1, t)):3d}%] {m}', flush=True),
     )
     print(json.dumps(receipt, ensure_ascii=False, indent=2))

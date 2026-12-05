@@ -15,6 +15,8 @@ from vwa.tuning.style_catalog import TECHNIQUE_IDS, VISIBLE_STYLES
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import RECIPE_CAPABILITY, recipe_has_pitch, recipe_reference
 from vwa.tuning.tuning_engine import DEFAULTS, digest, settings, sources_for
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
+from vwa.tuning.tuning_sources import REFERENCE_CONTROLS
 from vwa.tuning.tuning_pitch_layer import normalize_strokes
 from vwa.tuning.tuning_score_edits import normalize_edits
 
@@ -45,7 +47,10 @@ def normalize_options(options):
     for key in ('reference_calibration','retained_project'):
         if result[key]:result[key]=str(Path(result[key]).expanduser().resolve())
     for row in result['reference_sources']:
-        if isinstance(row,dict) and isinstance(row.get('path'),str):row['path']=str(Path(row['path']).expanduser().resolve())
+        if isinstance(row, dict):
+            for key in ('path', 'phoneme_report'):
+                if isinstance(row.get(key), str) and row[key]:
+                    row[key] = str(Path(row[key]).expanduser().resolve())
     for row in result['retained_sources']:
         if isinstance(row,dict) and isinstance(row.get('project'),str):row['project']=str(Path(row['project']).expanduser().resolve())
     return result
@@ -110,6 +115,8 @@ def receipt_binding_matches(receipt,dependencies):
 
 
 def dependencies(options,contributors,root):
+    from vwa.analysis.transcription_quality import load_job_phonemes
+
     paths=[Path(row['path']) for row in options['reference_sources']]
     if options['retained_project']:paths.append(Path(options['retained_project']))
     paths.extend(Path(row['project']) for row in options['retained_sources'])
@@ -121,12 +128,16 @@ def dependencies(options,contributors,root):
         expected=expected_render_digests(spec)
         for row in spec['tracks'].values():paths.extend((Path(row['baseline']),*(Path(p['audio']) for p in row['probes'])))
     actual={str(p.resolve()):file_hash(p) for p in sorted(set(paths))}
-    for path,digest in expected.items():check_render_digest(path,actual[path],digest)
+    for path,expected_digest in expected.items():check_render_digest(path,actual[path],expected_digest)
     code = {
         (item[0] if isinstance(item, tuple) else Path(item).name): file_hash(item[1] if isinstance(item, tuple) else root / item)
         for item in contributors
     }
-    return {'files': actual, 'code': code}
+    result = {'files': actual, 'code': code}
+    if options['reference_sources']:
+        result['reference_phonemes'] = {str(row['track_index']): digest(load_job_phonemes(
+            row['path'], row['voice'], report_path=row.get('phoneme_report'))) for row in options['reference_sources']}
+    return result
 
 
 PLAN_SCHEMA = 'vwa.tuning-preset-plan/v1'
@@ -277,10 +288,11 @@ def make_document(options, name, *, identifier=None):
             'pitch_enabled': normalized['technique_pitch'],
         },
         'expression_density': normalized['expression_density'],
+        **{key: normalized[key] for key, default in REFERENCE_DETAIL_DEFAULTS.items() if normalized[key] != default},
     }
     if normalized['expression_mode'] == 'reference':
         payload['reference_controls'] = [
-            name for name in ('dynamics', 'tension', 'breathiness', 'voicing')
+            name for name in REFERENCE_CONTROLS
             if normalized['reference_' + name]
         ]
         payload['reference_strength'] = normalized['dynamics_strength']
@@ -476,7 +488,8 @@ def _reference_rows(bindings, selected, missing):
     normalized = []
     seen = set()
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {'track_index', 'voice', 'path'}:
+        fields = {'track_index', 'voice', 'path'}
+        if not isinstance(row, dict) or not fields <= row.keys() <= fields | {'phoneme_report'}:
             raise PresetError('invalid_binding', '参考音频绑定字段无效。')
         index, voice, path = row['track_index'], row['voice'], row['path']
         if type(index) is not int or index < 0:
@@ -491,6 +504,10 @@ def _reference_rows(bindings, selected, missing):
             raise PresetError('invalid_binding', '参考音频路径必须为字符串。')
         seen.add(index)
         normalized.append({'track_index': index, 'voice': voice, 'path': path})
+        if 'phoneme_report' in row:
+            if not isinstance(row['phoneme_report'], str) or not row['phoneme_report'].strip():
+                raise PresetError('invalid_binding', '参考音频路径必须为字符串。')
+            normalized[-1]['phoneme_report'] = row['phoneme_report']
     if selected is None:
         return sorted(normalized, key=lambda item: item['track_index'])
     selected_set = set(selected)
@@ -607,6 +624,8 @@ def _safe_controls(document, selected, recipe):
         'reference_tension': 'tension' in reference,
         'reference_breathiness': 'breathiness' in reference,
         'reference_voicing': 'voicing' in reference,
+        'reference_falsetto': 'falsetto' in reference,
+        **reference_detail_options(payload),
         'dynamics_strength': payload.get('reference_strength', .6),
         'performance_style': style,
         'style_strength': payload['style']['strength'],

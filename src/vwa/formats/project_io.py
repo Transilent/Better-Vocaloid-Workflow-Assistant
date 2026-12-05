@@ -49,7 +49,7 @@ class SourceSnapshot:
         return score_project(self.data, self.format, source_path=self.path)
 
 
-PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml')
+PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml')
 AUDIO_FORMATS = ('wav', 'flac', 'mp3', 'ogg')
 
 
@@ -82,6 +82,13 @@ def library():
 
 def voices_for(request):
     return ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
+
+
+def ustx_playback(project):
+    """Use the score clock without the USTX reader's four-beat tempo prefix."""
+    from libresvip.core.tick_counter import skip_tempo_list
+
+    return project.model_copy(update={'song_tempo_list': skip_tempo_list(project.song_tempo_list, 1920)})
 
 
 def inspect_video(path, ffmpeg=None, *, require_audio=True):

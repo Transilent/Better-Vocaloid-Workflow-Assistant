@@ -267,6 +267,11 @@ class Layout:
             row.placements.append(placement)
 
 
+def score_note(onset, duration, pitch, lyric):
+    return {'onset': onset, 'duration': duration, 'lyrics': lyric, 'pitch': pitch,
+            'phonemes': '', 'attributes': {}}
+
+
 def json_payload(raw):
     """Separate the JSON object from the ASCII padding used by native files."""
     return raw.rstrip(b'\x00 \t\r\n')

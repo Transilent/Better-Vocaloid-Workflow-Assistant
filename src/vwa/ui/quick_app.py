@@ -174,6 +174,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
     from vwa.app.vwa_config import load_appearance
     from vwa.app.i18n import set_language
     from vwa.ui.quick_bridge import QuickBridge
+    from vwa.ui.quick_tuning_canvas import register_tuning_painters
+    from vwa.ui.quick_audio_graphs import register_audio_graphs
     from vwa.ui.quick_window_modes import WindowModes
 
     appearance = load_appearance()
@@ -187,6 +189,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None):
         if not (assets / name).is_file():
             raise FileNotFoundError(f'Missing Quick asset: {assets / name}')
     app.setWindowIcon(QIcon(str(assets / 'app.ico')))
+    register_tuning_painters()
+    register_audio_graphs()
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(root / 'src/quick_ui'))
     controller = QuickBridge(appearance)

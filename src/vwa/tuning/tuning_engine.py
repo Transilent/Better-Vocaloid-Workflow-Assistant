@@ -23,13 +23,26 @@ from vwa.tuning.tuning_plan_core import (
     selected_indices,
     settings,
 )
-from vwa.tuning.tuning_sources import NO_CALIBRATION, retained_rows, sources_for
+from vwa.tuning.tuning_expression_helpers import SVP_PHONEME_ATTRIBUTES, control_limits, reference_detail_options
+from vwa.tuning.tuning_sources import NO_CALIBRATION, prepared_reference_source, retained_rows, sources_for, validate_source
 
 
-def _protected(data,indices,controls,pitch=False,calibrated=False,*,layout=None):
+def _protected(data,indices,controls,pitch=False,calibrated=False,*,layout=None,reference_details=None):
     value=copy.deepcopy(data)
     for index in indices:
         track=value['tracks'][index]
+        if reference_details and index in reference_details:
+            detail = reference_details[index]
+            group = track['mainGroup']
+            inserted = detail.get('inserted_breath_notes', [])
+            notes = [note for note in group['notes'] if note not in inserted]
+            for slot in detail.get('phoneme_timing_notes', []):
+                attributes = notes[slot].get('attributes', {})
+                for name in (*SVP_PHONEME_ATTRIBUTES, *SVP_PHONEME_ATTRIBUTES.values()):
+                    attributes.pop(name, None)
+                if not attributes:
+                    notes[slot].pop('attributes', None)
+            group['notes'] = notes
         groups=([p.group_in(value) for p in layout.tracks[index].style_placements]
                 if layout and layout.tracks[index].style_only else [track.get('mainGroup',{})])
         for group in groups:
@@ -131,7 +144,8 @@ def finalize_project(output,indices,mode,cancel,*,before=None):
     return report
 
 
-def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,cache=None,finalize=True):
+def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,cache=None,finalize=True,
+                    pitch_bindings=None):
     """Pure project transaction. No intermediate SVP serialize/read/overwrite."""
     if not isinstance(data,dict) or not isinstance(data.get('tracks'),list) or not isinstance(data.get('time'),dict):
         raise ValueError('请选择有效的SVP工程。')
@@ -139,6 +153,7 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     if options['expression_mode']=='calibrated':
         raise ValueError(NO_CALIBRATION)
     indices=selected_indices(data,options,layout=layout);source_sha=digest(data)
+    validate_source('svp', options)
     regions=options['style_regions']
     if any('track_index' in region and region['track_index'] not in indices for region in regions):
         raise ValueError('风格片段包含本次未选中的演唱轨。')
@@ -154,10 +169,14 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             view={'time':copy.deepcopy(output['time']),'tracks':[copy.deepcopy(output['tracks'][i]) for i in indices]}
             from vwa.tuning.vocal_expression import apply_project
             _review_reference_offsets(output,indices,options)
+            timbre = tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name])
+            if options['reference_mouth_opening']:
+                timbre += ('mouthOpening',)
             transformed,primary=apply_project(view,sources,strength,cancel,
                 dynamics=options['reference_dynamics'],
-                timbre=tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name]),
-                feature_cache=cache,density_mode='original',finalize=False)
+                timbre=timbre, feature_cache=cache,density_mode='original',finalize=False,
+                phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
+                **({'pitch_bindings': [pitch_bindings.get(i) for i in indices]} if pitch_bindings else {}))
             for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
         else:primary={'status':'not_selected','reason':'zero_strength','mode':mode,'strength':strength,
                       'tracks':[],'voicebank_calibrated':False}
@@ -175,9 +194,14 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
                 source_track_index=row.get('source_track_index',0),**policy)
             tracks.append({'track_index':index,'voice':row.get('voice'),'result':result})
         primary={'status':'applied','mode':mode,'tracks':tracks,'new_fit':False}
-    primary_controls=EXPRESSION if mode=='retained' else tuple(
+    primary_controls=tuple(control_limits()) if mode=='retained' else tuple(
         ('loudness' if name=='dynamics' else name) for name in REFERENCE if options['reference_'+name])
-    if mode!='preserve' and _protected(data,indices,primary_controls,False,mode=='retained')!=_protected(output,indices,primary_controls,False,mode=='retained'):
+    if mode == 'reference' and options['reference_mouth_opening']:
+        primary_controls += ('mouthOpening',)
+    details = dict(zip(indices, primary.get('tracks', []))) if mode == 'reference' else {}
+    if mode!='preserve' and _protected(
+        data,indices,primary_controls,False,mode=='retained',reference_details=details
+    ) != _protected(output,indices,primary_controls,False,mode=='retained',reference_details=details):
         raise ValueError('参数来源处理改变了未选择的通道或工程对象，未提交。')
     replacements=[]
     for index in indices if primary_controls else ():
@@ -219,7 +243,10 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     pitch_allowed=any(r['pitch'] or (r.get('technique')=='chinese_opera' and r.get('technique_pitch',True))
         for r in regions) if regions else options['style_pitch'] or (
             options['style_technique']!='none' and options['technique_pitch'])
-    if _protected(data,indices,EXPRESSION,pitch_allowed,mode=='retained',layout=layout)!=_protected(output,indices,EXPRESSION,pitch_allowed,mode=='retained',layout=layout):
+    controls = (*EXPRESSION, *primary_controls)
+    if _protected(data,indices,controls,pitch_allowed,mode=='retained',layout=layout,reference_details=details) != _protected(
+        output,indices,controls,pitch_allowed,mode=='retained',layout=layout,reference_details=details
+    ):
         raise ValueError('调音处理改变了保护范围之外的工程内容，未提交。')
     if digest(data)!=source_sha:raise ValueError('调音处理意外修改了输入对象，未提交。')
     cancel();changed=digest(output)!=source_sha
@@ -250,11 +277,53 @@ def primary_report(output,report):
     return compatible
 
 
+def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
+    """Recreate only measured SVP pitch from verified Preparation inputs."""
+    from vwa.analysis.pitch_accuracy import absolute_curve, load_pitch
+    from vwa.app.common import cancelled, file_hash
+    from vwa.formats.project_io import library, ustx_playback
+
+    converters, _, SingingTrack, _ = library()
+    from libresvip.plugins.svp.synthv_generator import SynthVGenerator
+
+    for index, (voice, expected_sha) in inputs.items():
+        cancelled(job)
+        folder = job / 'midi' / ('' if voice == 'vocals' else voice)
+        path = folder / (voice + '.ustx')
+        metadata = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
+        measure = load_pitch(folder / (voice + '.pitch.npz'))
+        if (measure.source_sha256 != expected_sha or metadata.get('output_sha256', {}).get('pitch.npz') != expected_sha
+                or file_hash(path) != metadata.get('native_sha256', {}).get('ustx')):
+            raise ValueError('连续音高缓存缺失或已改变，请重新提取 MIDI。')
+        original = data['tracks'][index]['mainGroup']
+        language = data['tracks'][index]['mainRef'].get('database', {}).get('languageOverride', 'mandarin')
+        options = {'import_pitch': False, 'import_instrumental_track': False,
+                   'plus_handling_mode': 'monosyllabic' if language == 'mandarin' else 'polysyllabic'}
+        if language == 'english':
+            options.update(breath_lyrics='', silence_lyrics='')
+        project = converters['ustx'].load(path, options)
+        track, = [track for track in project.track_list if isinstance(track, SingingTrack)]
+        absolute_curve(track, ustx_playback(project), measure, stabilize_intonation=stabilize)
+        # Phoneme generation is incidental to the temporary pitch conversion.
+        for note in track.note_list:
+            note.lyric, note.pronunciation = 'a', None
+        generator = SynthVGenerator(options=converters['svp'].output_option_cls(down_sample=0))
+        rebuilt = generator.generate_project(project).model_dump(mode='json', by_alias=True, exclude_none=True)
+        group = rebuilt['tracks'][0]['mainGroup']
+        identity = ('onset', 'duration', 'pitch')
+        if ([tuple(note[key] for key in identity) for note in group['notes']]
+                != [tuple(note[key] for key in identity) for note in original['notes']]
+                or rebuilt['time'] != data['time']):
+            raise ValueError('连续音高缓存与声部无法一一对应，请重新提取 MIDI。')
+        for name in ('pitchDelta', 'vibratoEnv'):
+            if name in group['parameters']:
+                original['parameters'][name] = group['parameters'][name]
+
+
 def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     """Adapt old requests deterministically, without sequential source overwrites.
 
-    Retained automation takes precedence over reference mapping. New preparation requests defer tuning but still retain authored
-    automation when regenerating compatible notes.
+    Explicit preparation reference mapping and legacy retained automation share this transaction.
     """
     from vwa.tuning.vocal_expression import expression_settings
     dynamics,strength,timbre=expression_settings(request)
@@ -262,12 +331,14 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     generated=list(zip(vocals,tracks,strict=True))
     empty=[i for i,row in generated if row.get('notes')==0]
     indices=[i for i in vocals if i not in empty]
-    options={'track_indices':indices,'expression_density':request.get('expression_density','dense')}
+    options={'track_indices':indices,'expression_density':request.get('expression_density','dense'),
+             **reference_detail_options(request)}
     profile=request.get('reference_calibration') if not request.get('prepare_only') and strength>0 else None
     retained=request.get('retained_expression')
     if profile and not retained:
         raise ValueError(NO_CALIBRATION)
-    if retained:
+    prepared_reference = request.get('prepare_only') and request.get('expression_tier') == 'full_reference'
+    if retained and not prepared_reference:
         from vwa.tuning.tuning_expression_helpers import retained_signature
         retained_signature(Path(job),request)
         voices={}
@@ -278,13 +349,12 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
             for voice,row in retained['tracks'].items() if voices[voice] in indices])
         # Some tasks retain only an authored lead, not all generated voices.
         options['track_indices']=[row['track_index'] for row in options['retained_sources']]
-    elif not request.get('prepare_only') and (dynamics or timbre) and strength>0:
+    elif (prepared_reference or not request.get('prepare_only')) and (dynamics or timbre) and strength>0:
         options.update(expression_mode='reference',reference_dynamics=dynamics,dynamics_strength=strength,
                        **{'reference_'+name:name in timbre for name in ('tension','breathiness','voicing')})
     mode=options.get('expression_mode','preserve')
     if mode=='reference':
-        options['reference_sources']=[{'track_index':i,'voice':row['voice'],
-            'path':str(Path(job)/'audio'/(row['voice']+'.wav'))} for i,row in generated if i in indices]
+        options['reference_sources']=[prepared_reference_source(job, i, row) for i,row in generated if i in indices]
     if options['track_indices']:
         output,report=process_project(data,options,cancel=cancel,cache=Path(job)/'temp/reference-features',finalize=False)
     else:

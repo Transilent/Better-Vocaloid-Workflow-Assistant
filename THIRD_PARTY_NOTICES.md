@@ -14,7 +14,7 @@ The portable package includes third-party components and model weights. Their or
 | Python | Python 3.12.10; included `dependencies/vocal2midi/python/LICENSE.txt` |
 | Python libraries | Original `LICENSE`, `COPYING`, `.dist-info/licenses/` and package metadata retained in the portable runtime |
 | Optional simple-mixing effects (Pedalboard 0.9.26) | Official CPython 3.12 Windows x64 wheel from [PyPI](https://pypi.org/project/pedalboard/0.9.26/), GPL-3.0-only. JUCE 6.1.4, the bundled VST3 SDK, Rubber Band, LAME/mpglib, libgsm, Xiph FLAC/Ogg Vorbis, dr_wav and pybind11 have separate terms. Exact revisions and build scope are recorded in `components/pedalboard-THIRD_PARTY_NOTICES.md`; the wheel license and upstream NOTICE are retained beside it. |
-| Optional reference-expression analyzer | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder), MIT, wrapping [WORLD](https://github.com/mmorise/World), BSD-3-Clause; wheel metadata is retained, and the WORLD notice is included in `components/world-LICENSE.txt` |
+| Core vocal expression analyzer | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder), MIT, wrapping [WORLD](https://github.com/mmorise/World), BSD-3-Clause; wheel metadata is retained, and the WORLD notice is included in `components/world-LICENSE.txt` |
 | yt-dlp | Included source, license and metadata in `vendor/`; [upstream](https://github.com/yt-dlp/yt-dlp) |
 | FFmpeg | 7.1.3-Jellyfin, built with `--enable-gpl --enable-version3`; [Jellyfin FFmpeg source](https://github.com/jellyfin/jellyfin-ffmpeg), [FFmpeg licensing](https://ffmpeg.org/legal.html) |
 

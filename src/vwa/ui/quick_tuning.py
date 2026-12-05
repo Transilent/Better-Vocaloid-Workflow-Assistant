@@ -7,16 +7,18 @@ import json
 import logging
 import math
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 from typing import Any, Callable
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning.preset_documents import PresetError
+from vwa.tuning.review_audio_preview import ReviewAudioPreview, resolve_review_audio_sources
 from vwa.state.preset_store import PresetStore
 from vwa.tuning import style_catalog
 from vwa.state.undo_stack import AutoSave, UndoStack
@@ -30,9 +32,11 @@ from vwa.tuning.tuning_note_detail import DETAILS
 from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, FORMATS as DRAW_FORMATS, MAX_CENTS, MIN_STROKE_SECONDS,
                                 UNSUPPORTED as DRAW_UNSUPPORTED)
 from vwa.tuning.tuning_score_edits import FORMATS as SCORE_EDIT_FORMATS, UNSUPPORTED as SCORE_EDIT_UNSUPPORTED
+from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
 from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
                              normalize_timeline_draft)
 from vwa.tuning.tuning_execution import make_document, plan_application
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
 from vwa.tuning import tuning_timeline as _session_store
 from vwa.tuning.tuning_timeline import (
     SourceChanged,
@@ -47,12 +51,12 @@ from vwa.tuning.tuning_timeline import (
 from vwa.tuning import tuning_workflow as workflow
 
 
-_REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
+_REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)
 _SOURCES = ('preserve', 'reference', 'retained')
 _PORTABLE_PREFERENCE_KEYS = frozenset(('performance_style', 'style_strength', 'style_pitch', 'style_detail',
                                        'style_technique', 'technique_strength', 'technique_pitch',
                                        'dynamics_strength', 'expression_density'))
-_SETTING_KEYS = _REFERENCE_FLAGS + ('dynamics_strength', 'expression_density', 'style_technique',
+_SETTING_KEYS = _REFERENCE_FLAGS + (*REFERENCE_DETAIL_DEFAULTS, 'dynamics_strength', 'expression_density', 'style_technique',
                                    'technique_strength', 'technique_pitch')
 _LOG = logging.getLogger(__name__)
 _REGION_BRUSH_FIELDS = {
@@ -62,6 +66,14 @@ _REGION_BRUSH_FIELDS = {
 }
 _BRUSH_KEYS = tuple(_REGION_BRUSH_FIELDS.values())
 _RECIPE_CHANNELS = {'loudness': '力度', 'tension': '张力', 'breathiness': '气声', 'voicing': '发声强度'}
+_REVIEW_CATEGORIES = {
+    'octave_or_pitch': ('pitch', '音高偏差'), 'mild_pitch_offset': ('pitch', '轻微音高偏差'),
+    'falsetto_flip': ('pitch', '真假声转换'), 'ghost_note': ('split_ghost', '幽灵碎音'),
+    'over_segmented': ('split_ghost', '可能多切'), 'under_segmented': ('split_ghost', '可能少切'),
+    'short_ornament': ('split_ghost', '短装饰音'), 'missed_syllable': ('lyric_gap', '可能漏音'),
+    'lyric_suspect': ('lyric_gap', '歌词待核对'),
+}
+_REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
 
 
 def _session_intent(session, project):
@@ -69,7 +81,11 @@ def _session_intent(session, project):
 
 
 def _resume_project(session, edits, stop):
-    return _session_store.resume_project(session, edits, stop, default_options_fn=QuickTuning._defaults)
+    from vwa.ui.quick_results import load_review_report
+
+    return _session_store.resume_project(
+        session, edits, stop, default_options_fn=QuickTuning._defaults,
+        has_review=lambda job: bool(load_review_report(job).get('review_items')))
 
 
 class QuickTuning(QObject):
@@ -82,8 +98,19 @@ class QuickTuning(QObject):
     presetLibraryChanged = Signal()
     noteLocated = Signal(int, str, str)
     studioCurvesChanged = Signal()
+    studioReferencePitchChanged = Signal()
     externalChangeChanged = Signal()
     viewportChanged = Signal()
+    beatMarksChanged = Signal()
+    parameterPlotChanged = Signal()
+    selectionChanged = Signal()
+    lyricBatchChanged = Signal()
+    pitchCurvesChanged = Signal()
+    editingIssuesChanged = Signal()
+    editStatusChanged = Signal()
+    reviewChanged = Signal()
+    reviewFocusChanged = Signal()
+    reviewAudioChanged = Signal()
 
     def __init__(self, parent, worker, *, root=ROOT):
         super().__init__(parent)
@@ -117,10 +144,24 @@ class QuickTuning(QObject):
         self._start, self._end, self._left, self._span = 0., 0., 0., 18.
         self._selected_region = ''
         self._selected_notes = ()
+        self._selection_key = None
+        self._draft_folder_cache = (None, None)
         self._query = ''
         self._matches, self._notes, self._regions = [], [], []
         self._lyric_match_index = -1
         self._history = UndoStack(32)
+        self._review_items = {}
+        self._review_summary = {}
+        self._review_resolved = frozenset()
+        self._review_panel_open = False
+        self._review_filter, self._review_active = 'all', ''
+        self._review_audio_mode = 'dry'
+        self._review_sources = {}
+        self._review_end = 0.
+        self._review_notice = ''
+        self._review_preview = ReviewAudioPreview(
+            hardware_playback=QGuiApplication.platformName() not in ('offscreen', 'minimal', 'headless'))
+        self._review_audio_request = None
         self._view_preferences_file = self.root / 'cache/quick-tuning-view.json'
         self._view_preferences = self._load_view_preferences()
         self._options = self._defaults()
@@ -139,12 +180,21 @@ class QuickTuning(QObject):
         self.worker.changed.connect(self.changed)
         self._studio_active = False
         self._studio_stamp = 0
+        self._studio_content_stamp = 0
+        self._studio_plot_window = None
+        self._studio_prepared = None
+        self._curve_interaction_end = 0.0
         self._studio_plot = {}
         self._studio_expression = {}
         self._expression_gestures = []
         self._studio_reference = ''
+        self._studio_panel_mode = 'style'
+        self._parked_studio_references = {}
+        self._prepared_reference = {}
+        self._prepared_style = {'available': False}
+        self._unbound_prepared_references = set()
         self._reference_points = []
-        self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
+        self._studio_amounts = self._studio_amount_defaults()
         self._muted_regions = set()
         self._studio_notice = ''
         self._external_changed = False
@@ -155,9 +205,20 @@ class QuickTuning(QObject):
         from vwa.ui.quick_work import WorkerLane
 
         self._curve_worker = WorkerLane(self, 'tuning-curves')
+        self._review_audio_worker = WorkerLane(self, 'tuning-review-audio')
+        self._review_audio_timer = QTimer(self)
+        self._review_audio_timer.setInterval(80)
+        self._review_audio_timer.timeout.connect(self._poll_review_audio)
         self._curve_timer = QTimer(self); self._curve_timer.setSingleShot(True); self._curve_timer.setInterval(120); self._curve_timer.timeout.connect(self._render_studio_curves)
         self._viewport_settle = QTimer(self); self._viewport_settle.setSingleShot(True); self._viewport_settle.setInterval(120); self._viewport_settle.timeout.connect(self._settle_viewport)
-        self._notes_window = None; self.changed.connect(self.viewportChanged)
+        self._notes_window = None
+        self._selection_notify = QTimer(self)
+        self._selection_notify.setSingleShot(True)
+        self._selection_notify.timeout.connect(self._publish_selection)
+        self.changed.connect(self._publish_selection)
+        self.changed.connect(self.lyricBatchChanged)
+        self.changed.connect(self.editStatusChanged)
+        self.reviewChanged.connect(self.editingIssuesChanged)
         bridge_task_changed = getattr(parent, 'taskChanged', None)
         if bridge_task_changed is not None:
             bridge_task_changed.connect(self._bridge_tasks_changed)
@@ -210,6 +271,10 @@ class QuickTuning(QObject):
             self._error(error)
             return
         self._view_preferences = updated
+        if key == 'beat_division':
+            self.beatMarksChanged.emit()
+        elif key == 'parameter_open':
+            self.parameterPlotChanged.emit()
         self.changed.emit()
 
     @property
@@ -257,6 +322,7 @@ class QuickTuning(QObject):
         if not indices:
             raise ValueError('请选择至少一条可编辑的演唱轨。')
         options = self._draft_options()
+        self._apply_review_reference_options(options, indices)
         self.project.validate_source(options, indices)
         options['track_indices'] = indices
         options['style_regions'] = self.project.verify_regions(self._regions)
@@ -326,21 +392,24 @@ class QuickTuning(QObject):
         self.changed.emit()
         return True
 
-    def _dirty_draft(self, *, invalidate=True, keep_style=False):
+    def _dirty_draft(self, *, invalidate=True, keep_style=False, schedule_curves=True, notify=True):
         if self.project and not self._legacy:
             self._draft_review = None
             self._dirty = True
             self._autosave.schedule()
         if invalidate:
             self._plan, self._summary = None, ''
-            if not keep_style:
+            if not keep_style and self._parameter_style:
                 self._parameter_style = {}
+                self.parameterPlotChanged.emit()
             self._invalidate_lyric_batch()
             self._candidate_stale = bool(self.candidate)
             if self.state in ('frozen', 'done', 'partial', 'registered'):
                 self.state, self.message = 'ready', tr('已修改调音设置，请重新预览。原候选文件保留。')
-        self._schedule_studio_curves()
-        self.changed.emit()
+        if schedule_curves:
+            self._schedule_studio_curves()
+        if notify:
+            self.changed.emit()
 
     def _error(self, error):
         if isinstance(error, SourceChanged):
@@ -411,10 +480,56 @@ class QuickTuning(QObject):
             'enabled': row['id'] not in self._muted_regions,
         }
 
+    def _draft_folder(self):
+        key = self._display_source, self.job
+        if self._draft_folder_cache[0] != key:
+            jobs = output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
+            folder = song_directory(self._display_source, jobs, job=self.job) if self._display_source else jobs
+            self._draft_folder_cache = key, folder
+        return self._draft_folder_cache[1]
+
+    @Property('QVariantMap', notify=editStatusChanged)
+    def editStatus(self):
+        return {
+            'pitchStrokeCount': len(self.project.pitch_strokes) if self.project else 0,
+            'canUndoRegions': self._history.can_undo, 'canRedoRegions': self._history.can_redo,
+            'draftDirty': self._dirty, 'draftSavedAt': self._draft_saved_at,
+            'draftReview': self._draft_review['summary'] if self._draft_review else {},
+        }
+
+    @Property('QVariantMap', notify=selectionChanged)
+    def selection(self):
+        identity = self._selected_notes[-1] if self._selected_notes else ''
+        return {
+            'start': self._start, 'end': self._end,
+            'noteIds': list(self._selected_notes), 'noteId': identity, 'regionId': self._selected_region,
+        }
+
+    @Slot(result='QVariantMap')
+    def currentSelectionNote(self):
+        return self.project.notes.get(self._selected_notes[-1], {}) if self.project and self._selected_notes else {}
+
+    @Slot(result='QVariantMap')
+    def inspectorSelection(self):
+        region = self._region(self._selected_region)
+        return {
+            'note': self._selected_note_view(), 'region': self._selected_region_info(),
+            'brush': _view_brush(self._brush(region['recipe'])) if region else {},
+        }
+
+    def _publish_selection(self):
+        identity = self._selected_notes[-1] if self._selected_notes else None
+        note = self.project.notes.get(identity) if identity and self.project else None
+        patch = self.project.note_patches.get(identity) if note else None
+        region = self._region(self._selected_region)
+        key = (self._start, self._end, self._selected_notes, note, patch, region,
+               self._selected_region in self._muted_regions)
+        if key != self._selection_key:
+            self._selection_key = key
+            self.selectionChanged.emit()
+
     @Property('QVariantMap', notify=changed)
     def view(self):
-        region = self._region(self._selected_region)
-        style_brush = self._brush(region['recipe']) if region else self._brush()
         return build_view(
             busy=bool(self.worker.kind),
             project_obj=self.project,
@@ -438,7 +553,7 @@ class QuickTuning(QObject):
             pitch_block=self._pitch_block(),
             selected_region=self._selected_region,
             selected_region_info=self._selected_region_info(),
-            style_brush=style_brush,
+            style_brush=self._brush(),
             display_source=self._display_source,
             mode=self._mode,
             selected_tracks=self._selected,
@@ -462,11 +577,7 @@ class QuickTuning(QObject):
             candidate_stale=self._candidate_stale,
             saved_copy=self._saved_copy,
             summary=self._summary,
-            drafts_root=(song_directory(
-                self._display_source,
-                output_directory() if self.root.resolve() == ROOT.resolve() else self.root / "jobs",
-                job=self.job,
-            ) if self._display_source else (output_directory() if self.root.resolve() == ROOT.resolve() else self.root / "jobs")),
+            drafts_root=self._draft_folder(),
             preset_review=self._preset_review,
             file_url_fn=QUrl.fromLocalFile,
             draft_dirty=self._dirty,
@@ -480,11 +591,35 @@ class QuickTuning(QObject):
     @cached_property
     def _style_board(self):
         from vwa.ui.quick_style_board import QuickStyleBoard
-        return QuickStyleBoard(self)
+        board = QuickStyleBoard(self)
+        self.selectionChanged.connect(board.boardChanged)
+        return board
 
     @Property(QObject, constant=True)
     def styleBoard(self):
         return self._style_board
+
+    preparedStyleProfileChanged = Signal()
+
+    @Property('QVariantMap', notify=preparedStyleProfileChanged)
+    def preparedStyleProfile(self):
+        return {**self._prepared_style, 'saved': self.has_prepared_style(self._prepared_style.get('recipeId'))}
+
+    def has_prepared_style(self, identity):
+        return bool(identity and any(row['id'] == identity for row in self._presets.values()))
+
+    def open_prepared_workshop(self, job, profile):
+        source = str(Path(job) / profile['project_path'])
+        if self.project and self.job == job and not self.worker.kind:
+            self._show_prepared_workshop(job, profile)
+            return True
+        return self._load(source, job, None, profile)
+
+    def _show_prepared_workshop(self, job, profile):
+        from vwa.ui.quick_results import prepared_style_view
+
+        self.styleBoard.add_prepared_source(job, profile, prepared_style_view(job, profile)['suggestedTags'])
+        self.parent().setTuningTab(1)
 
     @Slot()
     def activateStudio(self):
@@ -497,6 +632,47 @@ class QuickTuning(QObject):
     @Property(str, notify=changed)
     def studioReference(self):
         return self._studio_reference
+
+    studioPanelModeChanged = Signal()
+
+    @Property(str, notify=studioPanelModeChanged)
+    def studioPanelMode(self):
+        return self._studio_panel_mode
+
+    @Slot(str)
+    def setStudioPanelMode(self, mode):
+        if mode in ('reference', 'style') and mode != self._studio_panel_mode:
+            self._studio_panel_mode = mode
+            self.studioPanelModeChanged.emit()
+
+    @Property(bool, notify=changed)
+    def studioReferenceFromPreparation(self):
+        return any(row['path'] == self._studio_reference
+                   for row in self._prepared_reference.get('sources', {}).values())
+
+    @Property(bool, notify=changed)
+    def studioPreparedReferenceRetained(self):
+        applied = self._prepared_reference.get('applied', {})
+        return (self.studioModeKey != 'reference'
+                and any(applied.get(index) for index in self._studio_indices()))
+
+    @Property(bool, notify=changed)
+    def studioHasPreparedLead(self):
+        return self._prepared_lead() is not None
+
+    def _prepared_lead(self):
+        return next((row for row in self._prepared_reference.get('sources', {}).values()
+                     if row['voice'] in ('lead', 'vocals')), None)
+
+    @Slot()
+    def useStudioPreparedLead(self):
+        if row := self._prepared_lead():
+            self.setStudioReference(QUrl.fromLocalFile(row['path']))
+
+    @Slot('QVariantList', result=bool)
+    def canDropStudioReference(self, urls):
+        return (len(urls) == 1 and (url := QUrl(urls[0])).isLocalFile()
+                and Path(url.toLocalFile()).suffix.casefold() in ('.wav', '.mp3', '.flac'))
 
     @Property(str, notify=changed)
     def studioNotice(self):
@@ -537,6 +713,14 @@ class QuickTuning(QObject):
     def studioAmounts(self):
         return {**self._studio_amounts, 'strength': self._options['style_strength']}
 
+    @Property('QVariantMap', notify=changed)
+    def studioReferenceDefaults(self):
+        return self._studio_amount_defaults()
+
+    def _studio_amount_defaults(self):
+        return {'loudness': self._prepared_reference.get('strength', .6),
+                'tension': 1., 'breathiness': 1., 'voicing': 1.}
+
     @Property('QVariantList', notify=catalogChanged)
     def studioStyles(self):
         return [{'id': key, 'label': row['name']} for key, row in self._presets.items()
@@ -553,17 +737,21 @@ class QuickTuning(QObject):
         if not self.project or self._editing_blocked:
             return False
         if identity in style_catalog.VISIBLE_STYLES:
+            self.setExpressionMode('preserve')
             self._set_options({'expression_mode': 'preserve', 'performance_style': identity,
                                'style_pitch': style_catalog.style_pitch_default(identity),
                                'style_detail': None, 'style_recipe': None})
+            self.setStudioPanelMode('style')
             return True
         try:
             row = self._presets[identity]
             saved = self._library.get_snapshot(row['id'], row['version'])
             recipe = freeze_recipe(saved['raw'])
+            self.setExpressionMode('preserve')
             self._set_options({'expression_mode': 'preserve', 'reference_sources': [],
                                'reference_calibration': None, 'retained_sources': [], 'retained_project': None})
             self.use_workshop_style(recipe)
+            self.setStudioPanelMode('style')
         except (KeyError, OSError, ValueError):
             self._studio_notice = tr('没有找到这套唱腔风格，请从风格库重新选择。')
             self.changed.emit()
@@ -571,11 +759,37 @@ class QuickTuning(QObject):
         return True
 
     @Slot(str, float)
+    def setStudioReferenceAmount(self, channel, amount):
+        control = 'dynamics' if channel == 'loudness' else channel
+        if (self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1
+                or control not in self.studioReferenceControls or not self._studio_reference):
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        if not self._options['reference_' + control]:
+            self._set_options({'reference_' + control: True})
+        self.setStudioAmount(channel, amount)
+
+    @Slot()
+    def resetStudioReferenceAmounts(self):
+        if self._editing_blocked or not self._studio_reference or self._studio_reference_reason():
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options(self._reference_defaults(studio=True))
+        self._studio_amounts.update(self._studio_amount_defaults())
+        self._dirty_draft()
+
+    @Slot()
+    def clearStudioReferenceEffect(self):
+        self.setExpressionMode('preserve')
+
+    @Slot(str, float)
     def setStudioAmount(self, channel, amount):
         if self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1:
             return
         if channel == 'strength':
-            self._set_options({'style_strength': amount}, invalidate_brush=True)
+            self._set_style_strength(amount, invalidate_brush=True)
         elif channel in self._studio_amounts and self._studio_amounts[channel] != amount:
             self._studio_amounts[channel] = amount
             self._dirty_draft()
@@ -614,11 +828,39 @@ class QuickTuning(QObject):
             return []
         return list(self.project.reference_controls(self._studio_indices()))
 
+    @Property('QVariantList', notify=changed)
+    def studioReferenceDetails(self):
+        if not self.project or self._studio_reference_reason():
+            return []
+        format = self.project.project['format']
+        if format == 'svp':
+            return list(REFERENCE_DETAIL_DEFAULTS)
+        if format == 'ustx':
+            return ['reference_phoneme_timing']
+        if format == 'acep':
+            return ['reference_falsetto']
+        return []
+
+    @Property(bool, notify=changed)
+    def studioCanRebuildReferencePitch(self):
+        if self.project and self.project.project.get('format') != 'svp' and not self.project.note_edits:
+            return False
+        return bool(set(self._studio_indices()) & self._prepared_reference.get('measured_pitch', {}).keys())
+
+    @Slot(str, bool)
+    def setStudioReferenceDetail(self, key, enabled):
+        if key not in self.studioReferenceDetails or self._editing_blocked or not self._studio_reference:
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options({key: enabled})
+
     @Slot(str)
     def setStudioModeKey(self, mode):
         if self._editing_blocked or mode not in ('preserve', 'style', 'reference'):
             return
         self._studio_notice = ''
+        self.setStudioPanelMode(mode)
         if mode == 'reference':
             if reason := self._studio_reference_reason():
                 self._studio_notice = tr(reason)
@@ -650,28 +892,68 @@ class QuickTuning(QObject):
             self._studio_notice = tr(reason)
             self.changed.emit()
             return
-        if self._studio_reference == path:
-            return
-        self._studio_reference, self._reference_points = path, []
         if path:
-            self._bind_studio_reference()
-            self._measure_reference(path)
+            self.setStudioPanelMode('reference')
+            self._bind_studio_reference(str(Path(path)))
         else:
             self.setExpressionMode('preserve')
+            if self.project and self._active in self.project.tracks:
+                index = self.project.tracks[self._active]['index']
+                self._unbound_prepared_references.add(index)
+                if self._prepared_reference:
+                    self._parked_studio_references.pop(index, None)
+            if not self._prepared_reference:
+                self._parked_studio_references.clear()
             self._studio_notice = ''
-        self.studioCurvesChanged.emit()
+        self._refresh_studio_reference()
         self.changed.emit()
 
-    def _bind_studio_reference(self):
-        path = self._studio_reference
-        rows = [{'track_index': index, 'path': path, 'voice': 'vocals'}
-                for index in self._studio_indices() if path]
+    def _reference_defaults(self, *, studio=False):
+        prepared = self._prepared_reference.get('tier') == 'full_reference'
+        controls = set(self.project.reference_controls(self._studio_indices())) if self.project else set()
+        return {key: key.removeprefix('reference_') in controls
+                and (prepared or studio or key == 'reference_dynamics')
+                for key in _REFERENCE_FLAGS}
+
+    def _reference_bindings(self):
+        bindings = {index: row for index, row in self._prepared_reference.get('sources', {}).items()
+                    if index not in self._unbound_prepared_references}
+        bindings.update(self._parked_studio_references)
+        bindings.update({row['track_index']: row for row in self._options['reference_sources']})
+        return bindings
+
+    def _refresh_studio_reference(self):
+        bindings = self._reference_bindings()
+        index = self.project.tracks.get(self._active, {}).get('index') if self.project else None
+        row = bindings.get(index)
+        # Standalone studio selection uses a single manually selected recording.
+        if not self._prepared_reference and not row:
+            row = next(iter(bindings.values()), None)
+        path = row['path'] if row else ''
+        if path != self._studio_reference:
+            self._studio_reference, self._reference_points = path, []
+            self.studioReferencePitchChanged.emit()
+            if path and self._studio_active:
+                self._measure_reference(path)
+
+    def _bind_studio_reference(self, path=None):
+        bindings = self._reference_bindings()
+        if path:
+            if self._prepared_reference:
+                index = self.project.tracks[self._active]['index']
+                voice = bindings.get(index, {}).get('voice', 'vocals')
+                bindings[index] = {'track_index': index, 'path': path, 'voice': voice}
+            else:
+                bindings = {index: {'track_index': index, 'path': path, 'voice': 'vocals'}
+                            for index in self._studio_indices()}
+        rows = list(bindings.values())
         if self._options['expression_mode'] == 'reference':
             self._set_options({'reference_sources': rows}, detach=False)
         else:
             self._set_options({'expression_mode': 'reference', 'reference_sources': rows,
                                'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
-                               **{key: key == 'reference_dynamics' for key in _REFERENCE_FLAGS}})
+                               **self._reference_defaults(studio=True)})
+        self._refresh_studio_reference()
 
     def _measure_reference(self, path):
         from vwa.ui.quick_work import WorkerLane
@@ -683,10 +965,30 @@ class QuickTuning(QObject):
             return
         self._studio_notice = tr('正在读取参考原唱的音高…')
 
-        def work(stop, send):
-            from vwa.analysis.vocal_analyzer import infer_pitch
+        prepared = self._prepared_reference
+        binding = next((row for row in prepared.get('sources', {}).values() if row['path'] == path), None)
+        job = self.job
 
-            result = infer_pitch(path, lambda: _stop_check(stop), send)
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch, infer_pitch
+
+            cancel = lambda: _stop_check(stop)
+            result = cached_rmvpe_pitch(path, cancel) if binding else None
+            if result is None and binding:
+                from vwa.analysis.pitch_accuracy import load_pitch
+                voice = binding['voice']
+                folder = Path(job) / 'midi' / ('' if voice == 'vocals' else voice)
+                try:
+                    metadata = _read_json_file(folder / 'report.json')
+                    pitch = load_pitch(folder / (voice + '.pitch.npz'))
+                    if pitch.source_sha256 == metadata.get('output_sha256', {}).get('pitch.npz'):
+                        result = pitch
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            if result is None:
+                if binding and prepared.get('tier') == 'full_reference':
+                    return None, []
+                result = infer_pitch(path, cancel, send)
             return result.time_step_seconds, [(i * result.time_step_seconds, float(pitch)) if valid and math.isfinite(pitch) else None
                     for i, (pitch, valid) in enumerate(zip(result.midi_pitch, result.voiced_mask))]
 
@@ -697,12 +999,12 @@ class QuickTuning(QObject):
                 return
             self._reference_step, self._reference_points = value if error is None else (None, [])
             self._studio_notice = '' if error is None else tr('未能读取参考音高。请选择清晰的人声文件并重试。')
-            self.studioCurvesChanged.emit()
+            self.studioReferencePitchChanged.emit()
             self.changed.emit()
 
         self._reference_worker.start('reference', work, finish)
 
-    @Property('QVariantList', notify=studioCurvesChanged)
+    @Property('QVariantList', notify=studioReferencePitchChanged)
     def studioReferencePitch(self):
         points = self._reference_points
         if not points:
@@ -775,29 +1077,34 @@ class QuickTuning(QObject):
         source = Path(self._display_source)
         return QUrl.fromLocalFile(str(source.with_stem(source.stem + '_已调音')))
 
-    def _studio_options(self):
-        if not self._targets and not self.project.has_score_changes:
+    def _studio_options(self, *, preview=False):
+        has_edits = self.project.note_edits if preview else self.project.has_score_changes
+        if not self._targets and not has_edits:
             return None
         indices = self._studio_indices()
         options = self._draft_options()
+        if preview:
+            # Manual pitch has its own overlay and does not affect expression channels.
+            options.pop('pitch_strokes', None)
         options['track_indices'] = indices
         active_regions = [row for row in self._regions if row['id'] not in self._muted_regions
                           and row['track_id'] in self._targets]
+        preserve = options['expression_mode'] == 'preserve'
+        self._apply_review_reference_options(options, indices)
         if options['expression_mode'] == 'reference':
-            if not self._studio_reference:
-                options['expression_mode'] = 'preserve'
+            bindings = {**self._reference_bindings(), **{row['track_index']: row for row in options['reference_sources']}}
+            if not bindings:
+                options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
             else:
                 if reason := self._studio_reference_reason(indices):
                     raise ValueError(reason)
                 controls = set(self.project.reference_controls(indices))
-                for name in ('tension', 'breathiness'):
-                    options['reference_' + name] = name in controls and self._studio_amounts[name] > 0
-                for name in ('dynamics', 'voicing'):
-                    options['reference_' + name] = name in controls and options['reference_' + name]
-            options['reference_sources'] = [{'track_index': index, 'path': self._studio_reference, 'voice': 'vocals'}
-                                            for index in indices if self._studio_reference]
+                for name in engine.REFERENCE:
+                    key = 'reference_' + name
+                    options[key] = name in controls and options[key]
+            options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
         brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
-        if (options['expression_mode'] == 'preserve' and (
+        if (preserve and (
                 brush['preset'] != style_catalog.DEFAULT_STYLE_ID
                 or brush['technique'] != style_catalog.DEFAULT_TECHNIQUE_ID
                 or brush['style_recipe'])):
@@ -807,6 +1114,24 @@ class QuickTuning(QObject):
         options['style_regions'] = self.project.verify_regions(active_regions)
         options['dynamics_strength'] = self._studio_amounts['loudness']
         return editor_options(options)
+
+    def _apply_review_reference_options(self, options, indices):
+        if not options.get('note_edits') or options['expression_mode'] != 'preserve':
+            return
+        tracks = self.project.project.get('review_reference_tracks', ())
+        if not self.project.edit_track_indices().intersection(tracks):
+            return
+        # Edits validated against the verified notes baseline require Round 2 to
+        # rebuild preparation-owned curves against the new note boundaries.
+        handoff = self._prepared_reference
+        bindings = {**handoff.get('sources', {}), **self._reference_bindings()}
+        applied = {control for index in indices for control in handoff.get('applied', {}).get(index, ())}
+        controls = set(self.project.reference_controls(indices))
+        native_names = {'dynamics': 'loudness', 'mouth_opening': 'mouthOpening'}
+        flags = {'reference_' + name: native_names.get(name, name) in applied for name in controls}
+        if any(flags.values()):
+            options.update(expression_mode='reference', **flags,
+                           reference_sources=[bindings[index] for index in indices if index in bindings])
 
     @Slot(QUrl)
     def exportStudioProject(self, url):
@@ -825,11 +1150,11 @@ class QuickTuning(QObject):
 
         self._studio_notice = tr('正在导出虚拟歌手工程…')
         amounts = dict(self._studio_amounts)
-        gestures = self._expression_gestures
+        gestures, job = self._expression_gestures, self.job
 
         def work(stop, send):
             return workflow.export_current_project(source, project.sha256, options, destination, amounts,
-                                                   expression_gestures=gestures,
+                                                   expression_gestures=gestures, job=job,
                                                    cancel=lambda: _stop_check(stop), progress=send)
 
         def finish(value, error):
@@ -862,52 +1187,94 @@ class QuickTuning(QObject):
 
     def _schedule_studio_curves(self):
         if self._studio_active and self.project:
+            self._studio_content_stamp += 1
+            self._studio_prepared = None
+            self._studio_plot_window = None
             self._studio_stamp += 1
-            self.studioCurvesChanged.emit()
             self._curve_timer.start()
 
     def _render_studio_curves(self):
         if self._curve_worker.kind or not self.project:
             return
-        stamp = self._studio_stamp
+        if monotonic() < self._curve_interaction_end:
+            self._curve_timer.start()
+            return
+        stamp, content_stamp = self._studio_stamp, self._studio_content_stamp
         project, key = self.project, self._active
+        first, last = self._notes_window or (self._left, self._left + self._span)
         focused = [row for row in self._notes if row['trackId'] == key]
-        first, last = self._left, self._left + self._span
+        if len(focused) > 300:
+            # Reserve the preview's note budget for the visible notes first.
+            first, last = self._left, self._left + self._span
+            focused.sort(key=lambda row: max(first - row['end'], row['start'] - last, 0))
+            focused = sorted(focused[:300], key=lambda row: row['start'])
+        self._studio_plot_window = first, last
+        prepared = self._studio_prepared
         amounts = dict(self._studio_amounts)
-        gestures = self._expression_gestures
+        gestures, handoff = self._expression_gestures, self._prepared_reference
         try:
-            options = self._studio_options()
+            options = self._studio_options(preview=True)
         except (ValueError, OSError):
             options = None
 
         def work(stop, send):
-            cancel = lambda: _stop_check(stop)
-            snapshot = workflow.read_source(project.project['path'])
-            if snapshot.sha256 != project.sha256:
-                return {}, {}, {}
-            sty = {}
-            output = snapshot.data
-            if options and (options['expression_mode'] == 'preserve'
-                            or (options['expression_mode'] == 'reference' and options.get('reference_sources'))):
-                try:
-                    output, _ = workflow.apply_snapshot(snapshot, options, cancel=cancel, progress=send,
-                                                        observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)))
-                except ValueError as error:
-                    _LOG.debug('Curve preview: %s', error)
+            def cancel():
+                # Let interactive renders use the GUI thread without contending
+                # with a Python preview build. Resume at the next idle window.
+                while (remaining := self._curve_interaction_end - monotonic()) > 0:
+                    _stop_check(stop)
+                    stop.wait(remaining)
+                _stop_check(stop)
+
+            cancel()
+            if prepared is None:
+                snapshot = workflow.read_source(project.project['path'])
+                if snapshot.sha256 != project.sha256:
+                    return None, {}, {}, {}
+                sty = {}
+                baseline = snapshot
+                output = snapshot.data
+                if options and (options['expression_mode'] == 'preserve'
+                                or (options['expression_mode'] == 'reference' and options.get('reference_sources'))):
+                    try:
+                        baseline = workflow.reference_snapshot(snapshot, options, handoff)
+                        output, _report = workflow.apply_snapshot(
+                            baseline, options, cancel=cancel, progress=send, cache=handoff.get('cache'),
+                            handoff=handoff, identity_snapshot=snapshot,
+                            observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)),
+                        )
+                    except ValueError as error:
+                        baseline = snapshot
+                        _LOG.debug('Curve preview: %s', error)
+                cancel()
+                output = workflow.blend_studio_expression(
+                    baseline.data, output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
+                cancel()
+                output = workflow.paint_studio_expression(output, snapshot.format, gestures)
+                material = snapshot.format, output, sty
+            else:
+                material = prepared
+            source_format, output, sty = material
             track_index = project.tracks[key]['index'] if key in project.tracks else None
-            output = workflow.blend_studio_expression(snapshot.data, output, snapshot.format, amounts)
-            output = workflow.paint_studio_expression(output, snapshot.format, gestures)
-            expression = workflow.studio_expression(output, snapshot.format, track_index)
+            cancel()
+            expression = workflow.studio_expression(output, source_format, track_index)
+            cancel()
             plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches)
-            return plot, sty, expression
+            return material, plot, sty, expression
 
         def finish(result, error):
-            if error is None and stamp == self._studio_stamp:
-                self._studio_plot, self._parameter_style, self._studio_expression = result
-                self.studioCurvesChanged.emit()
-                self.changed.emit()
-            elif stamp != self._studio_stamp:
+            if error is None and content_stamp == self._studio_content_stamp:
+                self._studio_prepared = result[0]
+            if stamp != self._studio_stamp:
                 self._curve_timer.start()
+            elif error is None:
+                self._studio_plot, self._parameter_style, self._studio_expression = result[1:]
+                self.studioCurvesChanged.emit()
+                self.parameterPlotChanged.emit()
+            else:
+                self._studio_plot_window = None
+                if not isinstance(error, InterruptedError):
+                    _LOG.debug('Studio preview failed: %s', error)
 
         self._curve_worker.start('curves', work, finish)
 
@@ -1128,21 +1495,23 @@ class QuickTuning(QObject):
     def notes(self):
         return self._notes
 
-    @Property('QVariantList', notify=notesChanged)
+    @Property('QVariantList', notify=pitchCurvesChanged)
     def pitchCurves(self):
         if not self.project or not self.project.pitch_strokes:
             return []
-        visible = {row['id'] for row in self._notes if row['trackId'] == self._active}
-        return self.project.pitch_layer.display(self.project.pitch_strokes, self.project.note_patches, visible)
+        layer = self.project.pitch_layer
+        track = self.project.tracks[self._active]['index']
+        visible = {row['note_id'] for row in self.project.pitch_strokes if layer.notes[row['note_id']].track == track}
+        return layer.display(self.project.pitch_strokes, self.project.note_patches, visible)
 
-    @Property('QVariantMap', notify=changed)
+    @Property('QVariantMap', notify=parameterPlotChanged)
     def parameterPlot(self):
         if not self.project or self._mode != 'single' or not self._view_preferences['parameter_open']:
             return {}
         style_ref = self._parameter_style
         # Use identity (with strong ref held below) so dict comparison never invokes
         # NumPy ndarray equality on Curve dataclasses.
-        key = self.project, self._active, self._left, self._span, id(style_ref)
+        key = self.project.pitch_layer, self.project.note_patches, self._active, self._left, self._span, id(style_ref)
         if key != self._plot_cache[0]:
             focused = [note for note in self._notes if note['trackId'] == self._active]
             plot = self.project.pitch_layer.plot(focused, self._left, self._left + self._span, style_ref,
@@ -1151,7 +1520,7 @@ class QuickTuning(QObject):
             self._plot_style_ref = style_ref
         return self._plot_cache[1]
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=beatMarksChanged)
     def beatMarks(self):
         division = self._view_preferences['beat_division']
         clock = self.project.score_editor.clock if self.project else None
@@ -1178,6 +1547,7 @@ class QuickTuning(QObject):
         self._presets = {row['id'] + '@' + row['version']: row for row in snapshot['entries']
                          if row['type'] in ('tuning', 'style_recipe')}
         self.catalogChanged.emit()
+        self.preparedStyleProfileChanged.emit()
 
     def refresh_presets(self):
         if self.worker.kind:
@@ -1187,7 +1557,7 @@ class QuickTuning(QObject):
         except (ValueError, OSError) as error:
             self._error(error)
 
-    def _update_notes(self, *, schedule_curves=True):
+    def _update_notes(self, *, schedule_curves=True, notify_pitch=True):
         if self.project:
             keys = [self._active] if self._mode == 'single' else list(dict.fromkeys([self._active, *self.project.tracks]))
             pad = max(2.0, self._span * 0.75); lo, hi = max(self.project.minimum, self._left - pad), min(self.project.maximum, self._left + self._span + pad)
@@ -1195,13 +1565,23 @@ class QuickTuning(QObject):
         else:
             self._notes, self._notes_window = [], None
         self.notesChanged.emit()
+        if notify_pitch:
+            self.pitchCurvesChanged.emit()
         if schedule_curves: self._schedule_studio_curves()
 
     def _settle_viewport(self):
-        if self.project: self._schedule_studio_curves(); self.changed.emit()
+        if self.project:
+            window = self._studio_plot_window
+            if self._studio_active and (window is None or self._left < window[0] or self._left + self._span > window[1]):
+                self._studio_stamp += 1
+                self._curve_timer.start()
+            if self._reference_points:
+                self.studioReferencePitchChanged.emit()
+            self.beatMarksChanged.emit()
+            self.parameterPlotChanged.emit()
 
     def _selected_note_view(self):
-        note = self.project.notes.get(self._selected_notes[-1]) if self._selected_notes else None
+        note = self.project.notes.get(self._selected_notes[-1]) if self.project and self._selected_notes else None
         if not note:
             return {}
         editor = self.project.score_editor
@@ -1256,7 +1636,7 @@ class QuickTuning(QObject):
         self._confirmed = bool(payload and payload['confirmed'])
         self._regions = deepcopy(payload['regions']) if payload else []
         studio = payload.get('studio', {}) if payload else {}
-        self._studio_amounts = {'loudness': self._options['dynamics_strength'], 'tension': 1., 'breathiness': 1.,
+        self._studio_amounts = {**self._studio_amount_defaults(), 'loudness': self._options['dynamics_strength'],
                                 **studio.get('amounts', {})}
         self._muted_regions = set(studio.get('muted_regions', ()))
         self._expression_gestures = deepcopy(studio.get('expression_gestures', []))
@@ -1298,15 +1678,16 @@ class QuickTuning(QObject):
             self._adopt_draft(review['stored'])
             self._select_saved_tracks()
             self._left, self._span = _session_store.initial_viewport(self.project, self._active)
-            self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
-            self._reference_points = []
-            if self._studio_active and self._studio_reference:
-                self._measure_reference(self._studio_reference)
+            self._refresh_studio_reference()
             self._schedule_studio_curves()
             self._studio_notice = tr('已恢复上次自动保存的调音编辑。')
             self.tracksChanged.emit()
             self.regionsChanged.emit()
             self._update_notes()
+            self.viewportChanged.emit()
+            self._settle_viewport()
+            self.editingIssuesChanged.emit()
+            self._refresh_review_from_draft()
         self.changed.emit()
 
     @Slot()
@@ -1322,7 +1703,10 @@ class QuickTuning(QObject):
             if loaded['exists']:
                 self._adopt_draft(loaded)
                 self.regionsChanged.emit()
-                self.notesChanged.emit()
+                self._update_notes()
+                self.parameterPlotChanged.emit()
+                self.editingIssuesChanged.emit()
+                self._refresh_review_from_draft()
                 self.changed.emit()
         except (OSError, ValueError) as error:
             self._error(error)
@@ -1334,24 +1718,52 @@ class QuickTuning(QObject):
             self._autosave.schedule()
             self._flush_draft()
 
-    def _load(self, path, job='', artifact=None):
+    @staticmethod
+    def _read_review(job):
+        from vwa.ui.quick_results import load_review_report
+
+        return (load_review_report(job), {voice: resolve_review_audio_sources(job, voice)
+                                          for voice in ('lead', 'backing', 'vocals')}) if job else ({}, {})
+
+    def _load(self, path, job='', artifact=None, workshop=None, open_review=False):
+        from vwa.ui.quick_results import load_prepared_style
+
         if self.worker.kind:
             if self.worker.kind in ('tuning-loading', 'tuning-load'):
-                self._pending_load = (path, job, artifact)
+                self.stopReviewAudio()
+                self._pending_load = (path, job, artifact, workshop, open_review)
                 self.worker.cancel()
-            return
+                return True
+            return False
         if not self._flush_draft():
-            return
+            return False
+        self.stopReviewAudio()
         self._pending_load = None
         sessions = (Path(job) / 'tuning-sessions') if job else self._session_parent
 
-        def finish(value):
-            self._install_loaded(value, job=job, artifact=artifact, display_source=path, reload_session=None)
+        def work(stop, _send):
+            review = self._read_review(job)
+            value = _load_project(path, job, artifact, self._drafts, sessions, stop,
+                                  review_score=bool(review[0].get('review_items')))
+            project = value[0]
+            indices = [project.tracks[key]['index'] for key in project.editable]
+            return (value, workflow.prepared_reference_handoff(job, path, indices),
+                    workshop or load_prepared_style(job), review)
 
-        self._command('loading', '正在读取工程、歌词和草稿…',
-                      lambda stop, _send: _load_project(path, job, artifact, self._drafts, sessions, stop), finish)
+        def finish(result):
+            value, handoff, profile, review = result
+            self._install_loaded(value, job=job, artifact=artifact, display_source=path,
+                                 reload_session=None, handoff=handoff, style_profile=profile,
+                                 review_data=review, open_review=open_review and self._pending_load is None)
+            if workshop and getattr(self.parent(), 'route', '') == 'tuning':
+                self._show_prepared_workshop(job, profile)
 
-    def _install_loaded(self, value, *, job, artifact, display_source, reload_session):
+        return self._command('loading', '正在读取工程、歌词和草稿…', work, finish)
+
+    def _install_loaded(self, value, *, job, artifact, display_source, reload_session, handoff=None,
+                        style_profile=None, review_data=None, open_review=False):
+        from vwa.ui.quick_results import prepared_style_view
+
         project, stored, old_draft, session, receipt, warning = value
         marker = self._recovery_marker(project, job, display_source)
         was_ours = marker == self._owned_recovery_marker
@@ -1379,21 +1791,33 @@ class QuickTuning(QObject):
         self._saved_copy = ''
         self._adopt_draft(stored)
         self._draft_review = review
-        self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
-        self._studio_notice = ''
+        self._prepared_reference = handoff or {}
+        self._parked_studio_references.clear()
+        self._prepared_style = prepared_style_view(job, style_profile)
+        self.preparedStyleProfileChanged.emit()
+        self._unbound_prepared_references.clear()
+        if self._prepared_reference.get('tier') in ('pitch_only', 'full_reference') and not payload:
+            strength = self._prepared_reference['strength']
+            self._studio_amounts['loudness'] = strength
+            self._options = engine.settings({'dynamics_strength': strength, 'expression_density': 'original',
+                                             **self._prepared_reference.get('options', {})})
+            self._portable_preferences_imported = False
+        self._studio_reference, self._studio_notice = '', ''
         self._reference_points = []
         self._studio_plot, self._studio_expression = {}, {}
+        self.studioCurvesChanged.emit()
+        self.studioReferencePitchChanged.emit()
         self._external_changed = False
         self.externalChangeChanged.emit()
         self._watch_editor()
-        if self._studio_active and self._studio_reference:
-            self._measure_reference(self._studio_reference)
         self._legacy = previous if previous and previous.get('mode') == 'regions' and previous['style_regions'] else None
         self._legacy_revision = old_draft['revision'] if self._legacy else None
         if previous and not self._legacy:
             self._options.update(deepcopy(previous['tool']))
             self._options['track_indices'] = previous['track_indices'] or None
         self._select_saved_tracks()
+        self._refresh_studio_reference()
+        self.setStudioPanelMode('reference' if self._studio_reference or self.studioModeKey == 'reference' else 'style')
         self._left, self._span = _session_store.initial_viewport(project, self._active)
         self._start = self._end = project.minimum
         self._query, self._matches = '', []
@@ -1403,6 +1827,7 @@ class QuickTuning(QObject):
         self._plot_cache = (None, {})
         self._lyric_batch = None
         self._edit_issue = None
+        self._install_review(*(review_data or ({}, {})))
         self.state = 'ready'
         self._candidate_stale = bool(receipt)
         if receipt:
@@ -1432,24 +1857,37 @@ class QuickTuning(QObject):
         self.matchesChanged.emit()
         self.regionsChanged.emit()
         self._update_notes()
+        self.viewportChanged.emit()
+        self.beatMarksChanged.emit()
+        self.parameterPlotChanged.emit()
+        self.editingIssuesChanged.emit()
+        if open_review and getattr(self.parent(), 'route', 'tuning') == 'tuning':
+            self.setReviewPanelOpen(True)
 
     @property
     def _editing_blocked(self):
         return bool(self.worker.kind or self._draft_conflict or self._draft_review)
 
     def _resume(self, session):
+        from vwa.ui.quick_results import load_prepared_style
+
         if self.worker.kind or not self._flush_draft():
             return
+        self.stopReviewAudio()
 
-        def finish(value):
-            display_source = value[6]
-            session_job = value[7]
-            self._install_loaded(value[:6], job=session_job, artifact=None,
-                                 display_source=display_source, reload_session=value[3])
+        def work(stop, _send):
+            value = _resume_project(session, self._drafts, stop)
+            project = value[0]
+            indices = [project.tracks[key]['index'] for key in project.editable]
+            return (value, workflow.prepared_reference_handoff(value[7], value[6], indices),
+                    load_prepared_style(value[7]), self._read_review(value[7]))
 
-        self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…',
-                      lambda stop, _send: _resume_project(session, self._drafts, stop),
-                      finish)
+        def finish(result):
+            value, handoff, profile, review = result
+            self._install_loaded(value[:6], job=value[7], artifact=None, display_source=value[6],
+                                 reload_session=value[3], handoff=handoff, style_profile=profile, review_data=review)
+
+        self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…', work, finish)
 
     @Slot(QUrl)
     def resumeSession(self, url):
@@ -1501,11 +1939,19 @@ class QuickTuning(QObject):
             self.project, self.job, self.artifact = None, '', None
             self.session, self.candidate = None, None
             self._display_source = self._saved_copy = ''
+            self._prepared_reference, self._studio_reference, self._reference_points = {}, '', []
+            self._parked_studio_references.clear()
+            self.setStudioPanelMode('style')
+            self._prepared_style = {'available': False}
+            self.preparedStyleProfileChanged.emit()
+            self._unbound_prepared_references.clear()
+            self.studioReferencePitchChanged.emit()
             self._reload_session = None
             self._query = self._selected_region = ''
             self._selected_notes = ()
             self._notes, self._regions, self._matches = [], [], []
             self._history.clear()
+            self._install_review({}, {})
             self.state = 'idle'
             self.changed.emit()
 
@@ -1524,9 +1970,9 @@ class QuickTuning(QObject):
         if url.isLocalFile():
             self._load(str(Path(url.toLocalFile()).resolve()))
 
-    def accept_task(self, job, artifact):
+    def accept_task(self, job, artifact, *, openReview=False):
         if artifact['available'] and Path(artifact['path']).suffix.casefold() in workflow.TUNING_SUFFIXES:
-            self._load(artifact['path'], str(Path(job).resolve()), artifact)
+            return self._load(artifact['path'], str(Path(job).resolve()), artifact, open_review=openReview)
 
     @Slot(str)
     def setMode(self, mode):
@@ -1537,12 +1983,15 @@ class QuickTuning(QObject):
             self._changed_tracks(old)
 
     def _changed_tracks(self, old):
+        self._refresh_studio_reference()
         self._invalidate_lyric_batch()
         changed = old != self._indices() and not (self._regions or self.project.has_score_changes)
         if changed:
             self._rebind_preset()
+        self._update_notes(schedule_curves=False)
         self._dirty_draft(invalidate=changed)
-        self._update_notes()
+        self.parameterPlotChanged.emit()
+        self.editingIssuesChanged.emit()
 
     @Slot(str)
     def focusTrack(self, track):
@@ -1627,9 +2076,11 @@ class QuickTuning(QObject):
                 self._lyric_match_index = -1
             self._start = min(max(a, self.project.minimum), self.project.maximum)
             self._end = min(max(b, self.project.minimum), self.project.maximum)
-            if previous != self._batch_scope():
+            if previous != self._batch_scope() and self._lyric_batch is not None:
                 self._invalidate_lyric_batch()
-            self.changed.emit()
+                self.lyricBatchChanged.emit()
+            # Publish after the input handler so QML can coalesce selection layout and painting.
+            self._selection_notify.start()
 
     @Slot(float, float)
     def selectSpan(self, first, last):
@@ -1639,6 +2090,7 @@ class QuickTuning(QObject):
     def selectNote(self, identity):
         note = self.project.notes.get(identity) if self.project else None
         if note and not self.worker.kind:
+            self.deferInteractiveWork()
             self.focusTrack(note['trackId'])
             if self._active == note['trackId']:
                 self.selectNotes([identity])
@@ -1692,14 +2144,24 @@ class QuickTuning(QObject):
     viewportStart = Property(float, lambda self: self._left, notify=viewportChanged)
     viewportSpan = Property(float, lambda self: self._span, notify=viewportChanged)
 
+    @Slot()
+    def deferInteractiveWork(self):
+        self._curve_interaction_end = monotonic() + .24
+        # Explicit draft flushes still run immediately. Delay an automatic
+        # write that's about to compete with a continuous gesture.
+        if 0 <= self._autosave.timer.remainingTime() < 240:
+            self._autosave.timer.start()
+
     @Slot(float, float)
     def setViewport(self, left, span):
         if self.project and math.isfinite(left) and math.isfinite(span):
-            low, high = self.project.minimum, self.project.maximum
+            low, high = self.project.minimum, max(self.project.maximum, self._review_end)
             span = min(max(.5, span), max(1., high - low)); left = max(low, min(left, high - span))
             if (left, span) != (self._left, self._span):
+                self.deferInteractiveWork()
                 self._left, self._span = left, span; win = self._notes_window
-                if win is None or left < win[0] or left + span > win[1]: self._update_notes(schedule_curves=False)
+                if win is None or left < win[0] or left + span > win[1]:
+                    self._update_notes(schedule_curves=False, notify_pitch=False)
                 self.viewportChanged.emit(); self._viewport_settle.start()
 
     @Slot(bool)
@@ -1735,9 +2197,14 @@ class QuickTuning(QObject):
             return
         self._set_options({'performance_style': name, 'style_detail': None, 'style_recipe': None})
 
+    def _set_style_strength(self, value, *, invalidate_brush=False):
+        if value != self._options['style_strength']:
+            self.deferInteractiveWork()
+            self._set_options({'style_strength': value}, invalidate_brush=invalidate_brush)
+
     @Slot(float)
     def setStyleStrength(self, value):
-        self._set_options({'style_strength': value})
+        self._set_style_strength(value)
 
     @Slot(bool)
     def setStylePitch(self, value):
@@ -1754,9 +2221,17 @@ class QuickTuning(QObject):
             self._error(ValueError(reason))
             return
         if mode in _SOURCES and mode != self._options['expression_mode']:
-            self._set_options({'expression_mode': mode, 'reference_sources': [], 'retained_sources': [],
-                               'reference_calibration': None, 'retained_project': None,
-                               **{key: mode == 'reference' and key == 'reference_dynamics' for key in _REFERENCE_FLAGS}})
+            if (self._studio_active and mode == 'preserve' and self.studioModeKey == 'reference'
+                    and not self._editing_blocked):
+                prepared = self._prepared_reference.get('sources', {})
+                self._parked_studio_references = {row['track_index']: row for row in self._options['reference_sources']
+                                                  if row != prepared.get(row['track_index'])}
+            self._set_options({'expression_mode': mode,
+                               'reference_sources': list(self._reference_bindings().values()) if mode == 'reference' else [],
+                               'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
+                               **(self._reference_defaults() if mode == 'reference'
+                                  else dict.fromkeys(_REFERENCE_FLAGS, False))})
+            self._refresh_studio_reference()
 
     @Slot(str, QUrl)
     def bindReference(self, track, url):
@@ -1770,7 +2245,10 @@ class QuickTuning(QObject):
             rows = [row for row in self._options['reference_sources'] if row['track_index'] != index]
             if not url.isEmpty():
                 rows.append({'track_index': index, 'path': url.toLocalFile(), 'voice': voice})
+            else:
+                self._unbound_prepared_references.add(index)
             self._set_options({'reference_sources': rows}, detach=False)
+            self._refresh_studio_reference()
 
     @Slot(str, str)
     def setReferenceVoice(self, track, voice):
@@ -1932,20 +2410,22 @@ class QuickTuning(QObject):
     @Slot(str, str, 'QVariantList', result=bool)
     def editPitchStroke(self, identity, kind, samples):
         return self._apply_pitch(identity, lambda project, _note: project.pitch_layer.gesture(
-            project.pitch_strokes, project.note_patches, identity, kind, samples),
+            project.pitch_strokes, project.note_patches, identity, kind, samples, normalize=None),
             '已保存手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。')
 
     @Slot(str, str, 'QVariantList', result=bool)
     def brushPitch(self, track, kind, samples):
         if self._editing_blocked or not track or track != self._active:
             return False
+        self.deferInteractiveWork()
         try:
             self._ensure_preserve_for_edit()
             if reason := self._pitch_block():
                 raise ValueError(reason)
             project = self.project
             visible = [note for note in self._notes if note['trackId'] == track]
-            strokes = project.pitch_layer.brush(project.pitch_strokes, project.note_patches, visible, kind, samples)
+            strokes = project.pitch_layer.brush(project.pitch_strokes, project.note_patches,
+                                                visible, kind, samples, normalize=None)
             notice = '已保存音高曲线，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。'
             self._commit_pitch(strokes, notice)
             return True
@@ -1956,6 +2436,7 @@ class QuickTuning(QObject):
     def _apply_pitch(self, identity, operation, notice):
         if self._editing_blocked:
             return False
+        self.deferInteractiveWork()
         try:
             self._ensure_preserve_for_edit()
             if reason := self._pitch_block():
@@ -1973,7 +2454,10 @@ class QuickTuning(QObject):
     def _commit_pitch(self, strokes, notice):
         project = self.project.with_edits(self.project.note_edits, strokes)
         if project is not self.project:
+            had_issue = self._edit_issue is not None
             self._edit_issue = None
+            if had_issue:
+                self.editingIssuesChanged.emit()
             self._record_edit()
             self._replace_edits(project, self._regions, notice)
 
@@ -1983,7 +2467,7 @@ class QuickTuning(QObject):
             if not all(math.isfinite(t) and note['start'] <= t <= note['end'] for t in (first, last)):
                 raise ValueError('手绘直线需要留在同一个音符内。')
             return project.pitch_layer.gesture(project.pitch_strokes, project.note_patches, identity,
-                                                'draw', [[first, first_cents], [last, last_cents]])
+                                                'draw', [[first, first_cents], [last, last_cents]], normalize=None)
 
         return self._apply_pitch(identity, apply, '已保存音高直线，可撤销。')
 
@@ -1993,14 +2477,14 @@ class QuickTuning(QObject):
             if not math.isfinite(seconds) or not note['start'] <= seconds <= note['end']:
                 raise ValueError('音高节点需要留在原音符内。')
             return project.pitch_layer.edit_node(project.pitch_strokes, project.note_patches, identity,
-                                                  span_start, index, seconds, cents)
+                                                  span_start, index, seconds, cents, normalize=None)
 
         return self._apply_pitch(identity, apply, '已保存音高节点，可撤销。')
 
     @Slot(str, float, int, result=bool)
     def removePitchNode(self, identity, span_start, index):
         return self._apply_pitch(identity, lambda project, _note: project.pitch_layer.remove_node(
-            project.pitch_strokes, identity, span_start, index), '已删除音高节点，可撤销。')
+            project.pitch_strokes, identity, span_start, index, normalize=None), '已删除音高节点，可撤销。')
 
     def _editable_note(self, identity):
         if self._editing_blocked:
@@ -2060,7 +2544,7 @@ class QuickTuning(QObject):
         if self._lyric_batch is not None:
             self._lyric_batch['scope'] = None
 
-    @Property('QVariantMap', notify=changed)
+    @Property('QVariantMap', notify=lyricBatchChanged)
     def lyricBatch(self):
         review = self._lyric_batch
         if review is None:
@@ -2190,10 +2674,496 @@ class QuickTuning(QObject):
     def _remember_edit_issue(self, identity, error):
         if self.project and identity in self.project.notes:
             self._edit_issue = self.project, identity, str(error)
+            self.editingIssuesChanged.emit()
 
-    @Property(int, notify=notesChanged)
+    def _review_tracks(self):
+        tracks = sorted(self.project.tracks.values(), key=lambda row: row['index'])
+        voices = {}
+        for track in tracks:
+            binding = self._prepared_reference.get('sources', {}).get(track['index'], {})
+            name = track['name'].casefold()
+            voice = next((key for key, labels in (
+                ('backing', ('backing', 'harmony', '和声', 'コーラス')),
+                ('lead', ('lead', '主唱', 'メイン')),
+                ('vocals', ('vocals', '人声')),
+            ) if any(label in name for label in labels)), '') or binding.get('voice')
+            if voice:
+                voices.setdefault(voice, track['id'])
+        unassigned = [track['id'] for track in tracks if track['id'] not in voices.values()]
+        for voice in ('lead', 'backing'):
+            if voice not in voices and unassigned:
+                voices[voice] = unassigned.pop(0)
+        if len(tracks) == 1:
+            voices.setdefault('vocals', tracks[0]['id'])
+            if 'vocals' in voices and 'backing' not in voices:
+                voices.setdefault('lead', tracks[0]['id'])
+        return voices
+
+    @staticmethod
+    def _match_review_note(notes, start, pitch=None, *, exclude=''):
+        eligible = (note for note in notes if note['id'] != exclude and abs(note['start'] - start) <= .08
+                    and (pitch is None or abs(note['pitch'] - pitch) <= 1))
+        return min(eligible, key=lambda note: (abs(note['start'] - start),
+                   abs(note['pitch'] - pitch) if pitch is not None else 0, note['id']), default={}).get('id', '')
+
+    def _install_review(self, report, sources):
+        self.stopReviewAudio()
+        self._review_sources, self._review_items = sources, {}
+        self._review_panel_open = False
+        self._review_filter, self._review_active, self._review_notice = 'all', '', ''
+        self._review_audio_mode = 'dry'
+        summary = report.get('review_summary')
+        self._review_summary = summary if isinstance(summary, dict) else {}
+        raw = report.get('review_items')
+        if self.project and isinstance(raw, list) and raw:
+            voices = self._review_tracks()
+            editor = self.project.score_editor
+            originals, live = {}, {}
+            for note in self.project.notes.values():
+                live.setdefault(note['trackId'], []).append(note)
+            if editor is not None:
+                for identity, row in editor.rows.items():
+                    originals.setdefault(row['track_id'], []).append(
+                        {'id': identity, 'start': row['start_seconds'], 'pitch': row['pitch']})
+            ordered = sorted((row for row in raw if isinstance(row, dict)),
+                             key=lambda row: row.get('tier') == 'secondary')
+            for index, row in enumerate(ordered):
+                try:
+                    start, end, pitch = float(row['start']), float(row['end']), int(row['pitch'])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+                if not (0 <= start < end < math.inf and 0 <= pitch <= 127):
+                    continue
+                voice = row.get('voice')
+                voice = voice if voice in ('lead', 'backing', 'vocals') else 'lead'
+                track_id = voices.get(voice, '')
+                category = str(row.get('category') or 'legacy')
+                action = row.get('suggested_action')
+                action = action if isinstance(action, dict) else {}
+                gap = category == 'missed_syllable'
+                candidates = originals.get(track_id) or live.get(track_id, ())
+                note_id = '' if gap else (self._match_review_note(candidates, start, pitch)
+                                           or self._match_review_note(live.get(track_id, ()), start, pitch))
+                partner_start = action.get('partner_start')
+                partner = (self._match_review_note(candidates, partner_start, exclude=note_id)
+                           if type(partner_start) in (int, float) else '')
+                item_id = str(row.get('id') or f'{voice}:review:{index}')
+                if item_id in self._review_items:
+                    item_id = f'{item_id}:{index}'
+                insert_id = 'ins_' + engine.digest([item_id])[:20]
+                tags = row.get('secondary_tags')
+                group, label = _REVIEW_CATEGORIES.get(category, ('all', '音符待核对'))
+                self._review_items[item_id] = {
+                    'id': item_id, 'start': start, 'end': end, 'pitch': pitch, 'voice': voice,
+                    'trackId': track_id, 'category': category, 'group': group, 'label': label,
+                    'tier': 'secondary' if row.get('tier') == 'secondary' else 'high',
+                    'severity': str(row.get('severity') or 'medium'), 'note_id': note_id, 'partner': partner,
+                    'lyric': str(row.get('lyric') or ''), 'reason': str(row.get('reason') or ''),
+                    'tags': [label for key, (_, label) in _REVIEW_CATEGORIES.items() if isinstance(tags, list) and key in tags],
+                    'action': action, 'insert_id': insert_id,
+                }
+        self._review_end = max((row['end'] + .15 for row in self._review_items.values()
+                                if row['category'] == 'missed_syllable' and row['trackId']), default=0.)
+        self._review_resolved = self._review_draft_resolutions()
+        self.reviewChanged.emit()
+        self.reviewFocusChanged.emit()
+        self.reviewAudioChanged.emit()
+
+    def _review_draft_resolutions(self):
+        resolved = set()
+        for row in self._review_items.values():
+            action = row['action']
+            kind = action.get('type')
+            note = self.project.notes.get(row['note_id'], {})
+            patch = self.project.note_patches.get(row['note_id'], {})
+            if ((kind == 'insert_note' and row['insert_id'] in self.project.notes)
+                    or (kind == 'set_pitch' and note and note['pitch'] == action.get('pitch') != row['pitch'])
+                    or (kind == 'delete_note' and patch.get('deleted'))
+                    or (kind == 'merge_next' and 'duration' in patch
+                        and self.project.note_patches.get(row['partner'], {}).get('deleted'))
+                    or (kind == 'split_note' and patch.get('split'))
+                    or (kind == 'edit_lyric' and 'lyric' in patch)):
+                resolved.add(row['id'])
+        return frozenset(resolved)
+
+    def _refresh_review_from_draft(self):
+        self.stopReviewAudio()
+        self._review_resolved = self._review_draft_resolutions()
+        self._restore_review_focus(())
+
+    def _pending_reviews(self, *, filtered=False):
+        return [row for key, row in self._review_items.items() if key not in self._review_resolved
+                and (not filtered or self._review_filter in ('all', row['group']))]
+
+    @Property(bool, notify=reviewChanged)
+    def reviewPanelOpen(self):
+        return self._review_panel_open
+
+    @Property(str, notify=reviewChanged)
+    def reviewCategoryFilter(self):
+        return self._review_filter
+
+    @Property(str, notify=reviewFocusChanged)
+    def reviewActiveId(self):
+        return self._review_active
+
+    @Property(str, notify=reviewFocusChanged)
+    def reviewNotice(self):
+        return self._review_notice
+
+    @Property('QVariantList', notify=reviewChanged)
+    def reviewResolvedIds(self):
+        return sorted(self._review_resolved)
+
+    @Property(float, notify=reviewChanged)
+    def reviewTimelineEnd(self):
+        return self._review_end
+
+    @Property('QVariantMap', notify=reviewChanged)
+    def reviewProgress(self):
+        pending = self._pending_reviews()
+        return {'resolved': len(self._review_resolved), 'total': len(self._review_items),
+                'remainingHigh': sum(row['tier'] == 'high' for row in pending),
+                'secondaryCount': sum(row['tier'] == 'secondary' for row in pending),
+                'autoGhostCount': len(self._auto_review_ghosts()),
+                'truncated': bool(self._review_summary.get('truncated'))}
+
+    @staticmethod
+    def _review_fix_label(action, note_pitch):
+        kind = action.get('type')
+        if kind == 'set_pitch':
+            target = action.get('pitch')
+            if type(target) is int and 0 <= target <= 127:
+                delta = target - note_pitch if type(note_pitch) is int else action.get('delta')
+                if delta == -12:
+                    return tr('降八度') + ' (-12)'
+                if delta == 12:
+                    return tr('升八度') + ' (+12)'
+                names = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
+                note_name = f'{names[target % 12]}{target // 12 - 1}'
+                return tr('改为 {0}').format(note_name)
+        return tr({
+            'delete_note': '删除碎音',
+            'merge_next': '合并为单音符',
+            'split_note': '在变音处拆分',
+            'insert_note': '补回音符',
+        }.get(kind, '一键修正'))
+
+    @Property('QVariantList', notify=reviewChanged)
+    def reviewItems(self):
+        rows = []
+        for row in self._pending_reviews(filtered=True):
+            note = self.project.notes.get(row['note_id'], {})
+            kind = row['action'].get('type')
+            track = self.project.tracks.get(row['trackId'], {})
+            minutes, tenths = divmod(round(row['start'] * 10), 600)
+            can_fix = kind in _REVIEW_FIXES and (
+                (kind == 'insert_note' and bool(track))
+                or (kind == 'merge_next' and bool(note) and bool(row['partner']) and row['partner'] in self.project.notes)
+                or (kind not in ('insert_note', 'merge_next') and bool(note))
+            )
+            rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(row['reason']),
+                         'label': tr(row['label']), 'tags': [tr(label) for label in row['tags']],
+                         'trackName': track.get('name') or tr('声部未匹配'),
+                         'timeText': f'{minutes:02d}:{tenths / 10:04.1f}',
+                         'lyric': note.get('lyric', row['lyric']), 'canLocate': bool(track),
+                         'canFix': can_fix,
+                         'fixLabel': self._review_fix_label(row['action'], note.get('pitch', row['pitch'])),
+                         'hasDry': bool(self._review_sources.get(row['voice'], {}).get('dry')),
+                         'editLyric': kind == 'edit_lyric' and bool(note)})
+        return rows
+
+    @Property('QVariantMap', notify=reviewChanged)
+    def reviewMarkers(self):
+        notes, gaps = {}, []
+        for row in self._pending_reviews():
+            marker = {key: row[key] for key in ('id', 'severity', 'category')}
+            if row['note_id'] in self.project.notes:
+                notes.setdefault(row['note_id'], marker)
+            elif row['category'] == 'missed_syllable' and row['trackId']:
+                gaps.append({**marker, **{key: row[key] for key in ('start', 'end', 'pitch', 'lyric', 'trackId')}})
+        return {'notes': notes, 'gaps': gaps}
+
+    @Slot()
+    def toggleReviewPanel(self):
+        self.setReviewPanelOpen(not self._review_panel_open)
+
+    @Slot(bool)
+    def setReviewPanelOpen(self, opened):
+        if opened == self._review_panel_open or (opened and not self.project):
+            return
+        self._review_panel_open = opened
+        self.reviewChanged.emit()
+        if opened:
+            if not self._review_active:
+                self.stepReviewItem(1)
+        else:
+            self.stopReviewAudio()
+            self._review_active = ''
+            self.reviewFocusChanged.emit()
+
+    @Slot(str)
+    def setReviewCategoryFilter(self, category):
+        if category in ('all', 'pitch', 'split_ghost', 'lyric_gap') and category != self._review_filter:
+            self._review_filter = category
+            self.reviewChanged.emit()
+            if not any(row['id'] == self._review_active for row in self._pending_reviews(filtered=True)):
+                self._review_active = ''
+                self.stepReviewItem(1)
+
+    @Slot(str)
+    def focusReviewItem(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or self.worker.kind:
+            return
+        if self._review_active != item_id:
+            self.stopReviewAudio()
+            self._review_notice = ''
+        self._review_active = item_id
+        if row['trackId']:
+            self.focusTrack(row['trackId'])
+            note = self.project.notes.get(row['note_id'])
+            if note:
+                self.selectNote(note['id'])
+            else:
+                self.selectSpan(row['start'], row['end'])
+            track = note or row
+            self.setViewport(track['start'] - self._span * .20, self._span)
+            self.noteLocated.emit(track['pitch'], row['trackId'], note['id'] if note else '')
+        self.reviewFocusChanged.emit()
+
+    @Slot(int)
+    def stepReviewItem(self, delta):
+        keys = [row['id'] for row in self._pending_reviews(filtered=True)]
+        if not keys:
+            self.stopReviewAudio()
+            self._review_active = ''
+            self.reviewFocusChanged.emit()
+        else:
+            index = keys.index(self._review_active) if self._review_active in keys else (-1 if delta >= 0 else 0)
+            self.focusReviewItem(keys[(index + (1 if delta >= 0 else -1)) % len(keys)])
+
+    @Property(str, notify=reviewAudioChanged)
+    def reviewAudioMode(self):
+        return self._review_audio_mode
+
+    @Property(bool, notify=reviewAudioChanged)
+    def reviewMixAvailable(self):
+        return any(sources.get('mix') for sources in self._review_sources.values())
+
+    @Property(str, notify=reviewAudioChanged)
+    def reviewAudioPlayingId(self):
+        return str(self._review_preview.active_key)
+
+    @Slot(str)
+    def setReviewAudioMode(self, mode):
+        if mode != self._review_audio_mode and (mode == 'dry' or mode == 'mix' and self.reviewMixAvailable):
+            self.stopReviewAudio()
+            self._review_audio_mode = mode
+            self.reviewAudioChanged.emit()
+
+    @Slot(str)
+    def toggleReviewAudio(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved:
+            return
+        previous = self._review_audio_request
+        self.stopReviewAudio()
+        if previous is not None and previous[0] == item_id:
+            return
+        path = self._review_sources.get(row['voice'], {}).get(self._review_audio_mode)
+        if path is None:
+            self._review_notice = tr('该声部没有可试听的音频。')
+            self.reviewFocusChanged.emit()
+            return
+        self._review_audio_request = (item_id, path)
+        if self._review_notice:
+            self._review_notice = ''
+            self.reviewFocusChanged.emit()
+        self._start_review_audio()
+
+    def _start_review_audio(self):
+        request = self._review_audio_request
+        if request is None or self._review_audio_worker.kind:
+            return
+        identity, path = request
+        row = self._review_items[identity]
+        preview = self._review_preview
+
+        def finish(played, error):
+            if self._review_audio_request is not request:
+                self._start_review_audio()
+            elif error is not None:
+                self._review_audio_request = None
+                self._review_notice = tr('无法试听该音频片段。')
+                self.reviewFocusChanged.emit()
+            elif played and preview.playing:
+                self._review_audio_timer.start()
+            else:
+                self._review_audio_request = None
+            self.reviewAudioChanged.emit()
+
+        self._review_audio_worker.start('audition', lambda stop, _send: preview.play(
+            path, row['start'], row['end'], key=identity, cancelled=stop.is_set), finish)
+
+    def _poll_review_audio(self):
+        if not self._review_preview.playing:
+            self._review_audio_timer.stop()
+            self._review_audio_request = None
+            self.reviewAudioChanged.emit()
+
+    @Slot()
+    def stopReviewAudio(self):
+        had_request = bool(self._review_audio_request)
+        self._review_audio_request = None
+        self._review_audio_worker.cancel()
+        self._review_audio_timer.stop()
+        self._review_preview.stop()
+        if had_request:
+            self.reviewAudioChanged.emit()
+
+    def _resolve_review(self, identities, current):
+        before = [row['id'] for row in self._pending_reviews(filtered=True)]
+        self._review_resolved = self._review_resolved.union(identities)
+        self.stopReviewAudio()
+        self._review_notice = ''
+        self._review_active = ''
+        self.reviewChanged.emit()
+        index = before.index(current) + 1 if current in before else 0
+        next_id = next((key for key in before[index:] + before[:index] if key not in self._review_resolved), '')
+        if self._review_panel_open and next_id:
+            self.focusReviewItem(next_id)
+        else:
+            self.reviewFocusChanged.emit()
+
+    def _restore_review_focus(self, restored):
+        self.reviewChanged.emit()
+        if self._review_panel_open:
+            pending = [row['id'] for row in self._pending_reviews(filtered=True)]
+            restored_item = next((key for key in pending if key in restored), '')
+            if restored_item:
+                self.focusReviewItem(restored_item)
+            elif self._review_active not in pending:
+                self.stepReviewItem(1)
+
+    def _review_error(self, identity, error):
+        self._review_notice = tr(str(error))
+        self._remember_edit_issue(identity, error)
+        self.reviewFocusChanged.emit()
+
+    @staticmethod
+    def _deleted_review_notes(edits, notes):
+        return [row for row in edits if row.get('note_id') not in notes] + [
+            {'note_id': identity, 'deleted': True} for identity in sorted(notes)]
+
+    def _review_fix_edits(self, row):
+        project = self.project
+        editor, edits = project.score_editor, project.note_edits
+        action, identity = row['action'], row['note_id']
+        kind = action['type']
+        if kind == 'insert_note':
+            index = project.tracks[row['trackId']]['index']
+            step = next(part[2] for (track, _), part in editor.parts.items() if track == index)
+            start = round(editor.clock.to_position(row['start']) / step)
+            end = round(editor.clock.to_position(row['end']) / step)
+            return [*edits, {'op': 'insert', 'insert_id': row['insert_id'], 'track_index': index,
+                             'onset': start, 'duration': end - start, 'pitch': row['pitch'], 'lyric': row['lyric']}]
+        if identity not in project.notes:
+            raise ValueError('找不到对应的工程音符。')
+        if kind == 'set_pitch':
+            return editor.update(edits, identity, {'pitch': action['pitch']})
+        if kind == 'delete_note':
+            return self._deleted_review_notes(edits, {identity})
+        if kind == 'merge_next':
+            return plan_merge_notes(editor, identity, row['partner'], edits)
+        if project.note_patches.get(identity, {}).get('split'):
+            raise ValueError('请先撤销已有的音符拆分。')
+        target = editor.targets[identity]
+        onset = round((editor.clock.to_position(float(action['split_time'])) - target.offset) / target.step)
+        return editor.update(edits, identity, {'split': {'onset': onset, 'pitch': action['second_pitch']}})
+
+    @Slot(str, result=bool)
+    def applyReviewFix(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or self._editing_blocked or row['action'].get('type') not in _REVIEW_FIXES:
+            return False
+        self.setMode('single')
+        self.focusReviewItem(item_id)
+        try:
+            if not row['trackId']:
+                raise ValueError('找不到对应的工程声部。')
+            if reason := self._score_block():
+                raise ValueError(reason)
+            project = self.project.with_note_edits(normalize_edits(self._review_fix_edits(row)))
+            self._commit_review_score(project, [item_id], item_id)
+            return True
+        except (ValueError, KeyError, TypeError, OverflowError, StopIteration) as error:
+            notice = error if isinstance(error, ValueError) else '核对建议缺少有效的修正数据。'
+            self._review_error(row['note_id'], notice)
+            return False
+
+    def _commit_review_score(self, project, identities, current):
+        previous = self.project
+        same_geometry = previous.notes.keys() == project.notes.keys() and all(
+            (note['start'], note['end']) == (project.notes[key]['start'], project.notes[key]['end'])
+            for key, note in previous.notes.items())
+        rows = self._regions if same_geometry else project.rebase_regions(previous, self._regions)
+        self._record_edit()
+        self._selected_notes = tuple(identity for identity in self._selected_notes if identity in project.notes)
+        self._replace_edits(project, rows, '已修正核对项，可撤销。')
+        self._resolve_review(identities, current)
+
+    @Slot(str, str, result=bool)
+    def applyReviewLyric(self, item_id, text):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or row['category'] != 'lyric_suspect' or self._editing_blocked:
+            return False
+        self.setMode('single')
+        self.focusReviewItem(item_id)
+        before = self.project
+        if not self.editNoteLyric(row['note_id'], text):
+            self._review_notice = self.message
+            self.reviewFocusChanged.emit()
+            return False
+        if self.project is before:
+            self._record_edit()
+        self._resolve_review([item_id], item_id)
+        self.editStatusChanged.emit()
+        return True
+
+    @Slot(str)
+    def dismissReviewItem(self, item_id):
+        if item_id in self._review_items and item_id not in self._review_resolved and self._can_edit_regions():
+            self._record_edit()
+            self._resolve_review([item_id], item_id)
+            self.editStatusChanged.emit()
+
+    def _auto_review_ghosts(self):
+        return [row for row in self._pending_reviews() if row['tier'] == 'high' and row['category'] == 'ghost_note'
+                and row['action'].get('high_confidence') is True and row['note_id'] in self.project.notes]
+
+    @Slot(result=bool)
+    def cleanAllHighConfidenceGhosts(self):
+        ghosts = self._auto_review_ghosts()
+        if not ghosts or self._editing_blocked:
+            return False
+        self.setMode('single')
+        self.focusTrack(ghosts[0]['trackId'])
+        notes = {row['note_id'] for row in ghosts}
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            edits = normalize_edits(self._deleted_review_notes(self.project.note_edits, notes))
+            project = self.project.with_note_edits(edits)
+            self._commit_review_score(project, [row['id'] for row in ghosts], self._review_active)
+            return True
+        except ValueError as error:
+            self._review_error('', error)
+            return False
+
+    @Property(int, notify=editingIssuesChanged)
     def issueCount(self):
-        return len(self.editingIssues()['rows'])
+        return len(self.editingIssues()['rows']) + self.reviewProgress['remainingHigh']
 
     @Slot(result='QVariantMap')
     def editingIssues(self):
@@ -2210,6 +3180,7 @@ class QuickTuning(QObject):
     def _note_gesture(self, identity, action, seconds, pitch, horizontal):
         if self._score_tool != 'note':
             return None
+        self.deferInteractiveWork()
         note = self._editable_note(identity)
         if not note:
             return None
@@ -2270,33 +3241,58 @@ class QuickTuning(QObject):
 
     def _edit_state(self):
         return (self.project.note_edits, self.project.pitch_strokes, self._regions,
-                frozenset(self._muted_regions), self._expression_gestures)
+                frozenset(self._muted_regions), self._expression_gestures, self._review_resolved)
 
     def _record_edit(self):
         self._history.record(self._edit_state())
 
-    def _replace_edits(self, project, rows, notice):
+    def _replace_edits(self, project, rows, notice, *, muted=None, notify=True):
         changed_score = self.project.note_edits != project.note_edits
         changed_pitch = self.project.pitch_strokes != project.pitch_strokes
-        keep_style = changed_pitch and not changed_score and rows == self._regions
+        changed_regions = rows != self._regions or (muted is not None and muted != self._muted_regions)
+        keep_style = changed_pitch and not changed_score and not changed_regions
+        if muted is not None:
+            self._muted_regions = set(muted)
         self.project = project
         self._regions = rows
-        if self._selected_region not in {row['id'] for row in rows}:
+        if self._selected_region and self._region(self._selected_region) is None:
             self._selected_region = ''
         self._preset = None
         self._preset_review = None
         if changed_score:
-            span = min(self._span, max(1., project.maximum - project.minimum))
-            self._left, self._span = max(project.minimum, min(self._left, project.maximum - span)), span
+            self._edit_issue = None
+            viewport = self._left, self._span
+            maximum = max(project.maximum, self._review_end)
+            span = min(self._span, max(1., maximum - project.minimum))
+            self._left, self._span = max(project.minimum, min(self._left, maximum - span)), span
             self._matches = self.project.matches(self._query)
             self._lyric_match_index = -1
-            self._update_notes()
+            self._update_notes(schedule_curves=False)
             self.matchesChanged.emit()
+            self.editingIssuesChanged.emit()
+            self.reviewChanged.emit()
+            if viewport != (self._left, self._span):
+                self.viewportChanged.emit()
+                self.beatMarksChanged.emit()
         elif changed_pitch:
-            self.notesChanged.emit()
+            self.pitchCurvesChanged.emit()
         self.state, self.message = 'ready', tr(notice)
-        self.regionsChanged.emit()
-        self._dirty_draft(keep_style=keep_style)
+        if changed_regions:
+            self.regionsChanged.emit()
+        self._dirty_draft(keep_style=keep_style, schedule_curves=not keep_style, notify=False)
+        if changed_score:
+            self.parameterPlotChanged.emit()
+        if notify:
+            self._notify_edit(keep_style)
+        return keep_style
+
+    def _notify_edit(self, pitch_only):
+        if pitch_only:
+            self.editStatusChanged.emit()
+            if self._lyric_batch is not None:
+                self.lyricBatchChanged.emit()
+        else:
+            self.changed.emit()
 
     def _commit_regions(self, rows, notice):
         if rows == self._regions:
@@ -2454,29 +3450,42 @@ class QuickTuning(QObject):
         if not self._can_edit_regions():
             return
 
+        self.deferInteractiveWork()
+        restored = []
+        pitch_only = False
+
         def restore(state):
-            edits, strokes, rows, muted, gestures = state
+            nonlocal pitch_only
+            edits, strokes, rows, muted, gestures, resolved = state
             if (edits or strokes) and self._preset:
                 raise ValueError('请先解除预设绑定，再恢复改谱或手绘。')
             project = self.project.with_edits(edits, strokes)
+            restored_review = self._review_resolved - resolved
+            review_changed = self._review_resolved != resolved
+            self._review_resolved = resolved
+            if project is self.project and rows == self._regions and muted == self._muted_regions and gestures == self._expression_gestures:
+                if review_changed:
+                    self._restore_review_focus(restored_review)
+                return
             if self.project.note_edits != project.note_edits and self._selected_notes:
                 self._start, self._end = self._note_bounds(project, self._selected_notes)
             previous = {row['id']: row for row in self._regions}
-            restored = [row for row in rows if previous.get(row['id']) != row
-                        or (row['id'] in muted) != (row['id'] in self._muted_regions)]
-            self._muted_regions = set(muted)
+            restored.extend(row for row in rows if previous.get(row['id']) != row
+                            or (row['id'] in muted) != (row['id'] in self._muted_regions))
             self._expression_gestures = gestures
-            self._replace_edits(project, rows, notice)
+            pitch_only = self._replace_edits(project, rows, notice, muted=muted, notify=False)
+            if review_changed:
+                self._restore_review_focus(restored_review)
+
+        try:
+            if operation(self._edit_state(), restore):
+                self._notify_edit(pitch_only)
             if restored:
                 region = next((row for row in restored if row['track_id'] == self._active), restored[0])
                 self.focusTrack(region['track_id'])
                 first = region['recipe']['start']
                 if not self._left <= first <= self._left + self._span:
                     self.setViewport(first - self._span * .15, self._span)
-
-        try:
-            if operation(self._edit_state(), restore):
-                self.changed.emit()
         except ValueError as error:
             self._error(error)
 
@@ -2775,7 +3784,8 @@ class QuickTuning(QObject):
         if mode == 'preserve':
             return
         self.project.validate_source({'expression_mode': mode, **{
-            'reference_' + name: True for name in payload.get('reference_controls', [])}}, self._indices(segments=True))
+            'reference_' + name: True for name in payload.get('reference_controls', [])}},
+            self._indices(segments=True))
         if self._regions or self.project.has_score_changes:
             raise ValueError('此预设包含参数来源。请在没有逐轨片段的工程上绑定。')
 
@@ -2940,6 +3950,9 @@ class QuickTuning(QObject):
     def close(self):
         self._closed = True
         self._pending_load = None
+        self.stopReviewAudio()
+        self._review_audio_worker.close()
+        self._review_preview.cleanup()
         if self._flush_draft():
             self._clear_recovery_marker(self._owned_recovery_marker)
         self._autosave.cancel()
@@ -2952,6 +3965,15 @@ class QuickTuning(QObject):
             self._reference_worker.close()
         if '_style_board' in self.__dict__:
             self.__dict__['_style_board'].close()
+
+
+def _view_brush(brush):
+    brush = dict(brush)
+    recipe = brush.pop('style_recipe')
+    if recipe is not None:
+        brush['recipeName'] = recipe['document']['metadata']['name']
+        brush['recipeHasPitch'] = recipe_has_pitch(recipe)
+    return brush
 
 
 def build_view(
@@ -3029,11 +4051,6 @@ def build_view(
     reference_controls = project_obj.reference_controls(source_indices) if project_obj else ()
     usable = usable and not source_reasons.get(expr_mode)
     fmt = project.get('format', 'svp')
-    brush = dict(style_brush)
-    recipe = brush.pop('style_recipe')
-    if recipe is not None:
-        brush['recipeName'] = recipe['document']['metadata']['name']
-        brush['recipeHasPitch'] = recipe_has_pitch(recipe)
     return {
         'source': display_source or project.get('path', ''),
         'title': Path(display_source or project.get('path', '')).stem if project else '',
@@ -3067,7 +4084,7 @@ def build_view(
         'noteEditCount': note_count,
         'selectedRegion': selected_region,
         'selectedRegionInfo': dict(selected_region_info or {}),
-        'styleBrush': brush,
+        'styleBrush': _view_brush(style_brush),
         'supportsTension': fmt in ('svp', 'vpr', 'vsqx', 'acep'),
         'supportsBreathiness': fmt in ('svp', 'vpr', 'vsqx', 'acep'),
         'selectedNote': selected_note_view,

@@ -12,6 +12,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
+from vwa.analysis import vocal_analyzer
 from vwa.tuning.vocal_expression import analyze, apply_svp, energy_frames, settings, simplify, TempoMap, SV_QUARTER
 
 
@@ -41,7 +42,29 @@ for tempos in ([], [{'position': 1, 'bpm': 120}], [{'position': 0, 'bpm': 0}],
                [{'position': 0, 'bpm': 120}, {'position': 0, 'bpm': 60}]):
     raises(ValueError, TempoMap, tempos)
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-') as folder:
+phone_times = np.arange(160) * .01
+vowels_db = np.where(phone_times < .75, -29., -20.)
+bursty_db = vowels_db.copy()
+bursty_db[11:91] = -4.
+burst = [{'start': .10, 'end': .92, 'phone': 's', 'kind': 'unvoiced_consonant'}]
+phoneme_meta = {'hop_seconds': .01, 'duration_seconds': 1.6}
+with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames',
+           return_value=(phone_times, bursty_db, phoneme_meta)):
+    untreated = analyze('unused.wav', [(0., 1.6)])
+    treated = analyze('unused.wav', [(0., 1.6)], phonemes=burst)
+assert untreated['baseline_db'] > -20.
+assert treated['baseline_db'] == -20. and value_at(treated, .5) == 0.
+assert treated['phoneme_purification'] == {'applied': True, 'unvoiced_seconds': .80, 'consonant_count': 1}
+
+short_burst = [{'start': .48, 'end': .58, 'phone': 'f'}]
+bursty_db = vowels_db.copy()
+bursty_db[49:57] = -4.
+with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames',
+           return_value=(phone_times, bursty_db, phoneme_meta)):
+    bridged = analyze('unused.wav', [(0., 1.6)], phonemes=short_burst)
+assert abs(value_at(bridged, .53) - value_at(bridged, .45)) < .001
+
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-', ignore_cleanup_errors=True) as folder:
     job = Path(folder)
     rate = 44100
     times = np.arange(rate * 12) / rate
@@ -92,7 +115,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     sf.write(silent, np.zeros(rate), rate)
     assert analyze(silent, [(0, 1)])['reason'] == 'insufficient_signal'
     assert analyze(silent, [(2, 3)])['reason'] == 'notes_outside_audio'
-    with patch('vwa.tuning.vocal_expression.energy_frames', side_effect=AssertionError('Disabled analysis ran')):
+    with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames', side_effect=AssertionError('Disabled analysis ran')):
         assert analyze(source, [])['reason'] == 'no_notes'
         assert analyze(source, intervals, 0)['reason'] == 'zero_strength'
     invalid = job / 'invalid.wav'
@@ -104,6 +127,63 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
     reduced = np.asarray(simplify(dense))
     error = abs(np.asarray(dense)[:, 1] - np.interp(np.asarray(dense)[:, 0], reduced[:, 0], reduced[:, 1]))
     assert error.max() <= .120001 and len(reduced) < len(dense) / 10
+
+    # The two BS.1770 stages agree with the published 48 kHz coefficients.
+    np.testing.assert_allclose(vocal_analyzer._k_weighting(48000), [
+        [1.53512485958697, -2.69169618940638, 1.19839281085285, 1., -1.69065929318241, .73248077421585],
+        [1., -2., 1., 1., -1.99004745483398, .99007225036621],
+    ], atol=1e-13, rtol=0.)
+    acoustic_time = np.arange(3 * rate) / rate
+    presence = np.sin(2 * np.pi * 2800 * acoustic_time)
+    amplitude = np.clip((acoustic_time - .9) / .55, 0, 1) * np.clip((2.11 - acoustic_time) / .24, 0, 1)
+    dry_signal = .16 * presence * amplitude * (acoustic_time >= .955)
+    rumble = .04 * np.sin(2 * np.pi * 40 * acoustic_time)
+    for name, pcm in [('presence', .04 * presence), ('rumble', rumble), ('dry', dry_signal),
+                      ('dry-with-rumble', dry_signal + rumble)]:
+        sf.write(job / (name + '.wav'), pcm, rate, subtype='FLOAT')
+    _, high_db, meta = vocal_analyzer.perceptual_loudness_frames(job / 'presence.wav')
+    _, low_db, _ = vocal_analyzer.perceptual_loudness_frames(job / 'rumble.wav')
+    assert meta['hop_seconds'] == .01 and meta['window_seconds'] == .03
+    assert np.median(high_db[50:250] - low_db[50:250]) > 9.
+    dry_report = analyze(job / 'dry.wav', [(1., 2.)], preserve_samples=True)
+    rumble_report = analyze(job / 'dry-with-rumble.wav', [(1., 2.)])
+    assert value_at(rumble_report, 1.6) - value_at(rumble_report, 1.15) > 4.
+    assert abs(value_at(rumble_report, 1.6) - value_at(dry_report, 1.6)) < .5
+    assert dry_report['boundary_extension_seconds'] >= .10
+    assert abs(value_at(dry_report, .98)) > .2 and abs(value_at(dry_report, 2.07)) > .2
+    assert value_at(dry_report, .95) == value_at(dry_report, 2.12) == 0.
+
+    # Adjacent written notes bound the tails even if only one note is audible.
+    dense_time, levels, meta = vocal_analyzer.perceptual_loudness_frames(job / 'dry.wav')
+    scored = [(1., 2.), (2.06, 2.12)]
+    _, support, anchors = vocal_analyzer.expression_boundaries(dense_time, levels, scored, -85., .01,
+                                                                accepted=scored[:1])
+    assert not support[dense_time >= 2.03].any()
+    assert any(abs(edge - 2.03) < 1e-9 for edge in anchors)
+    rebound = np.full(len(dense_time), -20.)
+    rebound[(dense_time >= 2.) & (dense_time < 2.04)] = -34.
+    _, support, _ = vocal_analyzer.expression_boundaries(dense_time, rebound, scored[:1], -85., .01)
+    assert support[np.argmin(abs(dense_time - 2.01))] > 0.
+    assert not support[dense_time >= 2.04].any()
+
+    # The side channel supplies a late diffuse noise floor for feature extraction.
+    from scipy.signal import fftconvolve
+    rng = np.random.default_rng(463)
+    decay_time = np.arange(rate // 3) / rate
+    decay = .025 * np.exp(-10 * decay_time) * (decay_time > .035)
+    reverb = [fftconvolve(dry_signal, decay * rng.normal(size=len(decay)))[:len(dry_signal)] for _ in range(2)]
+    wet_pcm = np.column_stack([dry_signal + channel for channel in reverb])
+    wet_path = job / 'wet.wav'
+    sf.write(wet_path, wet_pcm, rate, subtype='FLOAT')
+    original_wet = wet_path.read_bytes()
+    wet_time, wet_db, wet_meta = vocal_analyzer.perceptual_loudness_frames(wet_path)
+    with patch.object(vocal_analyzer, 'expression_signal', return_value=(wet_pcm, wet_meta['side_mid_db'], False)):
+        _, bypassed_db, _ = vocal_analyzer.perceptual_loudness_frames(wet_path)
+    tail = (wet_time > 2.15) & (wet_time < 2.23)
+    assert wet_meta['side_mid_db'] > -14. and wet_meta['dereverb_bypass_applied']
+    assert np.median(bypassed_db[tail] - wet_db[tail]) > 5.
+    assert not dry_report['dereverb_bypass_applied']
+    assert wet_path.read_bytes() == original_wet
 
     # A group offset and a tempo change must still sample the original audio at
     # its absolute timestamps, while writing group-local control positions.
@@ -248,6 +328,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-')
         remapped = export_job(job, request)
     output = next(item for item in remapped['projects']['outputs'] if item['file'].endswith('.svp'))
     assert output['reference_dynamics']['tracks'][0]['timbre']['cache_hit']
+    aligned = [{'start': 1.5, 'end': 1.6, 'phone': 'sh', 'kind': 'unvoiced_consonant'}]
+    (midi / 'report.json').write_text(json.dumps({'aligned_phonemes': aligned}), encoding='utf-8')
+    assert not outputs_intact(job, request)
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Alignment reran WORLD')):
+        purified = export_job(job, request)
+    output = next(item for item in purified['projects']['outputs'] if item['file'].endswith('.svp'))
+    timbre_receipt = output['reference_dynamics']['tracks'][0]['timbre']
+    assert timbre_receipt['cache_hit'] and timbre_receipt['phoneme_purification']['applied']
     request['reference_tension'] = False
     export_job(job, request)
     reset = json.loads((job / 'exports/voices.svp').read_bytes().removesuffix(b'\x00'))

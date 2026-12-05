@@ -17,6 +17,9 @@ from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_MODEL, R
 
 BLOCK = 4 * 1024**2
 SEPARATION_NOTICE = 'models/来源说明.md'
+WORLD_RUNTIME_PREFIX = 'dependencies/vocal2midi/python/Lib/site-packages/'
+WORLD_RUNTIME_FILES = frozenset(row['file'] for row in json.loads(
+    (ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['expression']['files'])
 MODEL_GROUPS = {
     'separation': ('dependencies/models/', 'models/'),
     'japanese': ('dependencies/vocal2midi/' + ROMAJI_MODEL + '/',),
@@ -62,6 +65,13 @@ def checked_path(root, name):
     if not path.is_relative_to(root) or set(Path(name).parts) & FORBIDDEN:
         raise ValueError('Private or escaping release path: ' + name)
     return Path(native_path(path))
+
+def runtime_input_name(runtime, name):
+    if name in WORLD_RUNTIME_FILES and not checked_path(runtime, name).is_file():
+        relative = name.removeprefix(WORLD_RUNTIME_PREFIX)
+        return 'dependencies/optional/vocal-expression/current/packages/' + relative
+    return name
+
 
 def package_sources():
     entries = json.loads(inventory_path('portable-files.json').read_text(encoding='utf-8'))['entries']
@@ -177,7 +187,7 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
     for name in sorted(set(sources) | set(dependencies) | set(qt)):
         path = qt[name] if name in qt else checked_path(ROOT, sources.get(name, name))
         if name not in qt and not path.is_file():
-            path = checked_path(runtime, name)
+            path = checked_path(runtime, runtime_input_name(runtime, name))
         if not path.is_file():
             raise FileNotFoundError(name)
         entries.append({'file': name, 'source': sources.get(name, name), 'bytes': path.stat().st_size})
@@ -315,7 +325,7 @@ def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LA
     for name in names:
         path = qt[name] if name in qt else checked_path(ROOT, source_names.get(name, name))
         if not path.is_file():
-            path = checked_path(runtime, name)
+            path = checked_path(runtime, runtime_input_name(runtime, name))
         if not path.is_file():
             raise FileNotFoundError(name)
         sources.append((name, path))

@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 T.ToolTip {
     id: tip
     objectName: "workspaceToolTip"
+    readonly property var tokens: visible && parent ? parent.Window.window?.tokens : null
     x: parent ? (parent.width - width) / 2 : 0
     y: -height - 5
     margins: 8
@@ -19,12 +20,13 @@ T.ToolTip {
         text: tip.text
         font: tip.font
         textFormat: Text.PlainText
-        color: tip.palette.toolTipText
+        color: tip.tokens?.text ?? tip.palette.toolTipText
         wrapMode: Text.WrapAnywhere
     }
     background: Rectangle {
         radius: 6
-        color: tip.palette.toolTipBase
+        color: tip.tokens ? (tip.tokens.dark ? tip.tokens.bgRaised : tip.tokens.bgSurface)
+                          : tip.palette.toolTipBase
         border.color: color.hslLightness < 0.5 ? "#3a3f54" : "#d4d8e3"
     }
 }

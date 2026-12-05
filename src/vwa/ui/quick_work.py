@@ -25,6 +25,61 @@ def prepared_import_identity(plan):
     return project, files, stamps
 
 
+class DeferredPreferenceWrites:
+    """Coalesce preference edits and serialize writes outside the event loop."""
+
+    def __init__(self, parent, save, report_error, *, delay_ms=250):
+        self._save = save
+        self._report_error = report_error
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='vwa-preferences')
+        self._timer = QTimer(parent)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(delay_ms)
+        self._timer.timeout.connect(self._write)
+        self._pending = {}
+        self._in_flight = None
+
+    def schedule(self, changes):
+        self._pending.update(changes)
+        self._timer.start()
+
+    def _collect(self):
+        if self._in_flight is not None:
+            future, changes = self._in_flight
+            self._in_flight = None
+            try:
+                future.result()
+            except (OSError, ValueError, TypeError) as error:
+                self._pending = {**changes, **self._pending}
+                self._report_error(error)
+                return False
+        return True
+
+    def _submit(self):
+        if self._pending:
+            changes, self._pending = self._pending, {}
+            self._in_flight = self._executor.submit(self._save, changes), changes
+
+    def _write(self):
+        if self._in_flight is not None and not self._in_flight[0].done():
+            self._timer.start()
+            return
+        if self._collect():
+            self._submit()
+            if self._in_flight is not None:
+                self._timer.start()
+
+    def flush(self):
+        self._timer.stop()
+        self._collect()
+        self._submit()
+        return self._collect()
+
+    def close(self):
+        self.flush()
+        self._executor.shutdown()
+
+
 @dataclass
 class _Job:
     kind: str
@@ -77,7 +132,7 @@ class WorkerLane(QObject):
     changed = Signal()
     activityChanged = Signal()
 
-    def __init__(self, parent, name, *, journal=None, namespace=''):
+    def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=42):
         super().__init__(parent)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
         self._lock = Lock()
@@ -87,7 +142,7 @@ class WorkerLane(QObject):
         self._journal = journal
         self._namespace = namespace
         self._timer = QTimer(self)
-        self._timer.setInterval(42)
+        self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self._tick)
 
     @property

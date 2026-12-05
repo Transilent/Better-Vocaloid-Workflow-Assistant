@@ -5,10 +5,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from vwa.tuning.tuning_expression_helpers import finalize_expression,finalize_svp,density_settings
-from vwa.tuning.vocal_expression import TempoMap,SV_QUARTER
+from vwa.tuning.vocal_expression import TempoMap,SV_QUARTER,apply_project
 from vwa.preparation.workflow import validate_options,export_preferences,request_options
 
 
@@ -44,7 +45,7 @@ class DensityTests(unittest.TestCase):
 
     def test_original_serialized_bytes_and_idempotence(self):
         obj=self.project()
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             path=Path(temp)/'test.svp';raw=json.dumps(obj).encode()+b'\0';path.write_bytes(raw)
             self.assertFalse(finalize_svp(path,mode='original')['changed'])
             self.assertEqual(path.read_bytes(),raw)
@@ -73,7 +74,7 @@ class DensityTests(unittest.TestCase):
 
     def test_only_svp_signature_depends_on_setting(self):
         from vwa.formats.project_exports import project_signatures
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             root=Path(temp)
             for voice in ('lead','backing'):
                 p=root/'midi'/voice/(voice+'.ustx');p.parent.mkdir(parents=True);p.write_text('test')
@@ -122,6 +123,37 @@ class DensityTests(unittest.TestCase):
         before=copy.deepcopy(obj)
         self.assertEqual(finalize_expression(obj,mode='original')['status'],'preserved_original')
         self.assertEqual(obj,before)
+
+    def test_coupled_loudness_and_boundary_samples_reach_group_local_curve(self):
+        obj = self.project()
+        obj['tracks'][0]['name'] = 'Lead'
+        clock = TempoMap(obj['time']['tempo'])
+        offset = obj['tracks'][0]['mainRef']['blickOffset']
+        start = clock.to_seconds(offset)
+        end = clock.to_seconds(offset + 2 * SV_QUARTER)
+        times = [round(t, 6) for t in (start - .05, start - .025, start + .2, end - .2, end + .05, end + .12)]
+        measurements = [[t, v] for t, v in zip(times, [0., -.5, 2., -2., -.5, 0.])]
+        dynamics = {'status': 'applied', 'points': measurements, 'gain_min_db': -2., 'gain_max_db': 2.}
+        timbre = {'parameters': {
+            'tension': {'status': 'applied', 'points': [[t, v] for t, v in zip(times, [0., 0., .8, 0., 0., 0.])]},
+            'breathiness': {'status': 'applied', 'points': [[t, v] for t, v in zip(times, [0., 0., 0., .7, 0., 0.])]},
+        }}
+        with (patch('vwa.tuning.vocal_expression.analyze', return_value=dynamics),
+              patch('vwa.tuning.vocal_timbre.analyze', return_value=timbre)):
+            output, report = apply_project(obj, [{'voice': 'lead', 'path': 'synthetic'}], strength=.6,
+                                           timbre=('tension', 'breathiness'))
+        result = report['tracks'][0]
+        self.assertEqual(result['coupling_compensation'],
+                         {'applied': True, 'sample_count': 2, 'min_db': -.9, 'max_db': .6})
+        loudness = output['tracks'][0]['mainGroup']['parameters']['loudness']['points']
+        positions = loudness[::2]
+        self.assertLess(positions[0], 0)
+        self.assertGreater(positions[-1], 2 * SV_QUARTER)
+        expected = [0., -.5, 1.1, -1.4, -.5, 0.]
+        np.testing.assert_allclose(np.interp([clock.to_position(t) - offset for t in times],
+                                             positions, loudness[1::2]), expected, atol=1e-10)
+        self.assertLessEqual(report['expression_density']['tracks'][0]['controls']['loudness']['max_changing_gap_ms'],
+                             5.00001)
 
 
 if __name__=='__main__':unittest.main()

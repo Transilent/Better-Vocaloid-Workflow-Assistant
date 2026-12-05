@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix='component-recovery-', dir=APP / 'work')
                 world.load()
                 raise AssertionError('Corrupt WORLD payload was accepted')
             except FileNotFoundError as error:
-                assert '重新安装' in str(error)
+                assert str(error) == world.REPAIR_GUIDANCE
         passed.append('world-same-size-corruption')
 
         assert world.install(root=world_root)['ready']

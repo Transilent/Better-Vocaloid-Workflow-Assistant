@@ -8,11 +8,9 @@ from pathlib import Path
 import sys
 import uuid
 
-from vwa import APP_ROOT as ROOT
-
-
 import numpy as np
 
+from vwa.analysis import vocal_analyzer
 from vwa.app.common import file_hash, native_path
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES
 from vwa.tuning.preset_documents import (CONTRACTS, STYLE_PITCH_CAPABILITY, STYLE_PITCH_CONTRACT, STYLE_PITCH_MAX_CENTS,
@@ -37,6 +35,10 @@ MAX_REFERENCE_NOTES = 128
 MIN_DYNAMICS_SECONDS = .12
 MIN_PAIRED_PITCH_COVERAGE = .40
 PAIRED_PITCH_TOLERANCE = 1.8  # semitones
+TIMBRE_CHANNELS = tuple(name for name in STYLE_CONTROL_NAMES if name != 'loudness')
+TIMBRE_BOUNDS = {'tension': (-.35, .35), 'breathiness': (-.30, .30), 'voicing': (-.18, 0.)}
+TIMBRE_RESOLUTION = {'tension': .008, 'breathiness': .008, 'voicing': .003}
+TIMBRE_PHASES = np.clip(PHASES, .05, .95)
 REFERENCE_POSITIONS = ('onset', 'release', 'repeated', 'rising', 'falling', 'sustain')
 REFERENCE_CONNECTION_SECONDS = .10
 _DYNAMICS = {'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
@@ -61,7 +63,7 @@ class ReferenceNote:
         return self.start, self.end, self.key, self.lyric
 
 
-def _score(path, track_index=None, *, snapshot=None):
+def _score(path, track_index=None, *, snapshot=None, allow_empty=False):
     from vwa.tuning.tuning_workflow import read_source, score_layout
 
     if snapshot is None:
@@ -69,7 +71,7 @@ def _score(path, track_index=None, *, snapshot=None):
     elif snapshot.path != Path(path).resolve():
         raise ValueError('参考工程已变化，请重新载入。')
     score, layout = score_layout(snapshot.data, snapshot.format)
-    tracks = [track for track in layout.tracks if track.instrumental is False and track.note_count]
+    tracks = [track for track in layout.tracks if track.instrumental is False and (track.note_count or allow_empty)]
     if not tracks:
         raise ValueError('参考工程中没有可读取的演唱轨。')
     index = tracks[0].index if track_index is None else track_index
@@ -78,7 +80,7 @@ def _score(path, track_index=None, *, snapshot=None):
     return snapshot, score, layout, tracks, index
 
 
-def _notes(layout, index):
+def _notes(layout, index, *, ordered=True):
     from vwa.tuning.tuning_pitch_layer import _singing_lyric
 
     notes = []
@@ -91,12 +93,17 @@ def _notes(layout, index):
             lyric = note.data.get('lyrics', '')
             attr = note.data.get('attributes')
             singing = (isinstance(lyric, str) and _singing_lyric(lyric)
-                       and note.data.get('musicalType') != 'rap'
+                       and str(note.data.get('musicalType', '')).casefold() != 'rap'
+                       and note.data.get('muted') is not True
                        and not (isinstance(attr, dict) and attr.get('muted') is True))
             start, end = (layout.clock.to_seconds(tick) for tick in (note.start, note.end))
             if start < end:
                 notes.append((ReferenceNote(part, note.index, start, end, int(key), lyric), singing))
-    return sorted(notes, key=lambda pair: (pair[0].start, pair[0].end))
+    return _ordered_rows(notes) if ordered else notes
+
+
+def _ordered_rows(rows):
+    return sorted(rows, key=lambda pair: (pair[0].start, pair[0].end))
 
 
 def inspect_reference(path):
@@ -116,12 +123,7 @@ def inspect_reference(path):
     return {'path': str(snapshot.path), 'sha256': snapshot.sha256, 'format': snapshot.format, 'tracks': choices}
 
 
-def _selection(rows, span):
-    if not rows:
-        raise ValueError('参考轨道没有可分析的音符。')
-    start, end = time_range_settings(span or (rows[0][0].start, max(note.end for note, _ in rows)))
-    if end - start > MAX_REFERENCE_SECONDS:
-        raise ValueError('请选择不超过 120 秒的参考唱段。')
+def _eligible_notes(rows, span=None):
     overlaps = set()
     farthest = -1
     for i, (note, _) in enumerate(rows):
@@ -131,23 +133,216 @@ def _selection(rows, span):
             farthest = i
     notes, excluded = [], {'overlap': 0, 'short': 0, 'non_vocal': 0, 'cut': 0}
     for i, (note, singing) in enumerate(rows):
-        if note.end <= start + 1e-7 or note.start >= end - 1e-7:
-            continue
-        if note.start < start - .00051 or note.end > end + .00051:
-            excluded['cut'] += 1
-        elif not singing:
+        if span is not None:
+            start, end = span
+            if note.end <= start + 1e-7 or note.start >= end - 1e-7:
+                continue
+            if note.start < start - .00051 or note.end > end + .00051:
+                excluded['cut'] += 1
+                continue
+        if not singing:
             excluded['non_vocal'] += 1
         elif i in overlaps:
             excluded['overlap'] += 1
-        elif note.duration < MIN_DYNAMICS_SECONDS:
+        elif note.duration < MIN_DYNAMICS_SECONDS - 1e-9:
             excluded['short'] += 1
         else:
             notes.append(note)
+    return notes, excluded
+
+
+def _selection(rows, span):
+    if not rows:
+        raise ValueError('参考轨道没有可分析的音符。')
+    start, end = time_range_settings(span or (rows[0][0].start, max(note.end for note, _ in rows)))
+    if end - start > MAX_REFERENCE_SECONDS:
+        raise ValueError('请选择不超过 120 秒的参考唱段。')
+    notes, excluded = _eligible_notes(rows, (start, end))
     if not notes:
         raise ValueError('请选中至少一个完整、非重叠的演唱音符。')
     if len(notes) > MAX_REFERENCE_NOTES:
         raise ValueError('参考唱段最多分析 128 个音符，请缩小范围。')
     return notes, excluded
+
+
+def _phrases(notes):
+    phrases = []
+    for note in notes:
+        if not phrases or note.start - phrases[-1][-1].end > PHRASE_GAP + 1e-9:
+            phrases.append([])
+        phrases[-1].append(note)
+    return phrases
+
+
+def _reference_loudness(path, cancel):
+    times, db, metadata = vocal_analyzer.perceptual_loudness_frames(path, cancel)
+    # Very short inputs can return fewer frames than the style analysis can use.
+    # Keep their finite frames so the usual note-coverage check can reject them.
+    valid = np.isfinite(times) & np.isfinite(db)
+    return times[valid], db[valid], metadata
+
+
+def _pitch_track(path, window, cancel, progress, pitch_result=None):
+    if pitch_result is None:
+        step, midi = _dry_pitch(path, window, cancel, progress)
+        return window[0] + np.arange(len(midi)) * step, midi
+    midi = np.asarray(pitch_result.midi_pitch, dtype=float)
+    voiced = np.asarray(pitch_result.voiced_mask, dtype=bool)
+    return np.arange(len(midi)) * pitch_result.time_step_seconds, np.where(voiced, midi, np.nan)
+
+
+def _reference_timbre(path, notes, offset, cache, cancel):
+    from vwa.tuning.vocal_timbre import cached_features
+
+    # Preparation keys WORLD features on the complete score in project order.
+    # Score filtering and span selection happen after the cache lookup.
+    geometry = [(note.start - offset, note.end - offset, note.key) for note in notes]
+    try:
+        return cached_features(path, geometry, cache, cancel)
+    except InterruptedError:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None, {}
+
+
+def _robust_range(values):
+    if len(values) < 4:
+        return 0.
+    low, high = np.percentile(values, (10, 90), axis=0)
+    return high - low
+
+
+def _span_metrics(notes, offset, loudness, pitch_track, timbre, cancel):
+    times, db, _ = loudness
+    grid, midi = pitch_track
+    active, agreement, richness = [], [], []
+    intervals = [(note.start - offset, note.end - offset) for note in notes]
+    levels = [db[a:b] for a, b in np.searchsorted(times, intervals)]
+    note_levels = np.concatenate(levels)
+    gate = max(-85., float(np.percentile(note_levels, 90)) - 30.) if len(note_levels) else -85.
+    for note, interval, level in zip(notes, intervals, levels):
+        cancel()
+        a, b = np.searchsorted(grid, interval)
+        values = midi[a:b] - note.key
+        matched = np.isfinite(values) & (abs(values) <= PAIRED_PITCH_TOLERANCE)
+        active.append(float(np.mean(level > gate)) if len(level) else 0.)
+        agreement.append(float(np.mean(matched)) if len(values) else 0.)
+        dynamics = _robust_range(level[level > gate]) / 8.
+        inflection = _robust_range(values[matched]) / .6
+        excursions = [dynamics, inflection]
+        if timbre is not None:
+            a, b = np.searchsorted(timbre[:, 0], interval)
+            frames = timbre[a:b]
+            variation = _robust_range(frames[frames[:, 6] > 0, 1:4])
+            excursions.append(float(np.mean(np.clip(np.divide(variation, [8., 12., .22]), 0., 1.))))
+        richness.append(float(np.mean(np.clip(excursions, 0., 1.))))
+    return np.column_stack((active, agreement, richness))
+
+
+def _core_windows(phrases, target):
+    """Yield complete phrase windows, then note windows for oversized phrases."""
+    notes = [note for phrase in phrases for note in phrase]
+    ends = np.cumsum([0, *(len(phrase) for phrase in phrases)])
+    minimum, maximum = target
+    complete = False
+    for i, left in enumerate(ends[:-1]):
+        for right in ends[i + 1:]:
+            seconds = notes[right - 1].end - notes[left].start
+            if right - left > MAX_REFERENCE_NOTES or seconds > MAX_REFERENCE_SECONDS:
+                break
+            if minimum <= seconds <= maximum:
+                complete = True
+            yield left, right, False
+            if seconds >= maximum:
+                break
+    if complete:
+        return
+    for first, last in zip(ends, ends[1:]):
+        if last - first <= MAX_REFERENCE_NOTES and notes[last - 1].end - notes[first].start <= maximum:
+            continue
+        for left in range(first, last):
+            right = left + 1
+            while right <= min(last, left + MAX_REFERENCE_NOTES):
+                seconds = notes[right - 1].end - notes[left].start
+                if seconds > min(maximum, MAX_REFERENCE_SECONDS):
+                    break
+                yield left, right, left != first or right != last
+                right += 1
+
+
+def _core_span(notes, *, offset, target, loudness, pitch_track, timbre, cancel):
+    _, _, metadata = loudness
+    wetness = float(metadata['side_mid_db'])
+    result = {'span': None, 'method': 'auto_core_span', 'note_count': 0, 'phrase_count': 0,
+              'quality_tier': 'low', 'source_purity': 'unverified', 'wetness_db': wetness,
+              'dereverb_bypass_applied': bool(metadata.get('dereverb_bypass_applied')),
+              'warnings': ['wet_vocal'] if wetness > -14. else []}
+    notes = [n for n in notes if n.start - offset >= -.001
+             and n.end - offset <= metadata['duration_seconds'] + .001 and n.duration <= MAX_REFERENCE_SECONDS]
+    if not notes:
+        result['warnings'].append('no_eligible_notes')
+        return result
+
+    phrases = _phrases(notes)
+    metrics = _span_metrics(notes, offset, loudness, pitch_track, timbre, cancel)
+    lengths = np.asarray([note.duration for note in notes])
+    prefix = np.vstack((np.zeros(4), np.cumsum(np.column_stack((lengths, metrics * lengths[:, None])), axis=0)))
+    minimum, maximum = target
+    full = len(notes) <= MAX_REFERENCE_NOTES and notes[-1].end - notes[0].start <= maximum
+    windows = [(0, len(notes), False)] if full else _core_windows(phrases, target)
+    best = None
+    for left, right, split in windows:
+        cancel()
+        start, end = notes[left].start, notes[right - 1].end
+        seconds = end - start
+        total, activity, match, richness = prefix[right] - prefix[left]
+        continuity = min(1., activity / seconds)
+        pitch_agreement, richness = match / total, richness / total
+        score = .30 * continuity + .35 * pitch_agreement + .35 * richness
+        # Prefer the requested duration and intact phrases. Scale the fallback
+        # score by how closely the window meets the duration target.
+        in_range = minimum <= seconds <= maximum
+        duration_factor = min(1., seconds / minimum, maximum / seconds)
+        rank = (in_range, not split, score * duration_factor, seconds, -start)
+        if best is None or rank > best:
+            best = rank
+            quality = 'high' if pitch_agreement >= .75 and continuity >= .55 and right - left >= 4 else (
+                'medium' if pitch_agreement >= .45 and continuity >= .25 else 'low')
+            result.update(span=[start, end], note_count=int(right - left),
+                          phrase_count=len(_phrases(notes[left:right])), quality_tier=quality,
+                          score=round(float(score), 3), continuity=round(float(continuity), 3),
+                          pitch_agreement=round(float(pitch_agreement), 3), richness=round(float(richness), 3))
+    if full:
+        result['method'] = 'full_short_clip'
+    if best is None:
+        result['warnings'].append('no_eligible_notes')
+    else:
+        if not best[1]:
+            result['warnings'].append('phrase_split')
+        if result['pitch_agreement'] < .55:
+            result['warnings'].append('low_pitch_agreement')
+    return result
+
+
+def select_core_span(rows, audio_path, *, offset=0.0, pitch_result=None, target_seconds=(30.0, 60.0),
+                     cancel=lambda: None, progress=lambda _s: None):
+    """Choose a representative span from (ReferenceNote, singing) score rows."""
+    if not math.isfinite(offset):
+        raise ValueError('The audio offset must be finite.')
+    minimum, maximum = time_range_settings(target_seconds)
+    if not 0 < minimum <= min(maximum, MAX_REFERENCE_SECONDS):
+        raise ValueError('Invalid core span duration.')
+    rows = _ordered_rows(rows)
+    notes, _ = _eligible_notes(rows)
+    progress('正在核对干声的音符覆盖…')
+    loudness = _reference_loudness(audio_path, cancel)
+    duration = loudness[2]['duration_seconds']
+    pitch = _pitch_track(audio_path, (0., duration), cancel, progress, pitch_result) if notes else ([], [])
+    needs_ranking = notes and (len(notes) > MAX_REFERENCE_NOTES or notes[-1].end - notes[0].start > maximum)
+    timbre, _ = (_reference_timbre(audio_path, [note for note, _ in rows], offset, None, cancel)
+                 if needs_ranking else (None, {}))
+    return _core_span(notes, offset=offset, target=(minimum, min(maximum, MAX_REFERENCE_SECONDS)),
+                      loudness=loudness, pitch_track=pitch, timbre=timbre, cancel=cancel)
 
 
 def _note_positions(rows, notes):
@@ -363,10 +558,15 @@ def _position_summary(positions, notes, loudness, localized):
     return rows
 
 
+class _ReferenceCoverageError(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def _dry_measurements(path, notes, offset, pitch, positions, localized, *, automatic=False, review_only=False, cancel, progress,
-                      pitch_contours=None, vibrato_samples=None):
+                      pitch_contours=None, vibrato_samples=None, loudness_frames=None, pitch_track=None):
     import soundfile as sf
-    from vwa.tuning.vocal_expression import energy_frames
 
     if type(offset) not in (int, float) or not math.isfinite(offset):
         raise ValueError('请输入干声 0 秒对应的工程时间。')
@@ -379,13 +579,13 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, autom
     timing = ReferenceTiming(offset, 'global_rms' if automatic else 'fixed')
     padding = .12 + ALIGNMENT_RADIUS if refine else .12
     window = max(0., start - padding), min(duration, end + padding)
-    times, db = np.empty(0), np.empty(0)
+    times, db, metadata = loudness_frames if loudness_frames is not None else _reference_loudness(path, cancel)
+    active_window = (times >= window[0]) & (times < window[1])
+    times, db = times[active_window], db[active_window]
     if window[0] < window[1]:
         progress('正在核对干声的音符覆盖…')
-        times, db, _ = energy_frames(path, cancel, window=window)
         if refine:
-            step, midi = _dry_pitch(path, window, cancel, progress)
-            grid = window[0] + np.arange(len(midi)) * step
+            grid, midi = pitch_track if pitch_track is not None else _pitch_track(path, window, cancel, progress)
             timing = align_reference_pitch(notes, grid, midi, offset, cancel)
     bounds = [tuple(map(float, timing.audio_time(np.array([note.start, note.end])))) for note in notes]
     inside = np.zeros(len(times), dtype=bool)
@@ -423,6 +623,7 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, autom
     coverage = float(np.mean(usable[inside])) if inside.any() else 0.
     evidence = {'mode': 'manual_audio_zero', **timing.report(), 'coarse_audio_zero_project_seconds': offset,
                 'audio_duration_seconds': duration, 'samplerate': info.samplerate, 'channels': info.channels,
+                'side_mid_db': metadata['side_mid_db'], 'dereverb_bypass_applied': metadata['dereverb_bypass_applied'],
                 'accepted_notes': len(loudness), 'excluded_notes': len(notes) - len(loudness),
                 'in_note_signal_fraction': round(coverage, 3), 'adequate': adequate, 'notes': checked}
     if np.count_nonzero(~inside) >= 10:
@@ -430,13 +631,12 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, autom
     if review_only:
         return loudness, {}, evidence
     if not adequate:
-        raise ValueError('干声与所选音符的有效重合不足，请调整对齐偏移或重选唱段。')
+        raise _ReferenceCoverageError('insufficient_audio_coverage', '干声与所选音符的有效重合不足，请调整对齐偏移或重选唱段。')
     if not pitch:
         return loudness, {}, evidence
 
     if not refine:
-        step, midi = _dry_pitch(path, window, cancel, progress)
-        grid = window[0] + np.arange(len(midi)) * step
+        grid, midi = pitch_track if pitch_track is not None else _pitch_track(path, window, cancel, progress)
     matched = []
     for note, entry in zip(notes, checked):
         cancel()
@@ -454,7 +654,7 @@ def _dry_measurements(path, notes, offset, pitch, positions, localized, *, autom
     evidence['pitch_matched_notes'] = len(matched)
     required = max(min(2, len(notes)), math.ceil(MIN_PAIRED_PITCH_COVERAGE * len(notes)))
     if len(matched) < required:
-        raise ValueError('参考音频与所选音符的音高匹配不足，请检查是否为同段人声干声。')
+        raise _ReferenceCoverageError('insufficient_pitch_agreement', '参考音频与所选音符的音高匹配不足，请检查是否为同段人声干声。')
 
     # Activity alone may come from accompaniment. Measure dynamics only on confirmed notes.
     loudness = {note.identity: loudness[note.identity] for note, _, _ in matched}
@@ -495,11 +695,10 @@ def _comparison_notes(layout, index, prior_layout, prior_index, span):
     return len(first)
 
 
-def _align_audio(path, notes, cancel):
+def _align_audio(path, notes, cancel, *, loudness_frames=None):
     from scipy.signal import correlate, correlation_lags
-    from vwa.analysis.vocal_analyzer import energy_frames
 
-    times, db, _ = energy_frames(path, cancel)
+    times, db, _ = loudness_frames if loudness_frames is not None else _reference_loudness(path, cancel)
     if len(times) < 4:
         return 0.
     step = float(np.median(np.diff(times)))
@@ -524,19 +723,94 @@ def _align_audio(path, notes, cancel):
     return float(offsets[tied[np.argmin(abs(offsets[tied]))]])
 
 
+def _measure_timbre(notes, alignment, frames, cancel):
+    from vwa.tuning.vocal_timbre import map_features
+
+    bounds = {note.identity: (entry['audio_start'], entry['audio_end'])
+              for note, entry in zip(notes, alignment['notes'])
+              if entry['state'] in ('covered', 'pitch_matched')}
+    if not bounds:
+        return {}
+    eligible = [note for note in notes if note.identity in bounds]
+    start, end = np.searchsorted(frames[:, 0], (min(a for a, _ in bounds.values()) - .12,
+                                               max(b for _, b in bounds.values()) + .12))
+    if start == end:
+        return {}
+    controls = map_features(frames[start:end], list(bounds.values()), 1., TIMBRE_CHANNELS,
+                            pitches=[note.key for note in eligible], preserve_samples=True)
+    result = {}
+    for channel, control in controls.items():
+        cancel()
+        if control['status'] != 'applied':
+            continue
+        times, values = np.asarray(control['points']).T
+        samples, cores = [], {}
+        for note in eligible:
+            a, b = bounds[note.identity]
+            left, right = np.searchsorted(times, (a, b))
+            inside = times[left:right]
+            if len(inside) < 4:
+                continue
+            phases = (inside - a) / (b - a)
+            data = values[left:right]
+            core = data[(phases >= .30) & (phases <= .70)]
+            if len(core) < 2:
+                continue
+            baseline = float(np.percentile(core, 75)) if channel == 'voicing' else float(np.median(core))
+            cores[note.identity] = baseline
+            curve = []
+            for phase in TIMBRE_PHASES:
+                nearby = data[abs(phases - phase) <= .045]
+                curve.append(float(np.median(nearby) if len(nearby) else np.interp(phase, phases, data)) - baseline)
+            samples.append((note.duration, np.clip(curve, *TIMBRE_BOUNDS[channel]).tolist()))
+        if samples:
+            median = np.median([values for _, values in samples], axis=0)
+            result[channel] = {'points': _phase_points(median, PHASES, 1., 4),
+                               'samples': samples, 'phrase': _timbre_phrase(eligible, cores, channel)}
+    return result
+
+
+def _timbre_phrase(notes, cores, channel):
+    phrases = _phrases(notes)
+    buckets = {name: [] for name in STYLE_PHRASE_FIELDS}
+    if len(phrases) >= 2:
+        center = float(np.percentile(list(cores.values()), 75)) if channel == 'voicing' else float(np.median(list(cores.values())))
+        for phrase in phrases:
+            start, end = phrase[0].start, phrase[-1].end
+            sections = {name: [] for name in STYLE_PHRASE_FIELDS}
+            for note in phrase:
+                if note.identity in cores:
+                    phase = (.5 * (note.start + note.end) - start) / (end - start)
+                    sections[STYLE_PHRASE_FIELDS[min(2, int(phase * 3))]].append(cores[note.identity] - center)
+            for field, values in sections.items():
+                if values:
+                    buckets[field].append(float(np.median(values)))
+    low, high = TIMBRE_BOUNDS[channel]
+    return {field: round(float(np.clip(np.median(values), low * .25, high * .25)), 4) if len(values) >= 2 else 0.
+            for field, values in buckets.items()}
+
+
+def _phase_points(values, phases, limit, digits):
+    return [[round(float(x), 4), round(float(y), digits)] for x, y in zip(phases, np.clip(values, -limit, limit))]
+
+
 def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_zero=0., pitch=False, snapshot=None,
                       before=None, before_track=None, expected_sha256=None, expected_before_sha256=None,
-                      expected_audio_sha256=None, review_only=False, cancel=lambda: None, progress=lambda _s: None):
+                      expected_audio_sha256=None, review_only=False, timbre=False, feature_cache=None,
+                      voice='lead', auto_core=False, cancel=lambda: None, progress=lambda _s: None):
     """Read authored automation or measure a dry vocal against its aligned score."""
     cancel()
     progress('正在读取参考工程和演唱音符…')
-    snapshot, _, layout, _, index = _score(path, track_index, snapshot=snapshot)
+    snapshot, _, layout, _, index = _score(path, track_index, snapshot=snapshot, allow_empty=auto_core)
     if expected_sha256 is not None and snapshot.sha256 != expected_sha256:
         raise ValueError('参考工程已变化，请重新载入。')
-    rows = _notes(layout, index)
-    notes, excluded = _selection(rows, span)
-    positions = _note_positions(rows, notes)
-    localized = {}
+    raw_rows = _notes(layout, index, ordered=False)
+    rows = _ordered_rows(raw_rows)
+    if auto_core and (not audio or span is not None or audio_zero is None):
+        raise ValueError('Core span selection requires audio on the project timeline and no manual span.')
+    notes, excluded = _eligible_notes(rows) if auto_core else _selection(rows, span)
+    localized, timbre_controls, timbre_metadata = {}, {}, {}
+    core_span = None
     sources = {snapshot.path: snapshot.sha256}
     compared = None
     if audio and before:
@@ -548,18 +822,52 @@ def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_ze
             raise ValueError('参考干声已变化，请重新选择并核对。')
         sources[audio] = digest
         automatic = audio_zero is None
-        offset = _align_audio(audio, notes, cancel) if automatic else audio_zero
+        loudness_frames = _reference_loudness(audio, cancel)
+        offset = _align_audio(audio, notes, cancel, loudness_frames=loudness_frames) if automatic else audio_zero
+        if type(offset) not in (float, int) or not math.isfinite(offset):
+            raise ValueError('请输入干声 0 秒对应的工程时间。')
+        pitch_track = None
+        if auto_core and notes:
+            pitch_track = _pitch_track(audio, (0., loudness_frames[2]['duration_seconds']), cancel, progress)
+        frames, cache = None, None
+        measure_timbre = timbre and bool(notes) and not review_only
+        if measure_timbre:
+            if voice not in ('lead', 'backing', 'vocals'):
+                raise ValueError('Invalid reference voice.')
+            cache = Path(feature_cache) / (voice + '.timbre.npz') if feature_cache is not None else None
+        geometry = [note for note, _ in raw_rows]
+        if auto_core:
+            if measure_timbre:
+                frames, timbre_metadata = _reference_timbre(audio, geometry, offset, cache, cancel)
+            core_span = _core_span(notes, offset=offset, target=(30., 60.), loudness=loudness_frames,
+                                   pitch_track=pitch_track, timbre=frames, cancel=cancel)
+            if core_span['span'] is None:
+                return {'report': {'core_span': core_span, 'reason': 'no_eligible_notes'}}
+            if measure_timbre and frames is None:
+                core_span['warnings'].append('timbre_unavailable')
+            eligible_rows = [(note, True) for note in notes]
+            notes, excluded = _selection(rows, core_span['span'])
+        positions = _note_positions(eligible_rows if auto_core else rows, notes)
         pitch_contours, vibrato_samples = {}, []
-        loudness, edges, align = _dry_measurements(audio, notes, offset, pitch, positions, localized,
-                                                   automatic=automatic,
-                                                   review_only=review_only,
-                                                   cancel=cancel, progress=progress,
-                                                   pitch_contours=pitch_contours,
-                                                   vibrato_samples=vibrato_samples)
+        try:
+            loudness, edges, align = _dry_measurements(
+                audio, notes, offset, pitch, positions, localized, automatic=automatic, review_only=review_only,
+                cancel=cancel, progress=progress, pitch_contours=pitch_contours, vibrato_samples=vibrato_samples,
+                loudness_frames=loudness_frames, pitch_track=pitch_track)
+        except _ReferenceCoverageError as error:
+            if not auto_core:
+                raise
+            return {'report': {'core_span': core_span, 'reason': error.reason,
+                               'timbre_cache_hit': bool(timbre_metadata.get('cache_hit'))}}
+        if measure_timbre and not auto_core:
+            frames, timbre_metadata = _reference_timbre(audio, geometry, offset, cache, cancel)
+        if frames is not None:
+            timbre_controls = _measure_timbre(notes, align, frames, cancel)
         if automatic:
             align['mode'] = 'automatic_audio_alignment'
         mode = 'aligned_dry_vocal'
     else:
+        positions = _note_positions(rows, notes)
         prior, prior_layout, previous = None, None, {}
         pitch_contours, vibrato_samples = {}, []
         if before:
@@ -602,11 +910,11 @@ def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_ze
     points = []
     if loudness:
         values = np.median(list(loudness.values()), axis=0)
-        points = [[float(x), round(float(y), 3)] for x, y in zip(PHASES, np.clip(values, -12, 12))]
+        points = _phase_points(values, PHASES, 12., 3)
     pitch_curve = []
     if pitch_contours:
         pvals = np.median(list(pitch_contours.values()), axis=0)
-        pitch_curve = [[round(float(x), 4), round(float(y), 2)] for x, y in zip(PITCH_PHASES, np.clip(pvals, -240, 240))]
+        pitch_curve = _phase_points(pvals, PITCH_PHASES, 240., 2)
     vibrato, vibrato_measurement = _vibrato_summary(vibrato_samples)
     gestures = []
     if edges:
@@ -628,7 +936,7 @@ def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_ze
             'seconds': round(max(0.025, min(0.24, c_sec)), 3),
         }
     pitch_count = len(edges.keys() | localized.keys() | pitch_contours.keys())
-    return {'points': points, 'gestures': gestures, 'positions': position_rows,
+    return {'points': points, 'gestures': gestures, 'positions': position_rows, 'timbre': timbre_controls,
             'pitch_curve': pitch_curve, 'vibrato': vibrato, 'connection': connection,
             'audio_sha256': sources[audio] if audio else '',
             'report': {
@@ -637,6 +945,9 @@ def analyze_reference(path, track_index=None, span=None, *, audio=None, audio_ze
         'typical_note_seconds': float(np.median([note.duration for note in notes])),
         'excluded': excluded, 'loudness_notes': len(loudness), 'pitch_requested': pitch,
         'pitch_notes': pitch_count, 'alignment': align, 'comparison_notes': compared,
+        'core_span': core_span, 'side_mid_db': align['side_mid_db'] if align else None,
+        'dereverb_bypass_applied': bool(align and align['dereverb_bypass_applied']),
+        'timbre_cache_hit': bool(timbre_metadata.get('cache_hit')), 'timbre_f0_source': timbre_metadata.get('f0_source'),
         'vibrato_measurement': vibrato_measurement,
         'usable': align['adequate'] if align else bool(points or pitch_count)}}
 
@@ -868,26 +1179,35 @@ def _yin_fallback_pitch(wav_path, window):
     return step, midi, voiced
 
 
-def _dry_pitch(path, window, cancel, progress):
-    from vwa.analysis.vocal_analyzer import PitchResult, infer_pitch, supported_pitch
+def _cached_pitch_slice(pitch, window):
+    step = pitch.time_step_seconds
+    midi = np.where(pitch.voiced_mask, pitch.midi_pitch, np.nan)
+    query = window[0] + np.arange(max(0, math.ceil((window[1] - window[0]) / step))) * step
+    return step, np.interp(query, np.arange(len(midi)) * step, midi, left=np.nan, right=np.nan)
 
+
+def _dry_pitch(path, window, cancel, progress):
+    cached = vocal_analyzer.cached_rmvpe_pitch(path, cancel)
+    if cached is not None:
+        return _cached_pitch_slice(cached, window)
     try:
-        result = infer_pitch(path, cancel, progress, window=window)
+        result = vocal_analyzer.infer_pitch(path, cancel, progress, window=window)
         step = float(result.time_step_seconds)
         midi = np.asarray(result.midi_pitch, dtype=float)
         mask = getattr(result, 'voiced_mask', None)
         voiced = np.isfinite(midi) if mask is None else np.asarray(mask, dtype=bool)
-    except (FileNotFoundError, OSError, RuntimeError, ValueError):
+    except InterruptedError:
+        raise
+    except (OSError, RuntimeError, ValueError):
         cancel()
         step, midi, voiced = _yin_fallback_pitch(path, window)
     cancel()
-    return step, supported_pitch(PitchResult(step, midi, voiced & (midi > 0.))).midi_pitch
+    return step, vocal_analyzer.supported_pitch(vocal_analyzer.PitchResult(step, midi, voiced & (midi > 0.))).midi_pitch
 
 
 def analyze_dry_vocal(audio_path, *, span=None, cancel=lambda: None, progress=lambda _s: None):
     """Extract note-relative pitch & loudness style features directly from a standalone dry vocal audio."""
     import tempfile
-    from vwa.tuning.vocal_expression import energy_frames
 
     cancel()
     source = Path(audio_path).resolve()
@@ -901,9 +1221,13 @@ def analyze_dry_vocal(audio_path, *, span=None, cancel=lambda: None, progress=la
         wav_path, duration = _ensure_dry_wav(source, tmp, span, cancel)
         win_end = min(float(duration), MAX_REFERENCE_SECONDS)
         window = (0.0, win_end)
-        times, db, _ = energy_frames(wav_path, cancel, window=window)
+        times, db, metadata = _reference_loudness(wav_path, cancel)
         cancel()
-        step, midi = _dry_pitch(wav_path, window, cancel, progress)
+        cached = vocal_analyzer.cached_rmvpe_pitch(source, cancel) if source != wav_path else None
+        if cached is not None:
+            step, midi = _cached_pitch_slice(cached, (origin, origin + win_end))
+        else:
+            step, midi = _dry_pitch(wav_path, window, cancel, progress)
         grid = np.arange(len(midi), dtype=float) * step
 
     notes = _segment_dry_notes(grid, midi, np.isfinite(midi), step)
@@ -977,6 +1301,7 @@ def analyze_dry_vocal(audio_path, *, span=None, cancel=lambda: None, progress=la
             'typical_note_seconds': float(np.median([note.duration for note in notes])),
             'excluded': {}, 'loudness_notes': len(loudness), 'pitch_requested': True,
             'pitch_notes': pitch_count, 'alignment': None, 'comparison_notes': None,
+            'side_mid_db': metadata['side_mid_db'], 'dereverb_bypass_applied': metadata['dereverb_bypass_applied'],
             'vibrato_measurement': vibrato_measurement,
             'vocal_unverified': True,
             'usable': bool(points or pitch_count),
@@ -1090,35 +1415,77 @@ def structure_preview(draft, channel):
     return result
 
 
+def _fit_reference_note(timing, channel, phases, samples, bounds):
+    definitions = [structure_definition(timing, [{
+        'channel': channel, 'note': {key: float(key == active) for key in STYLE_NOTE_FIELDS}, 'phrase': {},
+    }]) for active in STYLE_NOTE_FIELDS]
+    matrices, observations = [], []
+    for duration, values in samples:
+        bases = [_note_weights(phases * duration, [(0., duration)], (), definition['controls'][channel],
+                               definition['note_envelope'], {}, DETAIL_DEFAULTS, channel)
+                 for definition in definitions]
+        matrices.append(np.column_stack(bases))
+        observations.extend(values)
+    # Regularize poorly observed attack, release and long-note arc coefficients.
+    size = len(STYLE_NOTE_FIELDS)
+    model = np.vstack((*matrices, .18 * np.sqrt(len(matrices)) * np.eye(size)))
+    estimate = np.linalg.lstsq(model, np.append(observations, np.zeros(size)), rcond=None)[0]
+    return dict(zip(STYLE_NOTE_FIELDS, np.clip(estimate, *bounds).tolist()))
+
+
+def _adopt_timbre(draft, channel, measurement):
+    floor = TIMBRE_RESOLUTION[channel]
+    evidence = np.asarray(measurement['points'])[:, 1]
+    phrase = measurement['phrase']
+    if max(np.max(abs(evidence)), max(map(abs, phrase.values()))) < floor:
+        return False
+    bounds = TIMBRE_BOUNDS[channel]
+    note = _fit_reference_note(draft['timing'], channel, TIMBRE_PHASES, measurement['samples'], bounds)
+    if max(map(abs, (*note.values(), *phrase.values()))) < floor:
+        return False
+    # The sustain arc and phrase offsets add to the note coefficients at apply time.
+    magnitude = max(map(abs, (note['onset'], note['sustain'], note['release']))) + abs(note['arc'])
+    headroom = max(map(abs, bounds)) - max(map(abs, phrase.values()))
+    scale = min(1., headroom / magnitude) if magnitude else 1.
+    draft['controls'][channel] = {'note': {key: round(value * scale, 4) for key, value in note.items()},
+                                  'phrase': dict(phrase)}
+    return True
+
+
 def adopt_reference_part(draft, measured, part):
     """Take one measured layer into a fresh recipe, preserving the other design choices."""
     duration = max(EXTERNAL_MIN_NOTE_SECONDS, measured['report']['typical_note_seconds'])
     if part == 'loudness' and measured['points']:
         points = measured['points']
         phases, values = np.asarray(points).T
-        times = phases * duration
-        basis = []
-        for active in STYLE_NOTE_FIELDS:
-            anchors = {key: float(key == active) for key in STYLE_NOTE_FIELDS}
-            definition = structure_definition(draft['timing'], [{
-                'channel': 'loudness', 'note': anchors, 'phrase': {},
-            }])
-            basis.append(_note_weights(times, [(0., duration)], (), definition['controls']['loudness'],
-                                       definition['note_envelope'], {}, DETAIL_DEFAULTS, 'loudness'))
-        # A small ridge keeps poorly observed attack/release coefficients stable.
-        model = np.vstack((np.asarray(basis).T, .18 * np.eye(len(basis))))
-        estimate = np.linalg.lstsq(model, np.append(values, np.zeros(len(basis))), rcond=None)[0]
-        draft['controls']['loudness']['note'] = {
-            key: round(float(value), 3) for key, value in zip(STYLE_NOTE_FIELDS, np.clip(estimate, -12., 12.))
-        }
+        note = _fit_reference_note(draft['timing'], 'loudness', phases, [(duration, values)], (-12., 12.))
+        draft['controls']['loudness']['note'] = {key: round(value, 3) for key, value in note.items()}
         draft['loudness_guide'] = {'points': deepcopy(points), 'seconds': duration}
         return
-    if part == 'pitch' and measured['gestures']:
-        for gesture in measured['gestures']:
+    if part == 'pitch':
+        gestures = measured.get('gestures', ())
+        positions = [row['id'] for row in measured.get('positions', ())
+                     if row['id'] != 'sustain' and row['adoptable']]
+        for gesture in gestures:
             kind = gesture['kind']
             draft['pitch'][kind].update(cents=gesture['cents'], peak=EXTERNAL_PEAKS[kind],
                                        seconds=max(.025, min(EXTERNAL_EDGE_SECONDS, duration * gesture['fraction'])))
-        return
+        for position in positions:
+            adopt_reference_position(draft, measured, position)
+        connection, vibrato = measured.get('connection'), measured.get('vibrato')
+        if connection:
+            draft['pitch']['connection'].update(connection)
+        if vibrato:
+            draft['pitch']['vibrato'].update(vibrato)
+        if gestures or positions or connection or vibrato:
+            return
+    if part in (*TIMBRE_CHANNELS, 'timbre'):
+        selected = TIMBRE_CHANNELS if part == 'timbre' else (part,)
+        measurements = measured.get('timbre', {})
+        adopted = [_adopt_timbre(draft, channel, measurements[channel])
+                   for channel in selected if channel in measurements]
+        if any(adopted):
+            return
     raise ValueError('请先取得这一项可用的参考数据。')
 
 
@@ -1135,6 +1502,64 @@ def adopt_reference_position(draft, measured, position):
                   seconds=float(np.clip(row['seconds'], *bounds['seconds'])))
     if position in EXTERNAL_PEAKS:
         action['peak'] = EXTERNAL_PEAKS[position]
+
+
+def extract_prepared_style(project_path, audio_path, *, track_index=0, voice='lead', voice_mode='dual', name='',
+                           feature_cache=None, cancel=lambda: None, progress=lambda _s: None):
+    """Extract a transferable style profile from a prepared score and vocal stem."""
+    audio = Path(audio_path).resolve()
+    if voice not in ('lead', 'backing', 'vocals'):
+        raise ValueError('Invalid reference voice.')
+    if feature_cache is None and audio.parent.name == 'audio':
+        existing = audio.parent.parent / 'temp/reference-features'
+        if (existing / (voice + '.timbre.npz')).is_file():
+            feature_cache = existing
+    measured = analyze_reference(project_path, track_index, audio=audio, pitch=True, timbre=True,
+                                 feature_cache=feature_cache, voice=voice, auto_core=True,
+                                 cancel=cancel, progress=progress)
+    report = measured['report']
+    core = report['core_span']
+    purity = 'independent_lead' if voice == 'lead' and voice_mode != 'single' else 'mixed_vocal'
+    warnings = list(core['warnings'])
+    if purity == 'mixed_vocal':
+        warnings.append('mixed_vocal')
+    suggested_name = name.strip() or (Path(project_path).stem[:68] + ' Style')
+    summary = {'side_mid_db': core['wetness_db'], 'dereverb_bypass_applied': core['dereverb_bypass_applied']}
+    profile = {'schema_version': 1, 'status': 'skipped', 'reason': report.get('reason'),
+               'suggested_name': suggested_name, 'span': core['span'], 'method': core['method'],
+               'note_count': core['note_count'], 'phrase_count': core['phrase_count'],
+               'quality_tier': core['quality_tier'], 'source_purity': purity,
+               'wetness_db': core['wetness_db'], 'warnings': warnings, 'channels': [], 'summary': summary,
+               'evidence': {}, 'recipe': None, 'timbre_cache_hit': report.get('timbre_cache_hit', False)}
+    if profile['reason']:
+        return profile
+
+    draft = structure_draft()
+    if measured['points']:
+        adopt_reference_part(draft, measured, 'loudness')
+    if (measured['gestures'] or measured['connection'] or measured['vibrato']
+            or any(row['adoptable'] and row['id'] != 'sustain' for row in measured['positions'])):
+        adopt_reference_part(draft, measured, 'pitch')
+    for channel, measurement in measured['timbre'].items():
+        _adopt_timbre(draft, channel, measurement)
+    controls, actions = structure_contents(draft)
+    if not (controls or actions):
+        profile['reason'] = 'no_transferable_variation'
+        return profile
+    evidence = {'pitch': measured['pitch_curve'], 'loudness': measured['points'],
+                **{key: value['points'] for key, value in measured['timbre'].items()}}
+    channels = (['pitch'] if actions else []) + [row['channel'] for row in controls]
+    summary.update(pitch_notes=report['pitch_notes'], loudness_notes=report['loudness_notes'],
+                   pitch_actions=list(actions), vibrato=report['vibrato_measurement'],
+                   timbre_f0_source=report['timbre_f0_source'])
+    for channel, points in evidence.items():
+        if points:
+            values = [value for _, value in points]
+            summary[channel] = {'minimum': min(values), 'maximum': max(values)}
+    profile.update(status='ready', channels=channels, summary=summary,
+                   evidence={key: points for key, points in evidence.items() if points},
+                   recipe=make_structure_recipe(suggested_name, draft))
+    return profile
 
 
 def brush_for_recipe(recipe, strength=None):

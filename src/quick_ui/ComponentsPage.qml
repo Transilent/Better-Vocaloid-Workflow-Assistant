@@ -8,11 +8,18 @@ Rectangle {
     objectName: "componentsPage"
     required property QtObject theme
     required property QtObject controller
-    property string category: "all"
+    readonly property string category: railView.category || "all"
     property string removeId: ""
     readonly property bool idle: !controller.workBusy && !controller.loading
     readonly property var hardware: controller.componentHardware
-    readonly property var inUse: controller.componentTaskPlan.components || []
+    property var railView: ({})
+    property var inUse: []
+    Binding {
+        when: page.visible
+        restoreMode: Binding.RestoreNone
+        page.railView: controller.componentRail
+        page.inUse: controller.componentTaskPlan.components || []
+    }
     readonly property var operation: controller.activeOperations.find(row => row.kind === "component") || ({})
     readonly property var categories: [
         {label: t("全部"), value: "all"},
@@ -21,19 +28,7 @@ Rectangle {
         {label: t("扒谱与对齐"), value: "analysis"},
         {label: t("基础引擎"), value: "runtime"}
     ]
-    readonly property var cards: {
-        const rows = controller.componentCards.slice().sort((a, b) =>
-            Number(b.managed_kind === "builtin_core") - Number(a.managed_kind === "builtin_core"))
-        if (category !== "all")
-            return rows.filter(row => row.category === category)
-        return categories.slice(1).reduce((ordered, item) =>
-            ordered.concat(rows.filter(row => row.category === item.value)), [])
-    }
-    readonly property var categoryCounts: cards.reduce((counts, row) => {
-        counts[row.category] = (counts[row.category] || 0) + 1
-        return counts
-    }, ({}))
-    readonly property var current: cards.find(row => row.id === controller.selectedId) || cards[0] || ({})
+    readonly property var current: railView.current || ({})
     readonly property var facts: descriptions[current.id] || []
     readonly property var descriptions: ({
         builtin: [page.t("把主唱与伴唱分开，便于单独扒谱、修音或混音。"),
@@ -236,7 +231,7 @@ Rectangle {
                             fieldLabel: page.t("按用途筛选组件")
                             model: page.categories
                             currentIndex: Math.max(0, page.categories.findIndex(item => item.value === page.category))
-                            onActivated: index => page.category = page.categories[index].value
+                            onActivated: index => page.controller.setComponentCategory(page.categories[index].value)
                             ToolTip.visible: hovered || visualFocus; ToolTip.delay: 500; ToolTip.text: fieldLabel
                         }
                     }
@@ -245,13 +240,13 @@ Rectangle {
                         objectName: "componentEntries"
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 3
-                        model: page.cards
+                        model: page.controller.componentRailModel
+                        reuseItems: true
                         ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: ColumnLayout {
                             id: groupEntry
-                            required property var modelData
-                            required property int index
-                            readonly property var row: modelData
+                            required property var rowData
+                            readonly property var row: rowData
                             width: rail.width - 5
                             spacing: 2
                             RowLayout {
@@ -259,8 +254,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 8; Layout.rightMargin: 7
                                 Layout.topMargin: 5
-                                visible: page.category === "all" && (groupEntry.index === 0
-                                    || (page.cards[groupEntry.index - 1] || {}).category !== groupEntry.row.category)
+                                visible: !!groupEntry.row.startsGroup
                                 Label {
                                     Layout.fillWidth: true
                                     text: page.groupLabel(groupEntry.row.category)
@@ -269,7 +263,7 @@ Rectangle {
                                 }
                                 Caption {
                                     Layout.fillWidth: false
-                                    text: String(page.categoryCounts[groupEntry.row.category] || 0)
+                                    text: String((page.railView.counts || {})[groupEntry.row.category] || 0)
                                     font.family: page.theme.monoFont
                                     font.features: ({"tnum": 1})
                                 }
@@ -385,6 +379,7 @@ Rectangle {
                                 }
                                 Caption {
                                     visible: page.current.managed_kind === "builtin_core" && page.current.status !== "ready"
+                                        && (page.current.id !== "expression" || page.current.status === "error")
                                     text: page.current.status === "error"
                                         ? page.t("请检查安装目录是否可读取，然后重新检查。")
                                         : page.t("请用 VWA 安装程序修复内置组件，再返回当前工作区。")
@@ -393,9 +388,10 @@ Rectangle {
                                     Layout.fillWidth: true; Layout.preferredHeight: implicitHeight
                                     spacing: 6
                                     Action {
+                                        objectName: "componentInstall"
                                         visible: !!page.current.can_install && page.current.status !== "ready"
                                         enabled: page.idle; primary: true; leadingGlyph: "plus"
-                                        text: page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
+                                        text: page.current.id === "expression" ? page.t("安装或修复 WORLD") : page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
                                         onClicked: { page.selectCurrent(); page.controller.installSelected() }
                                     }
                                     Action {

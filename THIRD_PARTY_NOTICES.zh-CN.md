@@ -14,7 +14,7 @@
 | Python | 3.12.10，保留运行库的 `LICENSE.txt` |
 | Python 库 | 保留原 `LICENSE`、`COPYING`、包内许可及元数据 |
 | 可选简易混音效果（Pedalboard 0.9.26） | [PyPI](https://pypi.org/project/pedalboard/0.9.26/) 官方 CPython 3.12 Windows x64 wheel，GPL-3.0-only；JUCE 6.1.4、随附 VST3 SDK、Rubber Band、LAME ／ mpglib、libgsm、Xiph FLAC ／ Ogg Vorbis、dr_wav 与 pybind11 分别适用各自条款。准确修订与构建范围见 `components/pedalboard-THIRD_PARTY_NOTICES.md`，wheel 许可证与上游 NOTICE 一并保留。 |
-| 可选参考演唱分析器 | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)，MIT；其内置 [WORLD](https://github.com/mmorise/World) 使用 BSD-3-Clause。保留 wheel 元数据和 `components/world-LICENSE.txt` 声明 |
+| 核心参考演唱分析器 | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)，MIT；其内置 [WORLD](https://github.com/mmorise/World) 使用 BSD-3-Clause。保留 wheel 元数据和 `components/world-LICENSE.txt` 声明 |
 | yt-dlp | [上游](https://github.com/yt-dlp/yt-dlp)，`vendor/` 内保留代码与许可 |
 | FFmpeg | 7.1.3-Jellyfin，启用 GPL/version3；[源码](https://github.com/jellyfin/jellyfin-ffmpeg)、[许可说明](https://ffmpeg.org/legal.html) |
 

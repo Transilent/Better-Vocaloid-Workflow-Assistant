@@ -362,3 +362,40 @@ for change in (
     except PresetError:
         pass
 print('PASS: built-in envelopes match portable templates, and detached edits observe recipe bounds')
+
+
+def test_applies_extracted_five_channel_recipe():
+    from tests.test_style_authoring import prepared_reference
+    from vwa.analysis import vocal_analyzer
+    from vwa.tuning import vocal_timbre
+    from vwa.tuning.style_authoring import extract_prepared_style
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        source, audio, reference, pitch, frames = prepared_reference(Path(tmp))
+        with patch.object(vocal_analyzer, 'cached_rmvpe_pitch', return_value=pitch), patch.object(
+                vocal_timbre, 'feature_frames', return_value=(frames, {'f0_source': 'rmvpe'})):
+            profile = extract_prepared_style(source, audio)
+        assert profile['status'] == 'ready'
+        recipe = freeze_recipe(encode_document(profile['recipe'], style_patch=True))
+        target = copy.deepcopy(reference)
+        target['tracks'][0]['mainGroup']['uuid'] = 'new-target'
+        for note in target['tracks'][0]['mainGroup']['notes']:
+            note['pitch'] += 5
+        baseline = copy.deepcopy(target)
+        output, report = styles.apply_style(target, 'none', recipe=recipe, track_indices=[0],
+                                            strength=1., pitch_enabled=True, density_mode='original')
+    assert target == baseline
+    group = output['tracks'][0]['mainGroup']
+    assert group['notes'] == baseline['tracks'][0]['mainGroup']['notes']
+    assert report['style_recipe'] == recipe_reference(recipe)
+    for parameter, bounds in {'pitchDelta': (-240., 240.), 'loudness': (-12., 12.), 'tension': (-.35, .35),
+                              'breathiness': (-.30, .30), 'voicing': (.82, 1.)}.items():
+        points = np.asarray(group['parameters'][parameter]['points']).reshape(-1, 2)
+        assert np.isfinite(points).all() and np.all(np.diff(points[:, 0]) > 0), parameter
+        assert np.ptp(points[:, 1]) > 0, parameter
+        assert points[:, 1].min() >= bounds[0] and points[:, 1].max() <= bounds[1], parameter
+
+
+if __name__ == '__main__':
+    test_applies_extracted_five_channel_recipe()
+    print('PASS: extracted style applies bounded pitch and four control curves to a fresh SVP')

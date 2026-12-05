@@ -133,6 +133,8 @@ def _read_ace(raw):
         return {'container': 'acep2', 'project': data}
     try:
         envelope = _json(raw)
+        if isinstance(envelope, dict) and type(envelope.get('version')) is int and envelope['version'] == 9:
+            return {'container': 'acep-plain', 'project': envelope}
         if (not isinstance(envelope, dict) or type(envelope.get('version')) is not int
                 or envelope['version'] != 1000 or envelope.get('compressMethod') != 'zstd'
                 or envelope.get('salt') not in (None, '') or not isinstance(envelope.get('content'), str)):
@@ -147,6 +149,10 @@ def _read_ace(raw):
             raise
         raise ValueError(ACE_BAD) from error
     return {'container': 'acep-json', 'project': data}
+
+
+def score_note(onset, duration, pitch, lyric):
+    return {'pos': onset, 'dur': duration, 'pitch': pitch, 'lyric': lyric}
 
 
 def _objects(value, name, *, default=None, maximum=NOTE_LIMIT):
@@ -300,7 +306,7 @@ class _Layout:
         version = project.get('version') if native else data.get('formatVersion')
         if type(version) is not int or not 0 < version < 10000:
             raise ValueError('ACEP / UFData 工程版本无效。')
-        editable = (data['container'] == 'acep-json' and version == 9
+        editable = (data['container'] in ('acep-json', 'acep-plain') and version == 9
                     and type(project.get('versionRevision', 0)) is int and project.get('versionRevision', 0) == 0
                     if native else version == 1)
         self.version = (('2 / ' if data['container'] == 'acep2' else 'JSON / ') if native else '') + str(version)
@@ -447,6 +453,65 @@ def _native_pitch(original, grid, amount, *, neutral=0., limits=(-MAX_EDIT_SEMIT
     if new:
         output.sort(key=lambda row: row['offset'])
     return output, '', edited+len(new)
+
+
+def reference_expression_delta(part, rendered, clock, channel, original):
+    """Translate reference analysis to bounded ACE native parameter segments."""
+    import numpy as np
+
+    sample = _delta(part, rendered, clock, ())
+    if sample is None:
+        return None, 'ace_expression_curve_capacity', []
+    grid, amount, _ = sample
+    neutral = 1.
+    if channel == 'energy':
+        delta, limits = 10. ** (amount * 5) - 1., (0., 2.)
+    elif channel == 'falsetto':
+        delta, limits, neutral = amount * 100, (0., 1.), 0.
+    else:
+        low, high = (.7, 1.5) if channel == 'tension' else (.2, 2.5)
+        delta = amount * 100 * np.where(amount >= 0, high - 1, 1 - low)
+        limits = low, high
+    replacement, reason, _ = _native_pitch(original, grid, delta, neutral=neutral, limits=limits)
+    return replacement, 'ace_expression_curve_preserved' if reason else '', []
+
+
+def blend_reference_expression(original, output, amounts):
+    """Scale generated timbre while retaining ACE authored segments and nulls."""
+    from bisect import bisect_right
+
+    active = {name: amounts.get(name, 1.) for name in ('tension', 'breathiness') if amounts.get(name, 1.) != 1.}
+    if not active:
+        return output
+    result = deepcopy(output)
+    for before, after in zip(original['project']['tracks'], result['project']['tracks']):
+        for source, target in zip(before.get('patterns', []), after.get('patterns', [])):
+            for name, amount in active.items():
+                old, new = _ace_curve(source, name), _ace_curve(target, name)
+                if old is None or not new or old == new:
+                    continue
+                if amount == 0.:
+                    if name in source.get('parameters', {}):
+                        target['parameters'][name] = deepcopy(old)
+                    else:
+                        target['parameters'].pop(name)
+                    continue
+                spans = sorted(old, key=lambda row: row['offset'])
+                starts = [row['offset'] for row in spans]
+                for span in new:
+                    for slot, value in enumerate(span['values']):
+                        if value is None:
+                            continue
+                        tick = span['offset'] + slot
+                        index = bisect_right(starts, tick) - 1
+                        base = 1.
+                        if index >= 0:
+                            samples = spans[index]['values']
+                            local = tick - starts[index]
+                            if local < len(samples) and samples[local] is not None:
+                                base = samples[local]
+                        span['values'][slot] = round(base + (value - base) * amount, 6)
+    return result
 
 
 def _exchange_pitch(original, grid, amount, keys):
@@ -596,7 +661,9 @@ class _PitchAdapter:
 
     def encode(self, output, raw):
         bom = raw.startswith(b'\xef\xbb\xbf')
-        if self.native:
+        if self.native and output['container'] == 'acep-plain':
+            encoded = _bytes(output['project'], bom)
+        elif self.native:
             if output['container'] != 'acep-json':
                 raise ValueError(ACE_READ_ONLY)
             envelope = _json(raw)

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Vwa.AudioGraphs 1.0
 import "core"
 import "ChorusWaveform.js" as Wave
 
@@ -14,13 +15,16 @@ Rectangle {
     readonly property int headerWidth: customHeaderWidth > 0 ? customHeaderWidth
         : Math.round((width < 690 ? 126 : 169) * theme.scale)
     readonly property real plotWidth: Math.max(1, width - headerWidth - 2)
-    readonly property real leftTime: controller && controller.viewFirst !== undefined ? controller.viewFirst : view.viewFirst
-    readonly property real span: Math.max(.01, controller && controller.viewSpan !== undefined ? controller.viewSpan : view.viewSpan)
+    readonly property real leftTime: controller.viewFirst
+    readonly property real span: Math.max(.01, controller.viewSpan)
     readonly property bool movedWave: (view.playing ? view.activeVariant : view.variant) === "timing"
         || (view.playing ? view.activeVariant : view.variant) === "processed"
     property bool dragging: false
     property real dragFirst: 0
     property real dragLast: 0
+    property real waveFirst: 0
+    property real waveSpan: 1
+    property real waveScale: 1
     signal takeSelected()
     signal phraseSelected()
     signal trackSettingsRequested(string id, Item target)
@@ -41,6 +45,22 @@ Rectangle {
     function roleName(role) {
         return t(role === "guide" ? "导唱" : role === "backing" ? "伴奏" : role === "take" ? "备选" : "人声")
     }
+    function cacheWaveWindow() {
+        waveScale = span
+        waveFirst = Math.max(view.first, leftTime - span / 2)
+        waveSpan = Math.max(span, Math.min(view.last, leftTime + span * 1.5) - waveFirst)
+    }
+    function extendWaveWindow() {
+        if (leftTime < waveFirst - .001 || leftTime + span > waveFirst + waveSpan + .001)
+            Qt.callLater(cacheWaveWindow)
+    }
+    onLeftTimeChanged: extendWaveWindow()
+    onSpanChanged: extendWaveWindow()
+    Component.onCompleted: cacheWaveWindow()
+    Connections {
+        target: editor.controller
+        function onViewportSettled() { editor.cacheWaveWindow() }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -58,36 +78,38 @@ Rectangle {
                 color: editor.theme.muted
                 font.pixelSize: Math.round(11 * editor.theme.scale)
             }
-            Canvas {
+            Item {
                 id: ruler
                 objectName: "chorusRuler"
                 x: editor.headerWidth
                 width: editor.plotWidth
                 height: parent.height
-                property real timeOrigin: editor.leftTime
-                property real range: editor.span
-                onTimeOriginChanged: requestPaint()
-                onRangeChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                onPaint: {
-                    const c = getContext("2d")
-                    c.reset()
+                clip: true
+                readonly property real tick: {
                     const steps = [.1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
                     const want = editor.span / Math.max(1, width / (66 * editor.theme.scale))
-                    let step = steps.find(value => value >= want) || Math.ceil(want / 60) * 60
-                    c.fillStyle = editor.theme.muted
-                    c.strokeStyle = editor.theme.line
-                    c.font = Math.round(10 * editor.theme.scale) + "px sans-serif"
-                    for (let ts = Math.ceil(editor.leftTime / step) * step;
-                         ts < editor.leftTime + editor.span; ts += step) {
-                        const px = editor.toX(ts)
-                        c.beginPath()
-                        c.moveTo(px, 0)
-                        c.lineTo(px, height)
-                        c.stroke()
-                        const label = step < 1 ? editor.clock(ts) + "." + (Math.floor(Math.abs(ts) * 10 + .001) % 10) : editor.clock(ts)
-                        if (px < width - 30)
-                            c.fillText(label, px + 4, height - 8 * editor.theme.scale)
+                    return steps.find(value => value >= want) || Math.ceil(want / 60) * 60
+                }
+                readonly property real firstTick: Math.ceil(editor.leftTime / tick) * tick
+
+                Repeater {
+                    model: Math.ceil(editor.span / ruler.tick) + 1
+                    Item {
+                        required property int index
+                        readonly property real time: ruler.firstTick + index * ruler.tick
+                        x: editor.toX(time)
+                        height: ruler.height
+                        visible: x >= 0 && x < ruler.width
+                        Rectangle { width: 1; height: parent.height; color: editor.theme.line }
+                        Text {
+                            x: 4
+                            y: parent.height - 8 * editor.theme.scale - height
+                            visible: parent.x < ruler.width - 30
+                            text: editor.clock(parent.time) + (ruler.tick < 1
+                                ? "." + (Math.floor(Math.abs(parent.time) * 10 + .001) % 10) : "")
+                            color: editor.theme.muted
+                            font.pixelSize: Math.round(10 * editor.theme.scale)
+                        }
                     }
                 }
                 MouseArea {
@@ -188,10 +210,11 @@ Rectangle {
                 id: trackStack
                 width: lanes.width
                 Repeater {
-                    model: editor.controller.tracks
+                    model: editor.controller.tracksModel
                     delegate: Item {
                         id: row
-                        required property var modelData
+                        required property var rowData
+                        readonly property var modelData: rowData
                         width: trackStack.width
                         height: Math.round(40 * editor.theme.scale)
                         readonly property bool selected: modelData.id === editor.view.selected
@@ -262,7 +285,7 @@ Rectangle {
                                     implicitHeight: Math.round(25 * theme.scale)
                                     padding: 1
                                     quiet: true
-                                    selected: editor.view.solo === row.modelData.id
+                                    selected: editor.controller.soloTrack === row.modelData.id
                                     selectedTint: editor.theme.soloTone
                                     ToolTip.text: editor.t("独奏")
                                     ToolTip.visible: hovered
@@ -280,57 +303,34 @@ Rectangle {
                             }
                         }
 
-                        Canvas {
+                        Rectangle {
                             id: wave
                             objectName: "chorusWaveform"
                             x: editor.headerWidth
                             width: editor.plotWidth
                             height: row.height - 1
-                            property var peaks: []
-                            property var alternatePeaks: ({})
-                            property real first: editor.leftTime
-                            property real span: editor.span
-                            property bool after: editor.movedWave
-                            property color ink: row.ink
-                            Component.onCompleted: {
-                                peaks = editor.controller.peaks(row.modelData.id)
-                                alternatePeaks = Wave.alternatePeaks(row.modelData, editor.controller)
-                                requestPaint()
+                            color: row.selected ? editor.theme.selected : editor.theme.base
+                            clip: true
+                            Rectangle {
+                                y: Math.floor(parent.height / 2)
+                                width: parent.width
+                                height: 1
+                                color: editor.theme.line
                             }
-                            onFirstChanged: requestPaint()
-                            onSpanChanged: requestPaint()
-                            onWidthChanged: requestPaint()
-                            onHeightChanged: requestPaint()
-                            onAfterChanged: requestPaint()
-                            onInkChanged: requestPaint()
-                            onPaint: {
-                                const c = getContext("2d")
-                                c.reset()
-                                c.fillStyle = row.selected ? editor.theme.selected : editor.theme.base
-                                c.fillRect(0, 0, width, height)
-                                const mid = height / 2
-                                c.strokeStyle = editor.theme.line
-                                c.beginPath()
-                                c.moveTo(0, mid)
-                                c.lineTo(width, mid)
-                                c.stroke()
-                                if (peaks.length === 0)
-                                    return
-                                const edits = after ? row.modelData.timing : []
-                                c.strokeStyle = row.ink
-                                c.globalAlpha = row.modelData.muted ? .3 : .88
-                                c.beginPath()
-                                for (let px = 0; px < width; px += 1.7) {
-                                    const time = editor.toTime(px)
-                                    const sourceTime = Wave.sourceTime(edits, time)
-                                    const peak = Wave.valueAt(row.modelData, peaks, sourceTime, alternatePeaks)
-                                    if (peak < 0)
-                                        continue
-                                    const value = Math.max(.35, Math.min(1, peak) * (height * .44))
-                                    c.moveTo(px, mid - value)
-                                    c.lineTo(px, mid + value)
+                            ChorusWaveformItem {
+                                x: editor.toX(editor.waveFirst)
+                                width: Math.ceil(wave.width * editor.waveSpan / editor.waveScale)
+                                height: wave.height
+                                transform: Scale { xScale: editor.waveScale / editor.span }
+                                viewport: [editor.waveFirst, editor.waveSpan]
+                                ink: row.ink
+                                opacity: row.modelData.muted ? .3 : .88
+                                source: {
+                                    const track = row.modelData
+                                    return {peaks: editor.controller.peaks(track.id), offset: track.offset,
+                                        duration: track.duration, timing: editor.movedWave ? track.timing : [],
+                                        takes: track.takes, alternates: Wave.alternatePeaks(track, editor.controller)}
                                 }
-                                c.stroke()
                             }
                             MouseArea {
                                 anchors.fill: parent

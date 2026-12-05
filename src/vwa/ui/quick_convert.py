@@ -28,7 +28,7 @@ class QuickConvert(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         journal = getattr(parent, 'journal', None)
-        self.worker = WorkerLane(self, 'vwa-convert', journal=journal)
+        self.worker = WorkerLane(self, 'vwa-convert', journal=journal, poll_ms=12)
         self.worker.changed.connect(self.changed)
         self._catalog = _svc.catalog()
         self._inspection: dict | None = None

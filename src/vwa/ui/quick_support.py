@@ -28,6 +28,7 @@ from vwa.app.support_info import FEEDBACK_URL, QQ_GROUP
 from vwa.state.task_store import format_size, size
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
+from vwa.ui.quick_work import DeferredPreferenceWrites
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
 _LOG = logging.getLogger(__name__)
@@ -176,7 +177,10 @@ class QuickSupport(QObject):
         self.inspect_lane = WorkerLane(self, 'vwa-preset-inspect', journal=self.journal)
         self._diagnostic_lane = WorkerLane(self, 'vwa-diagnostic-reader')
         self.state = SettingsState(sources)
+        self._appearance_writes = DeferredPreferenceWrites(
+            self, startup_preferences.save_config_changes, self._error)
         self.state.restore_update_recovery(load_update_recovery(ROOT))
+        self._registered_job_roots = None
         self.sources = sources
         self.version = updater.current_version()
         self._can_apply_updates = self.state.installed_quick_frontend()
@@ -255,10 +259,10 @@ class QuickSupport(QObject):
     @Property(str, constant=True)
     def currentVersion(self): return self.version
     @Property(str, constant=True)
-    def currentChannel(self): return updater.current_channel()
+    def currentChannel(self): return self.state.installed_channel
     @Property(str, constant=True)
     def currentVersionDisplay(self):
-        label = tr('内测版') if updater.current_channel() == 'beta' else tr('正式版')
+        label = tr('内测版') if self.currentChannel == 'beta' else tr('正式版')
         return f'{self.version} · {label}'
     @Property(bool, constant=True)
     def canApplyProgramUpdates(self): return self._can_apply_updates
@@ -1022,7 +1026,8 @@ class QuickSupport(QObject):
             self.startupChanged.emit()
             return
         try:
-            if self.state.save(name, value):
+            persist = self._appearance_writes.schedule if name in ('theme', 'material', 'reduce_motion') else None
+            if self.state.save(name, value, persist=persist):
                 if name == 'auto_restart_updates' and value is False and self.state.auto_restart_active:
                     self._restart_timer.stop()
                     self.state.defer_auto_restart('已关闭自动重启。')
@@ -1062,9 +1067,16 @@ class QuickSupport(QObject):
     @Property('QVariantList', notify=settingsChanged)
     def registeredJobRoots(self):
         from vwa.app.common import registered_job_roots
-        return registered_job_roots()
+        if self._registered_job_roots is None:
+            self._registered_job_roots = registered_job_roots()
+        return self._registered_job_roots
+
+    def job_roots_changed(self):
+        self._registered_job_roots = None
+        self.settingsChanged.emit()
 
     def set_output(self, path):
+        self._registered_job_roots = None
         self.state.values['output_directory'] = path
         self.settingsChanged.emit()
 
@@ -1216,7 +1228,11 @@ class QuickSupport(QObject):
             source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
             channel=self.state.values.get('update_channel')), complete)
 
+    def flushSettings(self):
+        return self._appearance_writes.flush()
+
     def close(self):
+        self._appearance_writes.close()
         self._auto_check = False
         self._pending_silent_release = None
         self._silent_yield.set()

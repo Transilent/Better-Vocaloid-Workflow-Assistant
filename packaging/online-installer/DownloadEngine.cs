@@ -135,9 +135,13 @@ namespace VwaOnlineInstaller
                 throw new ArgumentException(I18n.T("err_invalid_dir"));
             Directory.CreateDirectory(parentDir);
 
-            // Preflight disk space check (need >= 2.2x archive size + 256 MiB headroom)
+            // Preflight disk space check:
+            // With immediate part deletion after merge + immediate zip deletion after extract + zero-copy in-place move
+            // of user data/models, peak extra space is ~2.05x archive (multi-part merge) or ~1.85x archive (single zip) + 256 MiB.
+            // User jobs & models on same drive require 0 bytes of duplicate space!
             long freeBytes = WindowsIntegration.GetAvailableFreeSpace(parentDir);
-            long needBytes = (long)(plan.TotalBytes * 2.2) + (256L * 1024L * 1024L);
+            double multiplier = plan.Parts.Count > 1 ? 2.05 : 1.85;
+            long needBytes = (long)(plan.TotalBytes * multiplier) + (256L * 1024L * 1024L);
             if (freeBytes > 0 && freeBytes < needBytes)
             {
                 throw new IOException(I18n.F("err_disk_space",
@@ -224,11 +228,19 @@ namespace VwaOnlineInstaller
                 await MergePartsVerifiedAsync(partPaths, archivePath, plan,
                     delegate (long done) { emit(2, done, plan.TotalBytes, I18n.F("status_merging", partPaths.Count)); },
                     ct).ConfigureAwait(false);
+                // Free split parts immediately after full-archive SHA-256 passes (reclaims ~1x archive size before extract)
+                foreach (string partFile in partPaths)
+                {
+                    if (!string.Equals(partFile, archivePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { if (File.Exists(partFile)) File.Delete(partFile); } catch (Exception) { }
+                    }
+                }
             }
 
-            // Stage 3: Safe Zip64 extraction into staging dir + non-destructive upgrade preservation
+            // Stage 3: Safe Zip64 extraction into staging dir + zero-copy transactional in-place upgrade
             string stagingDir = Path.Combine(parentDir, "." + Path.GetFileName(targetDir) + ".staging-" + Process.GetCurrentProcess().Id);
-            if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true);
+            if (Directory.Exists(stagingDir)) MigrationEngine.SafeDeleteTree(stagingDir);
             Directory.CreateDirectory(stagingDir);
 
             try
@@ -237,7 +249,10 @@ namespace VwaOnlineInstaller
                     delegate (int done, int total) { emit(3, done, total, I18n.F("status_extracting", done, total)); },
                     ct);
 
-                // Stage 4: Preserve existing user data if upgrading an existing folder, write initial config & shortcuts
+                // Free merged archive immediately after verified extraction into stagingDir
+                try { if (File.Exists(archivePath)) File.Delete(archivePath); } catch (Exception) { }
+
+                // Stage 4: Zero-copy in-place upgrade if targetDir already exists, write initial config & shortcuts
                 emit(4, 25, 100, I18n.T("status_migrating"));
                 ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
 
@@ -250,7 +265,7 @@ namespace VwaOnlineInstaller
                 }
 
                 // Clean up temporary cache on target drive after successful install
-                try { Directory.Delete(cacheRoot, true); } catch (Exception) { }
+                MigrationEngine.SafeDeleteTree(cacheRoot);
                 try
                 {
                     if (Directory.Exists(cacheBase) && Directory.GetFileSystemEntries(cacheBase).Length == 0)
@@ -262,7 +277,7 @@ namespace VwaOnlineInstaller
             }
             catch (Exception)
             {
-                try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true); } catch (Exception) { }
+                MigrationEngine.SafeDeleteTree(stagingDir);
                 throw;
             }
         }
@@ -810,29 +825,8 @@ namespace VwaOnlineInstaller
                 return;
             }
 
-            // Non-destructive in-place upgrade: copy user data & models from existing targetDir into stagingDir via unified MigrationEngine, then swap cleanly.
+            // Unified zero-copy transactional in-place upgrade (O(1) same-drive move + full LIFO rollback).
             MigrationEngine.MigrateForUpgrade(targetDir, stagingDir, targetDir, ct);
-            string backupDir = targetDir + ".old-" + Process.GetCurrentProcess().Id;
-            if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true);
-            try
-            {
-                Directory.Move(targetDir, backupDir);
-            }
-            catch (Exception ex)
-            {
-                throw new IOException(I18n.T("err_dir_in_use"), ex);
-            }
-            try
-            {
-                Directory.Move(stagingDir, targetDir);
-            }
-            catch (Exception)
-            {
-                try { if (!Directory.Exists(targetDir) && Directory.Exists(backupDir)) Directory.Move(backupDir, targetDir); }
-                catch (Exception) { }
-                throw;
-            }
-            try { Directory.Delete(backupDir, true); } catch (Exception) { }
         }
     }
 }

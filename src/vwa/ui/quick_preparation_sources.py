@@ -12,6 +12,7 @@ from vwa.preparation import preparation_commands as preparation
 from vwa.preparation import preparation_recommendation
 from vwa.preparation.preparation_languages import PROFILES
 from vwa.state.task_store import format_size
+from vwa.ui.quick_work import WorkerLane
 
 
 class QuickPreparationSources(QObject):
@@ -42,7 +43,11 @@ class QuickPreparationSources(QObject):
         self._recommendation = {}
         self._recommendation_request = None
         self._recommendation_ready = None
-        owner.draftChanged.connect(self.clearRecommendation)
+        self._recommendation_cards = {}
+        self._recommendation_probe_cache = {}
+        self._pending_card_language = None
+        self._card_worker = WorkerLane(self, 'vwa-recommendation-cards', journal=owner.journal, poll_ms=12)
+        owner.draftChanged.connect(self._on_draft_changed_for_recommendation)
         owner.navigationChanged.connect(self.clearRecommendation)
 
     @property
@@ -110,14 +115,205 @@ class QuickPreparationSources(QObject):
     def recommendation(self):
         return self._recommendation
 
+    def _on_draft_changed_for_recommendation(self):
+        # Keep open 3-card picker live-synced if a card probe is active; otherwise clear stale single-plan cache.
+        if self._recommendation.get('cardsMode') and self.owner.route == 'processing':
+            self._request_cards(self.draft.fields.get('language', 'zh'))
+        else:
+            self.clearRecommendation()
+
     @Slot()
     def clearRecommendation(self):
-        if self._recommendation or self._recommendation_request or self._recommendation_ready:
+        self._recommendation_probe_cache = {}
+        self._pending_card_language = None
+        self._card_worker.cancel()
+        if self._recommendation or self._recommendation_request or self._recommendation_ready or self._recommendation_cards:
             if self._recommendation_request is not None and self.worker.kind == 'preparation-recommendation':
                 self.worker.cancel()
             self._recommendation = {}
+            self._recommendation_cards = {}
             self._recommendation_request = self._recommendation_ready = None
             self.recommendationChanged.emit()
+
+    @Slot(str)
+    def recommendCards(self, language):
+        self._recommendation_probe_cache = {}
+        self._request_cards(language)
+
+    def _request_cards(self, language):
+        if self.owner.route != 'processing':
+            return
+        if self._card_worker.kind:
+            self._pending_card_language = language
+            self._recommendation_cards = {}
+            self._recommendation = {'busy': True, 'cardsMode': True, 'language': language, 'cards': []}
+            self.recommendationChanged.emit()
+            return
+        if self.owner.workBusy:
+            self.clearRecommendation()
+            return
+        token, draft = object(), self.draft
+        active_lang = language if language in PROFILES else draft.fields.get('language', 'zh')
+        self._recommendation_request = token
+        self._recommendation_cards = {}
+        self._recommendation = {'busy': True, 'cardsMode': True, 'language': active_lang, 'cards': []}
+        self.recommendationChanged.emit()
+        cache = self._recommendation_probe_cache
+
+        def work(stop, _send):
+            preference = load_config(False).get('gpu_backend', 'auto')
+            return preparation_recommendation.probe_recommendation_cards(
+                draft, active_lang, preference, stop.is_set, cache=cache)
+
+        def finish(result, error):
+            if self._pending_card_language is not None:
+                pending, self._pending_card_language = self._pending_card_language, None
+                self._request_cards(pending)
+                return
+            if token is not self._recommendation_request or draft is not self.draft:
+                return
+            self._recommendation_request = None
+            if error is not None:
+                self._recommendation = {
+                    'cardsMode': True, 'language': active_lang, 'cards': [],
+                    'error': tr('暂时无法核对本机组件和硬件。'),
+                }
+            else:
+                resources, resolved_lang, raw_cards = result
+                self._recommendation = self._recommendation_cards_view(draft, resources, resolved_lang, raw_cards)
+                self._recommendation_cards = {
+                    key: (draft, dict(plan['changes']))
+                    for key, plan in raw_cards.items() if plan.get('can_apply')
+                }
+            self.recommendationChanged.emit()
+
+        self._card_worker.start('preparation-recommendation', work, finish)
+
+    def close(self):
+        self.clearRecommendation()
+        self._card_worker.close()
+
+    @Slot(str, result=bool)
+    def applyRecommendationCard(self, priority):
+        entry = self._recommendation_cards.get(priority)
+        if entry is None or self.owner.workBusy or self.owner.route != 'processing':
+            return False
+        draft, changes = entry
+        if draft is not self.draft:
+            return False
+        self.clearRecommendation()
+        updated = preparation.apply_recommendation(draft, changes)
+        self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
+        return True
+
+    def _recommendation_cards_view(self, draft, resources, active_lang, raw_cards):
+        labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离模型',
+                  'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备',
+                  'midi_steps': '扒谱步数'}
+        values = {'dual': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
+                  'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU', False: '关闭',
+                  8: '8 步（极速）', 16: '16 步（均衡）', 32: '32 步（高精）',
+                  **{key: profile.label for key, profile in PROFILES.items()}}
+        current = preparation.configured_hardware(draft, {'gpu_backend': resources.preference}).view
+        lang_label = tr(PROFILES[active_lang].label) if active_lang in PROFILES else active_lang
+
+        def capacity(value):
+            return tr('未知') if value is None else format_size(value)
+
+        hw_parts = []
+        if resources.vendor:
+            hw_parts.append(f'{resources.vendor} ' + (f'{capacity(resources.vram)} ' + tr('显存') if resources.vram else 'GPU'))
+        elif resources.vram:
+            hw_parts.append(f'{capacity(resources.vram)} ' + tr('显存'))
+        else:
+            hw_parts.append('CPU')
+        if resources.ram:
+            hw_parts.append(tr('可用内存 {0}', capacity(resources.ram)))
+        if resources.output_free:
+            hw_parts.append(tr('磁盘可用 {0}', capacity(resources.output_free)))
+
+        meta = {
+            'speed': ('极速出谱', '8 步快速扒谱，适合快速试听与初稿。', 'play'),
+            'balanced': ('均衡默认', '16 步标准扒谱，速度与音符清晰度平衡。', 'sparkles'),
+            'quality': ('高精扒谱', '32 步精细扒谱，适合密集配器与正式翻调。', 'waveform'),
+        }
+        recommended_key = 'balanced'
+
+        cards_out = []
+        for key in ('speed', 'balanced', 'quality'):
+            plan = raw_cards[key]
+            title_zh, subtitle_zh, glyph = meta[key]
+            sep_key = plan.get('separator', '')
+            bs_installed = bool(plan.get('bs_installed'))
+            bs_banner = plan.get('bs_banner') or {}
+            sep_name = {'builtin': 'Karaoke 2', 'roformer': 'BS-RoFormer',
+                        'roformer_onnx': 'BS-RoFormer ONNX', '': tr('使用导入的分轨')}.get(sep_key, sep_key)
+            dev_key = plan['changes'].get('roformer_device') or plan['changes'].get('separation_device') or plan.get('core_device', 'cpu')
+            dev_name = values.get(dev_key, str(dev_key).upper())
+            if sep_key == 'builtin' and bs_banner:
+                engine_line = tr('暂用 {0} · {1}', sep_name, dev_name)
+            elif sep_key:
+                engine_line = f'{sep_name} · {dev_name}'
+            else:
+                engine_line = sep_name
+
+            bs_install_id = bs_banner.get('component') or ''
+            bs_banner_text = ''
+            if bs_install_id:
+                dl_bytes = int(bs_banner.get('download') or 0)
+                size_part = f' ({format_size(dl_bytes)})' if dl_bytes > 0 else ''
+                bs_banner_text = tr('推荐装 {0}{1}', tr(bs_banner.get('title') or bs_install_id), size_part)
+
+            changes = [tr('{0}改为 {1}', tr(labels[name]), tr(values[val]))
+                       for name, val in plan['changes'].items() if val != current.get(name)]
+            missing_lyrics = [tr(t) for t in (plan.get('missing_lyrics') or ())]
+            missing_core = [tr(t) for t in (plan.get('missing') or ())]
+
+            if draft.fields['target'] == 'separation':
+                lyric_line = tr('仅分离干声与伴奏，无需歌词组件')
+            elif not draft.fields.get('recognize_lyrics', True):
+                lyric_line = tr('{0} · 当前未开启自动识别歌词', lang_label)
+            elif missing_lyrics:
+                lyric_line = tr('{0}歌词待补：{1}', lang_label, ' · '.join(missing_lyrics))
+            else:
+                lyric_line = tr('{0}歌词识别与对齐已就绪', lang_label)
+
+            install_id = plan.get('missing_install_id') or ''
+            install_bytes = int(plan.get('missing_install_bytes') or 0)
+            install_label = ''
+            if install_id:
+                size_part = f' ({format_size(install_bytes)})' if install_bytes > 0 else ''
+                install_label = tr('去安装 {0}{1}', tr(plan.get('missing_install_title') or install_id), size_part)
+
+            cards_out.append({
+                'key': key,
+                'title': tr(title_zh),
+                'subtitle': tr(subtitle_zh),
+                'glyph': glyph,
+                'recommended': key == recommended_key,
+                'engine': engine_line,
+                'bsInstalled': bs_installed,
+                'bsInstallId': bs_install_id,
+                'bsBannerText': bs_banner_text,
+                'bsSpaceOk': bool(bs_banner.get('space_ok', True)),
+                'lyricStatus': lyric_line,
+                'lyricMissing': bool(missing_lyrics),
+                'changes': changes,
+                'alreadyMatched': bool(plan.get('can_apply') and not changes),
+                'canApply': bool(plan.get('can_apply')),
+                'missingCore': missing_core,
+                'installId': install_id,
+                'installLabel': install_label,
+            })
+
+        return {
+            'cardsMode': True,
+            'busy': False,
+            'language': active_lang,
+            'languageLabel': lang_label,
+            'hardware': ' · '.join(hw_parts),
+            'cards': cards_out,
+        }
 
     @Slot(str, str)
     def recommendPreparation(self, language, priority):
@@ -163,8 +359,8 @@ class QuickPreparationSources(QObject):
             alternate['condition'] = tr(alternate['condition'])
             alternate['device'] = values[alternate['device']]
             if not alternate['installed']:
-                alternate['downloadLabel'] = tr('清单下载量 {0} 字节，安装需预留 {1} 字节。',
-                                                alternate['download'], alternate['reserve'])
+                alternate['downloadLabel'] = tr('下载约 {0}，需预留 {1} 空间。',
+                                                format_size(alternate['download']), format_size(alternate['reserve']))
         def capacity(value):
             return tr('未知') if value is None else format_size(value)
 
