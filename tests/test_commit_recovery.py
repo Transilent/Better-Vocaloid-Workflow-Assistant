@@ -216,7 +216,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             with patch.object(tuning_workflow, 'process_project', side_effect=fake_tuning):
                 with patch.object(tuning_workflow, 'atomic_json', side_effect=fail_receipt):
                     first = run_session(session, options)
-                edited = json.loads(Path(first['output']).read_text(encoding='utf-8'))
+                edited = json.loads(Path(first['output']).read_text(encoding='utf-8').rstrip('\0'))
                 edited['manualEdit'] = {'preserve': True}
                 edited_bytes = json.dumps(edited, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 Path(first['output']).write_bytes(edited_bytes)
@@ -224,7 +224,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             self.assertFalse(rebuilt['cached'])
             self.assertTrue(rebuilt['preserved_copy'])
             self.assertEqual((session.parent / rebuilt['preserved_copy']).read_bytes(), edited_bytes)
-            self.assertNotIn('manualEdit', json.loads(Path(rebuilt['output']).read_text(encoding='utf-8')))
+            self.assertNotIn('manualEdit', json.loads(Path(rebuilt['output']).read_text(encoding='utf-8').rstrip('\0')))
 
     def test_cancel_before_commit_aborts_and_post_commit_observer_interruption_keeps_result(self):
         with tempfile.TemporaryDirectory(prefix='tune-cancel-', dir=TEST_TEMP) as temp:

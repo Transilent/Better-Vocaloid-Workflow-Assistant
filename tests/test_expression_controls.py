@@ -28,11 +28,12 @@ class ExpressionBoundaryTests(unittest.TestCase):
             'loudness': (-48., 12., 0.), 'tension': (-1., 1., 0.),
             'breathiness': (-1., 1., 0.), 'voicing': (0., 1., 1.),
             'gender': (-1., 1., 0.), 'toneShift': (-800., 800., 0.),
+            'mouthOpening': (-0.35, 0.35, 0.0),
         }
         self.assertEqual(control_limits(), legacy)
         self.assertEqual(style_presets.CONTROLS, {name: legacy[name] for name in STYLE_CONTROL_NAMES})
-        self.assertEqual(tuple(vocal_expression.CONTROL_NAMES), STYLE_CONTROL_NAMES)
-        self.assertEqual(vocal_timbre.NEUTRAL, {'tension': 0., 'breathiness': 0., 'voicing': 1.})
+        self.assertEqual(tuple(vocal_expression.CONTROL_NAMES), (*STYLE_CONTROL_NAMES, 'mouthOpening'))
+        self.assertEqual(vocal_timbre.NEUTRAL, {'tension': 0., 'breathiness': 0., 'voicing': 1., 'mouthOpening': 0.})
         for name, spec in CONTROL_SPECS.items():
             self.assertEqual((spec.minimum, spec.maximum, spec.neutral), legacy[name])
             self.assertLessEqual(spec.minimum, spec.neutral)

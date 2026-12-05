@@ -109,6 +109,24 @@ class _ScoreBatch:
         self.labels.setdefault(self._color.rgba(), []).append((rect.topLeft(), layout))
 
 
+_PALETTE_KEYS = (
+    'surface', 'raised', 'base', 'pitchBlack', 'pitchWhite', 'pianoBlack', 'pianoWhite',
+    'gridSub', 'gridBeat', 'gridBar', 'accent', 'text', 'muted', 'line', 'lineSubtle',
+)
+_SCENE_KEYS = (
+    'geometry', 'marks', 'selections', 'notes', 'lanes', 'laneFooter',
+    'regions', 'pitchLabel', 'font',
+)
+_COLORED_POINT_ATTRS = None
+
+
+def _colored_point_attrs():
+    global _COLORED_POINT_ATTRS
+    if _COLORED_POINT_ATTRS is None:
+        _COLORED_POINT_ATTRS = QSGGeometry.defaultAttributes_ColoredPoint2D()
+    return _COLORED_POINT_ATTRS
+
+
 class TuningScorePaintItem(QQuickItem):
     """Paint a snapshot submitted by QML, sharing its note hit rectangles."""
 
@@ -120,7 +138,8 @@ class TuningScorePaintItem(QQuickItem):
         super().__init__(parent)
         self._scene = {}
         self._palette = {}
-        self._node_refs = []
+        self._texture = None
+        self._owned_children = []
         self.setFlag(QQuickItem.Flag.ItemHasContents)
 
     @Property(QJSValue, notify=sceneChanged)
@@ -129,9 +148,15 @@ class TuningScorePaintItem(QQuickItem):
 
     @scene.setter
     def scene(self, value):
-        self._scene = value.toVariant() or {}
-        self.sceneChanged.emit()
-        self.update()
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        if isinstance(raw, dict) and all(key in raw for key in _SCENE_KEYS):
+            self._scene = raw
+            self.sceneChanged.emit()
+            self.update()
+        elif not raw:
+            self._scene = {}
+            self.sceneChanged.emit()
+            self.update()
 
     @Property(QJSValue, notify=paintColorsChanged)
     def paintColors(self):
@@ -139,14 +164,25 @@ class TuningScorePaintItem(QQuickItem):
 
     @paintColors.setter
     def paintColors(self, value):
-        self._palette = value.toVariant() or {}
-        self.paintColorsChanged.emit()
-        self.update()
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        if isinstance(raw, dict) and all(raw.get(key) is not None for key in _PALETTE_KEYS):
+            self._palette = raw
+            self.paintColorsChanged.emit()
+            self.update()
+
+    def releaseResources(self):
+        self._texture = None
+        self._owned_children = []
 
     def updatePaintNode(self, old_node, _data):
-        if not self._scene or not self._palette or not self.width() or not self.height():
+        if (not self._scene or not self._palette
+                or not all(key in self._scene for key in _SCENE_KEYS)
+                or not all(self._palette.get(key) is not None for key in _PALETTE_KEYS)
+                or not self.width() or not self.height()):
             return old_node
         window = self.window()
+        if window is None:
+            return old_node
         if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
             node = old_node or window.createImageNode()
             scale = window.effectiveDevicePixelRatio()
@@ -154,28 +190,31 @@ class TuningScorePaintItem(QQuickItem):
                            QImage.Format.Format_ARGB32_Premultiplied)
             image.setDevicePixelRatio(scale)
             painter = QPainter(image)
-            self._draw(painter)
-            painter.end()
+            try:
+                self._draw(painter)
+            finally:
+                painter.end()
             texture = window.createTextureFromImage(image)
+            node.setOwnsTexture(False)
             node.setTexture(texture)
-            self._node_refs = [node, texture]
+            self._texture = texture
             node.setRect(self.boundingRect())
         else:
             node = old_node or QSGNode()
             if old_node is None:
-                attributes = QSGGeometry.defaultAttributes_ColoredPoint2D()
+                attributes = _colored_point_attrs()
                 geometry = QSGGeometry(attributes, 0)
                 geometry.setDrawingMode(QSGGeometry.DrawingMode.DrawTriangles)
                 geometry.setVertexDataPattern(QSGGeometry.DataPattern.StreamPattern)
                 material = QSGVertexColorMaterial()
                 rects = QSGGeometryNode()
+                rects.setFlag(QSGNode.Flag.OwnedByParent, False)
                 rects.setFlag(QSGNode.Flag.OwnsGeometry)
                 rects.setFlag(QSGNode.Flag.OwnsMaterial)
                 rects.setGeometry(geometry)
                 rects.setMaterial(material)
                 node.appendChildNode(rects)
-                # Keep the PySide wrappers, including the attribute set referenced by geometry.
-                self._node_refs = [node, rects, geometry, material, attributes]
+                self._owned_children = [rects]
             rects = node.firstChild()
             geometry = rects.geometry()
             batch = _ScoreBatch()
@@ -190,8 +229,9 @@ class TuningScorePaintItem(QQuickItem):
             for rgba, labels in batch.labels.items():
                 if text_node is None:
                     text_node = window.createTextNode()
+                    text_node.setFlag(QSGNode.Flag.OwnedByParent, False)
                     node.appendChildNode(text_node)
-                    self._node_refs.append(text_node)
+                    self._owned_children.append(text_node)
                 text_node.clear()
                 text_node.setColor(QColor.fromRgba(rgba))
                 for pos, layout in labels:
