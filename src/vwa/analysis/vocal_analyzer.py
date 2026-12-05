@@ -246,6 +246,71 @@ def perceptual_loudness_frames(path, cancel=lambda: None):
     }
 
 
+def analyze_dry_vocal_health(audio_path, cancel=lambda: None):
+    """Summarize signal strength, periodicity, and diffuse decay evidence."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import fftconvolve, resample_poly
+    from math import gcd
+
+    cancel()
+    audio, rate = sf.read(native_path(audio_path), dtype='float32', always_2d=True)
+    if not len(audio) or not np.isfinite(audio).all():
+        raise ValueError('Invalid vocal audio')
+    _, levels, metadata = perceptual_loudness_frames(audio_path, cancel)
+    peak = float(np.percentile(levels, 95))
+    floor = float(np.percentile(levels, 10))
+    voiced = float(np.mean(levels > max(-55., peak - 30.)))
+    side_db = _wetness(audio)
+    ratio = float(10 ** (side_db / 20))
+    divisor = gcd(rate, 8000)
+    mono = resample_poly(audio.mean(axis=1), 8000 // divisor, rate // divisor)
+    frame_size, hop = 320, 160
+    periodicities, energies = [], []
+    for pos in range(0, max(0, len(mono) - frame_size + 1), hop):
+        if pos % (hop * 500) == 0:
+            cancel()
+        frame = mono[pos:pos + frame_size].astype(np.float64)
+        frame -= frame.mean()
+        energy = float(np.mean(frame * frame))
+        energies.append(energy)
+        if energy < 1e-8:
+            periodicities.append(0.)
+            continue
+        correlation = fftconvolve(frame, frame[::-1], mode='full')[frame_size - 1:]
+        lag_min, lag_max = 8, 114
+        # Normalize each lag for the shorter overlap at low fundamentals.
+        squares = np.r_[0., np.cumsum(frame * frame)]
+        lags = np.arange(lag_min, lag_max + 1)
+        norm = np.sqrt(squares[frame_size - lags] * (squares[frame_size] - squares[lags]))
+        periodicities.append(float(np.max(correlation[lags] / np.maximum(norm, 1e-12))))
+    energies = np.asarray(energies)
+    periodicities = np.asarray(periodicities)
+    active = energies > max(1e-8, float(np.max(energies, initial=0.)) * .001)
+    periodicity = float(np.median(periodicities[active])) if active.any() else 0.
+    # Decay frames are well below local peaks but remain above the noise gate.
+    if len(energies):
+        from scipy.ndimage import maximum_filter1d
+        local_peak = maximum_filter1d(energies, size=31, mode='nearest')
+        tail = active & (energies < local_peak * .12) & (local_peak > 1e-7)
+        tail_ratio = float(tail.sum() / max(1, active.sum()))
+    else:
+        tail_ratio = 0.
+    if peak < -50. or voiced < .05:
+        clarity, summary = 'weak_signal', '有效人声偏弱，建议检查分离或素材'
+    elif side_db > -10. or (tail_ratio > .35 and periodicity < .995):
+        clarity, summary = 'heavy_reverb', '混响较重，建议检查去混响处理'
+    # Natural articulation leaves some low-energy decay even in a dry recording.
+    elif side_db > -20. or (tail_ratio > .18 and periodicity < .90) or (tail_ratio > .25 and periodicity < .995):
+        clarity, summary = 'light_reverb', '轻度混响，整体可用'
+    else:
+        clarity, summary = 'clean', '干声清晰'
+    return {'clarity': clarity, 'wetness_ratio': ratio, 'voiced_ratio': voiced,
+            'periodicity': periodicity, 'tail_smear_ratio': tail_ratio,
+            'snr_like_db': max(0., peak - floor), 'dereverb_recommended': clarity == 'heavy_reverb',
+            'summary_zh': summary, 'side_mid_db': metadata['side_mid_db']}
+
+
 def expression_note_spans(intervals):
     """Allocate at most 50 ms of lead-in and 120 ms of release around each note."""
     ordered = sorted(enumerate(intervals), key=lambda item: item[1])

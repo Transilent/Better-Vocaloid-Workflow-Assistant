@@ -14,9 +14,32 @@ def validate_bpm(value):
     return float(value)
 
 
+def resolve_tempo(request, *, estimated=None):
+    """Resolve a tempo grid without changing the seconds-based audio timeline."""
+    manual = validate_bpm(request.get('bpm'))
+    analysis = estimated if estimated is not None else request.get('tempo_analysis')
+    if analysis is None:
+        analysis = request.get('auto_bpm')
+    if isinstance(analysis, (int, float)) and not isinstance(analysis, bool):
+        analysis = {'estimated_bpm': analysis, 'tempo_source': 'auto_estimated'}
+    if not isinstance(analysis, dict):
+        analysis = {}
+    candidate = analysis.get('estimated_bpm')
+    if candidate is None and analysis.get('tempo_source') == 'auto_estimated':
+        candidate = analysis.get('effective_bpm')
+    try:
+        candidate = validate_bpm(candidate)
+    except ValueError:
+        candidate = None
+    source = 'manual' if manual is not None else 'auto_estimated' if candidate is not None else 'fallback_default'
+    return {'effective_bpm': manual if manual is not None else candidate if candidate is not None else DEFAULT_BPM,
+            'tempo_source': source, 'estimated_bpm': candidate,
+            'confidence': analysis.get('confidence'), 'snapped_integer': bool(analysis.get('snapped_integer', False)),
+            'reason': analysis.get('reason')}
+
+
 def effective_bpm(request):
-    value = validate_bpm(request.get('bpm'))
-    return DEFAULT_BPM if value is None else value
+    return resolve_tempo(request)['effective_bpm']
 
 
 def install_midi_tempo(bpm):

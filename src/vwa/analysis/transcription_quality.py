@@ -16,6 +16,137 @@ _UNVOICED_PHONES = {
 }
 
 
+def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
+                                     aligned_phonemes=None, coverage_gaps=None,
+                                     pitch_spike_hints=None, audio_path=None,
+                                     reference_lyrics='', quality_report=None,
+                                     falsetto_series=None, breaths=None):
+    """Build bounded, inspection-only findings from available acoustic evidence."""
+    import numpy as np
+    from types import SimpleNamespace
+    def field(row, name, default=None):
+        return row.get(name, default) if isinstance(row, dict) else getattr(row, name, default)
+
+    normalized = []
+    for row in notes:
+        normalized.append({'start': float(field(row, 'start', field(row, 'onset', 0))),
+                           'end': float(field(row, 'end', field(row, 'offset', 0))),
+                           'pitch': int(round(field(row, 'pitch', 0))),
+                           'lyric': str(field(row, 'lyric', '') or '')})
+    priority = {'octave_or_pitch': 0, 'ghost_note': 1, 'over_segmented': 2,
+                'under_segmented': 3, 'lyric_suspect': 4, 'short_ornament': 5,
+                'falsetto_flip': 5, 'mild_pitch_offset': 5}
+    findings = {}
+    extras = []
+
+    def add(index, category, reason, action, severity='medium', note=None):
+        row = normalized[index] if index is not None else note
+        tier = 'secondary' if category in ('short_ornament', 'falsetto_flip', 'mild_pitch_offset') else 'high'
+        item = {**row, 'id': f'{voice}:{index if index is not None else "gap:" + str(row["start"])}',
+                'voice': voice, 'note_index': index, 'tier': tier, 'category': category,
+                'severity': severity, 'reason': reason, 'secondary_tags': [], 'suggested_action': action}
+        if index is None:
+            extras.append(item)
+        elif index not in findings:
+            findings[index] = item
+        else:
+            previous = findings[index]
+            if priority[category] < priority[previous['category']]:
+                item['secondary_tags'] = [previous['category'], *previous['secondary_tags']]
+                findings[index] = item
+            elif category != previous['category'] and category not in previous['secondary_tags']:
+                previous['secondary_tags'].append(category)
+
+    def pitch_action(value, original):
+        pitch = int(round(value)); delta = pitch - original
+        label = ('降八度 (-12)' if delta == -12 else '升八度 (+12)' if delta == 12
+                 else f'改为 {("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")[pitch % 12]}{pitch // 12 - 1}')
+        return {'type': 'set_pitch', 'pitch': pitch, 'delta': delta, 'label': label}
+
+    phones = aligned_phonemes or []
+    if pitch_result is not None and phones:
+        values = np.asarray(pitch_result.midi_pitch).copy()
+        mask = (np.isfinite(values) if pitch_result.voiced_mask is None
+                else np.asarray(pitch_result.voiced_mask, dtype=bool).copy())
+        step = pitch_result.time_step_seconds
+        for phone in phones:
+            if field(phone, 'kind') == 'unvoiced_consonant' or field(phone, 'unvoiced', False):
+                left = max(0, math.ceil(field(phone, 'start', 0) / step))
+                right = min(len(mask), math.ceil(field(phone, 'end', 0) / step))
+                mask[left:right] = False
+        pitch_result = SimpleNamespace(midi_pitch=values, voiced_mask=mask, time_step_seconds=step)
+    for i, note in enumerate(normalized):
+        start, end, key = note['start'], note['end'], note['pitch']
+        duration = end - start
+        summary = _pitch_summary(pitch_result, start, end)
+        if summary and summary.get('count', 0) and summary.get('mad', 0) < 1.0:
+            delta = abs(summary['median'] - key)
+            if delta >= 2.5:
+                add(i, 'octave_or_pitch', '稳定音高与音符不一致', pitch_action(summary['median'], key), 'high')
+            elif delta >= 1.2:
+                add(i, 'mild_pitch_offset', '稳定音高略有偏差', pitch_action(summary['median'], key), 'low')
+        overlap_breath = any(field(b, 'start', 0) < end and field(b, 'end', 0) > start for b in (breaths or []))
+        if duration < .09 and ((summary is not None and summary['fraction'] < .35) or overlap_breath):
+            add(i, 'ghost_note', '短音符缺少有声支持', {'type': 'delete_note', 'high_confidence': overlap_breath or bool(summary and summary['fraction'] < .1), 'label': '删除碎音'}, 'high')
+        elif duration < .06 and summary and summary['fraction'] >= .7:
+            add(i, 'short_ornament', '短音符有有声音高支持', {'type': 'review_only', 'label': '定位核对'}, 'low')
+        if i + 1 < len(normalized):
+            nxt = normalized[i + 1]
+            continuation = nxt['lyric'] in ('-', '+') or (nxt['lyric'].lower() in ('a', 'e', 'i', 'o', 'u') and nxt['lyric'].lower() == note['lyric'].lower())
+            unvoiced = any(field(p, 'start', 0) <= nxt['start'] < field(p, 'end', 0) and
+                           (field(p, 'unvoiced', False) or field(p, 'kind') == 'unvoiced_consonant') for p in phones)
+            boundary = _pitch_summary(pitch_result, max(start, end - .04), min(nxt['end'], nxt['start'] + .04))
+            if (0 <= nxt['start'] - end <= .025 and abs(key - nxt['pitch']) <= 1 and continuation
+                    and min(duration, nxt['end'] - nxt['start']) < .14 and not unvoiced
+                    and boundary and boundary['fraction'] >= .8 and boundary.get('spread', 99) < 1.5):
+                add(i, 'over_segmented', '连续有声段可能被拆分', {'type': 'merge_next', 'partner_index': i + 1, 'partner_start': nxt['start'], 'partner_end': nxt['end'], 'label': '合并为单音符'})
+        if duration >= .2 and pitch_result is not None:
+            middle = (start + end) / 2
+            left, right = _pitch_summary(pitch_result, start, middle), _pitch_summary(pitch_result, middle, end)
+            if (left and right and left.get('count', 0) * pitch_result.time_step_seconds >= .08
+                    and right.get('count', 0) * pitch_result.time_step_seconds >= .08
+                    and left.get('mad', 99) < .5 and right.get('mad', 99) < .5
+                    and abs(left['median'] - right['median']) >= 2):
+                add(i, 'under_segmented', '音符内存在持续变音', {'type': 'split_note', 'split_time': middle, 'second_pitch': int(round(right['median'])), 'label': '在变音处拆分'})
+        for hint in (pitch_spike_hints or []):
+            if hint.get('reason') != 'sustained_large_offset_review' or hint.get('note_index') != i:
+                continue
+            split = float(hint.get('seconds', start))
+            following = _pitch_summary(pitch_result, split, end)
+            if start < split < end and following and following.get('count'):
+                add(i, 'under_segmented', '音符内存在持续变音', {'type': 'split_note', 'split_time': split, 'second_pitch': int(round(following['median'])), 'label': '在变音处拆分'})
+        if reference_lyrics and any('\u3040' <= c <= '\u9fff' for c in reference_lyrics) and note['lyric'].strip().lower() in ('', 'a'):
+            add(i, 'lyric_suspect', '歌词可能为占位内容', {'type': 'edit_lyric', 'label': '修改歌词'})
+        for window in (quality_report or {}).get('alignment_retries', []):
+            if not window.get('accepted') and window.get('start', end) < end and window.get('end', start) > start:
+                add(i, 'lyric_suspect', '歌词对齐存在未解决的压缩区间', {'type': 'edit_lyric', 'label': '修改歌词'})
+        for transition in (falsetto_series or []):
+            time = field(transition, 'time', -1)
+            if start < time < end and field(transition, 'confidence', 0) >= .8:
+                add(i, 'falsetto_flip', '音符跨越真假声转换', {'type': 'review_only', 'label': '定位核对'}, 'low')
+                break
+    gaps = coverage_gaps or []
+    if isinstance(gaps, dict):
+        gaps = gaps.get('gaps', [])
+    for gap in gaps:
+        evidence = gap.get('pitch_evidence') or {}
+        if gap.get('status') == 'voiced_uncovered' and gap['end'] - gap['start'] >= .1 and evidence.get('median') is not None:
+            row = {'start': float(gap['start']), 'end': float(gap['end']), 'pitch': int(round(evidence['median'])), 'lyric': str(gap.get('lyric', ''))}
+            add(None, 'missed_syllable', '有声歌词未覆盖', {'type': 'insert_note', **row, 'label': '补回音符'}, note=row)
+    items = list(findings.values()) + extras
+    items.sort(key=lambda item: (item['tier'] != 'high', {'high': 0, 'medium': 1, 'low': 2}[item['severity']], item['start'], item['id']))
+    truncated = len(items) > 60
+    items = items[:60]
+    counts = {}
+    for item in items:
+        counts[item['category']] = counts.get(item['category'], 0) + 1
+    high = sum(item['tier'] == 'high' for item in items)
+    return {'items': items, 'summary': {'total': len(items), 'high_count': high,
+            'secondary_count': len(items) - high, 'by_category': counts,
+            'auto_cleanable_ghost_count': sum(item['category'] == 'ghost_note' and item['suggested_action']['high_confidence'] for item in items),
+            'truncated': truncated}}
+
+
 def expand_reference_match(text, phonetic, reference_text, reference_phonetic, cursor=0):
     """Restore only internal omitted syllables between strong reference anchors."""
     import numpy as np
