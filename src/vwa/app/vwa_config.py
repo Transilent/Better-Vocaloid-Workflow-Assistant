@@ -84,6 +84,7 @@ _ALIASES = {
     'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
     'audio_output_device': ('hardware', 'audio_device_id'), 'network_proxy_mode': ('network_storage', 'proxy_mode'),
     'download_source': ('network_storage', 'preferred_mirror'),
+    'network_proxy_url': ('network_storage', 'proxy_url'),
     'download_workers': ('network_storage', 'max_parallel_downloads'),
     'output_directory': ('network_storage', 'default_jobs_dir'),
     'registered_job_roots': ('network_storage', 'registered_job_roots'),
@@ -115,6 +116,9 @@ def _canonical(raw, *, override_flat=False):
             if old == 'audio_output_device' and value == '':
                 value = 'auto'
             result[section][key] = value
+    network = result['network_storage']
+    if network['preferred_mirror'] in ('ghfast', 'ghfast.top', 'gh_fast'):
+        network['preferred_mirror'] = 'mirror'
     return result
 
 

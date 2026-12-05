@@ -92,7 +92,7 @@ def build(output: Path, source_manifest: Path, *, target_root: Path | None = Non
             fname = item.get('file', '')
             if (fname and fname not in seen and fname != 'config.json'
                     and not fname.startswith(('dependencies/', 'models/', 'vendor/', 'runtime/'))):
-                validate_file(item, allow_legacy_removal=True)
+                validate_file(item)
                 removed.append({'file': fname, 'bytes': int(item['bytes']), 'sha256': str(item['sha256'])})
 
     total_uncompressed = sum(rec['bytes'] for rec, _ in selected)

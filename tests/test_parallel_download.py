@@ -90,10 +90,10 @@ try:
         except downloader.RangeUnsupported: pass
         assert not (folder/'invalid/asset.bin').exists()
         bad=False
-        with patch.object(downloader,'component_download_urls',return_value=[url+'/missing',url+'/asset']):
+        with patch.object(downloader,'ranked_download_urls',return_value=[url+'/missing',url+'/asset']):
             result=downloader.download(item,folder/'fallback',lambda *args:None,workers=2,segment_bytes=1024**2)
             assert result.read_bytes()==payload
-        with patch.object(downloader,'component_download_urls',return_value=[url+'/corrupt',url+'/asset']):
+        with patch.object(downloader,'ranked_download_urls',return_value=[url+'/corrupt',url+'/asset']):
             result=downloader.download(item,folder/'bad-mirror',lambda *args:None,workers=2,segment_bytes=1024**2)
             assert result.read_bytes()==payload, 'A corrupt mirror must not stop a verified alternate route'
         requests = []
@@ -186,14 +186,16 @@ with serve(small_material) as (slow_port, slow_reqs), tempfile.TemporaryDirector
         min_rate_bytes_per_sec=128 * 1024, slow_grace_seconds=.10, slow_window_seconds=.20,
     )
     assert res_parallel.read_bytes() == small_material
-    assert downloader.mirror_probe.load_health_cache(root=folder / 'h1') == {}
+    health = downloader.mirror_probe.load_health_cache(root=folder / 'h1')['127.0.0.1']
+    assert health['throughput_bps'] > 0 and not health.get('demoted')
     res_single = opt_dl.download(
         small_item, folder / 'single', lambda *args: None, workers=1, source='direct',
         min_rate_bytes_per_sec=128 * 1024, slow_grace_seconds=.10, slow_window_seconds=.20,
         health_root=folder / 'h2',
     )
     assert res_single.read_bytes() == small_material
-    assert downloader.mirror_probe.load_health_cache(root=folder / 'h2') == {}
+    health = downloader.mirror_probe.load_health_cache(root=folder / 'h2')['127.0.0.1']
+    assert health['throughput_bps'] > 0 and not health.get('demoted')
 
 # Single-connection stalled socket TimeoutError must demote host and switch to backup.
 with serve(small_material, '127.0.0.2') as (good_port, _good_reqs), tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
@@ -207,7 +209,7 @@ with serve(small_material, '127.0.0.2') as (good_port, _good_reqs), tempfile.Tem
             time.sleep(.25)
             raise TimeoutError('stalled socket')
         return real_open(req, timeout=timeout)
-    with patch.object(opt_dl, 'component_download_urls', return_value=[stalled_url, good_url]):
+    with patch.object(opt_dl, 'ranked_download_urls', return_value=[stalled_url, good_url]):
         res = opt_dl.download(
             stalled_item, folder / 'dl', lambda *args: None, workers=1, source='AUTO',
             opener=stalling_opener, min_rate_bytes_per_sec=128 * 1024,

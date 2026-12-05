@@ -91,18 +91,23 @@ def _download_fallback(record: dict, folder: Path, progress, check, source: str)
     if dest.is_file() and dest.stat().st_size == record['bytes'] and _sha256(dest) == record['sha256']:
         return dest
     url = record['url']
-    prefixes = ('', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/')
-    if source in ('mirror', 'gitproxy', 'gh-proxy', 'ghfast'):
-        prefixes = ('https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/', '')
-    elif source == 'direct':
-        prefixes = ('',)
+    source = 'mirror' if source in ('ghfast', 'gh_fast') else source
+    gitproxy = 'https://api.gitproxy.dev/' + url.removeprefix('https://')
+    relay = 'https://gh-proxy.com/' + url
+    routes = [relay, gitproxy, url] if source == 'gh-proxy' else [gitproxy, relay, url]
+    if source in ('auto', 'modelscope'):
+        routes = [url, gitproxy, relay]
+    if source == 'direct':
+        routes = [url]
+    else:
+        routes = [*(route['url'] for route in mirrored_asset(record, immutable=True).get('mirrors', [])), *routes]
     last_err = None
-    for prefix in prefixes:
+    for route in dict.fromkeys(routes):
         if check and check():
             raise InterruptedError('已取消更新下载。')
         try:
-            req = urllib.request.Request(prefix + url, headers={'User-Agent': 'VWA-BridgeHelper/3.0'})
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            req = urllib.request.Request(route, headers={'User-Agent': 'VWA-BridgeHelper/3.0', 'Accept-Encoding': 'identity'})
+            with direct_urlopen(req, timeout=30, public_download=True) as resp:
                 data = resp.read(record['bytes'] + 1)
             if len(data) != record['bytes'] or hashlib.sha256(data).hexdigest() != record['sha256']:
                 raise ValueError('桥接负载校验失败。')
@@ -319,9 +324,18 @@ def _legacy_program_source(relative):
     return re.sub(r'\bfrom vwa\.[a-z_]+\.([a-z0-9_]+) import', r'from \1 import', source)
 
 
+def _embedded_network_helpers(root='Path(__file__).resolve().parent'):
+    source = (ROOT / 'src/vwa/app/vwa_net.py').read_text(encoding='utf-8')
+    return source.split('import json', 1)[1].replace(
+        'from vwa.app.vwa_paths import ROOT', 'ROOT = ' + root, 1)
+
+
 def render_embedded_bridge_entry(target_version: str, *, default_source: str = 'auto') -> bytes:
     """Return a single self-contained Python entry embedding migrator core + Web UI for Hop-2 launch."""
     core_src = _legacy_program_source('app/full_package_migrator.py')
+    start = core_src.index('# BRIDGE_IMPORT_START')
+    end = core_src.index('# BRIDGE_IMPORT_END', start) + len('# BRIDGE_IMPORT_END')
+    core_src = core_src[:start] + 'import json' + _embedded_network_helpers() + core_src[end:]
     rules = json.loads((ROOT / 'packaging/migration-rules.json').read_text(encoding='utf-8'))
     core_src = core_src.replace('_EMBEDDED_MIGRATION_RULES = None',
                                '_EMBEDDED_MIGRATION_RULES = ' + repr(rules), 1)
@@ -390,7 +404,8 @@ def build_quick_v2_bridge(
         'version.json': version_doc,
         'quick_app.py': b'from launch import _bridge_main as main\n',
         'quick_runtime.py': _legacy_program_source('ui/quick_runtime.py').encode('utf-8'),
-        'updater.py': _legacy_program_source('app/updater.py').encode('utf-8'),
+        'updater.py': _legacy_program_source('app/updater.py').replace(
+            'from vwa_net import', 'from launch import', 1).encode('utf-8'),
         'tools/update_apply.py': (ROOT / 'tools/update_apply.py').read_bytes(),
         'quick_ui/Main.qml': b'import QtQuick\nItem {}\n',
     }
@@ -441,7 +456,10 @@ def build_v1_catalog_bridge(
     target_sha = target_runtime_sha256 or _default_target_runtime_sha256()
 
     bridge_bytes = render_embedded_bridge_entry(ver)
-    helper_bytes = _CATALOG_BRIDGE_HELPER.encode('utf-8')
+    helper_source = _CATALOG_BRIDGE_HELPER.replace(
+        'ALLOWED_FILES =', 'import json' + _embedded_network_helpers('Path(__file__).resolve().parents[1]')
+        + '\n\nALLOWED_FILES =', 1)
+    helper_bytes = helper_source.encode('utf-8')
     final_version_doc = json.dumps(
         {'version': ver, 'channel': 'stable', 'bridge_migrator': True},
         ensure_ascii=False,

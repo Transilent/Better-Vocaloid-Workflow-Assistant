@@ -11,7 +11,8 @@ import tempfile
 from urllib.parse import quote
 
 from vwa.app.common import ROOT, file_hash, load_config, environment_value
-from vwa.preparation.download_sources import mirrored_asset, normalize_source, read_small
+from vwa.app.vwa_net import mirror_records, mirrored_asset
+from vwa.preparation.download_sources import normalize_source, read_small
 
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES = 'https://github.com/' + REPO + '/releases'
@@ -19,6 +20,9 @@ API = 'https://api.github.com/repos/' + REPO + '/releases/latest'
 CHANNELS_TAG = 'channels'
 CHANNELS_NAME = 'channels.json'
 CHANNELS_URL = RELEASES + '/download/' + CHANNELS_TAG + '/' + CHANNELS_NAME
+MODELSCOPE_CHANNELS_URL = (
+    'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json'
+)
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2
@@ -108,7 +112,7 @@ def compatible_update(inventory, *, root=None):
     item = inventory.get('program_update')
     if (isinstance(item, dict) and desktop_identity(item) == installed
             and item.get('runtime_sha256') == local_runtime_sha):
-        return mirrored_asset(item, inventory.get('mirror_bases'))
+        return mirrored_asset(item, inventory.get('mirror_bases'), immutable=True)
     patches = inventory.get('runtime_patches')
     if isinstance(patches, list):
         for patch in patches:
@@ -118,7 +122,7 @@ def compatible_update(inventory, *, root=None):
                     runtime_patch_name(patch)
                 except ValueError:
                     continue
-                return mirrored_asset(dict(patch, kind='runtime_patch'), inventory.get('mirror_bases'))
+                return mirrored_asset(dict(patch, kind='runtime_patch'), inventory.get('mirror_bases'), immutable=True)
     return None
 
 
@@ -161,12 +165,15 @@ def _select_channel_entry(manifest, requested_channel):
         if name == 'stable' and key[3] == 0:
             # Stable slot must never point at a prerelease version.
             return None
-        return {
+        entry = {
             'version': ver,
             'channel': 'stable' if name == 'stable' else infer_release_channel(ver, row.get('channel')),
             'notes': str(row.get('notes') or ''),
             'assets_url': str(row.get('assets_url') or '').strip(),
         }
+        if 'mirror_bases' in row:
+            entry['mirror_bases'] = mirror_records(row['mirror_bases'], base=True, immutable=True)
+        return entry
 
     stable_entry = clean('stable')
     if requested_channel == 'stable':
@@ -214,7 +221,8 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         return result
     inventory_url = asset_url(version, 'release-assets.json')
     try:
-        inventory = json.loads(reader(inventory_url, source))
+        options = {'mirror_bases': entry['mirror_bases']} if entry.get('mirror_bases') else {}
+        inventory = json.loads(reader(inventory_url, source, **options))
     except InterruptedError:
         raise
     except (OSError, json.JSONDecodeError):
@@ -225,11 +233,31 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         raise ValueError('更新清单与发布版本不一致。')
     if inventory.get('release_notes') and not result['notes']:
         result['notes'] = inventory['release_notes']
+    if entry.get('mirror_bases'):
+        bases = mirror_records(inventory.get('mirror_bases', []), base=True, immutable=True)
+        combined = {row['base_url']: row for row in (*entry['mirror_bases'], *bases)}
+        inventory['mirror_bases'] = list(combined.values())[:16]
     result['update'] = compatible_update(inventory)
     if inventory.get('full_package_required') is True:
         result['full_package_required'] = True
         result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
     return result
+
+
+def _discover_channel(source, reader, requested_channel):
+    urls = (MODELSCOPE_CHANNELS_URL, CHANNELS_URL) if source == 'modelscope' else (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
+    if source == 'direct':
+        urls = (CHANNELS_URL,)
+    for url in urls:
+        try:
+            selected = _select_channel_entry(json.loads(reader(url, source)), requested_channel)
+            if selected is not None:
+                return selected
+        except InterruptedError:
+            raise
+        except (OSError, KeyError, ValueError, TypeError):
+            continue
+    return None
 
 
 def check_release(source='auto', reader=read_small, *, channel=None):
@@ -249,16 +277,10 @@ def check_release(source='auto', reader=read_small, *, channel=None):
     requested_channel = normalize_channel(channel if channel is not None else current_channel())
     allow_pre = requested_channel != 'stable'
 
-    if allow_pre:
-        try:
-            manifest = json.loads(reader(CHANNELS_URL, source))
-            selected = _select_channel_entry(manifest, requested_channel)
-            if selected is not None:
-                return _release_from_channel_entry(selected, source, reader, requested_channel)
-        except InterruptedError:
-            raise
-        except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
-            pass
+    if allow_pre or source == 'modelscope':
+        selected = _discover_channel(source, reader, requested_channel)
+        if selected is not None:
+            return _release_from_channel_entry(selected, source, reader, requested_channel)
 
     inventory_url = RELEASES + '/latest/download/release-assets.json'
     parsed = {}
@@ -289,15 +311,9 @@ def check_release(source='auto', reader=read_small, *, channel=None):
         except InterruptedError:
             raise
         except (OSError, ValueError, json.JSONDecodeError):
-            try:
-                manifest = json.loads(reader(CHANNELS_URL, source))
-                selected = _select_channel_entry(manifest, requested_channel)
-                if selected is not None:
-                    return _release_from_channel_entry(selected, source, reader, requested_channel)
-            except InterruptedError:
-                raise
-            except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
-                pass
+            selected = _discover_channel(source, reader, requested_channel)
+            if selected is not None:
+                return _release_from_channel_entry(selected, source, reader, requested_channel)
             raise
     if release.get('draft') or (release.get('prerelease') and not allow_pre):
         raise ValueError('没有可用的正式版本。')
@@ -353,13 +369,12 @@ def is_silent_download_eligible(release, max_bytes=SILENT_UPDATE_MAX_BYTES):
 def prepare_update(release, source='auto', progress=lambda *args: None, check=None,
                    root=ROOT, downloader=None, workers=None):
     source = normalize_source(source)
-    from vwa.app.common import direct_urlopen
     from vwa.app.optional_components import download
     from tools.update_apply import prepare_program_update, prepare_runtime_patch
     root = Path(root).resolve()
     version = release['version']
     version_key(version)
-    item = dict(release.get('update') or {})
+    item = mirrored_asset(dict(release.get('update') or {}), immutable=True)
     def fetch(record, folder, report, cancel, selected_source):
         record = dict(record, url=asset_url(version, record['name']))
         if downloader is not None:
@@ -367,10 +382,6 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
         return download(
             record, folder, report, cancel,
             workers=workers,
-            opener=lambda req, timeout=30: direct_urlopen(
-                req, timeout=timeout, allow_system_proxy=True,
-                public_download='mirrors' in record or 'mirror_bases' in record,
-            ),
             source=selected_source,
         )
     if item.get('kind') == 'runtime_patch':

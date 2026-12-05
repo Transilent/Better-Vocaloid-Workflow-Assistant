@@ -43,18 +43,14 @@ BV_PATTERN = re.compile(r"(?<![A-Za-z0-9])BV1[A-Za-z0-9]{9}(?![A-Za-z0-9])")
 
 
 def network_proxy_mode():
-    """Return 'system' only when explicitly enabled in config.json; default stays 'direct'."""
-    try:
-        mode = load_config(False).get('network_proxy_mode', 'direct')
-        return 'system' if mode == 'system' else 'direct'
-    except (OSError, ValueError, TypeError):
-        return 'direct'
+    return vwa_net.network_proxy_mode()
 
 
-def direct_urlopen(request, timeout=30, *, allow_system_proxy=False, public_download=False):
-    """Open public metadata/downloads; honor system proxy only when explicitly opted in."""
+def direct_urlopen(request, timeout=30, *, allow_system_proxy=True, public_download=False, on_redirect=None):
+    """Open a request using the configured proxy and redirect policy."""
     return vwa_net.direct_urlopen(
         request, timeout=timeout, allow_system_proxy=allow_system_proxy, public_download=public_download,
+        on_redirect=on_redirect,
     )
 
 

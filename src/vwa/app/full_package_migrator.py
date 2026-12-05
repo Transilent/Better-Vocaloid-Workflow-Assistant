@@ -5,6 +5,8 @@ import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone
 import hashlib
+from http.client import IncompleteRead
+import logging
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -21,17 +23,24 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+# BRIDGE_IMPORT_START
+from vwa.app.vwa_net import _PublicDownloadRedirects, _ROUTE_TIERS, mirror_records, public_mirror_url
+# BRIDGE_IMPORT_END
+
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES_BASE = f'https://github.com/{REPO}/releases'
+MODELSCOPE_CHANNELS_URL = (
+    'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json'
+)
+_HEADERS = {'User-Agent': 'VWA-FullMigrator/4.0', 'Accept-Encoding': 'identity'}
 HANDOFF_REL = Path('cache/updates/full-migrator-handoff.json')
 RECEIPT_REL = Path('cache/updates/migration-receipt.json')
 BLOCK_SIZE = 2 * 1024 * 1024
 CHUNK_SIZE = 16 * 1024 * 1024
 PARALLEL_MIN_BYTES = 8 * 1024 * 1024
 SHA256_RE = re.compile(r'^[a-f0-9]{64}$')
-USER_AGENT = 'VWA-FullMigrator/4.0'
 VARIANTS = ('core', 'jpn', 'full')
-VERSION_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$')
+VERSION_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
 ASSET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$')
 
 
@@ -39,8 +48,9 @@ def _version_key(version: str):
     match = VERSION_RE.fullmatch(version)
     if not match:
         raise ValueError('无效的发行版版本号。')
-    a, b, c, label, n = match.groups()
-    return int(a), int(b), int(c), {'alpha': 0, 'beta': 1, 'rc': 2, None: 3}[label], int(n or 0)
+    a, b, c, suffix = match.groups()
+    return (int(a), int(b), int(c), 1 if suffix is None else 0,
+            tuple((0, int(n)) if n.isdigit() else (1, n) for n in (suffix or '').split('.')))
 
 
 def is_core_era(version: str) -> bool:
@@ -55,17 +65,18 @@ def _asset_name(name: object) -> str:
     return name
 
 MIRROR_PREFIXES: dict[str, tuple[str, ...]] = {
-    'auto': ('', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/'),
+    'auto': ('', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/'),
     'direct': ('',),
-    'mirror': ('https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/', ''),
-    'gitproxy': ('https://api.gitproxy.dev/', 'https://gh-proxy.com/', 'https://ghfast.top/', ''),
-    'gh-proxy': ('https://gh-proxy.com/', 'https://api.gitproxy.dev/', 'https://ghfast.top/', ''),
-    'ghfast': ('https://ghfast.top/', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/', ''),
+    'mirror': ('https://api.gitproxy.dev/', 'https://gh-proxy.com/', ''),
+    'gitproxy': ('https://api.gitproxy.dev/', 'https://gh-proxy.com/', ''),
+    'gh-proxy': ('https://gh-proxy.com/', 'https://api.gitproxy.dev/', ''),
+    'modelscope': ('', 'https://api.gitproxy.dev/', 'https://gh-proxy.com/'),
 }
 SOURCE_ALIASES = {
     'automatic': 'auto', 'official': 'direct', 'github-direct': 'direct',
     'accelerated': 'mirror', 'git-proxy': 'gitproxy', 'ghproxy': 'gh-proxy',
-    'gh_proxy': 'gh-proxy', 'gh_fast': 'ghfast',
+    'gh_proxy': 'gh-proxy', 'gh_fast': 'mirror', 'ghfast': 'mirror',
+    'modelscope.cn': 'modelscope', 'www.modelscope.cn': 'modelscope',
 }
 _EMBEDDED_MIGRATION_RULES = None
 
@@ -95,7 +106,10 @@ def _native_path(path: Path) -> str:
 
 
 def normalize_source(source: str | None) -> str:
-    raw = SOURCE_ALIASES.get(str(source or 'auto').strip().lower(), str(source or 'auto').strip().lower())
+    raw = str(source or 'auto').strip().lower()
+    if raw.startswith('ghfast.'):
+        return 'mirror'
+    raw = SOURCE_ALIASES.get(raw, raw)
     return raw if raw in MIRROR_PREFIXES else 'auto'
 
 
@@ -111,15 +125,21 @@ def load_network_preferences(source_root: Path) -> dict:
         return prefs
     if not isinstance(cfg, dict):
         return prefs
-    prefs['source'] = normalize_source(cfg.get('download_source'))
-    mode = str(cfg.get('network_proxy_mode') or 'system').strip().lower()
+    network = cfg.get('network_storage')
+    if not isinstance(network, dict):
+        network = {}
+    prefs['source'] = normalize_source(network.get('preferred_mirror', cfg.get('download_source')))
+    mode = str(network.get('proxy_mode', cfg.get('network_proxy_mode')) or 'system').strip().lower()
     if mode in ('direct', 'system', 'custom'):
         prefs['proxy_mode'] = mode
-    proxy_url = str(cfg.get('network_proxy_url') or '').strip()
-    if proxy_url and urllib.parse.urlsplit(proxy_url).scheme in ('http', 'https'):
-        prefs['proxy_url'] = proxy_url
+    proxy_url = str(network.get('proxy_url', cfg.get('proxy_url', cfg.get('network_proxy_url'))) or '').strip()
     try:
-        prefs['workers'] = max(1, min(8, int(cfg.get('download_workers', 4))))
+        if proxy_url and urllib.parse.urlsplit(proxy_url).scheme in ('http', 'https'):
+            prefs['proxy_url'] = proxy_url
+    except ValueError:
+        pass
+    try:
+        prefs['workers'] = max(1, min(8, int(network.get('max_parallel_downloads', cfg.get('download_workers', 4)))))
     except (TypeError, ValueError):
         pass
     return prefs
@@ -127,11 +147,12 @@ def load_network_preferences(source_root: Path) -> dict:
 
 def build_opener(proxy_mode: str = 'system', proxy_url: str = '') -> urllib.request.OpenerDirector:
     mode = (proxy_mode or 'system').strip().lower()
-    if mode == 'direct':
-        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    if mode == 'custom' and proxy_url:
-        return urllib.request.build_opener(urllib.request.ProxyHandler({'http': proxy_url, 'https': proxy_url}))
-    return urllib.request.build_opener()
+    proxies = {} if mode == 'direct' else None
+    if mode == 'custom':
+        if not proxy_url:
+            raise ValueError('A custom proxy URL is required.')
+        proxies = dict.fromkeys(('http', 'https'), proxy_url)
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies), _PublicDownloadRedirects())
 
 
 def _sha256_file(path: Path, check_cancel: Callable[[], bool] | None = None) -> str:
@@ -151,33 +172,37 @@ def _release_asset_url(version: str, filename: str) -> str:
     return f'{RELEASES_BASE}/download/v{version.removeprefix("v")}/{urllib.parse.quote(filename, safe="")}'
 
 
-def candidate_urls(url: str, source: str = 'auto') -> list[str]:
-    prefixes = MIRROR_PREFIXES.get(normalize_source(source), MIRROR_PREFIXES['auto'])
-    urls: list[str] = []
+def candidate_urls(url: str, source: str = 'auto', *, mirrors=()) -> list[str]:
+    source = normalize_source(source)
+    if source == 'direct':
+        return [url]
+    urls = [row['url'] for row in mirrors]
+    prefixes = MIRROR_PREFIXES[source] if url.startswith(RELEASES_BASE + '/') else ('',)
     for prefix in prefixes:
-        full = (prefix + url) if prefix else url
-        if full not in urls:
-            urls.append(full)
-    return urls
+        original = url.removeprefix('https://') if prefix == 'https://api.gitproxy.dev/' else url
+        urls.append(prefix + original)
+    return list(dict.fromkeys(urls))
 
 
 def _route_label(url: str) -> str:
-    host = urllib.parse.urlsplit(url).netloc.lower()
-    if 'gitproxy' in host:
+    host = urllib.parse.urlsplit(url).hostname or ''
+    if host == 'modelscope.cn' or host.endswith('.modelscope.cn'):
+        return 'ModelScope'
+    if host.endswith(('.r2.dev', '.r2.cloudflarestorage.com')):
+        return 'Cloudflare R2'
+    if host == 'api.gitproxy.dev':
         return 'GitProxy'
-    if 'gh-proxy' in host:
+    if host == 'gh-proxy.com':
         return 'GH-Proxy'
-    if 'ghfast' in host:
-        return 'ghfast.top'
     return 'GitHub 直连'
 
 
 def _probe_single(url: str, opener: urllib.request.OpenerDirector, timeout: float) -> tuple[bool, bool]:
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Range': 'bytes=0-0'})
+        req = urllib.request.Request(url, headers={**_HEADERS, 'Range': 'bytes=0-0'})
         with opener.open(req, timeout=timeout) as resp:
             status = getattr(resp, 'status', 200)
-            supports_range = (status == 206) or ('bytes' in str(resp.headers.get('Accept-Ranges') or '').lower())
+            supports_range = status == 206 and bool(re.fullmatch(r'bytes 0-0/[1-9]\d*', resp.headers.get('Content-Range', '')))
             return status in (200, 206), supports_range
     except (OSError, urllib.error.URLError):
         return False, False
@@ -295,15 +320,23 @@ def spawn_migrator_process(source_root: Path, target_version: str, source: str =
 
 
 def _read_json_url(
-    url: str, source: str = 'auto', timeout: int = 25, opener: urllib.request.OpenerDirector | None = None,
+    url: str, source: str = 'auto', timeout: int = 12, opener: urllib.request.OpenerDirector | None = None,
+    *, mirror_bases=None,
 ) -> dict:
     op = opener or build_opener('system')
     last_err: Exception | None = None
-    for target in candidate_urls(url, source):
+    bases = mirror_records(mirror_bases or [], base=True, immutable=True)
+    mirrors = [{'url': public_mirror_url(row['base_url'] + '/' + url.rsplit('/', 1)[-1])}
+               for row in sorted(bases, key=lambda row: (row['id'] != 'modelscope', row['priority']))]
+    for target in candidate_urls(url, source, mirrors=mirrors):
         try:
-            req = urllib.request.Request(target, headers={'User-Agent': USER_AGENT})
+            req = urllib.request.Request(target, headers=_HEADERS)
             with op.open(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode('utf-8-sig'))
+                limit = 8 * 1024**2
+                data = resp.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError('Release metadata exceeds the size limit.')
+                return json.loads(data.decode('utf-8-sig'))
         except (OSError, ValueError, urllib.error.URLError) as exc:
             last_err = exc
     raise OSError(f'无法读取发布清单 {url}：{last_err}')
@@ -311,18 +344,36 @@ def _read_json_url(
 
 def fetch_portable_plan(
     target_version: str, variant: str = 'full', *, source: str = 'auto',
-    reader: Callable[[str, str], dict] | None = None, opener: urllib.request.OpenerDirector | None = None,
+    reader: Callable[..., dict] | None = None, opener: urllib.request.OpenerDirector | None = None,
+    mirror_bases=None,
 ) -> dict:
     modern = is_core_era(target_version)
     version = target_version.removeprefix('v')
     if variant not in (VARIANTS if modern else ('full', 'jpn')):
         raise ValueError('未知或不兼容的安装包版本。')
-    fetch_json = reader or (lambda u, s: _read_json_url(u, s, opener=opener))
+    source = normalize_source(source)
+    fetch_json = reader or (lambda u, s, **options: _read_json_url(u, s, opener=opener, **options))
+    if mirror_bases is None and reader is None and modern and source in ('auto', 'mirror', 'modelscope'):
+        channels = (MODELSCOPE_CHANNELS_URL, RELEASES_BASE + '/download/channels/channels.json')
+        for url in channels:
+            try:
+                discovery = fetch_json(url, source)
+                if discovery.get('schema') != 1:
+                    continue
+                for row in discovery.get('channels', {}).values():
+                    if isinstance(row, dict) and str(row.get('version')).removeprefix('v') == version:
+                        mirror_bases = mirror_records(row.get('mirror_bases', []), base=True, immutable=True)
+                        break
+                if mirror_bases:
+                    break
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+    metadata_options = {'mirror_bases': mirror_bases} if mirror_bases else {}
+    inv = {}
     fallback = False
     runtime_sha = None
     if modern:
-        # Mirror bytes are checked against the official catalog, never a mirror's own hashes.
-        inv = fetch_json(_release_asset_url(version, 'release-assets.json'), 'direct')
+        inv = fetch_json(_release_asset_url(version, 'release-assets.json'), source, **metadata_options)
         if not isinstance(inv, dict) or inv.get('version') != version:
             raise ValueError('官方发行清单版本不符。')
         variants = inv.get('portable_variants')
@@ -339,9 +390,9 @@ def fetch_portable_plan(
     else:
         meta_name = f'portable-metadata-{variant}.json'
         try:
-            meta = fetch_json(_release_asset_url(version, meta_name), source)
+            meta = fetch_json(_release_asset_url(version, meta_name), source, **metadata_options)
         except OSError:
-            inv = fetch_json(_release_asset_url(version, 'release-assets.json'), source)
+            inv = fetch_json(_release_asset_url(version, 'release-assets.json'), source, **metadata_options)
             variants = inv.get('portable_variants') or inv.get('variants') or {}
             if isinstance(variants, dict) and isinstance(variants.get(variant), dict):
                 meta = variants[variant]
@@ -360,6 +411,34 @@ def fetch_portable_plan(
         if name != f'VWA-Windows-x64{suffix}.zip':
             raise ValueError('发行安装包不是预期的 Windows x64 资产。')
 
+    bases = mirror_records(mirror_bases or [], base=True, immutable=True)
+    downloads = inv.get('portable_downloads')
+    selected_download = downloads.get(variant) if isinstance(downloads, dict) else None
+    portable_metadata = inv.get('portable_metadata')
+    selected_metadata = portable_metadata.get(variant) if isinstance(portable_metadata, dict) else None
+    for record in (inv, selected_download, portable_metadata, selected_metadata, meta, meta.get('portable_metadata'), archive):
+        if isinstance(record, dict):
+            bases.extend(mirror_records(record.get('mirror_bases', []), base=True, immutable=True))
+
+    def part_record(part, part_name, size, digest):
+        record = {'name': part_name, 'bytes': size, 'sha256': digest,
+                  'url': _release_asset_url(version, part_name)}
+        explicit = mirror_records(part.get('mirrors', []), immutable=True)
+        for route in mirror_records(archive.get('mirrors', []), immutable=True):
+            parent, _, filename = route['url'].rpartition('/')
+            if urllib.parse.unquote(filename) == name:
+                explicit.append({**route, 'url': parent + '/' + urllib.parse.quote(part_name, safe='')})
+        if bases or explicit:
+            # Each provider supplies bytes for the same catalog-pinned part.
+            routes = explicit + [
+                {**{k: v for k, v in row.items() if k != 'base_url'},
+                 'url': row['base_url'] + '/' + urllib.parse.quote(part_name, safe='')}
+                for row in bases
+            ]
+            routes.sort(key=lambda row: (_ROUTE_TIERS.get(row['id'], 3), row['priority']))
+            record['mirrors'] = list({row['url']: row for row in reversed(routes)}.values())[::-1]
+        return record
+
     parts: list[dict] = []
     known_names: set[str] = set()
     for item in (meta.get('parts') or []):
@@ -370,17 +449,28 @@ def fetch_portable_plan(
                 or type(p_bytes) is not int or p_bytes <= 0 or not SHA256_RE.fullmatch(p_sha)):
             raise ValueError('分卷校验信息无效。')
         known_names.add(p_name.casefold())
-        parts.append({'name': p_name, 'bytes': p_bytes, 'sha256': p_sha,
-                      'url': _release_asset_url(version, p_name)})
+        parts.append(part_record(item, p_name, p_bytes, p_sha))
     if parts:
         if len(parts) > 1 and name.casefold() in known_names:
             raise ValueError('分卷与合并文件同名。')
         if sum(p['bytes'] for p in parts) != total_bytes:
             raise ValueError('分卷大小之和与安装包大小不符。')
     else:
-        parts.append({'name': name, 'bytes': total_bytes, 'sha256': sha256, 'url': _release_asset_url(version, name)})
+        parts.append(part_record(archive, name, total_bytes, sha256))
     return {'version': version, 'variant': variant, 'fallback': fallback, 'runtime_sha256': runtime_sha,
             'archive': {'name': name, 'bytes': total_bytes, 'sha256': sha256}, 'parts': parts}
+
+
+def _completed_chunks(state_path, total, digest, chunk_size):
+    try:
+        saved = json.loads(state_path.read_text(encoding='utf-8'))
+        if (saved.get('bytes') == total and saved.get('sha256') == digest
+                and saved.get('chunk_size', chunk_size) == chunk_size):
+            count = (total + chunk_size - 1) // chunk_size
+            return {i for i in saved.get('completed', []) if type(i) is int and 0 <= i < count}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return set()
 
 
 def _download_chunked(
@@ -391,14 +481,8 @@ def _download_chunked(
     """Multi-threaded HTTP Range download with persistent chunk bitmap resume & mirror failover."""
     chunks = [(i, s, min(expected_bytes - 1, s + chunk_size - 1))
               for i, s in enumerate(range(0, expected_bytes, chunk_size))]
-    completed: set[int] = set()
-    if state_path.is_file() and partial.is_file() and partial.stat().st_size == expected_bytes:
-        try:
-            saved = json.loads(state_path.read_text(encoding='utf-8'))
-            if saved.get('bytes') == expected_bytes and saved.get('sha256') == expected_sha:
-                completed = {int(i) for i in saved.get('completed', []) if 0 <= int(i) < len(chunks)}
-        except (OSError, ValueError):
-            completed = set()
+    completed = (_completed_chunks(state_path, expected_bytes, expected_sha, chunk_size)
+                 if partial.is_file() and partial.stat().st_size == expected_bytes else set())
     if not partial.is_file() or partial.stat().st_size != expected_bytes:
         with open(_native_path(partial), 'wb') as f:
             f.truncate(expected_bytes)
@@ -412,47 +496,48 @@ def _download_chunked(
     def _save_state() -> None:
         tmp = state_path.with_suffix('.tmp')
         tmp.write_text(json.dumps({'bytes': expected_bytes, 'sha256': expected_sha,
-                                   'completed': sorted(completed)}), encoding='utf-8')
+                                   'chunk_size': chunk_size, 'completed': sorted(completed)}), encoding='utf-8')
         os.replace(_native_path(tmp), _native_path(state_path))
 
     def _fetch_chunk(c_idx: int, start: int, end: int) -> None:
         nonlocal done_bytes
         want = end - start + 1
         last_err: Exception | None = None
-        for attempt in range(4):
+        for attempt in range(max(4, len(urls))):
             url = urls[attempt % len(urls)]
             if check_cancel and check_cancel():
                 raise InterruptedError('下载已取消。')
             try:
-                req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Range': f'bytes={start}-{end}'})
-                with opener.open(req, timeout=timeout) as resp:
-                    if getattr(resp, 'status', 200) != 206:
-                        raise OSError(f'源站不支持分片续传（HTTP {getattr(resp, "status", 200)}）')
+                req = urllib.request.Request(url, headers={**_HEADERS, 'Range': f'bytes={start}-{end}'})
+                with opener.open(req, timeout=min(timeout, 18) if len(urls) > 1 else timeout) as resp:
+                    if resp.status != 206 or resp.headers.get('Content-Range') != f'bytes {start}-{end}/{expected_bytes}':
+                        raise OSError('Download server returned an invalid Content-Range.')
                     buf = bytearray()
+                    started = time.monotonic()
                     while len(buf) < want:
                         if check_cancel and check_cancel():
                             raise InterruptedError('下载已取消。')
-                        piece = resp.read(min(256 * 1024, want - len(buf)))
+                        piece = _read_block(resp, min(256 * 1024, want - len(buf)))
                         if not piece:
                             break
                         buf.extend(piece)
-                        with lock:
-                            done_bytes += len(piece)
-                            progress_cb(min(expected_bytes, done_bytes))
+                        elapsed = time.monotonic() - started
+                        if len(urls) > 1 and elapsed >= 18 and len(buf) / elapsed < 300 * 1024:
+                            raise OSError('Download route stalled.')
                     if len(buf) != want:
-                        with lock:
-                            done_bytes = max(0, done_bytes - len(buf))
                         raise OSError(f'分片 {c_idx} 长度不符（{len(buf)} != {want}）')
                 with lock:
                     with open(native_part, 'r+b') as out:
                         out.seek(start)
                         out.write(buf)
                     completed.add(c_idx)
+                    done_bytes += want
+                    progress_cb(done_bytes)
                     _save_state()
                 return
             except InterruptedError:
                 raise
-            except (OSError, urllib.error.URLError) as exc:
+            except (OSError, IncompleteRead) as exc:
                 last_err = exc
                 time.sleep(min(2.5, 0.3 * (2 ** attempt)))
         raise OSError(f'分片 {c_idx} 下载失败：{last_err}')
@@ -465,44 +550,70 @@ def _download_chunked(
             fut.result()
 
 
+def _read_block(response, size):
+    return getattr(response, 'read1', response.read)(size)
+
+
 def _download_stream(
     urls: list[str], partial: Path, expected_bytes: int, *, opener: urllib.request.OpenerDirector,
     progress_cb: Callable[[int], None], check_cancel: Callable[[], bool] | None, timeout: int = 45,
+    expected_sha: str | None = None,
 ) -> None:
     last_err: Exception | None = None
-    for url in urls:
+    for index, url in enumerate(urls):
         if check_cancel and check_cancel():
             raise InterruptedError('下载已取消。')
         existing = partial.stat().st_size if partial.is_file() else 0
-        if existing > expected_bytes:
+        if existing == expected_bytes and expected_sha and _sha256_file(partial, check_cancel) == expected_sha:
+            progress_cb(expected_bytes)
+            return
+        if existing >= expected_bytes:
             partial.unlink(missing_ok=True)
             existing = 0
-        headers = {'User-Agent': USER_AGENT}
+        headers = dict(_HEADERS)
         if existing > 0:
             headers['Range'] = f'bytes={existing}-'
         try:
-            with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
-                if existing > 0 and getattr(resp, 'status', 200) != 206:
+            has_alternate = index < len(urls) - 1
+            with opener.open(urllib.request.Request(url, headers=headers),
+                             timeout=min(timeout, 18) if has_alternate else timeout) as resp:
+                if resp.status == 206:
+                    if resp.headers.get('Content-Range') != f'bytes {existing}-{expected_bytes - 1}/{expected_bytes}':
+                        raise OSError('Download server returned an invalid Content-Range.')
+                elif resp.status == 200:
                     existing = 0
+                else:
+                    raise OSError(f'Unexpected download status {resp.status}.')
                 written = existing
+                started = time.monotonic()
                 progress_cb(written)
                 with open(_native_path(partial), 'ab' if existing > 0 else 'wb') as out:
                     while True:
                         if check_cancel and check_cancel():
                             raise InterruptedError('下载已取消。')
-                        chunk = resp.read(256 * 1024)
+                        chunk = _read_block(resp, 256 * 1024)
                         if not chunk:
                             break
+                        if written + len(chunk) > expected_bytes:
+                            raise OSError('Download exceeds its expected size.')
                         out.write(chunk)
                         written += len(chunk)
+                        elapsed = time.monotonic() - started
+                        if has_alternate and elapsed >= 18 and (written - existing) / elapsed < 300 * 1024:
+                            raise OSError('Download route stalled.')
                         progress_cb(written)
             if partial.stat().st_size != expected_bytes:
                 raise OSError(f'大小不符（{partial.stat().st_size} != {expected_bytes}）')
+            if expected_sha and _sha256_file(partial, check_cancel) != expected_sha:
+                partial.unlink()
+                raise ValueError('Download SHA-256 does not match the release catalog.')
             return
         except InterruptedError:
             raise
-        except (OSError, urllib.error.URLError) as exc:
+        except (OSError, IncompleteRead, ValueError) as exc:
             last_err = exc
+    if isinstance(last_err, ValueError):
+        raise last_err
     raise OSError(f'所有下载线路均失败：{last_err}')
 
 
@@ -522,13 +633,18 @@ def _download_one_file(
     state_path = dest.with_name(dest.name + '.part.state.json')
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    probed = probe_urls_fastest_first(candidate_urls(item['url'], source), opener)
-    ordered_urls = [u for u, _ in probed]
-    supports_range = bool(probed and probed[0][1])
+    mirrors = item.get('mirrors', [])
+    routes = candidate_urls(item['url'], source, mirrors=mirrors)
+    if mirrors and normalize_source(source) != 'direct':
+        ordered_urls = routes
+        supports_range = workers > 1 and _probe_single(routes[0], opener, 5)[1]
+    else:
+        probed = probe_urls_fastest_first(routes, opener)
+        ordered_urls = [u for u, _ in probed]
+        supports_range = bool(probed and probed[0][1])
     if route_cb and ordered_urls:
         route_cb(_route_label(ordered_urls[0]))
 
-    used_chunked = False
     if supports_range and workers > 1 and expected_bytes >= PARALLEL_MIN_BYTES:
         try:
             _download_chunked(
@@ -536,20 +652,28 @@ def _download_one_file(
                 opener=opener, workers=workers, progress_cb=progress_cb,
                 check_cancel=check_cancel, timeout=timeout,
             )
-            used_chunked = True
+            if _sha256_file(partial, check_cancel) != expected_sha:
+                partial.unlink()
+                state_path.unlink(missing_ok=True)
+                raise OSError('Segmented download SHA-256 does not match the release catalog.')
         except InterruptedError:
             raise
         except OSError:
-            state_path.unlink(missing_ok=True)
+            supports_range = False
+    else:
+        supports_range = False
 
-    if not used_chunked:
-        _download_stream(ordered_urls, partial, expected_bytes, opener=opener,
-                         progress_cb=progress_cb, check_cancel=check_cancel, timeout=timeout)
-
-    if _sha256_file(partial, check_cancel) != expected_sha:
-        partial.unlink(missing_ok=True)
+    if not supports_range:
+        if state_path.is_file() and partial.is_file():
+            completed = _completed_chunks(state_path, expected_bytes, expected_sha, CHUNK_SIZE)
+            contiguous = next((i for i in range(len(completed) + 1) if i not in completed), 0)
+            with partial.open('r+b') as stream:
+                stream.truncate(min(expected_bytes, contiguous * CHUNK_SIZE))
         state_path.unlink(missing_ok=True)
-        raise ValueError(f'{item["name"]} SHA-256 校验失败。')
+        _download_stream(ordered_urls, partial, expected_bytes, opener=opener,
+                         progress_cb=progress_cb, check_cancel=check_cancel, timeout=timeout,
+                         expected_sha=expected_sha)
+
     state_path.unlink(missing_ok=True)
     os.replace(_native_path(partial), _native_path(dest))
     return dest
@@ -1117,14 +1241,18 @@ def run_migration(
                 os.rename(_native_path(staged), _native_path(old_root))
             except BaseException:
                 if not old_root.exists() and backup_dir.exists():
-                    os.rename(_native_path(backup_dir), _native_path(old_root))
+                    try:
+                        os.rename(_native_path(backup_dir), _native_path(old_root))
+                    except OSError:
+                        logging.getLogger(__name__).exception('Could not restore the previous installation directory')
                 raise
             shutil.rmtree(_native_path(backup_dir), ignore_errors=True)
             shutil.rmtree(_native_path(stage_root), ignore_errors=True)
         except BaseException:
             if not deferred_swap:
                 _rollback_move_journal(move_journal)
-                shutil.rmtree(_native_path(stage_root), ignore_errors=True)
+                if not any(dst.exists() and not src.exists() for src, dst, _ in move_journal):
+                    shutil.rmtree(_native_path(stage_root), ignore_errors=True)
             raise
         new_root = old_root
     elif modern:

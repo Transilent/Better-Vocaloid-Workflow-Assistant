@@ -1,4 +1,4 @@
-"""Happy Eyeballs concurrent mirror latency probe with 24h health cache.
+"""Happy Eyeballs concurrent mirror latency probe with 15-minute health cache.
 
 Pure-Python stdlib module (zero Qt imports). Probes candidate download hosts
 concurrently via lightweight HEAD requests (3s timeout) and persists host
@@ -23,7 +23,7 @@ from vwa.app.vwa_net import direct_urlopen
 from vwa.app.vwa_paths import ROOT
 
 HEALTH_SCHEMA = 'vwa-mirror-health/1'
-HEALTH_TTL_SECONDS = 86_400.0
+HEALTH_TTL_SECONDS = 900.0
 DEFAULT_PROBE_TIMEOUT = 3.0
 _HEALTH_LOCK = Lock()
 
@@ -34,7 +34,8 @@ def health_cache_path(root: Path = ROOT) -> Path:
 
 def _host_key(url: str) -> str:
     try:
-        return (urlsplit(str(url or '')).hostname or '').casefold()
+        host = (urlsplit(str(url or '')).hostname or '').casefold()
+        return 'modelscope.cn' if host == 'www.modelscope.cn' else host
     except ValueError:
         return ''
 
@@ -68,7 +69,9 @@ def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[st
         except (ValueError, TypeError, OverflowError):
             continue
         if 0.0 <= current - ts <= HEALTH_TTL_SECONDS:
-            fresh[str(host).casefold()] = entry
+            key = _host_key('https://' + host)
+            if key and ts >= fresh.get(key, {}).get('checked_at', 0):
+                fresh[key] = entry
     return fresh
 
 
@@ -108,7 +111,7 @@ def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
         entry['demoted'] = True
     with _HEALTH_LOCK:
         cache = load_health_cache(root=root, now=checked_at)
-        if cache.get(host, {}).get('demoted') and not demoted and throughput_bps is None:
+        if cache.get(host, {}).get('demoted') and not demoted and not (ok and throughput_bps and throughput_bps > 0):
             return
         cache[host] = entry
         try:
@@ -131,14 +134,14 @@ def _default_head_probe(url: str, timeout: float = DEFAULT_PROBE_TIMEOUT) -> tup
     started = time.perf_counter()
     req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'VWA-MirrorProbe/1'})
     try:
-        with direct_urlopen(req, timeout=timeout) as resp:
+        with direct_urlopen(req, timeout=timeout, allow_system_proxy=True, public_download=True) as resp:
             code = getattr(resp, 'status', 200) or 200
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             return (200 <= int(code) < 400), elapsed_ms
     except urllib.error.HTTPError as exc:
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         # 405 Method Not Allowed still proves the host responded quickly over TLS
-        return (exc.code in (405, 403)), elapsed_ms
+        return exc.code == 405, elapsed_ms
     except (OSError, ValueError):
         return False, 9999.0
 
@@ -151,7 +154,7 @@ def probe_urls(
     root: Path = ROOT,
     now: float | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Probe each candidate URL's host concurrently and update the 24h health cache."""
+    """Probe each candidate URL's host concurrently and update the 15-minute health cache."""
     probe = probe_fn or _default_head_probe
     unique_by_host: dict[str, str] = {}
     for url in urls:

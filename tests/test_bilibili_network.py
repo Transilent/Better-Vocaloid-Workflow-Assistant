@@ -57,17 +57,22 @@ class DirectNetworkTests(unittest.TestCase):
                     url = 'http://127.0.0.1:' + str(server.server_port)
                     with self.assertRaises(urllib.error.URLError):
                         urllib.request.build_opener().open(url, timeout=2)
-                    with common.direct_urlopen(url, timeout=2) as response:
+                    with common.direct_urlopen(url, timeout=2, allow_system_proxy=False) as response:
                         self.assertEqual(response.read(), b'public fixture')
-                    self.assertEqual(download_sources.read_small(url, source='direct'), b'public fixture')
+                    with patch('vwa.app.vwa_net._proxy_preferences', return_value=('system', '')):
+                        with self.assertRaises(OSError):
+                            download_sources.read_small(url, source='direct')
+                    with patch('vwa.app.vwa_net._proxy_preferences', return_value=('direct', '')):
+                        self.assertEqual(download_sources.read_small(url, source='direct'), b'public fixture')
                     with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
                         item = {'name': 'component.bin', 'url': url, 'bytes': len(b'public fixture'),
                                 'sha256': hashlib.sha256(b'public fixture').hexdigest()}
-                        downloaded = optional_components.download(item, folder, lambda *args: None)
+                        with patch('vwa.app.vwa_net._proxy_preferences', return_value=('direct', '')):
+                            downloaded = optional_components.download(item, folder, lambda *args: None)
                         self.assertEqual(downloaded.read_bytes(), b'public fixture')
                     # Direct routing must still report HTTP access restrictions.
                     with self.assertRaises(urllib.error.HTTPError) as failure:
-                        common.direct_urlopen(url + '/restricted', timeout=2)
+                        common.direct_urlopen(url + '/restricted', timeout=2, allow_system_proxy=False)
                     self.assertEqual(failure.exception.code, 403)
                     self.assertEqual(dict(os.environ), original_environment)
             finally:
@@ -79,7 +84,7 @@ class DirectNetworkTests(unittest.TestCase):
         # On Windows, getproxies() also reads Internet Settings from the registry.
         with patch('urllib.request.getproxies', side_effect=AssertionError('Proxy lookup forbidden')), \
              patch('urllib.request.OpenerDirector.open', return_value='response') as opening:
-            self.assertEqual(common.direct_urlopen('https://api.bilibili.com/', timeout=7), 'response')
+            self.assertEqual(common.direct_urlopen('https://api.bilibili.com/', timeout=7, allow_system_proxy=False), 'response')
             self.assertEqual(opening.call_args.kwargs['timeout'], 7)
 
     def test_metadata_and_original_cover_use_direct_opener(self):

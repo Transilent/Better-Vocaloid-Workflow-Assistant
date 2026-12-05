@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 from vwa.app.common import atomic_json, direct_urlopen, file_hash
-from vwa.preparation.download_sources import component_download_urls, normalize_component_source, source_name
+from vwa.preparation.download_sources import normalize_component_source, ranked_download_urls, source_name
 from vwa.app.operation_diagnostics import DownloadTrace
 from vwa.app import mirror_probe
 
@@ -120,8 +120,8 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         raise ValueError('下载清单无效。')
     source = normalize_component_source(source)
     if routes is None:
-        routes = component_download_urls(item, source)
-    if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
+        routes = ranked_download_urls(item, source, root=health_root)
+    if opener is direct_urlopen and item['url'].startswith('https://'):
         opener = partial(direct_urlopen, public_download=True)
     health_kwargs = {} if health_root is None else {'root': health_root}
     if source in ('auto', 'mirror'):
@@ -203,6 +203,8 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                     raise RangeUnsupported('服务器不支持分段下载，将使用单连接。')
                 supports_range = True
                 validator = response.headers.get('ETag') or response.headers.get('Last-Modified')
+                if validator and validator.startswith('W/'):
+                    validator = None
             initial = sum(lengths)
             lock = threading.Lock()
             started, notified, persisted = time.monotonic(), [0.0], [0.0]
@@ -249,7 +251,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                         raise
                     except (OSError, IncompleteRead):
                         watchdog.sample()
-                        if attempt == 2 or len(routes) > 1:
+                        if attempt >= (1 if len(routes) > 1 else 2):
                             raise
             notify(True)
             try:
@@ -265,6 +267,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             finally:
                 save()
             cancelled()
+            elapsed = max(.01, time.monotonic() - started)
             progress(total, total, '正在校验下载文件')
             digest = hashlib.sha256()
             with data.open('rb') as reader:
@@ -283,12 +286,15 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             data.replace(target)
             shutil.rmtree(stage)
             progress(total, total, '下载完成，SHA-256 校验通过')
+            if total > initial:
+                mirror_probe.record_host_result(route, ok=True, throughput_bps=(total - initial) / elapsed,
+                                                **health_kwargs)
             trace.record('succeeded', total)
             return target
         except InterruptedError:
             trace.record('cancelled', sum(lengths))
             raise
-        except (OSError, ChecksumMismatch) as exc:
+        except (OSError, IncompleteRead, ChecksumMismatch) as exc:
             if isinstance(getattr(exc, 'reason', exc), TimeoutError):
                 try:
                     watchdog.sample()
@@ -299,7 +305,7 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                 progress(sum(lengths), total, '当前下载源速度过低，保留进度并切换下载源')
             trace.record('failed', sum(lengths), exc)
             last_error = exc
-            if supports_range and isinstance(exc, OSError) and not isinstance(exc, RangeUnsupported):
+            if supports_range and isinstance(exc, (OSError, IncompleteRead)) and not isinstance(exc, RangeUnsupported):
                 retryable_range_failure = True
     if retryable_range_failure and any(lengths) and not isinstance(last_error, ChecksumMismatch):
         raise TransferInterrupted('下载线路已中断；分段缓存已保留，重试将继续下载。') from last_error

@@ -90,7 +90,7 @@ button:disabled{opacity:.45;cursor:not-allowed}.sp{flex:1}
 <div class="row"><span class="lbl">下载线路</span>
   <select id="source"><option value="auto">自动竞速（推荐）</option><option value="mirror">优先国内加速源</option>
   <option value="direct">GitHub 官方直连</option><option value="gitproxy">GitProxy 加速</option>
-  <option value="gh-proxy">GH-Proxy 加速</option><option value="ghfast">ghfast.top 加速</option></select>
+  <option value="gh-proxy">GH-Proxy 加速</option><option value="modelscope">魔搭 ModelScope（国内优先）</option></select>
   <span class="pill" id="net_info"></span></div>
 <div class="row"><span class="lbl">安装方式</span>
   <label class="opt"><input type="checkbox" id="in_place"> 原地覆盖升级（推荐 · 省空间，同盘秒移保留全部歌曲、设置与模型）</label></div>

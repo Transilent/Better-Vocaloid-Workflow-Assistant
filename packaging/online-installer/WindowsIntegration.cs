@@ -118,12 +118,27 @@ namespace VwaOnlineInstaller
                     cfg = ser.DeserializeObject(File.ReadAllText(exPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
                 if (cfg == null) cfg = new Dictionary<string, object>();
 
-                if (!string.IsNullOrEmpty(routeSource)) cfg["download_source"] = routeSource;
-                if (!string.IsNullOrEmpty(proxyMode)) cfg["network_proxy_mode"] = proxyMode;
-                if (string.Equals(proxyMode, "custom", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(proxyUrl))
-                    cfg["network_proxy_url"] = proxyUrl;
+                cfg["schema_version"] = 4;
+                var network = ConfigSection(cfg, "network_storage");
+                var general = ConfigSection(cfg, "general");
+                if (!string.IsNullOrEmpty(routeSource)) network["preferred_mirror"] = ReleaseCatalog.NormalizeSource(routeSource);
+                if (!string.IsNullOrEmpty(proxyMode))
+                {
+                    network["proxy_mode"] = proxyMode;
+                    if (string.Equals(proxyMode, "custom", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(proxyUrl))
+                        network["proxy_url"] = proxyUrl;
+                }
+                if (!string.IsNullOrEmpty(uiLanguage))
+                    general["language"] = uiLanguage == "zh-CN" ? "zh_CN" : uiLanguage;
                 var utf8NoBom = new UTF8Encoding(false);
-                File.WriteAllText(cfgPath, ser.Serialize(cfg), utf8NoBom);
+                string temp = Path.Combine(targetDir, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    File.WriteAllText(temp, ser.Serialize(cfg), utf8NoBom);
+                    if (File.Exists(cfgPath)) File.Replace(temp, cfgPath, cfgPath + ".setup.bak");
+                    else File.Move(temp, cfgPath);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
 
                 // Seed appearance.json with installer language if not already customized
                 string appPath = Path.Combine(targetDir, "cache", "appearance.json");
@@ -137,6 +152,16 @@ namespace VwaOnlineInstaller
                 }
             }
             catch (Exception) { }
+        }
+
+        private static Dictionary<string, object> ConfigSection(Dictionary<string, object> cfg, string name)
+        {
+            object value;
+            if (cfg.TryGetValue(name, out value) && value is Dictionary<string, object>)
+                return (Dictionary<string, object>)value;
+            var section = new Dictionary<string, object>();
+            cfg[name] = section;
+            return section;
         }
 
         public static void CreateShortcutsAndUninstall(string targetDir, string version, bool startMenu, bool desktop)

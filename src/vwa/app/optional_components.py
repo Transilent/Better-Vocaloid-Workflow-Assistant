@@ -25,7 +25,7 @@ import zipfile
 from vwa.app.common import ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app import component_health
-from vwa.preparation.download_sources import component_download_urls, normalize_component_source, pinned_component_item, source_name
+from vwa.preparation.download_sources import ranked_download_urls, normalize_component_source, pinned_component_item, source_name
 from vwa.app.operation_diagnostics import DownloadTrace, download_file, operation_event
 
 COMPONENT = ROOT / 'dependencies/optional/bs-roformer'
@@ -228,8 +228,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
     from vwa.app import mirror_probe
     source = normalize_component_source(source)
     item = pinned_component_item(item)
-    routes = component_download_urls(item, source)
-    if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
+    routes = ranked_download_urls(item, source, root=health_root)
+    if opener is direct_urlopen and item['url'].startswith('https://'):
         from functools import partial as bind
         opener = bind(direct_urlopen, public_download=True)
     health_kwargs = {} if health_root is None else {'root': health_root}
@@ -294,6 +294,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         trace = DownloadTrace(opener, route, item, 'single')
         has_alternate = attempt + 1 < len(routes)
         watchdog = TransferWatchdog(min_rate if has_alternate else 0, grace, window)
+        started = time.monotonic()
+        received = 0
         try:
             with trace.open(request, timeout=watchdog.timeout(30)) as response:
                 endpoint = urlsplit(response.geturl()).hostname or endpoint
@@ -320,8 +322,10 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                             raise ValueError('下载文件超出清单大小。')
                         writer.write(block)
                         offset += len(block)
+                        received += len(block)
                         progress(offset, item['bytes'], '正在下载 · ' + source_name(route))
                         watchdog.sample(len(block))
+            elapsed = max(.01, time.monotonic() - started)
             cancelled(check)
             if offset != item['bytes']:
                 raise OSError('下载未完成，正在重试。')
@@ -337,6 +341,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                 from vwa.app.vwa_io import checked_tree
                 checked_tree(segments,folder)
                 shutil.rmtree(segments)
+            if received:
+                mirror_probe.record_host_result(route, ok=True, throughput_bps=received / elapsed, **health_kwargs)
             trace.record('succeeded', item['bytes'])
             return target
         except InterruptedError:
@@ -405,6 +411,8 @@ def extract_wheel(archive, directory, check=None):
                 if len(parts) < 3 or parts[1] not in ('purelib', 'platlib'):
                     continue  # We use the Python API, not command-line entry points.
                 parts = parts[2:]
+            if len(parts) >= 3 and parts[:2] == ('torch', 'lib') and path.suffix.casefold() == '.lib':
+                continue
             target = directory.joinpath(*parts).resolve()
             if not target.is_relative_to(directory):
                 raise ValueError('Wheel destination escaped the component')
@@ -489,10 +497,14 @@ def replace_verified_tree(stage, destination, backup, root, ready):
         if not ready(destination):
             raise ValueError('Installed component failed metadata verification')
     except BaseException:
-        if destination.exists():
-            remove_owned_tree(destination, root)
-        if restore_source is not None and restore_source.exists():
-            restore_source.replace(destination)
+        try:
+            if destination.exists():
+                remove_owned_tree(destination, root)
+            if restore_source is not None and restore_source.exists():
+                restore_source.replace(destination)
+        except (OSError, ValueError):
+            # Keep the verified backup available for recovery on the next launch.
+            pass
         raise
 
     # Cleanup follows receipt/path/size checks; content hashes remain an explicit full verification.

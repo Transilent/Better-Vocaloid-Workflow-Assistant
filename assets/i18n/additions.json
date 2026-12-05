@@ -1,5 +1,6 @@
 {
   "en": {
+    "魔搭 ModelScope（国内优先）": "ModelScope (China)",
     "BPM：{0}（自动测速）": "BPM: {0} (auto-detected)",
     "BPM：{0}（手动指定）": "BPM: {0} (manual)",
     "BPM：{0}（默认回退）": "BPM: {0} (default)",
@@ -5258,6 +5259,7 @@
     "检测到 {0} 处次要提示，点击前往调音页查看。": "{0} minor review hints found. Click to inspect in Tuning."
   },
   "ja": {
+    "魔搭 ModelScope（国内优先）": "ModelScope（中国向け）",
     "BPM：{0}（自动测速）": "BPM：{0}（自動検出）",
     "BPM：{0}（手动指定）": "BPM：{0}（手動設定）",
     "BPM：{0}（默认回退）": "BPM：{0}（既定値）",

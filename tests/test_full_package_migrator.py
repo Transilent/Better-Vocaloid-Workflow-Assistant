@@ -125,7 +125,7 @@ class FullPackageMigratorTests(unittest.TestCase):
             self.assertTrue(handoff.is_file())
             self.assertEqual(migrator.detect_install_variant(old_root), 'jpn')
             prefs = migrator.load_network_preferences(old_root)
-            self.assertEqual(prefs['source'], 'ghfast')
+            self.assertEqual(prefs['source'], 'mirror')
             self.assertEqual(prefs['proxy_mode'], 'direct')
             self.assertEqual(prefs['workers'], 4)
 
@@ -417,12 +417,12 @@ class CoreFullUpdateTests(unittest.TestCase):
         return migrator.run_migration(self.old, self.version, self.target, auto_launch=False,
                                       reader=self.reader, downloader=lambda *x: self.archive, **kwargs)
 
-    def test_core_plan_checks_official_metadata_and_signals_fallback(self):
+    def test_core_plan_uses_selected_metadata_source_and_signals_fallback(self):
         self.assertEqual(migrator.detect_install_variant(self.old), 'core')
         plan = migrator.fetch_portable_plan(self.version, 'jpn', source='mirror', reader=self.reader)
         self.assertEqual(plan['variant'], 'core')
         self.assertTrue(plan['fallback'])
-        self.assertEqual(self.routes, [('release-assets.json', 'direct')])
+        self.assertEqual(self.routes, [('release-assets.json', 'mirror')])
         self.meta['portable_variants']['core']['archive']['name'] = 'VWA-Windows-arm64-Core.zip'
         with self.assertRaises(ValueError):
             migrator.fetch_portable_plan(self.version, 'core', reader=self.reader)
