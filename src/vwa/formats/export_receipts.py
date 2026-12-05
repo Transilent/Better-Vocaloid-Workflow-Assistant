@@ -121,9 +121,25 @@ def cached_output(job, path, signature, receipts):
         return None
 
 
+def _compact_receipt_value(value, *, strip_points=False):
+    if isinstance(value, dict):
+        return {
+            key: _compact_receipt_value(
+                val,
+                strip_points=strip_points or key in ('reference_dynamics', 'tuning_transaction'),
+            )
+            for key, val in value.items()
+            if not (strip_points and key == 'points' and isinstance(val, list))
+        }
+    if isinstance(value, list):
+        return [_compact_receipt_value(entry, strip_points=strip_points) for entry in value]
+    return value
+
+
 def commit_receipt(job, path, signature, receipts, **details):
+    compact = _compact_receipt_value(details)
     item = {'file': path.relative_to(job).as_posix(), 'bytes': path.stat().st_size,
-            'sha256': file_hash(path), 'input_signature': signature, **details}
+            'sha256': file_hash(path), 'input_signature': signature, **compact}
     receipts[item['file']] = item
     atomic_json(job / 'exports/receipts.json', receipts)
     from vwa.state.task_contract import index_export

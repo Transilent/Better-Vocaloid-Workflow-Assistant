@@ -502,4 +502,27 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
     assert notes_result['projects']['reference_status'] == 'as_requested'
     assert base.read_bytes() == earlier_base_bytes
 
+    # VPR/VPRX require 44.1 kHz 16-bit PCM companion WAV just like VSQX when
+    # embedding float32 instrumental.wav, and receipts.json must stay compact.
+    from vwa.formats.project_exports import vsqx_audio_path, vsqx_audio_required
+    sf.write(job / 'audio/instrumental.wav', np.column_stack([
+        0.2 * np.sin(2 * np.pi * 220 * np.arange(44100 * 2, dtype=np.float32) / 44100),
+        0.2 * np.sin(2 * np.pi * 330 * np.arange(44100 * 2, dtype=np.float32) / 44100),
+    ]), 44100, subtype='FLOAT')
+    assert vsqx_audio_required(job, {'project_formats': ['vprx'], 'include_instrumental': True})
+    assert vsqx_audio_required(job, {'project_formats': ['vpr'], 'include_instrumental': True})
+    assert vsqx_audio_required(job, {'project_formats': ['vsqx'], 'include_instrumental': True})
+    assert not vsqx_audio_required(job, {'project_formats': ['svp'], 'include_instrumental': True})
+    vprx_result = export_job(job, {**request, 'project_formats': ['vprx', 'vpr', 'svp'], 'include_instrumental': True})
+    assert sf.info(vsqx_audio_path(job)).subtype == 'PCM_16'
+    assert (job / 'exports/voices.vprx').is_file() and (job / 'exports/voices.vpr').is_file()
+    receipts_data = json.loads((job / 'exports/receipts.json').read_text(encoding='utf-8'))
+    svp_receipt = receipts_data['exports/voices.svp']
+    for track_row in svp_receipt.get('reference_dynamics', {}).get('tracks', []):
+        assert 'points' not in track_row
+        for ch_row in (track_row.get('timbre') or {}).values():
+            if isinstance(ch_row, dict):
+                assert 'points' not in ch_row
+    assert (job / 'exports/receipts.json').stat().st_size < 256 * 1024
+
 print('PASS: native formats, audio, parameter retention, clean scores, prepared reference and tuning cache reuse')

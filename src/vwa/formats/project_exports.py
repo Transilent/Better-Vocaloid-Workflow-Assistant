@@ -534,12 +534,16 @@ def remove_pitch_data(path, fmt):
         tree.write(path,encoding='utf-8',xml_declaration=True)
 
 
+VOCALOID_PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx'))
+
+
 def vsqx_audio_path(job):
     return job/'exports/voices.wavparts/instrumental.wav'
 
 
 def vsqx_audio_required(job, request):
-    return ('vsqx' in request.get('project_formats',[]) and request.get('include_instrumental',True)
+    return (bool(VOCALOID_PCM16_FORMATS.intersection(request.get('project_formats',[])))
+            and request.get('include_instrumental',True)
             and (job/'audio/instrumental.wav').is_file())
 
 
@@ -925,7 +929,7 @@ def export_projects(job, request):
         pending_name = f'{path.stem}.{uuid4().hex}.pending.{fmt}' if clean else f'{path.stem}.pending.{fmt}'
         pending = path.with_name(pending_name)
         options = project_output_options(fmt, request['language'])
-        audio_source = vsqx_audio_path(job) if fmt=='vsqx' and companion else instrumental
+        audio_source = vsqx_audio_path(job) if fmt in VOCALOID_PCM16_FORMATS and companion else instrumental
         for track in score.track_list:
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
         signature = base_signatures[fmt] if clean else signatures[fmt]
