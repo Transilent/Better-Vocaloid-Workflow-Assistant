@@ -304,9 +304,10 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
     alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None
     quality_path = pending / (voice + '.quality.json')
+    quality = json.loads(quality_path.read_text(encoding='utf-8')) if quality_path.is_file() else {}
+    report.update({name: quality[name] for name in ('aligned_phonemes', 'unvoiced_phonemes') if name in quality})
     if language == 'en':
         word_events = report['word_events']
-        quality = json.loads(quality_path.read_text(encoding='utf-8')) if quality_path.is_file() else {}
         english = quality.get('english_alignment', {})
         fallback = english.get('fallback', [])
         pitch_only = max(len(fallback), sum(warnings))

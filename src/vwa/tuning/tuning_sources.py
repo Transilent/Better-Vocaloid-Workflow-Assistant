@@ -4,10 +4,12 @@ from copy import deepcopy
 from pathlib import Path
 
 from vwa.formats.svp_adapter import GROUP_STYLE_ONLY
+from vwa.tuning.tuning_expression_helpers import singing_lyric
 from vwa.tuning.tuning_native import at_path, native_group_path
 
 
-REFERENCE_CONTROLS = ('dynamics', 'tension', 'breathiness', 'voicing')
+SVP_REFERENCE_CONTROLS = ('dynamics', 'tension', 'breathiness', 'voicing')
+REFERENCE_CONTROLS = (*SVP_REFERENCE_CONTROLS, 'falsetto')
 NATIVE_REFERENCE_FORMATS = frozenset(('vpr', 'vprx', 'vsqx', 'ustx', 'acep'))
 RETAINED_FORMATS = NATIVE_REFERENCE_FORMATS | {'ufdata', 'svp'}
 NO_CALIBRATION = '旧试音设置已停用。请选择保留原表现，或重新选择参考音频。'
@@ -15,9 +17,13 @@ NO_REFERENCE = 'UFData 仅保存音高曲线，无法写入参考力度或音色
 NO_REFERENCE_CONTROLS = '所选工程格式无法写入此参考参数。请选择可用的参考通道。'
 NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
 NATIVE_TIMBRE = {'vpr': ('breathiness',), 'vsqx': ('breathiness',),
-                 'acep': ('tension', 'breathiness')}
+                 'ustx': ('tension', 'breathiness', 'voicing'),
+                 'acep': ('tension', 'breathiness', 'falsetto')}
+USTX_REFERENCE_CHANNELS = {'dynamics': 'dyn', 'tension': 'tenc', 'breathiness': 'brec',
+                           'voicing': 'voic', 'energy': 'ene', 'phoneme_timing': 'velc'}
 RETAINED_CHANNELS = {
-    'vpr': ('dynamics',), 'vprx': ('dynamics',), 'vsqx': ('dynamics', 'breathiness'), 'ustx': ('dyn',),
+    'vpr': ('dynamics',), 'vprx': ('dynamics',), 'vsqx': ('dynamics', 'breathiness'),
+    'ustx': tuple(USTX_REFERENCE_CHANNELS.values()),
     'acep': ('energy', 'tension', 'breathiness', 'falsetto'), 'ufdata': ('pitch',),
 }
 
@@ -28,7 +34,7 @@ def all_standard_vpr(tracks, indices):
 
 def reference_controls(format, *, grouped=False, vpr_standard=False):
     if format == 'svp' and not grouped:
-        return REFERENCE_CONTROLS
+        return SVP_REFERENCE_CONTROLS
     if format not in NATIVE_REFERENCE_FORMATS:
         return ()
     timbre = () if format == 'vpr' and not vpr_standard else NATIVE_TIMBRE.get(format, ())
@@ -99,6 +105,9 @@ def _put(data, format, part, name, index, curve):
     dest = _part_data(data, format, part)
     if format in ('vpr', 'vprx', 'vsqx', 'ustx'):
         key = 'curves' if format == 'ustx' else 'controllers'
+        if format == 'ustx':
+            from vwa.formats.ustx_adapter import declare_reference_curve
+            declare_reference_curve(data, name)
         if dest.get(key) is None:
             dest[key] = []
         if index is None:
@@ -112,9 +121,8 @@ def _put(data, format, part, name, index, curve):
 
 
 def _voiced_notes(part, clock):
-    from vwa.tuning.tuning_pitch_layer import _singing_lyric
     rows = [(max(0., clock.to_seconds(note.start)), clock.to_seconds(note.end), note.pitch, note.data)
-            for note in part.notes if isinstance(note.data.get('lyrics'), str) and _singing_lyric(note.data['lyrics'])]
+            for note in part.notes if isinstance(note.data.get('lyrics'), str) and singing_lyric(note.data['lyrics'])]
     return [row for row in rows if row[0] < row[1]]
 
 
@@ -146,39 +154,37 @@ def _audio_delta(data, format, part, clock, parameter, original, rendered):
         from vwa.formats.ustx_adapter import _add_native_delta
         replacement, reason = _add_native_delta(original, rendered, parameter, saturate=True)
         return replacement, reason, []
-    from vwa.formats.acep_adapter import _delta, _native_pitch
-    sample = _delta(part, rendered, clock, ())
-    if sample is None:
-        return None, 'ace_expression_curve_capacity', []
-    import numpy as np
-    grid, amount, _ = sample
-    if parameter == 'energy':
-        delta, limits = 10. ** (amount * 5) - 1., (0., 2.)
-    else:
-        low, high = (.7, 1.5) if parameter == 'tension' else (.2, 2.5)
-        delta = amount * 100 * np.where(amount >= 0, high - 1, 1 - low)
-        limits = low, high
-    replacement, reason, _ = _native_pitch(original, grid, delta, neutral=1., limits=limits)
-    return replacement, 'ace_expression_curve_preserved' if reason else '', []
+    from vwa.formats.acep_adapter import reference_expression_delta
+    return reference_expression_delta(part, rendered, clock, parameter, original)
 
 
-def _analyze_reference(reference, notes, options, *, cancel, cache):
+def _analyze_reference(reference, notes, options, format, phonemes, *, cancel, cache):
     from vwa.tuning.vocal_expression import analyze
 
     strength, path = options['dynamics_strength'], reference['path']
     measured = {}
     if options['reference_dynamics']:
         measured['dynamics'] = analyze(path, [(a, b) for a, b, _, _ in notes], strength, cancel,
-                                       preserve_samples=True)
-    timbre = tuple(name for name in ('tension', 'breathiness') if options['reference_' + name])
-    if timbre:
+                                       preserve_samples=True, phonemes=phonemes)
+        if format == 'ustx':
+            measured['energy'] = measured['dynamics'].copy()
+    timbre = tuple(name for name in NATIVE_TIMBRE.get(format, ())
+                   if name != 'falsetto' and options.get('reference_' + name))
+    falsetto = format == 'acep' and options.get('reference_falsetto')
+    if timbre or falsetto:
         from vwa.tuning.vocal_timbre import analyze as analyze_timbre, phonetic_context
         feature_cache = Path(cache) / (reference['cache_key'] + '.timbre.npz') if cache else None
         nuclei = phonetic_context([raw for _, _, _, raw in notes], None) if 'tension' in timbre else None
         report = analyze_timbre(path, [(a, b, pitch) for a, b, pitch, _ in notes],
                                 strength, timbre, cancel, cache=feature_cache, nuclei=nuclei,
-                                preserve_samples=True)
+                                preserve_samples=True, phonemes=phonemes, falsetto_synergy=False,
+                                falsetto_only=bool(falsetto and not timbre))
         measured.update(report['parameters'])
+        if falsetto:
+            detection = report['falsetto']
+            points = [[t, value * strength] for t, value in detection['points']]
+            measured['falsetto'] = {**detection, 'points': points, 'detection': detection['status'],
+                                    'status': 'applied' if detection['status'] == 'detected' else 'not_selected'}
     return measured
 
 
@@ -196,31 +202,59 @@ def sources_for(options, indices):
         if not isinstance(path, str) or not path.strip() or not Path(path).is_file():
             raise ValueError('参考音频不存在。')
         mapping[index] = {'voice': voice, 'path': Path(path).resolve(), 'cache_key': 'track-' + str(index)}
+        if row.get('phoneme_report'):
+            mapping[index]['phoneme_report'] = Path(row['phoneme_report']).resolve()
     if set(mapping) != set(indices):
         raise ValueError('每条所选演唱轨都需要明确对应的参考音频；不能把主唱静默套用到和声。')
     return [mapping[index] for index in indices]
 
 
+def prepared_reference_source(job, index, track):
+    root = Path(job).resolve()
+    voice = track['voice']
+    row = {'track_index': index, 'voice': voice, 'path': str(root / 'audio' / (voice + '.wav'))}
+    if report := track.get('phoneme_report'):
+        row['phoneme_report'] = str(root / report)
+    return row
+
+
 def _reference(source, output, format, layout, indices, options, *, cancel, progress, cache):
+    from vwa.tuning.vocal_expression import estimate_phoneme_timing, load_job_phonemes
+
     changes, skipped, reports, incomplete = [], [], [], False
     clock = layout.clock
     for index, reference in zip(indices, sources_for(options, indices)):
         cancel()
         parts = [(part, _voiced_notes(part, clock)) for part in layout.tracks[index].style_placements]
         progress('正在分析参考音频…')
+        phonemes = load_job_phonemes(reference['path'], reference['voice'], report_path=reference.get('phoneme_report'))
         measurements = _analyze_reference(reference, [note for _, notes in parts for note in notes],
-                                          options, cancel=cancel, cache=cache)
+                                          options, format, phonemes, cancel=cancel, cache=cache)
+        timing = {}
+        if format == 'ustx' and options['reference_phoneme_timing']:
+            for part, notes in parts:
+                proposal = estimate_phoneme_timing(notes, phonemes, strength=options['dynamics_strength'])
+                timing[part.key] = proposal['velc']
+            measurements['phoneme_timing'] = {'status': 'applied' if any(timing.values()) else 'not_selected',
+                                             'points': []}
         reports.append({'track_index': index, 'voice': reference['voice'], 'parameters': measurements})
-        for control, report in measurements.items():
+        for control, measurement in measurements.items():
+            report = measurements[control] = measurement.copy()
             points = report.pop('points')
-            name = NATIVE_DYNAMICS[format] if control == 'dynamics' else control
+            name = (USTX_REFERENCE_CHANNELS[control] if format == 'ustx'
+                    else NATIVE_DYNAMICS[format] if control == 'dynamics' else control)
             report.update(parameter=name, written_parts=0)
             if report['status'] != 'applied':
-                incomplete |= options['dynamics_strength'] > 0
+                incomplete |= report['status'] == 'skipped' and options['dynamics_strength'] > 0
                 continue
             for part, notes in parts:
                 cancel()
-                rendered = _reference_automation(points, [(a, b) for a, b, _, _ in notes], clock, part.offset)
+                part_points = timing[part.key] if name == 'velc' else points
+                if not part_points:
+                    continue
+                if name == 'voic':
+                    part_points = [(t, value - 1.) for t, value in part_points]
+                rendered = _reference_automation(part_points, [(a, b) for a, b, _, _ in notes], clock, part.offset)
                 if not rendered or not rendered['points']:
                     continue
                 idx, original, reason = _curve(output, format, part, name)
@@ -351,3 +385,44 @@ def apply_native_source(data, format, layout, indices, options, *, cancel, progr
     else:
         output = assembled
     return output, changes, skipped, report
+
+
+def restore_prepared_curves(data, clean, format, applied, changes):
+    """Restore only the native slots written by the Preparation receipt."""
+    from vwa.formats.project_io import score_layout
+
+    _, layout = score_layout(data, format)
+    _, base = score_layout(clean, format)
+    original = layout.sequence if format == 'vsqx' else data
+    baseline = base.sequence if format == 'vsqx' else clean
+    output = deepcopy(original)
+    selected = {(row['track_index'], row['group_placement'], row['parameter']) for row in changes
+                if row['parameter'] in applied.get(row['track_index'], ())}
+    for index, key, name in sorted(selected):
+        part = next(p for p in layout.tracks[index].placements if p.key == key)
+        prior = next(p for p in base.tracks[index].placements if p.key == key)
+        if _part_signature(part, layout.clock.step) != _part_signature(prior, base.clock.step):
+            raise ValueError('无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。')
+        raw, old = (_part_data(document, format, placement)
+                    for document, placement in ((output, part), (baseline, prior)))
+        if format == 'acep':
+            parameters = raw['parameters']
+            if name in old.get('parameters', {}):
+                parameters[name] = deepcopy(old['parameters'][name])
+            else:
+                parameters.pop(name, None)
+        else:
+            field, identity = ('curves', 'abbr') if format == 'ustx' else ('controllers', 'name')
+            curves = raw[field]
+            replacement = next((row for row in old.get(field, []) if row[identity] == name), None)
+            slot = next(i for i, row in enumerate(curves) if row[identity] == name)
+            if replacement is None:
+                curves.pop(slot)
+            else:
+                curves[slot] = deepcopy(replacement)
+    if format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+        data = merge_sequence(data, original, output, remove_missing_controls=True)
+        verify_sequence(data, output)
+        return data
+    return output

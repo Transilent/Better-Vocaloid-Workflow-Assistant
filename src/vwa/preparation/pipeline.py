@@ -64,7 +64,9 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='dense',
                project_export_enabled=None, audio_export_enabled=None, export_preferences=None,
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
-               source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None):
+               source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
+               stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
+               reference_auto_breath=False):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     separator = single_separator or voice_mode
@@ -107,9 +109,13 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     expression = {'reference_dynamics':reference_dynamics, 'dynamics_strength':dynamics_strength,
                   'reference_tension':reference_tension, 'reference_breathiness':reference_breathiness,
                   'reference_voicing':reference_voicing}
-    from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options, requires_world
+    from vwa.preparation.workflow import REFERENCE_DETAIL_DEFAULTS, REFERENCE_FLAGS, expression_options, requires_world
     tier_options = expression_options({**expression, 'expression_tier': expression_tier,
-                                       'export_pitch': True if export_pitch is None else export_pitch})
+                                       'export_pitch': True if export_pitch is None else export_pitch,
+                                       'stabilize_pitch_intonation': stabilize_pitch_intonation,
+                                       'reference_phoneme_timing': reference_phoneme_timing,
+                                       'reference_mouth_opening': reference_mouth_opening,
+                                       'reference_auto_breath': reference_auto_breath})
     if expression_tier is not None:
         expression.update({key: tier_options[key] for key in REFERENCE_FLAGS})
     expression_settings(expression)
@@ -219,6 +225,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
            if expression_tier is not None or not any(expression[key] for key in REFERENCE_FLAGS) else {}),
         'dynamics_strength':tier_options['dynamics_strength'],'expression_density':expression_density,
         **{key: expression[key] for key in REFERENCE_FLAGS},
+        **{key: tier_options[key] for key in REFERENCE_DETAIL_DEFAULTS},
         'performance_style':performance_style,'style_strength':style_strength,'style_scope':style_scope,'style_pitch':style_pitch,'style_detail':style_detail,
         'prepare_only':prepare_only,
         'reference_mode':reference_mode,'subtitles_mode':subtitles_mode,
@@ -1466,6 +1473,10 @@ def main():
     audio_export.add_argument('--audio-formats',nargs='+',choices=('wav','flac','mp3','ogg'),default=['wav'])
     audio_export.add_argument('--no-audio-export',action='store_true',help='Keep internal WAV stems without selecting audio exports')
     parser.add_argument('--no-pitch-curve', action='store_true')
+    parser.add_argument('--no-stabilize-pitch-intonation', dest='stabilize_pitch_intonation', action='store_false')
+    parser.add_argument('--reference-phoneme-timing', action='store_true')
+    parser.add_argument('--reference-mouth-opening', action='store_true')
+    parser.add_argument('--reference-auto-breath', action='store_true')
     from vwa.preparation.workflow import EXPRESSION_TIERS
     parser.add_argument('--expression-tier', choices=EXPRESSION_TIERS)
     parser.add_argument('--reference-dynamics', action='store_true', help='Transfer reference dynamics to SVP loudness (experimental)')
@@ -1513,6 +1524,10 @@ def main():
                              midi_backend=args.midi_backend,project_formats=args.project_formats,
                              audio_formats=[] if args.no_audio_export else args.audio_formats,
                              export_pitch=not args.no_pitch_curve,expression_tier=args.expression_tier,
+                             stabilize_pitch_intonation=args.stabilize_pitch_intonation,
+                             reference_phoneme_timing=args.reference_phoneme_timing,
+                             reference_mouth_opening=args.reference_mouth_opening,
+                             reference_auto_breath=args.reference_auto_breath,
                              reference_dynamics=args.reference_dynamics,dynamics_strength=args.dynamics_strength,expression_density=args.expression_density,
                              performance_style=args.performance_style,style_strength=args.style_strength,style_scope=args.style_scope,style_pitch=args.style_pitch,
                              style_detail=args.style_detail,prepare_only=args.prepare_only,

@@ -97,6 +97,19 @@ def document(mode, suffix=''):
 
 
 class TuningPresetDocumentTests(unittest.TestCase):
+    def test_reference_details_and_legacy_defaults(self):
+        from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
+
+        options = current_options('reference')
+        detail = {name: not default for name, default in REFERENCE_DETAIL_DEFAULTS.items()}
+        doc = make_document({**options, **detail}, 'Advanced reference')
+        plan = plan_application(doc, project(), bindings_for('reference'))
+        self.assertEqual({name: plan['options'][name] for name in detail}, detail)
+        legacy = make_document(options, 'Legacy reference')
+        self.assertTrue(all(name not in legacy['payload'] for name in detail))
+        plan = plan_application(legacy, project(), bindings_for('reference'))
+        self.assertEqual({name: plan['options'][name] for name in detail}, dict(REFERENCE_DETAIL_DEFAULTS))
+
     def test_all_four_modes_freeze_and_validate_ready_plans(self):
         expected_slots = {
             'preserve': {'vocal_tracks'},

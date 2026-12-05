@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'src')]
@@ -70,6 +71,56 @@ def sample(curve, x):
 
 
 class UstxTuningTest(unittest.TestCase):
+    def test_reference_curves_preserve_native_score_and_register_descriptors(self):
+        from vwa.tuning.tuning_workflow import apply_project
+
+        score = project()
+        descriptor = {'abbr': 'tenc', 'name': 'Existing tension', 'type': 'Curve',
+                      'min': -100, 'max': 100, 'default_value': 0, 'isFlag': False}
+        score['expressions'] = {'tenc': descriptor}
+        before = deepcopy(score)
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as directory:
+            root = Path(directory)
+            audio = root / 'voice.wav'
+            audio.write_bytes(b'Analysis is mocked in this fixture')
+            folder = root / 'midi/lead'
+            folder.mkdir(parents=True)
+            report_path = folder / 'report.json'
+            report_path.write_text(json.dumps({'aligned_phonemes': [
+                {'start': .625, 'end': .745, 'phone': 's', 'kind': 'unvoiced_consonant'},
+                {'start': .745, 'end': 1.1, 'phone': 'a', 'kind': 'vowel'},
+            ]}), encoding='utf-8')
+            options = {'track_indices': [0], 'expression_mode': 'reference',
+                       'reference_dynamics': True, 'reference_tension': True,
+                       'reference_breathiness': True, 'reference_voicing': True,
+                       'reference_sources': [{'track_index': 0, 'path': str(audio), 'voice': 'lead',
+                                              'phoneme_report': str(report_path)}]}
+            curves = {name: {'status': 'applied', 'points': [[.625, 1. if name == 'voicing' else 0.],
+                                                          [.835, value], [1.125, 1. if name == 'voicing' else 0.]]}
+                      for name, value in (('tension', .23), ('breathiness', -.21), ('voicing', .82))}
+            dynamics = {'status': 'applied', 'points': [[.625, 0.], [.835, 4.], [1.125, 0.]]}
+            with patch('vwa.tuning.vocal_timbre.analyze', return_value={'parameters': curves}), patch(
+                'vwa.tuning.vocal_expression.analyze', return_value=dynamics
+            ) as analyzed:
+                off, receipt = apply_project(score, options, 'ustx', cancel=lambda: None, progress=lambda _: None)
+                enabled = dict(options, reference_phoneme_timing=True)
+                out, _ = apply_project(score, enabled, 'ustx', cancel=lambda: None, progress=lambda _: None)
+                self.assertEqual(len(analyzed.call_args.kwargs['phonemes']), 2)
+            self.assertEqual({row['parameter'] for row in receipt['curve_changes']}, {'dyn', 'tenc', 'brec', 'voic', 'ene'})
+            self.assertNotIn('velc', off['expressions'])
+            self.assertEqual(off['voice_parts'][0]['curves'][2], before['voice_parts'][0]['curves'][2])
+            self.assertEqual(score, before)
+            self.assertEqual(out['tracks'], score['tracks'])
+            self.assertEqual(out['voice_parts'][0]['notes'], score['voice_parts'][0]['notes'])
+            self.assertEqual(out['voice_parts'][0]['curves'][0], score['voice_parts'][0]['curves'][0])
+            self.assertEqual(out['expressions']['tenc'], descriptor)
+            self.assertEqual(out['expressions']['velc']['default_value'], 100)
+            self.assertEqual(out['expressions']['voic']['default_value'], 100)
+            curves_by_name = {row['abbr']: row for row in out['voice_parts'][0]['curves']}
+            self.assertEqual(min(curves_by_name['voic']['ys']), 82)
+            self.assertLess(min(curves_by_name['velc']['ys']), 100)
+            self.assertEqual(read(encode(out, b'')), out)
+
     def test_batch_preview_keeps_slurs_and_reports_overlaps_and_phone_overrides(self):
         score = project()
         lead = score['voice_parts'][0]

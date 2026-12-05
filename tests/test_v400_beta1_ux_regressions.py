@@ -336,9 +336,16 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             options = owner.tuning._studio_options()
             owner.tuning.project.validate_source(options, options['track_indices'])
             self.assertTrue(options['reference_dynamics'])
-            self.assertFalse(options['reference_tension'])
-            self.assertFalse(options['reference_breathiness'])
-            self.assertFalse(options['reference_voicing'])
+            self.assertTrue(options['reference_tension'])
+            self.assertTrue(options['reference_breathiness'])
+            self.assertTrue(options['reference_voicing'])
+            details = self._find(window, 'tuningReferenceDetails')
+            self.assertFalse(details.property('expanded'))
+            details.setProperty('expanded', True)
+            self.assertTrue(self._find(window, 'tuningPhonemeTiming').isVisible())
+            self.assertFalse(self._find(window, 'tuningMouthOpening').isVisible())
+            self.assertFalse(self._find(window, 'tuningAutoBreath').isVisible())
+            self.assertFalse(self._find(window, 'tuningFalsetto').isVisible())
             self.assertEqual(ustx.read_bytes(), before)
             self._find(window, 'tuningToggleReferenceEffect').clicked.emit()
             self.assertEqual(owner.tuning.studioModeKey, initial_mode)
@@ -374,6 +381,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         import json
         from PySide6.QtCore import QPointF, Qt, QUrl, qInstallMessageHandler
         from PySide6.QtTest import QTest
+        from tests.test_ace_tuning import ace_score, wrap_ace
         from tests.test_tuning_workflow import project, write_job, write_svp
         from vwa.app import component_operations
         from vwa.app.common import file_hash
@@ -409,14 +417,28 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             owner.navigate('processing', skip_song_apply=True)
             tier = item('preparationExpressionTier')
             self.assertEqual(tier.property('currentIndex'), 1)
+            advanced = item('preparationAdvancedOptions')
+            self.assertFalse(advanced.property('expanded'))
+            self.assertFalse(self._find(window, 'preparationStabilizePitch').isVisible())
+            advanced.setProperty('expanded', True)
+            intonation = item('preparationStabilizePitch')
+            self.assertTrue(intonation.property('checked'))
             click_segment('preparationExpressionTier', 0)
             self.assertFalse(owner.state.draft.view['export_pitch'])
+            self.assertFalse(intonation.isEnabled())
             click_segment('preparationExpressionTier', 2)
             slider = item('preparationReferenceStrength')
             self.assertAlmostEqual(slider.property('value'), .6)
             self.assertEqual(owner.state.draft.view['expression_tier'], 'full_reference')
             owner.setPreparationField('dynamics_strength', .8)
             self.assertAlmostEqual(slider.property('value'), .8)
+            self.assertTrue(intonation.isEnabled())
+            for name in ('preparationPhonemeTiming', 'preparationMouthOpening', 'preparationAutoBreath'):
+                self.assertFalse(item(name).property('checked'))
+            owner.setPreparationField('reference_phoneme_timing', True)
+            self.assertTrue(item('preparationPhonemeTiming').property('checked'))
+            advanced.setProperty('expanded', False)
+            self.assertFalse(intonation.isVisible())
 
             with patch.object(owner, 'refresh'), patch.object(component_operations.expression_component, 'status',
                                                              return_value={'ready': False}):
@@ -463,6 +485,15 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 self.assertTrue(owner.tuning.studioPreparedReferenceRetained)
                 self.assertTrue(owner.tuning.studioReferenceFromPreparation)
                 self.assertEqual(item('tuningReferenceFilename').property('text'), 'lead.wav')
+                details = item('tuningReferenceDetails')
+                self.assertFalse(details.property('expanded'))
+                self.assertFalse(self._find(window, 'tuningStabilizePitch').isVisible())
+                details.setProperty('expanded', True)
+                self.assertTrue(item('tuningStabilizePitch').property('checked'))
+                for name in ('tuningPhonemeTiming', 'tuningMouthOpening', 'tuningAutoBreath'):
+                    self.assertFalse(item(name).property('checked'))
+                self.assertFalse(self._find(window, 'tuningFalsetto').isVisible())
+                details.setProperty('expanded', False)
                 original = tuning_workflow.read_source(source)
                 self.assertIs(tuning_workflow.reference_snapshot(original, owner.tuning._studio_options(),
                                                                  owner.tuning._prepared_reference), original)
@@ -474,6 +505,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 self.assertEqual(options['reference_sources'], [{'track_index': 0, 'voice': 'lead', 'path': str(voice)}])
                 self.assertTrue(all(options['reference_' + name] for name in
                                     ('dynamics', 'tension', 'breathiness', 'voicing')))
+                owner.tuning.setStudioReferenceDetail('reference_mouth_opening', True)
+                self.assertTrue(owner.tuning._studio_options()['reference_mouth_opening'])
                 remap = tuning_workflow.reference_snapshot(original, options, owner.tuning._prepared_reference)
                 for channel in ('loudness', 'tension'):
                     self.assertNotIn(channel, remap.data['tracks'][0]['mainGroup']['parameters'])
@@ -492,6 +525,19 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 self.assertEqual(owner.tuning.studioModeKey, 'preserve')
                 item('tuningUsePreparedVocal').clicked.emit()
                 self.assertEqual(owner.tuning.studioReference, str(voice))
+                acep = self._tmp / 'advanced.acep'
+                acep.write_bytes(wrap_ace(ace_score()))
+                owner.tuning.chooseProject(QUrl.fromLocalFile(str(acep)))
+                wait_for(lambda: owner.tuning.view['source'] == str(acep) and not owner.tuning.worker.kind)
+                owner.tuning.setStudioPanelMode('reference')
+                details = item('tuningReferenceDetails')
+                details.setProperty('expanded', True)
+                self.assertTrue(item('tuningFalsetto').isVisible())
+                self.assertFalse(self._find(window, 'tuningPhonemeTiming').isVisible())
+                owner.tuning.setStudioReference(QUrl.fromLocalFile(str(voice)))
+                self.assertTrue(item('tuningFalsetto').property('checked'))
+                owner.tuning.setStudioReferenceDetail('reference_falsetto', False)
+                self.assertFalse(item('tuningFalsetto').property('checked'))
             self.assertEqual(warnings, [])
         finally:
             qInstallMessageHandler(handler)

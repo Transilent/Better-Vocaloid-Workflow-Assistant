@@ -67,6 +67,9 @@ class PreparationPresetTests(unittest.TestCase):
         return value
 
     def test_reference_tiers_roundtrip_and_restore_legacy_options(self):
+        from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
+        from vwa.tuning.preset_documents import validate_document
+
         draft = preparation.PreparationDraft()
         self.assertEqual(draft.view['expression_tier'], 'pitch_only')
         for tier, pitch, reference in (('notes_only', False, False), ('full_reference', True, True),
@@ -75,12 +78,23 @@ class PreparationPresetTests(unittest.TestCase):
             self.assertIs(draft.view['export_pitch'], pitch)
             self.assertTrue(all(draft.view[key] is reference for key in REFERENCE_FLAGS))
         draft = draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
+        for name, default in REFERENCE_DETAIL_DEFAULTS.items():
+            self.assertIs(draft.view[name], default)
+            draft = draft.edit(name, not default)
         document = preparation.make_preset_document(draft, 'Reference setup')
         payload = document['payload']
         restored = preparation.apply_preset(preparation.PreparationDraft(), payload)
         self.assertEqual(restored.view['expression_tier'], 'full_reference')
         self.assertEqual(restored.view['dynamics_strength'], .8)
+        for name, default in REFERENCE_DETAIL_DEFAULTS.items():
+            self.assertIs(restored.view[name], not default)
         legacy = dict(payload['options'])
+        for name in REFERENCE_DETAIL_DEFAULTS:
+            legacy.pop(name)
+        validate_document({**document, 'payload': {**payload, 'options': legacy}})
+        legacy_options = preparation.apply_preset(draft, {**payload, 'options': legacy}).view
+        for name, default in REFERENCE_DETAIL_DEFAULTS.items():
+            self.assertIs(legacy_options[name], default)
         legacy.pop('expression_tier')
         legacy.update(export_pitch=False)
         self.assertEqual(preparation.apply_preset(draft, {**payload, 'options': legacy}).view['expression_tier'],

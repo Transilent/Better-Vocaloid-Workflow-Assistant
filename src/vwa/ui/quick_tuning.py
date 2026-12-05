@@ -34,6 +34,7 @@ from vwa.tuning.tuning_score_edits import FORMATS as SCORE_EDIT_FORMATS, UNSUPPO
 from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
                              normalize_timeline_draft)
 from vwa.tuning.tuning_execution import make_document, plan_application
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
 from vwa.tuning import tuning_timeline as _session_store
 from vwa.tuning.tuning_timeline import (
     SourceChanged,
@@ -48,12 +49,12 @@ from vwa.tuning.tuning_timeline import (
 from vwa.tuning import tuning_workflow as workflow
 
 
-_REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
+_REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)
 _SOURCES = ('preserve', 'reference', 'retained')
 _PORTABLE_PREFERENCE_KEYS = frozenset(('performance_style', 'style_strength', 'style_pitch', 'style_detail',
                                        'style_technique', 'technique_strength', 'technique_pitch',
                                        'dynamics_strength', 'expression_density'))
-_SETTING_KEYS = _REFERENCE_FLAGS + ('dynamics_strength', 'expression_density', 'style_technique',
+_SETTING_KEYS = _REFERENCE_FLAGS + (*REFERENCE_DETAIL_DEFAULTS, 'dynamics_strength', 'expression_density', 'style_technique',
                                    'technique_strength', 'technique_pitch')
 _LOG = logging.getLogger(__name__)
 _REGION_BRUSH_FIELDS = {
@@ -792,6 +793,31 @@ class QuickTuning(QObject):
             return []
         return list(self.project.reference_controls(self._studio_indices()))
 
+    @Property('QVariantList', notify=changed)
+    def studioReferenceDetails(self):
+        if not self.project or self._studio_reference_reason():
+            return []
+        format = self.project.project['format']
+        if format == 'svp':
+            return list(REFERENCE_DETAIL_DEFAULTS)
+        if format == 'ustx':
+            return ['reference_phoneme_timing']
+        if format == 'acep':
+            return ['reference_falsetto']
+        return []
+
+    @Property(bool, notify=changed)
+    def studioCanRebuildReferencePitch(self):
+        return bool(set(self._studio_indices()) & self._prepared_reference.get('measured_pitch', {}).keys())
+
+    @Slot(str, bool)
+    def setStudioReferenceDetail(self, key, enabled):
+        if key not in self.studioReferenceDetails or self._editing_blocked or not self._studio_reference:
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options({key: enabled})
+
     @Slot(str)
     def setStudioModeKey(self, mode):
         if self._editing_blocked or mode not in ('preserve', 'style', 'reference'):
@@ -1034,7 +1060,7 @@ class QuickTuning(QObject):
                 if reason := self._studio_reference_reason(indices):
                     raise ValueError(reason)
                 controls = set(self.project.reference_controls(indices))
-                for name in ('dynamics', 'tension', 'breathiness', 'voicing'):
+                for name in engine.REFERENCE:
                     key = 'reference_' + name
                     options[key] = name in controls and options[key]
             options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
@@ -1696,10 +1722,11 @@ class QuickTuning(QObject):
         self._prepared_style = prepared_style_view(job, style_profile)
         self.preparedStyleProfileChanged.emit()
         self._unbound_prepared_references.clear()
-        if self._prepared_reference.get('tier') == 'full_reference' and not payload:
+        if self._prepared_reference.get('tier') in ('pitch_only', 'full_reference') and not payload:
             strength = self._prepared_reference['strength']
             self._studio_amounts['loudness'] = strength
-            self._options = engine.settings({'dynamics_strength': strength, 'expression_density': 'original'})
+            self._options = engine.settings({'dynamics_strength': strength, 'expression_density': 'original',
+                                             **self._prepared_reference.get('options', {})})
             self._portable_preferences_imported = False
         self._studio_reference, self._studio_notice = '', ''
         self._reference_points = []
@@ -3181,7 +3208,8 @@ class QuickTuning(QObject):
         if mode == 'preserve':
             return
         self.project.validate_source({'expression_mode': mode, **{
-            'reference_' + name: True for name in payload.get('reference_controls', [])}}, self._indices(segments=True))
+            'reference_' + name: True for name in payload.get('reference_controls', [])}},
+            self._indices(segments=True))
         if self._regions or self.project.has_score_changes:
             raise ValueError('此预设包含参数来源。请在没有逐轨片段的工程上绑定。')
 

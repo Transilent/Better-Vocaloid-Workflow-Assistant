@@ -7,6 +7,7 @@ from vwa.preparation.preparation_languages import (
     DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, LANGUAGES, effective_preparation_options,
 )
 from vwa.tuning import style_catalog
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
 
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
@@ -30,6 +31,7 @@ def expression_options(options):
         raise ValueError('参考强度必须是 0 到 1 之间的有限数值。')
     return {'expression_tier': tier, 'export_pitch': tier != 'notes_only',
             'dynamics_strength': float(strength),
+            **reference_detail_options(options),
             **dict.fromkeys(REFERENCE_FLAGS, tier == 'full_reference')}
 
 
@@ -47,12 +49,13 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'style_technique':style_catalog.DEFAULT_TECHNIQUE_ID,'technique_strength':.6,'technique_pitch':True,
                    'reference_dynamics':False,'dynamics_strength':.6,
                    'reference_tension':False,'reference_breathiness':False,'reference_voicing':False,
-                   'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0}
+                   'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0,
+                   **REFERENCE_DETAIL_DEFAULTS}
 EXPORT_PREFERENCE_KEYS = ('project_export_enabled', 'audio_export_enabled', 'project_formats', 'audio_formats',
                           'expression_tier', 'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
                           'reference_breathiness', 'reference_voicing', 'dynamics_strength', 'expression_density',
                           'performance_style', 'style_strength', 'style_scope','style_pitch','style_detail',
-                          'style_technique','technique_strength','technique_pitch')
+                          'style_technique','technique_strength','technique_pitch', *REFERENCE_DETAIL_DEFAULTS)
 
 
 def validate_options(options):

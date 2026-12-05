@@ -325,16 +325,24 @@ def _set_child(parent, name, value, *, before=None):
     return field
 
 
-def _merge_controls(part, names, ids, old, updated):
+def _merge_controls(part, names, ids, old, updated, *, remove_missing=False):
     before = {row['name']: row for row in old['controllers']}
     _, nodes, _ = _control_rows(part, names, ids, old['duration'])
     pending = []
     for identity, name in ids.items():
         stream = next((row for row in updated['controllers'] if row['name'] == name), None)
-        if stream is None or stream == before.get(name):
+        if stream == before.get(name):
             continue
         source = {row['pos']: row['value'] for row in before.get(name, {}).get('events', [])}
-        for event in stream['events']:
+        events = stream['events'] if stream else []
+        if remove_missing:
+            for position in source.keys() - {row['pos'] for row in events}:
+                value = nodes[identity, position]
+                control = value.parentNode
+                control.removeChild(value)
+                if not _elements(control, names['value']):
+                    part.removeChild(control)
+        for event in events:
             position, value = event['pos'], event['value']
             if position not in source:
                 pending.append((position, identity, value))
@@ -363,7 +371,7 @@ def _merge_controls(part, names, ids, old, updated):
             break
 
 
-def merge_sequence(data, original, updated):
+def merge_sequence(data, original, updated, *, remove_missing_controls=False):
     """Patch just the changed native scalar fields and controller knots."""
     if original == updated:
         return dict(data)
@@ -385,7 +393,7 @@ def merge_sequence(data, original, updated):
                             anchor = _child(node, names['phoneme']) or anchor
                         _set_child(node, names[name], b[field], before=anchor)
             if old['controllers'] != new['controllers']:
-                _merge_controls(part, names, _CONTROL_IDS[version], old, new)
+                _merge_controls(part, names, _CONTROL_IDS[version], old, new, remove_missing=remove_missing_controls)
     return _payload(document)
 
 

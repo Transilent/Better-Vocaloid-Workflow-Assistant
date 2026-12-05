@@ -23,6 +23,27 @@ class ExpressionControl:
     label: str | None = None
 STYLE_CONTROL_NAMES = ('loudness', 'tension', 'breathiness', 'voicing')
 TIMBRE_CONTROL_NAMES = ('tension', 'breathiness', 'voicing')
+REFERENCE_DETAIL_DEFAULTS = MappingProxyType({
+    'stabilize_pitch_intonation': True,
+    'reference_phoneme_timing': False,
+    'reference_mouth_opening': False,
+    'reference_auto_breath': False,
+})
+SVP_PHONEME_ATTRIBUTES = MappingProxyType({'phonemeDuration': 'dur', 'phonemeStrength': 'strength'})
+
+
+def reference_detail_options(options):
+    values = {key: options.get(key, default) for key, default in REFERENCE_DETAIL_DEFAULTS.items()}
+    if any(type(value) is not bool for value in values.values()):
+        raise ValueError('参考参数开关必须为布尔值。')
+    return values
+
+
+def singing_lyric(lyric):
+    text = (lyric or '').strip().casefold()
+    return text not in ('', 'r', 'ap', '-', 'sil', 'pau', 'sp', 'br') and not (text.startswith('br') and text[2:].isdigit())
+
+
 CONTROL_SPECS = MappingProxyType({
     'loudness': ExpressionControl(-48., 12., 0., 3., 1.5, '力度'),
     'tension': ExpressionControl(-1., 1., 0., .3, .08, '张力'),
@@ -30,6 +51,7 @@ CONTROL_SPECS = MappingProxyType({
     'voicing': ExpressionControl(0., 1., 1., -.2, .04, '发声强度'),
     'gender': ExpressionControl(-1., 1., 0., .25),
     'toneShift': ExpressionControl(-800., 800., 0., 200.),
+    'mouthOpening': ExpressionControl(-.35, .35, 0., .2),
 })
 
 

@@ -188,19 +188,25 @@ class AceFormats(unittest.TestCase):
         wav = self.root / 'ref.wav'
         wav.write_bytes(b'fixture decoded by the reference analyzer')
         opts = {'track_indices': [0], 'expression_mode': 'reference', 'reference_tension': True,
-                'reference_breathiness': True,
+                'reference_breathiness': True, 'reference_dynamics': True, 'reference_falsetto': True,
                 'reference_sources': [{'track_index': 0, 'path': str(wav), 'voice': 'lead'}]}
         curves = {name: {'status': 'applied', 'points': [[.5, 0.], [.65, .21], [.88, .15], [1.1, 0.]]}
                   for name in ('tension', 'breathiness')}
-        with patch('vwa.tuning.vocal_timbre.analyze', return_value={'parameters': curves}):
+        falsetto = {'status': 'detected', 'points': [[.5, 0.], [.65, .5], [.88, .4], [1.1, 0.]]}
+        with patch('vwa.tuning.vocal_timbre.analyze', return_value={'parameters': curves, 'falsetto': falsetto}), patch(
+            'vwa.tuning.vocal_expression.analyze', return_value={'status': 'applied', 'points': curves['tension']['points']}
+        ):
             out, report = workflow.apply_project(data, opts, 'acep', cancel=lambda: None, progress=lambda _: None)
-        self.assertEqual({row['parameter'] for row in report['curve_changes']}, {'tension', 'breathiness'})
+        changed = {'tension', 'breathiness', 'energy', 'falsetto'}
+        self.assertEqual({row['parameter'] for row in report['curve_changes']}, changed)
         actual = out['project']['tracks'][0]['patterns'][0]['parameters']
         original = score['tracks'][0]['patterns'][0]['parameters']
         self.assertTrue(any(sample > 1. for span in actual['tension'] for sample in span['values']))
         self.assertTrue(any(sample > 1. for span in actual['breathiness'] for sample in span['values']))
-        self.assertEqual({k: v for k, v in actual.items() if k not in ('tension', 'breathiness')},
-                         {k: v for k, v in original.items() if k not in ('tension', 'breathiness')})
+        self.assertTrue(any(.2 < sample <= .3 for span in actual['falsetto'] for sample in span['values']))
+        self.assertEqual({k: v for k, v in actual.items() if k not in changed},
+                         {k: v for k, v in original.items() if k not in changed})
+        self.assertEqual(ACEP.read(ACEP.encode(out, wrap_ace(score))), out)
         self.assertFalse(report['pitch_changed'])
 
     def test_ace_score_edits_preserve_pronunciation_clip_bounds_and_resources(self):

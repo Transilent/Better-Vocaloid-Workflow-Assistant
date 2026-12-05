@@ -84,6 +84,13 @@ def voices_for(request):
     return ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
 
 
+def ustx_playback(project):
+    """Use the score clock without the USTX reader's four-beat tempo prefix."""
+    from libresvip.core.tick_counter import skip_tempo_list
+
+    return project.model_copy(update={'song_tempo_list': skip_tempo_list(project.song_tempo_list, 1920)})
+
+
 def inspect_video(path, ffmpeg=None, *, require_audio=True):
     path = app_path(path)
     if not path.is_file():

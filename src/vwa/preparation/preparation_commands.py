@@ -31,7 +31,8 @@ _CHOICES = {
 }
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
-_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded'}
+_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded',
+         *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
@@ -42,6 +43,7 @@ _PERSIST_OPTION_KEYS = (
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats',
     'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch',
     'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
+    *workflow.REFERENCE_DETAIL_DEFAULTS,
 )
 
 

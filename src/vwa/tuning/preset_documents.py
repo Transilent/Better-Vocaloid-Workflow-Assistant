@@ -18,7 +18,7 @@ import stat
 from vwa.app.common import native_path
 from vwa.tuning.style_patch import FORMAT as STYLE_FORMAT, RECIPE_CAPABILITY, StylePatch, recipe_reference
 from vwa.preparation.preparation_languages import LANGUAGES
-from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_limits
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, STYLE_CONTROL_NAMES, control_limits
 
 MAX_DOCUMENT_BYTES = 256 * 1024
 MAX_DEPTH = 16
@@ -55,7 +55,7 @@ VERSION_PATTERN = (
     r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
 )
 SHA_PATTERN = r'^[0-9a-f]{64}$'
-_PREPARATION_EXPRESSION_KEYS = ('expression_tier', 'dynamics_strength')
+_PREPARATION_EXPRESSION_KEYS = ('expression_tier', 'dynamics_strength', *REFERENCE_DETAIL_DEFAULTS)
 _PREPARATION_REFERENCE_KEYS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
 PREPARATION_KEYS = (
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'voice_mode', 'midi_steps',
@@ -130,6 +130,7 @@ _PREPARATION_OPTIONS = _object({
     'expression_tier': _enum('notes_only', 'pitch_only', 'full_reference'),
     'dynamics_strength': _number(0, 1),
     **dict.fromkeys(_PREPARATION_REFERENCE_KEYS, _BOOL),
+    **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),
     'separation_flow': _enum('cascade', 'independent'),
     'reference_mode': _enum('local', 'netease'), 'subtitles_mode': _enum('midi', 'netease'),
 }, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch')))
@@ -166,8 +167,9 @@ _TUNING = _object({
                       'pitch_enabled': _BOOL, 'detail': _DETAIL}),
     'technique': _object({'ref': _TECHNIQUE_REF, 'strength': _number(0, 1), 'pitch_enabled': _BOOL}),
     'expression_density': _enum('original', 'dense'),
-    'reference_controls': _array(_enum('dynamics', 'tension', 'breathiness', 'voicing'), 1, 4, unique=True),
+    'reference_controls': _array(_enum('dynamics', 'tension', 'breathiness', 'voicing', 'falsetto'), 0, 5, unique=True),
     'reference_strength': _number(0, 1),
+    **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),
 }, ('expression_mode', 'style', 'technique', 'expression_density'))
 _POINT = {'type': 'array', 'minItems': 2, 'maxItems': 2,
           'prefixItems': [_number(0, 1), _number(-12, 12)], 'items': False}
@@ -486,6 +488,9 @@ def validate_document(value, *, allow_builtin=False):
             _invalid('$.payload.reference_strength', '参考强度与参数来源不一致。')
         if ('reference_controls' in payload) != (mode == 'reference'):
             _invalid('$.payload.reference_controls', '参考通道与参数来源不一致。')
+        if (mode == 'reference' and not payload['reference_controls']
+                and not any(payload.get(key) for key in REFERENCE_DETAIL_DEFAULTS if key.startswith('reference_'))):
+            _invalid('$.payload.reference_controls', '请至少选择一种参考演唱参数。')
         used_refs = [row['ref'] for row in (payload['style'], payload['technique'])
                      if type(row['ref']) is dict]
     elif kind == 'style_recipe':

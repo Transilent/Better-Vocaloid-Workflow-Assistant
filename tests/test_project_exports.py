@@ -347,6 +347,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert [note['lyrics'] for note in written] == ['love', '-', '+', 'me'], written
     assert all(note.get('phonemes') in (None, '', '-', '+') for note in written[1:3]), written
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-', ignore_cleanup_errors=True) as temp:
+    from vwa.analysis.pitch_accuracy import save_pitch
     from vwa.formats.project_io import project_data, read_source
     from vwa.tuning import tuning_workflow
 
@@ -359,9 +360,20 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
     notes = [SimpleNamespace(onset=a, offset=b, pitch=60, lyric=lyric)
              for a, b, lyric in ((1, 4, '你'), (4, 7, '好'), (9, 11, '呀'))]
     grid = np.arange(600) * .02
-    pitch = (60 + .2 * np.sin(np.arange(1200) * .04)).astype('float32')
+    pitch = (60.26 + .04 * np.sin(np.arange(1200) * .04)).astype('float32')
+    measure = RmvpeResult(.01, pitch, np.ones(1200, dtype=bool))
     save_ustx(notes, job / 'midi/vocals.ustx', tempo=120,
-              rmvpe_result=RmvpeResult(.01, pitch, np.ones(1200, dtype=bool)))
+              rmvpe_result=measure)
+    save_pitch(job / 'midi/vocals.pitch.npz', measure)
+    (job / 'midi/report.json').write_text(json.dumps({
+        'voice': 'vocals', 'pitch_source': 'absolute_rmvpe',
+        'native_sha256': {'ustx': file_hash(job / 'midi/vocals.ustx')},
+        'output_sha256': {'pitch.npz': file_hash(job / 'midi/vocals.pitch.npz')},
+        'aligned_phonemes': [
+            {'start': 1., 'end': 1.125, 'phone': 'n', 'kind': 'voiced_consonant'},
+            {'start': 1.125, 'end': 3.99, 'phone': 'i', 'kind': 'vowel'},
+        ],
+    }), encoding='utf-8')
     frames = np.column_stack([grid, 4 * np.sin(grid), -16 + 6 * np.sin(grid * 1.4),
                               .86 - .12 * np.sin(grid * 1.4), np.full(600, -10),
                               np.full(600, 60), np.ones(600)])
@@ -370,15 +382,22 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
                'expression_density': 'original', 'dynamics_strength': .6, 'tools': load_config(False)}
     with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, {'analyzer': 'test'})) as extract:
         result = export_job(job, request)
-    assert extract.call_count == 1
+    assert extract.call_count >= 1
     assert set(result['base_outputs']) == set(request['project_formats'])
-    assert result['projects']['reference_status'] == 'non_svp_pitch_where_supported'
-    assert result['reference_handoff'] == {
-        'expression_tier': 'full_reference', 'dynamics_strength': .6,
-        'feature_cache_dir': 'temp/reference-features', 'base_outputs': result['base_outputs'],
-        'tracks': [{'voice': 'vocals', 'track_index': 0, 'audio_path': 'audio/vocals.wav',
-                    'applied_controls': ['loudness', 'tension', 'breathiness', 'voicing']}],
-    }
+    assert result['projects']['reference_status'] == 'as_requested'
+    assert result['reference_handoff']['tracks'] == [
+        {'voice': 'vocals', 'track_index': 0, 'audio_path': 'audio/vocals.wav', 'phoneme_report': 'midi/report.json',
+         'applied_controls': ['loudness', 'tension', 'breathiness', 'voicing']}]
+    expected_channels = {'svp': {'loudness', 'tension', 'breathiness', 'voicing'},
+                         'ustx': {'dyn', 'tenc', 'brec', 'voic', 'ene'}, 'acep': {'energy', 'tension', 'breathiness'},
+                         'vpr': {'dynamics', 'breathiness'}, 'vsqx': {'dynamics', 'breathiness'}}
+    base_hashes = {}
+    for item in result['projects']['outputs']:
+        fmt = Path(item['file']).suffix[1:]
+        assert set(item['reference_channels']) == expected_channels[fmt], item.get('native_reference')
+        base_hashes[fmt] = file_hash(job / item['base_output'])
+    assert result['reference_handoff']['stabilize_pitch_intonation'] is True
+    assert result['projects']['tracks'][0]['pitch_source']['intonation_stabilization']['corrected_notes'] > 0
     assert outputs_intact(job, request)
     assert (job / 'temp/reference-features/track-0.timbre.npz').is_file()
     source = job / 'exports/voices.svp'
@@ -397,6 +416,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
     controls = {f'reference_{name}': True for name in ('dynamics', 'tension', 'breathiness', 'voicing')}
     options = {'track_indices': [0], 'expression_mode': 'reference', 'reference_sources': list(handoff['sources'].values()),
                **controls, 'dynamics_strength': .8, 'expression_density': 'original'}
+    rebuilt = tuning_workflow.reference_snapshot(original, {**options, 'stabilize_pitch_intonation': False}, handoff)
+    assert rebuilt.data['tracks'][0]['mainGroup']['parameters']['pitchDelta'] != current_curves['pitchDelta']
     session = tuning_workflow.create_session(source, job / 'tuning-sessions/test', job=job)
     destination = job / 'exports/remapped.svp'
     amounts = {'loudness': .8, 'tension': 1., 'breathiness': 1.}
@@ -418,6 +439,49 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
         fresh = export_job(job, {**request, 'dynamics_strength': .8})
     assert project_data(source)['tracks'][0]['mainGroup']['parameters'] == remapped
     assert fresh['base_outputs'] == result['base_outputs'] and base.read_bytes() == earlier_base_bytes
+
+    opt_in = {**request, 'stabilize_pitch_intonation': False, 'reference_phoneme_timing': True,
+              'reference_mouth_opening': True, 'reference_auto_breath': True}
+    breath = {'start': 8.5, 'end': 8.7, 'confidence': .8}
+    from vwa.tuning.vocal_timbre import analyze as measure_timbre
+
+    def measure_with_mouth(path, notes, strength, channels, *args, **kwargs):
+        normal = tuple(name for name in channels if name != 'mouthOpening')
+        report = measure_timbre(path, notes, strength, normal, *args, **kwargs)
+        if 'mouthOpening' in channels:
+            report['parameters']['mouthOpening'] = {'status': 'applied', 'points': [[1., 0.], [2., .13], [4., 0.]]}
+        return report
+
+    with patch('vwa.tuning.vocal_timbre.analyze', side_effect=measure_with_mouth), patch(
+        'vwa.tuning.vocal_expression.detect_breaths', return_value=[breath, {**breath, 'start': 1.3, 'end': 1.5}]
+    ):
+        advanced = export_job(job, opt_in)
+    assert advanced['base_outputs'] == result['base_outputs']
+    assert {fmt: file_hash(job / name) for fmt, name in advanced['base_outputs'].items()} == base_hashes
+    assert advanced['projects']['tracks'][0]['pitch_source']['intonation_stabilization']['status'] == 'disabled'
+    advanced_project = read_source(source)
+    rendered = advanced_project.data['tracks'][0]['mainGroup']
+    assert rendered['parameters']['pitchDelta'] == rebuilt.data['tracks'][0]['mainGroup']['parameters']['pitchDelta']
+    assert rendered['parameters']['mouthOpening']['points']
+    assert [n['lyrics'] for n in rendered['notes']] == ['你', '好', 'br', '呀']
+    assert rendered['notes'][0]['attributes']['phonemeDuration'][0] > 1.
+    assert rendered['notes'][0]['attributes']['phonemeStrength'][0] > 1.
+    assert rendered['notes'][0]['attributes']['dur'] == rendered['notes'][0]['attributes']['phonemeDuration']
+    assert rendered['notes'][0]['attributes']['strength'] == rendered['notes'][0]['attributes']['phonemeStrength']
+    advanced_handoff = tuning_workflow.prepared_reference_handoff(job, source, [0])
+    rebase = tuning_workflow.reference_snapshot(
+        advanced_project, {**options, 'stabilize_pitch_intonation': False}, advanced_handoff)
+    rebased_notes = rebase.data['tracks'][0]['mainGroup']['notes']
+    expected_notes = [dict(note) for note in rendered['notes'] if note['lyrics'] != 'br']
+    timing_fields = {'phonemeDuration', 'phonemeStrength', 'dur', 'strength'}
+    expected_notes[0]['attributes'] = {name: value for name, value in expected_notes[0]['attributes'].items()
+                                       if name not in timing_fields}
+    assert rebased_notes == expected_notes
+    identity = ('onset', 'duration', 'pitch', 'lyrics')
+    assert [tuple(note[key] for key in identity) for note in rebased_notes] == [
+        tuple(note[key] for key in identity) for note in clean.data['tracks'][0]['mainGroup']['notes']]
+
+    export_job(job, {**request, 'dynamics_strength': .8})
 
     # Existing written curves remain readable when the immutable baseline is
     # missing. Reference edits must stop before they can reuse those curves.

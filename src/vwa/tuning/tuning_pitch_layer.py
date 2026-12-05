@@ -8,10 +8,11 @@ import re
 import numpy as np
 
 from vwa.tuning.style_presets import _curve
+from vwa.tuning.tuning_clock import SV_QUARTER
+from vwa.tuning.tuning_expression_helpers import singing_lyric as _singing_lyric
 from vwa.tuning.tuning_native import at_path as _get
 from vwa.tuning.tuning_native_pitch import NativePitch
 from vwa.tuning.tuning_score_edits import DIRECT_FORMATS, FORMATS, VOCALOID_FORMATS, native_group_path
-from vwa.tuning.vocal_expression import SV_QUARTER
 
 
 MAX_CENTS = 200
@@ -471,11 +472,6 @@ class PitchLayer:
             result.append({'noteId': identity, 'spanStart': row['points'][0][0],
                            'offsets': offsets, 'points': [[x, pitch + y / 100.] for x, y in offsets]})
         return result
-
-
-def _singing_lyric(lyric):
-    text = (lyric or '').strip().casefold()
-    return text not in ('', 'r', 'ap', '-', 'sil', 'pau', 'sp', 'br') and not (text.startswith('br') and text[2:].isdigit())
 
 
 # mix_pitch_samples and pitch_tick_grid re-exported from tuning_pitch_math above.

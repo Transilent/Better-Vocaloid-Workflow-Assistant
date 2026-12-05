@@ -1,4 +1,4 @@
-"""OpenUtau style edits over the native project adapter."""
+"""OpenUtau style edits on DYN/PITD, after any native reference pass."""
 from copy import deepcopy
 
 from vwa.formats.ustx_adapter import (

@@ -443,6 +443,18 @@
                 "reference_voicing": {
                   "type": "boolean"
                 },
+                "stabilize_pitch_intonation": {
+                  "type": "boolean"
+                },
+                "reference_phoneme_timing": {
+                  "type": "boolean"
+                },
+                "reference_mouth_opening": {
+                  "type": "boolean"
+                },
+                "reference_auto_breath": {
+                  "type": "boolean"
+                },
                 "separation_flow": {
                   "enum": [
                     "cascade",
@@ -1086,17 +1098,30 @@
                   "dynamics",
                   "tension",
                   "breathiness",
-                  "voicing"
+                  "voicing",
+                  "falsetto"
                 ]
               },
-              "minItems": 1,
-              "maxItems": 4,
+              "minItems": 0,
+              "maxItems": 5,
               "uniqueItems": true
             },
             "reference_strength": {
               "type": "number",
               "minimum": 0,
               "maximum": 1
+            },
+            "stabilize_pitch_intonation": {
+              "type": "boolean"
+            },
+            "reference_phoneme_timing": {
+              "type": "boolean"
+            },
+            "reference_mouth_opening": {
+              "type": "boolean"
+            },
+            "reference_auto_breath": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1474,6 +1499,34 @@
                     "step"
                   ],
                   "additionalProperties": false
+                },
+                "mouthOpening": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "^(?:VWA|BVWA)_[a-zA-Z0-9_-]+$(?![\\s\\S])"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+                    },
+                    "step": {
+                      "type": "number",
+                      "minimum": -0.35,
+                      "maximum": 0.35
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "sha256",
+                    "step"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1483,7 +1536,8 @@
                 "breathiness",
                 "voicing",
                 "gender",
-                "toneShift"
+                "toneShift",
+                "mouthOpening"
               ],
               "additionalProperties": false
             }

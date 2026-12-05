@@ -1048,6 +1048,41 @@ Rectangle {
                                 text: page.t("恢复默认强度")
                                 onClicked: page.controller.resetStudioReferenceAmounts()
                             }
+                            UiInspectorSection {
+                                objectName: "tuningReferenceDetails"
+                                Layout.fillWidth: true
+                                theme: page.theme
+                                title: page.t("进阶细节（实验）")
+                                expanded: false
+                                visible: page.controller.studioReferenceDetails.length > 0
+                                Repeater {
+                                    model: [
+                                        {key: "stabilize_pitch_intonation", name: "tuningStabilizePitch",
+                                            label: page.t("修正原唱微跑调（保留滑音颤音）")},
+                                        {key: "reference_phoneme_timing", name: "tuningPhonemeTiming",
+                                            label: page.t("音素咬字微时序")},
+                                        {key: "reference_mouth_opening", name: "tuningMouthOpening",
+                                            label: page.t("开口度参考（SV2）")},
+                                        {key: "reference_auto_breath", name: "tuningAutoBreath",
+                                            label: page.t("自动检测句间换气（br）")},
+                                        {key: "reference_falsetto", name: "tuningFalsetto",
+                                            label: page.t("假声参考（ACEP）")}
+                                    ]
+                                    delegate: UiCheckBox {
+                                        required property var modelData
+                                        readonly property bool intonation: modelData.key === "stabilize_pitch_intonation"
+                                        objectName: modelData.name
+                                        Layout.fillWidth: true
+                                        theme: page.theme
+                                        visible: page.controller.studioReferenceDetails.includes(modelData.key)
+                                        enabled: page.hasReference && !page.view.busy
+                                            && (!intonation || page.controller.studioCanRebuildReferencePitch)
+                                        text: modelData.label
+                                        checked: page.view[modelData.key] ?? intonation
+                                        onToggled: page.controller.setStudioReferenceDetail(modelData.key, checked)
+                                    }
+                                }
+                            }
                         }
                         ColumnLayout {
                             visible: !page.referencePanel

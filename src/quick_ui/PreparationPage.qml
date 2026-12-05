@@ -557,7 +557,7 @@ Rectangle {
                     Setting {
                         visible: page.projectMode && (page.done ? !!page.task.reference_notice
                             : page.fullReference && (page.draft.project_formats || []).some(format => format !== "svp"))
-                        detail: page.t(page.task.reference_notice || "完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。")
+                        detail: page.t(page.task.reference_notice || "SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。")
                     }
                     Setting {
                         visible: page.projectMode && page.missingWorld
@@ -791,10 +791,38 @@ Rectangle {
                 }
                 Group {
                     UiInspectorSection {
+                        objectName: "preparationAdvancedOptions"
                         Layout.fillWidth: true
                         theme: page.theme
                         title: page.t("高级选项")
                         expanded: false
+                        Repeater {
+                            model: [
+                                {key: "stabilize_pitch_intonation", name: "preparationStabilizePitch",
+                                    label: page.t("修正原唱微跑调（保留滑音颤音）")},
+                                {key: "reference_phoneme_timing", name: "preparationPhonemeTiming",
+                                    label: page.t("音素咬字微时序（实验）")},
+                                {key: "reference_mouth_opening", name: "preparationMouthOpening",
+                                    label: page.t("开口度参考 · SV2（实验）")},
+                                {key: "reference_auto_breath", name: "preparationAutoBreath",
+                                    label: page.t("自动检测句间换气 br（实验）")}
+                            ]
+                            delegate: Setting {
+                                id: referenceDetail
+                                required property var modelData
+                                readonly property bool intonation: modelData.key === "stabilize_pitch_intonation"
+                                visible: page.projectMode && (intonation || page.fullReference)
+                                title: modelData.label
+                                action: UiCheckBox {
+                                    objectName: referenceDetail.modelData.name
+                                    theme: page.theme; implicitWidth: 35
+                                    Accessible.name: referenceDetail.title
+                                    enabled: !page.locked && (!referenceDetail.intonation || page.draft.expression_tier !== "notes_only")
+                                    checked: page.draft[referenceDetail.modelData.key] ?? referenceDetail.intonation
+                                    onToggled: page.set(referenceDetail.modelData.key, checked)
+                                }
+                            }
+                        }
                         Setting {
                             title: page.t("手动指定 BPM")
                             detail: page.t("留空自动测速。")

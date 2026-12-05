@@ -449,6 +449,65 @@ def _native_pitch(original, grid, amount, *, neutral=0., limits=(-MAX_EDIT_SEMIT
     return output, '', edited+len(new)
 
 
+def reference_expression_delta(part, rendered, clock, channel, original):
+    """Translate reference analysis to bounded ACE native parameter segments."""
+    import numpy as np
+
+    sample = _delta(part, rendered, clock, ())
+    if sample is None:
+        return None, 'ace_expression_curve_capacity', []
+    grid, amount, _ = sample
+    neutral = 1.
+    if channel == 'energy':
+        delta, limits = 10. ** (amount * 5) - 1., (0., 2.)
+    elif channel == 'falsetto':
+        delta, limits, neutral = amount * 100, (0., 1.), 0.
+    else:
+        low, high = (.7, 1.5) if channel == 'tension' else (.2, 2.5)
+        delta = amount * 100 * np.where(amount >= 0, high - 1, 1 - low)
+        limits = low, high
+    replacement, reason, _ = _native_pitch(original, grid, delta, neutral=neutral, limits=limits)
+    return replacement, 'ace_expression_curve_preserved' if reason else '', []
+
+
+def blend_reference_expression(original, output, amounts):
+    """Scale generated timbre while retaining ACE authored segments and nulls."""
+    from bisect import bisect_right
+
+    active = {name: amounts.get(name, 1.) for name in ('tension', 'breathiness') if amounts.get(name, 1.) != 1.}
+    if not active:
+        return output
+    result = deepcopy(output)
+    for before, after in zip(original['project']['tracks'], result['project']['tracks']):
+        for source, target in zip(before.get('patterns', []), after.get('patterns', [])):
+            for name, amount in active.items():
+                old, new = _ace_curve(source, name), _ace_curve(target, name)
+                if old is None or not new or old == new:
+                    continue
+                if amount == 0.:
+                    if name in source.get('parameters', {}):
+                        target['parameters'][name] = deepcopy(old)
+                    else:
+                        target['parameters'].pop(name)
+                    continue
+                spans = sorted(old, key=lambda row: row['offset'])
+                starts = [row['offset'] for row in spans]
+                for span in new:
+                    for slot, value in enumerate(span['values']):
+                        if value is None:
+                            continue
+                        tick = span['offset'] + slot
+                        index = bisect_right(starts, tick) - 1
+                        base = 1.
+                        if index >= 0:
+                            samples = spans[index]['values']
+                            local = tick - starts[index]
+                            if local < len(samples) and samples[local] is not None:
+                                base = samples[local]
+                        span['values'][slot] = round(base + (value - base) * amount, 6)
+    return result
+
+
 def _exchange_pitch(original, grid, amount, keys):
     import numpy as np
     ticks, values = original['ticks'], original['values']

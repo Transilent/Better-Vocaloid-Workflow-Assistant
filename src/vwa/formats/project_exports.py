@@ -22,7 +22,7 @@ from vwa.app.vwa_io import cached_file_hash, publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
 
-REFERENCE_FORMAT_NOTICE = '完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。'
+REFERENCE_FORMAT_NOTICE = 'SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。'
 
 SVP_LANGUAGES = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
 # Bank and program from Yamaha's English CYBER DIVA demonstration project.
@@ -34,7 +34,7 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
 
 
 from vwa.formats.export_receipts import (
-    cached_output, clean_base_request, commit_receipt, project_expression_request, project_input,
+    PREPARATION_NATIVE_REFERENCE_FORMATS, cached_output, clean_base_request, commit_receipt, project_expression_request, project_input,
     project_signatures, read_receipts,
 )
 from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
@@ -44,6 +44,7 @@ from vwa.formats.project_io import (
     PROJECT_FORMATS,
     library,
     read_ustx,
+    ustx_playback as _ustx_playback,
     validate_export_options as validate_options,
     voices_for,
 )
@@ -467,13 +468,13 @@ def english_svp_project(project):
     return project.model_copy(update={'track_list': tracks}), numbered
 
 
-def read_english_svp_lyrics(path, project):
+def read_english_svp_lyrics(path, project, *, inserted_breaths=()):
     from vwa.tuning.vocal_expression import SV_QUARTER
 
     factor = SV_QUARTER // 480
     data = json.loads(path.read_bytes().removesuffix(b'\x00').decode('utf-8-sig'))
     native_tracks = []
-    for track in data['tracks']:
+    for index, track in enumerate(data['tracks']):
         ref = track['mainRef']
         if not ref.get('isInstrumental'):
             database = ref.get('database', {})
@@ -481,6 +482,8 @@ def read_english_svp_lyrics(path, project):
                 raise ValueError('SVP 导出未写入英文发音设置。')
             notes = {}
             for note in track['mainGroup']['notes']:
+                if (index, note) in inserted_breaths:
+                    continue
                 key = note['onset'] // factor, note['duration'] // factor, note['pitch']
                 if key in notes:
                     raise ValueError('SVP 含重复音符，无法回读英文歌词。')
@@ -675,12 +678,6 @@ def portable_audio_reference(path, fmt, source):
     if count!=1: raise ValueError(fmt.upper()+' 导出未保留伴奏，请检查导出日志。')
 
 
-def _ustx_playback(project):
-    # LibreSVIP's USTX reader pads tempo events by a fixed four beats.
-    from libresvip.core.tick_counter import skip_tempo_list
-    return project.model_copy(update={'song_tempo_list': skip_tempo_list(project.song_tempo_list, 1920)})
-
-
 def _vsqx_pitch_draft(project, generated_tracks):
     """Leave generated tracks to the native PIT/PBS writer."""
     from libresvip.core.tick_counter import shift_tempo_list
@@ -727,34 +724,106 @@ def _base_path(destination, fmt, signature):
     return path
 
 
+def _write_native_reference(path, job, request, tracks, fmt):
+    from vwa.formats.project_io import native_adapter, read_source, score_layout
+    from vwa.tuning.tuning_plan_core import settings
+    from vwa.tuning.tuning_sources import (
+        all_standard_vpr, apply_native_source, prepared_reference_source, reference_controls,
+    )
+
+    data = read_source(path).data
+    _, layout = score_layout(data, fmt)
+    vocals = [track for track in layout.tracks if not track.instrumental]
+    mapped = list(zip(vocals, tracks, strict=True))
+    indices = [track.index for track, _ in mapped if track.writable]
+    details = {'reference_track_indices': [track.index for track in vocals], 'reference_channels': []}
+    if not indices or not request['dynamics_strength']:
+        return details
+    controls = reference_controls(fmt, vpr_standard=fmt == 'vpr' and all_standard_vpr(data['tracks'], indices))
+    options = settings({
+        'expression_mode': 'reference', 'track_indices': indices,
+        'dynamics_strength': request['dynamics_strength'],
+        'reference_phoneme_timing': fmt == 'ustx' and request['reference_phoneme_timing'],
+        'reference_sources': [prepared_reference_source(job, track.index, row) for track, row in mapped
+                              if track.index in indices],
+        **{'reference_' + name: True for name in controls},
+    })
+    cancel = lambda: cancelled(job)
+    output, changes, skips, report = apply_native_source(
+        data, fmt, layout, indices, options, cancel=cancel, progress=lambda message: print(message, flush=True),
+        cache=job / 'temp/reference-features',
+    )
+    if output != data:
+        adapter = native_adapter(fmt)
+        if fmt == 'vpr':
+            candidate = path.with_name(f'{path.stem}.reference.{fmt}')
+            try:
+                with candidate.open('w+b') as stream:
+                    adapter.write_candidate(path, stream, output, data, cancel=cancel)
+                if read_source(candidate).data != output:
+                    raise ValueError('参考唱腔工程回读不一致。')
+                candidate.replace(path)
+            finally:
+                candidate.unlink(missing_ok=True)
+        else:
+            path.write_bytes(adapter.encode(output, path.read_bytes()))
+            if read_source(path).data != output:
+                raise ValueError('参考唱腔工程回读不一致。')
+    details.update(reference_channels=sorted({row['parameter'] for row in changes}),
+                   native_reference=report, native_reference_changes=changes, native_reference_skips=skips)
+    return details
+
+
 def _project_report(job, request, outputs, tracks, companion):
     base_outputs = {item['file'].rsplit('.', 1)[-1]: item['base_output']
                     for item in outputs if item.get('base_output')}
     tier = expression_options({'export_pitch': False, **request})
-    svp = next((item for item in outputs if item['file'] == 'exports/voices.svp'), {})
-    indices = svp.get('reference_track_indices', list(range(len(tracks))))
-    reference = svp.get('reference_dynamics', {})
-    applied = {
-        index: [name for name, status in row.get('parameter_status', {}).items() if status['status'] == 'applied']
-        for index, row in zip(svp.get('tuning_transaction', {}).get('track_indices', ()), reference.get('tracks', ()))
-    }
-    handoff_tracks = [{'voice': row['voice'], 'track_index': index,
-                       'audio_path': f"audio/{row['voice']}.wav", 'applied_controls': applied.get(index, [])}
-                      for index, row in zip(indices, tracks, strict=True)]
-    fallback = tier['expression_tier'] == 'full_reference' and any(
+    def bindings(indices, applied):
+        return [{'voice': row['voice'], 'track_index': index, 'audio_path': f"audio/{row['voice']}.wav",
+                 'applied_controls': applied.get(index, []),
+                 **({'phoneme_report': row['phoneme_report']} if row.get('phoneme_report') else {})}
+                for index, row in zip(indices, tracks, strict=True)]
+
+    formats = {}
+    for item in outputs:
+        fmt = Path(item['file']).suffix[1:]
+        if 'reference_track_indices' not in item:
+            continue
+        applied = {}
+        if fmt == 'svp':
+            reference = item.get('reference_dynamics', {})
+            for index, row in zip(item.get('tuning_transaction', {}).get('track_indices', ()), reference.get('tracks', ())):
+                applied[index] = [name for name, status in row.get('parameter_status', {}).items()
+                                  if status['status'] == 'applied']
+                if row.get('phoneme_timing_notes'):
+                    applied[index].append('phoneme_timing')
+                if row.get('inserted_breath_notes'):
+                    applied[index].append('auto_breath')
+        else:
+            for row in item.get('native_reference_changes', []):
+                applied.setdefault(row['track_index'], set()).add(row['parameter'])
+            applied = {index: sorted(names) for index, names in applied.items()}
+        formats[fmt] = bindings(item['reference_track_indices'], applied)
+    handoff_tracks = formats.get('svp', bindings(range(len(tracks)), {}))
+    reference = tier['expression_tier'] == 'full_reference' and any(
         not item['file'].endswith('.svp') for item in outputs)
+    from vwa.tuning.tuning_expression_helpers import reference_detail_options
     return {'outputs': outputs, 'tracks': tracks, 'engine': 'LibreSVIP',
             'pitch_requested': request.get('export_pitch', False), 'vsqx_audio': companion,
             'base_outputs': base_outputs,
-            'reference_status': 'non_svp_pitch_where_supported' if fallback else 'as_requested',
-            'reference_notice': REFERENCE_FORMAT_NOTICE if fallback else '',
+            'reference_status': 'as_requested',
+            'reference_notice': REFERENCE_FORMAT_NOTICE if reference else '',
             'reference_handoff': {'expression_tier': tier['expression_tier'],
                                   'dynamics_strength': tier['dynamics_strength'],
+                                  **reference_detail_options(tier),
                                   'feature_cache_dir': 'temp/reference-features',
-                                  'tracks': handoff_tracks, 'base_outputs': base_outputs}}
+                                  'tracks': handoff_tracks, 'tracks_by_format': formats,
+                                  'base_outputs': base_outputs}}
 
 
 def export_projects(job, request):
+    from vwa.analysis.transcription_quality import job_phoneme_reports, load_job_phonemes
+
     job=Path(job).resolve()
     request = project_expression_request(request)
     formats=request.get('project_formats',[])
@@ -800,6 +869,9 @@ def export_projects(job, request):
         absolute = folder/(voice+'.pitch.npz')
         metadata_path = folder/'report.json'
         metadata = json.loads(metadata_path.read_text(encoding='utf-8')) if metadata_path.is_file() else {}
+        phoneme_report = next((candidate.relative_to(job).as_posix()
+                               for candidate in job_phoneme_reports(job, voice)
+                               if candidate.is_file() and load_job_phonemes(job, voice, report_path=candidate)), None)
         pitch_hash = file_hash(absolute) if pitch_requested and absolute.is_file() else None
         expected_pitch_hash = metadata.get('output_sha256',{}).get('pitch.npz')
         if pitch_requested and metadata.get('pitch_source')=='absolute_rmvpe' and (
@@ -827,7 +899,8 @@ def export_projects(job, request):
         for track in vocal:
             pitch_source = None
             if raw_pitch:
-                pitch_source = absolute_curve(track,playback,measure)
+                pitch_source = absolute_curve(track, playback, measure,
+                                              stabilize_intonation=request['stabilize_pitch_intonation'])
             if unchanged and (raw_pitch or metadata.get('pitch_curve_requested') is True):
                 generated_tracks[len(tracks)] = measure if raw_pitch else None
             if not pitch_requested:
@@ -837,6 +910,7 @@ def export_projects(job, request):
             track.title={'lead':'Lead Vocal','backing':'Backing Vocal','vocals':'Vocals'}[voice]
             tracks.append({'voice':voice,'notes':len(track.note_list),
                            'pitch_source':pitch_source,
+                           **({'phoneme_report': phoneme_report} if phoneme_report else {}),
                            'pitch_points':sum(point.y!=-100 for point in track.edited_params.pitch.points.root)})
         project.track_list=vocal
         projects.append(project)
@@ -856,11 +930,14 @@ def export_projects(job, request):
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
         signature = base_signatures[fmt] if clean else signatures[fmt]
         check_request = clean_base_request(request) if clean else request
+        inserted_breaths = []
         try:
             protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
             playback = _ustx_playback(score) if protected_vsqx else None
             draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
             details = {'kind': 'clean_base'} if clean else {}
+            if not clean and request.get('expression_tier') == 'full_reference':
+                details['reference_channels'] = []
             if base_output:
                 details['base_output'] = base_output
             if english and fmt == 'svp':
@@ -899,14 +976,32 @@ def export_projects(job, request):
                     i for i, track in enumerate(data['tracks']) if not track.get('mainRef', {}).get('isInstrumental')]
                 data, expression_details = legacy_export(data,job,request,tracks,cancel=lambda:cancelled(job))
                 details.update(expression_details)
+                primary = details.get('reference_dynamics', {})
+                for index, row in zip(details['tuning_transaction']['track_indices'], primary.get('tracks', ())):
+                    inserted_breaths.extend((index, note) for note in row.get('inserted_breath_notes', []))
+                details['reference_channels'] = sorted({
+                    name for row in primary.get('tracks', ())
+                    for name, status in row.get('parameter_status', {}).items() if status['status'] == 'applied'
+                } | ({'br'} if inserted_breaths else set()) | (
+                    {'phonemeDuration', 'phonemeStrength'} if any(
+                        row.get('phoneme_timing_notes') for row in primary.get('tracks', ())) else set()
+                ))
                 if project_signatures(job,request)['svp']!=signatures['svp']:
                     raise ValueError('调音处理期间来源或配置发生变化，请重试。')
                 pending.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')+
                                     (b'\x00' if original.endswith(b'\x00') else b''))
+                from vwa.formats.svp_adapter import decode
+                if decode(pending.read_bytes()) != data:
+                    raise ValueError('参考唱腔工程回读不一致。')
                 density=details['expression_density']
                 print('SVP 参数采样：'+density['status']+'，新增 '+str(density['added_points'])+' 个点。',flush=True)
                 if density['unsupported_nonlinear_controls']:
                     print('提示：已有非线性编辑器曲线保持原样，回执已记录未加密通道。',flush=True)
+            if (not clean and request.get('expression_tier') == 'full_reference'
+                    and fmt in PREPARATION_NATIVE_REFERENCE_FORMATS):
+                details.update(_write_native_reference(pending, job, request, tracks, fmt))
+                if project_signatures(job, request)[fmt] != signature:
+                    raise ValueError('调音处理期间来源或配置发生变化，请重试。')
             loaded=converters[fmt].load(pending,{'import_pitch':not protected_vsqx,'import_instrumental_track':False,
                                                **(english_options if fmt == 'ustx' else {})})
             base_expected=(len(draft.track_list[0].note_list) if fmt in ('ust', 'ds') and draft.track_list else sum(item['notes'] for item in tracks))
@@ -927,7 +1022,7 @@ def export_projects(job, request):
                     raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
             elif english and fmt in ('ustx', 'svp'):
                 if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
-                else: read_english_svp_lyrics(pending, loaded)
+                else: read_english_svp_lyrics(pending, loaded, inserted_breaths=inserted_breaths)
                 actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
                 expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
                 if actual_lyrics != expected_lyrics or project_signatures(job, check_request)[fmt] != signature:
