@@ -178,7 +178,57 @@ class P0UserJourneyTests(unittest.TestCase):
                         app, root=ROOT, viewport=(1440, 900), scale=100
                     )
                     try:
-                        # 1) Secondary-only job on ResultsPage -> quiet button, NOT primary; opens Tuning with secondary auto-expanded!
+                        # 0) PreparationPage completion bar: yellow review CTA shows exact error count and jumps straight into TuningPage review!
+                        prep_diag1 = quick_results.prepared_diagnostics(job1)
+                        self.assertEqual(prep_diag1['reviewHighCount'], 8)
+                        self.assertTrue(prep_diag1['hasReviewTarget'])
+                        bridge.navigate('processing', skip_song_apply=True)
+                        bridge.state.preparation_task.update(
+                            state='done', job=str(job1), diagnostics=prep_diag1, styleProfile={'available': False},
+                        )
+                        bridge.preparationTaskChanged.emit()
+                        prep_cta = self._find_visible(app, window, 'preparationReviewNotesButton')
+                        self.assertTrue(bool(prep_cta.property('warning')))
+                        self.assertFalse(bool(prep_cta.property('quiet')))
+                        self.assertIn('8', prep_cta.property('text'))
+                        for width, height in ((1440, 900), (1280, 720)):
+                            window.resize(width, height)
+                            QTest.qWait(60)
+                            app.processEvents()
+                            action_bar = self._find_visible(app, window, 'preparationActionBar')
+                            pos = prep_cta.mapToItem(action_bar, 0, 0)
+                            self.assertGreaterEqual(pos.x(), 0.0, f'Prep review CTA x<0 at {width}x{height}')
+                            self.assertLessEqual(
+                                pos.x() + prep_cta.width(), action_bar.width() + 1.0,
+                                f'Prep review CTA clipped at {width}x{height}',
+                            )
+                        window.resize(1440, 900)
+                        QTest.qWait(50)
+                        prep_cta.clicked.emit()
+                        tuning = bridge.tuning
+                        self.wait_for(app, lambda: bridge.route == 'tuning' and tuning.reviewPanelOpen
+                                      and tuning.project and tuning.project.score_editor
+                                      and tuning.project.score_editor.format == 'ustx' and not tuning.worker.kind)
+                        check_btn_high = self._find_visible(app, window, 'tuningCheckIssues')
+                        self.assertGreater(tuning.issueCount, 0)
+                        self.assertTrue(bool(check_btn_high.property('warning')))
+                        self.assertFalse(bool(check_btn_high.property('quiet')))
+
+                        # 0b) PreparationPage secondary-only job -> quiet CTA (not yellow warning)
+                        prep_diag2 = quick_results.prepared_diagnostics(job2)
+                        self.assertEqual(prep_diag2['reviewHighCount'], 0)
+                        self.assertEqual(prep_diag2['reviewSecondaryCount'], 2)
+                        bridge.navigate('processing', skip_song_apply=True)
+                        bridge.state.preparation_task.update(
+                            state='done', job=str(job2), diagnostics=prep_diag2, styleProfile={'available': False},
+                        )
+                        bridge.preparationTaskChanged.emit()
+                        prep_cta2 = self._find_visible(app, window, 'preparationReviewNotesButton')
+                        self.assertFalse(bool(prep_cta2.property('warning')))
+                        self.assertTrue(bool(prep_cta2.property('quiet')))
+                        self.assertIn('2', prep_cta2.property('text'))
+
+                        # 1) Secondary-only job on ResultsPage -> non-warning button; opens Tuning with secondary auto-expanded & non-warning check button!
                         d2 = quick_results.detail(job2)
                         self.assertEqual(d2['preparationDiagnostics']['reviewHighCount'], 0)
                         self.assertEqual(d2['preparationDiagnostics']['reviewSecondaryCount'], 2)
@@ -188,11 +238,13 @@ class P0UserJourneyTests(unittest.TestCase):
                         bridge.state.set_task_detail(str(job2), d2)
                         bridge.taskChanged.emit()
                         cta2 = self._find_visible(app, window, 'resultsReviewNotesButton')
-                        self.assertFalse(bool(cta2.property('primary')))
+                        self.assertFalse(bool(cta2.property('warning')))
                         self.assertIn('2', cta2.property('text'))
                         cta2.clicked.emit()
-                        tuning = bridge.tuning
                         self.wait_for(app, lambda: bridge.route == 'tuning' and tuning.reviewPanelOpen and not tuning.worker.kind)
+                        check_btn_sec = self._find_visible(app, window, 'tuningCheckIssues')
+                        self.assertEqual(tuning.issueCount, 0)
+                        self.assertFalse(bool(check_btn_sec.property('warning')))
                         sec_section = self._find_visible(app, window, 'tuningSecondaryReview')
                         self.assertTrue(bool(sec_section.property('expanded')),
                                         'Secondary section must auto-expand when there are 0 high-priority items')
@@ -222,7 +274,7 @@ class P0UserJourneyTests(unittest.TestCase):
                         bridge.state.set_task_detail(str(job1), d1)
                         bridge.taskChanged.emit()
                         cta1 = self._find_visible(app, window, 'resultsReviewNotesButton')
-                        self.assertTrue(bool(cta1.property('primary')))
+                        self.assertTrue(bool(cta1.property('warning')))
                         self.assertIn('8', cta1.property('text'))
                         cta1.clicked.emit()
                         self.wait_for(app, lambda: bridge.route == 'tuning' and tuning.reviewPanelOpen

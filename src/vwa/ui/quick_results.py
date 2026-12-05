@@ -226,6 +226,33 @@ def load_review_report(job):
     return task_store.read_json(Path(job) / 'midi/report.json') if job else {}
 
 
+def _preferred_review_target(artifacts, targets):
+    review_targets = targets.get('tuning', ())
+    review_target = next(iter(review_targets), '')
+    if review_target:
+        from vwa.tuning.tuning_score_edits import STRUCTURAL_FORMATS
+
+        structural_targets = {artifact['id'] for artifact in artifacts
+                              if Path(artifact['path']).suffix.lower().lstrip('.') in STRUCTURAL_FORMATS}
+        review_target = next((key for key in review_targets if key in structural_targets), review_target)
+    return review_target
+
+
+def prepared_diagnostics(job):
+    if not job:
+        return {}
+    path = Path(job)
+    target = ''
+    try:
+        rows = task_contract.inspect(path)
+        targets = studio_targets(path, rows)
+        artifacts = [_artifact(path, item) for item in rows]
+        target = _preferred_review_target(artifacts, targets)
+    except (task_contract.ContractError, OSError, ValueError, KeyError, TypeError):
+        target = ''
+    return {**preparation_diagnostics(path, target), 'jobId': str(job)}
+
+
 def preparation_diagnostics(job, target=''):
     report = load_review_report(job)
     separation = task_store.read_json(Path(job) / 'separation-report.json')
@@ -692,14 +719,7 @@ def detail(job, check=None, *, include_history=False):
     has_publication = bool(metadata.get('publication'))
     log_path = _task_log_path(path)
     request = _request_summary(row)
-    review_targets = targets.get('tuning', ()) if manageable else ()
-    review_target = next(iter(review_targets), '')
-    if review_target:
-        from vwa.tuning.tuning_score_edits import STRUCTURAL_FORMATS
-
-        structural_targets = {artifact['id'] for artifact in artifacts
-                              if Path(artifact['path']).suffix.lower().lstrip('.') in STRUCTURAL_FORMATS}
-        review_target = next((key for key in review_targets if key in structural_targets), review_target)
+    review_target = _preferred_review_target(artifacts, targets) if manageable else ''
     result = {
         'jobId': _job_id(path),
         'title': title,

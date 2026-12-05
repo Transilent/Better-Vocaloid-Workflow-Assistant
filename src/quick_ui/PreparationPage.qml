@@ -12,6 +12,10 @@ Rectangle {
     readonly property var draft: controller.preparation
     readonly property var task: controller.preparationTask
     readonly property var preparedStyle: controller.preparationStyleProfile
+    readonly property var preparedDiagnostics: controller.preparationDiagnostics
+    readonly property int preparedReviewHighCount: Number(preparedDiagnostics.reviewHighCount || 0)
+    readonly property int preparedReviewSecondaryCount: Number(preparedDiagnostics.reviewSecondaryCount || 0)
+    readonly property bool preparedHasReviewTarget: preparedDiagnostics.hasReviewTarget === true
     readonly property QtObject sources: controller.preparationSources
     readonly property var source: sources.view
     readonly property var engine: controller.preparationEngine
@@ -904,11 +908,13 @@ Rectangle {
             RowLayout {
                 id: preparationActions
                 anchors.centerIn: parent
-                width: Math.min(820, parent.width - 32)
+                width: Math.min(page.done ? 980 : 820, parent.width - 32)
                 spacing: 7
                 Caption {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
+                    id: preparationStatusCaption
+                    Layout.fillWidth: !page.done
+                    Layout.alignment: Qt.AlignVCenter
+                    wrapMode: page.done ? Text.NoWrap : Text.Wrap
                     color: page.done ? page.theme.success
                         : page.task.state === "failed" ? page.theme.error
                         : page.task.state === "paused" ? page.theme.warning
@@ -920,6 +926,83 @@ Rectangle {
                         : page.needsComponents ? page.t("当前方案缺少 {0}。").replace("{0}", page.componentSummary)
                         : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
                             + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
+                }
+                Item {
+                    visible: page.done
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 8
+                }
+                Flow {
+                    id: preparationDoneActions
+                    visible: page.done
+                    Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                    Layout.maximumWidth: Math.max(240, preparationActions.width - preparationStatusCaption.implicitWidth - 16)
+                    spacing: 7
+                    UiBadge {
+                        objectName: "preparationReviewCountBadge"
+                        visible: page.projectMode && page.preparedReviewHighCount > 0 && !page.preparedHasReviewTarget
+                        theme: page.theme
+                        implicitHeight: 34
+                        radius: page.theme.radiusMd
+                        fill: page.theme.warningFill
+                        ink: page.theme.warningInk
+                        text: page.t("待核对 {0} 处").replace("{0}", page.preparedReviewHighCount)
+                    }
+                    Action {
+                        objectName: "preparationReviewNotesButton"
+                        visible: page.projectMode && page.preparedHasReviewTarget
+                            && (page.preparedReviewHighCount > 0 || page.preparedReviewSecondaryCount > 0)
+                        enabled: !page.locked
+                        warning: page.preparedReviewHighCount > 0
+                        quiet: page.preparedReviewHighCount === 0
+                        leadingGlyph: "issues"
+                        trailingGlyph: "arrow_right"
+                        text: page.preparedReviewHighCount > 0
+                            ? page.t("待核对 {0} 处 · 去检查").replace("{0}", page.preparedReviewHighCount)
+                            : page.t("次要提示 {0} 处 · 去查看").replace("{0}", page.preparedReviewSecondaryCount)
+                        helpText: page.preparedReviewHighCount > 0
+                            ? page.t("检测到 {0} 处建议核对的音符，点击直接前往调音页逐项检查修正。").replace("{0}", page.preparedReviewHighCount)
+                            : page.t("检测到 {0} 处次要提示，点击前往调音页查看。").replace("{0}", page.preparedReviewSecondaryCount)
+                        onClicked: page.controller.openPreparedReview()
+                    }
+                    Action {
+                        objectName: "preparationSaveStyle"
+                        visible: page.projectMode && page.preparedStyle.available === true
+                            && page.preparedStyle.jobId === page.task.job
+                        enabled: !page.locked
+                        leadingGlyph: "sparkles"
+                        text: page.t("收藏原唱风格…")
+                        onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
+                    }
+                    Action {
+                        visible: page.projectMode
+                        quiet: true; leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
+                        text: page.t("去虚拟歌手调音"); enabled: !page.locked
+                        onClicked: page.controller.openPreparedIn("tuning")
+                    }
+                    Action {
+                        quiet: true; leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
+                        text: page.t("去人声修音"); enabled: !page.locked
+                        onClicked: page.controller.openPreparedIn("chorus")
+                    }
+                    Action {
+                        quiet: true; leadingGlyph: "nav_mixdown"; trailingGlyph: "arrow_right"
+                        text: page.t("去混音"); enabled: !page.locked
+                        onClicked: page.controller.openPreparedIn("audio_mixdown")
+                    }
+                    Action {
+                        glyph: "folder"
+                        padding: 0
+                        implicitWidth: 34; implicitHeight: 34
+                        text: page.t("打开目录")
+                        onClicked: page.controller.openPreparationFolder()
+                    }
+                    Action {
+                        visible: page.queue.length > 0
+                        quiet: true; leadingGlyph: "play"
+                        text: page.t("继续处理下一首")
+                        onClicked: page.begin()
+                    }
                 }
                 Action {
                     objectName: "preparationReviewComponents"
@@ -945,47 +1028,6 @@ Rectangle {
                     implicitWidth: 34; implicitHeight: 34
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
-                }
-                Action {
-                    objectName: "preparationSaveStyle"
-                    visible: page.done && page.projectMode && page.preparedStyle.available === true
-                        && page.preparedStyle.jobId === page.task.job
-                    enabled: !page.locked
-                    leadingGlyph: "sparkles"
-                    text: page.t("收藏原唱风格…")
-                    onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
-                }
-                Action {
-                    visible: page.done && page.projectMode
-                    quiet: true; leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
-                    text: page.t("去虚拟歌手调音"); enabled: !page.locked
-                    onClicked: page.controller.openPreparedIn("tuning")
-                }
-                Action {
-                    visible: page.done
-                    quiet: true; leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
-                    text: page.t("去人声修音"); enabled: !page.locked
-                    onClicked: page.controller.openPreparedIn("chorus")
-                }
-                Action {
-                    visible: page.done
-                    quiet: true; leadingGlyph: "nav_mixdown"; trailingGlyph: "arrow_right"
-                    text: page.t("去混音"); enabled: !page.locked
-                    onClicked: page.controller.openPreparedIn("audio_mixdown")
-                }
-                Action {
-                    visible: page.done
-                    glyph: "folder"
-                    padding: 0
-                    implicitWidth: 34; implicitHeight: 34
-                    text: page.t("打开目录")
-                    onClicked: page.controller.openPreparationFolder()
-                }
-                Action {
-                    visible: page.done && page.queue.length > 0
-                    quiet: true; leadingGlyph: "play"
-                    text: page.t("继续处理下一首")
-                    onClicked: page.begin()
                 }
                 Action {
                     objectName: "retryPreparationCpu"

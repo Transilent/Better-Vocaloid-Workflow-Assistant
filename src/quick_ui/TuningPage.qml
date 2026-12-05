@@ -666,8 +666,10 @@ Rectangle {
                         Tool {
                             objectName: "tuningCheckIssues"
                             Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                            leftPadding: 8; rightPadding: 8
+                            leftPadding: 9; rightPadding: 9
                             leadingGlyph: "issues"
+                            warning: page.hasProject && page.controller.issueCount > 0
+                            quiet: !(page.hasProject && page.controller.issueCount > 0)
                             text: page.controller.issueCount > 0
                                 ? page.t("检查（{0}）").replace("{0}", page.controller.issueCount) : page.t("检查")
                             helpText: page.t("查看音符与编辑问题，点击即可定位。")

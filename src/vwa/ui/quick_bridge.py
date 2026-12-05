@@ -138,8 +138,10 @@ def _qurl_to_local(value):
 def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
 def _preparation_style_result(view):
     job = view.get('job')
-    profile = quick_results.load_prepared_style(job) if job and view.get('state') == 'done' else {}
-    return {**view, 'styleProfile': quick_results.prepared_style_view(job, profile)}
+    done = bool(job and view.get('state') == 'done')
+    profile = quick_results.load_prepared_style(job) if done else {}
+    diagnostics = quick_results.prepared_diagnostics(job) if done else {}
+    return {**view, 'styleProfile': quick_results.prepared_style_view(job, profile), 'diagnostics': diagnostics}
 
 
 def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''):
@@ -174,6 +176,7 @@ class QuickBridge(QObject):
     taskPrimaryActionChanged = Signal()
     taskStyleProfileChanged = Signal()
     preparationStyleProfileChanged = Signal()
+    preparationDiagnosticsChanged = Signal()
     preparedStyleActionChanged = Signal()
     toastRequested = Signal(str, str)
     closeReady = Signal()
@@ -196,6 +199,7 @@ class QuickBridge(QObject):
         self._prepared_style_action = {}
         self.taskChanged.connect(self.taskStyleProfileChanged)
         self.preparationTaskChanged.connect(self.preparationStyleProfileChanged)
+        self.preparationTaskChanged.connect(self.preparationDiagnosticsChanged)
         self._convert_return = 'processing'
         self.journal = journal_for()
         config = load_config(False)
@@ -1139,6 +1143,16 @@ class QuickBridge(QObject):
         tuning = self.loaded_panel('tuning')
         return {**profile, 'saved': bool(tuning and tuning.has_prepared_style(profile.get('recipeId')))}
 
+    @Property('QVariantMap', notify=preparationDiagnosticsChanged)
+    def preparationDiagnostics(self):
+        task = self.state.preparation_task
+        if task.get('state') != 'done' or not task.get('job'):
+            return {}
+        diag = task.get('diagnostics', {})
+        if diag.get('jobId') == task.get('job'):
+            return diag
+        return {}
+
     @Property(bool, notify=activityChanged)
     def preparationBusy(self):
         return self._work.kind == 'preparation'
@@ -1670,7 +1684,8 @@ class QuickBridge(QObject):
     @Slot()
     def resetPreparationResult(self):
         if not self.preparationBusy and self.state.preparation_task.get('state') == 'done':
-            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='')
+            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               styleProfile={}, diagnostics={})
             self.preparationTaskChanged.emit()
 
     @Slot()
@@ -1710,6 +1725,13 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def openPreparedIn(self, route):
+        self._open_prepared(route)
+
+    @Slot()
+    def openPreparedReview(self):
+        self._open_prepared('tuning', open_review=True)
+
+    def _open_prepared(self, route, *, open_review=False):
         job = self.state.preparation_task.get('job', '')
         if (route not in ('tuning', 'chorus', 'audio_mixdown') or not job
                 or self.workBusy or self.state.preparation_task.get('state') != 'done'):
@@ -1725,6 +1747,11 @@ class QuickBridge(QObject):
                          and Path(row['path']).stem.casefold() in ('lead', 'backing', 'vocals')]
                 split = [row for row in vocal if Path(row['path']).stem.casefold() in ('lead', 'backing')]
                 rows = split or vocal
+            elif route == 'tuning' and open_review:
+                review_id = detail['preparationDiagnostics'].get('reviewArtifactId')
+                rows = [available[review_id]] if review_id in available else [
+                    available[key] for key in detail['studioTargets'].get(route, ()) if key in available
+                ]
             else:
                 rows = [available[key] for key in detail['studioTargets'].get(route, ()) if key in available]
             if not rows:
@@ -1736,9 +1763,14 @@ class QuickBridge(QObject):
             if error is not None:
                 self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
                 return
+            if route == 'tuning' and open_review:
+                self.setTuningTab(0)
             self.navigate(route, skip_song_apply=True)
             if route == 'tuning':
-                self._tuning.accept_task(job, rows[0])
+                if open_review:
+                    self._tuning.accept_task(job, rows[0], openReview=True)
+                else:
+                    self._tuning.accept_task(job, rows[0])
             elif route == 'chorus':
                 self._chorus.openPreparedJob(job)
             else:
@@ -1769,7 +1801,7 @@ class QuickBridge(QObject):
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
                     completed=0, total=0, current='', elapsed=0, can_retry=False,
-                    stages=[], stage_progress={}, styleProfile={}, log_tail='', recovery_title='', recovery_action='',
+                    stages=[], stage_progress={}, styleProfile={}, diagnostics={}, log_tail='', recovery_title='', recovery_action='',
                     recovery_message='')
         self.state.handoff = {}
         self._notice = ''

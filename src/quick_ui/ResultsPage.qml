@@ -399,6 +399,11 @@ Item {
                         }
                         UiBadge {
                             theme: page.theme; visible: page.diagnostics.reviewTotalCount > 0
+                            fill: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? page.theme.warningFill
+                                : (page.theme.glassEnabled ? page.theme.glassPill : page.theme.bgRaised)
+                            ink: (page.diagnostics.reviewHighCount || 0) > 0
+                                ? page.theme.warningInk : page.theme.muted
                             text: (page.diagnostics.reviewHighCount || 0) > 0
                                 ? qsTr("待核对 %1 项").arg(page.diagnostics.reviewHighCount || 0)
                                 : qsTr("次要提示 %1 项").arg(page.diagnostics.reviewSecondaryCount || 0)
@@ -408,7 +413,8 @@ Item {
                         objectName: "resultsReviewNotesButton"
                         visible: page.diagnostics.hasReviewTarget === true
                         enabled: !page.busy && !page.isRunning
-                        primary: (page.diagnostics.reviewHighCount || 0) > 0
+                        warning: (page.diagnostics.reviewHighCount || 0) > 0
+                        leadingGlyph: "issues"
                         text: (page.diagnostics.reviewHighCount || 0) > 0
                             ? qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewHighCount || 0)
                             : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
