@@ -39,6 +39,7 @@ qt6_tests = (
     'test_delivery_preflight_presentation.py',
     'test_setup_import_component_presentation.py',
     'test_tuning_lyric_panel.py',
+    'test_startup_storage_perf_regressions.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.

@@ -42,7 +42,7 @@ def require_free_space(target_path, required_bytes: int, label: str = '当前操
     return 0
 
 
-def publication_candidates(references=None):
+def publication_candidates(references=None, *, check=None):
     """Offer only unreferenced, unedited generated bundles, never finished media."""
     parent=ROOT/'publish-packages'
     if not parent.is_dir() or parent.is_symlink() or parent.is_junction(): return []
@@ -71,9 +71,11 @@ def publication_candidates(references=None):
     rows=[]
     if references is None:
         from vwa.state.task_contract import protected_references
-        references = protected_references(job_directories())
+        references = protected_references(job_directories(check=check), check=check)
     protected.extend(path for path, _, _ in references)
     for bundle in bundles:
+        if check is not None and check():
+            raise InterruptedError('Storage scan cancelled')
         if any(path.is_relative_to(bundle.resolve()) for path in protected): continue
         inventory=read_json(bundle/'cleanup-inventory.json')
         entries=inventory.get('entries')
@@ -89,33 +91,37 @@ def publication_candidates(references=None):
                     raise ValueError('Invalid generated publication file')
                 names.append(name)
                 path=bundle/name
-                if path.stat().st_size!=entry['bytes'] or file_hash(path)!=entry['sha256']:
+                if path.stat().st_size!=entry['bytes'] or file_hash(path, check=check)!=entry['sha256']:
                     raise ValueError('Publication files were edited')
             if (len(names)!=len(set(names)) or 'manifest.json' not in names
                     or {path.name for path in bundle.iterdir()}!=set(names)|{'cleanup-inventory.json'}): continue
+        except InterruptedError:
+            raise
         except (OSError,ValueError,KeyError,TypeError): continue
-        rows.append({'kind':'publication','title':'未使用的发布资料 · '+bundle.name,'path':bundle,'bytes':size(bundle)})
+        rows.append({'kind':'publication','title':'未使用的发布资料 · '+bundle.name,'path':bundle,'bytes':size(bundle, check=check)})
     return rows
 
 
-def candidates(include_protected=False):
+def candidates(include_protected=False, *, jobs=None, check=None):
     rows = []
-    jobs = job_directories()
+    jobs = job_directories(check=check) if jobs is None else jobs
+    if check is not None and check():
+        raise InterruptedError('Storage scan cancelled')
     from vwa.state.task_contract import protected_references
-    references = protected_references(jobs)
+    references = protected_references(jobs, check=check)
     for name in CACHE_NAMES:
         path = ROOT/'cache'/name
         if path.exists():
             label = _CACHE_LABELS.get(name, '运行缓存 · ' + name)
-            rows.append({'kind': 'cache', 'title': label, 'path': path, 'bytes': size(path)})
+            rows.append({'kind': 'cache', 'title': label, 'path': path, 'bytes': size(path, check=check)})
     task_idx = ROOT / 'cache/tasks-index.sqlite3'
     if task_idx.is_file() and not task_idx.is_symlink():
-        rows.append({'kind': 'cache', 'title': '任务列表索引缓存（删除后自动重建）', 'path': task_idx, 'bytes': size(task_idx)})
+        rows.append({'kind': 'cache', 'title': '任务列表索引缓存（删除后自动重建）', 'path': task_idx, 'bytes': size(task_idx, check=check)})
     update = ROOT/'cache/updates'
     if update.exists():
         pending_file = update / 'pending.json'
         if not pending_file.exists():
-            rows.append({'kind': 'cache', 'title': '未使用的更新下载', 'path': update, 'bytes': size(update)})
+            rows.append({'kind': 'cache', 'title': '未使用的更新下载', 'path': update, 'bytes': size(update, check=check)})
         else:
             keep_stage = None
             try:
@@ -128,30 +134,30 @@ def candidates(include_protected=False):
                 if (child.is_dir() and not child.is_symlink() and not child.is_junction()
                         and child.name.startswith(('stage-', 'runtime-stage-', 'patch-stage-'))
                         and (keep_stage is None or child.resolve() != keep_stage)):
-                    rows.append({'kind': 'cache', 'title': '过期更新暂存 · ' + child.name, 'path': child, 'bytes': size(child)})
+                    rows.append({'kind': 'cache', 'title': '过期更新暂存 · ' + child.name, 'path': child, 'bytes': size(child, check=check)})
     for rel, title in (('dependencies/optional/bs-roformer/downloads', '组件安装下载缓存'),
                        ('dependencies/optional/bs-roformer-onnx/downloads', '实验性 ONNX 组件下载缓存')):
         downloads = ROOT / rel
         if downloads.exists() and not locked(downloads.parent):
-            rows.append({'kind': 'component', 'title': title, 'path': downloads, 'bytes': size(downloads)})
+            rows.append({'kind': 'component', 'title': title, 'path': downloads, 'bytes': size(downloads, check=check)})
     downloads = ROOT / 'cache/feature-downloads'
     if downloads.exists() and not any(locked(p) for p in downloads.iterdir() if p.is_dir()):
-        rows.append({'kind':'component','title':'语言模型下载缓存','path':downloads,'bytes':size(downloads)})
+        rows.append({'kind':'component','title':'语言模型下载缓存','path':downloads,'bytes':size(downloads, check=check)})
     for job in jobs:
         temp = job/'temp'
         if temp.exists() and not locked(job):
-            rows.append({'kind': 'temp', 'title': '任务临时文件 · '+job.name, 'path': temp, 'bytes': size(temp)})
-    rows.extend(publication_candidates(references))
+            rows.append({'kind': 'temp', 'title': '任务临时文件 · '+job.name, 'path': temp, 'bytes': size(temp, check=check)})
+    rows.extend(publication_candidates(references, check=check))
     preview=ROOT/'cache/publish-preview.jpg'
     if preview.is_file():
         settings=read_json(ROOT/'publish-ui.json');inputs=settings.get('inputs',{})
         chosen=inputs.get('cover_file') if isinstance(inputs,dict) else None
         if not chosen or app_path(chosen)!=preview.resolve():
-            rows.append({'kind':'cache','title':'发布封面预览','path':preview,'bytes':size(preview)})
+            rows.append({'kind':'cache','title':'发布封面预览','path':preview,'bytes':size(preview, check=check)})
     for name in ('test-results', 'test-numba-cache'):
         path = ROOT/'work'/name
         if path.is_dir() and not path.is_symlink() and not path.is_junction():
-            rows.append({'kind':'cache','title':'临时运行缓存 · '+name,'path':path,'bytes':size(path)})
+            rows.append({'kind':'cache','title':'临时运行缓存 · '+name,'path':path,'bytes':size(path, check=check)})
     # A custom output directory can be placed anywhere. Never offer a cache
     # ancestor of a registered task for recursive cleanup.
     result = []
@@ -169,14 +175,14 @@ def candidates(include_protected=False):
     return result
 
 
-def require_idle():
+def require_idle(*, jobs=None):
     previews=ROOT/'cache/video-preview'
     if previews.is_dir() and any(locked(path) for path in previews.iterdir() if path.is_dir()):
         raise ValueError('视频预览仍在读取素材，请停止预览后再清理缓存。')
     renders=ROOT/'cache/video-mixdown'
     if renders.is_dir() and any(locked(path) for path in renders.iterdir() if path.is_dir()):
         raise ValueError('视频正在合成，请停止合成后再清理缓存。')
-    if (any(locked(job) for job in job_directories()) or locked(ROOT/'dependencies/optional/bs-roformer')
+    if (any(locked(job) for job in (job_directories() if jobs is None else jobs)) or locked(ROOT/'dependencies/optional/bs-roformer')
             or locked(ROOT/'dependencies/optional/bs-roformer-onnx')):
         raise ValueError('仍有任务或模型组件在其他窗口中运行，请完成后再清理缓存。')
     downloads = ROOT / 'cache/feature-downloads'
@@ -188,8 +194,9 @@ def require_idle():
 
 
 def clean(paths):
-    require_idle()
-    allowed = {str(row['path'].resolve()): row for row in candidates()}
+    jobs = job_directories()
+    require_idle(jobs=jobs)
+    allowed = {str(row['path'].resolve()): row for row in candidates(jobs=jobs)}
     checked = []
     for value in paths:
         key = str(Path(value).resolve())

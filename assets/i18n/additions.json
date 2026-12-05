@@ -5256,7 +5256,17 @@
     "待核对 {0} 处 · 去检查": "{0} to review · Check",
     "次要提示 {0} 处 · 去查看": "{0} minor notes · View",
     "检测到 {0} 处建议核对的音符，点击直接前往调音页逐项检查修正。": "{0} notes need review. Click to open Tuning and inspect each one.",
-    "检测到 {0} 处次要提示，点击前往调音页查看。": "{0} minor review hints found. Click to inspect in Tuning."
+    "检测到 {0} 处次要提示，点击前往调音页查看。": "{0} minor review hints found. Click to inspect in Tuning.",
+    "已跳过不安全目录": "Unsafe folder skipped",
+    "请选择用于存放任务的文件夹。": "Choose a folder for storing tasks.",
+    "无法展开任务目录中的用户路径。": "The user folder in the task path could not be expanded.",
+    "路径为空或不是有效的绝对路径。": "The path is empty or invalid.",
+    "组件路径包含链接或目录联接。": "The component path contains a symbolic link or junction.",
+    "正在检查调音会话保存位置…": "Checking the tuning session folder…",
+    "任务目录不能是磁盘根目录、系统目录或网络位置。": "Choose a local task folder outside the drive root and system directories.",
+    "请选择使用完整路径的本地任务文件夹。": "Choose a local task folder using its full path.",
+    "所选文件夹是单个任务，请选择其上级文件夹作为保存位置。": "This is an individual task folder. Choose its parent folder as the save location.",
+    "准备任务谱轨已更改，请刷新列表后重试。": "The prepared score changed. Refresh the list and try again."
   },
   "ja": {
     "魔搭 ModelScope（国内优先）": "ModelScope（中国向け）",
@@ -10515,6 +10525,16 @@
     "待核对 {0} 处 · 去检查": "要確認 {0} 件・チェック",
     "次要提示 {0} 处 · 去查看": "軽微なヒント {0} 件・確認",
     "检测到 {0} 处建议核对的音符，点击直接前往调音页逐项检查修正。": "確認が必要な音符が {0} 件あります。クリックして調声ページで順に確認・修正します。",
-    "检测到 {0} 处次要提示，点击前往调音页查看。": "軽微なヒントが {0} 件あります。クリックして調声ページで確認します。"
+    "检测到 {0} 处次要提示，点击前往调音页查看。": "軽微なヒントが {0} 件あります。クリックして調声ページで確認します。",
+    "已跳过不安全目录": "安全でないフォルダーをスキップ",
+    "请选择用于存放任务的文件夹。": "タスクを保存するフォルダーを選択してください。",
+    "无法展开任务目录中的用户路径。": "タスクパス内のユーザーフォルダーを展開できませんでした。",
+    "路径为空或不是有效的绝对路径。": "パスが空か無効です。",
+    "组件路径包含链接或目录联接。": "コンポーネントのパスにシンボリックリンクまたはジャンクションが含まれています。",
+    "正在检查调音会话保存位置…": "調声セッションの保存先を確認しています…",
+    "任务目录不能是磁盘根目录、系统目录或网络位置。": "ドライブのルートやシステムディレクトリ以外のローカルタスクフォルダーを選択してください。",
+    "请选择使用完整路径的本地任务文件夹。": "完全なパスでローカルタスクフォルダーを選択してください。",
+    "所选文件夹是单个任务，请选择其上级文件夹作为保存位置。": "選択したフォルダーは個別のタスクです。保存先には親フォルダーを選択してください。",
+    "准备任务谱轨已更改，请刷新列表后重试。": "準備済みの譜面が変更されました。一覧を更新して再試行してください。"
   }
 }

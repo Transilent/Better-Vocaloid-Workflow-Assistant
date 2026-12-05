@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from vwa.app.common import SidecarBusy, exclusive_sidecar, native_path
+from vwa.app.vwa_io import StatCache
 from vwa.tuning.preset_documents import (
     CONTRACTS, PREPARATION_KEYS,
     ID_PATTERN,
@@ -653,6 +654,7 @@ class PresetStore:
         self.previous_index_path = self.root / PREVIOUS_INDEX_FILENAME
         self.lock_path = self.root / LOCK_FILENAME
         self.history_path = self.root / HISTORY_DIRECTORY
+        self._filtered_snapshots = StatCache()
 
     def _inspect_root(self) -> _PathGuard:
         return _guard_path(self.root)
@@ -725,7 +727,7 @@ class PresetStore:
                 reason=str(error),
             ) from error
 
-    def _read_current(self) -> _State:
+    def _read_current(self, *, payload_type=None) -> _State:
         _guard_path(self.root)
         info = _lstat(self.index_path)
         if info is None:
@@ -751,7 +753,8 @@ class PresetStore:
                 reason=str(error),
             ) from error
         entries = _decode_index(raw)
-        records = tuple(self._load_record(row) for row in entries)
+        records = tuple(self._load_record(row) for row in entries
+                        if payload_type is None or row["type"] == payload_type)
         return _State(_sha256(raw), raw, entries, records)
 
     def _read_previous(self) -> _State:
@@ -862,8 +865,8 @@ class PresetStore:
         return _Record(dict(row), raw, document, entry)
 
     @staticmethod
-    @lru_cache(maxsize=1)
-    def _builtin_records() -> tuple[_Record, ...]:
+    @lru_cache(maxsize=8)
+    def _builtin_records(payload_type=None) -> tuple[_Record, ...]:
         try:
 
             values = builtin_documents()
@@ -878,6 +881,8 @@ class PresetStore:
         records: list[_Record] = []
         seen: set[tuple[str, str]] = set()
         for position, value in enumerate(values):
+            if payload_type is not None and value.get('type') != payload_type:
+                continue
             try:
                 document = validate_document(value, allow_builtin=True)
                 identifier = document["id"]
@@ -942,14 +947,23 @@ class PresetStore:
         """Return builtins plus local rows without creating or writing anything."""
 
         self._inspect_root()
-        state = self._read_current()
-        snapshot = self._snapshot_from(state)
-        if payload_type is not None:
-            snapshot['payloads'] = {
-                (row.document['id'], row.document['version']): copy.deepcopy(row.document['payload'])
-                for row in (*self._builtin_records(), *state.records) if row.document['type'] == payload_type
-            }
-        return snapshot
+        if payload_type is None:
+            return self._snapshot_from(self._read_current())
+        info = _lstat(self.index_path)
+        if info is not None and (_is_reparse(self.index_path, info) or not stat.S_ISREG(info.st_mode)):
+            raise _failure("library_corrupt", "预设库索引不是安全的普通文件。")
+        return self._filtered_snapshots.read(payload_type, (self.index_path,),
+                                             lambda: self._snapshot_payloads(payload_type))
+
+    def _snapshot_payloads(self, payload_type):
+        state = self._read_current(payload_type=payload_type)
+        records = (*self._builtin_records(payload_type), *state.records)
+        return {
+            'revision': state.revision,
+            'entries': [dict(row.entry) for row in records],
+            'payloads': {(row.document['id'], row.document['version']): copy.deepcopy(row.document['payload'])
+                         for row in records},
+        }
 
     def _assert_revision(
         self, state: _State, expected_revision: str | None

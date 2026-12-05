@@ -249,6 +249,10 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
             QTest.qWait(350)
             button = window.findChild(QObject, 'preparationPresetButton')
             self.assertTrue(button.property('visible'))
+            for _ in range(100):
+                if bridge.preparationPresets:
+                    break
+                QTest.qWait(50)
             presets = bridge.preparationPresets
             self.assertTrue(presets)
             point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()

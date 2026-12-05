@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
+from copy import deepcopy
 import datetime as dt
 import errno
 from functools import lru_cache
@@ -22,7 +23,8 @@ from typing import Any
 import uuid
 import weakref
 
-from vwa.app.vwa_paths import native_path, strip_extended_prefix
+from vwa.app.vwa_paths import is_link_reparse, native_path, strip_extended_prefix
+from vwa import installation_file
 
 _ATOMIC_LOCKS = weakref.WeakValueDictionary()
 _ATOMIC_GUARD = threading.Lock()
@@ -34,6 +36,49 @@ _FILE_HASH_MAX = 2048
 
 class SidecarBusy(BlockingIOError):
     """Another process holds the first byte of the agreed sidecar."""
+
+
+def file_stamp(path):
+    try:
+        info = os.stat(native_path(path))
+    except FileNotFoundError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+class StatCache:
+    """Small thread-safe cache whose values belong to callers."""
+
+    def __init__(self):
+        self._entries = {}
+        self._lock = threading.Lock()
+
+    def read(self, key, paths, load):
+        with self._lock:
+            try:
+                stamps = tuple(file_stamp(path) for path in paths)
+            except OSError:
+                return load()
+            entry = self._entries.get(key)
+            if entry is not None and entry[0] == stamps:
+                return deepcopy(entry[1])
+            value = load()
+            if len(self._entries) >= 32:
+                self._entries.pop(next(iter(self._entries)))
+            self._entries[key] = (stamps, deepcopy(value))
+            return value
+
+    def invalidate(self, key):
+        with self._lock:
+            self._entries.pop(key, None)
+
+
+_VERSION_CACHE = StatCache()
+
+
+def installation_version_data(root):
+    path = installation_file(root, 'version.json')
+    return _VERSION_CACHE.read(path, (path,), lambda: json.loads(path.read_text(encoding='utf-8-sig')))
 
 
 @lru_cache(maxsize=16)
@@ -62,7 +107,8 @@ def bundled_export_module(root, name):
 
 
 @contextmanager
-def exclusive_sidecar(path, *, create=True, blocking=False, cancel=lambda: None):
+def exclusive_sidecar(path, *, create=True, blocking=False, timeout: float | None = 15.0,
+                      cancel=lambda: None):
     """Use the existing one-byte lock protocol; caller owns path validation.
 
     Probes use create=False so listing jobs never creates or updates a lock.
@@ -85,22 +131,39 @@ def exclusive_sidecar(path, *, create=True, blocking=False, cancel=lambda: None)
         def release(stream):
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
-    with open(native_path(path), "a+b" if create else "r+b") as stream:
+    deadline = None if timeout is None else time.monotonic() + max(0., timeout)
+
+    def retry(error):
+        if not blocking:
+            raise SidecarBusy(str(error)) from error
+        cancel()
+        remaining = 0.05 if deadline is None else deadline - time.monotonic()
+        if remaining <= 0:
+            raise SidecarBusy(str(error)) from error
+        time.sleep(min(0.05, remaining))
+
+    while True:
+        try:
+            stream = open(native_path(path), "a+b" if create else "r+b")
+            break
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (32, 33):
+                raise
+            retry(error)
+    with stream:
         while True:
             stream.seek(0)
             try:
                 acquire(stream)
                 break
             except OSError as error:
+                winerror = getattr(error, "winerror", None)
                 if (
+                    winerror not in (32, 33) if winerror is not None else
                     error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK, errno.EWOULDBLOCK)
-                    and getattr(error, "winerror", None) not in (32, 33)
                 ):
                     raise
-                if not blocking:
-                    raise SidecarBusy(str(error)) from error
-                cancel()
-                time.sleep(0.05)
+                retry(error)
         try:
             if create and stream.seek(0, os.SEEK_END) == 0:
                 stream.write(b"0")
@@ -118,32 +181,36 @@ def locked(job) -> bool:
         with exclusive_sidecar(path, create=False):
             pass
         return False
-    except FileNotFoundError:
-        return False
-    except OSError:
+    except SidecarBusy:
         return True
+    except OSError as error:
+        return getattr(error, 'winerror', None) in (32, 33)
 
 
 def checked_tree(path, boundary) -> Path:
     """Refuse links/junctions before any recursive operation; never follow them."""
-    path, boundary = Path(path).absolute(), Path(boundary).resolve()
-    if path == boundary or not path.resolve().is_relative_to(boundary):
+    path, boundary = Path(os.path.abspath(path)), Path(boundary).resolve()
+    resolved = path.resolve()
+    if resolved == boundary or not resolved.is_relative_to(boundary):
         raise ValueError("清理目标超出允许的目录。")
     for candidate in (path, *path.parents):
         if candidate == boundary:
             break
-        if candidate.is_symlink() or (
-            candidate.exists() and getattr(candidate.lstat(), "st_file_attributes", 0) & 1024
-        ):
+        try:
+            info = os.lstat(native_path(candidate))
+        except FileNotFoundError:
+            continue
+        if is_link_reparse(info, native_path(candidate)):
             raise ValueError("目录包含链接或重解析点，已跳过清理。")
-    if path.is_dir():
-        for directory, dirs, files in os.walk(path, followlinks=False):
+    if os.path.isdir(native_path(path)):
+        def raise_walk_error(error):
+            raise error
+
+        for directory, dirs, files in os.walk(native_path(path), followlinks=False, onerror=raise_walk_error):
             for name in dirs + files:
-                candidate = Path(directory) / name
-                if candidate.is_symlink() or getattr(candidate.lstat(), "st_file_attributes", 0) & 1024:
+                candidate = os.path.join(directory, name)
+                if is_link_reparse(os.lstat(candidate), candidate):
                     raise ValueError("目录包含链接或重解析点，已跳过清理。")
-                if not candidate.resolve().is_relative_to(path.resolve()):
-                    raise ValueError("清理目标包含外部文件。")
     return path
 
 
@@ -160,7 +227,7 @@ def file_hash(path, *, check=None) -> str:
 def cached_file_hash(path, stat_result=None, *, check=None) -> str:
     """Stat-fingerprinted SHA-256 cache; invalidates immediately on any file edit."""
     target = Path(path)
-    st = stat_result if stat_result is not None else target.stat()
+    st = stat_result if stat_result is not None else os.stat(native_path(target))
     key = (str(target), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
     with _FILE_HASH_LOCK:
         hit = _FILE_HASH_CACHE.get(key)
@@ -201,6 +268,7 @@ def atomic_json(path, data) -> None:
 
 def _write_json(path, data) -> None:
     name = None
+    replaced = False
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -211,18 +279,46 @@ def _write_json(path, data) -> None:
             delete=False,
         ) as stream:
             name = stream.name
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-        for attempt in range(6):
+            json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        target = native_path(path)
+        for attempt in range(10):
             try:
-                os.replace(name, native_path(path))
+                os.replace(name, target)
+                replaced = True
                 break
             except OSError as error:
-                if os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                if os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 9:
                     raise
-                time.sleep(0.01 * 2**attempt)
+                time.sleep(min(0.35, 0.02 * 2**attempt))
     finally:
-        if name:
-            Path(name).unlink(missing_ok=True)
+        if name and not replaced:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+
+
+def cleanup_stale_temp_files(directories, max_age_seconds=3600, *, check=None):
+    """Remove stale temporary files left by atomic JSON writes."""
+    cutoff = time.time() - max_age_seconds
+    for directory in directories:
+        try:
+            with os.scandir(native_path(directory)) as entries:
+                for entry in entries:
+                    if check is not None and check():
+                        return
+                    if not re.search(r'\.json\.[a-z0-9_]{8}\.tmp$', entry.name):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff and not is_link_reparse(info, entry.path):
+                            os.unlink(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
 
 
 class PausedError(InterruptedError):
@@ -287,18 +383,19 @@ def _clear_readonly(func, path, _exc_info):
 
 def safe_rmtree(path, *, retries: int = 6, base_delay: float = 0.04) -> bool:
     """Remove a directory tree with bounded retry for transient Windows AV/handle locks."""
-    target = Path(path)
+    target = Path(native_path(path))
     if not target.exists():
         return True
     for attempt in range(max(1, int(retries))):
         try:
             shutil.rmtree(target, onerror=_clear_readonly)
-            return True
+            if not target.exists():
+                return True
         except FileNotFoundError:
             return True
         except OSError:
-            if attempt + 1 >= retries:
-                return False
+            pass
+        if attempt + 1 < retries:
             time.sleep(min(0.4, base_delay * (2 ** attempt)))
     return not target.exists()
 

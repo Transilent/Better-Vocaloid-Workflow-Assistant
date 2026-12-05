@@ -8,6 +8,7 @@ import platform
 import shutil
 import sys
 import threading
+from time import monotonic
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QIODevice, QObject, Property, QSaveFile, QTimer, QUrl, Signal, Slot, qVersion
@@ -16,19 +17,18 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
 from vwa.app import updater
-from vwa.app.common import ROOT, environment_value, job_directories, output_directory
+from vwa.app.common import ROOT, environment_value, output_directory, registered_job_roots
 from vwa.preparation.download_sources import read_small
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
     LOG_DIR, clock_text, export_diagnostic_bundle, issue_diagnostics, issue_note_problem,
     issue_package_bytes, journal_for, support_lines,
 )
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.app.support_info import FEEDBACK_URL, QQ_GROUP
-from vwa.state.task_store import format_size, size
+from vwa.state.task_store import format_size
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
-from vwa.ui.quick_work import DeferredPreferenceWrites
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
 _LOG = logging.getLogger(__name__)
@@ -101,12 +101,11 @@ def _preset_preview(path, library=None):
     }
 
 
-def _scan_storage(output_path=None):
+def _scan_storage(output_path=None, *, check=None):
     """Return the Widgets storage service's protected, disposable cache view."""
-    rows = storage.candidates(include_protected=True)
+    rows = storage.candidates(include_protected=True, check=check)
     directory = _existing_directory(output_path or output_directory())
     free = shutil.disk_usage(directory).free if directory is not None else None
-    jobs = job_directories()
     return {
         'rows': [{
             'kind': str(row['kind']),
@@ -118,9 +117,6 @@ def _scan_storage(output_path=None):
         } for row in rows],
         'free': free,
         'free_label': format_size(free) if free is not None else tr('输出盘不可用'),
-        'tasks': sum(size(job) for job in jobs),
-        'publication': size(ROOT / 'publish-packages'),
-        'dependencies': size(ROOT / 'dependencies') + size(ROOT / 'models'),
     }
 
 
@@ -158,6 +154,7 @@ def _view_busy(controller):
 
 class QuickSupport(QObject):
     settingsChanged = Signal()
+    registeredJobRootsChanged = Signal()
     startupChanged = Signal()
     workChanged = Signal()
     diagnosticsChanged = Signal()
@@ -173,6 +170,9 @@ class QuickSupport(QObject):
         self.discovery = WorkerLane(self, 'vwa-update-discovery', journal=self.journal)
         self.silent_update_lane = WorkerLane(self, 'vwa-silent-update')
         self.storage_lane = WorkerLane(self, 'vwa-storage-management', journal=self.journal)
+        self._roots_lane = WorkerLane(self, 'vwa-registered-roots')
+        self._roots_revision = 0
+        self._closed = False
         self.preset_lane = WorkerLane(self, 'vwa-preset-library', journal=self.journal)
         self.inspect_lane = WorkerLane(self, 'vwa-preset-inspect', journal=self.journal)
         self._diagnostic_lane = WorkerLane(self, 'vwa-diagnostic-reader')
@@ -217,9 +217,6 @@ class QuickSupport(QObject):
             'rows': [],
             'free': None,
             'free_label': '',
-            'tasks_label': '0 B',
-            'publication_label': '0 B',
-            'dependencies_label': '0 B',
             'message': '点击“扫描占用”查看磁盘和可清理缓存。',
             'error': '',
             'freed': 0,
@@ -464,7 +461,7 @@ class QuickSupport(QObject):
         output_path = str(self.state.values.get('output_directory', '') or '')
 
         def work(stop, _send):
-            value = _scan_storage(output_path)
+            value = _scan_storage(output_path, check=stop.is_set)
             if stop.is_set():
                 raise InterruptedError
             return value
@@ -489,9 +486,6 @@ class QuickSupport(QObject):
                 rows=rows,
                 free=value.get('free'),
                 free_label=str(value.get('free_label', '')),
-                tasks_label=format_size(value.get('tasks', 0)),
-                publication_label=format_size(value.get('publication', 0)),
-                dependencies_label=format_size(value.get('dependencies', 0)),
                 message=f'扫描完成：{len(rows)} 项；其中 {sum(bool(row.get("protected")) for row in rows)} 项正在使用，不能清理。',
                 error='',
                 generation=generation,
@@ -1064,21 +1058,41 @@ class QuickSupport(QObject):
     def unregisterJobRoot(self, path):
         self.owner.unregisterJobRoot(path)
 
-    @Property('QVariantList', notify=settingsChanged)
+    @Property('QVariantList', notify=registeredJobRootsChanged)
     def registeredJobRoots(self):
-        from vwa.app.common import registered_job_roots
         if self._registered_job_roots is None:
-            self._registered_job_roots = registered_job_roots()
+            self._registered_job_roots = []
+            QTimer.singleShot(0, self._refresh_job_roots)
         return self._registered_job_roots
 
+    @Property(QUrl, notify=settingsChanged)
+    def jobFolderUrl(self):
+        return QUrl.fromLocalFile(str(self.state.values.get('output_directory') or ROOT / 'jobs'))
+
+    def _refresh_job_roots(self):
+        if self._closed or self._roots_lane.kind:
+            return
+        revision = self._roots_revision
+
+        def finish(rows, error):
+            if revision != self._roots_revision:
+                self._refresh_job_roots()
+            elif error is None:
+                self._registered_job_roots = rows
+                self.registeredJobRootsChanged.emit()
+            else:
+                _LOG.debug('Could not read registered roots: %s', error)
+
+        self._roots_lane.start('job-roots', lambda _stop, _send: registered_job_roots(), finish)
+
     def job_roots_changed(self):
-        self._registered_job_roots = None
-        self.settingsChanged.emit()
+        self._roots_revision += 1
+        self._refresh_job_roots()
 
     def set_output(self, path):
-        self._registered_job_roots = None
         self.state.values['output_directory'] = path
         self.settingsChanged.emit()
+        self.job_roots_changed()
 
     def begin_startup(self):
         if self.state.open_recovered_pending():
@@ -1228,23 +1242,31 @@ class QuickSupport(QObject):
             source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
             channel=self.state.values.get('update_channel')), complete)
 
-    def flushSettings(self):
-        return self._appearance_writes.flush()
+    def flushSettings(self, timeout=None):
+        return self._appearance_writes.flush(timeout)
 
-    def close(self):
-        self._appearance_writes.close()
+    def begin_close(self):
+        if self._closed:
+            return
+        self._closed = True
         self._auto_check = False
         self._pending_silent_release = None
         self._silent_yield.set()
         self._silent_resume_timer.stop()
         self._activity_timer.stop()
         self._restart_timer.stop()
-        self.silent_update_lane.close()
-        self.discovery.close()
-        self.storage_lane.close()
-        self.preset_lane.close()
-        self.inspect_lane.close()
-        self._diagnostic_lane.close()
+        for lane in self.findChildren(WorkerLane):
+            lane.begin_close()
+        self._appearance_writes.begin_close()
+
+    def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
+        deadline = monotonic() + timeout
+        wait_for_lanes(self.findChildren(WorkerLane), timeout)
+        self._appearance_writes.wait_closed(max(0, deadline - monotonic()))
+
+    def close(self):
+        self.begin_close()
+        self.wait_closed()
 
     @Slot(int)
     def deferUpdate(self, seconds):

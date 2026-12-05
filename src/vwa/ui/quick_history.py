@@ -1,6 +1,7 @@
 """History library presentation and bounded per-song cleanup."""
 from collections import Counter
 from datetime import datetime
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl
@@ -20,6 +21,8 @@ from vwa.ui.quick_song_workspace import _paths, _song_files, file_action
 from vwa.ui.quick_work import WorkerLane
 
 
+_LOG = logging.getLogger(__name__)
+
 GROUPS = (
     ('素材与分轨', ('source', 'preparation')),
     ('虚拟歌手工程与调音', ('tuning',)),
@@ -37,12 +40,17 @@ def _overlaps(target, references):
                for path in references)
 
 
-def _references(jobs):
-    references = {path for path, _, _ in task_contract.protected_references(jobs)}
+def _references(jobs, check=None):
+    references = task_contract.protected_references(jobs, check=check)
     for job in jobs:
-        document = resolve_paths(job, read_project(job))
-        # Preserve native v4.0 assets as well as files referenced by legacy jobs.
-        references.update(Path(path).resolve() for path in _paths(document))
+        if check is not None and check():
+            raise InterruptedError()
+        try:
+            document = resolve_paths(job, read_project(job))
+            references.extend((Path(path).resolve(), job, 'project') for path in _paths(document))
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            _LOG.warning('Could not read song references during cleanup', exc_info=True)
+            references.append((job, job, 'unreadable_task'))
     return references
 
 
@@ -68,16 +76,13 @@ def _stage_names(job):
 
 def _sizes(jobs, stop):
     jobs = [Path(job) for job in jobs]
-    try:
-        refs = _references(jobs)
-    except (OSError, ValueError):
-        refs = None
+    refs = {path for path, _, _ in _references(jobs, check=stop.is_set)}
     measurements = {}
     for job in jobs:
         if stop.is_set():
             raise InterruptedError
-        total = task_store.size(job)
-        cache = sum(task_store.size(path) for path in cache_paths(job, refs)) if refs is not None else 0
+        total = task_store.size(job, check=stop.is_set)
+        cache = sum(task_store.size(path, check=stop.is_set) for path in cache_paths(job, refs))
         measurements[str(job)] = {'bytes': total, 'cache': cache, 'sizeText': task_store.format_size(total),
                                   'stages': _stage_names(job)}
     return measurements
@@ -85,13 +90,23 @@ def _sizes(jobs, stop):
 
 def clear_projects(jobs, clean_only, stop):
     """Recheck registered roots, retained files and directory boundaries immediately before mutation."""
-    known = job_directories()
-    jobs = [task_store.known_job(job) for job in jobs]
-    references = _references(known) if clean_only else set()
+    known = set(job_directories(check=stop.is_set))
+    if stop.is_set():
+        raise InterruptedError()
+    jobs = [task_store.known_job(job, known=known) for job in jobs]
+    rows = _references(known, check=stop.is_set)
+    references = {path for path, _, _ in rows}
     if not clean_only:
-        by_owner = {job: _references([job]) for job in known}
+        # References to a task folder or its ancestors also protect that folder.
+        targets = set(jobs)
+        ancestors = {}
         for job in jobs:
-            if any(_overlaps(job, refs) for owner, refs in by_owner.items() if owner != job):
+            for parent in job.parents:
+                ancestors.setdefault(parent, set()).add(job)
+        for path, owner, _ in rows:
+            if any(target != owner for target in ancestors.get(path, ())):
+                raise ValueError('其他歌曲仍在使用这首歌的文件。')
+            if any(target != owner and target in targets for target in (path, *path.parents)):
                 raise ValueError('其他歌曲仍在使用这首歌的文件。')
     plans = {}
     for job in jobs:
@@ -110,7 +125,7 @@ def clear_projects(jobs, clean_only, stop):
                         checked_tree(target, job)
                         rmtree_checked(target)
         else:
-            task_store.delete(job)
+            task_store.delete(job, known=known, references=())
 
 
 def _actions(row, stage):

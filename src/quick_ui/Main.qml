@@ -1012,6 +1012,7 @@ ApplicationWindow {
             return nav.concat(cmds, help)
         }
         readonly property var matches: {
+            if (!spotlight.visible) return []
             const query = spotlightSearch.text.trim().toLocaleLowerCase()
             const songs = window.controller.songs.recent.map(song => ({
                 group: window.t("最近歌曲"),
@@ -1400,7 +1401,7 @@ ApplicationWindow {
             Rectangle {
                 id: pendingUpdateBanner
                 objectName: "shellPendingUpdateBanner"
-                readonly property var up: window.controller.support.startup
+                readonly property var up: window.controller.shellUpdateBanner
                 readonly property bool active: !window.stageTool && !!up.pending_banner_visible
                 visible: active
                 Layout.fillWidth: true
@@ -1439,7 +1440,7 @@ ApplicationWindow {
                         objectName: "pendingUpdateInstallButton"
                         theme: window.tokens
                         primary: true
-                        enabled: !window.controller.support.workBusy
+                        enabled: !!pendingUpdateBanner.up.pending_banner_visible && !pendingUpdateBanner.up.work_busy
                         implicitHeight: Math.round(28 * theme.scale)
                         text: window.t("立即重启并安装")
                         onClicked: {
@@ -1462,7 +1463,7 @@ ApplicationWindow {
                 id: largeUpdateBanner
                 objectName: "shellLargeUpdateBanner"
                 property bool dismissed: false
-                readonly property var up: window.controller.support.startup
+                readonly property var up: window.controller.shellUpdateBanner
                 readonly property bool active: !window.stageTool && !pendingUpdateBanner.active
                     && !dismissed && !!up.large_update_available && up.silent_download_state !== "downloading"
                 visible: active
@@ -1537,8 +1538,12 @@ ApplicationWindow {
                 readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
                 Timer {
                     id: pagePreloader
-                    interval: 35; repeat: true; running: window.showWindow
+                    property bool first: true
+                    interval: first ? 1500 : 120
+                    repeat: true
+                    running: window.showWindow
                     onTriggered: {
+                        first = false
                         for (const loader of Array.from(pages.children)) {
                             if (loader && typeof loader.prefetch === "function" && !loader.prefetched) { loader.prefetch(); return }
                         }
@@ -1650,25 +1655,20 @@ ApplicationWindow {
         property bool completed: false
         property bool visited: false
         property bool prefetched: false
-        property Component compiledPage
         property int lastVisit: 0
         readonly property bool inUse: window.activities.some(row => window.sameSection(row.route, route))
             || (route === "audio_mixdown" && (window.status.mixPlaying || window.status.mixLoading))
             || (route === "chorus" && (window.status.chorusPlaying || window.status.chorusDirty))
         active: visited
         visible: selected && status === Loader.Ready
-        WorkspaceTheme { id: pageTheme }
-        Binding {
-            when: pageLoader.selected
-            restoreMode: Binding.RestoreNone
-            pageTheme.showArtwork: theme.showArtwork
-            pageTheme.materialMode: theme.materialMode
-            pageTheme.hardwareEffects: theme.hardwareEffects
-            pageTheme.dark: theme.dark
-            pageTheme.scale: theme.scale
-            pageTheme.reduceMotion: theme.reduceMotion
-            pageLoader.width: pages.width
-            pageLoader.height: pages.height
+        WorkspaceTheme {
+            id: pageTheme
+            showArtwork: theme.showArtwork
+            materialMode: theme.materialMode
+            hardwareEffects: theme.hardwareEffects
+            dark: theme.dark
+            scale: theme.scale
+            reduceMotion: theme.reduceMotion
         }
         NumberAnimation {
             id: pageFadeIn
@@ -1683,7 +1683,7 @@ ApplicationWindow {
         function prefetch() {
             prefetched = true
             if (!source.toString())
-                compiledPage = Qt.createComponent(Qt.resolvedUrl(file), Component.Asynchronous, pageLoader)
+                Qt.createComponent(Qt.resolvedUrl(file), Component.Asynchronous)
         }
         function preload() {
             if (!completed || visited)

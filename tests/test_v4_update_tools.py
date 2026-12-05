@@ -55,6 +55,9 @@ class V4UpdateTests(unittest.TestCase):
             job = install / 'jobs' / 'song'
             job.mkdir(parents=True)
             (job / 'project.vwa.json').write_bytes(b'project')
+            bytecode = install / 'cache/pycache'
+            bytecode.mkdir(parents=True)
+            (bytecode / 'old.pyc').write_bytes(b'cached bytecode')
             archive = home / 'VWA-Program-Update.zip'
             files = {name: b'canonical fixture' for name in update.QUICK_PROGRAM_REQUIRED}
             files['version.json'] = json.dumps({'version': '4.0.1', **IDENTITY}).encode()
@@ -78,6 +81,7 @@ class V4UpdateTests(unittest.TestCase):
             with patch.object(update, 'installation_busy', return_value=False):
                 result = update.apply_update(plan)
             self.assertEqual(result['state'], 'passed')
+            self.assertFalse(bytecode.exists())
             self.assertEqual(json.loads(version_path.read_text())['version'], '4.0.1')
             self.assertEqual((install / 'src/vwa/app/launch.py').read_bytes(), b'canonical fixture')
             self.assertEqual((install / 'config.json').read_bytes(), b'user settings')

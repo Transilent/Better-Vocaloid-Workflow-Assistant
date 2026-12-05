@@ -173,6 +173,8 @@ class PreparedStyleQuickTests(unittest.TestCase):
             with patch('vwa.app.common.ROOT', scratch), patch.object(QuickTuning, '__init__', scratch_tuning), patch(
                 'vwa.ui.quick_bridge.journal_for', return_value=journal_for(scratch),
             ), patch('vwa.state.task_store.job_directories', return_value=[job]), patch(
+                'vwa.state.task_store.is_registered_job', side_effect=lambda path: Path(path) == job,
+            ), patch(
                 'vwa.ui.quick_song_workspace.job_directories', return_value=[job],
             ), patch.object(vocal_analyzer, 'cached_rmvpe_pitch', return_value=pitch), patch.object(
                 vocal_timbre, 'feature_frames', return_value=(frames, {}),

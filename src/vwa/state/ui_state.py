@@ -6,11 +6,12 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-from vwa.app.vwa_io import atomic_json, exclusive_sidecar
+from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
 from vwa.app.vwa_paths import ROOT
 from vwa.state import legacy_reader
 
 UI_STATE_REL = Path("cache/ui-state.json")
+_UI_STATE_CACHE = StatCache()
 VALID_RESTORE_ROUTES = frozenset(
     (
         "processing",
@@ -29,7 +30,13 @@ VALID_RESTORE_ROUTES = frozenset(
 
 
 def load_ui_state(root=ROOT) -> dict[str, Any]:
-    path = Path(root).resolve() / UI_STATE_REL
+    root = Path(os.path.abspath(root))
+    path = root / UI_STATE_REL
+    return _UI_STATE_CACHE.read(root, (path, root / 'cache/workspace.json'),
+                                lambda: _read_ui_state(root, path))
+
+
+def _read_ui_state(root, path):
     data = {key: val for key, val in legacy_reader.read_workspace(root).items()
             if key not in ('appearance', 'output_directory')}
     data.update(legacy_reader.read_object(path))
@@ -39,7 +46,7 @@ def load_ui_state(root=ROOT) -> dict[str, Any]:
 
 
 def save_ui_state(changes: dict[str, Any], root=ROOT) -> dict[str, Any]:
-    root_path = Path(root).resolve()
+    root_path = Path(os.path.abspath(root))
     changes = dict(changes)
     if "last_route" in changes:
         changes["last_page"] = changes.pop("last_route")
@@ -49,6 +56,7 @@ def save_ui_state(changes: dict[str, Any], root=ROOT) -> dict[str, Any]:
         with exclusive_sidecar(target.with_suffix('.lock'), blocking=True):
             state = {**load_ui_state(root_path), **changes}
             atomic_json(target, state)
+            _UI_STATE_CACHE.invalidate(root_path)
             return state
     except OSError:
         return {**load_ui_state(root_path), **changes}

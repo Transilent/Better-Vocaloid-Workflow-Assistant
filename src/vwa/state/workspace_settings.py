@@ -5,7 +5,7 @@ from functools import cached_property
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from vwa import installation_file
+from vwa.app.vwa_io import installation_version_data
 
 from vwa.app import vwa_config as appearance_state
 from vwa.app.common import ROOT, atomic_json, load_config, output_directory
@@ -100,7 +100,7 @@ def load_update_recovery(root=ROOT):
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
         try:
-            installed_ver = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig')).get('version')
+            installed_ver = installation_version_data(root).get('version')
         except (OSError, ValueError, TypeError):
             installed_ver = None
         if ver and ver == installed_ver:
@@ -125,7 +125,7 @@ class SettingsState:
         from vwa.app.vwa_config import load_validated_config
         config, _cfg_warnings = load_validated_config(ROOT, persist_migration=False)
         self.sources = tuple(value for _, value in sources)
-        self.values = appearance_state.load_appearance()
+        self.values = appearance_state.normalize_appearance(config)
         theme = config.get('theme')
         self.values['theme'] = theme if theme in _CHOICES['theme'] else 'dark'
         workers = config.get('download_workers', 4)
@@ -139,7 +139,11 @@ class SettingsState:
         self.values['proxy_url'] = str(config.get('proxy_url') or '')
         for key in ('check_for_updates', 'auto_download_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
-        self.values['output_directory'] = str(output_directory())
+        raw_output = config.get('output_directory') or ''
+        try:
+            self.values['output_directory'] = str(output_directory(raw_output))
+        except ValueError:
+            self.values['output_directory'] = raw_output
         self.preferences = appearance_state.load_preferences(ROOT)
         self.release = {}
         self.update_plan = None

@@ -172,7 +172,7 @@ class WindowsSizingFilter(QAbstractNativeEventFilter):
 class WindowModes(QObject):
     """Apply a screen-aware default size while supporting native resize, maximize and Aero Snap."""
 
-    def __init__(self, app, window, preferred_size, *, fixture_viewport=False):
+    def __init__(self, app, window, preferred_size, *, fixture_viewport=False, restored=False):
         super().__init__(window)
         self.app = app
         self.window = window
@@ -182,7 +182,8 @@ class WindowModes(QObject):
         self.screen = None
         self._screen_signals = ()
         self._closed = False
-        self._initial_fit_done = False
+        self._initial_fit_done = restored
+        self._restored = restored
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.fit_normal_window)
@@ -305,10 +306,10 @@ class WindowModes(QObject):
         vertical_gap = 42 if available_height >= 760 else 12
         max_w = max(960, available_width - horizontal_gap)
         max_h = max(640, available_height - vertical_gap)
-        if self.frameless and self._initial_fit_done:
+        if (self.frameless or self._restored) and self._initial_fit_done:
             # Preserve user-resized dimensions; only clamp if monitor shrunk.
             cur = self.window.size()
-            fitted = QSize(min(cur.width(), available_width), min(cur.height(), available_height))
+            fitted = QSize(max(1, min(cur.width(), available_width)), max(1, min(cur.height(), available_height)))
         else:
             fitted = QSize(
                 max(1, min(preferred.width(), max_w)),

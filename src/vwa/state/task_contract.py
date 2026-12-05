@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import copy
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path, PurePosixPath
@@ -17,11 +18,13 @@ import time
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
 from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
+from vwa.app.vwa_paths import is_link_reparse
 
 SCHEMA = 1
 STYLE_PROFILE_FILE = 'exports/style_profile.json'
 STYLE_PROFILE_SCHEMA = 1
 STYLE_PROFILE_CHANNELS = ('pitch', 'loudness', 'tension', 'breathiness', 'voicing')
+_LOG = logging.getLogger(__name__)
 MAX_BYTES = 8 * 1024**2
 MAX_ENTRIES = 4096
 STAGES = ('metadata', 'download', 'audio', 'separation', 'midi', 'subtitles', 'exports')
@@ -71,11 +74,13 @@ class ContractError(ValueError):
 def _json(path, default=None):
     path = Path(path)
     io_path = Path(native_path(path))
-    if not io_path.exists():
+    try:
+        info = io_path.lstat()
+    except FileNotFoundError:
         return copy.deepcopy(default if default is not None else {})
-    if io_path.is_symlink() or getattr(io_path.lstat(), 'st_file_attributes', 0) & 1024:
+    if is_link_reparse(info, io_path) or not _stat.S_ISREG(info.st_mode):
         raise ContractError('任务记录不能是链接：' + path.name)
-    if io_path.stat().st_size > MAX_BYTES:
+    if info.st_size > MAX_BYTES:
         raise ContractError('任务记录超出大小限制：' + path.name)
     try:
         value = json.loads(io_path.read_text(encoding='utf-8'))
@@ -96,25 +101,24 @@ def _sha(value):
 
 
 def _safe(path, boundary=None, *, _verified_dirs=None):
-    path = Path(path).absolute()
-    parent_verified = _verified_dirs is not None and '..' not in path.parts and path.parent in _verified_dirs
-    for part in (path, *path.parents):
-        if _verified_dirs is not None and part in _verified_dirs:
-            break
-        try:
-            st = os.lstat(native_path(part))
-        except FileNotFoundError:
-            st = None
-        if st is not None and (getattr(st, 'st_file_attributes', 0) & 1024 or _stat.S_ISLNK(st.st_mode)):
-            raise ContractError('文件路径包含链接或重解析点：' + str(path))
-        if boundary and part == boundary:
-            break
-    if not parent_verified:
-        path = path.resolve()
-        if _verified_dirs is not None and path.parent.is_dir():
-            _verified_dirs.add(path.parent)
+    path = Path(os.path.abspath(path))
     if boundary and (path == boundary or not path.is_relative_to(boundary)):
         raise ContractError('任务产物路径超出任务目录。')
+    verified = []
+    for index, part in enumerate((path, *path.parents)):
+        if part == boundary or (_verified_dirs is not None and part in _verified_dirs):
+            break
+        native = native_path(part)
+        try:
+            info = os.lstat(native)
+        except FileNotFoundError:
+            continue
+        if is_link_reparse(info, native):
+            raise ContractError('文件路径包含链接或重解析点：' + str(path))
+        if index and _stat.S_ISDIR(info.st_mode):
+            verified.append(part)
+    if _verified_dirs is not None:
+        _verified_dirs.update(verified)
     return path
 
 
@@ -139,7 +143,7 @@ def resolve(job, entry, *, _job_root=None, _verified_dirs=None):
         return _safe(root / name, root, _verified_dirs=_verified_dirs)
     if loc.get('kind') != 'external' or not (name.startswith('@/') or Path(name).is_absolute()):
         raise ContractError('外部引用必须使用明确的完整路径。')
-    return _safe(app_path(name), _verified_dirs=_verified_dirs)
+    return _safe(app_path(name, resolve_links=False), _verified_dirs=_verified_dirs)
 
 
 def style_profile_path(job, name):
@@ -199,15 +203,15 @@ def read_style_profile(job):
     return {**profile, 'recipe': recipe, 'evidence': evidence}
 
 
-def read(job, *, _resolved_cache=None):
+def read(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
     data = _json(Path(job) / 'artifacts.json', {'schema': SCHEMA, 'entries': {}, 'stages': {}})
     if data.get('schema') != SCHEMA:
         raise ContractError('产物清单版本不受支持，请升级助手后继续。')
     entries, stages = data.get('entries'), data.get('stages')
     if not isinstance(entries, dict) or len(entries) > MAX_ENTRIES or not isinstance(stages, dict):
         raise ContractError('产物清单结构无效。')
-    job_root = Path(job).resolve()
-    verified_dirs: set[Path] = set()
+    job_root = Path(job).resolve() if _job_root is None else _job_root
+    verified_dirs = set() if _verified_dirs is None else _verified_dirs
     for key, entry in entries.items():
         resolved = _validate_entry(job, key, entry, _job_root=job_root, _verified_dirs=verified_dirs)
         if _resolved_cache is not None:
@@ -235,7 +239,7 @@ def _validate_entry(job, key, entry, *, _job_root=None, _verified_dirs=None):
     return resolved
 
 
-def _metadata(job):
+def _metadata(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
     value = _json(Path(job) / 'task.json')
     if value.get('schema') not in (None, SCHEMA): raise ContractError('任务登记版本不受支持。')
     bindings = value.get('bindings', {})
@@ -245,16 +249,20 @@ def _metadata(job):
     if publication is not None and not isinstance(publication, dict): raise ContractError('发布登记无效。')
     sessions = value.get('calibration_sessions', {})
     if not isinstance(sessions, dict) or len(sessions) > 128: raise ContractError('校准任务登记无效。')
-    job_root, vdirs = Path(job).resolve(), set()
+    job_root = Path(job).resolve() if _job_root is None else _job_root
+    verified_dirs = set() if _verified_dirs is None else _verified_dirs
     for row in [*bindings.values(), *sessions.values(), *([publication] if publication else [])]:
-        if not isinstance(row, dict) or 'id' not in row or 'entry' not in row: raise ContractError('成果登记缺少文件记录。')
-        _validate_entry(job, row['id'], row['entry'], _job_root=job_root, _verified_dirs=vdirs)
-        if not isinstance(row.get('files', {}), dict): raise ContractError('关联文件登记无效。')
-        for key, file in row.get('files', {}).items(): _validate_entry(job, key, file, _job_root=job_root, _verified_dirs=vdirs)
-    if publication:
-        if not isinstance(publication.get('platforms', {}), dict) or not isinstance(publication.get('files', {}), dict):
-            raise ContractError('发布登记无效。')
-        for key, row in publication.get('files', {}).items(): _validate_entry(job, key, row, _job_root=job_root, _verified_dirs=vdirs)
+        if not isinstance(row, dict) or 'id' not in row or 'entry' not in row:
+            raise ContractError('成果登记缺少文件记录。')
+        files = row.get('files', {})
+        if not isinstance(files, dict):
+            raise ContractError('关联文件登记无效。')
+        for key, entry in [(row['id'], row['entry']), *files.items()]:
+            resolved = _validate_entry(job, key, entry, _job_root=job_root, _verified_dirs=verified_dirs)
+            if _resolved_cache is not None:
+                _resolved_cache[key] = resolved
+    if publication and not isinstance(publication.get('platforms', {}), dict):
+        raise ContractError('发布登记无效。')
     value.setdefault('schema', SCHEMA)
     return value
 
@@ -641,8 +649,8 @@ def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_plat
             continue
         try:
             path = resolved_cache.get(key) or resolve(job, entry)
-            stat = path.stat()
-            if not path.is_file() or stat.st_size != entry['bytes']:
+            stat = os.stat(native_path(path))
+            if not _stat.S_ISREG(stat.st_mode) or stat.st_size != entry['bytes']:
                 own[key] = 'modified'
             elif not verify:
                 own[key] = 'unchecked'
@@ -842,13 +850,9 @@ def selected(job, kind, *, verify=True, rows=None):
 
 def _midi_artifacts_complete(job, request, rows):
     """Check stage requirements instead of accepting any one MIDI file."""
-    expected = {(Path(job) / name).resolve() for name in requirements('midi', request)}
-    states = {}
-    for row in rows:
-        try:
-            states[Path(row['path']).resolve()] = row.get('state')
-        except (KeyError, OSError, TypeError, ValueError):
-            continue
+    root = Path(job).resolve()
+    expected = {root / name for name in requirements('midi', request)}
+    states = {Path(row['path']): row.get('state') for row in rows if isinstance(row.get('path'), str)}
     return bool(expected) and all(states.get(path) in ('verified', 'unchecked') for path in expected)
 
 
@@ -997,59 +1001,69 @@ def publication_state(bundle, platform, state):
         atomic_json(job / 'task.json', meta)
 
 
-def protected_references(jobs):
-    """Known live references for cleanup, including old calibration/retained inputs.
-
-    On a broken index we refuse cleanup instead of guessing that a path is unused.
-    External references are read-only; they never extend the deletion allowlist.
-    """
+def protected_references(jobs, *, check=None):
+    """Keep known references and protect the directory of an unreadable job."""
     result = []
     for job in jobs:
-        job = Path(job).resolve()
-        data, meta = read(job), _metadata(job)
-        entries = dict(data['entries'])
-        for binding in meta.get('bindings', {}).values():
-            entries[binding['id']] = binding['entry']
-            entries.update(binding.get('files', {}))
-        publication = meta.get('publication')
-        if publication:
-            entries[publication['id']] = publication['entry']
-            entries.update(publication.get('files', {}))
-        for session in meta.get('calibration_sessions', {}).values():
-            entries[session['id']] = session['entry']
-            entries.update(session.get('files', {}))
-        pending = [k for k, e in entries.items() if e.get('active', True) and e.get('retention') != 'cache']
-        visited = set()
-        while pending:
-            key = pending.pop()
-            if key in visited or key not in entries: continue
-            visited.add(key); entry = entries[key]
-            result.append((resolve(job, entry), job, entry.get('role', 'reference')))
-            pending.extend(dep['id'] for dep in entry.get('dependencies', []))
-        request = _json(job / 'request.json')
-        profile = request.get('reference_calibration')
-        if profile:
-            path = _safe(app_path(profile)); result.append((path, job, 'calibration_profile'))
-            if path.is_file():
-                from vwa.tuning.tuning_expression_helpers import read_profile
-                value = read_profile(path, require_audio=False)
-                for track in value['tracks'].values():
-                    for value in [track['baseline'], *(p['audio'] for p in track['probes'])]:
-                        p = Path(value); p = p if p.is_absolute() else path.parent / p
-                        result.append((_safe(p), job, 'calibration_audio'))
-        retained = request.get('retained_expression', {}).get('tracks', {})
-        for item in retained.values():
-            result.append((resolve(job, {'location': {'kind': 'task', 'path': item['file']}}), job, 'retained_expression'))
-        expression = _json(job / 'expression-result.json')
-        for item in expression.get('tracks', {}).values():
-            result.append((_safe(app_path(item['project'])), job, 'calibrated_project'))
-        sessions = set(list(job.glob('calibration*/session.json'))[:128])
-        sessions.update(resolve(job, row) for row in entries.values()
-                        if row.get('role') == 'calibration_session' and row.get('active', True))
-        for session in sessions:
-            value = _json(session)
-            for key in ('project', 'reference'):
-                if value.get(key): result.append((_safe(app_path(value[key])), job, 'calibration_input'))
-            folder = value.get('render_folder')
-            if folder: result.append((_safe(app_path(folder)), job, 'calibration_renders'))
+        if check is not None and check():
+            raise InterruptedError('Storage scan cancelled')
+        job = Path(os.path.abspath(job))
+        try:
+            job = job.resolve()
+            _protected_for_job(job, result)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+            _LOG.warning('Could not read task references during cleanup', exc_info=True)
+            result.append((job, job, 'unreadable_task'))
     return result
+
+
+def _protected_for_job(job, result):
+    resolved, verified = {}, set()
+    context = {'_job_root': job, '_verified_dirs': verified}
+    data = read(job, _resolved_cache=resolved, **context)
+    meta = _metadata(job, _resolved_cache=resolved, **context)
+    entries = dict(data['entries'])
+    for binding in meta.get('bindings', {}).values():
+        entries[binding['id']] = binding['entry']
+        entries.update(binding.get('files', {}))
+    publication = meta.get('publication')
+    if publication:
+        entries[publication['id']] = publication['entry']
+        entries.update(publication.get('files', {}))
+    for session in meta.get('calibration_sessions', {}).values():
+        entries[session['id']] = session['entry']
+        entries.update(session.get('files', {}))
+    pending = [k for k, e in entries.items() if e.get('active', True) and e.get('retention') != 'cache']
+    visited = set()
+    while pending:
+        key = pending.pop()
+        if key in visited or key not in entries: continue
+        visited.add(key); entry = entries[key]
+        result.append((resolved[key], job, entry.get('role', 'reference')))
+        pending.extend(dep['id'] for dep in entry.get('dependencies', []))
+    request = _json(job / 'request.json')
+    profile = request.get('reference_calibration')
+    if profile:
+        path = _safe(app_path(profile, resolve_links=False), _verified_dirs=verified); result.append((path, job, 'calibration_profile'))
+        if path.is_file():
+            from vwa.tuning.tuning_expression_helpers import read_profile
+            value = read_profile(path, require_audio=False)
+            for track in value['tracks'].values():
+                for value in [track['baseline'], *(p['audio'] for p in track['probes'])]:
+                    p = Path(value); p = p if p.is_absolute() else path.parent / p
+                    result.append((_safe(p, _verified_dirs=verified), job, 'calibration_audio'))
+    retained = request.get('retained_expression', {}).get('tracks', {})
+    for item in retained.values():
+        result.append((resolve(job, {'location': {'kind': 'task', 'path': item['file']}}, **context), job, 'retained_expression'))
+    expression = _json(job / 'expression-result.json')
+    for item in expression.get('tracks', {}).values():
+        result.append((_safe(app_path(item['project'], resolve_links=False), _verified_dirs=verified), job, 'calibrated_project'))
+    sessions = set(list(job.glob('calibration*/session.json'))[:128])
+    sessions.update(resolved[key] for key, row in entries.items()
+                    if row.get('role') == 'calibration_session' and row.get('active', True))
+    for session in sessions:
+        value = _json(session)
+        for key in ('project', 'reference'):
+            if value.get(key): result.append((_safe(app_path(value[key], resolve_links=False), _verified_dirs=verified), job, 'calibration_input'))
+        folder = value.get('render_folder')
+        if folder: result.append((_safe(app_path(folder, resolve_links=False), _verified_dirs=verified), job, 'calibration_renders'))

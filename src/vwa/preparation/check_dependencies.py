@@ -12,9 +12,12 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from stat import S_ISREG
 
+from vwa import APP_ROOT
+from vwa.app.vwa_paths import dependency_manifest, relative_file_stat, resolved_root
 from vwa.app.common import ROOT, TOOL_PATHS, atomic_json, file_hash, load_config
-from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_TITLE, TIFA_MODEL
+from vwa.preparation.preparation_languages import QWEN_TITLE
 
 QWEN_MISSING_GUIDANCE = ('中文和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 英文歌词识别”下载或修复；'
                          '下载可取消并继续。')
@@ -30,26 +33,24 @@ def check(full=False, features=None, *, tool_paths=None):
         value = config.get(key)
         if not value or not Path(value).exists():
             missing.append({"component": key, "file": value or "未配置"})
-    manifest = json.loads((ROOT / "dependencies/manifest.json").read_text(encoding="utf-8"))
-    critical={'dependencies/vocal2midi2/application/pipeline.py',
-              'dependencies/vocal2midi2/inference/pipeline/auto_lyric_hybrid.py',
-              'dependencies/export/libresvip/__init__.py'}
-    model_paths = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
-    files = manifest["entries"] if full else [
-        entry for entry in manifest["entries"]
-        if entry['file'] in critical or any(model in entry['file'] for model in model_paths)
-    ]
+    manifest_root = None if ROOT == APP_ROOT else ROOT
+    if full:
+        manifest = dependency_manifest() if manifest_root is None else dependency_manifest(manifest_root)
+        files = manifest["entries"]
+    else:
+        from vwa.app.dependency_profiles import manifest_index
+        _, _, files = manifest_index(dependency_manifest, manifest_root)
     from vwa.ui.quick_runtime import legacy_widget_runtime_file
     files = [e for e in files if not legacy_widget_runtime_file(e['file'])]
     if selected is not None:
         from vwa.app.dependency_profiles import group
         files = [e for e in files if group(e['file']) in selected]
+    root, verified_dirs = resolved_root(ROOT), set()
+
     def verify(entry):
-        path = (ROOT / entry["file"]).resolve()
-        if not path.is_relative_to(ROOT.resolve()):
-            raise ValueError("依赖清单包含目录外路径。")
         try:
-            if not path.is_file() or path.stat().st_size != entry["bytes"]:
+            path, info = relative_file_stat(root, entry["file"], verified_dirs)
+            if info is None or not S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
                 return {"component": "dependency_file", "file": entry["file"], "reason": "文件缺失或大小不符"}
             elif full and file_hash(path) != entry["sha256"]:
                 return {"component": "dependency_file", "file": entry["file"], "reason": "SHA-256 不符"}

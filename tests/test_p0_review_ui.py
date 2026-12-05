@@ -167,7 +167,8 @@ class ReviewWorkspaceTests(unittest.TestCase):
             previous_handler = qInstallMessageHandler(lambda _level, _context, message:
                                                        warnings.append(message) if '.qml' in message else None)
             try:
-                with patch.object(task_store, 'job_directories', return_value=[job]):
+                with (patch.object(task_store, 'job_directories', return_value=[job]),
+                      patch.object(task_store, 'is_registered_job', side_effect=lambda path: Path(path) == job)):
                     self.exercise_workspace(job, target)
             finally:
                 qInstallMessageHandler(previous_handler)

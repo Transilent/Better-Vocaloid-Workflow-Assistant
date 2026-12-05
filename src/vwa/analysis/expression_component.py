@@ -1,5 +1,6 @@
 """Required WORLD development and runtime component with a verified repair path."""
 import importlib
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -18,7 +19,7 @@ COMPONENT = ROOT / 'dependencies/optional/vocal-expression'
 REPAIR_GUIDANCE = 'WORLD 分析器尚未就绪，请在“模型与组件”下载安装或修复。'
 
 
-def _inspect(directory):
+def _inspect(directory, *, verify=False):
     directory = Path(directory)
     receipt = json.loads((directory / 'installed.json').read_text(encoding='utf-8'))
     files = receipt['files']
@@ -30,7 +31,7 @@ def _inspect(directory):
         if (not path.resolve().is_relative_to(resolved_directory)
                 or not path.is_file()
                 or path.stat().st_size != row['bytes']
-                or file_hash(path) != row['sha256']):
+                or (verify and file_hash(path) != row['sha256'])):
             raise ValueError('Component checksum mismatch')
     return {'ready': True, 'bytes': sum(row['bytes'] for row in files), 'version': '0.3.5'}
 
@@ -45,28 +46,52 @@ def _bundled(root):
         return None
 
 
-def status(root=None):
+def status(root=None, *, verify=False):
     root = Path(COMPONENT if root is None else root)
     try:
-        return {**_inspect(root / 'current'), 'source': 'installed'}
-    except (OSError, ValueError, KeyError, TypeError):
-        module = _bundled(root)
-        if module is not None:
-            return {'ready': True, 'bytes': 0, 'version': str(getattr(module, '__version__', '')),
-                    'source': 'bundled', 'path': str(Path(module.__file__).resolve().parent)}
+        result = _inspect(root / 'current', verify=verify)
+        if verify:
+            packages = root / 'current/packages'
+            script = (
+                'import sys; from pathlib import Path; '
+                'sys.path.insert(0, sys.argv[1]); import pyworld; '
+                'assert Path(pyworld.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())'
+            )
+            probe = subprocess.run(
+                [sys.executable, '-B', '-c', script, str(packages)],
+                capture_output=True, timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            if probe.returncode:
+                raise ValueError('WORLD runtime import failed')
+        return {**result, 'source': 'installed'}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        if verify:
+            module = _bundled(root)
+            origin = getattr(module, '__file__', None)
+        else:
+            try:
+                spec = importlib.util.find_spec('pyworld')
+                origin = spec.origin if spec is not None else None
+            except (ImportError, OSError, ValueError):
+                origin = None
+        if origin:
+            path = Path(origin).resolve()
+            if not path.is_relative_to(root.resolve()):
+                return {'ready': True, 'bytes': 0, 'version': '0.3.5',
+                        'source': 'bundled', 'path': str(path.parent)}
         return {'ready': False, 'bytes': 0, 'version': '0.3.5', 'source': 'missing'}
 
 
 def _tree_ready(directory):
     try:
-        return _inspect(directory)['ready']
+        return _inspect(directory, verify=True)['ready']
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
 def verify(root=None):
     """Verify the installed receipt or the availability of the bundled runtime."""
-    return status(root)['ready']
+    return status(root, verify=True)['ready']
 
 
 def load():
@@ -94,7 +119,7 @@ def install(progress=lambda *args: None, check=None, source='auto', root=COMPONE
     root.mkdir(parents=True, exist_ok=True)
     with job_lock(root):
         recover_verified_previous(root, _tree_ready)
-        installed = status(root)
+        installed = status(root, verify=True)
         if installed['ready']:
             progress(1, 1, '参考音色组件已就绪')
             return installed

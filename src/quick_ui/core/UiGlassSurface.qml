@@ -15,7 +15,7 @@ Item {
     property Item blurSource: null
     property real blurOffsetX: 0
     property real blurOffsetY: 0
-    readonly property bool useBackdropBlur: blurSource !== null
+    readonly property bool useBackdropBlur: surface.visible && blurSource !== null
         && theme.backdropBlurEnabled === true
         && width > 4 && height > 4
 

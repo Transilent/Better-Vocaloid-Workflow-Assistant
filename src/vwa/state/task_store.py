@@ -3,12 +3,13 @@ import json
 import math
 import os
 import re
-import shutil
+import stat
 from pathlib import Path
-from vwa.app.common import ROOT, atomic_json, job_directories, app_path, workspace_state, exclusive_sidecar
+from vwa.app.common import ROOT, app_path, is_registered_job, job_directories, workspace_state
 from vwa.state.project_state import PROJECT_FILE, read_preparation_status, read_project, update_project
 from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_io import rmtree_checked
+from vwa.app.vwa_paths import is_link_reparse, native_path
 
 INDEX_MAX_ENTRIES = 256
 INDEX_MAX_BYTES = 8 * 1024**2
@@ -63,9 +64,9 @@ def _task_state(path, status):
 
 def record(job):
     """Read a single registered task without rescanning every artifact index."""
-    path = Path(job).resolve()
-    if path not in job_directories():
+    if not is_registered_job(job):
         raise ValueError('任务不存在或已移出任务列表。')
+    path = Path(os.path.abspath(job))
     try:
         metadata = path / PROJECT_FILE
         modified = (metadata if metadata.is_file() else path / 'status.json').stat().st_mtime
@@ -88,21 +89,21 @@ def records(check=None):
         except OSError:
             data = {}
         if data.get('version') == 1 and isinstance(data.get('entries'), dict):
-            old = data['entries']
+            old = {task_index.path_key(key): entry for key, entry in data['entries'].items()}
     entries = {}
     rows = []
-    for path in job_directories():
+    for path in job_directories(check=check):
         if check and check():
             return []
         try:
             stamps = {}
             for name in (PROJECT_FILE, 'request.json', 'status.json', 'source-info.json', 'task.json', 'artifacts.json'):
                 try:
-                    info = (path / name).stat()
+                    info = os.stat(native_path(path / name))
                     stamps[name] = [info.st_size, info.st_mtime_ns]
                 except FileNotFoundError:
                     stamps[name] = None
-            saved = old.get(str(path), {})
+            saved = old.get(task_index.path_key(path), {})
             if not isinstance(saved, dict):
                 saved = {}
             cached = saved.get('row', {})
@@ -121,11 +122,14 @@ def records(check=None):
             continue  # A deleted/moved or unreadable task must not fail the entire library.
         status = _task_state(path, row['status'])
         from vwa.state.task_contract import handoff
-        try:
-            action = handoff(path) if status != 'interrupted' else 'retry'
-        except (OSError, ValueError, KeyError, TypeError):
-            action = 'needs_review'
-        rows.append({**row, 'path': path, 'state': status, 'next_action': action})
+        action = row.get('next_action')
+        if row['status'].get('state') == 'running' or not isinstance(action, str):
+            try:
+                action = handoff(path) if status != 'interrupted' else 'retry'
+            except (OSError, ValueError, KeyError, TypeError):
+                action = 'needs_review'
+        row['next_action'] = action
+        rows.append({**row, 'path': path, 'state': status})
     rows.sort(key=lambda r: r['modified'], reverse=True)
     if check and check():
         return []
@@ -136,31 +140,58 @@ def records(check=None):
 # checked_tree and locked re-exported from common above.
 
 
-def size(path):
-    total = 0
-    path = Path(path)
-    if not path.exists() or path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 1024:
+def list_cached_rows():
+    """Load the last task list without probing any job directory."""
+    from vwa.state import task_index
+
+    entries, _ = task_index.load_cached_entries(ROOT)
+    return [{**row, 'path': Path(row['path']), 'state': row['status'].get('state', 'ready')}
+            for entry in entries.values() if isinstance((row := entry['row']).get('path'), str)]
+
+
+def size(path, *, check=None, max_entries=100_000):
+    target = native_path(path)
+    try:
+        info = os.lstat(target)
+    except OSError:
         return 0
-    if path.is_file():
-        return path.stat().st_size
-    pending = [path]
+    if is_link_reparse(info, target):
+        return 0
+    if stat.S_ISREG(info.st_mode):
+        return info.st_size
+    total, scanned = 0, 0
+    pending = [target] if stat.S_ISDIR(info.st_mode) else []
     while pending:
+        if check is not None and check():
+            raise InterruptedError('Storage scan cancelled')
         try:
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
+                    if check is not None and check():
+                        raise InterruptedError('Storage scan cancelled')
+                    if scanned >= max_entries:
+                        return total
+                    scanned += 1
                     try:
                         info = entry.stat(follow_symlinks=False)
-                        if entry.is_symlink() or getattr(info, 'st_file_attributes', 0) & 1024: continue
-                        if entry.is_dir(follow_symlinks=False): pending.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False): total += info.st_size
-                    except OSError: pass
-        except OSError: pass
+                    except OSError:
+                        continue
+                    if is_link_reparse(info, entry.path):
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+        except InterruptedError:
+            raise
+        except OSError:
+            continue
     return total
 
 
-def known_job(job):
+def known_job(job, *, known=None):
     job = Path(job).resolve()
-    if job not in job_directories() or not any((job / name).is_file() for name in ('request.json', PROJECT_FILE)):
+    if job not in (job_directories() if known is None else known) or not any((job / name).is_file() for name in ('request.json', PROJECT_FILE)):
         raise ValueError('只能管理任务列表中已登记的任务。')
     if locked(job):
         raise ValueError('任务正在运行，请停止后再操作。')
@@ -176,13 +207,16 @@ def rename(job, name):
     update_project(job, {"title": name.strip()})
 
 
-def delete(job):
-    job = known_job(job)
-    from vwa.state.task_contract import protected_references
-    uses = [(path, owner) for path, owner, _ in protected_references(p for p in job_directories() if p != job)
-            if path == job or path.is_relative_to(job)]
-    if uses:
-        raise ValueError('其他任务仍引用此目录中的文件，请先更换引用：' + str(uses[0][1]))
+def delete(job, *, known=None, references=None):
+    if known is None:
+        known = set(job_directories())
+    job = known_job(job, known=known)
+    if references is None:
+        from vwa.state.task_contract import protected_references
+        references = protected_references(known)
+    for path, owner, _ in references:
+        if owner != job and (path == job or path.is_relative_to(job)):
+            raise ValueError('其他任务仍引用此目录中的文件，请先更换引用：' + str(owner))
     checked_tree(job, job.parent)
     rmtree_checked(job)
     last = workspace_state().get('last_song_path')
@@ -191,7 +225,11 @@ def delete(job):
             last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
         except OSError:
             pass
-    if last and app_path(last) == job:
+    try:
+        was_last_job = bool(last and app_path(last) == job)
+    except (OSError, ValueError):
+        was_last_job = False
+    if was_last_job:
         save_ui_state({'last_song_id': '', 'last_song_path': ''}, ROOT)
 
 

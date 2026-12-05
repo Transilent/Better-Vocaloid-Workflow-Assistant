@@ -315,6 +315,14 @@ def _clear_pending(root, plan_path):
         path.unlink(missing_ok=True)
 
 
+def _clear_bytecode_cache(root):
+    try:
+        path = validate_destination(root, 'cache/pycache')
+        shutil.rmtree(_native(path), ignore_errors=True)
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
 def _rollback_files(touched):
     for destination, saved, existed in reversed(touched):
         try:
@@ -464,6 +472,7 @@ def apply_update(plan_path):
             touched.append((destination, saved, True))
             destination.unlink()
         _clear_pending(root, plan_path)
+        _clear_bytecode_cache(root)
         result = {'state': 'passed', 'version': plan['version'], 'files': len(entries)}
         if removed_entries:
             result['removed'] = len(removed_entries) - len(skipped_removals)
@@ -1073,6 +1082,7 @@ def apply_runtime_patch(plan_path):
             touched.append((destination, saved, True))
             destination.unlink()
         _clear_pending(root, plan_path)
+        _clear_bytecode_cache(root)
         return {
             'state': 'passed',
             'version': plan['version'],

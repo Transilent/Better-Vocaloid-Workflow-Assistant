@@ -14,7 +14,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, workspace_state
+from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning.preset_documents import PresetError
@@ -118,7 +118,7 @@ class QuickTuning(QObject):
         self.project = None
         self.job, self.artifact = '', None
         self.session, self.candidate = None, None
-        self._session_parent = (output_directory() / 'tuning-sessions').resolve()
+        self._session_parent = ROOT / 'cache/tuning-sessions'
         self._display_source = ''
         self._session_warning = ''
         self._portable_preferences_imported = False
@@ -204,8 +204,8 @@ class QuickTuning(QObject):
         self._editor_watch.directoryChanged.connect(self._editor_saved)
         from vwa.ui.quick_work import WorkerLane
 
-        self._curve_worker = WorkerLane(self, 'tuning-curves')
-        self._review_audio_worker = WorkerLane(self, 'tuning-review-audio')
+        self._curve_worker = WorkerLane(self, 'tuning-curves', needs_scipy=True)
+        self._review_audio_worker = WorkerLane(self, 'tuning-review-audio', needs_scipy=True)
         self._review_audio_timer = QTimer(self)
         self._review_audio_timer.setInterval(80)
         self._review_audio_timer.timeout.connect(self._poll_review_audio)
@@ -959,7 +959,7 @@ class QuickTuning(QObject):
         from vwa.ui.quick_work import WorkerLane
 
         if not getattr(self, '_reference_worker', None):
-            self._reference_worker = WorkerLane(self, 'tuning-reference')
+            self._reference_worker = WorkerLane(self, 'tuning-reference', needs_scipy=True)
         if self._reference_worker.kind:
             self._reference_worker.cancel()
             return
@@ -1742,9 +1742,15 @@ class QuickTuning(QObject):
         sessions = (Path(job) / 'tuning-sessions') if job else self._session_parent
 
         def work(stop, _send):
+            legacy = None
+            if not job and sessions == ROOT / 'cache/tuning-sessions':
+                try:
+                    legacy = validate_job_root(output_directory()) / 'tuning-sessions'
+                except (OSError, ValueError):
+                    pass
             review = self._read_review(job)
             value = _load_project(path, job, artifact, self._drafts, sessions, stop,
-                                  review_score=bool(review[0].get('review_items')))
+                                  legacy_sessions=legacy, review_score=bool(review[0].get('review_items')))
             project = value[0]
             indices = [project.tracks[key]['index'] for key in project.editable]
             return (value, workflow.prepared_reference_handoff(job, path, indices),
@@ -1902,24 +1908,31 @@ class QuickTuning(QObject):
     def setSessionLocation(self, url):
         if self.worker.kind or not url.isLocalFile():
             return
-        try:
-            path = Path(url.toLocalFile()).resolve(strict=True)
+        if self.job:
+            self._error(ValueError('关联准备任务的调音会话固定在任务目录中。'))
+            return
+        if self.candidate:
+            self._error(ValueError('当前结果仍保留在原会话中；请明确恢复该会话后再处理。'))
+            return
+        value, session = url.toLocalFile(), self.session
+
+        def work(stop, _send):
+            _stop_check(stop)
+            path = validate_job_root(value)
             if not path.is_dir():
                 raise ValueError('调音会话保存位置必须是已有目录。')
-            if self.job:
-                raise ValueError('关联准备任务的调音会话固定在任务目录中。')
-            if self.session and Path(native_path(self.session)).is_file():
+            if session and Path(native_path(session)).is_file():
                 raise ValueError('当前调音会话已创建；请继续该会话，或从其他会话中明确恢复。')
-            if self.candidate:
-                raise ValueError('当前结果仍保留在原会话中；请明确恢复该会话后再处理。')
+            return path
+
+        def finish(path):
             self._session_parent = path
             if self.project:
-                key = engine.digest([self.project.project['path'], self.project.sha256, None])[:24]
+                key = engine.digest([self.project.project['path'], self.project.sha256, ''])[:24]
                 self.session = path / key / 'session.json'
             self.state, self.message = 'ready', tr('已设置独立调音会话位置；首次生成时会在该目录下创建唯一子目录。')
-            self.changed.emit()
-        except (OSError, ValueError) as error:
-            self._error(error)
+
+        self._command('session-location', '正在检查调音会话保存位置…', work, finish)
 
     @Slot()
     def reloadProject(self):

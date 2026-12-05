@@ -885,7 +885,7 @@ def verify_input(project, job: str, artifact, stop) -> None:
             raise SourceChanged('任务中的源工程或上游版本已改变，请从任务与结果重新交接。')
 
 
-def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False):
+def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False, legacy_sessions=None):
     stop_check(stop)
     project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None,
                                 review_job=job if review_score else '')
@@ -895,6 +895,12 @@ def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, revie
     key = engine.digest([project.project['path'], project.sha256, job])[:24]
     root = sessions / key
     session = root / 'session.json'
+    if legacy_sessions is not None and not Path(native_path(session)).is_file():
+        previous_session = legacy_sessions / key / 'session.json'
+        if Path(native_path(previous_session)).is_file():
+            from vwa.app.vwa_io import checked_tree
+
+            session = checked_tree(previous_session, legacy_sessions.parent)
     if Path(native_path(session)).is_file():
         data = workflow.read_session(session)
         if (data['input_sha256'], data['source'], data['job']) != (project.sha256, project.project['path'], job or None):

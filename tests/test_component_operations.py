@@ -103,7 +103,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
     root = Path(temporary) / 'legacy-world'
     module = SimpleNamespace(__file__=str(Path(temporary) / 'site-packages/pyworld/__init__.py'),
                              __version__='0.3.5')
-    with patch.object(world, 'COMPONENT', root), patch.object(world.importlib, 'import_module', return_value=module):
+    with patch.object(world, 'COMPONENT', root), patch.object(world.importlib, 'import_module', return_value=module), \
+            patch.object(world.importlib.util, 'find_spec', return_value=SimpleNamespace(origin=module.__file__)):
         state = world.status()
         assert state['ready'] and state['source'] == 'bundled' and world.verify() and world.load() is module
         rows = catalog(expression=state, expression_root=root)
@@ -124,7 +125,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         rows = catalog(expression=state, expression_root=root)
         assert not next(row for row in rows if row['id'] == 'expression')['can_remove']
     package.write_bytes(b'changed')
-    with patch.object(world.importlib, 'import_module', side_effect=ImportError):
+    with patch.object(world.importlib, 'import_module', side_effect=ImportError), \
+            patch.object(world.importlib.util, 'find_spec', return_value=None):
         assert world.status(root)['source'] == 'missing' and not world.verify(root)
 
 

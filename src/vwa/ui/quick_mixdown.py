@@ -98,15 +98,16 @@ class QuickMixdown(QObject):
         super().__init__(parent)
         self._worker = worker
         self._closed = False
+        self._shutdown_thread = None
         self._initialized = False
         self._lock = threading.RLock()
         self._active_kind = ''
         self._support_lane = WorkerLane(self, 'vwa-mixdown-support', journal=getattr(parent, 'journal', None))
         self._match_lane = WorkerLane(self, 'vwa-mixdown-level-match',
-                                      journal=getattr(parent, 'journal', None))
+                                      journal=getattr(parent, 'journal', None), needs_scipy=True)
         self._alignment_lane = WorkerLane(self, 'vwa-mixdown-waveform',
-                                          journal=getattr(parent, 'journal', None))
-        self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room')
+                                          journal=getattr(parent, 'journal', None), needs_scipy=True)
+        self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room', needs_scipy=True)
         self._studio_id = ''
         self._studio_eq = {'bands': [], 'curve': []}
         self._studio_eq_rate = 0
@@ -2354,7 +2355,7 @@ class QuickMixdown(QObject):
             self._notice('接收修音分轨失败：' + str(error))
             return False
 
-    def close(self):
+    def begin_close(self):
         if self._closed:
             return
         self._closed = True
@@ -2368,23 +2369,44 @@ class QuickMixdown(QObject):
         self._support_retry.stop()
         if self._active_kind:
             self._worker.cancel()
-        self._support_lane.close()
-        self._match_lane.close()
-        self._alignment_lane.close()
-        self._reverb_lane.close()
+        for lane in self.findChildren(WorkerLane):
+            lane.begin_close()
         if self._preview is not None:
             try:
                 self._preview.release()
             except Exception as exc:
-                _LOG.debug("preview release on close ignored: %s", exc)
-        if self._player is not None:
-            try:
-                self._player.close(timeout=3.0)
-            except Exception as exc:
-                _LOG.debug("player close on shutdown ignored: %s", exc)
-            self._player = None
-        self._discard_cache_dir()
-        self._cache_dir = None
+                _LOG.debug("Preview release on close failed: %s", exc)
+        player, self._player = self._player, None
+
+        def dispose():
+            if player is not None:
+                try:
+                    player.close(timeout=1.5)
+                except Exception as exc:
+                    _LOG.debug("Player close on shutdown failed: %s", exc)
+                    return
+            self._discard_cache_dir()
+            self._cache_dir = None
+
+        self._shutdown_thread = threading.Thread(target=dispose, name='vwa-mixdown-shutdown')
+        self._shutdown_thread.start()
+
+    def wait_closed(self, timeout):
+        from vwa.ui.quick_work import wait_for_lanes
+
+        deadline = time.monotonic() + timeout
+        wait_for_lanes(self.findChildren(WorkerLane), timeout)
+        thread = self._shutdown_thread
+        if thread is not None:
+            thread.join(timeout=max(0, deadline - time.monotonic()))
+            if thread.is_alive():
+                _LOG.debug('Mixdown player is still closing in the background')
+            else:
+                self._shutdown_thread = None
+
+    def close(self, timeout=2.5):
+        self.begin_close()
+        self.wait_closed(timeout)
 
 
 __all__ = ['QuickMixdown']

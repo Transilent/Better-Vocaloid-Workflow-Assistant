@@ -1,11 +1,9 @@
 """Start the Qt Quick desktop; write native startup errors for the launcher."""
-from pathlib import Path
+import os
 import sys
 import traceback
 
 from vwa import APP_ROOT as ROOT
-
-sys.dont_write_bytecode = True
 
 
 def _maybe_run_full_migrator():
@@ -44,26 +42,30 @@ def main(argv=None):
 
 
 def run():
+    if sys.pycache_prefix is None:
+        sys.pycache_prefix = os.environ.setdefault('PYTHONPYCACHEPREFIX', str(ROOT / 'cache/pycache'))
     log = None
-    if '--desktop' in sys.argv:
-        import os
-        try:
-            path = ROOT / 'launcher.log'
-            if path.is_file() and path.stat().st_size >= 2 * 1024**2:
-                path.replace(ROOT / 'launcher.log.1')
-            log = path.open('a', encoding='utf-8', buffering=1)
-            sys.stdout = sys.stderr = log
-            if os.name != 'nt':
-                import faulthandler
-                faulthandler.enable(log)
-        except OSError:
-            pass
-        try:
-            from vwa.app.crash_dump import enable_crash_capture
-            enable_crash_capture(ROOT)
-        except OSError:
-            pass
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    captured_faults = False
     try:
+        if '--desktop' in sys.argv:
+            try:
+                path = ROOT / 'launcher.log'
+                if path.is_file() and path.stat().st_size >= 2 * 1024**2:
+                    path.replace(ROOT / 'launcher.log.1')
+                log = path.open('a', encoding='utf-8', buffering=1)
+                sys.stdout = sys.stderr = log
+                if os.name != 'nt':
+                    import faulthandler
+                    faulthandler.enable(log)
+                    captured_faults = True
+            except OSError:
+                pass
+            try:
+                from vwa.app.crash_dump import enable_crash_capture
+                enable_crash_capture(ROOT)
+            except OSError:
+                pass
         result = main()
     except Exception as error:
         from vwa.app.operation_diagnostics import journal_for
@@ -71,6 +73,13 @@ def run():
         traceback.print_exc()
         result = 1
     finally:
-        from vwa.app.operation_diagnostics import close_journal
-        close_journal(ROOT)
+        try:
+            from vwa.app.operation_diagnostics import close_journal
+            close_journal(ROOT)
+        finally:
+            if log is not None:
+                if captured_faults:
+                    faulthandler.disable()
+                sys.stdout, sys.stderr = original_stdout, original_stderr
+                log.close()
     sys.exit(result)

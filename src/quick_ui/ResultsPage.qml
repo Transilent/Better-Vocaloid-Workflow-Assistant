@@ -761,6 +761,7 @@ Item {
     }
     FolderDialog {
         id: registerFolderDialog
+        currentFolder: page.controller.jobFolderUrl
         title: qsTr("登记已有工程目录")
         onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) }
     }

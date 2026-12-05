@@ -100,6 +100,7 @@ class TaskbarProgress:
         self._vtable = None
         self._last_state: tuple[str, int, int] = ('none', 0, 0)
         self._was_busy = False
+        self._connection = None
         if self._enabled:
             self._init_com()
 
@@ -193,6 +194,8 @@ class TaskbarProgress:
 
     def sync_operations(self, active_operations: Sequence[Mapping[str, Any]], *, has_recent_error: bool = False) -> None:
         mode, done, total = compute_taskbar_state(active_operations, has_recent_error=has_recent_error)
+        if (mode, done, total) == self._last_state:
+            return
         busy = mode in ('progress', 'indeterminate')
         if mode == 'progress':
             self.set_progress(done, total)
@@ -208,7 +211,22 @@ class TaskbarProgress:
                 self.flash_attention(2)
         self._was_busy = busy
 
+    def bind(self, controller) -> None:
+        def sync():
+            self.sync_operations(controller.activeOperations, has_recent_error=bool(controller.latestOperationIssue))
+
+        signal = controller.operationActivityChanged
+        signal.connect(sync)
+        self._connection = signal, sync
+
     def close(self) -> None:
+        if self._connection is not None:
+            signal, sync = self._connection
+            self._connection = None
+            try:
+                signal.disconnect(sync)
+            except (RuntimeError, TypeError):
+                pass
         if self._ptr.value and self._vtable is not None:
             try:
                 self.clear()

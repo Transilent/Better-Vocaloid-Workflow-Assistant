@@ -381,7 +381,7 @@ def _search_text(row, path, status_text, next_text):
 
 
 def _list_row(row):
-    path = Path(row['path']).resolve()
+    path = Path(row['path'])
     title = _text(row.get('title')) or path.name or tr('未命名任务')
     state = _text(row.get('state')) or _text((row.get('status') or {}).get('state')) or 'ready'
     next_action = _text(row.get('next_action')) or 'needs_review'
@@ -396,7 +396,7 @@ def _list_row(row):
     # A short task directory name still disambiguates copies of the same song.
     source = ' · '.join(dict.fromkeys(part for part in (source, path.name) if part and part != title))
     return {
-        'jobId': _job_id(path),
+        'jobId': str(path),
         'title': title,
         'statusText': status_text,
         'summary': updated + ' · ' + next_text,
@@ -405,6 +405,10 @@ def _list_row(row):
         'modified': float(row.get('modified') or 0),
         'searchText': _search_text(row, path, status_text, next_text),
     }
+
+
+def cached_scan():
+    return [_list_row(row) for row in task_store.list_cached_rows()]
 
 
 def scan(check=None):

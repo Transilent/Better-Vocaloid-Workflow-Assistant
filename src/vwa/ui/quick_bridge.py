@@ -3,9 +3,10 @@
 import os
 from functools import cached_property
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QUrl, Signal, Slot, QTimer
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import component_operations as components
@@ -14,7 +15,6 @@ from vwa.app.common import (
     load_config,
     output_directory,
     register_job_folder,
-    registered_job_roots,
     remember_job,
     reset_output_directory,
     save_output_directory,
@@ -29,7 +29,7 @@ from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
-from vwa.ui.quick_work import DeferredPreferenceWrites, WorkerLane
+from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
@@ -182,6 +182,8 @@ class QuickBridge(QObject):
     closeReady = Signal()
     shellAppearanceChanged = Signal()
     shellStatusChanged = Signal()
+    shellUpdateBannerChanged = Signal()
+    jobFolderChanged = Signal()
     shellDiagnosticsChanged = Signal()
     settingsTabChanged = Signal()
     tuningTabChanged = Signal()
@@ -204,19 +206,22 @@ class QuickBridge(QObject):
         self.journal = journal_for()
         config = load_config(False)
         self.state = WorkspaceController(component_source_preferences(config),
-                                         initial_runtime=_task_actions.initial_roformer_runtime(),
-                                         initial_onnx_precision=_task_actions.initial_roformer_onnx_precision(),
                                          default_source=config.get('download_source', 'auto'))
         self._runtime_user_selected = False
+        self._precision_user_selected = False
+        self._catalog_has_disk_usage = False
         self.selectionChanged.connect(self.componentSourceChanged)
         self._work = WorkerLane(self, 'vwa-workspace', journal=self.journal)
-        self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal)
-        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal)
-        self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal)
+        self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal, needs_scipy=True)
+        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal, needs_scipy=True)
+        self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal, needs_scipy=True)
         self._catalog = WorkerLane(self, 'vwa-components', journal=self.journal)
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
         self._details = WorkerLane(self, 'vwa-task-detail', journal=self.journal)
         self._task_work = WorkerLane(self, 'vwa-task-mutations', journal=self.journal)
+        self._preset_read = WorkerLane(self, 'vwa-preparation-presets')
+        self._job_roots_work = WorkerLane(self, 'vwa-task-roots', journal=self.journal)
+        self._startup_cleanup = WorkerLane(self, 'vwa-startup-cleanup')
         self._work.changed.connect(self._work_changed)
         self._tuning_work.changed.connect(self._work_changed)
         self._mixdown_work.changed.connect(self._work_changed)
@@ -249,6 +254,7 @@ class QuickBridge(QObject):
         self._preparation_preset_payloads = {}
         self._preparation_preset_failure = ''
         self._preparation_presets_requested = False
+        self._preparation_presets_pending = False
         self._component_catalog_error = False
         draft = self.state.draft.with_options(saved_workflow['options'], saved_workflow['graph'])
         draft = preparation.restore_draft_settings(draft)
@@ -323,12 +329,20 @@ class QuickBridge(QObject):
         panel.settingsChanged.connect(self.shellAppearanceChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
         panel.startupChanged.connect(self.shellStatusChanged)
+        panel.startupChanged.connect(self.shellUpdateBannerChanged)
+        panel.workChanged.connect(self.shellUpdateBannerChanged)
+        QTimer.singleShot(0, self.shellUpdateBannerChanged.emit)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
             self._observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
         return panel
+
+    @Property('QVariantMap', notify=shellUpdateBannerChanged)
+    def shellUpdateBanner(self):
+        support = self.loaded_panel('support')
+        return {**support.startup, 'work_busy': support.workBusy} if support is not None else {}
 
     def _sync_component_mirror(self):
         source = self._support.settings.get('download_source', 'auto')
@@ -486,6 +500,13 @@ class QuickBridge(QObject):
         if self._closed:
             return
         from vwa.app.vwa_config import load_preferences, tour_due
+        from vwa.app.vwa_io import cleanup_stale_temp_files
+
+        self._startup_cleanup.start(
+            'startup-cleanup',
+            lambda stop, _send: cleanup_stale_temp_files((ROOT, ROOT / 'cache'), check=stop.is_set()),
+            lambda _value, _error: None,
+        )
         from vwa.state.workspace_settings import load_update_recovery
         if tour_due(load_preferences(ROOT)):
             self.quickGuideRequested.emit()
@@ -1036,10 +1057,12 @@ class QuickBridge(QObject):
             if dur_s > 0 and hasattr(chorus, 'seek'):
                 chorus.seek(frac * dur_s)
 
-    def restore_song_preparation(self, project):
+    def restore_song_preparation(self, project, *, base_draft=None):
         from vwa.preparation.preparation_commands import PreparationDraft
         saved = self._legacy_workflow
-        draft = preparation.restore_draft_settings(PreparationDraft().with_options(saved['options'], saved['graph']))
+        draft = base_draft
+        if draft is None:
+            draft = preparation.restore_draft_settings(PreparationDraft().with_options(saved['options'], saved['graph']))
         source = project.get('source', {})
         media = source.get('media_path', '')
         origin = source.get('origin_ref', '')
@@ -1056,13 +1079,21 @@ class QuickBridge(QObject):
             self.taskChanged.emit()
             self._request_detail(job)
 
-    def restore_shell(self, route):
+    def restore_shell(self, route, *, defer_song_apply=False):
         if route == 'tuning_workshop':
             self.setTuningTab(1)
             route = 'tuning'
         if route != self.route:
             self.state.navigate(route)
-        self.songs.apply_to_page(self.route)
+        if not defer_song_apply:
+            self.apply_restored_song()
+
+    def apply_restored_song(self):
+        if not self._closed:
+            self.songs.apply_to_page(self.route, preparation_draft=self.state.draft)
+
+    def save_window_state(self, changes):
+        self._preparation_writes.schedule(changes)
 
     @Property(str, notify=navigationChanged)
     def route(self):
@@ -1111,22 +1142,34 @@ class QuickBridge(QObject):
     def _refresh_preparation_presets(self):
         if self._closed:
             return
-        try:
+        self._preparation_presets_requested = True
+        if self._preset_read.kind:
+            self._preparation_presets_pending = True
+            return
+        legacy = dict(self._legacy_workflow_presets)
+
+        def work(_stop, _send):
             snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
-            entries = preparation.preset_catalog(snapshot, self._legacy_workflow_presets)
-            self._preparation_preset_payloads = snapshot['payloads']
-            self._preparation_preset_failure = ''
-            loaded = True
-        except Exception as exc:
-            self._preparation_preset_payloads = {}
-            entries = preparation.fallback_preset_catalog(self._legacy_workflow_presets)
-            self._preparation_preset_failure = str(exc)[:1600] or exc.__class__.__name__
-            loaded = False
-        if entries != self._preparation_presets:
-            self._preparation_presets = entries
-            self._preparation_preset_rows = {row['key']: dict(row) for row in entries}
-            self.preparationPresetsChanged.emit()
-        return loaded
+            return preparation.preset_catalog(snapshot, legacy), snapshot['payloads']
+
+        def finish(result, error):
+            if self._preparation_presets_pending:
+                self._preparation_presets_pending = False
+                self._refresh_preparation_presets()
+                return
+            if error is None:
+                entries, self._preparation_preset_payloads = result
+                self._preparation_preset_failure = ''
+            else:
+                self._preparation_preset_payloads = {}
+                entries = preparation.fallback_preset_catalog(legacy)
+                self._preparation_preset_failure = str(error)[:1600] or error.__class__.__name__
+            if entries != self._preparation_presets:
+                self._preparation_presets = entries
+                self._preparation_preset_rows = {row['key']: dict(row) for row in entries}
+                self.preparationPresetsChanged.emit()
+
+        self._preset_read.start('preparation-presets', work, finish)
 
     @Property('QVariantMap', notify=preparationTaskChanged)
     def preparationTask(self):
@@ -1420,7 +1463,7 @@ class QuickBridge(QObject):
         if route == 'results':
             if not self._read.kind:
                 self.refreshTasks()
-        elif route == 'components' and self.state.rows_runtime != self.state.runtime:
+        elif route == 'components' and not self._catalog_has_disk_usage:
             self.refresh()
         elif route == 'tuning':
             self._tuning.refresh_presets()
@@ -1478,57 +1521,86 @@ class QuickBridge(QObject):
         if url.isEmpty() or url.isLocalFile():
             self._update_draft(lambda: self.state.set_draft(self.state.draft.set_stem(key, url.toLocalFile())))
 
+    def _run_job_root_change(self, work, finish):
+        def complete(value, error):
+            if isinstance(error, ValueError):
+                self.pushToast(str(error), 'warning')
+            elif error is not None:
+                self._error(error)
+            else:
+                finish(value)
+
+        self._job_roots_work.start('job-root-change', lambda _stop, _send: work(), complete)
+
+    @Property(QUrl, notify=jobFolderChanged)
+    def jobFolderUrl(self):
+        try:
+            directory = output_directory()
+        except (OSError, ValueError):
+            directory = ROOT / 'jobs'
+        return QUrl.fromLocalFile(str(directory))
+
     @Slot(QUrl)
     def chooseOutput(self, url):
         if not url.isLocalFile():
             return
-        try:
-            directory = validate_job_root(url.toLocalFile())
-            default_dir = output_directory().resolve()
-            override = '' if directory.resolve() == default_dir else str(directory)
-            self.setPreparationField('output_directory', override)
-        except (OSError, ValueError) as exc:
-            self._error(exc)
+        value = url.toLocalFile()
+
+        def choose():
+            directory = validate_job_root(value)
+            try:
+                active = output_directory()
+            except ValueError:
+                active = None
+            return '' if directory == active else str(directory)
+
+        self._run_job_root_change(choose, lambda value: self.setPreparationField('output_directory', value))
 
     @Slot()
     def resetPreparationOutput(self):
         if self.state.draft.view.get('output_directory'):
             self.setPreparationField('output_directory', '')
 
+    def _default_output_changed(self, path):
+        if (support := self.loaded_panel('support')) is not None:
+            support.set_output(str(path))
+        self.jobFolderChanged.emit()
+        self.resetPreparationOutput()
+        if not self._exit_when_idle:
+            self.refreshTasks()
+
     def set_default_output_directory(self, url):
         if not url.isLocalFile():
             return
-        try:
-            path = validate_job_root(url.toLocalFile())
+        value = url.toLocalFile()
+
+        def save():
+            path = validate_job_root(value)
             if not path.is_dir():
                 raise ValueError('请选择存在的任务目录。')
-            save_output_directory(path)
-            self._support.set_output(str(path))
-            self.resetPreparationOutput()
-            if not self._exit_when_idle:
-                self.refreshTasks()
+            return save_output_directory(path)
+
+        def finished(path):
+            self._default_output_changed(path)
             self.pushToast(tr('默认工程目录已更新，历史目录仍保留在登记列表中。'), 'success')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
+
+        self._run_job_root_change(save, finished)
 
     @Slot()
     def resetDefaultOutputDirectory(self):
-        try:
-            path = reset_output_directory()
-            self._support.set_output(str(path))
-            self.resetPreparationOutput()
-            if not self._exit_when_idle:
-                self.refreshTasks()
+        def finished(path):
+            self._default_output_changed(path)
             self.pushToast(tr('已恢复默认工程目录；此前自定义目录中的任务仍保留可见。'), 'info')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
+
+        self._run_job_root_change(reset_output_directory, finished)
 
     @Slot(QUrl)
     def registerJobFolder(self, url):
         if not url.isLocalFile():
             return
-        try:
-            info = register_job_folder(url.toLocalFile())
+        value = url.toLocalFile()
+
+        def finished(info):
             if (support := self.loaded_panel('support')) is not None:
                 support.job_roots_changed()
             if not self._exit_when_idle:
@@ -1537,21 +1609,31 @@ class QuickBridge(QObject):
                 self.pushToast(tr('已登记任务目录，已加入任务列表。'), 'success')
             else:
                 self.pushToast(tr('已登记工程目录，发现 {0} 个任务。', info['found']), 'success')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
+
+        self._run_job_root_change(lambda: register_job_folder(value), finished)
 
     @Slot(str)
     def unregisterJobRoot(self, path):
-        try:
+        def remove():
             removed = unregister_job_root(path)
-            if (support := self.loaded_panel('support')) is not None:
-                support.job_roots_changed()
-            if removed and not self._exit_when_idle:
+            return output_directory() if removed else None
+
+        def finished(output):
+            if output is None:
+                return
+            support = self.loaded_panel('support')
+            if support is not None:
+                if support.settings['output_directory'] != str(output):
+                    self._default_output_changed(output)
+                else:
+                    support.job_roots_changed()
+                    if not self._exit_when_idle:
+                        self.refreshTasks()
+            elif not self._exit_when_idle:
                 self.refreshTasks()
-            if removed:
-                self.pushToast(tr('已从登记列表移除（未删除磁盘上的任何文件）。'), 'info')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
+            self.pushToast(tr('已从登记列表移除（未删除磁盘上的任何文件）。'), 'info')
+
+        self._run_job_root_change(remove, finished)
 
     @Slot(str, 'QVariant')
     def setPreparationField(self, name, value):
@@ -1592,7 +1674,7 @@ class QuickBridge(QObject):
             return False
         try:
             preparation.append_preset(self._preparation_preset_library, self.state.draft, name)
-            QTimer.singleShot(0, self._refresh_preparation_presets) if os.environ.get('VWA_TESTING') != '1' else self._refresh_preparation_presets()
+            self._refresh_preparation_presets()
         except Exception as exc:
             self._error(exc)
             return False
@@ -1625,7 +1707,7 @@ class QuickBridge(QObject):
                     **self._legacy_workflow, 'presets': presets, 'preset': selected}
             else:
                 raise ValueError('该预设不可删除。')
-            QTimer.singleShot(0, self._refresh_preparation_presets) if os.environ.get('VWA_TESTING') != '1' else self._refresh_preparation_presets()
+            self._refresh_preparation_presets()
         except Exception as exc:
             self._error(exc)
             return False
@@ -1930,11 +2012,15 @@ class QuickBridge(QObject):
     @Slot(str)
     def setRuntime(self, runtime):
         if not self.workBusy and not self.loading and self.state.set_runtime(runtime):
-            self._runtime_user_selected = True; self.optionsChanged.emit(); self.refresh()
+            self._runtime_user_selected = True
+            self.optionsChanged.emit()
+            self.refresh()
     @Slot(str)
     def setOnnxPrecision(self, precision):
         if not self.workBusy and not self.loading and self.state.set_onnx_precision(precision):
-            self.optionsChanged.emit(); self.refresh()
+            self._precision_user_selected = True
+            self.optionsChanged.emit()
+            self.refresh()
 
     @Slot(str)
     def setDownloadSource(self, source):
@@ -1963,7 +2049,10 @@ class QuickBridge(QObject):
     def refresh(self):
         if self.loading or self.state.active or self._closed:
             return
-        runtime, precision = self.state.runtime, self.state.onnx_precision
+        first_catalog = not self.state.rows
+        runtime = 'auto' if first_catalog and not self._runtime_user_selected else self.state.runtime
+        precision = 'auto' if first_catalog and not self._precision_user_selected else self.state.onnx_precision
+        disk_usage = self.state.route == 'components'
         self._notice = ''
 
         def finish(rows, error):
@@ -1971,21 +2060,32 @@ class QuickBridge(QObject):
                 return
             self._component_catalog_error = error is not None
             if error is None:
-                first_catalog = not self.state.rows
-                self.state.set_catalog(runtime, rows, onnx_precision=precision)
-                preferred = _task_actions.preferred_roformer_runtime(rows, runtime) if first_catalog and not self._runtime_user_selected else None
-                if preferred and self.state.set_runtime(preferred):
-                    self.optionsChanged.emit(); self.refresh(); return
+                health = {row['id']: row.get('health', {}) for row in rows}
+                target_runtime = health.get('roformer', {}).get('target_runtime', self.state.runtime)
+                target_precision = health.get('roformer_onnx', {}).get('target_precision', self.state.onnx_precision)
+                runtime_changed = self.state.set_runtime(target_runtime) if runtime == 'auto' else False
+                precision_changed = self.state.set_onnx_precision(target_precision) if precision == 'auto' else False
+                self.state.set_catalog(self.state.runtime, rows, onnx_precision=self.state.onnx_precision)
+                self._catalog_has_disk_usage = disk_usage
                 missing = self.state.component_plan['missingIds']
                 if first_catalog and missing:
                     self.state.select(missing[0])
+                if runtime_changed or precision_changed:
+                    self.optionsChanged.emit()
             else:
-                self.state.set_catalog(runtime, (), onnx_precision=precision)
+                self.state.set_catalog(self.state.runtime, (), onnx_precision=self.state.onnx_precision)
                 self.state.rows_runtime = None
                 self._error(error)
             self._update_rows()
+            if error is None and not disk_usage and self.state.route == 'components':
+                self.refresh()
 
-        self._catalog.start('component-scan', lambda stop, _send: components.catalog(runtime, check=stop.is_set, onnx_precision=precision), finish)
+        self._catalog.start(
+            'component-scan',
+            lambda stop, _send: components.catalog(runtime, check=stop.is_set, onnx_precision=precision,
+                                                    include_disk_usage=disk_usage),
+            finish,
+        )
 
     @Slot()
     def installSelected(self):
@@ -2096,7 +2196,19 @@ class QuickBridge(QObject):
             if rescan:
                 self.refreshTasks()
 
-        self._read.start('scan', lambda stop, _send: quick_results.scan(stop.is_set), finish)
+        initial = not self.state.task_rows
+
+        def work(stop, send):
+            if initial:
+                send(quick_results.cached_scan())
+            return quick_results.scan(stop.is_set)
+
+        def cached(rows):
+            if rows and not self.state.task_rows:
+                self.state.set_task_rows(rows)
+                self._update_task_list()
+
+        self._read.start('scan', work, finish, cached)
 
     @Slot(str)
     def setTaskQuery(self, query):
@@ -2650,8 +2762,9 @@ class QuickBridge(QObject):
         return self._save_all_and_flush(notify=False)
 
     def _save_all_and_flush(self, *, notify=False):
-        ok = self._preparation_writes.flush()
-        if (support := self.loaded_panel('support')) is not None and not support.flushSettings():
+        deadline = monotonic() + SHUTDOWN_TIMEOUT
+        ok = self._preparation_writes.flush(SHUTDOWN_TIMEOUT)
+        if (support := self.loaded_panel('support')) is not None and not support.flushSettings(max(0, deadline - monotonic())):
             ok = False
         if (tn := self.loaded_panel('tuning')) is not None:
             try:
@@ -2720,26 +2833,33 @@ class QuickBridge(QObject):
         if self._closed:
             return
         self._closed = True
-        self._preparation_writes.close()
-        if (sources := self.loaded_panel('sources')) is not None:
-            sources.close()
+        deadline = monotonic() + SHUTDOWN_TIMEOUT
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()
         self._operation_timer.stop()
-        if (delivery := self.loaded_panel('delivery')) is not None:
-            delivery.close()
-        if (history := self.loaded_panel('history')) is not None:
-            history.close()
+        if (ux := self.loaded_panel('ux')) is not None:
+            ux._reconnect_timer.stop()
+        lanes = self.findChildren(WorkerLane)
+        for lane in lanes:
+            lane.begin_close()
+        self._preparation_writes.begin_close()
+        support = self.loaded_panel('support')
+        if support is not None:
+            support.begin_close()
+        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'delivery', 'history', 'sources'):
+            if (panel := self.loaded_panel(name)) is not None:
+                with QSignalBlocker(panel):
+                    if name == 'mixdown':
+                        panel.begin_close()
+                    elif name == 'chorus':
+                        panel.close(timeout=max(0, deadline - monotonic()))
+                    else:
+                        panel.close()
         self._songs.close()
-        if (support := self.loaded_panel('support')) is not None:
-            support.close()
-        for name in ('video', 'publication'):
-            if (panel := self.loaded_panel(name)) is not None:
-                panel.cancel()
-        for lane in (self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
-                     self._task_work, self._catalog, self._read, self._details):
-            lane.close()
         self._recovery.close()
-        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video', 'publication'):
-            if (panel := self.loaded_panel(name)) is not None:
-                panel.close()
+        wait_for_lanes(lanes, max(0, deadline - monotonic()))
+        if (mixdown := self.loaded_panel('mixdown')) is not None:
+            mixdown.wait_closed(max(0, deadline - monotonic()))
+        self._preparation_writes.wait_closed(max(0, deadline - monotonic()))
+        if support is not None:
+            support.wait_closed(max(0, deadline - monotonic()))

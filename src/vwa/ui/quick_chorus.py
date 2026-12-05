@@ -1,6 +1,7 @@
 """Qt projection of the chorus project and its resident audio transport."""
 from collections import OrderedDict
 from dataclasses import replace
+import logging
 from math import nextafter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +24,8 @@ from vwa.chorus import chorus_viewmodel as _vm
 from vwa.app.common import ROOT
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.ui.quick_work import WorkerLane, prepared_import_identity
+
+_LOG = logging.getLogger(__name__)
 
 
 def _path(value):
@@ -50,8 +53,8 @@ class QuickChorus(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         journal = getattr(parent, 'journal', None)
-        self.worker = WorkerLane(self, 'vwa-chorus', journal=journal)
-        self.monitor_worker = WorkerLane(self, 'vwa-chorus-monitor', journal=journal)
+        self.worker = WorkerLane(self, 'vwa-chorus', needs_scipy=True, journal=journal)
+        self.monitor_worker = WorkerLane(self, 'vwa-chorus-monitor', needs_scipy=True, journal=journal)
         self.worker.activityChanged.connect(self.activityChanged)
         self.worker.changed.connect(self.changed)
         self.monitor_worker.activityChanged.connect(self.activityChanged)
@@ -1233,7 +1236,20 @@ class QuickChorus(QObject):
             self._say(error, error=True)
             return
 
+        candidate = next((row for row in self._prep_scores if Path(row['path']) == path), None)
+
         def work(stop, _send):
+            if candidate is not None:
+                from vwa.app.vwa_io import cached_file_hash
+                from vwa.state import task_contract
+
+                artifact_id = candidate['artifactId']
+                rows = task_contract.inspect(candidate['jobId'], verify=False, check=stop.is_set,
+                                             artifact_ids=(artifact_id,))
+                current = next((row for row in rows if row['id'] == artifact_id), {})
+                if (current.get('state') != 'unchecked' or Path(current.get('path', '')) != path
+                        or cached_file_hash(path, check=stop.is_set) != current.get('sha256')):
+                    raise ValueError('准备任务谱轨已更改，请刷新列表后重试。')
             score = Score.read(path, source_kind=source_kind or 'preparation_draft', source_label=label or path.name)
             _check(stop)
             return score
@@ -2850,7 +2866,7 @@ class QuickChorus(QObject):
             self._intent = False
             self.changed.emit()
 
-    def _stop_session(self):
+    def _stop_session(self, *, timeout=None):
         self._timer.stop()
         session, self._session = self._session, None
         self._intent = False
@@ -2858,9 +2874,12 @@ class QuickChorus(QObject):
         self._session_geometry = self._current_key = None
         self._active_variant = ''
         if session:
-            session.close()
+            if timeout is None:
+                session.close()
+            else:
+                session.close(timeout=timeout)
 
-    def close(self):
+    def close(self, timeout=2.5):
         if self._closed:
             return
         self._closed = True
@@ -2869,6 +2888,10 @@ class QuickChorus(QObject):
         self._viewport_settle.stop()
         self.worker.close()
         self.monitor_worker.close()
-        self._stop_session()
+        try:
+            self._stop_session(timeout=timeout)
+        except RuntimeError as error:
+            _LOG.debug('Chorus audio is still closing: %s', error)
+            return
         if self._scratch:
             safe_rmtree(self._scratch.name)

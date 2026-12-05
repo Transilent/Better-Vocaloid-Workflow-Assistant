@@ -164,7 +164,7 @@ def _status_for_precision(precision: str, root=None) -> dict:
         return _not_ready_status()
 
 
-def status(root=None, precision: str | None = None) -> dict:
+def status(root=None, precision: str | None = None, *, recommended_precision=None) -> dict:
     root = COMPONENT if root is None else root
     if precision is not None:
         return _status_for_precision(normalize_precision(precision), root)
@@ -173,7 +173,7 @@ def status(root=None, precision: str | None = None) -> dict:
     states = {prec: ('ready' if per_prec[prec]['ready'] else 'missing') for prec in PRECISIONS}
     if installed:
         from vwa.app import gpu_backend
-        rec = gpu_backend.recommend_roformer_onnx()['recommended_precision']
+        rec = recommended_precision or gpu_backend.recommend_roformer_onnx()['recommended_precision']
         preferred = rec if rec in installed else installed[0]
         return {**per_prec[preferred], 'installed_precisions': installed, 'precisions': states}
     return {**_not_ready_status(), 'installed_precisions': [], 'precisions': states}

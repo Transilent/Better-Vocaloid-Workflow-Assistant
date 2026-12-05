@@ -1,15 +1,43 @@
 """A cancellable worker lane that delivers only the latest progress to Qt."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError, wait
 from dataclasses import dataclass
+import logging
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, current_thread, main_thread
 from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from vwa.app.operation_diagnostics import bind, clock_text, describe, failure_fields, meter, phase, unbind
 from vwa.app.i18n import tr
+
+SHUTDOWN_TIMEOUT = 2.5
+_LOG = logging.getLogger(__name__)
+_scipy_checked = False
+
+
+def ensure_scipy_loaded():
+    """Load SciPy's native dependencies before a DSP thread can reach them."""
+    global _scipy_checked
+    if _scipy_checked:
+        return
+    if current_thread() is not main_thread():
+        raise RuntimeError('SciPy must be initialized on the main thread')
+    try:
+        import scipy.signal  # noqa: F401
+    except ImportError:
+        _LOG.debug('SciPy is unavailable', exc_info=True)
+    _scipy_checked = True
+
+
+def wait_for_lanes(lanes, timeout=SHUTDOWN_TIMEOUT):
+    lanes = tuple(lanes)
+    futures = [future for lane in lanes if (future := lane.closing_future) is not None and not future.done()]
+    if futures:
+        wait(futures, timeout=max(0, timeout))
+    for lane in lanes:
+        lane.wait_closed(0)
 
 
 def prepared_import_identity(plan):
@@ -38,14 +66,22 @@ class DeferredPreferenceWrites:
         self._timer.timeout.connect(self._write)
         self._pending = {}
         self._in_flight = None
+        self._closing = None
+        self._closed = False
 
     def schedule(self, changes):
+        if self._closed:
+            return
         self._pending.update(changes)
         self._timer.start()
 
-    def _collect(self):
+    def _collect(self, timeout=None):
         if self._in_flight is not None:
             future, changes = self._in_flight
+            if timeout is not None and not future.done():
+                wait((future,), timeout=max(0, timeout))
+                if not future.done():
+                    return False
             self._in_flight = None
             try:
                 future.result()
@@ -69,15 +105,55 @@ class DeferredPreferenceWrites:
             if self._in_flight is not None:
                 self._timer.start()
 
-    def flush(self):
+    def flush(self, timeout=None):
         self._timer.stop()
-        self._collect()
+        deadline = monotonic() + timeout if timeout is not None else None
+        if not self._collect(timeout) and self._in_flight is not None:
+            self._timer.start()
+            return False
         self._submit()
-        return self._collect()
+        ok = self._collect(deadline - monotonic() if deadline is not None else None)
+        if self._in_flight is not None:
+            self._timer.start()
+        return ok
 
-    def close(self):
-        self.flush()
-        self._executor.shutdown()
+    def begin_close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._timer.stop()
+        previous, self._in_flight = self._in_flight, None
+        pending, self._pending = self._pending, {}
+
+        def finish():
+            changes = pending
+            if previous is not None:
+                future, attempted = previous
+                try:
+                    future.result()
+                except (OSError, ValueError, TypeError):
+                    changes = {**attempted, **pending}
+            if changes:
+                self._save(changes)
+
+        if previous is not None or pending:
+            self._closing = self._executor.submit(finish)
+        self._executor.shutdown(wait=False)
+
+    def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
+        if self._closing is not None:
+            try:
+                self._closing.result(timeout=max(0, timeout))
+            except TimeoutError:
+                _LOG.warning('Preference writes are still in progress during shutdown')
+            except (OSError, ValueError, TypeError):
+                _LOG.warning('Could not persist preferences during shutdown', exc_info=True)
+            finally:
+                self._closing = None
+
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        self.begin_close()
+        self.wait_closed(timeout)
 
 
 @dataclass
@@ -132,12 +208,13 @@ class WorkerLane(QObject):
     changed = Signal()
     activityChanged = Signal()
 
-    def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=42):
+    def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=42, needs_scipy=False):
         super().__init__(parent)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
         self._lock = Lock()
         self._job = None
         self._closed = False
+        self._needs_scipy = needs_scipy
         self.completing_failure = False
         self._journal = journal
         self._namespace = namespace
@@ -148,6 +225,10 @@ class WorkerLane(QObject):
     @property
     def kind(self):
         return self._job.kind if self._job is not None else ''
+
+    @property
+    def is_closed(self):
+        return self._closed
 
     @property
     def activity(self):
@@ -165,6 +246,8 @@ class WorkerLane(QObject):
     def start(self, kind, work, finish, progress=None, *, label='', route='', facts=None, outcome=None, supports_pause=False):
         if self._closed or self._job is not None:
             return False
+        if self._needs_scipy or kind == 'preparation':
+            ensure_scipy_loaded()
         observed_kind = self._namespace + kind
         stamp = monotonic()
         operation = {'id': uuid4().hex[:12], 'kind': observed_kind,
@@ -249,7 +332,7 @@ class WorkerLane(QObject):
 
     def _tick(self):
         job = self._job
-        if job is None:
+        if self._closed or job is None:
             return
         finished = job.future.done()
         with self._lock:
@@ -293,14 +376,28 @@ class WorkerLane(QObject):
             self.changed.emit()
             self.activityChanged.emit()
 
-    def close(self):
+    def begin_close(self):
         if self._closed:
             return
         self._closed = True
         self._timer.stop()
-        self.cancel()
-        job = self._job
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        if self._job is not None:
+            self._job.stop.set()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    @property
+    def closing_future(self):
+        return self._job.future if self._closed and self._job is not None else None
+
+    def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
+        job = self._job if self._closed else None
         if job is not None:
+            if not job.future.done() and timeout > 0:
+                wait((job.future,), timeout=timeout)
             self._record_end(job, 'interrupted')
-        self._job = None
+            self._job = None
+
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        if not self._closed:
+            self.begin_close()
+            self.wait_closed(timeout)

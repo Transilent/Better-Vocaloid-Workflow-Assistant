@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from time import monotonic
 import unittest
 
 from PySide6.QtCore import QCoreApplication, QEvent, QUrl
@@ -15,8 +16,9 @@ from vwa.tuning.tuning_timeline import split_batch_lyrics
 from vwa.ui.quick_app import create_workspace
 
 
-def wait(check):
-    for _ in range(200):
+def wait(check, timeout=30):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
         if check():
             return True
         QTest.qWait(50)
@@ -42,7 +44,7 @@ class TuningLyricPanelTests(unittest.TestCase):
                 bridge.navigate('tuning', skip_song_apply=True)
                 panel = bridge.tuning
                 panel.chooseProject(QUrl.fromLocalFile(str(test_source)))
-                self.assertTrue(wait(lambda: panel.project is not None and not panel.worker.kind))
+                self.assertTrue(wait(lambda: panel.project is not None and not panel.worker.kind), panel.message)
                 by_key = {note['id']: note for note in panel.project.notes.values()}
                 track = sorted((n for n in by_key.values() if n['trackId'] == panel._active),
                                key=lambda n: n['start'])

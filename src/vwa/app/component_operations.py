@@ -17,7 +17,7 @@ from stat import S_ISDIR, S_ISREG
 
 from vwa import APP_ROOT as ROOT
 from vwa.app.vwa_io import file_hash
-from vwa.app.vwa_paths import dependency_manifest
+from vwa.app.vwa_paths import dependency_manifest, is_link_reparse, native_path, relative_file_stat, resolved_root
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
 from vwa.preparation import download_sources
@@ -235,31 +235,28 @@ def _builtin_row(check=None):
 
 
 def _manifest_items(selectors, check=None):
-    for item in dependency_manifest().get('entries', ()):
-        if check is not None and check():
-            raise InterruptedError('已取消组件检查。')
-        name = item['file']
-        if name in selectors or any(key.endswith('/') and name.startswith(key) for key in selectors):
-            yield item
+    by_path, _, _ = dependency_profiles.manifest_index(dependency_manifest)
+    seen = set()
+    for key in selectors:
+        for item in by_path.get(key, ()):
+            if check is not None and check():
+                raise InterruptedError('已取消组件检查。')
+            if item['file'] not in seen:
+                seen.add(item['file'])
+                yield item
 
 
 def _local_path(relative):
-    path = ROOT / relative
-    if not path.resolve().is_relative_to(ROOT.resolve()):
-        raise ValueError('组件路径超出安装目录。')
-    return path
+    path = Path(relative)
+    if path.is_absolute():
+        if not path.is_relative_to(ROOT):
+            raise ValueError('组件路径超出安装目录。')
+        path = path.relative_to(ROOT)
+    return relative_file_stat(resolved_root(ROOT), path, set())[0]
 
 
 def _path_fields(folder):
     return {'install_path': str(folder), 'can_open': folder.is_dir()}
-
-
-def _file_size(path):
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        return None
-    return stat.st_size if S_ISREG(stat.st_mode) else None
 
 
 def _core_report(component_id, check=None, progress=None):
@@ -275,14 +272,15 @@ def _core_report(component_id, check=None, progress=None):
     folder = _local_path(selectors[0]) if len(selectors) == 1 and selectors[0].endswith('/') else None
     missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
+    root, verified_dirs = resolved_root(ROOT), set()
     issues = []
     for index, item in enumerate(items, 1):
         if check is not None and check():
             raise InterruptedError('已取消组件检查。')
         name = item['file']
         try:
-            path = None if missing_folder else _local_path(name)
-            size = _file_size(path) if path is not None else None
+            path, info = (None, None) if missing_folder else relative_file_stat(root, name, verified_dirs)
+            size = info.st_size if info is not None and S_ISREG(info.st_mode) else None
             installed += size or 0
             if size is None:
                 reason = '文件缺失'
@@ -475,25 +473,35 @@ def _core_row(component_id, check=None, *, include_download=True):
 
 def _directory_bytes(folder, check):
     total = 0
-    for directory, dirs, files in os.walk(folder, followlinks=False):
-        if check is not None and check():
-            raise InterruptedError('已取消组件检查。')
-        base = Path(directory)
-        dirs[:] = [name for name in dirs if not (base / name).is_symlink() and not (base / name).is_junction()]
-        for name in files:
-            path = base / name
-            if not path.is_symlink():
-                total += _file_size(path) or 0
+    pending = [native_path(folder)]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if check is not None and check():
+                    raise InterruptedError('已取消组件检查。')
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_link_reparse(info, entry.path):
+                    continue
+                if S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif S_ISREG(info.st_mode):
+                    total += info.st_size
     return total
 
 
-def _optional_storage(row, root, check):
+def _optional_storage(row, root, check, *, include_disk_usage):
     component_id = row['id']
     if component_id == 'chinese':
         items = list(_manifest_items((_QWEN_DIR,), check))
         folder = _local_path(_QWEN_DIR)
-        size = sum(_file_size(_local_path(item['file'])) or 0 for item in items)
-        removable = any(_local_path(item['file']).is_file() for item in items)
+        base, verified = resolved_root(ROOT), set()
+        stats = [relative_file_stat(base, item['file'], verified)[1] for item in items]
+        files = [info for info in stats if info is not None and S_ISREG(info.st_mode)]
+        size = sum(info.st_size for info in files)
+        removable = bool(files)
         names = [folder.name, *(Path(item['file']).name for item in items)]
     else:
         names = [component_id, row['search_files']]
@@ -508,8 +516,10 @@ def _optional_storage(row, root, check):
         else:
             folder, versions = root / 'current', ('current',)
         removable = folder.is_dir() and not folder.is_symlink() and not folder.is_junction()
-        size = sum(_directory_bytes(path, check) for name in versions if (path := root / name).is_dir()
-                   and not path.is_symlink() and not path.is_junction())
+        size = row['installed_bytes']
+        if include_disk_usage:
+            size = sum(_directory_bytes(path, check) for name in versions if (path := root / name).is_dir()
+                       and not path.is_symlink() and not path.is_junction())
     return {**_path_fields(folder), 'can_remove': removable and component_id not in CORE_COMPONENT_IDS, 'disk_bytes': size, 'search_files': ' '.join(names)}
 
 
@@ -535,6 +545,11 @@ def _roformer_row(runtime):
     try:
         state = optional_components.status()
         spec = optional_components.manifest()
+        if runtime == 'auto':
+            installed = state.get('installed_runtimes')
+            if installed is None:
+                installed = [state.get('runtime')] if state.get('ready') else []
+            runtime = 'cuda' if 'cuda' in installed else 'cpu'
         items = _roformer_manifest_items(spec, runtime)
         download = sum(item['bytes'] for item in items)
         install_sizes = spec.get('install_bytes')
@@ -546,7 +561,7 @@ def _roformer_row(runtime):
 
     ready = bool(state.get('ready'))
     installed_runtimes = state.get('installed_runtimes')
-    if isinstance(installed_runtimes, list):
+    if isinstance(installed_runtimes, (list, tuple)):
         installed_runtimes = [rt for rt in ('cuda', 'cpu') if rt in installed_runtimes]
     else:
         rt_single = state.get('runtime') if state.get('runtime') in ('cpu', 'cuda') else None
@@ -739,10 +754,11 @@ def _roformer_onnx_row(precision=None):
     model = 'roformer_onnx'
     try:
         recommendation = gpu_backend.recommend_roformer_onnx()
+        recommended = recommendation['recommended_precision']
+        state = roformer_onnx_component.status(recommended_precision=recommended)
         target_prec = roformer_onnx_component.normalize_precision(
-            precision or recommendation['recommended_precision']
+            (state.get('precision') or recommended) if precision in (None, 'auto') else precision
         )
-        state = roformer_onnx_component.status()
         spec = roformer_onnx_component.manifest()
         items = roformer_onnx_component.manifest_items(spec, target_prec)
         download = sum(item['bytes'] for item in items)
@@ -855,9 +871,10 @@ def preparation_catalog(core_ids, *, alternate=None, check=None):
     return rows
 
 
-def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
-    """Return the stable component rows for the selected RoFormer runtime and ONNX precision."""
-    runtime = _runtime(runtime)
+def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usage=False) -> list[dict]:
+    """Return readiness rows, with optional on-disk totals for component management."""
+    if runtime != 'auto':
+        runtime = _runtime(runtime)
     rows = []
     readers = (
         lambda: _core_row('builtin', check),
@@ -883,7 +900,7 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
                 row['can_use'] = _builtin_row(check)['can_use']
         if root is not None:
             try:
-                row.update(_optional_storage(row, root, check))
+                row.update(_optional_storage(row, root, check, include_disk_usage=include_disk_usage))
             except InterruptedError:
                 raise
             except (OSError, ValueError):
