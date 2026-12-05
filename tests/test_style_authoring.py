@@ -152,6 +152,16 @@ class PreparedStyleTests(unittest.TestCase):
                 self.assertEqual(len(first['evidence'][row['channel']]), 9)
             json.dumps(first, allow_nan=False)
 
+    def test_sparse_world_frames_still_allow_a_prepared_style_snapshot(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            source, audio, _project, pitch, frames = prepared_reference(Path(tmp))
+            frames[:, 6] = 0
+            with patch.object(vocal_analyzer, 'cached_rmvpe_pitch', return_value=pitch), patch.object(
+                    vocal_timbre, 'feature_frames', return_value=(frames, {'f0_source': 'rmvpe'})):
+                profile = authoring.extract_prepared_style(source, audio)
+            self.assertEqual(profile['status'], 'ready')
+            self.assertEqual(profile['channels'], ['pitch', 'loudness'])
+
     def test_mixed_wet_vocal_and_unavailable_world(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             source, audio, _, pitch, _ = prepared_reference(Path(tmp), wet=True)

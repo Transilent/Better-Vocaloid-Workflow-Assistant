@@ -158,11 +158,13 @@ class QuickTuning(QObject):
         self._studio_expression = {}
         self._expression_gestures = []
         self._studio_reference = ''
+        self._studio_panel_mode = 'style'
+        self._parked_studio_references = {}
         self._prepared_reference = {}
         self._prepared_style = {'available': False}
         self._unbound_prepared_references = set()
         self._reference_points = []
-        self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
+        self._studio_amounts = self._studio_amount_defaults()
         self._muted_regions = set()
         self._studio_notice = ''
         self._external_changed = False
@@ -595,6 +597,47 @@ class QuickTuning(QObject):
     def studioReference(self):
         return self._studio_reference
 
+    studioPanelModeChanged = Signal()
+
+    @Property(str, notify=studioPanelModeChanged)
+    def studioPanelMode(self):
+        return self._studio_panel_mode
+
+    @Slot(str)
+    def setStudioPanelMode(self, mode):
+        if mode in ('reference', 'style') and mode != self._studio_panel_mode:
+            self._studio_panel_mode = mode
+            self.studioPanelModeChanged.emit()
+
+    @Property(bool, notify=changed)
+    def studioReferenceFromPreparation(self):
+        return any(row['path'] == self._studio_reference
+                   for row in self._prepared_reference.get('sources', {}).values())
+
+    @Property(bool, notify=changed)
+    def studioPreparedReferenceRetained(self):
+        applied = self._prepared_reference.get('applied', {})
+        return (self.studioModeKey != 'reference'
+                and any(applied.get(index) for index in self._studio_indices()))
+
+    @Property(bool, notify=changed)
+    def studioHasPreparedLead(self):
+        return self._prepared_lead() is not None
+
+    def _prepared_lead(self):
+        return next((row for row in self._prepared_reference.get('sources', {}).values()
+                     if row['voice'] in ('lead', 'vocals')), None)
+
+    @Slot()
+    def useStudioPreparedLead(self):
+        if row := self._prepared_lead():
+            self.setStudioReference(QUrl.fromLocalFile(row['path']))
+
+    @Slot('QVariantList', result=bool)
+    def canDropStudioReference(self, urls):
+        return (len(urls) == 1 and (url := QUrl(urls[0])).isLocalFile()
+                and Path(url.toLocalFile()).suffix.casefold() in ('.wav', '.mp3', '.flac'))
+
     @Property(str, notify=changed)
     def studioNotice(self):
         return self._studio_notice
@@ -634,6 +677,14 @@ class QuickTuning(QObject):
     def studioAmounts(self):
         return {**self._studio_amounts, 'strength': self._options['style_strength']}
 
+    @Property('QVariantMap', notify=changed)
+    def studioReferenceDefaults(self):
+        return self._studio_amount_defaults()
+
+    def _studio_amount_defaults(self):
+        return {'loudness': self._prepared_reference.get('strength', .6),
+                'tension': 1., 'breathiness': 1., 'voicing': 1.}
+
     @Property('QVariantList', notify=catalogChanged)
     def studioStyles(self):
         return [{'id': key, 'label': row['name']} for key, row in self._presets.items()
@@ -650,22 +701,52 @@ class QuickTuning(QObject):
         if not self.project or self._editing_blocked:
             return False
         if identity in style_catalog.VISIBLE_STYLES:
+            self.setExpressionMode('preserve')
             self._set_options({'expression_mode': 'preserve', 'performance_style': identity,
                                'style_pitch': style_catalog.style_pitch_default(identity),
                                'style_detail': None, 'style_recipe': None})
+            self.setStudioPanelMode('style')
             return True
         try:
             row = self._presets[identity]
             saved = self._library.get_snapshot(row['id'], row['version'])
             recipe = freeze_recipe(saved['raw'])
+            self.setExpressionMode('preserve')
             self._set_options({'expression_mode': 'preserve', 'reference_sources': [],
                                'reference_calibration': None, 'retained_sources': [], 'retained_project': None})
             self.use_workshop_style(recipe)
+            self.setStudioPanelMode('style')
         except (KeyError, OSError, ValueError):
             self._studio_notice = tr('没有找到这套唱腔风格，请从风格库重新选择。')
             self.changed.emit()
             return False
         return True
+
+    @Slot(str, float)
+    def setStudioReferenceAmount(self, channel, amount):
+        control = 'dynamics' if channel == 'loudness' else channel
+        if (self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1
+                or control not in self.studioReferenceControls or not self._studio_reference):
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        if not self._options['reference_' + control]:
+            self._set_options({'reference_' + control: True})
+        self.setStudioAmount(channel, amount)
+
+    @Slot()
+    def resetStudioReferenceAmounts(self):
+        if self._editing_blocked or not self._studio_reference or self._studio_reference_reason():
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options(self._reference_defaults(studio=True))
+        self._studio_amounts.update(self._studio_amount_defaults())
+        self._dirty_draft()
+
+    @Slot()
+    def clearStudioReferenceEffect(self):
+        self.setExpressionMode('preserve')
 
     @Slot(str, float)
     def setStudioAmount(self, channel, amount):
@@ -716,6 +797,7 @@ class QuickTuning(QObject):
         if self._editing_blocked or mode not in ('preserve', 'style', 'reference'):
             return
         self._studio_notice = ''
+        self.setStudioPanelMode(mode)
         if mode == 'reference':
             if reason := self._studio_reference_reason():
                 self._studio_notice = tr(reason)
@@ -748,11 +830,17 @@ class QuickTuning(QObject):
             self.changed.emit()
             return
         if path:
-            self._bind_studio_reference(path)
+            self.setStudioPanelMode('reference')
+            self._bind_studio_reference(str(Path(path)))
         else:
-            if self.project and self._active in self.project.tracks:
-                self._unbound_prepared_references.add(self.project.tracks[self._active]['index'])
             self.setExpressionMode('preserve')
+            if self.project and self._active in self.project.tracks:
+                index = self.project.tracks[self._active]['index']
+                self._unbound_prepared_references.add(index)
+                if self._prepared_reference:
+                    self._parked_studio_references.pop(index, None)
+            if not self._prepared_reference:
+                self._parked_studio_references.clear()
             self._studio_notice = ''
         self._refresh_studio_reference()
         self.changed.emit()
@@ -761,12 +849,13 @@ class QuickTuning(QObject):
         prepared = self._prepared_reference.get('tier') == 'full_reference'
         controls = set(self.project.reference_controls(self._studio_indices())) if self.project else set()
         return {key: key.removeprefix('reference_') in controls
-                and (prepared or key == 'reference_dynamics' or (studio and key != 'reference_voicing'))
+                and (prepared or studio or key == 'reference_dynamics')
                 for key in _REFERENCE_FLAGS}
 
     def _reference_bindings(self):
         bindings = {index: row for index, row in self._prepared_reference.get('sources', {}).items()
                     if index not in self._unbound_prepared_references}
+        bindings.update(self._parked_studio_references)
         bindings.update({row['track_index']: row for row in self._options['reference_sources']})
         return bindings
 
@@ -1463,7 +1552,7 @@ class QuickTuning(QObject):
         self._confirmed = bool(payload and payload['confirmed'])
         self._regions = deepcopy(payload['regions']) if payload else []
         studio = payload.get('studio', {}) if payload else {}
-        self._studio_amounts = {'loudness': self._options['dynamics_strength'], 'tension': 1., 'breathiness': 1.,
+        self._studio_amounts = {**self._studio_amount_defaults(), 'loudness': self._options['dynamics_strength'],
                                 **studio.get('amounts', {})}
         self._muted_regions = set(studio.get('muted_regions', ()))
         self._expression_gestures = deepcopy(studio.get('expression_gestures', []))
@@ -1603,6 +1692,7 @@ class QuickTuning(QObject):
         self._adopt_draft(stored)
         self._draft_review = review
         self._prepared_reference = handoff or {}
+        self._parked_studio_references.clear()
         self._prepared_style = prepared_style_view(job, style_profile)
         self.preparedStyleProfileChanged.emit()
         self._unbound_prepared_references.clear()
@@ -1626,6 +1716,7 @@ class QuickTuning(QObject):
             self._options['track_indices'] = previous['track_indices'] or None
         self._select_saved_tracks()
         self._refresh_studio_reference()
+        self.setStudioPanelMode('reference' if self._studio_reference or self.studioModeKey == 'reference' else 'style')
         self._left, self._span = _session_store.initial_viewport(project, self._active)
         self._start = self._end = project.minimum
         self._query, self._matches = '', []
@@ -1743,6 +1834,8 @@ class QuickTuning(QObject):
             self.session, self.candidate = None, None
             self._display_source = self._saved_copy = ''
             self._prepared_reference, self._studio_reference, self._reference_points = {}, '', []
+            self._parked_studio_references.clear()
+            self.setStudioPanelMode('style')
             self._prepared_style = {'available': False}
             self.preparedStyleProfileChanged.emit()
             self._unbound_prepared_references.clear()
@@ -2021,6 +2114,11 @@ class QuickTuning(QObject):
             self._error(ValueError(reason))
             return
         if mode in _SOURCES and mode != self._options['expression_mode']:
+            if (self._studio_active and mode == 'preserve' and self.studioModeKey == 'reference'
+                    and not self._editing_blocked):
+                prepared = self._prepared_reference.get('sources', {})
+                self._parked_studio_references = {row['track_index']: row for row in self._options['reference_sources']
+                                                  if row != prepared.get(row['track_index'])}
             self._set_options({'expression_mode': mode,
                                'reference_sources': list(self._reference_bindings().values()) if mode == 'reference' else [],
                                'retained_sources': [], 'reference_calibration': None, 'retained_project': None,

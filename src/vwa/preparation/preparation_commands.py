@@ -390,6 +390,10 @@ def restore_draft_settings(draft):
         return draft
     try:
         options = {key: deepcopy(saved[key]) for key in (*_PERSIST_OPTION_KEYS, 'target') if key in saved}
+        # Pre-tier ui-state files persisted legacy export_pitch=False before the
+        # 3-tier selector defaulted to 'pitch_only'; migrate unless tier was explicitly saved.
+        if 'expression_tier' not in options and not any(options.get(key) for key in workflow.REFERENCE_FLAGS):
+            options.pop('export_pitch', None)
         target = options.get('target', 'midi')
         if target not in ('separation', 'midi', 'subtitles'):
             raise ValueError('保存的准备步骤无效。')

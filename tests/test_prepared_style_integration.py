@@ -144,7 +144,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
         self.fail('Timed out waiting for the Quick workspace')
 
     def test_pages_save_jump_mix_and_apply(self):
-        from PySide6.QtCore import QObject, QMetaObject, QtMsgType, qInstallMessageHandler
+        from PySide6.QtCore import QObject, QMetaObject, QtMsgType, QUrl, qInstallMessageHandler
         from PySide6.QtTest import QTest
         from test_delivery_history_presentation import visual_items
         from vwa.app.operation_diagnostics import journal_for
@@ -187,7 +187,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                             for node in window.findChildren(QObject, name):
                                 if not visible or node.property('visible'):
                                     return node
-                            if name.startswith(('styleFeature_', 'styleRefinePreparedSpan')):
+                            if name.startswith(('styleFeature_', 'styleRefinePreparedSpan', 'styleSourceWeight_')):
                                 workshop = window.findChild(QObject, 'styleWorkshop')
                                 return next((node for node in visual_items(workshop, name)
                                              if not visible or node.property('visible')), None)
@@ -198,23 +198,31 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         bridge.navigate('results', skip_song_apply=True)
                         bridge.focus_song_task(str(job))
                         self.wait(lambda: bridge.taskStyleProfile['available'])
-                        click('resultsPreparedStyle')
+                        bridge.inspectTaskProgress(str(job))
+                        self.wait(lambda: bridge.route == 'processing' and not bridge.workBusy)
+                        self.assertTrue(item('preparationStyleHint', visible=True))
+                        self.assertEqual(bridge.preparationTask['styleProfile']['recipeId'], profile['recipe']['id'])
+                        click('preparationSaveStyle')
                         self.wait(lambda: item('preparedStyleName', visible=True))
-                        results_dialog = item('preparedStyleDialog')
-                        self.assertEqual(item('preparedStyleName').property('text'), profile['suggested_name'])
-                        self.assertTrue(item('preparedStyleTags').property('text'))
+                        save_dialog = self.wait(lambda: next(
+                            (node for node in window.findChildren(QObject, 'preparedStyleDialog')
+                             if node.property('opened')), None,
+                        ))
+                        self.assertEqual(item('preparedStyleName', visible=True).property('text'), profile['suggested_name'])
+                        self.assertTrue(item('preparedStyleTags', visible=True).property('text'))
                         self.assertTrue(bridge.taskStyleProfile['qualityNote'])
                         self.assertEqual(set(CHANNELS) - bridge.taskStyleProfile['summary'].keys(), set())
-                        item('preparedStyleName').setProperty('text', '  ')
+                        item('preparedStyleName', visible=True).setProperty('text', '  ')
                         click('preparedStyleSave')
                         self.assertFalse(bridge.preparedStyleAction)
-                        item('preparedStyleName').setProperty('text', 'Collected vocal')
-                        item('preparedStyleTags').setProperty('text', 'Favorite，Lead')
+                        item('preparedStyleName', visible=True).setProperty('text', 'Collected vocal')
+                        item('preparedStyleTags', visible=True).setProperty('text', 'Favorite，Lead')
                         click('preparedStyleSave')
                         self.wait(lambda: bridge.preparedStyleAction and not bridge.preparedStyleAction['busy'])
                         self.assertTrue(bridge.preparedStyleAction['ok'], bridge.preparedStyleAction)
                         self.assertTrue(bridge.taskStyleProfile['saved'])
-                        self.wait(lambda: not results_dialog.property('opened'))
+                        self.assertTrue(bridge.preparationStyleProfile['saved'])
+                        self.wait(lambda: not save_dialog.property('opened'))
                         board = bridge.tuning.styleBoard
                         self.assertEqual(board.library.root.resolve(), scratch / 'user-presets')
                         identity = profile['recipe']['id']
@@ -226,6 +234,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.assertTrue(any(row['id'] == identity for row in board.boardLibrary))
                         self.assertTrue(any(row['id'] == identity + '@1.0.0' for row in bridge.tuning.studioStyles))
                         apply_to_different_svp(scratch, project, saved['raw'], CHANNELS)
+                        bridge.navigate('results', skip_song_apply=True)
                         click('resultsPreparedStyle')
                         click('preparedStyleWorkshop')
                         self.wait(lambda: bridge.tuningTab == 1 and item('styleWorkshop'))
@@ -236,8 +245,12 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.assertEqual(source['prepared']['span'], profile['span'])
                         self.assertEqual(source['prepared']['audio'], str(job / profile['audio_path']))
                         self.assertEqual(source['prepared']['cache'], str(job / 'temp/reference-features'))
+                        self.assertFalse(item('styleAdvancedDetails').property('expanded'))
+                        self.assertFalse(item('styleSourceWeight_0').property('visible'))
+                        self.assertTrue(item('styleBlendAnotherReference', visible=True))
+                        for feature in ('onset', 'connection', 'vibrato', 'release', *CHANNELS[1:]):
+                            self.assertTrue(item('styleFeature_' + feature, visible=True), feature)
                         for channel in CHANNELS[2:]:
-                            self.assertTrue(item('styleFeature_' + channel).property('visible'))
                             self.assertTrue(board.board['timbrePreview'][channel])
                         click('styleRefinePreparedSpan')
                         self.wait(lambda: item('styleAudioRangeDialog').property('opened'))
@@ -245,6 +258,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         click('styleConfirmAudioSpan')
                         self.wait(lambda: not board.worker.kind and board._board_sources[0]['prepared']['span'][1] == 8.3)
                         board.addBoardTemplate(board.boardTemplates[0]['id'])
+                        self.wait(lambda: item('styleSourceWeight_0', visible=True) and item('styleSourceWeight_1', visible=True))
                         self.assertTrue(all(board.board['learnedCurves'][channel] for channel in CHANNELS))
                         board.editBoardText('name', 'Workshop mix')
                         click('styleSaveOnly')
@@ -259,6 +273,20 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.wait(lambda: item('preparedStyleName', visible=True))
                         self.assertTrue(bridge.tuning.preparedStyleProfile['saved'])
                         self.assertEqual(quick_results.detail(job)['styleProfile']['channels'], report['style_profile']['channels'])
+
+                        for dialog in window.findChildren(QObject, 'preparedStyleDialog'):
+                            if dialog.property('opened'):
+                                QMetaObject.invokeMethod(dialog, 'close')
+                        external = scratch / 'external.svp'
+                        shutil.copyfile(job / profile['project_path'], external)
+                        bridge.tuning.chooseProject(QUrl.fromLocalFile(str(external)))
+                        self.wait(lambda: bridge.tuning.view['source'] == str(external) and not bridge.tuning.worker.kind)
+                        board.newBoardStyle()
+                        bridge.tuning.setStudioReference(QUrl.fromLocalFile(str(job / profile['audio_path'])))
+                        click('tuningPreparedStyle')
+                        self.wait(lambda: bridge.tuningTab == 1 and bool(board.board['sources']) and not board.worker.kind)
+                        self.assertEqual(board._board_sources[0]['recording']['project'], str(external))
+                        self.assertTrue(item('styleRefinePreparedSpan', visible=True))
                     finally:
                         for dialog in window.findChildren(QObject, 'preparedStyleDialog'):
                             QMetaObject.invokeMethod(dialog, 'close')

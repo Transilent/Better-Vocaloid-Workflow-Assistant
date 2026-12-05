@@ -177,7 +177,9 @@ def prepared_reference_handoff(job, source, indices=()):
     if not job:
         return {}
     job, source = Path(job).resolve(), Path(source).resolve()
-    if source.parent != job / 'exports' or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES:
+    clean_source = source.parent == job / 'exports/base'
+    if (source.parent not in (job / 'exports', job / 'exports/base')
+            or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES):
         return {}
     report = _object(job / 'exports/report.json') or {}
     metadata = report.get('reference_handoff')
@@ -235,8 +237,8 @@ def prepared_reference_handoff(job, source, indices=()):
     if type(strength) not in (int, float) or not 0 <= strength <= 1:
         strength = .6
     return {'sources': sources, 'cache': cache if cache.is_relative_to(job) else None,
-            'strength': strength, 'tier': metadata.get('expression_tier'),
-            'base': base, 'applied': applied if source.suffix == '.svp' else {},
+            'strength': strength, 'tier': 'notes_only' if clean_source else metadata.get('expression_tier'),
+            'base': base, 'applied': applied if source.suffix == '.svp' and not clean_source else {},
             'source_sha256': receipt.get('sha256')}
 
 
@@ -847,7 +849,7 @@ def studio_blend_amounts(options, amounts):
     if options and options.get('expression_mode') == 'reference':
         # The reference mapper already uses the loudness slider as its strength.
         return {**amounts, 'loudness': 1.}
-    return amounts
+    return {**amounts, 'voicing': 1.}
 
 
 def blend_studio_expression(original, output, format, amounts):
@@ -859,8 +861,8 @@ def blend_studio_expression(original, output, format, amounts):
     for before, after in zip(_expression_parts(original, format), _expression_parts(result, format)):
         if before[:2] != after[:2]:
             continue
-        for name in ('loudness', 'tension', 'breathiness'):
-            amount = amounts[name]
+        for name in PREPARED_REFERENCE_CONTROLS:
+            amount = amounts.get(name, 1.)
             curve = after[2].get(name)
             base = before[2].get(name, {})
             if amount == 1 or not isinstance(curve, dict) or curve == base:

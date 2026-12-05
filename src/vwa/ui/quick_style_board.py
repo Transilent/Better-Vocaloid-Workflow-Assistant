@@ -79,8 +79,8 @@ class QuickStyleBoard(QObject):
                 'id': row['id'], 'title': row['title'], 'weight': row['weight'],
                 'summary': row.get('summary', ''), 'hasSignal': bool(row.get('has_signal', True)),
                 'warning': row.get('vocal_unverified', False),
-                'prepared': {**row['prepared'], 'audio': QUrl.fromLocalFile(row['prepared']['audio']).toString()}
-                if row['prepared'] else {},
+                'reference': {**source, 'audio': QUrl.fromLocalFile(source['audio']).toString()}
+                if (source := row['prepared'] or row['recording']) else {},
             } for row in self._board_sources],
             'hasSources': bool(self._board_sources),
             'baseline': self._features_map(baseline_draft),
@@ -252,7 +252,8 @@ class QuickStyleBoard(QObject):
         return False, tr('未检测到调音曲线（建议配对参考干声或改用已调音工程）')
 
     def _add_board_source(self, title, kind, draft, *, curves=None, counts=None, vocal_unverified=False,
-                          covered_range=None, anchors=0, manual_alignment=False, notify=True, prepared=None):
+                          covered_range=None, anchors=0, manual_alignment=False, notify=True, prepared=None,
+                          recording=None):
         from uuid import uuid4
 
         curves = curves or {}
@@ -270,7 +271,7 @@ class QuickStyleBoard(QObject):
             'id': uuid4().hex, 'title': title, 'kind': kind, 'weight': 1.,
             'shape': draft, 'curves': curves, 'summary': summary, 'has_signal': has_signal,
             'counts': counts or {}, 'vocal_unverified': vocal_unverified,
-            'prepared': prepared or {},
+            'prepared': prepared or {}, 'recording': recording or {},
         }
         self._board_sources.append(source)
         # Reset stale manual overrides whenever a new reference is added so the learned baseline takes effect immediately.
@@ -292,6 +293,8 @@ class QuickStyleBoard(QObject):
     @Slot(str)
     def removeBoardSource(self, identity):
         self._board_sources = [row for row in self._board_sources if row['id'] != identity]
+        if len(self._board_sources) == 1:
+            self._board_sources[0]['weight'] = 1.
         self.boardChanged.emit()
 
     @Slot(str)
@@ -427,11 +430,18 @@ class QuickStyleBoard(QObject):
         }
         report = measured['report']
         alignment = report.get('alignment') or {}
+        recording = None
+        if audio:
+            offset = alignment.get('coarse_audio_zero_project_seconds', 0.)
+            audio_span = [max(0., time - offset) for time in report['range_seconds']]
+            recording = {'audio': str(audio), 'project': str(path) if path else '', 'sha': sha,
+                         'track': report['track_index'], 'audioZero': offset, 'span': audio_span,
+                         'autoSpan': audio_span}
         return {'draft': draft, 'curves': curves, 'counts': {key: report[key] for key in MEASUREMENT_COUNTS},
                 'vocal_unverified': report.get('vocal_unverified', False),
                 'covered_range': report['range_seconds'] if path is None else None,
                 'anchors': len(alignment.get('anchors', [])),
-                'manual_alignment': alignment.get('mode') == 'manual_audio_zero'}
+                'manual_alignment': alignment.get('mode') == 'manual_audio_zero', 'recording': recording}
 
     def add_prepared_source(self, job, profile, tags):
         from vwa.tuning.style_authoring import structure_draft
@@ -454,15 +464,19 @@ class QuickStyleBoard(QObject):
 
     @Slot(str, float, float)
     def refinePreparedSource(self, identity, start, end):
-        source = next((row for row in self._board_sources if row['id'] == identity and row['prepared']), None)
+        source = next((row for row in self._board_sources if row['id'] == identity
+                       and (row['prepared'] or row['recording'])), None)
         if source is None or start < 0 or not .24 <= end - start <= 120:
             return
-        prepared = {**source['prepared'], 'span': [start, end]}
+        prepared = bool(source['prepared'])
+        selected = {**(source['prepared'] or source['recording']), 'span': [start, end]}
+        project = Path(selected['project']) if selected['project'] else None
+        offset = selected.get('audioZero', 0.)
 
         def work(stop, send):
             return self._extract_single_source(
-                Path(prepared['project']), Path(prepared['audio']), None, prepared['track'], (start, end),
-                None, stop, send, audio_zero=0., feature_cache=prepared['cache'], voice=prepared['voice'],
+                project, Path(selected['audio']), selected.get('sha'), selected['track'], (start + offset, end + offset),
+                None, stop, send, audio_zero=offset, feature_cache=selected.get('cache'), voice=selected.get('voice', 'lead'),
             )
 
         def finish(extracted):
@@ -471,8 +485,8 @@ class QuickStyleBoard(QObject):
             index = self._board_sources.index(source)
             overrides = self._board_overrides
             updated = self._add_board_source(source['title'], 'recording', **{
-                **extracted, 'covered_range': prepared['span'],
-            }, prepared=prepared, notify=False)
+                **extracted, 'covered_range': selected['span'], 'recording': None if prepared else selected,
+            }, prepared=selected if prepared else None, notify=False)
             updated.update(id=identity, weight=source['weight'])
             self._board_sources[index] = self._board_sources.pop()
             self._board_overrides = overrides
@@ -512,6 +526,15 @@ class QuickStyleBoard(QObject):
             return
         title = wav.stem if wav else path.stem
         self._measure_board_source(path, wav, title, None, None, None)
+
+    @Slot(result=bool)
+    def addStudioReference(self):
+        seed = self.tuning.style_reference_seed()
+        audio = self.tuning.studioReference
+        if not seed or not audio:
+            return False
+        path, sha, track, _span = seed
+        return self._measure_board_source(Path(path), Path(audio), Path(audio).stem, sha, track, None)
 
     @Slot('QVariantList')
     def addBoardReferences(self, items):
@@ -559,8 +582,6 @@ class QuickStyleBoard(QObject):
             if errors:
                 self._board_notice = tr('已导入 {0}/{1} 份参考；跳过 {2} 份（{3}）。').format(
                     len(added), total, len(errors), errors[0][:80])
-            else:
-                self._board_notice = tr('已批量导入 {0} 份参考素材并更新参考基线，可调节权重或微调下方曲线。').format(len(added))
             self.boardChanged.emit()
 
         self._board_command('source', '正在批量提取参考唱腔特征…',
@@ -585,7 +606,7 @@ class QuickStyleBoard(QObject):
         def work(stop, send):
             return self._extract_single_source(path, audio, sha, track, span, options, stop, send)
 
-        self._board_command(
+        return self._board_command(
             'source', '正在对齐素材和演唱音符…',
             '未能提取唱腔。请确认干声和工程是同一段演唱，或换一个唱段。',
             work,

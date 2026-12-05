@@ -136,7 +136,16 @@ def _qurl_to_local(value):
 
 
 def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
-def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''): return _task_actions.run_preparation(draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess)
+def _preparation_style_result(view):
+    job = view.get('job')
+    profile = quick_results.load_prepared_style(job) if job and view.get('state') == 'done' else {}
+    return {**view, 'styleProfile': quick_results.prepared_style_view(job, profile)}
+
+
+def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''):
+    return _preparation_style_result(_task_actions.run_preparation(
+        draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess,
+    ))
 def _controller_view(controller): return _task_actions.controller_view(controller)
 def _reference_paths(values): return _task_actions.reference_paths(values, url_to_local_fn=_qurl_to_local)
 def _task_reference_groups(**kwargs): return _task_actions.task_reference_groups(**kwargs, url_to_local_fn=_qurl_to_local)
@@ -164,6 +173,7 @@ class QuickBridge(QObject):
     taskArtifactChanged = Signal()
     taskPrimaryActionChanged = Signal()
     taskStyleProfileChanged = Signal()
+    preparationStyleProfileChanged = Signal()
     preparedStyleActionChanged = Signal()
     toastRequested = Signal(str, str)
     closeReady = Signal()
@@ -185,6 +195,7 @@ class QuickBridge(QObject):
         self._tuning_tab = 0
         self._prepared_style_action = {}
         self.taskChanged.connect(self.taskStyleProfileChanged)
+        self.preparationTaskChanged.connect(self.preparationStyleProfileChanged)
         self._convert_return = 'processing'
         self.journal = journal_for()
         config = load_config(False)
@@ -522,6 +533,7 @@ class QuickBridge(QObject):
         self._observe_panel(panel.changed)
         panel.presetLibraryChanged.connect(self._refresh_mixdown_presets)
         panel.catalogChanged.connect(self.taskStyleProfileChanged)
+        panel.catalogChanged.connect(self.preparationStyleProfileChanged)
         self._observe_recent('tuning', panel)
         return panel
 
@@ -1117,6 +1129,15 @@ class QuickBridge(QObject):
         task = self.state.preparation_task
         return {**task, 'stages': [{**step, 'label': tr(_PREPARATION_STEP_LABELS.get(step['key'], step['label']))}
                                    for step in task.get('stages', [])]}
+
+    @Property('QVariantMap', notify=preparationStyleProfileChanged)
+    def preparationStyleProfile(self):
+        task = self.state.preparation_task
+        profile = task.get('styleProfile', {})
+        if task.get('state') != 'done' or profile.get('jobId') != task.get('job'):
+            return {'available': False}
+        tuning = self.loaded_panel('tuning')
+        return {**profile, 'saved': bool(tuning and tuning.has_prepared_style(profile.get('recipeId')))}
 
     @Property(bool, notify=activityChanged)
     def preparationBusy(self):
@@ -1747,7 +1768,8 @@ class QuickBridge(QObject):
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
                     completed=0, total=0, current='', elapsed=0, can_retry=False,
-                    stages=[], stage_progress={}, log_tail='', recovery_title='', recovery_action='', recovery_message='')
+                    stages=[], stage_progress={}, styleProfile={}, log_tail='', recovery_title='', recovery_action='',
+                    recovery_message='')
         self.state.handoff = {}
         self._notice = ''
         if existing or reprocess:
@@ -2144,7 +2166,7 @@ class QuickBridge(QObject):
             return
 
         def work(stop, _send):
-            return _task_actions.inspect_task_progress_work(expected_job, stop)
+            return _preparation_style_result(_task_actions.inspect_task_progress_work(expected_job, stop))
 
         def finish(view, error):
             self._clear_work_task_lock()

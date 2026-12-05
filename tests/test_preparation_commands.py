@@ -110,6 +110,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-', ignore_
     with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
         defaults = restore_draft_settings(lead_only.draft)
         assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['ustx', 'svp']
+    legacy_ui = {'quick_preparation': {'version': 1, 'options': {'export_pitch': False, 'target': 'midi'}}}
+    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=legacy_ui):
+        migrated = restore_draft_settings(lead_only.draft)
+        assert migrated.view['expression_tier'] == 'pitch_only' and migrated.view['export_pitch'] is True
+    explicit_notes = {'quick_preparation': {'version': 1, 'options': {'expression_tier': 'notes_only', 'export_pitch': False, 'target': 'midi'}}}
+    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=explicit_notes):
+        kept = restore_draft_settings(lead_only.draft)
+        assert kept.view['expression_tier'] == 'notes_only' and kept.view['export_pitch'] is False
 
     token_a, token_b = 'a' * 32, 'b' * 32
     (job / f'.cancel-{token_a}.flag').touch()

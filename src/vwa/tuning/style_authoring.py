@@ -234,7 +234,7 @@ def _span_metrics(notes, offset, loudness, pitch_track, timbre, cancel):
             a, b = np.searchsorted(timbre[:, 0], interval)
             frames = timbre[a:b]
             variation = _robust_range(frames[frames[:, 6] > 0, 1:4])
-            excursions.append(float(np.mean(np.clip(variation / [8., 12., .22], 0., 1.))))
+            excursions.append(float(np.mean(np.clip(np.divide(variation, [8., 12., .22]), 0., 1.))))
         richness.append(float(np.mean(np.clip(excursions, 0., 1.))))
     return np.column_stack((active, agreement, richness))
 

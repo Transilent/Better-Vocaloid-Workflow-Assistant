@@ -11,6 +11,7 @@ Rectangle {
     required property QtObject controller
     readonly property var draft: controller.preparation
     readonly property var task: controller.preparationTask
+    readonly property var preparedStyle: controller.preparationStyleProfile
     readonly property QtObject sources: controller.preparationSources
     readonly property var source: sources.view
     readonly property var engine: controller.preparationEngine
@@ -529,8 +530,10 @@ Rectangle {
                         }
                     }
                     Setting {
+                        objectName: "preparationStyleHint"
                         visible: page.projectMode
                         title: page.t("原唱参考")
+                        detail: page.t("准备完成后可一键收藏为个人风格，跨歌曲复用；不会自动写入预设库。")
                         action: UiSegmentedControl {
                             objectName: "preparationExpressionTier"
                             theme: page.theme; implicitWidth: 385
@@ -916,6 +919,15 @@ Rectangle {
                     onClicked: page.controller.openSettingsTab("hardware")
                 }
                 Action {
+                    objectName: "preparationSaveStyle"
+                    visible: page.done && page.projectMode && page.preparedStyle.available === true
+                        && page.preparedStyle.jobId === page.task.job
+                    enabled: !page.locked
+                    leadingGlyph: "sparkles"
+                    text: page.t("收藏原唱风格…")
+                    onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
+                }
+                Action {
                     visible: page.done && page.projectMode
                     quiet: true; leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
                     text: page.t("去虚拟歌手调音"); enabled: !page.locked
@@ -970,6 +982,7 @@ Rectangle {
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top }
         }
     }
+    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
     FileDialog {
         id: localLyrics; objectName: "preparationLocalLyricsDialog"; property string voice: "lead"; title: page.t("选择歌词文件")
         nameFilters: [page.t("歌词文件") + " (*.lrc *.txt *.yrc)"]

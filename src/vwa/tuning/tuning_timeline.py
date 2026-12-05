@@ -609,7 +609,8 @@ def normalize_timeline_draft(input_sha256, data):
         if not isinstance(studio, dict) or set(studio) - {'expression_gestures'} != {'amounts', 'muted_regions'}:
             raise ValueError('无法读取调音设置。')
         amounts, muted = studio['amounts'], studio['muted_regions']
-        if (not isinstance(amounts, dict) or set(amounts) != {'loudness', 'tension', 'breathiness'}
+        channels = {'loudness', 'tension', 'breathiness'}
+        if (not isinstance(amounts, dict) or set(amounts) - {'voicing'} != channels
                 or any(type(value) not in (int, float) or not 0 <= value <= 1 for value in amounts.values())
                 or not isinstance(muted, list) or not all(isinstance(key, str) for key in muted)):
             raise ValueError('无法读取调音设置。')
