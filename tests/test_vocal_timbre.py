@@ -12,7 +12,11 @@ sys.path.insert(0, str(APP))
 import numpy as np
 import soundfile as sf
 from vwa.analysis import expression_component as component
-from vwa.tuning.vocal_timbre import PARAMETERS, NEUTRAL, settings, map_features, feature_frames, cached_features, analyze, phonetic_context, _feature_code_signature
+from vwa.analysis.vocal_analyzer import PitchResult
+from vwa.tuning.vocal_timbre import (
+    NEUTRAL, PARAMETERS, _dio_pitch, _feature_code_signature, _glottal_cues, _pitch_gate,
+    analyze, cached_features, feature_frames, map_features, phonetic_context, settings,
+)
 from vwa.tuning.vocal_expression import apply_svp, curve_statistics, TempoMap, SV_QUARTER
 
 
@@ -27,6 +31,63 @@ def raises(kind, function, *args, **kwargs):
 def value_at(report, seconds):
     points = np.asarray(report['points'])
     return np.interp(seconds, points[:, 0], points[:, 1])
+
+
+def singing(times, midi, vowel, tilt=1.45, h2=1.):
+    from scipy.signal import lfilter
+
+    rate = 24000
+    phase = 2 * np.pi * np.cumsum(np.broadcast_to(440 * 2 ** ((midi - 69) / 12), times.shape)) / rate
+    waveform = sum((h2 if harmonic == 2 else 1.) * np.cos(harmonic * phase) / harmonic ** tilt
+                   for harmonic in range(1, 34))
+    for center, bandwidth in (*vowel, (2750, 240), (3650, 320)):
+        radius = np.exp(-np.pi * bandwidth / rate)
+        waveform = lfilter([1.], [1., -2 * radius * np.cos(2 * np.pi * center / rate), radius ** 2], waveform)
+    return .12 * waveform / np.sqrt(np.mean(waveform ** 2))
+
+
+# Cross the score pitch by four semitones without losing connected pitch.
+fine = np.arange(0., 2., .01)
+scoop = 57. + 4 * np.sin(2 * np.pi * 3 * fine)
+expected = np.full(len(fine), 57.)
+owner = np.zeros(len(fine), dtype=int)
+gliss = 440 * 2 ** ((scoop - 69) / 12)
+assert _pitch_gate(gliss, expected, owner)[1].all()
+corrupted = gliss.copy()
+corrupted[49:51] *= 2 ** (4.5 / 12)
+corrupted[110:130] *= 2
+gate = _pitch_gate(corrupted, expected, owner)[1]
+assert np.flatnonzero(~gate).tolist() == [49, 50, *range(110, 130)]
+
+# Spectral differences from the vocal tract and the excitation are independent.
+acoustic_time = np.arange(2 * 24000) / 24000
+vowels_acoustic = (((720, 135), (1200, 165)), ((330, 105), (2170, 200)))
+signals = [singing(acoustic_time, 57., vowel, tilt, h2)
+           for tilt, h2 in ((1.45, 1.), (.85, 1.6)) for vowel in vowels_acoustic]
+measure_grid = fine[(fine > .3) & (fine < 1.7)]
+components = [np.median(_glottal_cues(signal, measure_grid, np.full(len(measure_grid), 220.), 24000)[:3], axis=1)
+              for signal in signals]
+combined = [.65 * slope - .35 * closure for slope, closure, _ in components]
+assert abs(combined[0] - combined[1]) < 2.5, (combined, components)
+assert min(combined[2] - combined[0], combined[3] - combined[1]) > 1.5, (combined, components)
+assert all(components[i][1] > components[i + 2][1] + 1. for i in (0, 1)), components
+acoustic_rng = np.random.default_rng(4239)
+aspiration = acoustic_rng.normal(size=len(acoustic_time))
+breathy_signal = signals[0] + .025 * aspiration
+cpp = _glottal_cues(breathy_signal, measure_grid, np.full(len(measure_grid), 220.), 24000)[2]
+assert np.median(cpp) < components[0][2] - 3.
+
+# Follow audible aspirations around isolated notes, including a short lead-in.
+boundary_frames = np.column_stack((fine, np.zeros(len(fine)), np.full(len(fine), -55.),
+                                   np.full(len(fine), .99), np.full(len(fine), -25.),
+                                   np.full(len(fine), 57.), np.ones(len(fine))))
+for selected in ((fine >= .97) & (fine < 1.), (fine >= 1.5) & (fine < 1.57)):
+    boundary_frames[selected, 2:7] = [-14., 0., -38., -100., 0.]
+boundaries = map_features(boundary_frames, [(.3, .93), (1., 1.5), (1.65, 1.9)], .6, ('breathiness',))['breathiness']
+assert boundaries['status'] == 'applied' and boundaries['boundary_extension_seconds'] > .04
+assert value_at(boundaries, .99) > .01 and value_at(boundaries, 1.53) > .01
+assert value_at(boundaries, .935) == NEUTRAL['breathiness']
+assert value_at(boundaries, 1.63) == NEUTRAL['breathiness']
 
 
 assert settings({}) == ()
@@ -254,7 +315,7 @@ for points in ([],[0,0,100,0],[0,0,0,.1],[0,0,100,float('nan')],[0,0,100,2],[0,0
     raises(ValueError,curve_statistics,{'tension':{'points':points}},'tension',require_variation=True)
 assert curve_statistics({'tension':{'points':[0.,0,100.5,.1]}},'tension',require_variation=True)['point_count']==2
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignore_cleanup_errors=True) as folder:
     folder = Path(folder)
     clock = TempoMap([{'position': 0, 'bpm': 120}, {'position': SV_QUARTER * 4, 'bpm': 60}])
     offset = SV_QUARTER
@@ -402,6 +463,69 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-') as fo
         assert mapped['tension']['status'] == 'applied'
         assert value_at(mapped['tension'], 5.5) > value_at(mapped['tension'], 2) + .03
         raises(InterruptedError, feature_frames, mono, notes, lambda: (_ for _ in ()).throw(InterruptedError()))
+
+        # Compare cached RMVPE with a separately executed WORLD DIO fallback.
+        wide = folder / 'wide.wav'
+        sample_pitch = 57. + 4 * np.sin(2 * np.pi * 3 * acoustic_time)
+        sf.write(wide, singing(acoustic_time, sample_pitch, vowels_acoustic[0]), 24000, subtype='FLOAT')
+        wide_notes = [(.3, 1.7, 57.)]
+        rmvpe = PitchResult(.01, scoop, np.ones(len(scoop), dtype=bool))
+        world = component.load()
+        with (patch('vwa.analysis.vocal_analyzer.cached_rmvpe_pitch', return_value=rmvpe),
+              patch.object(world, 'dio', side_effect=AssertionError('DIO ran with cached pitch'))):
+            measured, meta = feature_frames(wide, wide_notes)
+        selected = (measured[:, 0] > .3) & (measured[:, 0] < 1.7)
+        assert meta['f0_source'] == 'rmvpe' and meta['hop_seconds'] == .01
+        assert measured[selected, 6].all() and np.ptp(measured[selected, 5]) > 7.8
+        with (patch('vwa.analysis.vocal_analyzer.cached_rmvpe_pitch', return_value=None),
+              patch.object(world, 'dio', wraps=world.dio) as dio,
+              patch.object(world, 'stonemask', wraps=world.stonemask) as stonemask):
+            fallback, meta = feature_frames(wide, wide_notes)
+        assert meta['f0_source'] == 'world_dio' and dio.call_args.kwargs['frame_period'] == 10.
+        assert stonemask.call_count == 1 and np.mean(fallback[selected, 6]) > .95
+        correction_times = np.arange(.5, 1.5, .01)
+        expected_midi = np.full(len(correction_times), 57.)
+        octave_low = _dio_pitch(world, signals[0], np.full(len(correction_times), 110.),
+                                correction_times, expected_midi, 24000)
+        other_voice = .2 * np.sin(2 * np.pi * 440. * acoustic_time)
+        octave_bleed = _dio_pitch(world, other_voice, np.full(len(correction_times), 440.),
+                                  correction_times, expected_midi, 24000)
+        assert abs(np.median(octave_low) - 220.) < 1.
+        assert abs(np.median(octave_bleed) - 440.) < 1.
+
+        # WORLD high-band energy opens the CPP gate on voiced aspiration only.
+        breath_source = folder / 'aspiration.wav'
+        breath_wave = signals[0].copy()
+        breath_wave[24000:36000] = breathy_signal[24000:36000]
+        breath_wave[42000:] = 1e-6 * aspiration[42000:]
+        sf.write(breath_source, breath_wave, 24000, subtype='FLOAT')
+        measured, _ = feature_frames(breath_source, [(.2, 1.95, 57.)])
+        base = (measured[:, 0] > .5) & (measured[:, 0] < .85)
+        aspirated = (measured[:, 0] > 1.1) & (measured[:, 0] < 1.4)
+        quiet = measured[:, 0] > 1.83
+        assert np.median(measured[aspirated, 2]) - np.median(measured[base, 2]) > 12.
+        assert np.max(measured[quiet, 2]) == -60. and not measured[quiet, 6].any()
+
+        from scipy.signal import fftconvolve
+        decay_time = np.arange(24000 // 3) / 24000
+        decay = .045 * np.exp(-12 * decay_time) * (decay_time >= .037)
+        contour = (np.clip((acoustic_time - .26) / .12, 0, 1) *
+                   np.clip((1.72 - acoustic_time) / .30, 0, 1))
+        dry = signals[0] * contour
+        reflections = [fftconvolve(dry, decay * acoustic_rng.normal(size=len(decay)))[:len(dry)] for _ in range(2)]
+        late = .009 * np.exp(-19 * np.maximum(0, acoustic_time - 1.69)) * (acoustic_time > 1.69)
+        wet_path = folder / 'diffuse-tail.wav'
+        wet = np.column_stack([dry + echo + late * acoustic_rng.normal(size=len(dry)) for echo in reflections])
+        sf.write(wet_path, wet, 24000, subtype='FLOAT')
+        saved_wet = wet_path.read_bytes()
+        treated, meta = feature_frames(wet_path, [(.3, 1.6, 57.)])
+        assert meta['side_mid_db'] > -14. and meta['dereverb_bypass_applied']
+        with patch('vwa.analysis.vocal_analyzer.expression_signal', side_effect=lambda audio, rate: (audio, -3.2, False)):
+            untreated, _ = feature_frames(wet_path, [(.3, 1.6, 57.)])
+        late_tail = (treated[:, 0] >= 1.70) & (treated[:, 0] <= 1.76)
+        reduction = np.median(untreated[late_tail, 2] - treated[late_tail, 2])
+        assert reduction > 10., (reduction, untreated[late_tail, 2], treated[late_tail, 2])
+        assert wet_path.read_bytes() == saved_wet
     else:
         print('SKIP: optional WORLD native analysis (not installed; no network requested)')
 

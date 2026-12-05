@@ -8,6 +8,7 @@ import shutil
 from vwa.app import component_operations, gpu_backend, runtime_devices
 from vwa.app.common import ROOT, output_directory
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
+from vwa.preparation.workflow import requires_world
 
 _GIB = 1024**3
 _OUTPUT_HEADROOM = 512 * 1024**2
@@ -131,8 +132,8 @@ def _plan_inputs(draft, language):
     core, lyric = ['ffmpeg'], []
     if project:
         core.append('rmvpe')
-        if data['project_formats']:
-            core.append('export_engine')
+        if requires_world(data):
+            core.extend(('export_engine', 'expression'))
         if data['recognize_lyrics']:
             lyric = ['tifa', 'romaji_asr', 'kashi_g2p'] if active_language == 'ja' else ['tifa', QWEN_FEATURE]
     return active_language, core, lyric

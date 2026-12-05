@@ -10,7 +10,7 @@ Covers all 7 user-reported issues with real Qt mouse gestures and real audio/pro
 4. Style Workshop non-looping batch reference dialog + full-song (>128 notes) automatic
    phrase window selection + batch import (`addBoardReferences`).
 5. Style Workshop live baseline vs adjusted demonstration curves (`baseline` + `features` + `hasSources`).
-6. Preparation workflow format expansion (all 12 formats including mid/vpr/ufdata/svp/ustx)
+6. Preparation workflow format expansion (including mid/vpr/acep/ufdata/svp/ustx)
    and safe Core-mode default separator fallback + real-material end-to-end dry-vocal job creation.
 7. Relaxed source-file line ceiling in architecture guards (keeps structural guards intact).
 """
@@ -71,7 +71,7 @@ class Beta1PureBackendTests(unittest.TestCase):
     def tearDown(self):
         vwa_io.safe_rmtree(self._tmp)
 
-    def test_preparation_accepts_all_12_project_formats(self):
+    def test_preparation_accepts_all_project_formats(self):
         draft = prep_cmd.PreparationDraft()
         for fmt in PROJECT_FORMATS:
             draft = draft.with_export_format('project_formats', fmt, True)
@@ -342,6 +342,112 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             window.close()
             modes.close()
             owner.close()
+
+    def test_stage_a2_prepared_reference_pages_offscreen(self):
+        import json
+        from PySide6.QtCore import QPointF, Qt, QUrl, qInstallMessageHandler
+        from PySide6.QtTest import QTest
+        from tests.test_tuning_workflow import project, write_job, write_svp
+        from vwa.app import component_operations
+        from vwa.app.common import file_hash
+        from vwa.ui.quick_app import create_workspace
+
+        warnings = []
+        handler = qInstallMessageHandler(lambda _level, _context, message:
+                                         warnings.append(message) if '.qml:' in message else None)
+        window = None
+        try:
+            engine, window, owner, modes = create_workspace(self._app, root=APP, viewport=(1440, 900), scale=100)
+            def wait_for(predicate):
+                deadline = monotonic() + 10
+                while monotonic() < deadline:
+                    self._app.processEvents()
+                    if result := predicate():
+                        return result
+                    sleep(.01)
+                self.fail('The requested Quick state did not settle.')
+
+            def item(name):
+                return wait_for(lambda: (control if (control := self._find(window, name)) is not None
+                                         and control.isVisible() else None))
+
+            def click_segment(name, index):
+                control = item(name)
+                point = control.mapToScene(QPointF(control.width() * (index + .5) / 3, control.height() / 2))
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+                QTest.qWait(50)
+
+            owner.resetPreparationOptions()
+            owner.navigate('processing', skip_song_apply=True)
+            tier = item('preparationExpressionTier')
+            self.assertEqual(tier.property('currentIndex'), 1)
+            click_segment('preparationExpressionTier', 0)
+            self.assertFalse(owner.state.draft.view['export_pitch'])
+            click_segment('preparationExpressionTier', 2)
+            slider = item('preparationReferenceStrength')
+            self.assertAlmostEqual(slider.property('value'), .6)
+            self.assertEqual(owner.state.draft.view['expression_tier'], 'full_reference')
+            owner.setPreparationField('dynamics_strength', .8)
+            self.assertAlmostEqual(slider.property('value'), .8)
+
+            with patch.object(owner, 'refresh'), patch.object(component_operations.expression_component, 'status',
+                                                             return_value={'ready': False}):
+                row = component_operations._expression_row()
+                owner.state.set_catalog(owner.state.runtime, [row])
+                owner._update_rows()
+                self.assertIn('expression', owner.componentTaskPlan['missingIds'])
+                owner.navigate('components')
+                owner.selectComponent('expression')
+                self.assertTrue(item('componentInstall').isEnabled())
+                uninstall = self._find(window, 'componentUninstall')
+                self.assertTrue(uninstall is None or not uninstall.isVisible())
+
+            job = self._tmp / 'prepared'
+            data = project()
+            data['tracks'].pop()
+            source = write_job(job, data)
+            clean = project()
+            clean['tracks'].pop()
+            clean['tracks'][0]['mainGroup']['parameters'] = {}
+            base = write_svp(job / 'exports/base/voices.svp', clean)
+            voice = job / 'audio/lead.wav'
+            import wave
+            with wave.open(str(voice), 'wb') as stream:
+                stream.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                stream.writeframes(bytes(32000))
+            (job / 'exports/report.json').write_text(json.dumps({'reference_handoff': {
+                'expression_tier': 'full_reference', 'dynamics_strength': .6,
+                'feature_cache_dir': 'temp/reference-features', 'base_outputs': {'svp': 'exports/base/voices.svp'},
+                'tracks': [{'track_index': 0, 'voice': 'lead', 'audio_path': 'audio/lead.wav',
+                            'applied_controls': ['loudness', 'tension']}],
+            }}), encoding='utf-8')
+            (job / 'exports/receipts.json').write_text(json.dumps({
+                'exports/voices.svp': {'sha256': file_hash(source), 'base_output': 'exports/base/voices.svp'},
+                'exports/base/voices.svp': {'sha256': file_hash(base), 'kind': 'clean_base'},
+            }), encoding='utf-8')
+            owner.navigate('tuning', skip_song_apply=True)
+            owner.setTuningTab(0)
+            with patch.object(owner.tuning, '_measure_reference'), patch.object(owner.tuning, '_schedule_studio_curves'):
+                owner.tuning.load_song_project(str(source), job)
+                wait_for(lambda: owner.tuning.studioReference == str(voice) and not owner.tuning.worker.kind)
+                self.assertEqual(owner.tuning.studioModeKey, 'preserve')
+                click_segment('tuningStudioModeSegment', 2)
+                owner.tuning.setStudioAmount('loudness', .8)
+                options = owner.tuning._studio_options()
+                self.assertEqual(options['dynamics_strength'], .8)
+                self.assertEqual(options['reference_sources'], [{'track_index': 0, 'voice': 'lead', 'path': str(voice)}])
+                self.assertTrue(all(options['reference_' + name] for name in
+                                    ('dynamics', 'tension', 'breathiness', 'voicing')))
+                owner.tuning.setStudioReference(QUrl())
+                self.assertEqual(owner.tuning.studioReference, '')
+                self.assertEqual(owner.tuning.studioModeKey, 'preserve')
+            self.assertEqual(warnings, [])
+        finally:
+            qInstallMessageHandler(handler)
+            if window is not None:
+                window.close()
+                modes.close()
+                owner.close()
 
     def test_full_workspace_slider_drag_eq_spectrum_delivery_and_style_workshop(self):
         from PySide6.QtCore import QUrl

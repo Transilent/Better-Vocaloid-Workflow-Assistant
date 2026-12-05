@@ -5097,7 +5097,20 @@
     "扒谱步数": "Transcription steps",
     "8 步（极速）": "8 steps (Fast)",
     "16 步（均衡）": "16 steps (Balanced)",
-    "32 步（高精）": "32 steps (High precision)"
+    "32 步（高精）": "32 steps (High precision)",
+    "纯音符底稿必须保存在任务目录内。": "Keep the clean note score inside the task folder.",
+    "原唱参考": "Original vocal reference",
+    "纯音符底稿": "Clean note score",
+    "原唱音高": "Original vocal pitch",
+    "原唱唱腔参考": "Full vocal expression",
+    "完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。": "SVP includes full vocal expression. Other formats retain continuous pitch where supported.",
+    "WORLD 分析器尚未就绪": "WORLD analyzer is unavailable",
+    "安装或修复 WORLD": "Install or repair WORLD",
+    "WORLD 分析器尚未就绪，请在“模型与组件”下载安装或修复。": "Install or repair the WORLD analyzer in Models and Components.",
+    "WORLD 已由 Python 运行库提供。": "WORLD is included in the Python runtime.",
+    "无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。": "The clean score could not be verified. Keep the existing expression or export the prepared project again.",
+    "参考强度必须是 0 到 1 之间的有限数值。": "Reference strength must be a finite number between 0 and 1.",
+    "导出期间来源或配置发生变化，请重试。": "The source or settings changed during export. Try again."
   },
   "ja": {
     "请选择至少一条可编辑的演唱轨。": "編集可能な歌声トラックを少なくとも 1 つ選んでください。",
@@ -10197,6 +10210,19 @@
     "扒谱步数": "採譜ステップ数",
     "8 步（极速）": "8ステップ（高速）",
     "16 步（均衡）": "16ステップ（標準）",
-    "32 步（高精）": "32ステップ（高精度）"
+    "32 步（高精）": "32ステップ（高精度）",
+    "纯音符底稿必须保存在任务目录内。": "音符のみの下書きはタスクフォルダー内に保存してください。",
+    "原唱参考": "原曲ボーカルの参照",
+    "纯音符底稿": "音符のみの下書き",
+    "原唱音高": "原曲ボーカルのピッチ",
+    "原唱唱腔参考": "原曲ボーカルの歌唱表現",
+    "完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。": "SVP には歌唱表現をすべて書き込みます。他の形式では対応する場合に連続ピッチを保持します。",
+    "WORLD 分析器尚未就绪": "WORLD アナライザーを利用できません",
+    "安装或修复 WORLD": "WORLD をインストールまたは修復",
+    "WORLD 分析器尚未就绪，请在“模型与组件”下载安装或修复。": "「モデルとコンポーネント」で WORLD アナライザーをインストールまたは修復してください。",
+    "WORLD 已由 Python 运行库提供。": "WORLD は Python ランタイムに含まれています。",
+    "无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。": "音符のみの下書きを検証できません。既存の歌唱表現を保持するか、準備工程を再書き出ししてください。",
+    "参考强度必须是 0 到 1 之间的有限数值。": "参照の強さは 0～1 の有限値にしてください。",
+    "导出期间来源或配置发生变化，请重试。": "書き出し中にソースまたは設定が変更されました。もう一度お試しください。"
   }
 }

@@ -76,7 +76,7 @@ MODEL_FILES = {
     'chinese': (('qwen3_asr_encoder_backend.fp16.onnx', 'qwen3_asr_encoder_frontend.fp16.onnx',
                  'qwen3_asr_llm.f16.gguf'),),
 }
-BASE_FILES = {portable.SEPARATION_NOTICE} | {PYTHON + f for f in ('python.exe', 'python312.dll', 'LICENSE.txt')} | {
+BASE_FILES = set(portable.WORLD_RUNTIME_FILES) | {portable.SEPARATION_NOTICE} | {PYTHON + f for f in ('python.exe', 'python312.dll', 'LICENSE.txt')} | {
     QWEN_BIN + f for f in ('ggml.dll', 'ggml-base.dll', 'ggml-cpu-x64.dll', 'llama.dll',
                             'libomp140.x86_64.dll', 'ggml-vulkan.dll')
 } | {
@@ -466,7 +466,7 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
                         verify_bytes(path, qt_pins[name])
                     for name, row in dependencies.items():
                         path = safe_path(root, name)
-                        verify_bytes(path if path.is_file() else safe_path(runtime, name), row)
+                        verify_bytes(path if path.is_file() else safe_path(runtime, portable.runtime_input_name(runtime, name)), row)
                 passed(current_gate, dependency_pins=len(deps), physical_hashes_checked=len(dependencies) + len(qt) + len(NATIVE))
         passed(GATES[5], imported=list(IMPORTS), runtime_copied=False)
         report['build_ready'] = physical

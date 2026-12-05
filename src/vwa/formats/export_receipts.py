@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from vwa.preparation.artifact_cache import fingerprint
+from vwa.preparation.workflow import expression_options
 from vwa.app.common import atomic_json, file_hash
 from vwa.formats.project_io import voices_for
 from vwa.tuning.tuning_expression_helpers import density_settings, retained_signature
@@ -19,7 +20,22 @@ def read_receipts(job):
         return {}
 
 
+def project_expression_request(request):
+    if 'expression_tier' not in request:
+        return request
+    result = {**request, **expression_options(request)}
+    if result.get('prepare_only'):
+        result.pop('retained_expression', None)
+    return result
+
+
+def clean_base_request(request):
+    return {**request, **expression_options({'expression_tier': 'notes_only'}),
+            'retained_expression': None, 'expression_density': 'original'}
+
+
 def project_input(job, request):
+    request = project_expression_request(request)
     instrumental = job / 'audio/instrumental.wav'
     pitch = bool(request.get('export_pitch', False))
     folders = {v: job / 'midi' / ('' if v == 'vocals' else v) for v in voices_for(request)}
@@ -38,6 +54,7 @@ def project_input(job, request):
 
 def project_signatures(job, request):
     """Expression settings affect SVP export, never MIDI inference or other formats."""
+    request = project_expression_request(request)
     from vwa.tuning.vocal_expression import expression_settings
     enabled, strength, timbre = expression_settings(request)
     density_mode = density_settings(request)

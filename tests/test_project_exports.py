@@ -346,4 +346,96 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     written = svp['tracks'][0]['mainGroup']['notes']
     assert [note['lyrics'] for note in written] == ['love', '-', '+', 'me'], written
     assert all(note.get('phonemes') in (None, '', '-', '+') for note in written[1:3]), written
-print('PASS: native formats, audio, parameter retention, note/pitch preservation and failed-source protection')
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-', ignore_cleanup_errors=True) as temp:
+    from vwa.formats.project_io import project_data, read_source
+    from vwa.tuning import tuning_workflow
+
+    job = Path(temp)
+    (job / 'audio').mkdir()
+    (job / 'midi').mkdir()
+    (job / 'request.json').write_text('{"language":"zh"}', encoding='utf-8')
+    time = np.arange(12 * 24000) / 24000
+    sf.write(job / 'audio/vocals.wav', (.14 + .09 * np.sin(2.1 * time)) * np.sin(2 * np.pi * 262 * time), 24000)
+    notes = [SimpleNamespace(onset=a, offset=b, pitch=60, lyric=lyric)
+             for a, b, lyric in ((1, 4, '你'), (4, 7, '好'), (9, 11, '呀'))]
+    grid = np.arange(600) * .02
+    pitch = (60 + .2 * np.sin(np.arange(1200) * .04)).astype('float32')
+    save_ustx(notes, job / 'midi/vocals.ustx', tempo=120,
+              rmvpe_result=RmvpeResult(.01, pitch, np.ones(1200, dtype=bool)))
+    frames = np.column_stack([grid, 4 * np.sin(grid), -16 + 6 * np.sin(grid * 1.4),
+                              .86 - .12 * np.sin(grid * 1.4), np.full(600, -10),
+                              np.full(600, 60), np.ones(600)])
+    request = {'voice_mode': 'single', 'language': 'zh', 'project_formats': ['svp', 'ustx', 'vpr', 'vsqx', 'acep'],
+               'audio_formats': [], 'prepare_only': True, 'expression_tier': 'full_reference',
+               'expression_density': 'original', 'dynamics_strength': .6, 'tools': load_config(False)}
+    with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, {'analyzer': 'test'})) as extract:
+        result = export_job(job, request)
+    assert extract.call_count == 1
+    assert set(result['base_outputs']) == set(request['project_formats'])
+    assert result['projects']['reference_status'] == 'non_svp_pitch_where_supported'
+    assert result['reference_handoff'] == {
+        'expression_tier': 'full_reference', 'dynamics_strength': .6,
+        'feature_cache_dir': 'temp/reference-features', 'base_outputs': result['base_outputs'],
+        'tracks': [{'voice': 'vocals', 'track_index': 0, 'audio_path': 'audio/vocals.wav',
+                    'applied_controls': ['loudness', 'tension', 'breathiness', 'voicing']}],
+    }
+    assert outputs_intact(job, request)
+    assert (job / 'temp/reference-features/track-0.timbre.npz').is_file()
+    source = job / 'exports/voices.svp'
+    base = job / result['base_outputs']['svp']
+    original = read_source(source)
+    clean = read_source(base)
+    current_curves = original.data['tracks'][0]['mainGroup']['parameters']
+    clean_curves = clean.data['tracks'][0]['mainGroup']['parameters']
+    assert current_curves['pitchDelta']['points']
+    assert not any(clean_curves.get(name, {}).get('points') for name in
+                   ('pitchDelta', 'loudness', 'tension', 'breathiness', 'voicing'))
+    assert [row['lyrics'] for row in original.data['tracks'][0]['mainGroup']['notes']] == [
+        row['lyrics'] for row in clean.data['tracks'][0]['mainGroup']['notes']]
+    handoff = tuning_workflow.prepared_reference_handoff(job, source, [0])
+    assert handoff['sources'][0]['path'] == str(job / 'audio/vocals.wav')
+    controls = {f'reference_{name}': True for name in ('dynamics', 'tension', 'breathiness', 'voicing')}
+    options = {'track_indices': [0], 'expression_mode': 'reference', 'reference_sources': list(handoff['sources'].values()),
+               **controls, 'dynamics_strength': .8, 'expression_density': 'original'}
+    session = tuning_workflow.create_session(source, job / 'tuning-sessions/test', job=job)
+    destination = job / 'exports/remapped.svp'
+    amounts = {'loudness': .8, 'tension': 1., 'breathiness': 1.}
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Tuning reran WORLD')):
+        processed = tuning_workflow.run_session(session, options)
+        tuning_workflow.export_current_project(source, original.sha256, options, destination, amounts, job=job)
+        disabled = job / 'exports/no-tension.svp'
+        tuning_workflow.export_current_project(source, original.sha256, {**options, 'reference_tension': False},
+                                               disabled, amounts, job=job)
+    assert not project_data(disabled)['tracks'][0]['mainGroup']['parameters'].get('tension', {}).get('points')
+    assert processed['report']['primary']['tracks'][0]['timbre']['cache_hit']
+    remapped = project_data(destination)['tracks'][0]['mainGroup']['parameters']
+    assert remapped == project_data(processed['output'])['tracks'][0]['mainGroup']['parameters']
+    assert remapped['pitchDelta'] == current_curves['pitchDelta']
+    assert remapped['loudness'] != current_curves['loudness']
+
+    earlier_base_bytes = base.read_bytes()
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Preparation reran WORLD')):
+        fresh = export_job(job, {**request, 'dynamics_strength': .8})
+    assert project_data(source)['tracks'][0]['mainGroup']['parameters'] == remapped
+    assert fresh['base_outputs'] == result['base_outputs'] and base.read_bytes() == earlier_base_bytes
+
+    # Existing written curves remain readable when the immutable baseline is
+    # missing. Reference edits must stop before they can reuse those curves.
+    remap_source = read_source(source)
+    base.unlink()
+    unavailable = job / 'exports/no-base.svp'
+    try:
+        tuning_workflow.export_current_project(source, remap_source.sha256, options, unavailable, amounts, job=job)
+    except ValueError as error:
+        assert str(error) == tuning_workflow.PREPARED_BASE_UNAVAILABLE
+    else:
+        raise AssertionError('Prepared expression was remapped without its verified clean base')
+    assert not unavailable.exists()
+    base.write_bytes(earlier_base_bytes)
+
+    notes_result = export_job(job, {**request, 'project_formats': ['ustx'], 'expression_tier': 'notes_only'})
+    assert not notes_result['base_outputs']
+    assert notes_result['projects']['reference_status'] == 'as_requested'
+    assert base.read_bytes() == earlier_base_bytes
+
+print('PASS: native formats, audio, parameter retention, clean scores, prepared reference and tuning cache reuse')

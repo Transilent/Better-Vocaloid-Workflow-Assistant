@@ -379,6 +379,7 @@ Rectangle {
                                 }
                                 Caption {
                                     visible: page.current.managed_kind === "builtin_core" && page.current.status !== "ready"
+                                        && (page.current.id !== "expression" || page.current.status === "error")
                                     text: page.current.status === "error"
                                         ? page.t("请检查安装目录是否可读取，然后重新检查。")
                                         : page.t("请用 VWA 安装程序修复内置组件，再返回当前工作区。")
@@ -387,9 +388,10 @@ Rectangle {
                                     Layout.fillWidth: true; Layout.preferredHeight: implicitHeight
                                     spacing: 6
                                     Action {
+                                        objectName: "componentInstall"
                                         visible: !!page.current.can_install && page.current.status !== "ready"
                                         enabled: page.idle; primary: true; leadingGlyph: "plus"
-                                        text: page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
+                                        text: page.current.id === "expression" ? page.t("安装或修复 WORLD") : page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
                                         onClicked: { page.selectCurrent(); page.controller.installSelected() }
                                     }
                                     Action {

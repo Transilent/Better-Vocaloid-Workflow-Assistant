@@ -253,8 +253,7 @@ def primary_report(output,report):
 def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     """Adapt old requests deterministically, without sequential source overwrites.
 
-    Retained automation takes precedence over reference mapping. New preparation requests defer tuning but still retain authored
-    automation when regenerating compatible notes.
+    Explicit preparation reference mapping and legacy retained automation share this transaction.
     """
     from vwa.tuning.vocal_expression import expression_settings
     dynamics,strength,timbre=expression_settings(request)
@@ -267,7 +266,8 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     retained=request.get('retained_expression')
     if profile and not retained:
         raise ValueError(NO_CALIBRATION)
-    if retained:
+    prepared_reference = request.get('prepare_only') and request.get('expression_tier') == 'full_reference'
+    if retained and not prepared_reference:
         from vwa.tuning.tuning_expression_helpers import retained_signature
         retained_signature(Path(job),request)
         voices={}
@@ -278,7 +278,7 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
             for voice,row in retained['tracks'].items() if voices[voice] in indices])
         # Some tasks retain only an authored lead, not all generated voices.
         options['track_indices']=[row['track_index'] for row in options['retained_sources']]
-    elif not request.get('prepare_only') and (dynamics or timbre) and strength>0:
+    elif (prepared_reference or not request.get('prepare_only')) and (dynamics or timbre) and strength>0:
         options.update(expression_mode='reference',reference_dynamics=dynamics,dynamics_strength=strength,
                        **{'reference_'+name:name in timbre for name in ('tension','breathiness','voicing')})
     mode=options.get('expression_mode','preserve')

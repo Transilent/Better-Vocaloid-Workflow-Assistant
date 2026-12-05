@@ -395,6 +395,8 @@ def retire_exports(job, files):
 
 
 def index_export(job, item, *, replace=False):
+    if item.get('kind') == 'clean_base':
+        return []
     if item.get('active') is False:
         retire_exports(job, [item['file']])
         return []

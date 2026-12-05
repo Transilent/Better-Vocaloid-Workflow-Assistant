@@ -12,12 +12,16 @@ import os
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
+from uuid import uuid4
 
 from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
+from vwa.app.vwa_io import publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
+
+REFERENCE_FORMAT_NOTICE = '完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。'
 
 SVP_LANGUAGES = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
 # Bank and program from Yamaha's English CYBER DIVA demonstration project.
@@ -28,7 +32,11 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
                        'default_singer_name': 'VY1V4'}
 
 
-from vwa.formats.export_receipts import cached_output, commit_receipt, project_input, project_signatures, read_receipts
+from vwa.formats.export_receipts import (
+    cached_output, clean_base_request, commit_receipt, project_expression_request, project_input,
+    project_signatures, read_receipts,
+)
+from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
 from vwa.formats.project_io import (
     AUDIO_FORMATS,
     PROJECT_FORMATS,
@@ -179,14 +187,19 @@ def outputs_intact(job, request):
     """Check selected outputs and their own inputs, rather than a stale format list."""
     job = Path(job)
     receipts = read_receipts(job)
+    request = project_expression_request(request)
     try:
         if request.get('project_formats'):
             if vsqx_audio_required(job, request) and not cached_output(job, vsqx_audio_path(job), vsqx_audio_signature(job), receipts):
                 return False
             signatures = project_signatures(job, request)
+            base_signatures = _base_signatures(job, request)
             for fmt in request['project_formats']:
-                if not cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts):
+                item = cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts)
+                if not item or (fmt in base_signatures and not _verified_base(job, item, base_signatures[fmt], receipts)):
                     return False
+            if not (job / 'exports/report.json').is_file():
+                return False
         if not _style_intact(job,request,receipts):
             return False
         if not request.get('audio_formats', ['wav']):
@@ -681,25 +694,91 @@ def _vsqx_pitch_draft(project, generated_tracks):
         'song_tempo_list': shift_tempo_list(project.song_tempo_list, 2 * first_bar)})
 
 
+def _base_signatures(job, request):
+    if request.get('export_pitch') or any(request.get(key) for key in REFERENCE_FLAGS):
+        return project_signatures(job, clean_base_request(request))
+    return {}
+
+
+def _verified_base(job, item, signature, receipts):
+    name = item.get('base_output', '')
+    if not name.startswith('exports/base/') or Path(name).parent.as_posix() != 'exports/base':
+        return None
+    path = job / name
+    if path.resolve().parent != job.resolve() / 'exports/base' or path.is_symlink():
+        return None
+    return cached_output(job, path, signature, receipts)
+
+
+def _base_path(destination, fmt, signature):
+    path = destination / f'voices.{fmt}'
+    if path.exists():
+        path = destination / f'voices-{signature[:16]}.{fmt}'
+        index = 1
+        while path.exists():
+            path = destination / f'voices-{signature[:16]}-{index}.{fmt}'
+            index += 1
+    return path
+
+
+def _project_report(job, request, outputs, tracks, companion):
+    base_outputs = {item['file'].rsplit('.', 1)[-1]: item['base_output']
+                    for item in outputs if item.get('base_output')}
+    tier = expression_options({'export_pitch': False, **request})
+    svp = next((item for item in outputs if item['file'] == 'exports/voices.svp'), {})
+    indices = svp.get('reference_track_indices', list(range(len(tracks))))
+    reference = svp.get('reference_dynamics', {})
+    applied = {
+        index: [name for name, status in row.get('parameter_status', {}).items() if status['status'] == 'applied']
+        for index, row in zip(svp.get('tuning_transaction', {}).get('track_indices', ()), reference.get('tracks', ()))
+    }
+    handoff_tracks = [{'voice': row['voice'], 'track_index': index,
+                       'audio_path': f"audio/{row['voice']}.wav", 'applied_controls': applied.get(index, [])}
+                      for index, row in zip(indices, tracks, strict=True)]
+    fallback = tier['expression_tier'] == 'full_reference' and any(
+        not item['file'].endswith('.svp') for item in outputs)
+    return {'outputs': outputs, 'tracks': tracks, 'engine': 'LibreSVIP',
+            'pitch_requested': request.get('export_pitch', False), 'vsqx_audio': companion,
+            'base_outputs': base_outputs,
+            'reference_status': 'non_svp_pitch_where_supported' if fallback else 'as_requested',
+            'reference_notice': REFERENCE_FORMAT_NOTICE if fallback else '',
+            'reference_handoff': {'expression_tier': tier['expression_tier'],
+                                  'dynamics_strength': tier['dynamics_strength'],
+                                  'feature_cache_dir': 'temp/reference-features',
+                                  'tracks': handoff_tracks, 'base_outputs': base_outputs}}
+
+
 def export_projects(job, request):
     job=Path(job).resolve()
+    request = project_expression_request(request)
     formats=request.get('project_formats',[])
     if not formats:
-        return {'outputs':[], 'tracks':[]}
+        return _project_report(job, request, [], [], None)
     validate_options(formats, [])
     english = request['language'] == 'en'
     english_options = english_ustx_input_options(request['language'])
     receipts = read_receipts(job)
     signatures = project_signatures(job, request)
+    base_signatures = _base_signatures(job, request)
     companion = prepare_vsqx_audio(job,request,receipts) if vsqx_audio_required(job,request) else None
     existing = {fmt: cached_output(job, job / 'exports' / ('voices.' + fmt), signatures[fmt], receipts)
                 for fmt in formats}
     from vwa.state.task_contract import index_export
     for item in existing.values():
         if item: index_export(job, item, replace=True)
-    if all(existing.values()):
-        previous = json.loads((job / 'exports/report.json').read_text(encoding='utf-8')) if (job / 'exports/report.json').is_file() else {}
-        return {**previous.get('projects', {}), 'outputs': [existing[fmt] for fmt in formats], 'vsqx_audio':companion}
+    bases = {fmt: _verified_base(job, existing[fmt] or {}, signature, receipts)
+             for fmt, signature in base_signatures.items()}
+    if all(existing.values()) and all(bases.values()):
+        try:
+            previous = json.loads((job / 'exports/report.json').read_text(encoding='utf-8'))
+            previous_project = previous.get('projects', {})
+            prior_hashes = {row['file']: row['sha256'] for row in previous_project.get('outputs', ())}
+            tracks = (previous_project.get('tracks') if all(
+                prior_hashes.get(item['file']) == item['sha256'] for item in existing.values()) else None)
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            tracks = None
+        if isinstance(tracks, list):
+            return _project_report(job, request, [existing[fmt] for fmt in formats], tracks, companion)
     converters,Project,SingingTrack,InstrumentalTrack=library()
     voices=voices_for(request)
     projects=[]
@@ -761,23 +840,23 @@ def export_projects(job, request):
     instrumental=job/'audio/instrumental.wav'
     if request.get('include_instrumental',True) and instrumental.is_file():
         merged.track_list.append(InstrumentalTrack(title='Instrumental',audio_file_path=str(instrumental),offset=0))
-    outputs=[]
-    for fmt in formats:
+    def write_project(fmt, path, score, pitch_requested, *, clean=False, base_output=None):
         cancelled(job)
-        if existing[fmt]:
-            outputs.append(existing[fmt])
-            continue
-        path=destination/('voices.'+fmt)
-        pending=path.with_name('voices.pending.' + fmt)
+        pending_name = f'{path.stem}.{uuid4().hex}.pending.{fmt}' if clean else f'{path.stem}.pending.{fmt}'
+        pending = path.with_name(pending_name)
         options = project_output_options(fmt, request['language'])
         audio_source = vsqx_audio_path(job) if fmt=='vsqx' and companion else instrumental
-        for track in merged.track_list:
+        for track in score.track_list:
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
+        signature = base_signatures[fmt] if clean else signatures[fmt]
+        check_request = clean_base_request(request) if clean else request
         try:
-            protected_vsqx = fmt=='vsqx' and bool(generated_tracks)
-            playback = _ustx_playback(merged) if protected_vsqx else None
-            draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else merged
-            details = {}
+            protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
+            playback = _ustx_playback(score) if protected_vsqx else None
+            draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
+            details = {'kind': 'clean_base'} if clean else {}
+            if base_output:
+                details['base_output'] = base_output
             if english and fmt == 'svp':
                 draft, numbered = english_svp_project(draft)
                 if numbered:
@@ -806,10 +885,12 @@ def export_projects(job, request):
                     if any(row['status']=='partial' for row in details['pitch_protection']['tracks']): print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
             if not pitch_requested:
                 remove_pitch_data(pending,fmt)
-            if fmt=='svp':
+            if fmt=='svp' and not clean:
                 from vwa.tuning.tuning_engine import legacy_export
                 original=pending.read_bytes()
                 data=json.loads(original.decode('utf-8-sig').rstrip('\x00'))
+                details['reference_track_indices'] = [
+                    i for i, track in enumerate(data['tracks']) if not track.get('mainRef', {}).get('isInstrumental')]
                 data, expression_details = legacy_export(data,job,request,tracks,cancel=lambda:cancelled(job))
                 details.update(expression_details)
                 if project_signatures(job,request)['svp']!=signatures['svp']:
@@ -836,14 +917,14 @@ def export_projects(job, request):
                 raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致（预期 {expected}，实得 {actual}），请查看导出日志。')
             if fmt == 'vsqx':
                 verify_vsqx_export_lyrics(pending, merged, request['language'])
-                if project_signatures(job, request)[fmt] != signatures[fmt]:
+                if project_signatures(job, check_request)[fmt] != signature:
                     raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
             elif english and fmt in ('ustx', 'svp'):
                 if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
                 else: read_english_svp_lyrics(pending, loaded)
                 actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
                 expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
-                if actual_lyrics != expected_lyrics or project_signatures(job, request)[fmt] != signatures[fmt]:
+                if actual_lyrics != expected_lyrics or project_signatures(job, check_request)[fmt] != signature:
                     raise ValueError(fmt.upper() + ' 英文歌词回读与来源不一致，请重新导出。')
             if protected_vsqx:
                 clock = [(tempo.position, tempo.bpm) for tempo in playback.song_tempo_list]
@@ -852,16 +933,48 @@ def export_projects(job, request):
                         for (t,bpm),(rt,rbpm) in zip(clock,read_clock)):
                     raise ValueError('VSQX 音高保护的导出速度与来源不一致。')
             cancelled(job)
+            if clean:
+                if project_signatures(job, check_request)[fmt] != signature:
+                    raise ValueError('导出期间来源或配置发生变化，请重试。')
+                if not publish_without_overwrite(pending, path):
+                    raise FileExistsError(path)
+                return commit_receipt(job, path, signature, receipts, verified_notes=actual, **details)
             preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
             pending.replace(path)
-            outputs.append(commit_receipt(job, path, signatures[fmt], receipts, verified_notes=actual, **details))
+            item = commit_receipt(job, path, signature, receipts, verified_notes=actual, **details)
             if preserved:
                 receipts[path.relative_to(job).as_posix()]['preserved_copy'] = preserved
                 atomic_json(job/'exports/receipts.json',receipts)
+            return item
         finally:
             pending.unlink(missing_ok=True)
-    return {'outputs':outputs,'tracks':tracks,'engine':'LibreSVIP','pitch_requested':request.get('export_pitch',False),
-            'vsqx_audio':companion}
+
+    outputs = []
+    clean_score = None
+    for fmt in formats:
+        item = existing[fmt]
+        base = bases.get(fmt)
+        if fmt in base_signatures and not base:
+            folder = destination / 'base'
+            if folder.resolve() != folder:
+                raise ValueError('纯音符底稿必须保存在任务目录内。')
+            folder.mkdir(exist_ok=True)
+            signature = base_signatures[fmt]
+            base = next((verified for name, row in receipts.items()
+                         if row.get('kind') == 'clean_base' and name.endswith('.' + fmt)
+                         and (verified := _verified_base(job, {'base_output': name}, signature, receipts))), None)
+            if base is None:
+                if clean_score is None:
+                    clean_score = merged.model_copy(deep=True)
+                    for track in clean_score.track_list:
+                        if isinstance(track, SingingTrack):
+                            track.edited_params = type(track.edited_params)()
+                base = write_project(fmt, _base_path(folder, fmt, signature), clean_score, False, clean=True)
+        base_output = base['file'] if base else None
+        if not item or item.get('base_output') != base_output:
+            item = write_project(fmt, destination / ('voices.' + fmt), merged, pitch_requested, base_output=base_output)
+        outputs.append(item)
+    return _project_report(job, request, outputs, tracks, companion)
 
 
 def export_audio(job, request):
@@ -946,7 +1059,8 @@ def export_job(job, request):
     (job/'exports').mkdir(exist_ok=True)
     compressed = [item for item in audio if item['file'].rsplit('.',1)[-1]!='wav']
     gain = compressed[0].get('gain',1.) if compressed else 1.
-    report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':2,
+    report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':3,
+            'base_outputs':project['base_outputs'],'reference_handoff':project['reference_handoff'],
             'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
                               'policy':'shared_peak_headroom','original_wav_preserved':True}}
     atomic_json(job/'exports/report.json',report)

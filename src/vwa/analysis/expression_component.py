@@ -1,4 +1,4 @@
-"""Small, isolated WORLD analyzer; no change to the shared Python environment."""
+"""Required WORLD development and runtime component with a verified repair path."""
 import importlib
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ SPEC = {
     'bytes': 222700,
 }
 COMPONENT = ROOT / 'dependencies/optional/vocal-expression'
+REPAIR_GUIDANCE = 'WORLD 分析器尚未就绪，请在“模型与组件”下载安装或修复。'
 
 
 def _inspect(directory):
@@ -34,11 +35,26 @@ def _inspect(directory):
     return {'ready': True, 'bytes': sum(row['bytes'] for row in files), 'version': '0.3.5'}
 
 
-def status(root=COMPONENT):
+def _bundled(root):
     try:
-        return _inspect(Path(root) / 'current')
+        module = importlib.import_module('pyworld')
+        path = Path(module.__file__).resolve()
+        if not path.is_relative_to(Path(root).resolve()):
+            return module
+    except (ImportError, OSError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def status(root=None):
+    root = Path(COMPONENT if root is None else root)
+    try:
+        return {**_inspect(root / 'current'), 'source': 'installed'}
     except (OSError, ValueError, KeyError, TypeError):
-        return {'ready': False, 'bytes': 0, 'version': '0.3.5'}
+        module = _bundled(root)
+        if module is not None:
+            return {'ready': True, 'bytes': 0, 'version': str(getattr(module, '__version__', '')),
+                    'source': 'bundled', 'path': str(Path(module.__file__).resolve().parent)}
+        return {'ready': False, 'bytes': 0, 'version': '0.3.5', 'source': 'missing'}
 
 
 def _tree_ready(directory):
@@ -48,20 +64,24 @@ def _tree_ready(directory):
         return False
 
 
-def verify(root=COMPONENT):
-    """Return receipt validation for callers that need an explicit check."""
-    return _tree_ready(Path(root) / 'current')
+def verify(root=None):
+    """Verify the installed receipt or the availability of the bundled runtime."""
+    return status(root)['ready']
 
 
 def load():
-    if not status(COMPONENT)['ready']:
-        raise FileNotFoundError('参考音色组件尚未安装、文件不完整或校验失败，请在“模型与组件”下载／重新安装 WORLD 分析器。')
-    packages = str(COMPONENT / 'current/packages')
-    if packages not in sys.path:
-        sys.path.insert(0, packages)
-    directory = COMPONENT / 'current'
-    _inspect(directory)
-    return importlib.import_module('pyworld')
+    state = status(COMPONENT)
+    if state['source'] == 'installed':
+        packages = str(COMPONENT / 'current/packages')
+        if packages not in sys.path:
+            sys.path.insert(0, packages)
+        try:
+            return importlib.import_module('pyworld')
+        except (ImportError, OSError) as error:
+            raise RuntimeError(REPAIR_GUIDANCE) from error
+    if state['source'] == 'bundled':
+        return importlib.import_module('pyworld')
+    raise FileNotFoundError(REPAIR_GUIDANCE)
 
 
 def install(progress=lambda *args: None, check=None, source='auto', root=COMPONENT):

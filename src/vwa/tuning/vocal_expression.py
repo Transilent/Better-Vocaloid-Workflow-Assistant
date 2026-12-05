@@ -5,11 +5,12 @@ import json
 import math
 from pathlib import Path
 from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_labels, control_limits
-from vwa.analysis.vocal_analyzer import energy_frames
+from vwa.analysis.vocal_analyzer import energy_frames as energy_frames
+from vwa.analysis.vocal_analyzer import expression_boundaries, perceptual_loudness_frames
 from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
-ALGORITHM_VERSION = 3
+ALGORITHM_VERSION = 4
 CONTROL_NAMES = control_labels()
 _CONTROL_LIMITS = control_limits(STYLE_CONTROL_NAMES)
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
@@ -51,7 +52,7 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
         if strength == 0:
             report['reason'] = 'zero_strength'
         return report
-    times, db, metadata = energy_frames(path, cancel)
+    times, db, metadata = perceptual_loudness_frames(path, cancel)
     report.update(metadata)
     note_mask = np.zeros(len(times), dtype=bool)
     for start, end in intervals:
@@ -71,51 +72,72 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
         return report
     baseline = float(np.median(db[reliable]))
     report['baseline_db'] = round(baseline, 3)
-    clipped = np.clip(db, baseline - 30, baseline + 20)
-    # A short median rejects spikes, followed by a 100 ms symmetric smoother.
-    padded = np.pad(clipped, (2, 2), mode='edge')
-    filtered = np.median(np.lib.stride_tricks.sliding_window_view(padded, 5), axis=1)
-    filtered = np.convolve(np.pad(filtered, (2, 2), mode='edge'), np.ones(5) / 5, mode='valid')
-    gains = np.clip(filtered - baseline, -12, 6) * strength
-    phrases = []
-    for start, end in intervals:
-        start, end = min(start, metadata['duration_seconds']), min(end, metadata['duration_seconds'])
-        if end <= start:
-            continue
-        if phrases and start - phrases[-1][1] <= .18:
-            phrases[-1][1] = max(end, phrases[-1][1])
-        else:
-            phrases.append([start, end])
-    raw, active_values, used = [], [], 0
-    for index, (start, end) in enumerate(phrases):
+    bounded = [(start, min(end, metadata['duration_seconds'])) for start, end in intervals
+               if start < metadata['duration_seconds']]
+    accepted = []
+    for start, end in bounded:
         cancel()
         left, right = np.searchsorted(times, [start, end])
-        if reliable[left:right].sum() < 3:
-            continue
-        # Only silence outside actual notes resets the curve. No fixed fade is
-        # imposed on a sustained release; the source envelope supplies it.
-        before = min(.08, max(0, start - (phrases[index - 1][1] if index else 0)) / 3)
-        after = min(.08, max(0, (phrases[index + 1][0] if index + 1 < len(phrases) else end + .24) - end) / 3)
-        values = [(float(times[i]), float(gains[i])) for i in range(left, right)]
-        if not values:
-            continue
-        values = [(start, float(np.interp(start, times, gains))), *values,
-                  (end, float(np.interp(end, times, gains)))]
-        # Deduplicate exact note/frame boundaries before simplification.
-        values = list(dict(values).items())
-        active_values.extend(value for _, value in values)
-        raw.extend([(max(0., start - before), 0.), *values, (end + after, 0.)])
-        used += 1
-    if not active_values or max(active_values) - min(active_values) < .4 or max(map(abs, active_values)) < .2:
+        if reliable[left:right].sum() >= min(3, max(1, right - left)):
+            accepted.append((start, end))
+    hop = metadata['hop_seconds']
+    inside, weight, boundaries = expression_boundaries(times, db, bounded, gate, hop, accepted=accepted)
+    active = weight > 0
+    gains = np.clip(db - baseline, -12, 6) * strength * weight
+    active_values = gains[active]
+    if not len(active_values) or np.ptp(active_values) < .4 or np.max(abs(active_values)) < .2:
         report['reason'] = 'constant_level'
         return report
-    samples = sorted(dict(raw).items())
+    edges = np.pad(active, 1)
+    keep = active | edges[:-2] | edges[2:]
+    raw = dict(zip(times[keep].round(6).tolist(), gains[keep].tolist()))
+    raw.update((round(edge, 6), 0.) for edge in boundaries)
+    if active[-1]:
+        raw[round(metadata['duration_seconds'], 6)] = 0.
+    samples = sorted(raw.items())
     points = samples if preserve_samples else simplify(samples)
-    report.update(status='applied', reason=None, phrase_count=used,
+    phrases = 0
+    previous_end = -1.
+    for start, end in accepted:
+        phrases += start - previous_end > .18
+        previous_end = max(end, previous_end)
+    report.update(status='applied', reason=None, phrase_count=phrases,
+                  boundary_extension_seconds=round(float(np.count_nonzero(active & ~inside)) * hop, 3),
                   gain_min_db=round(min(active_values), 3), gain_max_db=round(max(active_values), 3),
                   point_count=len(points), frames_analyzed=len(times), samples_preserved=preserve_samples,
                   points=[[round(t, 6), round(value, 3)] for t, value in points])
     return report
+
+
+def _compensate_loudness(result, strength):
+    """Apply bounded compensation to generated loudness and update its receipt."""
+    import numpy as np
+
+    timbre = result.get('timbre', {}).get('parameters', {})
+    points = np.asarray(result['points'])
+    times, gains = points.T
+    correction = np.zeros(len(times))
+    for name, limit, scale in (('tension', -1.5, .35), ('breathiness', 1., .30)):
+        control = timbre.get(name, {})
+        if control.get('status') == 'applied':
+            grid, values = np.asarray(control['points']).T
+            amount = np.interp(times, grid, values, left=0., right=0.)
+            correction += limit * np.clip(amount / scale, 0., strength)
+    low, high, _ = _CONTROL_LIMITS['loudness']
+    adjusted = np.clip(gains + correction, max(low, -12 * strength), min(high, 6 * strength)).round(3)
+    actual = adjusted - gains
+    result['coupling_compensation'] = {
+        'applied': bool(np.any(abs(actual) >= .001 - 1e-9)),
+        'sample_count': int(np.count_nonzero(abs(actual) >= .001 - 1e-9)),
+        'min_db': round(float(actual.min(initial=0.)), 3),
+        'max_db': round(float(actual.max(initial=0.)), 3),
+    }
+    # Keep a valid measured loudness curve if both contributions cancel it.
+    if np.ptp(adjusted) <= 1e-6:
+        result['coupling_compensation'].update(applied=False, sample_count=0, min_db=0., max_db=0.)
+        return
+    result.update(points=np.column_stack((times, adjusted)).tolist(),
+                  gain_min_db=float(adjusted.min()), gain_max_db=float(adjusted.max()))
 
 
 def _automation_anchors(points):
@@ -259,13 +281,6 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                   {'status': 'skipped', 'reason': 'disabled', 'points': []})
         result.update(voice=source['voice'], track_name=track['name'])
         reports.append(result)
-        if result['status'] == 'applied':
-            curve = automation(result['points'], clock, offset)
-            group.setdefault('parameters', {})['loudness'] = curve
-            result['written_points'] = len(curve['points']) // 2
-            print(f"{title}参考力度：{result['written_points']} 个关键点，变化范围 {result['gain_min_db']:+.1f} 至 {result['gain_max_db']:+.1f} dB。", flush=True)
-        elif dynamics:
-            print(f'{title}参考力度：有效信号或力度变化不足，未添加曲线。', flush=True)
         if timbre:
             from vwa.tuning.vocal_timbre import analyze as analyze_timbre, phonetic_context
             notes = [(a, b, note['pitch']) for (a, b), note in zip(intervals, group['notes'])]
@@ -291,6 +306,15 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 else:
                     reason = SKIP_REASONS.get(measured.get('reason'), '缺少可靠的分析结果')
                     print(f'{title}{CONTROL_NAMES[name]}：{reason}，未生成新曲线，保留已有设置。', flush=True)
+        if result['status'] == 'applied':
+            if 'tension' in timbre or 'breathiness' in timbre:
+                _compensate_loudness(result, strength)
+            curve = automation(result['points'], clock, offset)
+            group.setdefault('parameters', {})['loudness'] = curve
+            result['written_points'] = len(curve['points']) // 2
+            print(f"{title}参考力度：{result['written_points']} 个关键点，变化范围 {result['gain_min_db']:+.1f} 至 {result['gain_max_db']:+.1f} dB。", flush=True)
+        elif dynamics:
+            print(f'{title}参考力度：有效信号或力度变化不足，未添加曲线。', flush=True)
     if finalize:
         from vwa.tuning.tuning_expression_helpers import finalize_expression
         density = finalize_expression(output, mode=density_mode, cancel=cancel)

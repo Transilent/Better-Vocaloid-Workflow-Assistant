@@ -14,6 +14,8 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 import numpy as np
+import soundfile as sf
+from vwa.analysis import vocal_analyzer
 from vwa.tuning.tuning_expression_helpers import CONTROL_SPECS, STYLE_CONTROL_NAMES, control_limits, neutral_values
 from vwa.tuning import vocal_timbre
 
@@ -53,7 +55,7 @@ class ExpressionBoundaryTests(unittest.TestCase):
 class ChannelCacheTests(unittest.TestCase):
     def setUp(self):
         (APP / 'work').mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='channel-cache-')
+        self.temp = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='channel-cache-', ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.audio = self.root / 'reference.wav'
@@ -85,7 +87,7 @@ class ChannelCacheTests(unittest.TestCase):
                 np.testing.assert_array_equal(warm, cold)
         self.assertEqual(calls, ['standard', 'sv-extra', 'sv-isolated'])
 
-    def test_legacy_standard_cache_remains_warm_without_reanalysis(self):
+    def test_schema_two_cache_is_replaced_and_schema_three_stays_warm(self):
         from vwa.app.common import file_hash
         from vwa.analysis.expression_component import SPEC, __file__ as loader_file
         # Frozen schema-2 layout from the pre-registry implementation. It had
@@ -100,7 +102,14 @@ class ChannelCacheTests(unittest.TestCase):
                                               allow_nan=False).encode()).hexdigest()
         np.savez_compressed(self.cache, signature=signature, frames=self.frames,
                             metadata=json.dumps({'analyzer': 'legacy fixture'}))
-        with patch.object(vocal_timbre, 'feature_frames', side_effect=AssertionError('legacy cache reran')):
+        current = self.frames.copy()
+        current[:, 0] = (0., .01, .02)
+        with patch.object(vocal_timbre, 'feature_frames', return_value=(current, {})) as extract:
+            frames, metadata = vocal_timbre.cached_features(self.audio, self.notes, self.cache)
+        self.assertFalse(metadata['cache_hit'])
+        self.assertEqual(extract.call_count, 1)
+        np.testing.assert_array_equal(frames, current)
+        with patch.object(vocal_timbre, 'feature_frames', side_effect=AssertionError('schema three cache reran')):
             _, metadata = vocal_timbre.cached_features(self.audio, self.notes, self.cache)
         self.assertTrue(metadata['cache_hit'])
         self.assertEqual(metadata['channel_mode'], 'standard')
@@ -121,6 +130,37 @@ class ChannelCacheTests(unittest.TestCase):
                 vocal_timbre.cached_features(self.audio, self.notes, self.cache, channel_mode='sv-extra')
         self.assertEqual(self.cache.read_bytes(), saved)
         self.assertEqual(list(self.root.glob('*.pending')), [])
+
+    def test_rmvpe_read_only_lookup_and_feature_cache_refresh(self):
+        sf.write(self.audio, np.zeros(8000), 8000)
+        settings = {'VWA_CAS_CACHE_DIR': str(self.root / 'shared')}
+        dio = (self.frames, {'f0_source': 'world_dio'})
+        rmvpe = (self.frames, {'f0_source': 'rmvpe'})
+        with patch.dict(os.environ, settings), patch.object(vocal_timbre, 'feature_frames', side_effect=[dio, rmvpe]) as extract:
+            self.assertIsNone(vocal_analyzer.cached_rmvpe_pitch(self.audio))
+            self.assertEqual(vocal_timbre.cached_features(self.audio, self.notes, self.cache)[1]['f0_source'], 'world_dio')
+            identity = vocal_analyzer._identity(self.audio, lambda: None)
+            target = vocal_analyzer._target(identity, None)
+            midi = 60. + np.sin(np.arange(100) / 10)
+            pitch = vocal_analyzer.PitchResult(.01, midi, np.ones(100, dtype=bool))
+            vocal_analyzer._save_pitch(target, identity, 'fixture model', pitch, lambda: None)
+            snapshot = target.read_bytes()
+            directory_snapshot = sorted(target.parent.iterdir())
+            with patch.object(vocal_analyzer, '_estimate', side_effect=AssertionError('unexpected model run')):
+                retrieved = vocal_analyzer.cached_rmvpe_pitch(self.audio)
+                self.assertEqual(retrieved.time_step_seconds, .01)
+                np.testing.assert_array_equal(retrieved.midi_pitch, midi)
+                first = vocal_timbre.cached_features(self.audio, self.notes, self.cache)[1]
+                second = vocal_timbre.cached_features(self.audio, self.notes, self.cache)[1]
+            self.assertEqual(target.read_bytes(), snapshot)
+            self.assertEqual(sorted(target.parent.iterdir()), directory_snapshot)
+            self.assertEqual(first['f0_source'], 'rmvpe')
+            self.assertFalse(first['cache_hit'])
+            self.assertTrue(second['cache_hit'])
+            np.testing.assert_array_equal(extract.call_args.kwargs['rmvpe_pitch'].midi_pitch, midi)
+            self.assertEqual(extract.call_count, 2)
+            sf.write(self.audio, np.full(8000, .1), 8000)
+            self.assertIsNone(vocal_analyzer.cached_rmvpe_pitch(self.audio))
 
 
 if __name__ == '__main__':

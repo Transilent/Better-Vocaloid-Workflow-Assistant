@@ -158,6 +158,8 @@ class QuickTuning(QObject):
         self._studio_expression = {}
         self._expression_gestures = []
         self._studio_reference = ''
+        self._prepared_reference = {}
+        self._unbound_prepared_references = set()
         self._reference_points = []
         self._studio_amounts = {'loudness': .6, 'tension': 1., 'breathiness': 1.}
         self._muted_regions = set()
@@ -722,28 +724,61 @@ class QuickTuning(QObject):
             self._studio_notice = tr(reason)
             self.changed.emit()
             return
-        if self._studio_reference == path:
-            return
-        self._studio_reference, self._reference_points = path, []
         if path:
-            self._bind_studio_reference()
-            self._measure_reference(path)
+            self._bind_studio_reference(path)
         else:
+            if self.project and self._active in self.project.tracks:
+                self._unbound_prepared_references.add(self.project.tracks[self._active]['index'])
             self.setExpressionMode('preserve')
             self._studio_notice = ''
-        self.studioReferencePitchChanged.emit()
+        self._refresh_studio_reference()
         self.changed.emit()
 
-    def _bind_studio_reference(self):
-        path = self._studio_reference
-        rows = [{'track_index': index, 'path': path, 'voice': 'vocals'}
-                for index in self._studio_indices() if path]
+    def _reference_defaults(self, *, studio=False):
+        prepared = self._prepared_reference.get('tier') == 'full_reference'
+        controls = set(self.project.reference_controls(self._studio_indices())) if self.project else set()
+        return {key: key.removeprefix('reference_') in controls
+                and (prepared or key == 'reference_dynamics' or (studio and key != 'reference_voicing'))
+                for key in _REFERENCE_FLAGS}
+
+    def _reference_bindings(self):
+        bindings = {index: row for index, row in self._prepared_reference.get('sources', {}).items()
+                    if index not in self._unbound_prepared_references}
+        bindings.update({row['track_index']: row for row in self._options['reference_sources']})
+        return bindings
+
+    def _refresh_studio_reference(self):
+        bindings = self._reference_bindings()
+        index = self.project.tracks.get(self._active, {}).get('index') if self.project else None
+        row = bindings.get(index)
+        # Standalone studio selection uses a single manually selected recording.
+        if not self._prepared_reference and not row:
+            row = next(iter(bindings.values()), None)
+        path = row['path'] if row else ''
+        if path != self._studio_reference:
+            self._studio_reference, self._reference_points = path, []
+            self.studioReferencePitchChanged.emit()
+            if path and self._studio_active:
+                self._measure_reference(path)
+
+    def _bind_studio_reference(self, path=None):
+        bindings = self._reference_bindings()
+        if path:
+            if self._prepared_reference:
+                index = self.project.tracks[self._active]['index']
+                voice = bindings.get(index, {}).get('voice', 'vocals')
+                bindings[index] = {'track_index': index, 'path': path, 'voice': voice}
+            else:
+                bindings = {index: {'track_index': index, 'path': path, 'voice': 'vocals'}
+                            for index in self._studio_indices()}
+        rows = list(bindings.values())
         if self._options['expression_mode'] == 'reference':
             self._set_options({'reference_sources': rows}, detach=False)
         else:
             self._set_options({'expression_mode': 'reference', 'reference_sources': rows,
                                'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
-                               **{key: key == 'reference_dynamics' for key in _REFERENCE_FLAGS}})
+                               **self._reference_defaults(studio=True)})
+        self._refresh_studio_reference()
 
     def _measure_reference(self, path):
         from vwa.ui.quick_work import WorkerLane
@@ -755,10 +790,30 @@ class QuickTuning(QObject):
             return
         self._studio_notice = tr('正在读取参考原唱的音高…')
 
-        def work(stop, send):
-            from vwa.analysis.vocal_analyzer import infer_pitch
+        prepared = self._prepared_reference
+        binding = next((row for row in prepared.get('sources', {}).values() if row['path'] == path), None)
+        job = self.job
 
-            result = infer_pitch(path, lambda: _stop_check(stop), send)
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch, infer_pitch
+
+            cancel = lambda: _stop_check(stop)
+            result = cached_rmvpe_pitch(path, cancel) if binding else None
+            if result is None and binding:
+                from vwa.analysis.pitch_accuracy import load_pitch
+                voice = binding['voice']
+                folder = Path(job) / 'midi' / ('' if voice == 'vocals' else voice)
+                try:
+                    metadata = _read_json_file(folder / 'report.json')
+                    pitch = load_pitch(folder / (voice + '.pitch.npz'))
+                    if pitch.source_sha256 == metadata.get('output_sha256', {}).get('pitch.npz'):
+                        result = pitch
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            if result is None:
+                if binding and prepared.get('tier') == 'full_reference':
+                    return None, []
+                result = infer_pitch(path, cancel, send)
             return result.time_step_seconds, [(i * result.time_step_seconds, float(pitch)) if valid and math.isfinite(pitch) else None
                     for i, (pitch, valid) in enumerate(zip(result.midi_pitch, result.voiced_mask))]
 
@@ -860,18 +915,17 @@ class QuickTuning(QObject):
         active_regions = [row for row in self._regions if row['id'] not in self._muted_regions
                           and row['track_id'] in self._targets]
         if options['expression_mode'] == 'reference':
-            if not self._studio_reference:
-                options['expression_mode'] = 'preserve'
+            bindings = self._reference_bindings()
+            if not bindings:
+                options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
             else:
                 if reason := self._studio_reference_reason(indices):
                     raise ValueError(reason)
                 controls = set(self.project.reference_controls(indices))
-                for name in ('tension', 'breathiness'):
-                    options['reference_' + name] = name in controls and self._studio_amounts[name] > 0
-                for name in ('dynamics', 'voicing'):
-                    options['reference_' + name] = name in controls and options['reference_' + name]
-            options['reference_sources'] = [{'track_index': index, 'path': self._studio_reference, 'voice': 'vocals'}
-                                            for index in indices if self._studio_reference]
+                for name in ('dynamics', 'tension', 'breathiness', 'voicing'):
+                    key = 'reference_' + name
+                    options[key] = name in controls and options[key]
+            options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
         brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
         if (options['expression_mode'] == 'preserve' and (
                 brush['preset'] != style_catalog.DEFAULT_STYLE_ID
@@ -901,11 +955,11 @@ class QuickTuning(QObject):
 
         self._studio_notice = tr('正在导出虚拟歌手工程…')
         amounts = dict(self._studio_amounts)
-        gestures = self._expression_gestures
+        gestures, job = self._expression_gestures, self.job
 
         def work(stop, send):
             return workflow.export_current_project(source, project.sha256, options, destination, amounts,
-                                                   expression_gestures=gestures,
+                                                   expression_gestures=gestures, job=job,
                                                    cancel=lambda: _stop_check(stop), progress=send)
 
         def finish(value, error):
@@ -962,7 +1016,7 @@ class QuickTuning(QObject):
         self._studio_plot_window = first, last
         prepared = self._studio_prepared
         amounts = dict(self._studio_amounts)
-        gestures = self._expression_gestures
+        gestures, handoff = self._expression_gestures, self._prepared_reference
         try:
             options = self._studio_options(preview=True)
         except (ValueError, OSError):
@@ -983,18 +1037,22 @@ class QuickTuning(QObject):
                 if snapshot.sha256 != project.sha256:
                     return None, {}, {}, {}
                 sty = {}
+                baseline = snapshot
                 output = snapshot.data
                 if options and (options['expression_mode'] == 'preserve'
                                 or (options['expression_mode'] == 'reference' and options.get('reference_sources'))):
                     try:
+                        baseline = workflow.reference_snapshot(snapshot, options, handoff)
                         output, _report = workflow.apply_snapshot(
-                            snapshot, options, cancel=cancel, progress=send,
+                            baseline, options, cancel=cancel, progress=send, cache=handoff.get('cache'),
                             observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)),
                         )
                     except ValueError as error:
+                        baseline = snapshot
                         _LOG.debug('Curve preview: %s', error)
                 cancel()
-                output = workflow.blend_studio_expression(snapshot.data, output, snapshot.format, amounts)
+                output = workflow.blend_studio_expression(
+                    baseline.data, output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
                 cancel()
                 output = workflow.paint_studio_expression(output, snapshot.format, gestures)
                 material = snapshot.format, output, sty
@@ -1423,11 +1481,7 @@ class QuickTuning(QObject):
             self._adopt_draft(review['stored'])
             self._select_saved_tracks()
             self._left, self._span = _session_store.initial_viewport(self.project, self._active)
-            self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
-            self._reference_points = []
-            self.studioReferencePitchChanged.emit()
-            if self._studio_active and self._studio_reference:
-                self._measure_reference(self._studio_reference)
+            self._refresh_studio_reference()
             self._schedule_studio_curves()
             self._studio_notice = tr('已恢复上次自动保存的调音编辑。')
             self.tracksChanged.emit()
@@ -1476,13 +1530,20 @@ class QuickTuning(QObject):
         self._pending_load = None
         sessions = (Path(job) / 'tuning-sessions') if job else self._session_parent
 
-        def finish(value):
-            self._install_loaded(value, job=job, artifact=artifact, display_source=path, reload_session=None)
+        def work(stop, _send):
+            value = _load_project(path, job, artifact, self._drafts, sessions, stop)
+            project = value[0]
+            indices = [project.tracks[key]['index'] for key in project.editable]
+            return value, workflow.prepared_reference_handoff(job, path, indices)
 
-        self._command('loading', '正在读取工程、歌词和草稿…',
-                      lambda stop, _send: _load_project(path, job, artifact, self._drafts, sessions, stop), finish)
+        def finish(result):
+            value, handoff = result
+            self._install_loaded(value, job=job, artifact=artifact, display_source=path,
+                                 reload_session=None, handoff=handoff)
 
-    def _install_loaded(self, value, *, job, artifact, display_source, reload_session):
+        self._command('loading', '正在读取工程、歌词和草稿…', work, finish)
+
+    def _install_loaded(self, value, *, job, artifact, display_source, reload_session, handoff=None):
         project, stored, old_draft, session, receipt, warning = value
         marker = self._recovery_marker(project, job, display_source)
         was_ours = marker == self._owned_recovery_marker
@@ -1510,8 +1571,14 @@ class QuickTuning(QObject):
         self._saved_copy = ''
         self._adopt_draft(stored)
         self._draft_review = review
-        self._studio_reference = next((row['path'] for row in self._options['reference_sources']), '')
-        self._studio_notice = ''
+        self._prepared_reference = handoff or {}
+        self._unbound_prepared_references.clear()
+        if self._prepared_reference.get('tier') == 'full_reference' and not payload:
+            strength = self._prepared_reference['strength']
+            self._studio_amounts['loudness'] = strength
+            self._options = engine.settings({'dynamics_strength': strength, 'expression_density': 'original'})
+            self._portable_preferences_imported = False
+        self._studio_reference, self._studio_notice = '', ''
         self._reference_points = []
         self._studio_plot, self._studio_expression = {}, {}
         self.studioCurvesChanged.emit()
@@ -1519,14 +1586,13 @@ class QuickTuning(QObject):
         self._external_changed = False
         self.externalChangeChanged.emit()
         self._watch_editor()
-        if self._studio_active and self._studio_reference:
-            self._measure_reference(self._studio_reference)
         self._legacy = previous if previous and previous.get('mode') == 'regions' and previous['style_regions'] else None
         self._legacy_revision = old_draft['revision'] if self._legacy else None
         if previous and not self._legacy:
             self._options.update(deepcopy(previous['tool']))
             self._options['track_indices'] = previous['track_indices'] or None
         self._select_saved_tracks()
+        self._refresh_studio_reference()
         self._left, self._span = _session_store.initial_viewport(project, self._active)
         self._start = self._end = project.minimum
         self._query, self._matches = '', []
@@ -1578,15 +1644,18 @@ class QuickTuning(QObject):
         if self.worker.kind or not self._flush_draft():
             return
 
-        def finish(value):
-            display_source = value[6]
-            session_job = value[7]
-            self._install_loaded(value[:6], job=session_job, artifact=None,
-                                 display_source=display_source, reload_session=value[3])
+        def work(stop, _send):
+            value = _resume_project(session, self._drafts, stop)
+            project = value[0]
+            indices = [project.tracks[key]['index'] for key in project.editable]
+            return value, workflow.prepared_reference_handoff(value[7], value[6], indices)
 
-        self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…',
-                      lambda stop, _send: _resume_project(session, self._drafts, stop),
-                      finish)
+        def finish(result):
+            value, handoff = result
+            self._install_loaded(value[:6], job=value[7], artifact=None, display_source=value[6],
+                                 reload_session=value[3], handoff=handoff)
+
+        self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…', work, finish)
 
     @Slot(QUrl)
     def resumeSession(self, url):
@@ -1638,6 +1707,9 @@ class QuickTuning(QObject):
             self.project, self.job, self.artifact = None, '', None
             self.session, self.candidate = None, None
             self._display_source = self._saved_copy = ''
+            self._prepared_reference, self._studio_reference, self._reference_points = {}, '', []
+            self._unbound_prepared_references.clear()
+            self.studioReferencePitchChanged.emit()
             self._reload_session = None
             self._query = self._selected_region = ''
             self._selected_notes = ()
@@ -1674,6 +1746,7 @@ class QuickTuning(QObject):
             self._changed_tracks(old)
 
     def _changed_tracks(self, old):
+        self._refresh_studio_reference()
         self._invalidate_lyric_batch()
         changed = old != self._indices() and not (self._regions or self.project.has_score_changes)
         if changed:
@@ -1911,9 +1984,12 @@ class QuickTuning(QObject):
             self._error(ValueError(reason))
             return
         if mode in _SOURCES and mode != self._options['expression_mode']:
-            self._set_options({'expression_mode': mode, 'reference_sources': [], 'retained_sources': [],
-                               'reference_calibration': None, 'retained_project': None,
-                               **{key: mode == 'reference' and key == 'reference_dynamics' for key in _REFERENCE_FLAGS}})
+            self._set_options({'expression_mode': mode,
+                               'reference_sources': list(self._reference_bindings().values()) if mode == 'reference' else [],
+                               'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
+                               **(self._reference_defaults() if mode == 'reference'
+                                  else dict.fromkeys(_REFERENCE_FLAGS, False))})
+            self._refresh_studio_reference()
 
     @Slot(str, QUrl)
     def bindReference(self, track, url):
@@ -1927,7 +2003,10 @@ class QuickTuning(QObject):
             rows = [row for row in self._options['reference_sources'] if row['track_index'] != index]
             if not url.isEmpty():
                 rows.append({'track_index': index, 'path': url.toLocalFile(), 'voice': voice})
+            else:
+                self._unbound_prepared_references.add(index)
             self._set_options({'reference_sources': rows}, detach=False)
+            self._refresh_studio_reference()
 
     @Slot(str, str)
     def setReferenceVoice(self, track, voice):

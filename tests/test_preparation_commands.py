@@ -23,7 +23,7 @@ def make_audio(path):
     return path
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     from vwa.preparation.preparation_queue import PrepQueueStore
 
@@ -85,7 +85,23 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-') as fold
     lead_only.set_preparation_field('voice_mode', 'import')
     lead_only.set_preparation_field('recognize_lyrics', False)
     lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
-    lead_job = create_from_draft(lead_only.draft)
+    with patch('vwa.analysis.expression_component.status', return_value={'ready': False}):
+        try:
+            create_from_draft(lead_only.draft)
+        except ValueError as exc:
+            assert 'WORLD' in str(exc)
+        else:
+            raise AssertionError('Missing WORLD was accepted for a project export')
+    with patch('vwa.analysis.expression_component.status', return_value={'ready': True}):
+        lead_job = create_from_draft(lead_only.draft)
+        full = lead_only.draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
+        full = full.edit('project_formats', ['ustx', 'acep'])
+        full_job = create_from_draft(full)
+    full_request = json.loads((full_job / 'request.json').read_bytes())
+    assert full_request['prepare_only'] and full_request['expression_tier'] == 'full_reference'
+    assert full_request['export_pitch'] and full_request['dynamics_strength'] == .8
+    assert all(full_request[key] for key in workflow.REFERENCE_FLAGS)
+    assert full_request['project_formats'] == ['ustx', 'acep']
     lead_request = json.loads((lead_job / 'request.json').read_text(encoding='utf-8'))
     assert set(lead_request['imported_stems']) == {'lead'}
     assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
@@ -119,7 +135,7 @@ def test_local_preparation_recommendation():
         'backing_lyrics', 'harmony').edit('voice_mode', 'single').edit('bpm', '132')
     ready = [
         {'id': key, 'status': 'ready', 'can_use': key == 'builtin'}
-        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'tifa', 'chinese', 'romaji_asr', 'kashi_g2p', 'builtin')
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'expression', 'tifa', 'chinese', 'romaji_asr', 'kashi_g2p', 'builtin')
     ]
     cuda = {'id': 'roformer', 'status': 'ready', 'download_bytes': 3500000000, 'required_bytes': 9000000000,
             'health': {'target_runtime': 'cuda', 'installed_runtimes': ['cuda']}}
@@ -185,7 +201,7 @@ def test_recommendation_cards_language_matching():
                                         output_free=50*gib, install_free=50*gib, vendor='NVIDIA')
     base_ready = [
         {'id': key, 'title': f'title_{key}', 'status': 'ready', 'can_use': key == 'builtin'}
-        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'tifa', 'builtin')
+        for key in ('ffmpeg', 'rmvpe', 'export_engine', 'expression', 'tifa', 'builtin')
     ]
     missing_cuda = {
         'id': 'roformer', 'title': 'BS-RoFormer', 'status': 'missing',

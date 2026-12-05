@@ -55,11 +55,14 @@ VERSION_PATTERN = (
     r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
 )
 SHA_PATTERN = r'^[0-9a-f]{64}$'
+_PREPARATION_EXPRESSION_KEYS = ('expression_tier', 'dynamics_strength')
+_PREPARATION_REFERENCE_KEYS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
 PREPARATION_KEYS = (
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'voice_mode', 'midi_steps',
     'midi_backend', 'alignment_engine', 'project_formats', 'audio_formats',
     'project_export_enabled', 'audio_export_enabled', 'export_pitch',
     'include_instrumental', 'separation_flow', 'reference_mode', 'subtitles_mode',
+    *_PREPARATION_EXPRESSION_KEYS,
 )
 
 
@@ -120,13 +123,16 @@ _PREPARATION_OPTIONS = _object({
     'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'voice_mode': _enum('single', 'dual', 'import', 'roformer'),
     'midi_steps': _enum(8, 16, 32), 'midi_backend': _enum('v1', 'v2'),
     'alignment_engine': _enum('hfa', 'tifa'),
-    'project_formats': _array(_enum('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'), 0, 13, unique=True),
+    'project_formats': _array(_enum('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'), 0, 14, unique=True),
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
     'project_export_enabled': _BOOL, 'audio_export_enabled': _BOOL,
     'export_pitch': _BOOL, 'include_instrumental': _BOOL,
+    'expression_tier': _enum('notes_only', 'pitch_only', 'full_reference'),
+    'dynamics_strength': _number(0, 1),
+    **dict.fromkeys(_PREPARATION_REFERENCE_KEYS, _BOOL),
     'separation_flow': _enum('cascade', 'independent'),
     'reference_mode': _enum('local', 'netease'), 'subtitles_mode': _enum('midi', 'netease'),
-})
+}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch')))
 _BAND = _object({'type': _enum('highpass', 'lowshelf', 'bell', 'highshelf'),
                  'freq_hz': _number(10, 20000), 'gain_db': _number(-24, 24),
                  'q': _number(.1, 18), 'enabled': _BOOL})

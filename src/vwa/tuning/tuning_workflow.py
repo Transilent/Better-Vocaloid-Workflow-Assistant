@@ -14,7 +14,7 @@ def canonical_kind(value):
 import argparse
 from contextlib import contextmanager
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime,timezone
 import hashlib
 from importlib import import_module
@@ -166,6 +166,113 @@ def job_projects(job):
             candidate=(job/name).resolve()
             if candidate.is_relative_to(job):add(candidate,'已有风格候选（独立导入）','style_candidate',row.get('sha256'))
     return results
+
+
+PREPARED_REFERENCE_CONTROLS = ('loudness', 'tension', 'breathiness', 'voicing')
+PREPARED_BASE_UNAVAILABLE = '无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。'
+
+
+def prepared_reference_handoff(job, source, indices=()):
+    """Read a prepared editor project’s reference bindings using job-owned paths."""
+    if not job:
+        return {}
+    job, source = Path(job).resolve(), Path(source).resolve()
+    if source.parent != job / 'exports' or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES:
+        return {}
+    report = _object(job / 'exports/report.json') or {}
+    metadata = report.get('reference_handoff')
+    metadata = metadata if isinstance(metadata, dict) else {}
+    receipts = _object(job / 'exports/receipts.json') or {}
+    receipt = receipts.get(source.relative_to(job).as_posix(), {})
+    receipt = receipt if isinstance(receipt, dict) else {}
+    base_outputs = metadata.get('base_outputs', {})
+    name = base_outputs.get(source.suffix[1:]) if isinstance(base_outputs, dict) else None
+    base = None
+    if isinstance(name, str) and name == receipt.get('base_output'):
+        candidate = (job / name).resolve()
+        base_receipt = receipts.get(name)
+        if (candidate.parent == job / 'exports/base' and candidate.suffix == source.suffix
+                and isinstance(base_receipt, dict) and base_receipt.get('kind') == 'clean_base'
+                and _isfile(candidate) and isinstance(base_receipt.get('sha256'), str)):
+            base = (candidate, base_receipt['sha256'])
+
+    tracks = metadata.get('tracks')
+    if not isinstance(tracks, list):
+        tracks = []
+    sources, applied = {}, {}
+    for row in tracks:
+        if not isinstance(row, dict) or type(row.get('track_index')) is not int or row['track_index'] < 0:
+            continue
+        index, voice = row['track_index'], row.get('voice')
+        if voice not in ('lead', 'backing', 'vocals'):
+            continue
+        controls = row.get('applied_controls', [])
+        if isinstance(controls, list):
+            applied[index] = tuple(name for name in PREPARED_REFERENCE_CONTROLS if name in controls)
+        path = job / 'audio' / (voice + '.wav')
+        if row.get('audio_path') == path.relative_to(job).as_posix() and path.resolve() == path and _isfile(path):
+            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
+
+    if source.suffix == '.svp':
+        # Prefer the per-output receipt when it records the actual curve writes.
+        transaction = receipt.get('tuning_transaction')
+        primary = receipt.get('reference_dynamics')
+        if isinstance(transaction, dict) and isinstance(primary, dict):
+            for index, row in zip(transaction.get('track_indices', ()), primary.get('tracks', ())):
+                states = row.get('parameter_status', {})
+                applied[index] = tuple(name for name in PREPARED_REFERENCE_CONTROLS
+                                       if states.get(name, {}).get('status') == 'applied')
+
+    vocals = job / 'audio/vocals.wav'
+    voices = ('vocals',) if len(indices) == 1 and _isfile(vocals) else ('lead', 'backing')
+    for index, voice in zip(indices, voices):
+        path = job / 'audio' / (voice + '.wav')
+        if index not in sources and path.resolve() == path and _isfile(path):
+            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
+
+    cache = (job / 'temp/reference-features').resolve()
+    strength = metadata.get('dynamics_strength', .6)
+    if type(strength) not in (int, float) or not 0 <= strength <= 1:
+        strength = .6
+    return {'sources': sources, 'cache': cache if cache.is_relative_to(job) else None,
+            'strength': strength, 'tier': metadata.get('expression_tier'),
+            'base': base, 'applied': applied if source.suffix == '.svp' else {},
+            'source_sha256': receipt.get('sha256')}
+
+
+def _reference_base(handoff, options, sha256):
+    if not handoff or options.get('expression_mode') != 'reference':
+        return None, {}
+    indices = options.get('track_indices')
+    if indices is None:
+        indices = [row['track_index'] for row in options.get('reference_sources', ())]
+    applied = {index: handoff['applied'][index] for index in indices if handoff['applied'].get(index)}
+    if not applied:
+        return None, {}
+    base = handoff['base']
+    if not base or handoff['source_sha256'] != sha256 or not _isfile(base[0]) or file_hash(base[0]) != base[1]:
+        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    return base, applied
+
+
+def reference_snapshot(snapshot, options, handoff):
+    """Restore the generated expression channels while preserving measured pitch and score identity."""
+    base, applied = _reference_base(handoff, options, snapshot.sha256)
+    if not base:
+        return snapshot
+    clean = read_source(base[0])
+    if clean.sha256 != base[1]:
+        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    data = copy.deepcopy(snapshot.data)
+    for index, names in applied.items():
+        parameters = data['tracks'][index]['mainGroup'].setdefault('parameters', {})
+        original = clean.data['tracks'][index]['mainGroup'].get('parameters', {})
+        for name in names:
+            if name in original:
+                parameters[name] = copy.deepcopy(original[name])
+            else:
+                parameters.pop(name, None)
+    return replace(snapshot, data=data)
 
 
 def _owned(root,path):
@@ -322,8 +429,12 @@ def _dependencies(options,format):
     return _execution_dependencies(options,contributors,ROOT)
 
 
-def _run_dependencies(options,binding,format='svp'):
+def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha256=None):
     result=_dependencies(options,format)
+    base, applied = _reference_base(handoff, options, input_sha256)
+    if base:
+        result['prepared_reference_base'] = {'sha256': base[1], 'controls': [
+            [index, list(names)] for index, names in sorted(applied.items())]}
     if binding is not None:result['preset']=preset_dependency(binding)
     return result
 
@@ -463,7 +574,13 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             raw=None if format in ('vpr', 'vprx') else _raw(snapshot)
             data=_project(snapshot if raw is None else raw,format)
             preset_binding=_preset_context(preset_binding,spec,options,data)
-            deps=_run_dependencies(options,preset_binding,format)
+            handoff = prepared_reference_handoff(spec.get('job'), spec['source'])
+
+            def dependencies():
+                return _run_dependencies(options, preset_binding, format, handoff=handoff,
+                                         input_sha256=spec['input_sha256'])
+
+            deps = dependencies()
             signature=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':deps})
             target=_owned(root,root/'outputs'/('tuned-'+signature[:16]+'.'+format))
             receipt_path=_owned(root,receipt_path_for(target))
@@ -477,7 +594,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             verified_old=_verified_receipt(receipt_path,target,signature,spec,options,deps) if _isfile(target) else None
             if verified_old is not None:
                 _check_source(root,spec)
-                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                if dependencies()!=deps:raise ValueError('调音依赖发生变化，请重试。')
                 cancel();result={**verified_old,'cached':True,'receipt':str(receipt_path),'output':str(target),
                     'project_commit_count':0,'commit_state':'receipted','receipt_verified':True,
                     'recovered_from_intent':False,'observer_errors':[]}
@@ -489,7 +606,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             prepared=_intent(root,intent_path,path,spec,options,deps,signature,target) if _isfile(target) else None
             if prepared is not None:
                 _check_source(root,spec)
-                if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音依赖发生变化，请重试。')
+                if dependencies()!=deps:raise ValueError('调音依赖发生变化，请重试。')
                 # This output crossed the commit boundary in an earlier run;
                 # metadata repair must not turn it into an ordinary failure.
                 cancel();committed=True
@@ -515,7 +632,9 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 return result
             progress('从固定输入快照开始处理')
             source=SourceSnapshot(snapshot,format,spec['input_sha256'],_stat(snapshot).st_size,data)
-            output,report=apply_snapshot(source,options,cancel=cancel,progress=progress,cache=root/'cache/features')
+            source = reference_snapshot(source, options, handoff)
+            cache = handoff.get('cache') or root / 'cache/features'
+            output,report=apply_snapshot(source,options,cancel=cancel,progress=progress,cache=cache)
             if not isinstance(report,dict) or not isinstance(report.get('status'),str):
                 raise ValueError('调音引擎没有返回有效报告，未提交。')
             media=_relocate_media(output,Path(spec['source']),format)
@@ -534,7 +653,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 raise ValueError('VPR 原样复制的文件摘要不一致，未提交。')
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件写入校验失败。')
             _check_source(root,spec)
-            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音期间参考音频、配置或算法发生变化，未提交，请重试。')
+            if dependencies()!=deps:raise ValueError('调音期间参考音频、配置或算法发生变化，未提交，请重试。')
             cancel();expected=old.get('output_sha256') if isinstance(old,dict) else None
             before_existing=file_hash(target) if _exists(target) else None
             preserved=preserve_changed_file(root,target,expected,payload_sha)
@@ -562,7 +681,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             atomic_json(intent_path,intent_doc)
             # Recheck cancellation and inputs while the transaction is still abortable.
             cancel();_check_source(root,spec)
-            if _run_dependencies(options,preset_binding,format)!=deps:raise ValueError('调音提交前参考音频、配置或算法发生变化，未提交，请重试。')
+            if dependencies()!=deps:raise ValueError('调音提交前参考音频、配置或算法发生变化，未提交，请重试。')
             if (file_hash(target) if _exists(target) else None)!=before_existing:
                 raise ValueError('提交意图写入后现有工程发生变化，未覆盖；请重试。')
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件在提交前发生变化，未覆盖；请重试。')
@@ -623,7 +742,9 @@ def verified_result(session):
     options=_normalize(receipt.get('options'))
     snapshot=_check_source(root,spec)
     preset_binding=_preset_context(receipt.get('preset_binding'),spec,options,read_project(snapshot,format))
-    dependencies=_run_dependencies(options,preset_binding,format)
+    handoff = prepared_reference_handoff(spec.get('job'), spec['source'])
+    dependencies = _run_dependencies(options, preset_binding, format, handoff=handoff,
+                                     input_sha256=spec['input_sha256'])
     expected=digest({'schema':SCHEMA,'input':spec['input_sha256'],'options':options,'dependencies':dependencies})
     if signature!=expected or receipt.get('dependencies')!=dependencies:
         raise ValueError('调音回执与当前输入、选项或算法依赖不匹配，不能登记。')
@@ -720,6 +841,13 @@ def studio_expression(data, format, track_index):
                 rows.append([[clock.to_seconds(offset + clock.step * x), y]
                              for x, y in _expression_points(curve, format, name)])
     return result
+
+
+def studio_blend_amounts(options, amounts):
+    if options and options.get('expression_mode') == 'reference':
+        # The reference mapper already uses the loudness slider as its strength.
+        return {**amounts, 'loudness': 1.}
+    return amounts
 
 
 def blend_studio_expression(original, output, format, amounts):
@@ -852,7 +980,7 @@ def paint_studio_expression(data, format, gestures):
     return result
 
 
-def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(),
+def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None,
                            cancel=lambda: None, progress=lambda _text: None):
     """Write current edits directly to a verified native project copy."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
@@ -864,8 +992,11 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         raise ValueError('请选择同格式的新工程文件名。')
     if format in ('acep', 'ufdata') and destination.parent.resolve() != source.parent:
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
-    output, _ = apply_snapshot(snapshot, options, cancel=cancel, progress=progress) if options else (snapshot.data, {})
-    output = blend_studio_expression(snapshot.data, output, format, amounts)
+    handoff = prepared_reference_handoff(job, source)
+    baseline = reference_snapshot(snapshot, options or {}, handoff)
+    output, _ = apply_snapshot(baseline, options, cancel=cancel, progress=progress,
+                               cache=handoff.get('cache')) if options else (baseline.data, {})
+    output = blend_studio_expression(baseline.data, output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures)
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)

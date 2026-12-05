@@ -8,6 +8,7 @@ from vwa.state.workspace_routes import PAGE_SPECS
 from vwa.app.i18n import current_language, tr
 from vwa.preparation.preparation_commands import PreparationDraft
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
+from vwa.preparation.workflow import requires_world
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,8 @@ class WorkspaceController:
 
         known = self.rows_runtime == self.runtime and bool(self.rows)
         by_id = {row['id']: row for row in self.rows} if known else {}
+        if requires_world(draft.fields) and (not known or 'expression' in by_id):
+            required.append('expression')
         ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
         if by_id.get('builtin', {}).get('can_use') is False:
             ready.discard('builtin')

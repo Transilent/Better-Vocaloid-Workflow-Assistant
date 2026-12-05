@@ -26,6 +26,49 @@
       "bytes": 4708336117,
       "revision": "ba77390c544ce36b6736d95a1c25adcf4651566c",
       "upstream": "https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML"
+    },
+    "expression": {
+      "files": [
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld/__init__.py",
+          "bytes": 725,
+          "sha256": "5eee9bf2e81f67204a3502e14a8e9d74ad6bf1b60578644b0f5ec30e89bc4693"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld/pyworld.cp312-win_amd64.pyd",
+          "bytes": 449024,
+          "sha256": "84e551570b9e4d6a3a65b22d8db5fd2d73fbb7488a1867c4c1c1cb305aa91351"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld-0.3.5.dist-info/LICENSE",
+          "bytes": 1073,
+          "sha256": "705066462de18626fa19884f2b87354653bc74ac13962932da1857f606739b15"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld-0.3.5.dist-info/METADATA",
+          "bytes": 6636,
+          "sha256": "e0a4ed25ec55d44f284596bc6ee931cc1d8a19a29b9fbb67d65c6dee094d4936"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld-0.3.5.dist-info/RECORD",
+          "bytes": 555,
+          "sha256": "2eaf7ada41efcc1c7a800cb8519cb3aa3ad0417a65b4a22ff2f5f24aaf57509e"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld-0.3.5.dist-info/top_level.txt",
+          "bytes": 8,
+          "sha256": "30390bb9ea81d79a937b6208a96324e3a28b56e0192a97509bf226844e82af4b"
+        },
+        {
+          "file": "dependencies/vocal2midi/python/Lib/site-packages/pyworld-0.3.5.dist-info/WHEEL",
+          "bytes": 101,
+          "sha256": "7119920460fe725f7c2a4b8730daaff4073d2fdfd5a93bdc058c2922fc4dd1c8"
+        }
+      ],
+      "bytes": 458122,
+      "version": "0.3.5",
+      "required": true,
+      "wheel_sha256": "59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b"
     }
   },
   "core_repair_archive": {

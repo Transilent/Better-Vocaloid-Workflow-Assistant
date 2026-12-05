@@ -18,7 +18,7 @@ from vwa.state.ui_state import load_ui_state
 from vwa.preparation import preparation_commands as preparation
 from vwa.tuning.preset_documents import PREPARATION_KEYS, PresetError
 from vwa.state.preset_store import PresetStore
-from vwa.preparation.workflow import DEFAULT_OPTIONS, default_graph
+from vwa.preparation.workflow import DEFAULT_OPTIONS, REFERENCE_FLAGS, default_graph, request_options
 
 
 class PreparationPresetTests(unittest.TestCase):
@@ -65,6 +65,31 @@ class PreparationPresetTests(unittest.TestCase):
         value = value.edit('project_formats', ['svp'])
         value = value.edit('audio_formats', ['flac'])
         return value
+
+    def test_reference_tiers_roundtrip_and_restore_legacy_options(self):
+        draft = preparation.PreparationDraft()
+        self.assertEqual(draft.view['expression_tier'], 'pitch_only')
+        for tier, pitch, reference in (('notes_only', False, False), ('full_reference', True, True),
+                                       ('pitch_only', True, False)):
+            draft = draft.edit('expression_tier', tier)
+            self.assertIs(draft.view['export_pitch'], pitch)
+            self.assertTrue(all(draft.view[key] is reference for key in REFERENCE_FLAGS))
+        draft = draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
+        document = preparation.make_preset_document(draft, 'Reference setup')
+        payload = document['payload']
+        restored = preparation.apply_preset(preparation.PreparationDraft(), payload)
+        self.assertEqual(restored.view['expression_tier'], 'full_reference')
+        self.assertEqual(restored.view['dynamics_strength'], .8)
+        legacy = dict(payload['options'])
+        legacy.pop('expression_tier')
+        legacy.update(export_pitch=False)
+        self.assertEqual(preparation.apply_preset(draft, {**payload, 'options': legacy}).view['expression_tier'],
+                         'notes_only')
+        legacy['reference_voicing'] = True
+        self.assertEqual(request_options(legacy)['expression_tier'], 'full_reference')
+        self.assertEqual(request_options({})['expression_tier'], 'pitch_only')
+        with self.assertRaises(ValueError):
+            draft.edit('dynamics_strength', float('nan'))
 
     def local_entries(self):
         return [row for row in self.library.snapshot()['entries'] if not row['builtin']]

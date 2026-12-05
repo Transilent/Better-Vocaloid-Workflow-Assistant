@@ -49,7 +49,7 @@ class SourceSnapshot:
         return score_project(self.data, self.format, source_path=self.path)
 
 
-PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml')
+PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml')
 AUDIO_FORMATS = ('wav', 'flac', 'mp3', 'ogg')
 
 

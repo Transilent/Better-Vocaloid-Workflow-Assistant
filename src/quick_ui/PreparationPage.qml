@@ -62,6 +62,9 @@ Rectangle {
     }
     readonly property var componentPlan: controller.componentTaskPlan
     readonly property var missingItems: componentPlan.missingComponents || []
+    readonly property bool missingWorld: (componentPlan.missingIds || []).includes("expression")
+    readonly property var expressionTiers: ["notes_only", "pitch_only", "full_reference"]
+    readonly property bool fullReference: draft.expression_tier === "full_reference"
     readonly property bool missingChineseAsr: (componentPlan.missingIds || []).includes("chinese")
     readonly property var lyricsComponentIds: ["chinese", "tifa", "romaji_asr", "kashi_g2p"]
     readonly property bool skipLyrics: missingItems.some(row => lyricsComponentIds.includes(row.id))
@@ -511,7 +514,7 @@ Rectangle {
                                     {id: "svp", label: "SVP", tip: "Synthesizer V 工程"}, {id: "ustx", label: "USTX", tip: "OpenUtau 工程"},
                                     {id: "vpr", label: "VPR", tip: "VOCALOID 5/6 工程"}, {id: "vprx", label: "VPRX", tip: "VOCALOID 7 工程"},
                                     {id: "vsqx", label: "VSQX", tip: "VOCALOID 3/4 工程"},
-                                    {id: "ufdata", label: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"}, {id: "mid", label: "MIDI", tip: "标准 MIDI 乐谱（.mid）"},
+                                    {id: "acep", label: "ACEP", tip: "ACE Studio"}, {id: "ufdata", label: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"}, {id: "mid", label: "MIDI", tip: "标准 MIDI 乐谱（.mid）"},
                                     {id: "ust", label: "UST", tip: "UTAU 单轨工程"}, {id: "svip", label: "SVIP", tip: "X Studio 工程"},
                                     {id: "ccs", label: "CCS", tip: "CeVIO 工程"}, {id: "ds", label: "DS", tip: "DiffSinger 工程"},
                                     {id: "dspx", label: "DSPX", tip: "OpenVPI / DiffScope 工程"}, {id: "musicxml", label: "MusicXML", tip: "通用五线谱格式"}
@@ -523,6 +526,43 @@ Rectangle {
                                     onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
                                 }
                             }
+                        }
+                    }
+                    Setting {
+                        visible: page.projectMode
+                        title: page.t("原唱参考")
+                        action: UiSegmentedControl {
+                            objectName: "preparationExpressionTier"
+                            theme: page.theme; implicitWidth: 385
+                            enabled: !page.locked
+                            labels: [page.t("纯音符底稿"), page.t("原唱音高"), page.t("原唱唱腔参考")]
+                            currentIndex: Math.max(0, page.expressionTiers.indexOf(page.draft.expression_tier || "pitch_only"))
+                            onActivated: index => page.set("expression_tier", page.expressionTiers[index])
+                        }
+                    }
+                    UiSlider {
+                        objectName: "preparationReferenceStrength"
+                        visible: page.projectMode && page.fullReference
+                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+                        theme: page.theme; compact: true; enabled: !page.locked
+                        fieldLabel: page.t("唱腔强度")
+                        from: 0; to: 1; stepSize: .01; resetValue: .6
+                        value: page.draft.dynamics_strength ?? .6
+                        valueText: Math.round(value * 100) + "%"
+                        onMoved: page.set("dynamics_strength", value)
+                    }
+                    Setting {
+                        visible: page.projectMode && (page.done ? !!page.task.reference_notice
+                            : page.fullReference && (page.draft.project_formats || []).some(format => format !== "svp"))
+                        detail: page.t(page.task.reference_notice || "完整唱腔参考写入 SVP；其他格式按支持情况保留连续音高。")
+                    }
+                    Setting {
+                        visible: page.projectMode && page.missingWorld
+                        title: page.t("WORLD 分析器尚未就绪")
+                        action: Action {
+                            enabled: !page.locked
+                            text: page.t("安装或修复 WORLD")
+                            onClicked: page.controller.installPreparationComponent("expression")
                         }
                     }
                     Setting {
@@ -760,15 +800,6 @@ Rectangle {
                                 placeholderText: page.t("自动")
                                 text: page.draft.bpm || ""
                                 onEditingFinished: page.set("bpm", text)
-                            }
-                        }
-                        Setting {
-                            visible: page.projectMode
-                            title: page.t("写入连续音高曲线")
-                            action: UiCheckBox {
-                                theme: page.theme; implicitWidth: 35; enabled: !page.locked
-                                checked: !!page.draft.export_pitch
-                                onToggled: page.set("export_pitch", checked)
                             }
                         }
                         Setting {

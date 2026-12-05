@@ -1171,7 +1171,7 @@ class QuickBridge(QObject):
                     if draft['language'] == 'ja':
                         core.extend(('romaji_asr', 'kashi_g2p'))
             missing.extend(key for key in core if key in rows and rows[key]['status'] in ('missing', 'partial', 'damaged'))
-        return {**plan, 'summary': ' · '.join(lines), 'missingComponents': [
+        return {**plan, 'missingIds': missing, 'summary': ' · '.join(lines), 'missingComponents': [
             {'id': key, 'title': tr(rows[key]['title']) if key in rows else key} for key in missing]}
 
     @Property(str, notify=selectionChanged)
@@ -1583,7 +1583,7 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def installPreparationComponent(self, component):
-        if component not in ('roformer', 'roformer_onnx', 'chinese'):
+        if component not in ('roformer', 'roformer_onnx', 'chinese', 'expression'):
             return
         previous = self.state.query
         if previous:
