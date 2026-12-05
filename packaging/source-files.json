@@ -668,6 +668,7 @@
     "tests/test_slicing_bounds.py",
     "tests/test_source_layout.py",
     "tests/test_stability_and_perf_guards.py",
+    "tests/test_stage2_reference_dsp.py",
     "tests/test_startup_preferences.py",
     "tests/test_style_authoring.py",
     "tests/test_style_catalog.py",

@@ -1,12 +1,16 @@
 """Conservative relative timbre cues, not a voicebank's inverse synthesis model."""
 import math
+from vwa.analysis.transcription_quality import load_job_phonemes as load_job_phonemes
+from vwa.analysis.transcription_quality import phoneme_purification
 from vwa.tuning.tuning_expression_helpers import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
 
-ALGORITHM_VERSION = 7
+ALGORITHM_VERSION = 8
 _FRAME_PERIOD_MS = 10.
+_SPECTRAL_CUE_SCHEMA = 1
 PARAMETERS = TIMBRE_CONTROL_NAMES
-NEUTRAL = neutral_values(PARAMETERS)
-_CONTROL_LIMITS = control_limits(PARAMETERS)
+_AVAILABLE_CONTROLS = (*PARAMETERS, 'mouthOpening')
+NEUTRAL = neutral_values(_AVAILABLE_CONTROLS)
+_CONTROL_LIMITS = control_limits(_AVAILABLE_CONTROLS)
 CHANNEL_MODES = ('standard', 'sv-extra', 'sv-isolated')
 
 
@@ -323,18 +327,110 @@ def _feature_code_signature(source=None):
     return hashlib.sha256(''.join(payload).encode()).hexdigest()
 
 
-def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mode='standard'):
+def _spectral_cues(path, frames, cancel, channel_mode, *, falsetto, mouth):
+    """Extend cached WORLD frames using their measured F0 and the same audio clock."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from vwa.analysis.expression_component import load
+    from vwa.analysis.vocal_analyzer import expression_signal
+    from vwa.app.common import native_path
+
+    pw = load() if mouth else None
+    names = (['h1_h2', 'rolloff'] if falsetto else []) + (['f1_ratio'] if mouth else [])
+    cues = {name: np.zeros(len(frames)) for name in names}
+    times, midi, voiced = frames[:, 0], frames[:, 5], frames[:, 6].astype(bool)
+    with sf.SoundFile(native_path(path)) as audio:
+        rate = audio.samplerate
+        divisor = math.gcd(rate, 24000)
+        for first in range(0, audio.frames, 8 * rate):
+            cancel()
+            stop = min(audio.frames, first + 8 * rate)
+            indices = np.flatnonzero(voiced & (times >= first / rate) & (times < stop / rate))
+            if not len(indices):
+                continue
+            left, right = max(0, first - rate // 5), min(audio.frames, stop + rate // 5)
+            audio.seek(left)
+            block = select_channels(audio.read(right - left, dtype='float64', always_2d=True), channel_mode)
+            if channel_mode == 'standard':
+                block, _, _ = expression_signal(block, rate)
+            else:
+                block -= block.mean(axis=0)
+            strongest = block[:, int(np.argmax(np.mean(block * block, axis=0)))]
+            signal = np.ascontiguousarray(resample_poly(strongest, 24000 // divisor, rate // divisor))
+            signal /= max(float(np.max(abs(signal))), 1e-12)
+            local = times[indices] - left / rate
+            f0 = 440. * np.exp2((midi[indices] - 69.) / 12.)
+            if falsetto:
+                rolloff, h1_h2, _, _ = _glottal_cues(signal, local, f0, 24000)
+                cues['h1_h2'][indices] = h1_h2
+                cues['rolloff'][indices] = rolloff
+            if mouth:
+                envelope = pw.cheaptrick(signal, f0, local, 24000, f0_floor=65.)
+                frequency = np.linspace(0., 12000., envelope.shape[1])
+                f1 = (frequency >= 250.) & (frequency <= 900.)
+                mid = (frequency > 900.) & (frequency <= 2200.)
+                weights = np.linspace(.3, 1., int(f1.sum()))
+                lower = np.average(envelope[:, f1], weights=weights, axis=1)
+                upper = envelope[:, mid].mean(axis=1)
+                cues['f1_ratio'][indices] = 10. * np.log10(np.maximum(lower, 1e-20) / np.maximum(upper, 1e-20))
+    return {name: values.tolist() for name, values in cues.items()}
+
+
+def _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth):
+    import numpy as np
+
+    if metadata.get('analyzer') != 'WORLD 0.3.5' or not (spectral or mouth):
+        return False
+    saved = metadata.get('spectral_cues')
+    saved = saved if isinstance(saved, dict) and saved.get('schema') == _SPECTRAL_CUE_SCHEMA else {}
+    cues = {name: values for name, values in saved.items()
+            if isinstance(values, list) and len(values) == len(frames)
+            and all(type(value) in (int, float) and np.isfinite(value) for value in values)}
+    need_falsetto = spectral and not {'h1_h2', 'rolloff'} <= cues.keys()
+    need_mouth = mouth and 'f1_ratio' not in cues
+    if need_falsetto or need_mouth:
+        cues.update(_spectral_cues(path, frames, cancel, channel_mode, falsetto=need_falsetto, mouth=need_mouth))
+        metadata['spectral_cues'] = {'schema': _SPECTRAL_CUE_SCHEMA, **cues}
+        return True
+    return False
+
+
+def _write_feature_cache(cache, signature, frames, metadata, cancel):
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    import numpy as np
+    from vwa.app.common import native_path
+
+    Path(native_path(cache.parent)).mkdir(parents=True, exist_ok=True)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=native_path(cache.parent), prefix='.timbre-',
+                                         suffix='.pending', delete=False) as stream:
+            pending = Path(stream.name)
+            np.savez_compressed(stream, signature=signature, frames=frames,
+                                metadata=json.dumps(metadata, ensure_ascii=False, allow_nan=False))
+        cancel()
+        os.replace(pending, native_path(cache))
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
+def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mode='standard',
+                    spectral=False, mouth=False):
     """Keep one verified feature file per voice; strength/toggles do not affect it."""
     if channel_mode not in CHANNEL_MODES:
         raise ValueError('参考音频声道模式无效。')
     if cache is None:
         frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode)
+        _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth)
         return frames, {**metadata, 'channel_mode': channel_mode}
     import hashlib
     import json
     from pathlib import Path
-    import os
-    import tempfile
     import zipfile
     import numpy as np
     from vwa.app.common import file_hash, native_path
@@ -365,16 +461,21 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
                 matching = str(stored['signature']) == signature
                 frames = stored['frames'] if matching else None
                 metadata = json.loads(str(stored['metadata'])) if matching else {}
-            if (isinstance(metadata, dict) and metadata.get('channel_mode', 'standard') == channel_mode
-                    and frames is not None and frames.dtype.kind == 'f'
-                    and frames.ndim == 2 and frames.shape[1] == 7 and len(frames)
-                    and np.isfinite(frames).all() and np.all(np.diff(frames[:, 0]) > 0)):
-                return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
-                                'cache_bytes': Path(native_path(candidate)).stat().st_size}
         except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
             continue
+        if (isinstance(metadata, dict) and metadata.get('channel_mode', 'standard') == channel_mode
+                and frames is not None and frames.dtype.kind == 'f'
+                and frames.ndim == 2 and frames.shape[1] == 7 and len(frames)
+                and np.isfinite(frames).all() and np.all(np.diff(frames[:, 0]) > 0)):
+            if _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth):
+                if source_hash != file_hash(path):
+                    raise ValueError('分析期间参考音频发生变化，请重试。')
+                _write_feature_cache(candidate, signature, frames, metadata, cancel)
+            return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
+                            'cache_bytes': Path(native_path(candidate)).stat().st_size}
     pitch_option = {'rmvpe_pitch': pitch} if hz is not None else {}
     frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode, **pitch_option)
+    _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth)
     cancel()
     if source_hash != file_hash(path):
         raise ValueError('分析期间参考音频发生变化，请重试。')
@@ -382,19 +483,7 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
         # Pitch appeared during extraction. A later call can publish its own key.
         return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': False, 'cache_bytes': 0}
     metadata = {**metadata, 'channel_mode': channel_mode}
-    Path(native_path(cache.parent)).mkdir(parents=True, exist_ok=True)
-    pending = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=native_path(cache.parent), prefix='.timbre-',
-                                         suffix='.pending', delete=False) as stream:
-            pending = Path(stream.name)
-            np.savez_compressed(stream, signature=signature, frames=frames,
-                                metadata=json.dumps(metadata, ensure_ascii=False, allow_nan=False))
-        cancel()
-        os.replace(pending, native_path(cache))
-    finally:
-        if pending is not None:
-            pending.unlink(missing_ok=True)
+    _write_feature_cache(cache, signature, frames, metadata, cancel)
     return frames, {**metadata, 'cache_hit': False, 'cache_bytes': Path(native_path(cache)).stat().st_size}
 
 
@@ -535,7 +624,7 @@ def _gesture_support(meaningful, active, hop, boundary_evidence=None):
     return support, count
 
 
-def _control_gaps(times, active, inside, audible, finite, reference_pitch, intervals, hop):
+def _control_gaps(times, active, inside, audible, finite, reference_pitch, intervals, hop, consonants):
     """Find tiny detection gaps inside continuous score coverage, not score rests."""
     import numpy as np
     # Even a rest shorter than a frame must separate two score regions.
@@ -551,9 +640,11 @@ def _control_gaps(times, active, inside, audible, finite, reference_pitch, inter
     gaps = []
     runs = np.diff(np.r_[False, ~active, False].astype(int))
     for left, right in zip(np.where(runs == 1)[0], np.where(runs == -1)[0]):
-        if (0 < left < right < len(times) and right-left <= round(.04 / hop)
-                and times[right]-times[left-1] <= .040001 + hop
-                and inside[left:right].all() and audible[left:right].all() and finite[left:right].all()
+        phonetic_gap = consonants[left:right].all()
+        limit = .08 if phonetic_gap else .04
+        if (0 < left < right < len(times) and right-left <= round(limit / hop)
+                and times[right]-times[left-1] <= limit + .000001 + hop
+                and inside[left:right].all() and (phonetic_gap or audible[left:right].all()) and finite[left:right].all()
                 and coverage[left-1] >= 0 and coverage[left-1] == coverage[right]
                 and abs(reference_pitch[right]-reference_pitch[left-1]) <= 4):
             gaps.append((left, right))
@@ -595,13 +686,72 @@ def _bridge_control(delta, support, active, gaps):
     return result, valid, count, frames
 
 
-def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=None, preserve_samples=False):
+def detect_falsetto(frames, spectral_cues, *, phonemes=None):
+    """Measure sustained upper-register evidence with independent glottal and periodicity cues."""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter1d
+
+    times, _, _, periodic, level, midi, voiced = np.asarray(frames).T
+    hop = float(np.median(np.diff(times))) if len(times) > 1 else .01
+    probability = np.zeros(len(times))
+    report = {'status': 'unavailable', 'events': [], 'seconds': 0., 'points': []}
+    if not spectral_cues or not {'h1_h2', 'rolloff'} <= spectral_cues.keys():
+        return probability, report
+    report['points'] = np.column_stack((times.round(6), probability)).tolist()
+    h1_h2, rolloff = (np.asarray(spectral_cues[name], dtype=float) for name in ('h1_h2', 'rolloff'))
+    consonants, _ = phoneme_purification(times, phonemes, hop)
+    singing = voiced.astype(bool) & ~consonants & (periodic >= .55)
+    if not singing.any():
+        report['status'] = 'insufficient_voiced_signal'
+        return probability, report
+    gate = max(-75., float(np.percentile(level[singing], 90)) - 32.)
+    singing &= level > gate
+    if not singing.any():
+        report['status'] = 'insufficient_voiced_signal'
+        return probability, report
+    zeros = np.zeros(len(times), dtype=bool)
+    register = _smooth_runs(midi, singing, zeros, hop)
+    register_floor = max(64., float(np.percentile(register[singing], 68)))
+    chest = singing & (register < register_floor - .5)
+    h1_floor = max(6., float(np.clip(np.median(h1_h2[chest]) + 3., 6., 10.))) if chest.any() else 6.
+    rolloff_floor = min(-13., float(np.clip(np.median(rolloff[chest]) - 3., -19., -13.))) if chest.any() else -13.
+    closure = np.clip((h1_h2 - h1_floor) / 9., 0., 1.)
+    slope = np.clip((rolloff_floor - rolloff) / 10., 0., 1.)
+    tone = np.clip((periodic - .55) / .25, 0., 1.)
+    raw = np.sqrt(closure * slope) * tone
+    eligible = singing & (register >= register_floor - 1e-6) & (raw >= .28)
+    smooth = _smooth_runs(raw, eligible, zeros, hop)
+    events = []
+    runs = np.flatnonzero(np.diff(np.r_[False, eligible & (smooth >= .28), False])).reshape(-1, 2)
+    for left, right in runs:
+        duration = float(times[right - 1] - times[left] + hop)
+        if duration < .08 - 1e-7:
+            continue
+        block = smooth[left:right]
+        # Symmetric shoulders stay within the event and keep the support gate.
+        faded = gaussian_filter1d(np.pad(block, 2), .012 / hop, mode='constant')[2:-2]
+        probability[left:right] = faded
+        events.append({'start': round(float(times[left]), 6),
+                       'end': round(float(times[right - 1] + hop), 6),
+                       'peak_probability': round(float(faded.max()), 4)})
+    report.update(status='detected' if events else 'not_detected', events=events,
+                  seconds=round(float(np.count_nonzero(probability)) * hop, 3),
+                  points=np.column_stack((times.round(6), probability.round(4))).tolist())
+    return probability, report
+
+
+def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=None, preserve_samples=False,
+                 phonemes=None, falsetto=None, f1_ratio=None):
     """Neutral gaps and small, bounded changes; unreliable regions stay neutral."""
     import numpy as np
     from vwa.analysis.vocal_analyzer import expression_boundaries
     from vwa.tuning.tuning_pitch_math import simplify
+    chosen = tuple(chosen)
+    if falsetto is not None:
+        falsetto = np.asarray(falsetto, dtype=float)
     times, tilt, breath, periodic, level, pitch, voiced = np.asarray(frames).T
     hop = float(np.median(np.diff(times))) if len(times) > 1 else .01
+    consonants, purification = phoneme_purification(times, phonemes, hop)
     inside = np.zeros(len(times), dtype=bool)
     short = np.zeros(len(times), dtype=bool)
     edges = np.zeros(len(times), dtype=bool)
@@ -612,11 +762,11 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         if end - start <= .35:
             short |= part
     finite = np.isfinite(frames).all(axis=1)
-    base = voiced.astype(bool) & finite & inside
+    base = voiced.astype(bool) & finite & inside & ~consonants
     gate = max(-85., float(np.percentile(level[base], 90)) - 35) if base.any() else -85.
-    _, boundary_weight, boundaries = expression_boundaries(times, level, intervals, gate, hop)
+    _, boundary_weight, boundaries = expression_boundaries(times, np.where(consonants, -np.inf, level), intervals, gate, hop)
     extension = (boundary_weight > 0) & ~inside
-    active = voiced.astype(bool) & finite & (boundary_weight > 0) & (level > gate) & (periodic > .4)
+    active = voiced.astype(bool) & finite & (boundary_weight > 0) & (level > gate) & (periodic > .4) & ~consonants
     transitions = np.diff(np.r_[False, active, False].astype(int))
     for left, right in zip(np.where(transitions == 1)[0], np.where(transitions == -1)[0]):
         if right - left < round(.06 / hop):
@@ -624,7 +774,8 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
     reliable = int(active.sum())
     reports = {}
     if np.count_nonzero(active & inside) < round(.24 / hop):
-        return {name: {'status': 'skipped', 'reason': 'insufficient_voiced_signal', 'points': []} for name in chosen}
+        return {name: {'status': 'skipped', 'reason': 'insufficient_voiced_signal', 'points': [],
+                       'phoneme_purification': purification, 'falsetto_synergy_applied': False} for name in chosen}
     base = active & inside
     # Use global centering as fallback for sparse pitch neighborhoods.
     centered_tilt = tilt - np.median(tilt[base])
@@ -654,13 +805,29 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         'breathiness': np.clip(noise_excess / 24, -.30, .30),
         'voicing': -np.clip(lost_periodicity * .5, 0, .18),
     }
-    gaps = _control_gaps(times, active, inside, level > gate, finite, reference_pitch, intervals, hop)
+    if f1_ratio is not None and 'mouthOpening' in chosen:
+        ratio = np.asarray(f1_ratio, dtype=float)
+        # Compare vowels within the same f0 neighborhood so fundamental motion
+        # and changing harmonic spacing do not imitate mouth motion.
+        opening = np.zeros(len(times))
+        f0_bins = np.floor((np.rint(pitch) + 1) / 2)
+        for value in np.unique(f0_bins[base]):
+            neighborhood = active & (f0_bins == value)
+            reference = neighborhood & base
+            if np.count_nonzero(reference) * hop >= .15:
+                opening[neighborhood] = ratio[neighborhood] - np.median(ratio[reference])
+        candidates['mouthOpening'] = np.clip(opening / 24., -.35, .35)
+    gaps = _control_gaps(times, active, inside, level > gate, finite, reference_pitch, intervals, hop, consonants)
     profiles = {}
     for name in chosen:
+        if name not in candidates:
+            reports[name] = {'status': 'skipped', 'reason': 'spectral_envelope_unavailable', 'points': [],
+                             'phoneme_purification': purification, 'falsetto_synergy_applied': False}
+            continue
         supported = active
         if name == 'breathiness':
             # An audible aspiration without an F0 can still carry a positive breath cue.
-            supported = active | (extension & finite & (pitch < 0) & (noise_excess > 1.))
+            supported = active | (extension & finite & (pitch < 0) & (noise_excess > 1.) & ~consonants)
         measured = _smooth_runs(candidates[name], supported, short | edges | extension, hop)
         # Eligibility is measured before strength/coupling. A user's softer
         # setting must not make a real gesture disappear at a fixed 2.5% gate.
@@ -680,12 +847,17 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
                   'bridged_gaps': gap_count, 'bridged_seconds': round(int(gap_frames) * hop, 3),
                   'held_evidence_gaps': held_count, 'held_evidence_seconds': round(int(held_frames) * hop, 3),
                   'pitch_context': 'score' if pitches is not None else 'measured_f0',
-                  'overlap_reduction_max': 0.}
+                  'overlap_reduction_max': 0., 'phoneme_purification': purification,
+                  'falsetto_synergy_applied': False}
         if name == 'tension':
             report['vowel_conditioning'] = context_report
+        synergy = name in ('tension', 'breathiness') and falsetto is not None and np.any(
+            (inside & active) & (falsetto > 0.))
         if not gesture_count:
             report['reason'] = 'insufficient_sustained_variation'
             reports[name] = report
+            if synergy:
+                profiles[name] = delta, report
             continue
         # Fade only the control contribution at evidence boundaries, not the note/audio.
         transitions = np.diff(np.r_[False, control_active, False].astype(int))
@@ -696,7 +868,7 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         # Build eligible profiles before coupling. A rejected Breathiness event
         # must not weaken Voicing; the selected controls' order is irrelevant.
         peak = float(np.max(abs(delta))) * strength
-        if peak < (.003 if name == 'voicing' else .008):
+        if peak < (.003 if name == 'voicing' else .008) and not synergy:
             report['reason'] = 'below_output_resolution'
             reports[name] = report
             continue
@@ -714,7 +886,14 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
             report['overlap_reduction_max'] = round(float(overlap.max()) * .35, 4)
             delta = delta * (1 - .35 * overlap)
         values = neutral + delta * strength
-        values = np.clip(values, *_CONTROL_LIMITS[name][:2])
+        limits = _CONTROL_LIMITS[name][:2]
+        values = np.clip(values, *limits)
+        amount = {'tension': -.08, 'breathiness': .06}.get(name, 0.)
+        synergy_applied = False
+        if amount and falsetto is not None:
+            combined = np.clip(values + amount * np.clip(falsetto, 0., 1.) * (inside & active) * strength, *limits)
+            synergy_applied = bool(np.any(abs(combined - values) >= .00005))
+            values = combined
         peak = float(np.max(abs(values - neutral)))
         if peak < (.003 if name == 'voicing' else .008):
             report['reason'] = 'below_output_resolution'
@@ -727,25 +906,37 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         points = samples if preserve_samples else simplify(samples, tolerance=max(.001, min(.008, peak * .1)))
         report.update(status='applied', reason=None, points=[[round(t, 6), round(v, 4)] for t, v in points],
                       value_min=round(float(values.min()), 4), value_max=round(float(values.max()), 4),
-                      neutral=neutral, point_count=len(points), samples_preserved=preserve_samples)
+                      neutral=neutral, point_count=len(points), samples_preserved=preserve_samples,
+                      falsetto_synergy_applied=synergy_applied)
         reports[name] = report
     return reports
 
 
 def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, nuclei=None, preserve_samples=False,
-            channel_mode='standard'):
-    if any(name not in PARAMETERS for name in chosen) or not math.isfinite(strength) or not 0 <= strength <= 1:
+            channel_mode='standard', phonemes=None, falsetto_synergy=True, falsetto_only=False):
+    notes, chosen = list(notes), tuple(chosen)
+    if any(name not in _AVAILABLE_CONTROLS for name in chosen) or not math.isfinite(strength) or not 0 <= strength <= 1:
         raise ValueError('参考音色参数无效。')
     if channel_mode not in CHANNEL_MODES:
         raise ValueError('参考音频声道模式无效。')
     report = {'algorithm_version': ALGORITHM_VERSION, 'strength': strength, 'parameters': {},
-              'channel_mode': channel_mode}
-    if not notes or strength == 0 or not chosen:
+              'channel_mode': channel_mode, 'falsetto_synergy_applied': False,
+              'falsetto': {'status': 'not_analyzed', 'events': [], 'seconds': 0., 'points': []},
+              'phoneme_purification': {'applied': False, 'unvoiced_seconds': 0., 'consonant_count': 0}}
+    if not notes or strength == 0 or (not chosen and not falsetto_only):
         report['parameters'] = {name: {'status': 'skipped', 'reason': 'no_notes_or_zero_strength', 'points': []} for name in chosen}
         return report
-    frames, metadata = cached_features(path, notes, cache, cancel, channel_mode=channel_mode)
+    frames, metadata = cached_features(path, notes, cache, cancel, channel_mode=channel_mode,
+                                       spectral=True, mouth='mouthOpening' in chosen)
     cancel()
+    cues = metadata.pop('spectral_cues', {})
     report.update(metadata)
+    falsetto, report['falsetto'] = detect_falsetto(frames, cues, phonemes=phonemes)
     report['parameters'] = map_features(frames, [(a, b) for a, b, _ in notes], strength, chosen,
-                                        nuclei=nuclei, pitches=[pitch for _, _, pitch in notes], preserve_samples=preserve_samples)
+                                        nuclei=nuclei, pitches=[pitch for _, _, pitch in notes],
+                                        preserve_samples=preserve_samples, phonemes=phonemes,
+                                        falsetto=falsetto if falsetto_synergy else None, f1_ratio=cues.get('f1_ratio'))
+    if chosen:
+        report['phoneme_purification'] = report['parameters'][chosen[0]]['phoneme_purification']
+    report['falsetto_synergy_applied'] = any(row['falsetto_synergy_applied'] for row in report['parameters'].values())
     return report

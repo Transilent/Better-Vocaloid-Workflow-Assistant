@@ -1,14 +1,19 @@
 """Syllable boundaries and evidence-based repairs for generated transcriptions."""
 import copy
+import json
 import math
 from pathlib import Path
-from vwa.analysis.vocal_analyzer import verify_acoustic_pitch
+from vwa.analysis.vocal_analyzer import energy_frames, verify_acoustic_pitch
 
-ALGORITHM_VERSION = 12
+ALGORITHM_VERSION = 13
 PAUSE_LIMIT = .15
 CONSONANT_LIMIT = .35
 _state = {}
 _installed = False
+_UNVOICED_PHONES = {
+    'ja': frozenset('p t k s sh ch ts f h cl'.split()),
+    'zh': frozenset('p t k s sh ch c q f h x'.split()),
+}
 
 
 def expand_reference_match(text, phonetic, reference_text, reference_phonetic, cursor=0):
@@ -382,8 +387,7 @@ def syllables_from_alignment(outcome, chunks, language):
 
 def unvoiced_from_alignment(outcome, chunks, language):
     """Conservative shared inventory; voiced/unknown consonants stay untouched."""
-    unvoiced = {'p','t','k','s','sh','ch','ts','f','h','cl'} if language == 'ja' else {
-        'p','t','k','s','sh','ch','c','q','f','h','x'} if language == 'zh' else set()
+    unvoiced = _UNVOICED_PHONES.get(language, ())
     records = []
     for index, chunk in enumerate(chunks):
         prediction = outcome.pred_dict.get('chunk_' + str(index))
@@ -396,6 +400,111 @@ def unvoiced_from_alignment(outcome, chunks, language):
                 if text in unvoiced and phone.end-phone.start > .02:
                     records.append({'start':offset+float(phone.start), 'end':offset+float(phone.end), 'phone':text})
     return sorted(records, key=lambda row:row['start'])
+
+
+def aligned_phonemes_from_alignment(outcome, chunks, language):
+    """Return every timed speech phone on the original recording clock."""
+    from inference.API import game_api
+
+    unvoiced = _UNVOICED_PHONES.get(language, frozenset('p t k s sh ch f h'.split()))
+    ignored = {token.lower() for token in game_api._NON_SINGABLE_WORD_TOKENS}
+    records = []
+    for index, chunk in enumerate(chunks):
+        prediction = outcome.pred_dict.get(f'chunk_{index}')
+        if not prediction:
+            continue
+        offset = float(chunk['offset'])
+        for word in prediction[2]:
+            for phone in word.phonemes:
+                raw = game_api._normalize_phone_text(phone.text)
+                text = raw.lower()
+                # Onset-only alignment providers cannot establish a timed span.
+                if getattr(phone, 'end', None) is None:
+                    continue
+                start, end = offset + float(phone.start), offset + float(phone.end)
+                if not text or text in ignored or not (0 <= start < end < math.inf):
+                    continue
+                if text in unvoiced or (language == 'en' and text in ('th', 'hh')):
+                    kind = 'unvoiced_consonant'
+                elif text not in ('m', 'n', 'ng') and game_api._is_singable_phone(
+                        raw.rstrip('012') if language == 'en' else raw, language):
+                    kind = 'vowel'
+                else:
+                    kind = 'voiced_consonant'
+                records.append({'start': start, 'end': end, 'phone': text, 'kind': kind})
+    return sorted(records, key=lambda row: row['start'])
+
+
+def phoneme_spans(phonemes):
+    """Validate both full alignments and older unvoiced-only receipts."""
+    if not isinstance(phonemes, (list, tuple)):
+        return
+    for row in phonemes:
+        if not isinstance(row, dict):
+            continue
+        start, end = row.get('start'), row.get('end')
+        phone, kind = row.get('phone'), row.get('kind', 'unvoiced_consonant')
+        if (type(start) in (int, float) and type(end) in (int, float)
+                and 0 <= start < end < math.inf and isinstance(phone, str) and phone.strip()
+                and kind in ('unvoiced_consonant', 'voiced_consonant', 'vowel')):
+            yield {'start': start, 'end': end, 'phone': phone, 'kind': kind}
+
+
+def job_phoneme_reports(job, voice):
+    midi = Path(job) / 'midi'
+    candidates = [midi / voice / 'report.json', midi / 'report.json', midi / voice / f'{voice}.quality.json']
+    if voice == 'vocals':
+        candidates.append(midi / 'vocals.quality.json')
+    return candidates
+
+
+def load_job_phonemes(job_or_audio_path, voice, *, report_path=None):
+    """Load the requested voice's alignment from a job or its stem path."""
+    if voice not in ('lead', 'backing', 'vocals'):
+        return None
+    try:
+        path = Path(job_or_audio_path)
+        roots = (path,) if path.is_dir() else tuple(path.parents)[:3]
+        job = next((root for root in roots if (root / 'midi').is_dir()), None)
+    except (OSError, TypeError, ValueError):
+        return None
+    if job is None and report_path is None:
+        return None
+    candidates = [Path(report_path)] if report_path else job_phoneme_reports(job, voice)
+    for candidate in candidates:
+        try:
+            report = json.loads(candidate.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(report, dict) or report.get('voice', voice) != voice:
+            continue
+        voices = report.get('voices')
+        if isinstance(voices, dict):
+            report = voices.get(voice, {})
+        if not isinstance(report, dict):
+            continue
+        for key in ('aligned_phonemes', 'unvoiced_phonemes'):
+            spans = list(phoneme_spans(report.get(key)))
+            if spans:
+                return spans
+    return None
+
+
+def phoneme_purification(times, phonemes, hop):
+    """Return a frame mask with a 10 ms coarticulation margin on each edge."""
+    import numpy as np
+
+    mask = np.zeros(len(times), dtype=bool)
+    count = 0
+    for span in phoneme_spans(phonemes):
+        if span['kind'] != 'unvoiced_consonant' or span['end'] - span['start'] <= .02:
+            continue
+        left, right = np.searchsorted(times, (span['start'] + .01 - 1e-9, span['end'] - .01 - 1e-9))
+        if right > left:
+            mask[left:right] = True
+            count += 1
+    return mask, {'applied': bool(count), 'unvoiced_seconds': round(float(mask.sum()) * hop, 3),
+                  'consonant_count': count}
 
 
 def japanese_tail_windows(outcome, chunks):
@@ -944,7 +1053,8 @@ def english_alignment_fallback(chunks, sr, outcome):
 
 def install(language, audio_path, report_path, reference_text='', *, pitch_available=True, peer=None):
     global _state, _installed
-    _state = {'language': language, 'audio': audio_path, 'report': report_path, 'syllables': [], 'unvoiced': [], 'tail_proposals': [],
+    _state = {'language': language, 'audio': audio_path, 'report': report_path, 'syllables': [], 'unvoiced': [],
+              'aligned_phonemes': [], 'tail_proposals': [],
               'reference':reference_text, 'alignment_retries': [], 'voiced_pause_retries': [],
               'alignment_retry':None, 'pitch_available':pitch_available, 'peer':peer,'write_pitch':False,
               'note_boundary_checks':[],'confirmed_boundaries':[],
@@ -1004,6 +1114,7 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
         hybrid.free_memory()
         _state['syllables'] = syllables_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
         _state['unvoiced'] = unvoiced_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
+        _state['aligned_phonemes'] = aligned_phonemes_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
         notes = native_stage(chunks, sr, ctx, outcome, *args, **kwargs)
         _state['tail_proposals'] = []
         if ctx.fa_language in ('ja','zh') and outcome and _state['pitch_available']:
@@ -1081,7 +1192,6 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
 
     def export(notes, ctx, **kwargs):
         from vwa.app.common import atomic_json
-        from vwa.tuning.vocal_expression import energy_frames
         times, db, _ = energy_frames(_state['audio'])
         pitch = kwargs.get('rmvpe_result')
         pitch_audit = {'status':'not_requested', 'excluded_frames':0}
@@ -1120,6 +1230,7 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
         if _state['english_alignment'] is not None:
             report['english_alignment'] = _state['english_alignment']
         report['unvoiced_phonemes'] = _state['unvoiced']
+        report['aligned_phonemes'] = _state['aligned_phonemes']
         report['pitch_phoneme_guard'] = pitch_audit
         report['japanese_tail_repairs'] = [row for row in tail_audit if row.get('source')!='local_GAME_internal']
         report['internal_syllable_repairs'] = [row for row in tail_audit if row.get('source')=='local_GAME_internal']

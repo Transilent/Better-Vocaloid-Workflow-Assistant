@@ -92,6 +92,20 @@ assert value_at(boundaries, 1.63) == NEUTRAL['breathiness']
 
 assert settings({}) == ()
 assert settings({'reference_tension': True}) == ('tension',)
+
+# A persistent fricative may even carry erroneous F0. It must supply
+# neither a control baseline nor new breath/voicing gestures.
+phone_times = np.arange(200) * .01
+phone_frames = np.column_stack((phone_times, np.zeros(200), np.full(200, -35.),
+                               np.full(200, .96), np.full(200, -20.), np.full(200, 60.), np.ones(200)))
+phone_frames[51:59, 1:4] = (15., -3., .60)
+phones = [{'start': .50, 'end': .60, 'phone': 'sh', 'kind': 'unvoiced_consonant'}]
+unpurified = map_features(phone_frames, [(0., 2.)], .6, PARAMETERS)
+purified = map_features(phone_frames, [(0., 2.)], .6, PARAMETERS, phonemes=phones)
+assert unpurified['breathiness']['status'] == unpurified['voicing']['status'] == 'applied'
+assert all(control['status'] == 'skipped' for control in purified.values()), purified
+assert purified['breathiness']['phoneme_purification'] == {
+    'applied': True, 'unvoiced_seconds': .08, 'consonant_count': 1}
 for value in ('true', None, 1, []):
     raises(ValueError, settings, {'reference_voicing': value})
 
@@ -365,7 +379,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
     # analyzer-loader change must invalidate them, even if the audio is the same.
     source=(APP/'src/vwa/tuning/vocal_timbre.py').read_text(encoding='utf-8-sig')
     extractor_identity=_feature_code_signature(source)
-    assert _feature_code_signature(source.replace('ALGORITHM_VERSION = 6','ALGORITHM_VERSION = 999'))==extractor_identity
+    assert _feature_code_signature(source.replace('ALGORITHM_VERSION = 8','ALGORITHM_VERSION = 999'))==extractor_identity
     assert _feature_code_signature(source.replace('centered_tilt / 12','centered_tilt / 13'))==extractor_identity
     assert _feature_code_signature(source.replace('f0_floor=65','f0_floor=60'))!=extractor_identity
     # Cached WORLD features can be remapped at another strength or with other
@@ -377,6 +391,9 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
         first = analyze(reference, note_data, .6, PARAMETERS, cache=cache)
         again = analyze(reference, note_data, .3, ('tension',), cache=cache)
         assert extractor.call_count == 1 and not first['cache_hit'] and again['cache_hit']
+        aligned = analyze(reference, note_data, .3, ('tension',), cache=cache,
+                          phonemes=[{'start': 1.5, 'end': 1.6, 'phone': 's'}])
+        assert aligned['cache_hit'] and aligned['phoneme_purification']['applied'] and extractor.call_count == 1
         assert again['parameters']['tension']['status'] == 'applied'
         assert cache.stat().st_size < frames.nbytes
         # Extended installation paths must support both cold feature writes and
@@ -432,13 +449,15 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
         archive.writestr('testpackage-1.dist-info/LICENSE', 'Test fixture\n')
     fake_spec = dict(component.SPEC, sha256=hashlib.sha256(fake.read_bytes()).hexdigest(), bytes=fake.stat().st_size)
     fake_probe = type('Probe', (), {'returncode': 0})()
-    with patch.object(component, 'SPEC', fake_spec), patch('vwa.app.optional_components.download', return_value=fake), patch('vwa.analysis.expression_component.subprocess.run', return_value=fake_probe):
+    with patch.object(component, 'SPEC', fake_spec), patch.object(component, '_bundled', return_value=None), \
+            patch('vwa.app.optional_components.download', return_value=fake), \
+            patch('vwa.analysis.expression_component.subprocess.run', return_value=fake_probe):
         installed = component.install(root=folder / 'component')
         assert installed['ready'] and component.status(folder / 'component')['ready']
         required = folder / 'component/current/packages/testpackage/__init__.py'
         required.unlink()
         assert not component.status(folder / 'component')['ready']
-    assert not component.status(folder / 'missing')['ready']
+        assert not component.status(folder / 'missing')['ready']
     # The real optional analyzer is exercised when present, with no auto-download.
     if component.status()['ready']:
         rate = 24000; t = np.arange(rate * 10) / rate

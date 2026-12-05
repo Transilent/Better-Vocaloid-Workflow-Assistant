@@ -428,6 +428,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as fo
     report=absolute_curve(score.track_list[0],score,restored)
     assert report['algorithm']=='absolute-f0-v2'
     assert report['points']==175 and report['runs']==3
+    assert report['intonation_stabilization']['enabled']
     assert np.array_equal(f0,raw_f0,equal_nan=True)
     assert report['isolated_spike_policy']['corrected_frames']==1
     assert report['isolated_spike_policy']['corrections'][0]['frame']==150
@@ -439,6 +440,14 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as fo
     assert near_edges, [(p.x,p.y) for p in points if not (p.y==-100 or 2878<=p.x<3844 or 4798<=p.x<5764)]
     assert not any(p.y!=-100 and 3844<=p.x<4798 for p in points)
     assert not any(p.y!=-100 and p.x<2878 for p in points)
+    detuned = RmvpeResult(.01, np.where(np.isfinite(f0), 60.25, np.nan), np.isfinite(f0))
+    track = score.track_list[0]
+    assert absolute_curve(track, score, detuned)['intonation_stabilization']['corrected_notes'] == 1
+    assert next(point.y for point in track.edited_params.pitch.points.root if point.x == 3360) == 6000
+    disabled = absolute_curve(track, score, detuned, stabilize_intonation=False)
+    assert disabled['intonation_stabilization']['status'] == 'disabled'
+    assert next(point.y for point in track.edited_params.pitch.points.root if point.x == 3360) == 6025
+    absolute_curve(track, score, restored)
     destination=folder/'voice.svp';converters['svp'].dump(destination,score,{'down_sample':0,'language_override':'mandarin'})
     data=json.loads(destination.read_bytes().removesuffix(b'\0'))
     rows=np.asarray(data['tracks'][0]['mainGroup']['parameters']['pitchDelta']['points']).reshape(-1,2)

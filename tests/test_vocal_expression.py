@@ -42,6 +42,28 @@ for tempos in ([], [{'position': 1, 'bpm': 120}], [{'position': 0, 'bpm': 0}],
                [{'position': 0, 'bpm': 120}, {'position': 0, 'bpm': 60}]):
     raises(ValueError, TempoMap, tempos)
 
+phone_times = np.arange(160) * .01
+vowels_db = np.where(phone_times < .75, -29., -20.)
+bursty_db = vowels_db.copy()
+bursty_db[11:91] = -4.
+burst = [{'start': .10, 'end': .92, 'phone': 's', 'kind': 'unvoiced_consonant'}]
+phoneme_meta = {'hop_seconds': .01, 'duration_seconds': 1.6}
+with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames',
+           return_value=(phone_times, bursty_db, phoneme_meta)):
+    untreated = analyze('unused.wav', [(0., 1.6)])
+    treated = analyze('unused.wav', [(0., 1.6)], phonemes=burst)
+assert untreated['baseline_db'] > -20.
+assert treated['baseline_db'] == -20. and value_at(treated, .5) == 0.
+assert treated['phoneme_purification'] == {'applied': True, 'unvoiced_seconds': .80, 'consonant_count': 1}
+
+short_burst = [{'start': .48, 'end': .58, 'phone': 'f'}]
+bursty_db = vowels_db.copy()
+bursty_db[49:57] = -4.
+with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames',
+           return_value=(phone_times, bursty_db, phoneme_meta)):
+    bridged = analyze('unused.wav', [(0., 1.6)], phonemes=short_burst)
+assert abs(value_at(bridged, .53) - value_at(bridged, .45)) < .001
+
 with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-', ignore_cleanup_errors=True) as folder:
     job = Path(folder)
     rate = 44100
@@ -306,6 +328,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-',
         remapped = export_job(job, request)
     output = next(item for item in remapped['projects']['outputs'] if item['file'].endswith('.svp'))
     assert output['reference_dynamics']['tracks'][0]['timbre']['cache_hit']
+    aligned = [{'start': 1.5, 'end': 1.6, 'phone': 'sh', 'kind': 'unvoiced_consonant'}]
+    (midi / 'report.json').write_text(json.dumps({'aligned_phonemes': aligned}), encoding='utf-8')
+    assert not outputs_intact(job, request)
+    with patch('vwa.tuning.vocal_timbre.feature_frames', side_effect=AssertionError('Alignment reran WORLD')):
+        purified = export_job(job, request)
+    output = next(item for item in purified['projects']['outputs'] if item['file'].endswith('.svp'))
+    timbre_receipt = output['reference_dynamics']['tracks'][0]['timbre']
+    assert timbre_receipt['cache_hit'] and timbre_receipt['phoneme_purification']['applied']
     request['reference_tension'] = False
     export_job(job, request)
     reset = json.loads((job / 'exports/voices.svp').read_bytes().removesuffix(b'\x00'))

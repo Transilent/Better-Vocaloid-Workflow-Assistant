@@ -4,15 +4,19 @@ import copy
 import json
 import math
 from pathlib import Path
-from vwa.tuning.tuning_expression_helpers import STYLE_CONTROL_NAMES, control_labels, control_limits
+from vwa.tuning.tuning_expression_helpers import (
+    STYLE_CONTROL_NAMES, SVP_PHONEME_ATTRIBUTES, control_labels, control_limits, singing_lyric,
+)
 from vwa.analysis.vocal_analyzer import energy_frames as energy_frames
 from vwa.analysis.vocal_analyzer import expression_boundaries, perceptual_loudness_frames
+from vwa.analysis.transcription_quality import load_job_phonemes as load_job_phonemes
+from vwa.analysis.transcription_quality import phoneme_purification, phoneme_spans
 from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
-ALGORITHM_VERSION = 4
-CONTROL_NAMES = control_labels()
-_CONTROL_LIMITS = control_limits(STYLE_CONTROL_NAMES)
+ALGORITHM_VERSION = 5
+CONTROL_NAMES = {**control_labels(), 'mouthOpening': 'mouthOpening'}
+_CONTROL_LIMITS = control_limits((*STYLE_CONTROL_NAMES, 'mouthOpening'))
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
                 'insufficient_voiced_signal': '有效有声片段不足',
                 'insufficient_sustained_variation': '有效变化的持续时间不足',
@@ -40,20 +44,23 @@ def expression_settings(options):
 # simplify re-exported from tuning_pitch_math above.
 
 
-def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_samples=False):
+def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_samples=False, phonemes=None):
     """Follow measured dynamics inside note regions, resetting in phrase gaps."""
     _, strength = settings({'reference_dynamics': True, 'dynamics_strength': strength})
     import numpy as np
     intervals = sorted((max(0., float(a)), float(b)) for a, b in intervals
                        if math.isfinite(a) and math.isfinite(b) and b > max(0, a))
     report = {'algorithm_version': ALGORITHM_VERSION, 'strength': strength,
-              'status': 'skipped', 'reason': 'no_notes', 'points': []}
+              'status': 'skipped', 'reason': 'no_notes', 'points': [],
+              'phoneme_purification': {'applied': False, 'unvoiced_seconds': 0., 'consonant_count': 0}}
     if not intervals or strength == 0:
         if strength == 0:
             report['reason'] = 'zero_strength'
         return report
     times, db, metadata = perceptual_loudness_frames(path, cancel)
     report.update(metadata)
+    hop = metadata['hop_seconds']
+    consonants, report['phoneme_purification'] = phoneme_purification(times, phonemes, hop)
     note_mask = np.zeros(len(times), dtype=bool)
     for start, end in intervals:
         # Interior samples reduce onset/release bias in the reference baseline.
@@ -62,6 +69,10 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
         note_mask[left:right] = True
     if not note_mask.any():
         report['reason'] = 'notes_outside_audio'
+        return report
+    note_mask &= ~consonants
+    if not note_mask.any():
+        report['reason'] = 'insufficient_signal'
         return report
     gate = max(-85., float(np.percentile(db[note_mask], 90)) - 35)
     reliable = note_mask & (db > gate)
@@ -80,10 +91,25 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
         left, right = np.searchsorted(times, [start, end])
         if reliable[left:right].sum() >= min(3, max(1, right - left)):
             accepted.append((start, end))
-    hop = metadata['hop_seconds']
-    inside, weight, boundaries = expression_boundaries(times, db, bounded, gate, hop, accepted=accepted)
+    levels = np.where(consonants, -np.inf, db)
+    inside, weight, boundaries = expression_boundaries(times, levels, bounded, gate, hop, accepted=accepted)
+    gains = np.clip(levels - baseline, -12, 6) * strength * weight
+    # Reconstruct brief vowel-to-vowel holes. A boundary or longer consonant
+    # gets neutral gain, with a short fade on its measured shoulders.
+    runs = np.flatnonzero(np.diff(np.r_[False, consonants, False])).reshape(-1, 2)
+    for left, right in runs:
+        if (0 < left < right < len(times) and (right - left) * hop <= .080001
+                and db[left - 1] > gate and db[right] > gate
+                and any(start <= times[left - 1] < times[right] < end for start, end in accepted)):
+            gains[left:right] = np.interp(times[left:right], times[[left - 1, right]], gains[[left - 1, right]])
+        else:
+            weight[left:right] = gains[left:right] = 0.
+            shoulder = max(1, round(.03 / hop))
+            for indices in (np.arange(left - 1, max(-1, left - shoulder - 1), -1),
+                            np.arange(right, min(len(times), right + shoulder))):
+                phase = np.arange(1, len(indices) + 1) / (shoulder + 1)
+                gains[indices] *= .5 - .5 * np.cos(np.pi * phase)
     active = weight > 0
-    gains = np.clip(db - baseline, -12, 6) * strength * weight
     active_values = gains[active]
     if not len(active_values) or np.ptp(active_values) < .4 or np.max(abs(active_values)) < .2:
         report['reason'] = 'constant_level'
@@ -107,6 +133,156 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
                   point_count=len(points), frames_analyzed=len(times), samples_preserved=preserve_samples,
                   points=[[round(t, 6), round(value, 3)] for t, value in points])
     return report
+
+
+def estimate_phoneme_timing(notes, aligned_phonemes, *, strength=.6):
+    """Propose onset and nucleus ratios plus relative velc points in audio seconds.
+
+    Notes use (start, end) or (start, end, pitch) tuples on the alignment clock.
+    The caller must opt in and match the target voicebank pronunciation before writing.
+    """
+    _, strength = settings({'dynamics_strength': strength})
+    result = {'notes': [], 'velc': []}
+    if not strength:
+        return result
+    phones = sorted(phoneme_spans(aligned_phonemes), key=lambda row: row['start'])
+    anchors = [phone['start'] for phone in phones]
+    candidates = []
+    for note_index, note in enumerate(notes):
+        start, end = note[:2]
+        if not (0 <= start < end < math.inf):
+            continue
+        left, right = bisect.bisect_left(anchors, start - .12), bisect.bisect_left(anchors, end - .02)
+        vowels = [index for index in range(left, right)
+                  if phones[index]['kind'] == 'vowel' and min(end, phones[index]['end'])
+                  - max(start, phones[index]['start']) >= .035]
+        if len(vowels) == 1:
+            candidates.append((note_index, start, vowels[0]))
+    counts = {}
+    for _, _, index in candidates:
+        counts[index] = counts.get(index, 0) + 1
+    unvoiced_references = dict.fromkeys(('s', 'sh', 'x', 'f', 'h', 'th', 'hh'), .085)
+    velc = {}
+    for note_index, start, index in candidates:
+        if not index or counts[index] != 1:
+            continue
+        consonant, vowel = phones[index - 1:index + 1]
+        onset, release = consonant['start'], consonant['end']
+        duration = release - onset
+        if (consonant['kind'] == 'vowel' or not .018 <= duration <= .25
+                or not -.008 <= vowel['start'] - release <= .025
+                or min(abs(start - onset), abs(start - vowel['start'])) > .033):
+            continue
+        if index >= 2:
+            prior = phones[index - 2]
+            if prior['kind'] != 'vowel' and prior['end'] >= onset - .015:
+                continue
+        reference = (.055 if consonant['kind'] == 'voiced_consonant'
+                     else unvoiced_references.get(consonant['phone'], .065))
+        deviation = strength * (duration / reference - 1.)
+        length = min(1.45, max(.65, 1. + deviation))
+        emphasis = min(1.30, max(.70, 1. + .55 * deviation))
+        # Higher OpenUtau velocity shortens the preutterance of the onset.
+        velocity = round(min(50., max(-50., -100. * deviation)))
+        result['notes'].append({'note_index': note_index, 'phonemeDuration': [round(length, 4), 1.],
+                                'phonemeStrength': [round(emphasis, 4), 1.]})
+        if velocity:
+            for time, value in ((onset, 0), ((onset + release) / 2, velocity), (vowel['start'], 0)):
+                velc[round(time, 6)] = value
+    result['velc'] = [[time, value] for time, value in sorted(velc.items())]
+    return result
+
+
+def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None):
+    """Detect dry, unvoiced breath bursts immediately before isolated notes."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.ndimage import gaussian_filter1d
+    from vwa.analysis.vocal_analyzer import _wetness
+    from vwa.app.common import native_path
+
+    if side_mid_db is not None and (not math.isfinite(side_mid_db) or side_mid_db > -12.):
+        return []
+    notes = sorted((a, b) for a, b in intervals if 0 <= a < b < math.inf)
+    if not notes:
+        return []
+    audio, rate = sf.read(native_path(audio_path), dtype='float64', always_2d=True)
+    if rate < 12000 or not len(audio) or not np.isfinite(audio).all():
+        return []
+    if side_mid_db is None and _wetness(audio) > -12.:
+        return []
+    if rmvpe_pitch is not None:
+        pitch = np.asarray(rmvpe_pitch.midi_pitch)
+        voiced = np.asarray(rmvpe_pitch.voiced_mask, dtype=bool) if rmvpe_pitch.voiced_mask is not None else (
+            np.isfinite(pitch) & (pitch > 0))
+        step = rmvpe_pitch.time_step_seconds
+        if pitch.ndim != 1 or voiced.shape != pitch.shape or not math.isfinite(step) or step <= 0.:
+            return []
+        voiced_times = np.flatnonzero(voiced) * step
+    else:
+        voiced_times = np.empty(0)
+    width, hop_samples = round(.025 * rate), round(.01 * rate)
+    hop = hop_samples / rate
+    frequency = np.fft.rfftfreq(width, 1. / rate)
+    band = (frequency >= 1500.) & (frequency <= 6000.)
+    audible = frequency >= 100.
+    window = np.hanning(width)
+    events = []
+    previous_end = 0.
+    for start, end in notes:
+        left = math.ceil(max(previous_end, start - .45) * rate)
+        right = min(len(audio), math.floor((start - .02) * rate))
+        previous_end = max(previous_end, end)
+        if right - left < round(.18 * rate):
+            continue
+        mono = audio[left:right].mean(axis=1)
+        windows = np.lib.stride_tricks.sliding_window_view(mono, width)[::hop_samples]
+        power = abs(np.fft.rfft(windows * window, axis=1)) ** 2
+        power_sum = np.maximum(power[:, audible].sum(axis=1), 1e-20)
+        ratio = power[:, band].sum(axis=1) / power_sum
+        tonal = power[:, audible].max(axis=1) / power_sum
+        amplitude = 10. * np.log10(np.maximum(np.mean(windows ** 2, axis=1), 1e-12))
+        level = gaussian_filter1d(amplitude, .012 / hop, mode='nearest')
+        peak = int(np.argmax(level))
+        peak_db = float(level[peak])
+        if peak_db < -58. or min(peak_db - level[0], peak_db - level[-1]) < 10.:
+            continue
+        activity = level >= max(-75., peak_db - 19.)
+        inactive = np.flatnonzero(~activity)
+        first = max(inactive[inactive < peak], default=-1) + 1
+        last = min(inactive[inactive > peak], default=len(level))
+        a = (left + first * hop_samples) / rate
+        b = (left + (last - 1) * hop_samples + width) / rate
+        if (not .15 <= b - a <= .45 or peak - first < 3 or last - peak < 4
+                or np.any((voiced_times >= a) & (voiced_times < b))):
+            continue
+        dominant = float(np.median(ratio[first:last]))
+        if dominant < .59 or np.percentile(tonal[first:last], 80) > .16:
+            continue
+        confidence = min(1., .55 + .7 * (dominant - .59) + .01 *
+                         min(20., peak_db - max(level[0], level[-1]) - 10.))
+        events.append({'start': round(a, 6), 'end': round(b, 6),
+                       'confidence': round(confidence, 3), 'peak_db': round(peak_db, 2)})
+    return events
+
+
+def insert_svp_breath_notes(notes, breaths, clock, *, offset=0):
+    """Return SVP notes with opt-in br events in unoccupied group-local time."""
+    result = copy.deepcopy(list(notes))
+    occupied = sorted((note['onset'], note['onset'] + note['duration'], note['pitch']) for note in result)
+    for event in sorted(breaths, key=lambda row: row['start']):
+        start, end = event['start'], event['end']
+        if not (0 <= start < end < math.inf and .15 - 1e-6 <= end - start <= .45 + 1e-6):
+            continue
+        a, b = clock.to_position(start) - offset, clock.to_position(end) - offset
+        if b <= a or any(a < stop and b > begin for begin, stop, _ in occupied):
+            continue
+        following = next((pitch for begin, _, pitch in occupied if begin >= b), None)
+        if following is None:
+            continue
+        result.append({'onset': a, 'duration': b - a, 'pitch': following, 'lyrics': 'br'})
+        bisect.insort(occupied, (a, b, following))
+    return sorted(result, key=lambda note: note['onset'])
 
 
 def _compensate_loudness(result, strength):
@@ -238,6 +414,8 @@ def _parameter_statuses(output, reports, requested):
     for track, report in zip(saved_vocals, reports):
         status = {}
         for name in CONTROL_NAMES:
+            if name == 'mouthOpening' and name not in requested:
+                continue
             measured = report if name == 'loudness' else report.get('timbre', {}).get('parameters', {}).get(name, {})
             enabled = name in requested
             generated = enabled and measured.get('status') == 'applied'
@@ -252,7 +430,8 @@ def _parameter_statuses(output, reports, requested):
     return reports
 
 
-def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None, density_mode='dense', finalize=True):
+def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
+                  density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False):
     """Apply reference expression to a deep copy of an in-memory SVP project."""
     if not isinstance(data, dict):
         raise ValueError('SVP 工程数据格式无效。')
@@ -277,7 +456,10 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         offset = track.get('mainRef', {}).get('blickOffset', 0)
         intervals = [(clock.to_seconds(note['onset'] + offset),
                       clock.to_seconds(note['onset'] + note['duration'] + offset)) for note in group['notes']]
-        result = (analyze(source['path'], intervals, strength, cancel, preserve_samples=True) if dynamics else
+        phonemes = None
+        if requested or phoneme_timing:
+            phonemes = load_job_phonemes(source['path'], source['voice'], report_path=source.get('phoneme_report'))
+        result = (analyze(source['path'], intervals, strength, cancel, preserve_samples=True, phonemes=phonemes) if dynamics else
                   {'status': 'skipped', 'reason': 'disabled', 'points': []})
         result.update(voice=source['voice'], track_name=track['name'])
         reports.append(result)
@@ -294,7 +476,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 raise ValueError('参考演唱缓存标识无效。')
             cache = Path(feature_cache)/(cache_key+'.timbre.npz') if feature_cache is not None else None
             result['timbre'] = analyze_timbre(source['path'], notes, strength, timbre, cancel,
-                cache=cache, nuclei=nuclei, preserve_samples=True)
+                cache=cache, nuclei=nuclei, preserve_samples=True, phonemes=phonemes)
             if result['timbre'].get('cache_hit'):
                 print(f'{title}音色分析已复用，正在应用参数设置。', flush=True)
             for name, measured in result['timbre']['parameters'].items():
@@ -315,6 +497,30 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             print(f"{title}参考力度：{result['written_points']} 个关键点，变化范围 {result['gain_min_db']:+.1f} 至 {result['gain_max_db']:+.1f} dB。", flush=True)
         elif dynamics:
             print(f'{title}参考力度：有效信号或力度变化不足，未添加曲线。', flush=True)
+        if phoneme_timing:
+            changed = []
+            for proposal in estimate_phoneme_timing(intervals, phonemes, strength=strength)['notes']:
+                index = proposal.pop('note_index')
+                note = group['notes'][index]
+                if not singing_lyric(note['lyrics']):
+                    continue
+                attributes = note.get('attributes', {})
+                native = {field: proposal[name] for name, field in SVP_PHONEME_ATTRIBUTES.items()}
+                if attributes.keys() & (proposal.keys() | native.keys() | {'phonemes'}):
+                    continue
+                note['attributes'] = {**attributes, **proposal, **native}
+                changed.append(index)
+            result['phoneme_timing_notes'] = changed
+        if auto_breath:
+            cancel()
+            first_end = min((b for _, b in intervals), default=math.inf)
+            breaths = [row for row in detect_breaths(source['path'], intervals) if row['start'] >= first_end]
+            combined = insert_svp_breath_notes(group['notes'], breaths, clock, offset=offset)
+            original_onsets = {note['onset'] for note in group['notes']}
+            inserted = [note for note in combined if note['onset'] not in original_onsets]
+            if inserted:
+                group['notes'] = combined
+            result['inserted_breath_notes'] = inserted
     if finalize:
         from vwa.tuning.tuning_expression_helpers import finalize_expression
         density = finalize_expression(output, mode=density_mode, cancel=cancel)

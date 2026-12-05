@@ -16,7 +16,7 @@ from inference.API.rmvpe_api import RmvpeResult
 from vwa.analysis.transcription_quality import (chinese_boundaries,refine_notes,_plateau_splits,syllables_from_alignment,
     install,expand_reference_match,collapsed_windows,connect_phrase_notes,retry_collapsed_alignment,unvoiced_from_alignment,
     japanese_tail_windows,accept_japanese_tails,japanese_boundaries,continue_releases,confirm_note_boundaries,
-    aligned_coverage_gaps)
+    aligned_coverage_gaps,aligned_phonemes_from_alignment)
 
 
 def word(start,end,text,phone='a'):
@@ -31,6 +31,13 @@ phone_outcome=SimpleNamespace(pred_dict={'chunk_0':(None,1.,[
     word(.3,.4,'na','N'),word(.4,.5,'za','z'),word(.5,.51,'ta','t'),word(.6,.7,'?','unknown')])})
 assert unvoiced_from_alignment(phone_outcome,[{'offset':5.},{'offset':9.}],'ja')==[{'start':5.,'end':5.1,'phone':'k'}]
 assert unvoiced_from_alignment(phone_outcome,[{'offset':5.}],'en')==[]
+aligned = aligned_phonemes_from_alignment(phone_outcome, [{'offset': 5.}], 'ja')
+assert [(row['phone'], row['kind']) for row in aligned] == [
+    ('k', 'unvoiced_consonant'), ('a', 'vowel'), ('m', 'voiced_consonant'),
+    ('n', 'voiced_consonant'), ('z', 'voiced_consonant'), ('t', 'unvoiced_consonant'),
+    ('unknown', 'voiced_consonant')]
+assert aligned[0]['start'] == 5. and aligned[0]['end'] == 5.1
+assert aligned[5]['end'] - aligned[5]['start'] < .02
 # An ASR-recognized final mora can collapse to 10 ms after SP even though a
 # sung tail exists before it. Locate the failed anchor without inventing text.
 tail_words=[word(.1,.4,'hi','i'),word(.4,.8,'SP','SP'),word(.8,.81,'bo','o'),word(.81,1.,'SP','SP')]
@@ -424,11 +431,12 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-') as
     assert pitch_calls[-1]['output_pitch_curve'] and 'ustx' in pitch_calls[-1]['output_format_set']
     assert not arguments['output_pitch_curve'] and arguments['output_format_set']=={'mid'}
     measured=RmvpeResult(.01,np.full(100,60.,dtype='float32'),np.ones(100,bool))
-    with patch('vwa.tuning.vocal_expression.energy_frames',return_value=(np.arange(100)*.01,np.full(100,-20.),None)):
+    with patch('vwa.analysis.transcription_quality.energy_frames',return_value=(np.arange(100)*.01,np.full(100,-20.),None)):
         output=hybrid._export_outputs([NoteInfo(.1,.4,60,'a')],SimpleNamespace(),rmvpe_result=measured)
         assert output['rmvpe_result'] is None
         audit=json.loads(report.read_text(encoding='utf-8'))
         assert audit['note_pitch_analysis']['available'] and not audit['note_pitch_analysis']['curve_export_requested']
+        assert audit['aligned_phonemes'] == [] and audit['unvoiced_phonemes'] == []
         hybrid._extract_pitch_curve(np.zeros(100),44100,**dict(arguments,output_pitch_curve=True,output_format_set={'ustx'}))
         output=hybrid._export_outputs([NoteInfo(.1,.4,60,'a')],SimpleNamespace(),rmvpe_result=measured)
         assert output['rmvpe_result'] is not None
