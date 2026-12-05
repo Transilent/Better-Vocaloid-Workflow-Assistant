@@ -1,9 +1,12 @@
 """A note-anchored manual pitch layer over the original native performance."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from copy import deepcopy
 from dataclasses import dataclass
+from itertools import groupby
 import json
 import math
 import re
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -311,11 +314,13 @@ class PitchLayer:
         if identity not in self.notes:
             raise ValueError(UNSUPPORTED if self.format not in FORMATS else PROTECTED)
         target = self.notes[identity]
+        if patch.get('deleted'):
+            raise ValueError(BOUNDS)
         if not _singing_lyric(patch.get('lyric', target.lyric)):
             raise ValueError(PROTECTED)
         step = target.step
         onset = patch.get('onset', target.onset)
-        duration = patch.get('duration', target.duration)
+        duration = patch['split']['onset'] - onset if 'split' in patch else patch.get('duration', target.duration)
         absolute = target.offset + onset * step
         clock = self.clock
         start, end = clock.to_seconds(absolute), clock.to_seconds(absolute + duration * step)
@@ -481,7 +486,6 @@ def apply_layer(base, output, format, spans, *, cancel):
     """Write only the supported pitch channel on each owning native placement."""
     if format != 'vsqx':
         return _apply_native_layer(base, output, format, spans, cancel=cancel)
-    from copy import deepcopy
     from vwa.formats.vsqx_adapter import Layout, merge_sequence, verify_sequence
 
     original, styled = Layout(base).sequence, Layout(output).sequence
@@ -492,6 +496,143 @@ def apply_layer(base, output, format, spans, *, cancel):
         verify_sequence(candidate, edited)
         output.update(candidate)
     return changes
+
+
+def _reference_segments(part, step, clock, measure, index, stabilize, cancel):
+    from vwa.analysis.pitch_accuracy import absolute_note_curve
+    from vwa.tuning.tuning_sources import _voiced_notes
+
+    notes = [SimpleNamespace(start_pos=round(clock.to_position(start) / step),
+                             end_pos=round(clock.to_position(end) / step), key_number=pitch,
+                             lyric=raw['lyrics'])
+             for start, end, pitch, raw in _voiced_notes(part, clock)]
+    if not notes:
+        return []
+    if any(a.end_pos > b.start_pos for a, b in zip(notes, notes[1:])):
+        raise ValueError('同片段音符重叠，无法重新绑定参考音高。')
+    curve = absolute_note_curve(
+        notes, measure, lambda seconds: clock.to_position(seconds) / step,
+        lambda tick: clock.to_seconds(tick * step), vocal_track_index=index,
+        stabilize_intonation=stabilize, axis_offset_ticks=0, guard_before_ticks=0,
+        guard_after_ticks=0, cancel=cancel)
+    points = curve['points']
+    ticks = [tick for tick, _ in points]
+    offset = part.offset // step
+    segments = []
+    for note in notes:
+        cancel()
+        left, right = (bisect_left(ticks, tick) for tick in (note.start_pos, note.end_pos))
+        for active, run in groupby(points[left:right], key=lambda point: point[1] != -100):
+            if active:
+                segments.append([(tick - offset, cents - note.key_number * 100) for tick, cents in run])
+    return segments
+
+
+def _reference_native_pitch(data, format, part, raw, segments):
+    """Write absolute-derived offsets only where a native pitch lane is available."""
+    guards = {position: 0 for run in segments for position in (max(0, run[0][0] - 1), run[-1][0] + 1)}
+    guards.update(point for run in segments for point in run)
+    points = sorted(guards.items())
+    if format == 'svp':
+        parameters = raw.setdefault('parameters', {})
+        if _curve(parameters.get('pitchDelta'))[0] or raw.get('pitchControls'):
+            raise ValueError(PROTECTED)
+        if points:
+            parameters['pitchDelta'] = {'mode': 'linear', 'points': [value for point in points for value in point]}
+        return 'pitchDelta'
+    if format == 'ustx':
+        from vwa.formats.ustx_adapter import MAX_SAMPLES, _native_curve
+
+        slot, original, _ = _native_curve(data, raw, 'pitd')
+        if original is None or original['xs']:
+            raise ValueError(PROTECTED)
+        if len(points) > MAX_SAMPLES:
+            raise ValueError(CAPACITY)
+        if points:
+            xs, ys = zip(*points)
+            curve = {**original, 'xs': list(xs), 'ys': [int(np.clip(value, -1200, 1200)) for value in ys]}
+            if slot is None:
+                raw.setdefault('curves', []).append(curve)
+            else:
+                raw['curves'][slot] = curve
+        return 'pitd'
+    if format == 'acep':
+        from vwa.formats.acep_adapter import CURVE_LIMIT, _ace_curve
+
+        original = _ace_curve(raw)
+        if original is None or original:
+            raise ValueError(PROTECTED)
+        if len(segments) > CURVE_LIMIT or sum(run[-1][0] - run[0][0] + 1 for run in segments) > 2_000_000:
+            raise ValueError(CAPACITY)
+        curves = []
+        for run in segments:
+            xs, values = zip(*run)
+            cents = np.interp(np.arange(xs[0], xs[-1] + 1), xs, values)
+            curves.append({'type': 'data', 'offset': xs[0], 'values': np.round(cents / 100., 6).tolist()})
+        if curves:
+            raw.setdefault('parameters', {})['pitchDelta'] = curves
+        return 'pitchDelta'
+
+    from vwa.formats.vocaloid_pitch import step_values
+    from vwa.formats.vpr_adapter import MAX_EDIT_TICKS, PBS, PBS_SPEC, PIT, PIT_SPEC, _curve as controller
+
+    slot, original = controller(raw, PIT)
+    _, sensitivity = controller(raw, PBS)
+    if original is None or original['events'] or sensitivity is None or part.direct_pitch_spans:
+        raise ValueError(PROTECTED)
+    if not points:
+        return PIT
+    if len(points) > MAX_EDIT_TICKS:
+        raise ValueError(CAPACITY)
+    xs, values = zip(*points)
+    pbs = step_values(np.asarray(xs), sensitivity['events'], PBS_SPEC[0])
+    cents = np.asarray(values, dtype=float)
+    if np.any(np.abs(cents) > pbs * 100):
+        if sensitivity['events']:
+            raise ValueError('参考音高超出此片段原有的弯音灵敏度。')
+        # Establish sufficient sensitivity when the project still uses the default.
+        pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], math.ceil(max(abs(cents)) / 100.)))
+        if np.any(np.abs(cents) > pbs * 100):
+            raise ValueError('参考音高超出 VOCALOID 的弯音灵敏度。')
+        if raw.get('controllers') is None:
+            raw['controllers'] = []
+        raw['controllers'].append({'name': PBS, 'events': [{'pos': xs[0], 'value': pbs}]})
+    encoded = np.clip(np.rint(cents * 8192 / (pbs * 100.)), PIT_SPEC[1], PIT_SPEC[2]).astype(int)
+    curve = {**original, 'events': [{'pos': tick, 'value': int(value)} for tick, value in zip(xs, encoded)]}
+    if slot is None:
+        if raw.get('controllers') is None:
+            raw['controllers'] = []
+        raw['controllers'].append(curve)
+    else:
+        raw['controllers'][slot] = curve
+    return PIT
+
+
+def rebind_reference_pitch(data, format, layout, measurements, stabilize, *, cancel):
+    """Recompute a format's relative pitch lane from measured F0 and edited notes."""
+    original = layout.sequence if format == 'vsqx' else data
+    output = deepcopy(original)
+    changes = []
+    for index, measure in measurements.items():
+        for part in layout.tracks[index].style_placements:
+            step = getattr(part, 'step', layout.clock.step)
+            if format == 'svp' and part.library_index is not None:
+                path = ('library', part.library_index)
+            else:
+                path = native_group_path(format, index, getattr(part, 'index', None))
+            raw = _get(output, path)
+            segments = _reference_segments(part, step, layout.clock, measure, index, stabilize, cancel)
+            if not segments:
+                continue
+            parameter = _reference_native_pitch(output, format, part, raw, segments)
+            changes.append({'track_index': index, 'group_placement': part.key, 'parameter': parameter})
+    if format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+
+        candidate = merge_sequence(data, original, output)
+        verify_sequence(candidate, output)
+        output = candidate
+    return output, changes
 
 
 def _apply_native_layer(base, output, format, spans, *, cancel):

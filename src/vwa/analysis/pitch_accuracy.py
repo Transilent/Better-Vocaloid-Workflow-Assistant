@@ -1198,9 +1198,20 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         'curve_pitch_span_cents': (max(non_break_values) - min(non_break_values)) if non_break_values else None,
     }
 
+def absolute_note_curve(notes, result, seconds_to_tick, tick_to_seconds, *, vocal_track_index=None,
+                        stabilize_intonation=True, **options):
+    """Build measured F0 against the supplied score and playback clock."""
+    intervals, descriptors = pitch_note_descriptors(notes, tick_to_seconds, vocal_track_index=vocal_track_index)
+    return build_absolute_f0_curve(
+        result.midi_pitch, result.voiced_mask, result.time_step_seconds, intervals,
+        seconds_to_tick, tick_to_seconds, note_descriptors=descriptors,
+        source_sha256=getattr(result, 'source_sha256', None), vocal_track_index=vocal_track_index,
+        stabilize_intonation=stabilize_intonation, **options,
+    )
+
+
 def absolute_curve(track, project, result, *, stabilize_intonation=True):
     """Install measured absolute F0 through the shared GUI/MCP export core."""
-    import numpy as np
     from libresvip.core.time_sync import TimeSynchronizer
     from libresvip.model.point import Point
     from libresvip.model.base import ParamCurve
@@ -1209,16 +1220,9 @@ def absolute_curve(track, project, result, *, stabilize_intonation=True):
                     if hasattr(candidate, 'note_list') and hasattr(candidate, 'edited_params')]
     vocal_track_index = next(
         (index for index, candidate in enumerate(vocal_tracks) if candidate is track), None)
-    intervals, descriptors = pitch_note_descriptors(
-        track.note_list, clock, vocal_track_index=vocal_track_index)
-    curve = build_absolute_f0_curve(
-        result.midi_pitch, result.voiced_mask, result.time_step_seconds, intervals,
-        clock.get_actual_ticks_from_secs, clock.get_actual_secs_from_ticks,
-        note_descriptors=descriptors,
-        source_sha256=getattr(result, 'source_sha256', None),
-        vocal_track_index=vocal_track_index,
-        stabilize_intonation=stabilize_intonation,
-    )
+    curve = absolute_note_curve(
+        track.note_list, result, clock.get_actual_ticks_from_secs, clock.get_actual_secs_from_ticks,
+        vocal_track_index=vocal_track_index, stabilize_intonation=stabilize_intonation)
     points = [Point.start_point()]
     points.extend(Point(tick, value) for tick, value in curve['points'])
     points.append(Point.end_point())

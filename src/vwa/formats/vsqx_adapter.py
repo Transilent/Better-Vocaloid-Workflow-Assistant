@@ -371,27 +371,74 @@ def _merge_controls(part, names, ids, old, updated, *, remove_missing=False):
             break
 
 
-def merge_sequence(data, original, updated, *, remove_missing_controls=False):
-    """Patch just the changed native scalar fields and controller knots."""
-    if original == updated:
+def _merge_notes(part, names, old, new, origins):
+    fields = {'pos': 'tick', 'duration': 'duration', 'number': 'pitch', 'velocity': 'velocity',
+              'lyric': 'lyric', 'phoneme': 'phoneme'}
+    nodes = _elements(part, 'note')
+    if origins is None:
+        if len(old) != len(new):
+            raise ValueError('VSQX 音符数量发生变化，请提供原生音符身份。')
+        origins = range(len(old))
+    kept = [index for index in origins if index is not None]
+    if (len(nodes) != len(old) or len(origins) != len(new) or len(kept) != len(set(kept))
+            or any(type(index) is not int or not 0 <= index < len(nodes) for index in kept)):
+        raise ValueError('VSQX 原生音符身份无效。')
+
+    tail = nodes[-1].nextSibling if nodes else None
+    survivors = set(kept)
+    for index, node in enumerate(nodes):
+        if index not in survivors:
+            part.removeChild(node)
+    for index, note in zip(origins, new):
+        if index is None:
+            continue
+        node, previous = nodes[index], old[index]
+        for field, name in fields.items():
+            if previous[field] != note[field]:
+                anchor = _child(node, names['note_style'])
+                if field == 'lyric':
+                    anchor = _child(node, names['phoneme']) or anchor
+                _set_child(node, names[name], note[field], before=anchor)
+    if kept != sorted(kept):
+        remaining = _elements(part, 'note')
+        for slot, index in enumerate(kept):
+            node = nodes[index]
+            if remaining[slot] is not node:
+                part.insertBefore(node, remaining[slot])
+                remaining.remove(node)
+                remaining.insert(slot, node)
+
+    next_note = tail
+    for index, note in reversed(list(zip(origins, new))):
+        if index is None:
+            node = _element(part, 'note')
+            for field, name in fields.items():
+                _set_child(node, names[name], note[field])
+            node.appendChild(_element(node, names['note_style']))
+            part.insertBefore(node, next_note)
+            next_note = node
+        else:
+            next_note = nodes[index]
+
+
+def merge_sequence(data, original, updated, *, remove_missing_controls=False, note_origins=None):
+    """Apply scalar/controller changes and identity-mapped note list changes to XML."""
+    if original == updated and not note_origins:
         return dict(data)
     document, version = _document(data['xml'])
     names = _NAMES[version]
-    fields = {'pos': 'tick', 'duration': 'duration', 'number': 'pitch', 'velocity': 'velocity',
-              'lyric': 'lyric', 'phoneme': 'phoneme'}
-    for track, before, after in zip(_elements(document.documentElement, 'vsTrack'), original['tracks'], updated['tracks']):
-        if before == after:
+    note_origins = note_origins or {}
+    tracks = zip(_elements(document.documentElement, 'vsTrack'), original['tracks'], updated['tracks'])
+    for track_index, (track, before, after) in enumerate(tracks):
+        if before == after and not any(index == track_index for index, _ in note_origins):
             continue
-        for part, old, new in zip(_elements(track, names['part']), before['parts'], after['parts']):
-            if old == new:
+        parts = zip(_elements(track, names['part']), before['parts'], after['parts'])
+        for part_index, (part, old, new) in enumerate(parts):
+            origins = note_origins.get((track_index, part_index))
+            if old == new and origins is None:
                 continue
-            for node, a, b in zip(_elements(part, 'note'), old['notes'], new['notes']):
-                for field, name in fields.items():
-                    if a[field] != b[field]:
-                        anchor = _child(node, names['note_style'])
-                        if field == 'lyric':
-                            anchor = _child(node, names['phoneme']) or anchor
-                        _set_child(node, names[name], b[field], before=anchor)
+            if old['notes'] != new['notes'] or origins is not None:
+                _merge_notes(part, names, old['notes'], new['notes'], origins)
             if old['controllers'] != new['controllers']:
                 _merge_controls(part, names, _CONTROL_IDS[version], old, new, remove_missing=remove_missing_controls)
     return _payload(document)

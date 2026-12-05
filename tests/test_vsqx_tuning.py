@@ -1,6 +1,7 @@
 """Check native VSQX3 and VSQX4 writes, timing and held controller samples."""
 
 from pathlib import Path
+from copy import deepcopy
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats.vocaloid_pitch import step_values
 from vwa.formats.vpr_adapter import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
-from vwa.formats.vsqx_adapter import Layout, read
+from vwa.formats.vsqx_adapter import Layout, merge_sequence, read
 
 
 def write_fixture(path, version, *, with_audio=False):
@@ -81,6 +82,22 @@ class VsqxTuningTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=parent, prefix='vsqx-')
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
+
+    def test_positional_merge_rejects_changed_note_count(self):
+        for version in (3, 4):
+            with self.subTest(version=version):
+                source = write_fixture(self.root / f'guard-{version}.vsqx', version)
+                data = workflow.read_project(source)
+                original = Layout(data).sequence
+                for operation in ('delete', 'insert'):
+                    changed = deepcopy(original)
+                    notes = changed['tracks'][0]['parts'][0]['notes']
+                    if operation == 'delete':
+                        notes.pop(0)
+                    else:
+                        notes.insert(0, deepcopy(notes[0]))
+                    with self.assertRaisesRegex(ValueError, '音符数量发生变化'):
+                        merge_sequence(data, original, changed)
 
     def test_retained_dynamics_leaves_off_clip_sensitivity_intact(self):
         target = write_fixture(self.root / 'target.vsqx', 4)

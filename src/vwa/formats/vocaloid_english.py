@@ -118,6 +118,15 @@ def pronounce_word(lyric):
     return ' '.join(phone for syllable in syllables_for(lyric) for phone in _phones(syllable))
 
 
+def split_held_phonemes(phones):
+    """Place the closing consonants on the final held note."""
+    vowel_end = next((i + 1 for i in range(len(phones) - 1, -1, -1)
+                      if phones[i] in _NATIVE_VOWELS), 0)
+    if not vowel_end:
+        raise ValueError('无法安全拆分此英文音符的发音。')
+    return ' '.join(phones[:vowel_end]), ' '.join(('-', *phones[vowel_end:]))
+
+
 def pronounce_notes(notes):
     """Map ordered (tick, duration, lyric) notes to native phones and review items."""
     phonemes, issues = [], []
@@ -161,11 +170,11 @@ def pronounce_notes(notes):
             if len(group) == 1:
                 phonemes.append(' '.join(phones))
                 continue
-            vowel_end = max(i for i, phone in enumerate(phones) if phone in _NATIVE_VOWELS) + 1
-            phonemes.append(' '.join(phones[:vowel_end]))
+            head, tail = split_held_phonemes(phones)
+            phonemes.append(head)
             phonemes.extend(['-'] * (len(group) - 2))
             # Yamaha's English demo places the closing consonants after the
             # last held vowel, for example "r u:" / "-" / "- m".
-            phonemes.append(' '.join(('-', *phones[vowel_end:])))
+            phonemes.append(tail)
         index = cursor
     return phonemes, issues

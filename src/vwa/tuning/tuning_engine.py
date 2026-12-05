@@ -144,7 +144,8 @@ def finalize_project(output,indices,mode,cancel,*,before=None):
     return report
 
 
-def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,cache=None,finalize=True):
+def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,cache=None,finalize=True,
+                    pitch_bindings=None):
     """Pure project transaction. No intermediate SVP serialize/read/overwrite."""
     if not isinstance(data,dict) or not isinstance(data.get('tracks'),list) or not isinstance(data.get('time'),dict):
         raise ValueError('请选择有效的SVP工程。')
@@ -174,7 +175,8 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             transformed,primary=apply_project(view,sources,strength,cancel,
                 dynamics=options['reference_dynamics'],
                 timbre=timbre, feature_cache=cache,density_mode='original',finalize=False,
-                phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'])
+                phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
+                **({'pitch_bindings': [pitch_bindings.get(i) for i in indices]} if pitch_bindings else {}))
             for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
         else:primary={'status':'not_selected','reason':'zero_strength','mode':mode,'strength':strength,
                       'tracks':[],'voicebank_calibrated':False}

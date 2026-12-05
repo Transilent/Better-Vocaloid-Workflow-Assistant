@@ -420,12 +420,15 @@ def _write_feature_cache(cache, signature, frames, metadata, cancel):
 
 
 def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mode='standard',
-                    spectral=False, mouth=False):
+                    spectral=False, mouth=False, cached_only=False, pitch_override=None):
     """Keep one verified feature file per voice; strength/toggles do not affect it."""
     if channel_mode not in CHANNEL_MODES:
         raise ValueError('参考音频声道模式无效。')
     if cache is None:
-        frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode)
+        if cached_only:
+            return None
+        pitch_option = {'rmvpe_pitch': pitch_override} if pitch_override is not None else {}
+        frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode, **pitch_option)
         _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth)
         return frames, {**metadata, 'channel_mode': channel_mode}
     import hashlib
@@ -442,7 +445,9 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
     identity = {'schema': 3, 'audio': source_hash, 'analyzer': SPEC['sha256'],
                 'extractor': _feature_code_signature(), 'loader': file_hash(Path(loader_file)),
                 'notes': [[float(a), float(b), float(p)] for a, b, p in notes]}
-    pitch = cached_rmvpe_pitch(path, cancel) if channel_mode == 'standard' else None
+    pitch = pitch_override
+    if pitch is None and channel_mode == 'standard':
+        pitch = cached_rmvpe_pitch(path, cancel)
     hz = _rmvpe_hz(pitch)
     if hz is not None:
         identity['rmvpe'] = hashlib.sha256(hz.tobytes()).hexdigest()
@@ -473,6 +478,8 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
                 _write_feature_cache(candidate, signature, frames, metadata, cancel)
             return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
                             'cache_bytes': Path(native_path(candidate)).stat().st_size}
+    if cached_only:
+        return None
     pitch_option = {'rmvpe_pitch': pitch} if hz is not None else {}
     frames, metadata = feature_frames(path, notes, cancel, channel_mode=channel_mode, **pitch_option)
     _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth)
@@ -912,8 +919,48 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
     return reports
 
 
+def _rebound_features(path, notes, prior_notes, measure, cache, cancel, *, channel_mode, mouth):
+    """Reuse verified score-gated measurements when they cover the new score."""
+    from itertools import groupby
+    from pathlib import Path
+    import numpy as np
+
+    options = {'channel_mode': channel_mode, 'spectral': True, 'mouth': mouth}
+    for score in (notes, prior_notes):
+        if not score:
+            continue
+        candidate = cached_features(path, score, cache, cancel, cached_only=True, **options)
+        if candidate is None:
+            continue
+        frames, _ = candidate
+        times = frames[:, 0]
+        expected, _ = _score_pitch(times, notes)
+        indices = np.rint(times / measure.time_step_seconds).astype(int)
+        available = (indices >= 0) & (indices < len(measure.midi_pitch))
+        indices = np.clip(indices, 0, len(measure.midi_pitch) - 1)
+        needed = (available & measure.voiced_mask[indices] & np.isfinite(expected)
+                  & (abs(measure.midi_pitch[indices] - expected) <= 5))
+        if not np.any(needed & (frames[:, 6] == 0)):
+            return candidate
+    # Legacy WORLD files omit reliable voiced spectral samples outside the old
+    # score. Extract that coverage using measured centers so later edits share it.
+    voiced = np.where(measure.voiced_mask, np.rint(measure.midi_pitch), -1)
+    measured_notes = []
+    for key, run in groupby(enumerate(voiced), key=lambda pair: pair[1]):
+        if key < 0:
+            continue
+        start, _ = next(run)
+        end = start + sum(1 for _ in run) + 1
+        measured_notes.append((start * measure.time_step_seconds, end * measure.time_step_seconds, float(key)))
+    shared_cache = None
+    if cache is not None:
+        cache = Path(cache)
+        shared_cache = cache.with_name(cache.stem.removesuffix('.timbre') + '-reference.timbre.npz')
+    return cached_features(path, measured_notes, shared_cache, cancel, pitch_override=measure, **options)
+
+
 def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, nuclei=None, preserve_samples=False,
-            channel_mode='standard', phonemes=None, falsetto_synergy=True, falsetto_only=False):
+            channel_mode='standard', phonemes=None, falsetto_synergy=True, falsetto_only=False, pitch_binding=None):
     notes, chosen = list(notes), tuple(chosen)
     if any(name not in _AVAILABLE_CONTROLS for name in chosen) or not math.isfinite(strength) or not 0 <= strength <= 1:
         raise ValueError('参考音色参数无效。')
@@ -926,8 +973,13 @@ def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, n
     if not notes or strength == 0 or (not chosen and not falsetto_only):
         report['parameters'] = {name: {'status': 'skipped', 'reason': 'no_notes_or_zero_strength', 'points': []} for name in chosen}
         return report
-    frames, metadata = cached_features(path, notes, cache, cancel, channel_mode=channel_mode,
-                                       spectral=True, mouth='mouthOpening' in chosen)
+    if pitch_binding:
+        measure, prior_notes = pitch_binding
+        frames, metadata = _rebound_features(path, notes, prior_notes, measure, cache, cancel,
+                                              channel_mode=channel_mode, mouth='mouthOpening' in chosen)
+    else:
+        frames, metadata = cached_features(path, notes, cache, cancel, channel_mode=channel_mode,
+                                           spectral=True, mouth='mouthOpening' in chosen)
     cancel()
     cues = metadata.pop('spectral_cues', {})
     report.update(metadata)

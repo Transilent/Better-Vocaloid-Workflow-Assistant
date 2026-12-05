@@ -133,6 +133,8 @@ def _read_ace(raw):
         return {'container': 'acep2', 'project': data}
     try:
         envelope = _json(raw)
+        if isinstance(envelope, dict) and type(envelope.get('version')) is int and envelope['version'] == 9:
+            return {'container': 'acep-plain', 'project': envelope}
         if (not isinstance(envelope, dict) or type(envelope.get('version')) is not int
                 or envelope['version'] != 1000 or envelope.get('compressMethod') != 'zstd'
                 or envelope.get('salt') not in (None, '') or not isinstance(envelope.get('content'), str)):
@@ -147,6 +149,10 @@ def _read_ace(raw):
             raise
         raise ValueError(ACE_BAD) from error
     return {'container': 'acep-json', 'project': data}
+
+
+def score_note(onset, duration, pitch, lyric):
+    return {'pos': onset, 'dur': duration, 'pitch': pitch, 'lyric': lyric}
 
 
 def _objects(value, name, *, default=None, maximum=NOTE_LIMIT):
@@ -300,7 +306,7 @@ class _Layout:
         version = project.get('version') if native else data.get('formatVersion')
         if type(version) is not int or not 0 < version < 10000:
             raise ValueError('ACEP / UFData 工程版本无效。')
-        editable = (data['container'] == 'acep-json' and version == 9
+        editable = (data['container'] in ('acep-json', 'acep-plain') and version == 9
                     and type(project.get('versionRevision', 0)) is int and project.get('versionRevision', 0) == 0
                     if native else version == 1)
         self.version = (('2 / ' if data['container'] == 'acep2' else 'JSON / ') if native else '') + str(version)
@@ -655,7 +661,9 @@ class _PitchAdapter:
 
     def encode(self, output, raw):
         bom = raw.startswith(b'\xef\xbb\xbf')
-        if self.native:
+        if self.native and output['container'] == 'acep-plain':
+            encoded = _bytes(output['project'], bom)
+        elif self.native:
             if output['container'] != 'acep-json':
                 raise ValueError(ACE_READ_ONLY)
             envelope = _json(raw)

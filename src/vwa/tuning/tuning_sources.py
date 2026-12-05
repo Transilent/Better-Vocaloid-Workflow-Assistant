@@ -80,7 +80,9 @@ def retained_rows(options, indices):
 
 
 def _part_data(data, format, part):
-    return at_path(data, native_group_path(format, part.track_index, part.index))
+    if format == 'svp' and part.library_index is not None:
+        return data['library'][part.library_index]
+    return at_path(data, native_group_path(format, part.track_index, getattr(part, 'index', None)))
 
 
 def _curve(data, format, part, name):
@@ -121,9 +123,16 @@ def _put(data, format, part, name, index, curve):
 
 
 def _voiced_notes(part, clock):
-    rows = [(max(0., clock.to_seconds(note.start)), clock.to_seconds(note.end), note.pitch, note.data)
-            for note in part.notes if isinstance(note.data.get('lyrics'), str) and singing_lyric(note.data['lyrics'])]
-    return [row for row in rows if row[0] < row[1]]
+    rows, previous_end = [], None
+    for note in sorted(part.notes, key=lambda note: note.start):
+        lyric = note.data.get('lyrics')
+        if not isinstance(lyric, str) or (not singing_lyric(lyric) and (lyric != '-' or previous_end != note.start)):
+            continue
+        start, end = max(0., clock.to_seconds(note.start)), clock.to_seconds(note.end)
+        if start < end:
+            rows.append((start, end, note.pitch, note.data))
+            previous_end = note.end
+    return rows
 
 
 def _reference_automation(points, intervals, clock, offset):
@@ -158,7 +167,7 @@ def _audio_delta(data, format, part, clock, parameter, original, rendered):
     return reference_expression_delta(part, rendered, clock, parameter, original)
 
 
-def _analyze_reference(reference, notes, options, format, phonemes, *, cancel, cache):
+def _analyze_reference(reference, notes, options, format, phonemes, *, cancel, cache, pitch_binding=None):
     from vwa.tuning.vocal_expression import analyze
 
     strength, path = options['dynamics_strength'], reference['path']
@@ -178,7 +187,8 @@ def _analyze_reference(reference, notes, options, format, phonemes, *, cancel, c
         report = analyze_timbre(path, [(a, b, pitch) for a, b, pitch, _ in notes],
                                 strength, timbre, cancel, cache=feature_cache, nuclei=nuclei,
                                 preserve_samples=True, phonemes=phonemes, falsetto_synergy=False,
-                                falsetto_only=bool(falsetto and not timbre))
+                                falsetto_only=bool(falsetto and not timbre),
+                                **({'pitch_binding': pitch_binding} if pitch_binding else {}))
         measured.update(report['parameters'])
         if falsetto:
             detection = report['falsetto']
@@ -218,7 +228,41 @@ def prepared_reference_source(job, index, track):
     return row
 
 
-def _reference(source, output, format, layout, indices, options, *, cancel, progress, cache):
+def reference_pitch_measure(reference, handoff, cancel):
+    """Read cached continuous F0 for the exact bound recording."""
+    import json
+
+    from vwa.analysis.pitch_accuracy import load_pitch
+    from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch
+
+    cancel()
+    path, voice, index = Path(reference['path']).resolve(), reference['voice'], reference['track_index']
+    prepared = handoff.get('sources', {}).get(index, {})
+    if handoff and prepared.get('path') == str(path) and prepared.get('voice') == voice:
+        folder = handoff['job'] / 'midi' / ('' if voice == 'vocals' else voice)
+        candidate = folder / (voice + '.pitch.npz')
+        if candidate.is_file():
+            measure = load_pitch(candidate)
+            expected = handoff.get('measured_pitch', {}).get(index)
+            report = folder / 'report.json'
+            if report.is_file():
+                receipt = json.loads(report.read_text(encoding='utf-8'))
+                hashes = receipt.get('output_sha256') if isinstance(receipt, dict) else None
+                recorded = hashes.get('pitch.npz') if isinstance(hashes, dict) else None
+                if recorded != measure.source_sha256:
+                    raise ValueError('连续音高缓存已改变，请重新提取音高。')
+            if expected is not None and expected != measure.source_sha256:
+                raise ValueError('连续音高缓存已改变，请重新提取音高。')
+            if not measure.voiced_mask.any():
+                raise ValueError('连续音高缓存没有可用的有声帧。')
+            return measure
+    measure = cached_rmvpe_pitch(path, cancel)
+    if measure is None:
+        raise ValueError('缺少此参考声部的连续音高缓存，请先提取参考音高。')
+    return measure
+
+
+def _reference(source, output, format, layout, indices, options, *, cancel, progress, cache, pitch_bindings):
     from vwa.tuning.vocal_expression import estimate_phoneme_timing, load_job_phonemes
 
     changes, skipped, reports, incomplete = [], [], [], False
@@ -229,7 +273,8 @@ def _reference(source, output, format, layout, indices, options, *, cancel, prog
         progress('正在分析参考音频…')
         phonemes = load_job_phonemes(reference['path'], reference['voice'], report_path=reference.get('phoneme_report'))
         measurements = _analyze_reference(reference, [note for _, notes in parts for note in notes],
-                                          options, format, phonemes, cancel=cancel, cache=cache)
+                                          options, format, phonemes, cancel=cancel, cache=cache,
+                                          pitch_binding=pitch_bindings.get(index) if pitch_bindings else None)
         timing = {}
         if format == 'ustx' and options['reference_phoneme_timing']:
             for part, notes in parts:
@@ -368,13 +413,13 @@ def _retained(source, output, format, layout, indices, options, *, cancel, progr
                          'tracks': reports, 'new_fit': False}
 
 
-def apply_native_source(data, format, layout, indices, options, *, cancel, progress, cache=None):
+def apply_native_source(data, format, layout, indices, options, *, cancel, progress, cache=None, pitch_bindings=None):
     """Apply a source to the native project without a conversion/export round trip."""
     original = layout.sequence if format == 'vsqx' else data
     assembled = deepcopy(original)
     if options['expression_mode'] == 'reference':
         changes, skipped, report = _reference(original, assembled, format, layout, indices, options,
-                                              cancel=cancel, progress=progress, cache=cache)
+                                              cancel=cancel, progress=progress, cache=cache, pitch_bindings=pitch_bindings)
     else:
         changes, skipped, report = _retained(original, assembled, format, layout, indices, options,
                                              cancel=cancel, progress=progress)
@@ -425,4 +470,58 @@ def restore_prepared_curves(data, clean, format, applied, changes):
         data = merge_sequence(data, original, output, remove_missing_controls=True)
         verify_sequence(data, output)
         return data
+    return output
+
+
+def restore_prepared_pitch(data, clean, format, indices):
+    """Restore the clean pitch lanes owned by a verified Preparation export."""
+    from vwa.formats.project_io import score_layout
+
+    _, layout = score_layout(data, format)
+    _, base = score_layout(clean, format)
+    original = layout.sequence if format == 'vsqx' else data
+    baseline = base.sequence if format == 'vsqx' else clean
+    output = deepcopy(original)
+    for index in indices:
+        prior = {part.key: part for part in base.tracks[index].placements}
+        for part in layout.tracks[index].style_placements:
+            if part.key not in prior:
+                raise ValueError('无法核验准备时的纯音符底稿。')
+            raw, old = (_part_data(document, format, placement)
+                        for document, placement in ((output, part), (baseline, prior[part.key])))
+            if format in ('svp', 'acep'):
+                for name in ('pitchDelta', 'vibratoEnv'):
+                    raw.get('parameters', {}).pop(name, None)
+                    if name in old.get('parameters', {}):
+                        raw.setdefault('parameters', {})[name] = deepcopy(old['parameters'][name])
+                if format == 'svp':
+                    raw.pop('pitchControls', None)
+                    if 'pitchControls' in old:
+                        raw['pitchControls'] = deepcopy(old['pitchControls'])
+            else:
+                if format == 'ustx':
+                    field, identifier, names = 'curves', 'abbr', {'pitd'}
+                else:
+                    from vwa.formats.vpr_adapter import PBS, PIT
+                    field, identifier, names = 'controllers', 'name', {PIT, PBS}
+                if field in raw or field in old:
+                    raw[field] = [row for row in raw.get(field) or [] if row[identifier] not in names]
+                    raw[field].extend(deepcopy(row) for row in old.get(field) or [] if row[identifier] in names)
+                if format == 'ustx':
+                    fields = ('position', 'duration', 'tone', 'lyric')
+                    clean_notes = {tuple(note.get(key) for key in fields): note for note in old['notes']}
+                    for note in raw['notes']:
+                        prior_note = clean_notes.get(tuple(note.get(key) for key in fields))
+                        if prior_note is None:
+                            continue
+                        for name in ('pitch', 'vibrato'):
+                            if name in prior_note:
+                                note[name] = deepcopy(prior_note[name])
+                            else:
+                                note.pop(name, None)
+    if format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+
+        output, expected = merge_sequence(data, original, output, remove_missing_controls=True), output
+        verify_sequence(output, expected)
     return output

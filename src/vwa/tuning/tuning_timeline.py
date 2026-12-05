@@ -176,7 +176,7 @@ class ProjectNotes:
         self.project = deepcopy(project)
         self.score_editor = score_editor
         self.note_edits = tuple(note_edits)
-        self.note_patches = {row['note_id']: row for row in note_edits}
+        self.note_patches = {row['note_id']: row for row in note_edits if 'note_id' in row}
         self.pitch_layer = pitch_layer
         self.native = pitch_layer.native if pitch_layer else None
         self.pitch_strokes = ()
@@ -248,24 +248,40 @@ class ProjectNotes:
 
     def _project_note_edits(self, result, rows):
         context = self.score_editor.projected(list(rows))
-        patches = {row['note_id']: row for row in rows}
+        patches = {row['note_id']: row for row in rows if 'note_id' in row}
         changed = {identity for identity in self.note_patches.keys() | patches.keys()
                    if self.note_patches.get(identity) != patches.get(identity)}
-        by_track = {self.notes[identity]['trackId']: [] for identity in changed}
+        before_inserts = {row['insert_id']: row for row in self.note_edits if row.get('op') == 'insert'}
+        after_inserts = {row['insert_id']: row for row in rows if row.get('op') == 'insert'}
+        insert_tracks = {row['track_index'] for identity in before_inserts.keys() | after_inserts.keys()
+                         if before_inserts.get(identity) != after_inserts.get(identity)
+                         for row in (before_inserts.get(identity), after_inserts.get(identity)) if row}
+        by_track = {self.score_editor.rows[identity]['track_id']: [] for identity in changed}
+        by_track.update({key: [] for key, row in self.tracks.items() if row['index'] in insert_tracks})
         for row in context['notes']:
             if row['track_id'] in by_track:
                 by_track[row['track_id']].append(row)
         result.note_edits, result.note_patches = rows, patches
         result.notes = self.notes.copy()
+        result.tracks = self.tracks.copy()
         result._windows, result._lyrics = self._windows.copy(), self._lyrics.copy()
         result._components, result._component_ends = self._components.copy(), self._component_ends.copy()
         for key, values in by_track.items():
+            structural = bool(self.tracks[key]['index'] in insert_tracks or any(
+                self.score_editor.rows[identity]['track_id'] == key
+                and ({'deleted', 'split'} & (self.note_patches.get(identity, {}).keys()
+                                             | patches.get(identity, {}).keys())) for identity in changed))
             reused = {note['id']: note for note in self._windows[key][0] if note['id'] not in changed}
+            if structural:
+                reused = {}
+                for note in self._windows[key][0]:
+                    result.notes.pop(note['id'], None)
+                result.tracks[key] = {**self.tracks[key], 'noteCount': len(values)}
             result._index_track(key, values, reused=reused)
         result._update_bounds()
 
     @classmethod
-    def load(cls, path, *, expected_sha256=None):
+    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None):
         path = Path(path).expanduser().resolve()
         snapshot = read_source(path)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
@@ -274,7 +290,25 @@ class ProjectNotes:
         project = inspect_project(path, snapshot=snapshot, geometry=geometry)
         context = context_for_snapshot(snapshot, geometry)
         editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context)
-        return cls(project, context, score_editor=editor, pitch_layer=PitchLayer(snapshot.data, editor, geometry[1]))
+        pitch_layer = PitchLayer(snapshot.data, editor, geometry[1])
+        if review_job and path.suffix.lower() in workflow.TUNING_SUFFIXES:
+            indices = sorted(editor.editable_tracks)
+            handoff = workflow.prepared_reference_handoff(review_job, review_source or path, indices)
+            sources = handoff.get('sources', {})
+            reference_tracks = set(sources) & (handoff.get('applied', {}).keys() | handoff.get('measured_pitch', {}).keys())
+            if (handoff.get('base') and handoff.get('source_sha256') == snapshot.sha256 and reference_tracks):
+                options = {'expression_mode': 'reference', 'track_indices': sorted(reference_tracks)}
+                try:
+                    score = workflow.reference_snapshot(snapshot, options, handoff, for_score_edits=True)
+                except (OSError, ValueError, KeyError, TypeError):
+                    # Keep native protection when the prepared projection cannot be verified.
+                    score = snapshot
+                if score is not snapshot:
+                    score_geometry = score_layout(score.data, score.format)
+                    context = workflow.score_edit_context(score, score_geometry, snapshot)
+                    editor = ScoreEdits(score.data, score.format, score_geometry, context)
+                    project['review_reference_tracks'] = sorted(reference_tracks)
+        return cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
 
     def with_note_edits(self, rows):
         return self.with_edits(rows, self.pitch_strokes)
@@ -304,7 +338,8 @@ class ProjectNotes:
         return bool(self.note_edits or self.pitch_strokes)
 
     def edit_track_indices(self):
-        return ({self.score_editor.targets[row['note_id']].track for row in self.note_edits}
+        return ({row['track_index'] if row.get('op') == 'insert' else self.score_editor.targets[row['note_id']].track
+                 for row in self.note_edits}
                 | {self.pitch_layer.notes[row['note_id']].track for row in self.pitch_strokes})
 
     def adjacent_note(self, track, identity, seconds, direction, *, editable_lyric=False):
@@ -850,9 +885,10 @@ def verify_input(project, job: str, artifact, stop) -> None:
             raise SourceChanged('任务中的源工程或上游版本已改变，请从任务与结果重新交接。')
 
 
-def load_project(path, job: str, artifact, edits, sessions: Path, stop):
+def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False):
     stop_check(stop)
-    project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None)
+    project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None,
+                                review_job=job if review_score else '')
     verify_input(project, job, artifact, stop)
     restored = edits.read(project, job)
     previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
@@ -871,7 +907,8 @@ def load_project(path, job: str, artifact, edits, sessions: Path, stop):
     return project, restored, previous, session, result, warning
 
 
-def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dict[str, Any]]):
+def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dict[str, Any]],
+                   has_review=lambda _job: False):
     """Load any existing session from its immutable input snapshot."""
     path = Path(session).resolve()
     path = path / 'session.json' if path.is_dir() else path
@@ -882,7 +919,9 @@ def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dic
     except (OSError, ValueError, KeyError, TypeError) as error:
         source_warning = str(error)
     snapshot = path.parent / spec['input_file']
-    project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'])
+    job = spec.get('job') or ''
+    project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'],
+                                review_job=job if has_review(job) else '', review_source=spec['source'])
     project.project['candidate_origin'] = deepcopy(spec.get('input_origin'))
     verify_input(project, '', None, stop)
     restored = edits.read(project, spec.get('job') or '', source=spec['source'])

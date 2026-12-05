@@ -255,6 +255,12 @@ USTX_BRIDGE_BREATH = ('Asp', 'AP')
 USTX_BRIDGE_SILENCE = ('R', 'SP')
 
 
+def score_note(onset, duration, pitch, lyric):
+    return {'position': onset, 'duration': duration, 'tone': pitch, 'lyric': lyric,
+            'pitch': {'data': [{'x': x, 'y': 0, 'shape': 'io'} for x in (-40, 40)], 'snap_first': True},
+            'vibrato': dict.fromkeys(('length', 'period', 'depth', 'in', 'out', 'shift', 'drift', 'vol_link'), 0)}
+
+
 def bridge_note_inventory(data):
     """Written notes partitioned into ordinary musical events and named controls."""
     from collections import Counter

@@ -431,7 +431,8 @@ def _parameter_statuses(output, reports, requested):
 
 
 def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
-                  density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False):
+                  density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False,
+                  pitch_bindings=None):
     """Apply reference expression to a deep copy of an in-memory SVP project."""
     if not isinstance(data, dict):
         raise ValueError('SVP 工程数据格式无效。')
@@ -448,7 +449,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         raise ValueError('参考演唱参数名称无效。')
     print('本次启用 SVP 参数：' + ('、'.join(CONTROL_NAMES[name] for name in requested) or '无'), flush=True)
     reports = []
-    for track, source in zip(vocals, sources):
+    for index, (track, source) in enumerate(zip(vocals, sources)):
         cancel()
         title = {'lead': '主唱', 'backing': '和声', 'vocals': '人声'}.get(source['voice'], source['voice'])
         print(f'正在分析{title}参考演唱……', flush=True)
@@ -468,7 +469,15 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             notes = [(a, b, note['pitch']) for (a, b), note in zip(intervals, group['notes'])]
             database = track.get('mainRef', {}).get('database', {})
             language = database.get('languageOverride') or database.get('language')
-            nuclei = phonetic_context(group['notes'], language) if 'tension' in timbre else None
+            binding = pitch_bindings[index] if pitch_bindings else None
+            nuclei = None
+            if 'tension' in timbre:
+                try:
+                    nuclei = phonetic_context(group['notes'], language)
+                except (FileNotFoundError, ImportError):
+                    if not binding:
+                        raise
+                    result['phonetic_context'] = 'dictionary_unavailable'
             if feature_cache is not None and source['voice'] not in ('lead', 'backing', 'vocals'):
                 raise ValueError('参考演唱的声部名称无效。')
             cache_key=source.get('cache_key',source['voice'])
@@ -476,7 +485,8 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 raise ValueError('参考演唱缓存标识无效。')
             cache = Path(feature_cache)/(cache_key+'.timbre.npz') if feature_cache is not None else None
             result['timbre'] = analyze_timbre(source['path'], notes, strength, timbre, cancel,
-                cache=cache, nuclei=nuclei, preserve_samples=True, phonemes=phonemes)
+                cache=cache, nuclei=nuclei, preserve_samples=True, phonemes=phonemes,
+                **({'pitch_binding': binding} if binding else {}))
             if result['timbre'].get('cache_hit'):
                 print(f'{title}音色分析已复用，正在应用参数设置。', flush=True)
             for name, measured in result['timbre']['parameters'].items():
