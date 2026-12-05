@@ -30,10 +30,23 @@ BOUNDS = '手绘范围超出当前音符，请先擦除相关笔触。'
 
 
 def normalize_strokes(rows):
+    return _normalize_strokes(rows)[0]
+
+
+def _normalize_strokes(rows, known_sizes=None):
     if not isinstance(rows, list) or len(rows) > 1024:
         raise ValueError('手绘音高笔触无效或过多。')
-    result, count = [], 0
+    result, sizes, count = [], {}, 0
+    known_sizes = known_sizes or {}
+    byte_count = 2 + max(0, len(rows) - 1)  # Array brackets and separators.
     for row in rows:
+        known = known_sizes.get(id(row))
+        if known is not None and known[0] is row:
+            result.append(row)
+            sizes[id(row)] = known
+            count += len(row['points'])
+            byte_count += known[1]
+            continue
         if (not isinstance(row, dict) or set(row) != {'note_id', 'points'}
                 or not isinstance(row['note_id'], str) or not re.fullmatch(r'note_[0-9a-f]{24}', row['note_id'])
                 or not isinstance(row['points'], list) or len(row['points']) < 2):
@@ -48,14 +61,18 @@ def normalize_strokes(rows):
                 raise ValueError('手绘音高笔触无效或过多。')
             points.append(point.copy())
             previous = point[0]
-        result.append({'note_id': row['note_id'], 'points': points})
+        normalized = {'note_id': row['note_id'], 'points': points}
+        size = len(json.dumps(normalized, separators=(',', ':')))
+        sizes[id(normalized)] = normalized, size
+        result.append(normalized)
+        byte_count += size
     result.sort(key=lambda row: (row['note_id'], row['points'][0][0]))
     if any(a['note_id'] == b['note_id'] and a['points'][-1][0] >= b['points'][0][0]
            for a, b in zip(result, result[1:])):
         raise ValueError('同一音符的手绘范围不能重叠。')
-    if len(json.dumps(result, separators=(',', ':')).encode()) > MAX_BYTES:
+    if count > MAX_POINTS or byte_count > MAX_BYTES:
         raise ValueError(CAPACITY)
-    return result
+    return result, sizes
 
 
 def _clip_points(points, first, last):
@@ -104,20 +121,47 @@ def _simplify(points, tolerance):
     return points[sorted(keep)]
 
 
+def _pchip_values(x, y, grid):
+    """Evaluate the monotone cubic Hermite interpolant on an in-range grid."""
+    dx = np.diff(x).astype(float)
+    slopes = np.diff(y) / dx
+    derivatives = np.zeros(len(x))
+    left, right = slopes[:-1], slopes[1:]
+    valid = (np.sign(left) == np.sign(right)) & (left != 0)
+    w1, w2 = 2 * dx[1:] + dx[:-1], dx[1:] + 2 * dx[:-1]
+    derivatives[1:-1][valid] = 1 / (
+        (w1[valid] / left[valid] + w2[valid] / right[valid]) / (w1[valid] + w2[valid]))
+
+    def endpoint(h0, h1, m0, m1):
+        value = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1)
+        if np.sign(value) != np.sign(m0):
+            return 0.
+        if np.sign(m0) != np.sign(m1) and abs(value) > 3 * abs(m0):
+            return 3 * m0
+        return value
+
+    derivatives[0] = endpoint(dx[0], dx[1], slopes[0], slopes[1])
+    derivatives[-1] = endpoint(dx[-1], dx[-2], slopes[-1], slopes[-2])
+    segment = np.clip(np.searchsorted(x, grid, side='right') - 1, 0, len(dx) - 1)
+    h, slope = dx[segment], slopes[segment]
+    d0, d1 = derivatives[segment], derivatives[segment + 1]
+    t = (d0 + d1 - 2 * slope) / h
+    offset = grid - x[segment]
+    return ((t / h * offset + (slope - d0) / h - t) * offset + d0) * offset + y[segment]
+
+
 def _brush_curve(points):
     """Bake a shape-preserving curve to the same note-relative grid as the line tool."""
-    from scipy.interpolate import PchipInterpolator
-
     pivots = _simplify(np.asarray(points, dtype=np.int64), 1.5)
     if len(pivots) <= 2:
         return pivots.tolist()
     x, y = pivots.T
     grid = np.unique(np.r_[x, np.rint(np.linspace(x[0], x[-1], min(257, len(x) * 5))).astype(np.int64)])
-    values = np.rint(PchipInterpolator(x, y)(grid)).astype(np.int64)
+    values = np.rint(_pchip_values(x, y, grid)).astype(np.int64)
     return _simplify(np.column_stack((grid, values)), 1).tolist()
 
 
-def _replace_spans(rows, kind, replacements):
+def _replace_spans(rows, kind, replacements, normalize):
     changed = []
     for row in rows:
         identity, old = row['note_id'], row['points']
@@ -134,7 +178,7 @@ def _replace_spans(rows, kind, replacements):
         # An eraser click removes the complete hit span.
     if kind == 'draw':
         changed.extend({'note_id': identity, 'points': points} for identity, points in replacements.items())
-    return normalize_strokes(changed)
+    return changed if normalize is None else normalize(changed)
 
 
 @dataclass(frozen=True)
@@ -280,6 +324,20 @@ class PitchLayer:
         inner_b = min(duration - 2, math.floor((clock.to_position(end - EDGE_SECONDS) - absolute) / step))
         return target, onset, absolute, duration, inner_a, inner_b
 
+    def validate(self, strokes, patches, previous, previous_patches):
+        """Check native bounds only where a span or its note patch changed."""
+        bases = {}
+        for row in strokes:
+            identity, points = row['note_id'], row['points']
+            patch = patches.get(identity, {})
+            if id(row) in previous and patch == previous_patches.get(identity, {}):
+                continue
+            if identity not in bases:
+                bases[identity] = self._basis(identity, patch)[-2:]
+            lower, upper = bases[identity]
+            if points[0][0] < lower or points[-1][0] > upper:
+                raise ValueError(BOUNDS)
+
     def resolve(self, strokes, patches):
         """Resolve normalized spans to the native curve grid and cap their fades to the note."""
         rows = []
@@ -300,14 +358,14 @@ class PitchLayer:
                              patch.get('pitch', target.pitch)))
         return rows
 
-    def gesture(self, rows, patches, identity, kind, samples):
+    def gesture(self, rows, patches, identity, kind, samples, *, normalize=normalize_strokes):
         if kind not in ('draw', 'erase'):
             raise ValueError(SPAN)
         basis = self._basis(identity, patches.get(identity, {}))
         points = self._local_points(basis, _pointer_samples(samples))
         if kind == 'draw' and not self._drawable(basis, points):
             raise ValueError(SPAN)
-        return _replace_spans(rows, kind, {identity: points})
+        return _replace_spans(rows, kind, {identity: points}, normalize)
 
     def _local_points(self, basis, samples):
         target, _, absolute, _, lower, upper = basis
@@ -324,7 +382,7 @@ class PitchLayer:
         start, end = (self.clock.to_seconds(absolute + points[i][0] * target.step) for i in (0, -1))
         return end - start >= MIN_STROKE_SECONDS
 
-    def brush(self, rows, patches, visible, kind, samples):
+    def brush(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
         """Intersect a gesture with writable note interiors and commit it as one edit."""
         if kind not in ('draw', 'erase'):
             raise ValueError(SPAN)
@@ -357,9 +415,9 @@ class PitchLayer:
                 replacements[identity] = _brush_curve(local)
         if not replacements and kind == 'draw':
             raise ValueError('请划过可编辑音符的内部，留出一小段曲线。')
-        return _replace_spans(rows, kind, replacements)
+        return _replace_spans(rows, kind, replacements, normalize)
 
-    def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents):
+    def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents, *, normalize=normalize_strokes):
         """Move a real saved node, or insert one within an existing stroke."""
         target, _, absolute, _, lower, upper = self._basis(identity, patches.get(identity, {}))
         if not all(type(v) in (int, float) and math.isfinite(v) for v in (first_tick, seconds, cents)):
@@ -386,16 +444,18 @@ class PitchLayer:
             a, b = (self.clock.to_seconds(absolute + points[k][0] * target.step) for k in (0, -1))
             if b - a < MIN_STROKE_SECONDS:
                 raise ValueError('节点靠得太近，请保留一小段手绘范围。')
-            return normalize_strokes([*rows[:i], {'note_id': identity, 'points': points}, *rows[i+1:]])
+            updated = [*rows[:i], {'note_id': identity, 'points': points}, *rows[i + 1:]]
+            return updated if normalize is None else normalize(updated)
         raise ValueError('手绘线段已变化，请重新选择节点。')
 
-    def remove_node(self, rows, identity, first_tick, index):
+    def remove_node(self, rows, identity, first_tick, index, *, normalize=normalize_strokes):
         for i, row in enumerate(rows):
             points = row['points']
             if row['note_id'] == identity and points[0][0] == first_tick and 0 <= index < len(points):
                 remaining = points[:index] + points[index + 1:]
                 replacement = [{'note_id': identity, 'points': remaining}] if len(remaining) >= 2 else []
-                return normalize_strokes([*rows[:i], *replacement, *rows[i + 1:]])
+                updated = [*rows[:i], *replacement, *rows[i + 1:]]
+                return updated if normalize is None else normalize(updated)
         raise ValueError('手绘线段已变化，请重新选择节点。')
 
     def display(self, strokes, patches, visible):

@@ -310,26 +310,31 @@ class PreparationDraft:
 
 def save_draft_settings(draft):
     """Persist reusable preparation choices in common workspace settings."""
+    if changes := draft_settings_changes(draft):
+        save_ui_state(changes, ROOT)
+
+
+def draft_settings_changes(draft):
     try:
         values = draft.preferences()
     except (TypeError, ValueError, OverflowError):
         # Intermediate text such as a partially typed BPM is allowed in the
         # draft; retain the last valid persisted choices until it becomes valid.
-        return
+        return {}
+    fields = draft.fields
     options = {key: deepcopy(values[key]) for key in _PERSIST_OPTION_KEYS}
-    options['target'] = draft.view['target']
+    options['target'] = fields['target']
     record = {
         'version': 1,
         'options': options,
-        'input_mode': draft.view['input_mode'],
+        'input_mode': fields['input_mode'],
         'separator_model': draft.separator_model,
         # Per-run output override ("本次单独指定输出目录") must not stick across restarts;
         # the persistent default lives in config.json (Settings -> Storage).
         'output_directory': '',
-        'advanced_expanded': bool(draft.view['advanced_expanded']),
+        'advanced_expanded': bool(fields['advanced_expanded']),
     }
-    save_ui_state({'quick_preparation': record,
-                   'preparation_formats': options.get('project_formats', [])}, ROOT)
+    return {'quick_preparation': record, 'preparation_formats': options.get('project_formats', [])}
 
 
 def default_separator_model():

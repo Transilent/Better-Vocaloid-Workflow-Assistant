@@ -42,7 +42,7 @@ Item {
         Action {
             objectName: "textEditPaste"
             text: qsTr("粘贴")
-            enabled: !context.editor.readOnly && context.editor.canPaste
+            enabled: menu.visible && !context.editor.readOnly && context.editor.canPaste
             onTriggered: context.editor.paste()
         }
         Action {

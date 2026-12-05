@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Vwa.AudioGraphs 1.0
 
 Item {
     id: root
@@ -39,7 +40,6 @@ Item {
     onGridThemeChanged: schedulePaint(gridCanvas)
     onBeforeInkChanged: schedulePaint(spectrumCanvas)
     onAfterInkChanged: schedulePaint(spectrumCanvas)
-    onResponseInkChanged: schedulePaint(responseCanvas)
 
     readonly property real expectedMaxHz: Math.max(30, safeNumber(maxHz, 20000))
     readonly property int availableBands: Math.min(4, bands ? bands.length : 0)
@@ -47,7 +47,6 @@ Item {
     readonly property string spectrumSource: spectrum && spectrum.source ? String(spectrum.source) : ""
     readonly property string currentType: activeBand >= 0 ? String(bandValue(activeBand, "type", "bell")) : "bell"
 
-    onEqCurveChanged: schedulePaint(responseCanvas)
     onSpectrumChanged: schedulePaint(spectrumCanvas)
     onMaxHzChanged: {
         schedulePaint(gridCanvas)
@@ -466,58 +465,14 @@ Item {
                 }
             }
 
-            Canvas {
-                id: responseCanvas
+            EqResponseItem {
                 objectName: "mixdownEqResponse"
                 anchors.fill: parent
-                renderTarget: Canvas.Image
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onAvailableChanged: if (available && visible) requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    const geometry = chartFrame.plotBounds
-                    const scale = root.theme.scale
-                    if (root.eqCurve && root.eqCurve.length > 0) {
-                        ctx.beginPath();
-                        let firstX = NaN;
-                        let lastX = NaN;
-                        for (let index = 0; index < root.eqCurve.length; ++index) {
-                            const point = root.eqCurve[index];
-                            if (!point)
-                                continue;
-                            const nx = Number(point.x);
-                            const gain = Number(point.y);
-                            if (!isFinite(nx) || !isFinite(gain))
-                                continue;
-                            const x = geometry.left + root.clamp(nx, 0, 1) * geometry.width;
-                            const y = root.yForGain(gain, geometry);
-                            if (!isFinite(firstX)) {
-                                firstX = x;
-                                ctx.moveTo(x, y);
-                            } else {
-                                ctx.lineTo(x, y);
-                            }
-                            lastX = x;
-                        }
-                        if (isFinite(firstX) && lastX > firstX) {
-                            ctx.strokeStyle = root.responseInk;
-                            ctx.lineWidth = Math.max(2, 2.4 * scale);
-                            ctx.lineJoin = "round";
-                            ctx.stroke();
-                            const zeroY = root.yForGain(0, geometry);
-                            ctx.lineTo(lastX, zeroY);
-                            ctx.lineTo(firstX, zeroY);
-                            ctx.closePath();
-                            ctx.globalAlpha = 0.10;
-                            ctx.fillStyle = root.responseInk;
-                            ctx.fill();
-                            ctx.globalAlpha = 1;
-                        }
-                    }
-                }
+                readonly property var geometry: chartFrame.plotBounds
+                viewport: [geometry.left, geometry.top, geometry.width, geometry.height,
+                    Math.max(2, 2.4 * root.theme.scale)]
+                ink: root.responseInk
+                points: visible ? root.eqCurve : []
             }
 
             Repeater {

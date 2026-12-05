@@ -12,6 +12,7 @@ from vwa.preparation import preparation_commands as preparation
 from vwa.preparation import preparation_recommendation
 from vwa.preparation.preparation_languages import PROFILES
 from vwa.state.task_store import format_size
+from vwa.ui.quick_work import WorkerLane
 
 
 class QuickPreparationSources(QObject):
@@ -43,6 +44,9 @@ class QuickPreparationSources(QObject):
         self._recommendation_request = None
         self._recommendation_ready = None
         self._recommendation_cards = {}
+        self._recommendation_probe_cache = {}
+        self._pending_card_language = None
+        self._card_worker = WorkerLane(self, 'vwa-recommendation-cards', journal=owner.journal, poll_ms=12)
         owner.draftChanged.connect(self._on_draft_changed_for_recommendation)
         owner.navigationChanged.connect(self.clearRecommendation)
 
@@ -113,13 +117,16 @@ class QuickPreparationSources(QObject):
 
     def _on_draft_changed_for_recommendation(self):
         # Keep open 3-card picker live-synced if a card probe is active; otherwise clear stale single-plan cache.
-        if self._recommendation.get('cardsMode') and not self.owner.workBusy and self.owner.route == 'processing':
-            self.recommendCards(self.draft.fields.get('language', 'zh'))
+        if self._recommendation.get('cardsMode') and self.owner.route == 'processing':
+            self._request_cards(self.draft.fields.get('language', 'zh'))
         else:
             self.clearRecommendation()
 
     @Slot()
     def clearRecommendation(self):
+        self._recommendation_probe_cache = {}
+        self._pending_card_language = None
+        self._card_worker.cancel()
         if self._recommendation or self._recommendation_request or self._recommendation_ready or self._recommendation_cards:
             if self._recommendation_request is not None and self.worker.kind == 'preparation-recommendation':
                 self.worker.cancel()
@@ -130,19 +137,39 @@ class QuickPreparationSources(QObject):
 
     @Slot(str)
     def recommendCards(self, language):
-        if self.owner.workBusy or self.owner.route != 'processing':
+        self._recommendation_probe_cache = {}
+        self._request_cards(language)
+
+    def _request_cards(self, language):
+        if self.owner.route != 'processing':
             return
-        if self._recommendation_request is not None and self.worker.kind == 'preparation-recommendation':
-            self.worker.cancel()
+        if self._card_worker.kind:
+            self._pending_card_language = language
+            self._recommendation_cards = {}
+            self._recommendation = {'busy': True, 'cardsMode': True, 'language': language, 'cards': []}
+            self.recommendationChanged.emit()
+            return
+        if self.owner.workBusy:
+            self.clearRecommendation()
+            return
         token, draft = object(), self.draft
         active_lang = language if language in PROFILES else draft.fields.get('language', 'zh')
         self._recommendation_request = token
         self._recommendation_cards = {}
         self._recommendation = {'busy': True, 'cardsMode': True, 'language': active_lang, 'cards': []}
         self.recommendationChanged.emit()
-        preference = load_config(False).get('gpu_backend', 'auto')
+        cache = self._recommendation_probe_cache
+
+        def work(stop, _send):
+            preference = load_config(False).get('gpu_backend', 'auto')
+            return preparation_recommendation.probe_recommendation_cards(
+                draft, active_lang, preference, stop.is_set, cache=cache)
 
         def finish(result, error):
+            if self._pending_card_language is not None:
+                pending, self._pending_card_language = self._pending_card_language, None
+                self._request_cards(pending)
+                return
             if token is not self._recommendation_request or draft is not self.draft:
                 return
             self._recommendation_request = None
@@ -160,12 +187,11 @@ class QuickPreparationSources(QObject):
                 }
             self.recommendationChanged.emit()
 
-        self.worker.start(
-            'preparation-recommendation',
-            lambda stop, _send: preparation_recommendation.probe_recommendation_cards(
-                draft, active_lang, preference, stop.is_set),
-            finish,
-        )
+        self._card_worker.start('preparation-recommendation', work, finish)
+
+    def close(self):
+        self.clearRecommendation()
+        self._card_worker.close()
 
     @Slot(str, result=bool)
     def applyRecommendationCard(self, priority):

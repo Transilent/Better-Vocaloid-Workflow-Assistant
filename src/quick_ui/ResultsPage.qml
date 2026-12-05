@@ -10,14 +10,13 @@ Item {
     required property QtObject theme
     required property QtObject controller
     readonly property QtObject history: controller ? controller.history : null
-    readonly property var rows: history ? history.rows : []
     readonly property var detail: controller ? controller.taskDetail : ({})
     readonly property string selected: controller ? controller.selectedTaskId : ""
     readonly property var current: controller ? controller.songs.current : ({})
-    readonly property var selectedRow: rows.find(row => row.jobId === selected) || ({})
+    readonly property var selectedRow: history ? history.selectedRow : ({})
     readonly property var measured: history ? history.selectedSize : ({})
     readonly property var bulkTotals: {
-        const observed = rows
+        const observed = history ? history.sizeRevision : 0
         return history && checked.length ? history.totals(checked) : ({})
     }
     readonly property var detailGroups: history ? history.groups : []
@@ -201,12 +200,14 @@ Item {
                         clip: true
                         spacing: 4
                         boundsBehavior: Flickable.StopAtBounds
-                        model: page.rows
+                        model: page.history ? page.history.model : null
+                        reuseItems: true
                         ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: UiCard {
                             id: entry
                             objectName: "historyProjectCard"
-                            required property var modelData
+                            required property var rowData
+                            readonly property var modelData: rowData
                             width: library.width - 5
                             readonly property bool currentProject: modelData.jobId === page.current.id
                             readonly property string locationHint: modelData.sameTitleLocation || ""

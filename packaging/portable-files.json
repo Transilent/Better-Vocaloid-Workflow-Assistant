@@ -282,6 +282,14 @@
       "source": "src/vwa/ui/quick_tuning.py"
     },
     {
+      "file": "src/vwa/ui/quick_audio_graphs.py",
+      "source": "src/vwa/ui/quick_audio_graphs.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_canvas.py",
+      "source": "src/vwa/ui/quick_tuning_canvas.py"
+    },
+    {
       "file": "src/vwa/ui/quick_style_board.py",
       "source": "src/vwa/ui/quick_style_board.py"
     },

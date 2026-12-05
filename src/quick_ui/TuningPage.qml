@@ -14,10 +14,15 @@ Rectangle {
     readonly property QtObject studio: controller.studio
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
-    readonly property var note: view.selectedNote || ({})
-    readonly property var regionInfo: view.selectedRegionInfo || ({})
+    readonly property var editStatus: controller.editStatus
+    readonly property var selection: controller.selection
+    property var inspectorSelection: ({note: ({}), region: ({}), brush: ({})})
+    readonly property var note: inspectorSelection.note
+    readonly property var regionInfo: inspectorSelection.region
+    onSelectionChanged: Qt.callLater(updateInspectorSelection)
+    function updateInspectorSelection() { inspectorSelection = controller.inspectorSelection() }
     readonly property bool hasProject: !!view.source
-    readonly property bool marked: view.end > view.start
+    readonly property bool marked: selection.end > selection.start
     readonly property var songFiles: {
         const files = []
         for (const group of studio.songs.files || [])
@@ -35,7 +40,7 @@ Rectangle {
     property bool searchOpen: false
     property var issues: []
     property bool issuesTruncated: false
-    readonly property var draftReview: view.draftReview || ({})
+    readonly property var draftReview: editStatus.draftReview || ({})
     function showDraftReview() {
         if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.opened)
             draftDialog.open()
@@ -49,14 +54,17 @@ Rectangle {
     readonly property bool preserveMode: studioModeKey === "preserve"
     readonly property bool styleMode: studioModeKey === "style"
     readonly property var styleChoices: controller.styles.concat(controller.studioStyles)
-    readonly property var brush: view.styleBrush || ({})
+    readonly property var brush: regionInfo.id ? inspectorSelection.brush : view.styleBrush
     readonly property bool hasBrush: controller.studioStyle !== "none" || (brush.technique || "none") !== "none"
     readonly property var styleTargets: (view.selectedTracks || []).length ? view.selectedTracks : [view.activeTrack]
     readonly property bool hasTargetRegions: controller.regions.some(row => styleTargets.includes(row.trackId))
     readonly property int selectedTrackCount: (view.selectedTracks || []).length
     color: theme.pageBackground ?? theme.bgBase
     clip: true
-    Component.onCompleted: controller.activateStudio()
+    Component.onCompleted: {
+        controller.activateStudio()
+        updateInspectorSelection()
+    }
 
     function t(value) { return controller.text(value) }
     function withKey(label, action, fallback) {
@@ -243,10 +251,10 @@ Rectangle {
                     visible: page.tab === 0 && page.hasProject
                     enabled: !!page.view.canSaveDraftRevision
                     leadingGlyph: "save"
-                    text: page.view.draftDirty
+                    text: page.editStatus.draftDirty
                         ? page.t("未保存草稿")
-                        : (page.view.draftSavedAt
-                            ? page.t("已自动保存 · {0}").replace("{0}", page.view.draftSavedAt)
+                        : (page.editStatus.draftSavedAt
+                            ? page.t("已自动保存 · {0}").replace("{0}", page.editStatus.draftSavedAt)
                             : page.t("自动保存已开启"))
                     helpText: page.t("编辑会自动防抖保存草稿；点击可立即保存当前进度。")
                     onClicked: page.controller.saveDraftRevision()
@@ -467,13 +475,13 @@ Rectangle {
                         Tool {
                             glyph: "undo"; text: page.t("撤销")
                             helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
-                            enabled: !!page.view.canUndoRegions && !page.view.busy
+                            enabled: !!page.editStatus.canUndoRegions && !page.view.busy
                             onClicked: page.controller.undoRegions()
                         }
                         Tool {
                             glyph: "redo"; text: page.t("重做")
                             helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
-                            enabled: !!page.view.canRedoRegions && !page.view.busy
+                            enabled: !!page.editStatus.canRedoRegions && !page.view.busy
                             onClicked: page.controller.redoRegions()
                         }
                         Tool { glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
@@ -675,7 +683,7 @@ Rectangle {
                         visible: page.laneChannel !== 0
                         Layout.fillWidth: true; Layout.preferredHeight: 106
                         readonly property string channel: ["", "loudness", "tension", "breathiness"][page.laneChannel]
-                        readonly property var curves: page.controller.studioExpression[channel] || []
+                        readonly property var curves: visible ? page.controller.studioExpression[channel] || [] : []
                         property var samples: []
                         function capture(x, y) {
                             const at = roll.timeForPlotX(x)
@@ -705,8 +713,8 @@ Rectangle {
                         readonly property real viewportStart: roll.visibleStart
                         readonly property real viewportSpan: roll.visibleSpan
                         onCurvesChanged: requestPaint()
-                        onViewportStartChanged: requestPaint()
-                        onViewportSpanChanged: requestPaint()
+                        onViewportStartChanged: if (visible) requestPaint()
+                        onViewportSpanChanged: if (visible) requestPaint()
                         onWidthChanged: requestPaint()
                         onVisibleChanged: requestPaint()
                         onPaint: {
@@ -810,7 +818,7 @@ Rectangle {
                         Button {
                             Layout.fillWidth: true
                             leadingGlyph: "refresh"
-                            enabled: !page.view.busy && !page.note.drawReason && Number(page.view.pitchStrokeCount) > 0
+                            enabled: !page.view.busy && !page.note.drawReason && Number(page.editStatus.pitchStrokeCount) > 0
                             text: page.t("恢复此音符原始曲线")
                             onClicked: page.controller.restoreNoteCurve(page.note.id)
                         }
@@ -928,7 +936,7 @@ Rectangle {
                             text: page.t("全曲 · {0} 条演唱轨").replace("{0}", page.styleTargets.filter(Boolean).length)
                                 + (page.marked ? "\n" + page.t("选区 · {0} 条演唱轨 · {1}–{2} s")
                                     .replace("{0}", page.selectedTrackCount)
-                                    .replace("{1}", page.view.start.toFixed(2)).replace("{2}", page.view.end.toFixed(2)) : "")
+                                    .replace("{1}", page.selection.start.toFixed(2)).replace("{2}", page.selection.end.toFixed(2)) : "")
                         }
                         RowLayout {
                             visible: !page.referenceMode
@@ -1031,7 +1039,7 @@ Rectangle {
                                 Tool {
                                     Layout.fillWidth: true
                                     leftAligned: true
-                                    selected: modelData.id === page.view.selectedRegion
+                                    selected: modelData.id === page.selection.regionId
                                     text: Number(modelData.start).toFixed(1) + "–" + Number(modelData.end).toFixed(1) + "s · "
                                         + (modelData.label || "") + " · " + modelData.trackName
                                     onClicked: page.controller.editRegion(modelData.id)
@@ -1153,9 +1161,9 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: roll.activeFocus; onActivated: page.tool("note") }
     Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: roll.activeFocus; onActivated: page.tool("draw") }
     Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
-    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoRegions; onActivated: page.controller.undoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.view.canRedoRegions; onActivated: page.controller.redoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.view.selectedRegion; onActivated: page.controller.removeSelectedRegion() }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canUndoRegions; onActivated: page.controller.undoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.selection.regionId; onActivated: page.controller.removeSelectedRegion() }
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {
         id: projectPicker

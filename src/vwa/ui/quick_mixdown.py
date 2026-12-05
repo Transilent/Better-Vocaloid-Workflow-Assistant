@@ -54,6 +54,7 @@ from vwa.mixdown.mixdown_workspace_state import (
 from vwa.state.preset_store import PresetStore
 from vwa.app.common import ROOT
 from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_work import WorkerLane, prepared_import_identity
 
 
@@ -85,6 +86,7 @@ class QuickMixdown(QObject):
     trackIdsChanged = Signal()
     bandsChanged = Signal()
     eqCurveChanged = Signal()
+    studioEqChanged = Signal()
     metersChanged = Signal()
     spectrumChanged = Signal()
     reverbCurveChanged = Signal()
@@ -106,6 +108,8 @@ class QuickMixdown(QObject):
                                           journal=getattr(parent, 'journal', None))
         self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room')
         self._studio_id = ''
+        self._studio_eq = {'bands': [], 'curve': []}
+        self._studio_eq_rate = 0
         self._studio_reverb_key = None
         self._studio_reverb_curve = []
         self._waveforms = {}
@@ -127,6 +131,8 @@ class QuickMixdown(QObject):
         self._studio_clips = set()
         self._pending_seek_id = 0
         self._tracks = self._state.tracks
+        self._track_model = VwaListModel(lambda row: row['id'], self)
+        self._sync_track_model()
         self._bands = self._state.bands
         self._eq_basis = (self._state.eq_enabled, self._state.sample_rate)
         self._eq_curve = []
@@ -168,6 +174,7 @@ class QuickMixdown(QObject):
         self._preview_open_started_at = 0.0
         self._last_meter_identity = None
         self._last_spectrum_window = None
+        self._latest_spectrum = None
         self._last_spectrum_at = 0.0
         self._last_meter_at = 0.0
         self._last_reverb_key = None
@@ -177,6 +184,7 @@ class QuickMixdown(QObject):
         self._cache_dir = None
         self._player = None
         self._preview = None
+        self._validated_preview_sources = None
         self._native_dll = None
         self._component_paths = None
         self._reconnect_guard = _handoff_svc.make_reconnect_guard()
@@ -184,6 +192,12 @@ class QuickMixdown(QObject):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(90)
         self._preview_timer.timeout.connect(self._refresh_preview)
+        self._track_publish = QTimer(self, singleShot=True, interval=50)
+        self._track_publish.timeout.connect(self.tracksChanged)
+        self._render_settle = QTimer(self, singleShot=True, interval=150)
+        self._render_settle.timeout.connect(self._refresh_freshness)
+        self._studio_eq_publish = QTimer(self, singleShot=True)
+        self._studio_eq_publish.timeout.connect(self._sync_studio_eq)
         self._eq_timer = QTimer(self)
         self._eq_timer.setSingleShot(True)
         self._eq_timer.setInterval(16)
@@ -290,6 +304,13 @@ class QuickMixdown(QObject):
     def tracks(self):
         return copy.deepcopy(self._tracks)
 
+    @Property(QObject, constant=True)
+    def trackModel(self):
+        return self._track_model
+
+    def _sync_track_model(self):
+        self._track_model.sync_rows(sorted(self._tracks, key=lambda row: row['id'] != 'instrumental'))
+
     @Property('QVariantMap', notify=alignmentChanged)
     def alignment(self):
         return copy.deepcopy(self._alignment)
@@ -300,13 +321,13 @@ class QuickMixdown(QObject):
             return {}
         span = end_ms - start_ms
         segments = {}
-        for track in self._state.tracks:
+        for track in self._tracks:
             identifier = track['id']
             waveform = self._waveforms.get(identifier)
             if waveform is not None:
                 # A spare viewport lets the drag preview reveal hidden peaks
                 # without Qt/Python calls in the pointer or playback hot path.
-                guard = min(30000.0, span) if identifier != 'instrumental' else 0.0
+                guard = min(30000.0, span) if identifier != 'instrumental' else span * .25
                 offset = track['offset'] * 1000.0
                 segments[identifier] = waveform.window(start_ms, end_ms, offset, guard_ms=guard)
         return segments
@@ -375,6 +396,19 @@ class QuickMixdown(QObject):
     @Property('QVariantList', notify=eqCurveChanged)
     def eqCurve(self):
         return copy.deepcopy(self._eq_curve)
+
+    @Property('QVariantMap', notify=studioEqChanged)
+    def studioEq(self):
+        return self._studio_eq
+
+    def _sync_studio_eq(self):
+        track = next((row for row in self._tracks if row['id'] == self._studio_id), {})
+        bands = track.get('fx', {}).get('bands', [])
+        rate = self._state.sample_rate
+        if bands != self._studio_eq['bands'] or rate != self._studio_eq_rate:
+            self._studio_eq = {'bands': bands, 'curve': eq_curve(bands, rate) if bands else []}
+            self._studio_eq_rate = rate
+            self.studioEqChanged.emit()
 
     @Property('QVariantMap', notify=metersChanged)
     def meters(self):
@@ -632,6 +666,7 @@ class QuickMixdown(QObject):
             self._last_telemetry_at = 0.0
             self._last_meter_identity = None
             self._last_spectrum_window = None
+            self._latest_spectrum = None
             self._last_spectrum_at = self._last_meter_at = 0.0
             self._last_reverb_key = None
         for old, new, signal in zip(previous, (self._meters, self._spectrum, self._reverb_curve, self._gr_history),
@@ -672,6 +707,8 @@ class QuickMixdown(QObject):
             self._view = view
             self._tracks, self._bands, self._eq_basis = tracks, bands, eq_basis
         if tracks_changed:
+            self._track_publish.stop()
+            self._sync_track_model()
             self.tracksChanged.emit()
         if ids_changed:
             self.trackIdsChanged.emit()
@@ -681,6 +718,7 @@ class QuickMixdown(QObject):
             self._eq_timer.start()
         if changed:
             self.viewChanged.emit()
+        self._sync_studio_eq()
         self._refresh_studio_reverb()
 
     def _studio_reverb_config(self):
@@ -736,11 +774,16 @@ class QuickMixdown(QObject):
             self._pending_seek_id = seek_id
             self.pendingSeekChanged.emit()
 
-    def _after_render_change(self, *, preset_name=None, keep_preset_undo=False, during_drag=False):
+    def _after_render_change(self, *, preset_name=None, keep_preset_undo=False, during_drag=False,
+                             live_track=None):
         if not keep_preset_undo:
             self._preset_history.clear()
         if self._preview is not None:
             self._preview.dirty = True
+        if live_track is not None:
+            self._update_live_track(live_track)
+            return
+        self._render_settle.stop()
         with self._lock:
             self._invalidate_match()
             if self._reduction_index() is None:
@@ -751,6 +794,35 @@ class QuickMixdown(QObject):
         if not during_drag or not self._preview_timer.isActive():
             self._schedule_preview(delay=65 if during_drag else 90)
         self._recompute_and_emit()
+
+    def _update_live_track(self, track):
+        row = self._state._public_track(track)
+        index = next(i for i, cached in enumerate(self._tracks) if cached['id'] == row['id'])
+        self._tracks[index] = row
+        self._sync_track_model()
+        if row['id'] == self._studio_id and row['fx']['bands'] != self._studio_eq['bands']:
+            self._studio_eq_publish.start()
+        if not self._track_publish.isActive():
+            self._track_publish.start()
+
+        self._state.preset_name = '自定义'
+        match_changed = self._invalidate_match()
+        if self._state.result and (row['path'] or row['id'] == 'instrumental'):
+            if not self._state.result_stale:
+                self._state.result_stale = self._state.render_fingerprint() != self._result_fingerprint
+            self._render_settle.start()
+        if not self._preview_timer.isActive():
+            self._schedule_preview(delay=65)
+
+        view = {**self._view, 'message': self._state.message,
+                'presetName': self._state.preset_name, 'canUndoPreset': False}
+        if match_changed:
+            view['loudnessMatch'] = self._match.copy()
+        if self._state.result_stale:
+            view.update(resultStale=True, canRegister=False, canComposeVideo=False, videoHandoffMode='')
+        if view != self._view:
+            self._view = view
+            self.viewChanged.emit()
 
     def _refresh_freshness(self):
         with self._lock:
@@ -802,15 +874,19 @@ class QuickMixdown(QObject):
                 if not self._state.has_media():
                     raise ValueError('请至少选择一路人声。')
                 bypass = self._state.selection == 'A'
-                request = self._state.request(
-                    Path(self._cache_dir) / 'live-unused.wav',
-                    bypass_processing=bypass)
+                output = Path(self._cache_dir) / 'live-unused.wav'
+                sources = self._state.preview_sources()
+                source_key = self._preview.source_key
+                if source_key and not self._source_edit_pending and sources == self._validated_preview_sources:
+                    request = self._state.preview_parameters(output, bypass_processing=bypass)
+                else:
+                    request = self._state.request(output, bypass_processing=bypass)
+                    source_key = self._state.source_key()
                 reduction_index = self._reduction_index() if not bypass else None
                 if reduction_index is not None:
                     request['monitor_reduction_vocal'] = reduction_index
                 elif self._match['status'] == 'ready':
                     request['monitor_trim_db'] = self._match['trim_db'][self._state.selection]
-                source_key = self._state.source_key()
             duration = self._player.duration()
             loop_range = self._preview_loop_range_ms(duration) if self._state.loop else (0, 0)
             opening = (self._preview.source_key != source_key
@@ -824,11 +900,12 @@ class QuickMixdown(QObject):
                 loop_range=loop_range)
             if not accepted:
                 return False
+            self._validated_preview_sources = sources
             self._source_edit_pending = False
             self._resume_position_ms = None
             if opening:
                 self._clear_hotspots()
-            if not self._player.ready:
+            if not self._player.ready and opening:
                 self._preview_open_started_at = time.monotonic()
                 with self._lock:
                     if not self._active_kind:
@@ -948,6 +1025,15 @@ class QuickMixdown(QObject):
                 if (old['epoch'], old['revision'], int(old['positionMs'] // GR_HISTORY_BUCKET_MS), old['source']) != (
                         history['epoch'], history['revision'], int(history['positionMs'] // GR_HISTORY_BUCKET_MS), history['source']):
                     self.grHistoryChanged.emit()
+        self._latest_spectrum = (data, rate, frame, epoch, snapshot.get('state'), now)
+        if self._state.analysis == 'eq':
+            self._publish_spectrum()
+        self._apply_reverb_measurement(data)
+
+    def _publish_spectrum(self):
+        if self._latest_spectrum is None:
+            return
+        data, rate, frame, epoch, state, now = self._latest_spectrum
         source = data.get('spectrum') or {}
         window_end = source.get('window_end_frame') if isinstance(source, dict) else None
         window = (epoch, window_end if isinstance(window_end, int) else frame)
@@ -962,11 +1048,11 @@ class QuickMixdown(QObject):
                 if spectrum != self._spectrum:
                     self._spectrum = spectrum
                     self.spectrumChanged.emit()
-        if (self._spectrum['freqs'] and snapshot.get('state') == 'playing'
+        if (self._spectrum['freqs'] and state == 'playing'
                 and now - self._last_spectrum_at >= _LIVE_READING_TIMEOUT_SECONDS):
             self._spectrum = {'before': [], 'after': [], 'freqs': [], 'source': ''}
             self.spectrumChanged.emit()
-        self._apply_reverb_measurement(data)
+
     def _poll_player(self):
         if self._closed or self._player is None:
             return
@@ -1062,10 +1148,16 @@ class QuickMixdown(QObject):
         if not self._ensure_entered():
             return
         try:
+            live = key in ('gain', 'pan', 'offset', 'deess_strength')
             with self._lock:
+                track = self._state._find_track(track_id)
+                previous = track.get(key)
                 self._state.set_track(track_id, key, value)
-                self._state.message = '通道参数已更新。'
-            self._after_render_change(during_drag=(key in ('gain', 'pan', 'offset', 'deess_strength')))
+                if track.get(key) == previous:
+                    return
+                if not (live and self._state.loading):
+                    self._state.message = '通道参数已更新。'
+            self._after_render_change(live_track=track if live else None)
         except Exception as error:
             self._notice(error)
 
@@ -1246,6 +1338,8 @@ class QuickMixdown(QObject):
         try:
             with self._lock:
                 self._state.set_analysis(value)
+            if self._state.analysis == 'eq':
+                self._publish_spectrum()
             self._refresh_alignment()
             self._recompute_and_emit()
         except Exception as error:
@@ -1400,6 +1494,7 @@ class QuickMixdown(QObject):
     def selectStudioTrack(self, identifier):
         if identifier != self._studio_id:
             self._studio_id = identifier
+            self._sync_studio_eq()
             self._refresh_studio_reverb()
             self.reverbCurveChanged.emit()
 
@@ -1447,8 +1542,11 @@ class QuickMixdown(QObject):
 
     def _adjust_studio_band(self, identity, index, fields):
         try:
+            track = self._state._find_track(identity)
+            previous = track.get('fx', {}).get('bands')
             self._state.set_track_band(identity, index, fields)
-            self._after_render_change(during_drag=True)
+            if previous != track['fx']['bands']:
+                self._after_render_change(live_track=track)
         except (OSError, ValueError, TypeError):
             self._notice('未能调整此 EQ 频段。')
 
@@ -2262,6 +2360,9 @@ class QuickMixdown(QObject):
         self._closed = True
         self._preview_timer.stop()
         self._eq_timer.stop()
+        self._track_publish.stop()
+        self._render_settle.stop()
+        self._studio_eq_publish.stop()
         self._poll_timer.stop()
         self._freshness_timer.stop()
         self._support_retry.stop()

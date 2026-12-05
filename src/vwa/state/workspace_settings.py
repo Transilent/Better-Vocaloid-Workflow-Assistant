@@ -1,6 +1,7 @@
 """Settings and startup choices shared by the Quick application and its views."""
 
 import json
+from functools import cached_property
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -164,6 +165,10 @@ class SettingsState:
         self.tour_mode = 'scenarios'
         self.whats_new_open = False
 
+    @cached_property
+    def installed_channel(self):
+        return updater.current_channel()
+
     @property
     def startup_view(self):
         return {
@@ -175,7 +180,7 @@ class SettingsState:
             'version': self.release.get('version') or '',
             'notes': _bounded_text(self.release.get('notes')),
             'url': self.release.get('url') or '',
-            'installed_channel': self.release.get('installed_channel') or updater.current_channel(),
+            'installed_channel': self.release.get('installed_channel') or self.installed_channel,
             'requested_channel': self.release.get('requested_channel') or self.values.get('update_channel', 'stable'),
             'release_channel': self.release.get('channel') or '',
             'awaiting_stable_graduation': bool(self.release.get('awaiting_stable_graduation')),
@@ -288,7 +293,7 @@ class SettingsState:
     def dismiss_pending_banner(self):
         self.pending_banner_dismissed = True
 
-    def save(self, name, value):
+    def save(self, name, value, *, persist=None):
         if name in _CHOICES:
             if isinstance(value, bool) or value not in _CHOICES[name]:
                 raise ValueError('设置选项无效。')
@@ -311,7 +316,9 @@ class SettingsState:
             raise ValueError('未知的设置选项。')
         if self.values.get(name) == value:
             return False
-        if name in _CONFIG:
+        if persist is not None:
+            persist({name: value})
+        elif name in _CONFIG:
             appearance_state.save_config_changes({name: value}, ROOT)
         else:
             appearance_state.save_appearance({name: value})

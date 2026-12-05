@@ -27,11 +27,13 @@ from vwa.app.operation_diagnostics import clock_text, describe, error_text, fail
 from vwa.preparation import preparation_commands as preparation
 from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
+from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import DeferredPreferenceWrites, WorkerLane
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
+from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.preparation import workflow
 
@@ -58,6 +60,7 @@ _ACTIVITY_LABELS = {
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
+_COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'runtime')
 
 
 class RowsModel(QAbstractListModel):
@@ -146,6 +149,8 @@ class QuickBridge(QObject):
     draftChanged = Signal()
     selectionChanged = Signal()
     componentTaskPlanChanged = Signal()
+    componentCardsChanged = Signal()
+    componentRailChanged = Signal()
     queryChanged = Signal()
     optionsChanged = Signal()
     componentSourceChanged = Signal()
@@ -154,6 +159,7 @@ class QuickBridge(QObject):
     preparationTaskChanged = Signal()
     preparationPresetsChanged = Signal()
     taskChanged = Signal()
+    taskListChanged = Signal()
     taskSafetyChanged = Signal()
     taskArtifactChanged = Signal()
     taskPrimaryActionChanged = Signal()
@@ -216,23 +222,33 @@ class QuickBridge(QObject):
         self.preparationTaskChanged.connect(self._refresh_support_activity)
         self.activityChanged.connect(self.shellStatusChanged)
         self.componentTaskPlanChanged.connect(self.shellStatusChanged)
-        self.selectionChanged.connect(self.shellStatusChanged)
         saved_workflow = workflow.read_state()
         self._legacy_workflow = saved_workflow
         self._legacy_workflow_presets = dict(saved_workflow['presets'])
         self._preparation_presets = []
         self._preparation_preset_rows = {}
+        self._preparation_preset_payloads = {}
         self._preparation_preset_failure = ''
         self._preparation_presets_requested = False
         self._component_catalog_error = False
         draft = self.state.draft.with_options(saved_workflow['options'], saved_workflow['graph'])
         draft = preparation.restore_draft_settings(draft)
         self.state.set_draft(draft)
+        self._component_draft = self._component_draft_key()
+        self._saved_preparation_choices = preparation.draft_settings_changes(draft)
+        self._preparation_writes = DeferredPreferenceWrites(
+            self, lambda changes: save_ui_state(changes, preparation.ROOT), self._error)
         self._rows = RowsModel(self, (('componentId', 'id'), ('title', 'title'), ('summary', 'summary'),
                                      ('status', 'status'), ('statusText', 'status_text'),
                                      ('componentGroup', 'component_group')))
         self._component_checks = {}
         self._component_failures = {}
+        self._component_category = 'all'
+        self._component_rail = VwaListModel(lambda row: row['id'], self)
+        self._rail_rows = {}
+        self._rail_counts = {}
+        self.componentCardsChanged.connect(self._update_component_rail)
+        self.selectionChanged.connect(self.componentRailChanged)
         self._tasks = RowsModel(self, tuple((key, key) for key in ('jobId', 'title', 'statusText', 'summary', 'sourceText')))
         self._exit_when_idle = False
         self._closed = False
@@ -249,6 +265,10 @@ class QuickBridge(QObject):
         self._task_safety_timer.setSingleShot(True)
         self._task_safety_timer.setInterval(140)
         self._task_safety_timer.timeout.connect(self._refresh_task_safety)
+        self._route_refresh_timer = QTimer(self)
+        self._route_refresh_timer.setSingleShot(True)
+        self._route_refresh_timer.setInterval(75)
+        self._route_refresh_timer.timeout.connect(self._refresh_visible_route)
         self._task_safety_cache = {'job': '', 'groups': (), 'blockers': [], 'signature': ()}
         self._dismissed_issue = ''
         self._activities = [
@@ -292,8 +312,10 @@ class QuickBridge(QObject):
         return panel
 
     def _sync_component_mirror(self):
-        self.state.default_source = self._support.settings.get('download_source', 'auto')
-        self.componentSourceChanged.emit()
+        source = self._support.settings.get('download_source', 'auto')
+        if source != self.state.default_source:
+            self.state.default_source = source
+            self.componentSourceChanged.emit()
 
     @Property(str, notify=componentSourceChanged)
     def sharedDownloadSourceLabel(self):
@@ -305,7 +327,7 @@ class QuickBridge(QObject):
         row = next((row for row in self.state.rows if row['id'] == 'roformer_onnx'), {})
         return dict((row.get('health') or {}).get('recommendation') or {})
 
-    @Property('QVariantList', notify=selectionChanged)
+    @Property('QVariantList', notify=componentCardsChanged)
     def componentCards(self):
         rows = []
         for row in self.state.component_browser_rows:
@@ -321,6 +343,38 @@ class QuickBridge(QObject):
                          'volume_path': volume.get('path', ''), 'free_space': free, 'reserve_space': required,
                          'low_space': type(free) is int and type(required) is int and free < required})
         return rows
+
+    @Property(QObject, constant=True)
+    def componentRailModel(self):
+        return self._component_rail
+
+    @Property('QVariantMap', notify=componentRailChanged)
+    def componentRail(self):
+        return {'category': self._component_category, 'counts': self._rail_counts,
+                'current': self._rail_rows.get(self.state.selected_id) or next(iter(self._rail_rows.values()), {})}
+
+    @Slot(str)
+    def setComponentCategory(self, category):
+        if category != self._component_category and category in ('all', *_COMPONENT_CATEGORIES):
+            self._component_category = category
+            self._update_component_rail()
+
+    def _update_component_rail(self):
+        category = self._component_category
+        categories = _COMPONENT_CATEGORIES if category == 'all' else (category,)
+        groups = {key: [] for key in categories}
+        for row in self.componentCards:
+            if row.get('category') in groups:
+                groups[row['category']].append(row)
+        ordered = []
+        for group in groups.values():
+            group.sort(key=lambda row: row.get('managed_kind') != 'builtin_core')
+            ordered.extend({**row, 'startsGroup': category == 'all' and index == 0}
+                           for index, row in enumerate(group))
+        self._rail_rows = {row['id']: row for row in ordered}
+        self._rail_counts = {key: len(group) for key, group in groups.items()}
+        self._component_rail.sync_rows(ordered, replace_dense_projection=True)
+        self.componentRailChanged.emit()
 
     @Slot(str)
     def copyComponentFailure(self, component_id):
@@ -391,6 +445,7 @@ class QuickBridge(QObject):
             else:
                 self._component_failures[key] = {'action': 'remove', 'phase': 'finalize',
                                                  'code': failure_fields(error)['code']}
+            self.componentCardsChanged.emit()
             self.selectionChanged.emit()
             self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
                            'success' if error is None else 'warning')
@@ -874,7 +929,7 @@ class QuickBridge(QObject):
         chorus = self.loaded_panel('chorus')
         support = self.loaded_panel('support')
         mix = mixdown.view if mixdown is not None else {}
-        startup = support.startup if support is not None else {}
+        startup = support.state if support is not None else None
         pending_reviews = (sum(1 for index, review in enumerate(chorus._suggestions)
                                if review.review and index not in chorus._resolved) if chorus is not None else 0)
         return {
@@ -889,8 +944,9 @@ class QuickBridge(QObject):
             'chorusDirty': bool(chorus is not None and chorus.dirty),
             'chorusPlaying': bool(chorus is not None and chorus._intent),
             'chorusReviews': pending_reviews,
-            'updateReadyInSession': bool(startup.get('update_ready_in_session')),
-            'silentDownloading': bool(startup.get('silent_download_state') == 'downloading'),
+            'updateReadyInSession': bool(startup and startup.silent_download_state == 'ready'
+                                         and startup.update_plan is not None and not startup.recovered_pending),
+            'silentDownloading': bool(startup and startup.silent_download_state == 'downloading'),
         }
 
     @Slot()
@@ -1035,17 +1091,20 @@ class QuickBridge(QObject):
         if self._closed:
             return
         try:
-            snapshot = self._preparation_preset_library.snapshot()
+            snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
             entries = preparation.preset_catalog(snapshot, self._legacy_workflow_presets)
+            self._preparation_preset_payloads = snapshot['payloads']
             self._preparation_preset_failure = ''
             loaded = True
         except Exception as exc:
+            self._preparation_preset_payloads = {}
             entries = preparation.fallback_preset_catalog(self._legacy_workflow_presets)
             self._preparation_preset_failure = str(exc)[:1600] or exc.__class__.__name__
             loaded = False
-        self._preparation_presets = entries
-        self._preparation_preset_rows = {row['key']: dict(row) for row in entries}
-        self.preparationPresetsChanged.emit()
+        if entries != self._preparation_presets:
+            self._preparation_presets = entries
+            self._preparation_preset_rows = {row['key']: dict(row) for row in entries}
+            self.preparationPresetsChanged.emit()
         return loaded
 
     @Property('QVariantMap', notify=preparationTaskChanged)
@@ -1084,14 +1143,15 @@ class QuickBridge(QObject):
 
     @Property('QVariantMap', notify=componentTaskPlanChanged)
     def componentTaskPlan(self):
-        draft = self.state.draft_view
+        data = self.state.draft
+        draft = data.fields
         plan = self.state.component_plan
         required = plan['components']
         separator = next((key for key in required if key in ('builtin', 'roformer', 'roformer_onnx')), '')
         lines = [tr('使用导入的分轨') if not separator else
-                 'BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(draft['roformer_device'], 'WebGPU')
+                 'BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')
                  if separator == 'roformer_onnx' else
-                 'BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(draft['roformer_device'], 'CUDA')
+                 'BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'CUDA')
                  if separator == 'roformer' else tr('内置分离')]
         if draft['target'] != 'separation':
             lines.append('Vocal2Midi 2.0')
@@ -1159,15 +1219,15 @@ class QuickBridge(QObject):
     def selectedTaskId(self):
         return self.state.selected_task_id
 
-    @Property(str, notify=taskChanged)
+    @Property(str, notify=taskListChanged)
     def taskQuery(self):
         return self.state.task_query
 
-    @Property(str, notify=taskChanged)
+    @Property(str, notify=taskListChanged)
     def taskStateFilter(self):
         return self._task_state_filter
 
-    @Property(str, notify=taskChanged)
+    @Property(str, notify=taskListChanged)
     def taskSort(self):
         return self._task_sort
 
@@ -1226,19 +1286,28 @@ class QuickBridge(QObject):
             self.songs.mark_applied(self.state.route)
         else:
             self.songs.apply_to_page(self.state.route, tuning_source=tuning_source)
-        defer = (lambda fn: fn()) if os.environ.get('VWA_TESTING') == '1' else (lambda fn: QTimer.singleShot(0, fn))
-        if self.state.route == 'results':
-            self._invalidate_task_safety(emit=False); self._schedule_task_safety(); defer(self.refreshTasks)
-        elif self.state.route == 'components' and self.state.rows_runtime != self.state.runtime:
-            defer(self.refresh)
-        elif self.state.route == 'tuning':
-            defer(self._tuning.refresh_presets)
-        elif self.state.route == 'audio_mixdown':
-            self._mixdown.enter(); defer(self._mixdown.refresh_presets)
-        elif self.state.route == 'processing':
-            defer(self._refresh_preparation_presets)
-        elif self.state.route == 'updates' and self._support.presetLibrary['loaded']:
-            defer(self._support.refreshPresetLibrary)
+        if self.state.route == 'audio_mixdown':
+            self._mixdown.enter()
+        elif self.state.route == 'results':
+            self._invalidate_task_safety(emit=False)
+            self._schedule_task_safety()
+        self._route_refresh_timer.start()
+
+    def _refresh_visible_route(self):
+        route = self.state.route
+        if route == 'results':
+            if not self._read.kind:
+                self.refreshTasks()
+        elif route == 'components' and self.state.rows_runtime != self.state.runtime:
+            self.refresh()
+        elif route == 'tuning':
+            self._tuning.refresh_presets()
+        elif route == 'audio_mixdown':
+            self._mixdown.refresh_presets()
+        elif route == 'processing':
+            self._refresh_preparation_presets()
+        elif route == 'updates' and self._support.presetLibrary['loaded']:
+            self._support.refreshPresetLibrary()
 
     @Slot()
     def returnToPreparation(self):
@@ -1261,9 +1330,12 @@ class QuickBridge(QObject):
                 self._notice = ''
                 self.activityChanged.emit()
             if changed:
-                self.draftChanged.emit()
                 if persist:
-                    preparation.save_draft_settings(self.state.draft)
+                    changes = preparation.draft_settings_changes(self.state.draft)
+                    if changes and changes != self._saved_preparation_choices:
+                        self._saved_preparation_choices = changes
+                        self._preparation_writes.schedule(changes)
+                self.draftChanged.emit()
         except (OSError, ValueError, TypeError) as exc:
             self._error(exc)
 
@@ -1336,7 +1408,7 @@ class QuickBridge(QObject):
         try:
             info = register_job_folder(url.toLocalFile())
             if (support := self.loaded_panel('support')) is not None:
-                support.settingsChanged.emit()
+                support.job_roots_changed()
             if not self._exit_when_idle:
                 self.refreshTasks()
             if info['kind'] == 'job':
@@ -1351,7 +1423,7 @@ class QuickBridge(QObject):
         try:
             removed = unregister_job_root(path)
             if (support := self.loaded_panel('support')) is not None:
-                support.settingsChanged.emit()
+                support.job_roots_changed()
             if removed and not self._exit_when_idle:
                 self.refreshTasks()
             if removed:
@@ -1380,8 +1452,7 @@ class QuickBridge(QObject):
             return
         try:
             if row['source'] == 'library':
-                document = self._preparation_preset_library.get_document(row['id'], row['version'])
-                payload = document['payload']
+                payload = self._preparation_preset_payloads[row['id'], row['version']]
             elif row['source'] == 'legacy':
                 payload = self._legacy_workflow_presets[row['preset_name']]
             else:
@@ -1579,6 +1650,7 @@ class QuickBridge(QObject):
     def _start_preparation(self, existing=None, retry_cpu=False, *, reprocess=''):
         if self.workBusy or self._closed:
             return
+        self._preparation_writes.flush()
         draft = self.state.draft
         reuse_job = '' if existing or reprocess else self._sources.reusable_job()
         out_dir = draft.view['output_directory'].strip()
@@ -1669,7 +1741,7 @@ class QuickBridge(QObject):
         if not job:
             return
         self.state.focus_task(job)
-        self.state.task_query = ''
+        self.setTaskQuery('')
         if self.state.route == 'results':
             self._invalidate_task_safety(emit=False)
             self._schedule_task_safety()
@@ -1679,18 +1751,34 @@ class QuickBridge(QObject):
 
     def _update_rows(self):
         self._rows.replace_rows(self.state.component_browser_rows)
+        self.componentCardsChanged.emit()
         self.selectionChanged.emit()
         self.componentTaskPlanChanged.emit()
 
+    def _component_draft_key(self):
+        draft = self.state.draft
+        fields = draft.fields
+        return (draft.voice_mode, draft.separator_model, draft.roformer_device, fields['target'],
+                fields['recognize_lyrics'], fields['language'], bool(fields['project_formats']))
+
     def _component_draft_changed(self):
+        key = self._component_draft_key()
+        if key == self._component_draft:
+            return
+        self._component_draft = key
         if self.state.rows:
-            self._update_rows()
+            self._rows.replace_rows(self.state.component_browser_rows)
+            self.componentCardsChanged.emit()
         self.componentTaskPlanChanged.emit()
 
     @Slot(str)
     def setQuery(self, query):
+        selected = self.state.selected
         if self.state.set_query(query):
-            self._update_rows()
+            self._rows.replace_rows(self.state.component_browser_rows)
+            self.componentCardsChanged.emit()
+            if self.state.selected is not selected:
+                self.selectionChanged.emit()
             self.queryChanged.emit()
 
     @Slot(str)
@@ -1810,6 +1898,7 @@ class QuickBridge(QObject):
                 self._component_checks.pop(key, None)
                 self._sources.invalidate_component_check()
             self.state.complete(request.operation_id, status, message)
+            self.componentCardsChanged.emit()
             self.selectionChanged.emit()
             if not self._exit_when_idle:
                 self.refresh()
@@ -1830,18 +1919,14 @@ class QuickBridge(QObject):
             self.activityChanged.emit()
 
     def _task_rows(self):
-        rows = list(self.state.visible_tasks)
         selected_filter = self._task_state_filter
-        if selected_filter == 'done':
-            rows = [row for row in rows if row.get('state') in ('done', 'completed')]
-        elif selected_filter == 'pending':
-            rows = [row for row in rows if row.get('state') in _PENDING_TASK_STATES]
-        elif selected_filter in ('failed', 'running'):
-            rows = [row for row in rows if row.get('state') == selected_filter]
-        rows.sort(key=lambda row: (str(row.get('title') or '').casefold(), row.get('jobId') or ''))
-        if self._task_sort == 'recent':
-            rows.sort(key=lambda row: float(row.get('modified') or 0), reverse=True)
-        return tuple(rows)
+        states = {'done': ('done', 'completed'), 'pending': _PENDING_TASK_STATES,
+                  'failed': ('failed',), 'running': ('running',)}.get(selected_filter)
+        return self.state.find_tasks(self._task_sort, states)
+
+    def _update_task_list(self):
+        self._tasks.replace_rows(self._task_rows())
+        self.taskListChanged.emit()
 
     @Slot()
     def refreshTasks(self):
@@ -1863,7 +1948,7 @@ class QuickBridge(QObject):
                 self.state.handoff = {}
             if self.state.selected_task_id not in visible_ids:
                 self.state.focus_task(rows[0]['jobId'] if rows else '')
-            self._tasks.replace_rows(self._task_rows())
+            self._update_task_list()
             self.taskChanged.emit()
             if self.state.selected_task_id:
                 self._request_detail(self.state.selected_task_id)
@@ -1876,8 +1961,7 @@ class QuickBridge(QObject):
     def setTaskQuery(self, query):
         if query != self.state.task_query:
             self.state.task_query = query
-            self._tasks.replace_rows(self._task_rows())
-            self.taskChanged.emit()
+            self._update_task_list()
 
     @Slot(str)
     def setTaskStateFilter(self, value):
@@ -1886,8 +1970,7 @@ class QuickBridge(QObject):
             return
         if value != self._task_state_filter:
             self._task_state_filter = value
-            self._tasks.replace_rows(self._task_rows())
-            self.taskChanged.emit()
+            self._update_task_list()
 
     @Slot(str)
     def setTaskSort(self, value):
@@ -1896,8 +1979,7 @@ class QuickBridge(QObject):
             return
         if value != self._task_sort:
             self._task_sort = value
-            self._tasks.replace_rows(self._task_rows())
-            self.taskChanged.emit()
+            self._update_task_list()
 
     @Slot(str)
     def selectTask(self, job_id):
@@ -2413,7 +2495,9 @@ class QuickBridge(QObject):
         return self._save_all_and_flush(notify=False)
 
     def _save_all_and_flush(self, *, notify=False):
-        ok = True
+        ok = self._preparation_writes.flush()
+        if (support := self.loaded_panel('support')) is not None and not support.flushSettings():
+            ok = False
         if (tn := self.loaded_panel('tuning')) is not None:
             try:
                 if not tn._flush_draft():
@@ -2481,7 +2565,11 @@ class QuickBridge(QObject):
         if self._closed:
             return
         self._closed = True
+        self._preparation_writes.close()
+        if (sources := self.loaded_panel('sources')) is not None:
+            sources.close()
         self._task_safety_timer.stop()
+        self._route_refresh_timer.stop()
         self._operation_timer.stop()
         if (delivery := self.loaded_panel('delivery')) is not None:
             delivery.close()

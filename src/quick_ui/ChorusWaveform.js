@@ -36,6 +36,8 @@ function sourceTime(edits, time) {
 
 function alternatePeaks(track, controller) {
     const result = {}
+    if (!track.takes || !track.takes.length)
+        return result
     const tracks = controller.tracks
     for (const choice of (track.takes || [])) {
         if (result[choice.id])
@@ -45,13 +47,4 @@ function alternatePeaks(track, controller) {
             result[choice.id] = {row: audio, peaks: controller.peaks(choice.id)}
     }
     return result
-}
-
-function valueAt(track, peaks, time, alternatives) {
-    const slice = regionAt(track.takes, time)
-    const source = slice ? alternatives[slice.id] : null
-    const row = source ? source.row : track
-    const values = source ? source.peaks : peaks
-    const index = Math.floor((time - row.offset) * values.length / row.duration)
-    return index >= 0 && index < values.length ? values[index] : -1
 }

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -12,7 +13,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 from vwa.app.common import native_path
-from vwa.tuning.tuning_pitch_layer import BOUNDS, PROTECTED, normalize_strokes
+from vwa.tuning.tuning_pitch_layer import BOUNDS, PROTECTED, _brush_curve, _pchip_values, normalize_strokes
 from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan, normalize_timeline_draft
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats.ustx_tuning import _native_samples, encode
@@ -99,6 +100,36 @@ class ManualPitchTest(unittest.TestCase):
         self.assertAlmostEqual(knots['points'][0][0], note['start'] - .0185)
         self.assertEqual(knots['points'][1][1], 75.)
         self.assertGreater(max(y for _, y in vibrato['points']), 20.)
+
+    def test_numpy_brush_preserves_shape_without_loading_scipy(self):
+        points = [[0, -40], [8, -40], [32, 60], [68, 110]]
+        original_import = __import__
+
+        def reject_scipy(name, *args, **kwargs):
+            self.assertFalse(name.startswith('scipy'), name)
+            return original_import(name, *args, **kwargs)
+
+        with patch('builtins.__import__', side_effect=reject_scipy):
+            curve = _brush_curve(points)
+            self.assertEqual(_brush_curve(points[:2]), points[:2])
+        self.assertEqual(curve[0], points[0])
+        self.assertEqual(curve[-1], points[-1])
+        self.assertTrue(all(a[1] <= b[1] for a, b in zip(curve, curve[1:])))
+        x, y = np.array(points).T
+        values = _pchip_values(x, y, np.array([0, 4, 8, 20, 32, 50, 68]))
+        # SciPy PchipInterpolator reference values for this non-uniform grid.
+        np.testing.assert_allclose(values, [-40., -40., -40., 3.5344827586, 60., 94.6982758621, 110.],
+                                   atol=1e-8, rtol=0)
+
+    def test_stroke_capacity_matches_compact_json_bytes(self):
+        rows = [{'note_id': 'note_' + 'a' * 24, 'points': [[5, -200], [15, 0]]},
+                {'note_id': 'note_' + 'b' * 24, 'points': [[101, 9], [1500, 200]]}]
+        size = len(json.dumps(rows, separators=(',', ':')).encode())
+        with patch('vwa.tuning.tuning_pitch_layer.MAX_BYTES', size):
+            self.assertEqual(normalize_strokes(rows[::-1]), rows)
+        with patch('vwa.tuning.tuning_pitch_layer.MAX_BYTES', size - 1):
+            with self.assertRaises(ValueError):
+                normalize_strokes(rows)
 
     def test_curve_brush_uses_note_interiors_and_preserves_accents(self):
         _, project, a, b = self.load('ustx')

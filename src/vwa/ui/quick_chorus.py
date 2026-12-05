@@ -13,7 +13,6 @@ from vwa.state.project_state import read_project, resolve_paths, song_directory
 from vwa.state.undo_stack import UndoStack
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
 from vwa.chorus.chorus_model_worker import safe_rmtree
-from vwa.chorus.chorus_pitch_dsp import signalsmith_available
 from vwa.chorus.chorus_precision import mapped_time, phrase_for
 from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
                             ChorusProject, Edit, Lyric, Recording, Score, number)
@@ -43,6 +42,9 @@ class QuickChorus(QObject):
     positionChanged = Signal()
     activityChanged = Signal()
     viewportChanged = Signal()
+    viewportSettled = Signal()
+    soloChanged = Signal()
+    splitAvailabilityChanged = Signal()
     mixdownHandoffReady = Signal('QVariantMap')
 
     def __init__(self, parent):
@@ -65,8 +67,18 @@ class QuickChorus(QObject):
         self._resolved, self._issue = set(), -1
         self._history = UndoStack()
         self._selected, self._view_first, self._view_span, self._selection = '', 0., 1., (0., 0.)
-        self._viewport_settle = QTimer(self); self._viewport_settle.setSingleShot(True); self._viewport_settle.setInterval(90)
-        self._viewport_settle.timeout.connect(self.changed); self.changed.connect(self.viewportChanged)
+        self._published_viewport = (self._view_first, self._view_span)
+        self._viewport_publish = QTimer(self, singleShot=True)
+        self._viewport_publish.timeout.connect(self._flush_viewport)
+        self._viewport_settle = QTimer(self, singleShot=True, interval=90)
+        self._viewport_settle.timeout.connect(self.viewportSettled)
+        self.changed.connect(self._publish_viewport)
+        self.changed.connect(self._publish_split_availability)
+        self.positionChanged.connect(self._publish_split_availability)
+        self._can_split = False
+        self._edit_publish = QTimer(self, singleShot=True, interval=32)
+        self._edit_publish.timeout.connect(self._publish_edits)
+        self._pending_tracks = False
         self._mode, self._inspector_open, self._inspector_section = 'all', True, 'batch'
         self._batch_strength, self._timing_ref_mode = {'timing': 100., 'pitch': 88.}, ''
         self._studio_amounts = {'smooth': 50., 'gainTarget': -18., 'gainSmooth': 45., 'volume': 85.}
@@ -109,9 +121,15 @@ class QuickChorus(QObject):
     def position(self):
         return self._position
 
-    @Property(bool, notify=positionChanged)
+    @Property(bool, notify=splitAvailabilityChanged)
     def canSplitAtPlayhead(self):
         return self._can_split_at_playhead(self.project.track(self._selected))
+
+    def _publish_split_availability(self):
+        available = self.canSplitAtPlayhead
+        if available != self._can_split:
+            self._can_split = available
+            self.splitAvailabilityChanged.emit()
 
     @Property('QVariantMap', notify=activityChanged)
     def activity(self):
@@ -453,7 +471,9 @@ class QuickChorus(QObject):
         return _vm.build_lyric_row(line)
 
     def _track_row(self, track):
-        return _vm.build_track_row(self.project, track, self._features.get(track.sha))
+        feature = self._features.get(track.sha)
+        return {**_vm.build_track_row(self.project, track, feature),
+                'audioKey': track.sha if feature is not None else ''}
 
     @Property('QVariantList', notify=tracksChanged)
     def tracks(self):
@@ -465,6 +485,19 @@ class QuickChorus(QObject):
 
     def _say(self, text, *, error=False):
         self._notice, self._error = str(text or ''), error
+        self.changed.emit()
+
+    def _queue_edit(self, *, tracks=False):
+        if tracks:
+            self._sync_tracks_model()
+            self._pending_tracks = True
+        if not self._edit_publish.isActive():
+            self._edit_publish.start()
+
+    def _publish_edits(self):
+        if self._pending_tracks:
+            self._pending_tracks = False
+            self.tracksChanged.emit()
         self.changed.emit()
 
     def _bounds(self, first, last):
@@ -504,7 +537,7 @@ class QuickChorus(QObject):
         return (
             project.guide,
             tuple(
-                (t.id, t.name, t.role, t.part, t.offset, t.duration, t.muted,
+                (t.id, t.sha, t.name, t.role, t.part, t.offset, t.duration, t.muted,
                  t.score_lane, t.score_octave, t.timing_ref,
                  project.edits_for(t.id, 'timing'),
                  project.edits_for(t.id, 'take'),
@@ -513,7 +546,7 @@ class QuickChorus(QObject):
             ),
         )
 
-    def _commit(self, next_project, *, keep_suggestions=False, variant=None):
+    def _commit(self, next_project, *, keep_suggestions=False, variant=None, interactive=False):
         if next_project == self.project:
             if variant in VARIANTS and (variant != self._variant or self._gain_audition):
                 self.setVariant(variant)
@@ -521,7 +554,7 @@ class QuickChorus(QObject):
         if variant in VARIANTS:
             self._variant, self._gain_audition = variant, ''
         self._history.record(self._revision())
-        self._restore(next_project, keep_suggestions)
+        self._restore(next_project, keep_suggestions, interactive=interactive)
 
     def _revision(self):
         return (self.project, self._suggestions, frozenset(self._resolved), self._issue)
@@ -530,9 +563,9 @@ class QuickChorus(QObject):
         project, self._suggestions, resolved, self._issue = revision
         self._resolved = set(resolved)
         self._selected_notes = ()
-        self._restore(project, keep_suggestions=True)
+        self._restore(project, keep_suggestions=True, interactive=True)
 
-    def _restore(self, project, keep_suggestions=False):
+    def _restore(self, project, keep_suggestions=False, *, interactive=False):
         previous, self.project = self.project, project
         self._reset_gain()
         if not keep_suggestions:
@@ -541,8 +574,9 @@ class QuickChorus(QObject):
             self._selected = next((track.id for track in project.tracks if track.role == 'vocal'),
                                   project.tracks[0].id if project.tracks else '')
             self._selected_notes = ()
-        if not project.track(self._solo):
+        if self._solo and not project.track(self._solo):
             self._solo = ''
+            self.soloChanged.emit()
         if (previous.start, previous.end) != (project.start, project.end):
             if self._mode == 'all':
                 self._view_first, self._view_span = project.start, max(.01, project.end - project.start)
@@ -550,18 +584,23 @@ class QuickChorus(QObject):
             if self._selection[0] == self._selection[1]:
                 self._selection = (project.start, project.end)
             self._set_position(min(project.end, max(project.start, self._position)))
-        # Emit tracksChanged before changed so ComboBoxes rebuild before currentIndex updates.
-        if self._tracks_signature(previous) != self._tracks_signature(project):
-            self.tracksChanged.emit()
-        self.changed.emit()
-        if previous.note_edits != project.note_edits or previous.tracks != project.tracks:
-            self.positionChanged.emit()
+        tracks_changed = self._tracks_signature(previous) != self._tracks_signature(project)
+        if interactive:
+            self._publish_viewport()
+            self._queue_edit(tracks=tracks_changed)
+        else:
+            # The choices must be current before bindings select their current index.
+            if tracks_changed:
+                self.tracksChanged.emit()
+            self.changed.emit()
         if previous.phrases != project.phrases:
             self.phrasesChanged.emit()
         if self._session or self._intent:
             self._request_audio()
 
     def _replace(self, project, features, path):
+        self._edit_publish.stop()
+        self._pending_tracks = False
         self._stop_session()
         if self.monitor_worker.kind:
             self.monitor_worker.cancel()
@@ -578,7 +617,10 @@ class QuickChorus(QObject):
         self._path = path
         self._saved = project
         self._history.clear()
-        self._mode, self._variant, self._solo = 'all', 'original', ''
+        self._mode, self._variant = 'all', 'original'
+        if self._solo:
+            self._solo = ''
+            self.soloChanged.emit()
         self._inspector_section, self._pitch_draw = 'batch', False
         self._timing_ref_mode = ''
         self._pitch_tool, self._selected_notes = 'note', ()
@@ -951,7 +993,7 @@ class QuickChorus(QObject):
     @Slot(str, float)
     def offsetTrack(self, identity, seconds):
         if self.project.track(identity):
-            self._commit(self.project.update_track(identity, offset=number(seconds)))
+            self._commit(self.project.update_track(identity, offset=number(seconds)), interactive=True)
 
     @Slot(str, str)
     def trackRole(self, identity, role):
@@ -997,14 +1039,22 @@ class QuickChorus(QObject):
     def mute(self, identity):
         track = self.project.track(identity)
         if track:
-            self._commit(self.project.update_track(identity, muted=not track.muted), keep_suggestions=True)
+            self._commit(self.project.update_track(identity, muted=not track.muted),
+                         keep_suggestions=True, interactive=True)
+
+    @Property(str, notify=soloChanged)
+    def soloTrack(self):
+        return self._solo
 
     @Slot(str)
     def solo(self, identity):
         if self.project.track(identity):
+            was_auditioning = bool(self._gain_audition)
             self._gain_audition = ''
             self._solo = '' if self._solo == identity else identity
-            self.changed.emit()
+            self.soloChanged.emit()
+            if was_auditioning:
+                self._queue_edit()
             if self._session or self._intent:
                 self._request_audio()
 
@@ -1014,8 +1064,7 @@ class QuickChorus(QObject):
             self._say('请等待当前合唱操作完成，或先取消。')
             return
         if self._history.undo(self._revision(), self._load_revision):
-            self.changed.emit()
-            self._say('已撤销')
+            self._notice, self._error = '已撤销', False
 
     @Slot()
     def redo(self):
@@ -1023,8 +1072,7 @@ class QuickChorus(QObject):
             self._say('请等待当前合唱操作完成，或先取消。')
             return
         if self._history.redo(self._revision(), self._load_revision):
-            self.changed.emit()
-            self._say('已重做')
+            self._notice, self._error = '已重做', False
 
     @Slot(str)
     def setMode(self, mode):
@@ -1077,19 +1125,33 @@ class QuickChorus(QObject):
     viewFirst = Property(float, lambda self: self._view_first, notify=viewportChanged)
     viewSpan = Property(float, lambda self: self._view_span, notify=viewportChanged)
 
+    def _publish_viewport(self):
+        if ((self._view_first, self._view_span) != self._published_viewport
+                and not self._viewport_publish.isActive()):
+            self._viewport_publish.start()
+
+    def _flush_viewport(self):
+        viewport = (self._view_first, self._view_span)
+        if viewport != self._published_viewport:
+            self._published_viewport = viewport
+            self.viewportChanged.emit()
+            self._viewport_settle.start()
+
     @Slot(float, float)
     def viewport(self, first, span):
-        self._set_viewport(number(first), number(span)); self.viewportChanged.emit(); self._viewport_settle.start()
+        self._set_viewport(number(first), number(span))
+        self._publish_viewport()
 
     @Slot(float, float)
     def zoomViewportAt(self, factor, anchor_time):
         total, old_span = max(.01, self.project.end - self.project.start), max(.01, self._view_span)
         anchor = max(self.project.start, min(self.project.end, number(anchor_time)))
         new_span = max(min(.35, total), min(total, old_span * max(.1, min(10., number(factor)))))
-        self._set_viewport(anchor - max(0., min(1., (anchor - self._view_first) / old_span)) * new_span, new_span); self.viewportChanged.emit(); self._viewport_settle.start()
+        self.viewport(anchor - max(0., min(1., (anchor - self._view_first) / old_span)) * new_span, new_span)
 
     @Slot(float)
-    def panViewport(self, delta_seconds): self._set_viewport(self._view_first + number(delta_seconds), self._view_span); self.viewportChanged.emit(); self._viewport_settle.start()
+    def panViewport(self, delta_seconds):
+        self.viewport(self._view_first + number(delta_seconds), self._view_span)
 
     @Slot(bool)
     def setFollowPlayhead(self, enabled):
@@ -1613,12 +1675,16 @@ class QuickChorus(QObject):
 
     @Slot(str, result='QVariantMap')
     def curve(self, identity):
+        return self.curveWindow(identity, self._view_first, self._view_span)
+
+    @Slot(str, float, float, result='QVariantMap')
+    def curveWindow(self, identity, first, span):
         variant = self._active_variant if self._intent and self._active_variant else self._variant
         return _review_svc.build_curve_payload(
             project=self.project,
             identity=identity,
-            view_first=self._view_first,
-            view_span=self._view_span,
+            view_first=first,
+            view_span=span,
             curves_map=self._curves,
             variant=variant,
             suggestions=self._suggestions,
@@ -1812,19 +1878,18 @@ class QuickChorus(QObject):
             self._resolved.add(index)
             if self._issue == index:
                 self._issue = -1
-            self.changed.emit()
             self._say(f'已保留 {track.name} 原八度，不再提示整体移调')
             return
         bias = track.offset if row.kind == 'pitch' else 0.
         first, last = row.start - bias, row.end - bias
         self._commit(self.project.replace_region(track.id, row.kind, first, last,
                                                  (Edit(track.id, row.kind, first, last, 0., manual=True),)),
-                     keep_suggestions=True)
+                     keep_suggestions=True, interactive=True)
         self._resolved.add(index)
         if self._issue == index:
             self._issue = -1
-        self.changed.emit()
-        self._say('当前位置已保留原样')
+        self._notice, self._error = '当前位置已保留原样', False
+        self._queue_edit()
 
     @Slot(str, float)
     def editSelection(self, kind, value):
@@ -1846,8 +1911,10 @@ class QuickChorus(QObject):
             self._say('选择的区间与音轨没有交集。', error=True)
             return
         edits = (Edit(track.id, kind, first, last, value, manual=True),)
-        self._commit(self.project.replace_region(track.id, kind, first, last, edits), keep_suggestions=True, variant='processed')
-        self._say('已更新所选范围')
+        self._notice, self._error = '已更新所选范围', False
+        self._commit(self.project.replace_region(track.id, kind, first, last, edits),
+                     keep_suggestions=True, variant='processed', interactive=True)
+        self._queue_edit()
 
     @Slot(str)
     def clearSelectionEdits(self, kind):
@@ -2365,8 +2432,9 @@ class QuickChorus(QObject):
         project = self.project
         for edit in edits:
             project = project.replace_region(track.id, 'pitch', edit.start, edit.end, (edit,))
-        self._commit(project, keep_suggestions=True, variant='processed')
-        self._say(label)
+        self._notice, self._error = label, False
+        self._commit(project, keep_suggestions=True, variant='processed', interactive=True)
+        self._queue_edit()
 
     @Slot(str, float)
     def followReference(self, mode, strength):
@@ -2602,7 +2670,7 @@ class QuickChorus(QObject):
         self._last_nav_action = 'playhead'
         self._set_position(target)
         if self._follow_position(target, lead_ratio=.25, edge_ratio=1.0):
-            self.changed.emit()
+            self._publish_viewport()
         if self._session and self._session_geometry == self._geometry():
             self._seek_serial = self._session.seek(self._frame(target))
 
@@ -2769,7 +2837,7 @@ class QuickChorus(QObject):
         frame = min(frames, int(native.get('media_frame', 0)))
         self._set_position((origin + frame) / rate)
         if self._intent and self._follow_position(self._position, lead_ratio=.15, edge_ratio=.90):
-            self.changed.emit()
+            self._publish_viewport()
         if self._gain_audition and self._current_key != self._requested:
             return
         first, last = self._selection
@@ -2796,6 +2864,9 @@ class QuickChorus(QObject):
         if self._closed:
             return
         self._closed = True
+        self._edit_publish.stop()
+        self._viewport_publish.stop()
+        self._viewport_settle.stop()
         self.worker.close()
         self.monitor_worker.close()
         self._stop_session()

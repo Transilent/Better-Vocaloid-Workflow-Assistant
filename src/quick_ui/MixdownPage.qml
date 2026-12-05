@@ -13,7 +13,6 @@ Rectangle {
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
-    readonly property var orderedTracks: tracks.filter(row => row.id === "instrumental").concat(tracks.filter(row => row.id !== "instrumental"))
     readonly property var meters: controller.meters
     readonly property var selected: tracks.find(row => row.id === selectedId) || ({})
     readonly property var fx: selected.fx || ({})
@@ -208,7 +207,7 @@ Rectangle {
                     objectName: "mixdownTrackDeck"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    model: page.orderedTracks.length
+                    model: page.controller.trackModel
                     orientation: ListView.Vertical
                     boundsBehavior: Flickable.StopAtBounds
                     topMargin: 2; bottomMargin: 8
@@ -216,8 +215,7 @@ Rectangle {
                     ScrollBar.vertical: UiScrollBar { theme: page.theme }
                     delegate: Item {
                         id: strip
-                        required property int index
-                        readonly property var rowData: page.orderedTracks[index] || ({})
+                        required property var rowData
                         readonly property string trackId: rowData.id || ""
                         objectName: "mixdownTrack_" + trackId
                         property bool renaming: false
@@ -460,7 +458,8 @@ Rectangle {
                             MixdownEq {
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
-                                bands: page.fx.bands || []; eqCurve: page.controller.studioEqCurve(bands)
+                                bands: page.controller.studioEq.bands
+                                eqCurve: page.controller.studioEq.curve
                                 spectrum: page.controller.spectrum
                                 spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
                                     : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")

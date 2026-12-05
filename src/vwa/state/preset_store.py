@@ -16,6 +16,7 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -860,7 +861,9 @@ class PresetStore:
             ]
         return _Record(dict(row), raw, document, entry)
 
-    def _builtin_records(self) -> list[_Record]:
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _builtin_records() -> tuple[_Record, ...]:
         try:
 
             values = builtin_documents()
@@ -927,7 +930,7 @@ class PresetStore:
                 "favorite": False,
             }
             records.append(_Record(row, raw, document, entry))
-        return records
+        return tuple(records)
 
     def _snapshot_from(self, state: _State) -> dict[str, Any]:
         builtins = self._builtin_records()
@@ -935,11 +938,18 @@ class PresetStore:
         entries.extend(dict(record.entry) for record in state.records)
         return {"revision": state.revision, "entries": entries}
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, payload_type: str | None = None) -> dict[str, Any]:
         """Return builtins plus local rows without creating or writing anything."""
 
         self._inspect_root()
-        return self._snapshot_from(self._read_current())
+        state = self._read_current()
+        snapshot = self._snapshot_from(state)
+        if payload_type is not None:
+            snapshot['payloads'] = {
+                (row.document['id'], row.document['version']): copy.deepcopy(row.document['payload'])
+                for row in (*self._builtin_records(), *state.records) if row.document['type'] == payload_type
+            }
+        return snapshot
 
     def _assert_revision(
         self, state: _State, expected_revision: str | None

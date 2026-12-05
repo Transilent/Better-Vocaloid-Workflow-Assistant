@@ -56,7 +56,7 @@ def density_settings(options):
     return mode
 
 
-def _curve_points(curve, *, track_index, channel, source):
+def _curve_points(curve, *, track_index, channel, source, collect=True):
     """Validate one serialized curve and return exact Python coordinates."""
     def failure(detail):
         return ValueError(f'参数曲线{detail}（来源={source}，轨道={track_index}，通道={channel}）。')
@@ -66,19 +66,22 @@ def _curve_points(curve, *, track_index, channel, source):
     if not isinstance(points,list) or len(points)%2:
         raise failure('点对数量无效')
     result=[]
+    previous = None
     for index in range(0,len(points),2):
-        x,y=points[index:index+2]
+        x,y=points[index],points[index+1]
         if type(x) not in (int,float) or not math.isfinite(x) or abs(x)>2**53:
             raise failure(f'坐标不是有限安全数值（样本={index//2}，坐标={x!r}）')
         if type(y) not in (int,float) or not math.isfinite(y):
             raise failure(f'数值不是有限数值（样本={index//2}，坐标={x!r}，数值={y!r}）')
-        result.append((x,y))
-    for index,(first,second) in enumerate(zip(result,result[1:])):
-        if first[0]==second[0]:
-            raise failure(f'坐标重复（相邻样本={index}/{index+1}，坐标={first[0]!r}）')
-        if first[0]>second[0]:
-            raise failure(f'坐标乱序（相邻样本={index}/{index+1}，坐标={first[0]!r}>{second[0]!r}）')
-    return result
+        if previous is not None and previous >= x:
+            index //= 2
+            if previous == x:
+                raise failure(f'坐标重复（相邻样本={index-1}/{index}，坐标={x!r}）')
+            raise failure(f'坐标乱序（相邻样本={index-1}/{index}，坐标={previous!r}>{x!r}）')
+        previous = x
+        if collect:
+            result.append((x,y))
+    return result if collect else bool(points)
 
 
 def _serialized_position(value):

@@ -171,6 +171,9 @@ class QuickDelivery(QObject):
         self.pending = {}
 
     def _change(self, **values):
+        values = {key: value for key, value in values.items() if self.draft.get(key) != value}
+        if not values:
+            return
         self.draft.update(values)
         self.pending.update(values)
         if self.job:

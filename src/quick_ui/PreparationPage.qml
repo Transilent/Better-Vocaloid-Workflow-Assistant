@@ -972,12 +972,29 @@ Rectangle {
         onAccepted: { const f = selectedFile; Qt.callLater(() => page.sources.importDownloadCookies(f)) }
     }
     FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
-    PreparationSourcesDialog { id: sourceDialog; theme: page.theme; controller: page.sources }
+    WorkspaceTheme { id: dialogTheme }
+    Binding {
+        when: sourceDialog.visible || recommendationDialog.visible || presets.visible
+            || savePreset.visible || missingComponentDialog.visible
+        restoreMode: Binding.RestoreNone
+        dialogTheme.dark: page.theme.dark
+        dialogTheme.scale: page.theme.scale
+        dialogTheme.reduceMotion: page.theme.reduceMotion
+        dialogTheme.materialMode: page.theme.materialMode
+        dialogTheme.hardwareEffects: page.theme.hardwareEffects
+        dialogTheme.showArtwork: page.theme.showArtwork
+    }
+    PreparationSourcesDialog { id: sourceDialog; theme: dialogTheme; controller: page.sources }
     UiDialog {
         id: recommendationDialog
         objectName: "preparationRecommendationDialog"
         readonly property var plan: page.sources.recommendation
-        theme: page.theme
+        property var displayedCards: []
+        onPlanChanged: {
+            if (plan.cards?.length || !plan.busy)
+                displayedCards = plan.cards || []
+        }
+        theme: dialogTheme
         title: page.t("按本机配置与语言推荐方案")
         width: Math.min(parent ? parent.width - 36 : 720, Math.round(720 * theme.scale))
         height: Math.min(parent ? parent.height - 32 : 640, Math.round(640 * theme.scale))
@@ -988,10 +1005,10 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: contextRow.implicitHeight + 14
-                radius: page.theme.radiusMd
-                color: page.theme.glassPill
+                radius: dialogTheme.radiusMd
+                color: dialogTheme.glassPill
                 border.width: 1
-                border.color: page.theme.glassBorderSubtle
+                border.color: dialogTheme.glassBorderSubtle
                 RowLayout {
                     id: contextRow
                     anchors.fill: parent
@@ -1003,7 +1020,7 @@ Rectangle {
                     UiIcon {
                         width: 15; height: 15
                         glyph: "activity"
-                        tint: page.theme.accent
+                        tint: dialogTheme.accent
                     }
                     Label {
                         objectName: "preparationRecommendationHardware"
@@ -1013,7 +1030,7 @@ Rectangle {
                             : (recommendationDialog.plan.error
                                 || recommendationDialog.plan.hardware
                                 || page.t("已按本机配置与所选语言生成方案"))
-                        color: recommendationDialog.plan.error ? page.theme.error : page.theme.text
+                        color: recommendationDialog.plan.error ? dialogTheme.error : dialogTheme.text
                         font.pixelSize: 12
                         font.features: ({"tnum": 1})
                         elide: Text.ElideRight
@@ -1021,12 +1038,13 @@ Rectangle {
                     }
                     Label {
                         text: page.t("演唱语言")
-                        color: page.theme.muted
+                        color: dialogTheme.muted
                         font.pixelSize: 12
                         textFormat: Text.PlainText
                     }
                     Choice {
                         id: preferredLanguage
+                        theme: dialogTheme
                         objectName: "recommendationLanguage"
                         fieldLabel: page.t("演唱语言")
                         implicitWidth: 136
@@ -1053,30 +1071,31 @@ Rectangle {
                     y: 2
                     spacing: 8
                     Item {
-                        visible: !!recommendationDialog.plan.busy && !(recommendationDialog.plan.cards || []).length
+                        visible: !!recommendationDialog.plan.busy && !recommendationDialog.displayedCards.length
                         Layout.fillWidth: true
                         implicitHeight: 140
                         RowLayout {
                             anchors.centerIn: parent
                             spacing: 8
-                            UiIcon { width: 16; height: 16; glyph: "sparkles"; tint: page.theme.accent }
+                            UiIcon { width: 16; height: 16; glyph: "sparkles"; tint: dialogTheme.accent }
                             Label {
                                 text: page.t("正在读取本机组件和硬件…")
-                                color: page.theme.muted
+                                color: dialogTheme.muted
                                 font.pixelSize: 13
                                 textFormat: Text.PlainText
                             }
                         }
                     }
                     Repeater {
-                        model: recommendationDialog.plan.cards || []
+                        model: recommendationDialog.displayedCards.length
                         delegate: UiCard {
                             id: recCard
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: recommendationDialog.displayedCards[index] || ({})
                             objectName: "recommendationCard_" + modelData.key
                             Layout.fillWidth: true
                             implicitHeight: cardBody.implicitHeight + 22
-                            theme: page.theme
+                            theme: dialogTheme
                             elevated: !!modelData.recommended
                             highlighted: !!modelData.recommended || !!modelData.alreadyMatched
 
@@ -1094,42 +1113,42 @@ Rectangle {
                                     Rectangle {
                                         width: 26; height: 26
                                         radius: 7
-                                        color: recCard.modelData.recommended ? page.theme.glassSelected : page.theme.glassPill
+                                        color: recCard.modelData.recommended ? dialogTheme.glassSelected : dialogTheme.glassPill
                                         border.width: 1
-                                        border.color: recCard.modelData.recommended ? page.theme.selectedLine : page.theme.glassBorderSubtle
+                                        border.color: recCard.modelData.recommended ? dialogTheme.selectedLine : dialogTheme.glassBorderSubtle
                                         UiIcon {
                                             anchors.centerIn: parent
                                             width: 14; height: 14
                                             glyph: recCard.modelData.glyph || "sparkles"
-                                            tint: recCard.modelData.recommended ? page.theme.accent : page.theme.text
+                                            tint: recCard.modelData.recommended ? dialogTheme.accent : dialogTheme.text
                                         }
                                     }
                                     Label {
                                         text: recCard.modelData.title || ""
-                                        color: page.theme.text
+                                        color: dialogTheme.text
                                         font.pixelSize: 14
                                         font.weight: Font.DemiBold
                                         textFormat: Text.PlainText
                                     }
                                     UiBadge {
                                         visible: !!recCard.modelData.recommended
-                                        theme: page.theme
+                                        theme: dialogTheme
                                         text: page.t("本机推荐")
-                                        ink: page.theme.accent
-                                        fill: page.theme.glassSelected
+                                        ink: dialogTheme.accent
+                                        fill: dialogTheme.glassSelected
                                     }
                                     UiBadge {
                                         visible: !!recCard.modelData.alreadyMatched
-                                        theme: page.theme
+                                        theme: dialogTheme
                                         text: page.t("当前已采用")
-                                        ink: page.theme.success
+                                        ink: dialogTheme.success
                                     }
                                     Item { Layout.fillWidth: true }
                                     UiBadge {
-                                        theme: page.theme
+                                        theme: dialogTheme
                                         text: recCard.modelData.engine || ""
-                                        ink: recCard.modelData.bsInstalled ? page.theme.accent : page.theme.muted
-                                        fill: recCard.modelData.bsInstalled ? page.theme.glassSelected : page.theme.glassPill
+                                        ink: recCard.modelData.bsInstalled ? dialogTheme.accent : dialogTheme.muted
+                                        fill: recCard.modelData.bsInstalled ? dialogTheme.glassSelected : dialogTheme.glassPill
                                     }
                                     Rectangle {
                                         id: bsInstallBanner
@@ -1138,12 +1157,12 @@ Rectangle {
                                         implicitHeight: 22
                                         implicitWidth: bsBannerRow.implicitWidth + 14
                                         radius: 6
-                                        color: bsBannerHover.hovered ? page.theme.accent : page.theme.glassSelected
+                                        color: bsBannerHover.hovered ? dialogTheme.accent : dialogTheme.glassSelected
                                         border.width: 1
-                                        border.color: page.theme.selectedLine
+                                        border.color: dialogTheme.selectedLine
                                         HoverHandler {
                                             id: bsBannerHover
-                                            enabled: !page.locked
+                                            enabled: !page.locked && !recommendationDialog.plan.busy
                                             cursorShape: Qt.PointingHandCursor
                                         }
                                         TapHandler {
@@ -1168,11 +1187,11 @@ Rectangle {
                                             UiIcon {
                                                 width: 11; height: 11
                                                 glyph: "sparkles"
-                                                tint: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                                tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
                                             }
                                             Label {
                                                 text: recCard.modelData.bsBannerText || ""
-                                                color: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                                color: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
                                                 font.pixelSize: 11
                                                 font.weight: Font.Medium
                                                 font.features: ({"tnum": 1})
@@ -1181,7 +1200,7 @@ Rectangle {
                                             UiIcon {
                                                 width: 10; height: 10
                                                 glyph: "arrow_right"
-                                                tint: bsBannerHover.hovered ? page.theme.accentInk : page.theme.accent
+                                                tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
                                             }
                                         }
                                     }
@@ -1189,7 +1208,7 @@ Rectangle {
                                 Label {
                                     Layout.fillWidth: true
                                     text: recCard.modelData.subtitle || ""
-                                    color: page.theme.muted
+                                    color: dialogTheme.muted
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
@@ -1202,25 +1221,26 @@ Rectangle {
                                         glyph: ((recCard.modelData.missingCore || []).length > 0 || recCard.modelData.lyricMissing)
                                             ? "issues" : "check_circle"
                                         tint: (recCard.modelData.missingCore || []).length > 0
-                                            ? page.theme.error
-                                            : (recCard.modelData.lyricMissing ? page.theme.warning : page.theme.success)
+                                            ? dialogTheme.error
+                                            : (recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.success)
                                     }
                                     Label {
                                         objectName: "recommendationLyricStatus_" + recCard.modelData.key
                                         Layout.fillWidth: true
                                         text: recCard.modelData.lyricStatus || ""
-                                        color: recCard.modelData.lyricMissing ? page.theme.warning : page.theme.text
+                                        color: recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.text
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
                                         textFormat: Text.PlainText
                                     }
                                     Action {
+                                        theme: dialogTheme
                                         objectName: "installRecommendation_" + recCard.modelData.key
                                         visible: !!recCard.modelData.installId
                                         quiet: true
                                         leadingGlyph: "nav_components"
                                         text: recCard.modelData.installLabel || ""
-                                        enabled: !page.locked
+                                        enabled: !page.locked && !recommendationDialog.plan.busy
                                         onClicked: {
                                             const targetId = recCard.modelData.installId
                                             recommendationDialog.close()
@@ -1230,11 +1250,13 @@ Rectangle {
                                         }
                                     }
                                     Action {
+                                        theme: dialogTheme
                                         objectName: "applyRecommendation_" + recCard.modelData.key
                                         primary: !!recCard.modelData.recommended && !recCard.modelData.alreadyMatched
                                         leadingGlyph: recCard.modelData.alreadyMatched ? "check" : "sparkles"
                                         text: recCard.modelData.alreadyMatched ? page.t("当前已采用") : page.t("应用此方案")
-                                        enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched && !page.locked
+                                        enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched
+                                            && !page.locked && !recommendationDialog.plan.busy
                                         onClicked: if (page.sources.applyRecommendationCard(recCard.modelData.key)) recommendationDialog.close()
                                     }
                                 }
@@ -1242,7 +1264,7 @@ Rectangle {
                                     visible: (recCard.modelData.missingCore || []).length > 0
                                     Layout.fillWidth: true
                                     text: (recCard.modelData.missingCore || []).join(" · ")
-                                    color: page.theme.error
+                                    color: dialogTheme.error
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
@@ -1251,7 +1273,7 @@ Rectangle {
                                     visible: (recCard.modelData.changes || []).length > 0
                                     Layout.fillWidth: true
                                     text: (recCard.modelData.changes || []).join(" · ")
-                                    color: page.theme.muted
+                                    color: dialogTheme.muted
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
@@ -1286,7 +1308,7 @@ Rectangle {
         objectName: "preparationPresetsMenu"
         parent: presetButton
         y: presetButton.height + 4
-        theme: page.theme
+        theme: dialogTheme
         Repeater {
             model: page.controller.preparationPresets
             delegate: MenuItem {
@@ -1301,7 +1323,7 @@ Rectangle {
     }
     UiDialog {
         id: savePreset
-        theme: page.theme
+        theme: dialogTheme
         title: page.t("保存准备方案")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: {
@@ -1312,7 +1334,7 @@ Rectangle {
         }
         UiTextField {
             id: presetName
-            theme: page.theme
+            theme: dialogTheme
             placeholderText: page.t("准备方案名称")
             onTextChanged: {
                 const button = savePreset.standardButton(Dialog.Ok)
@@ -1327,7 +1349,7 @@ Rectangle {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: 460
-        theme: page.theme
+        theme: dialogTheme
         modal: true
         title: page.t("当前选项需要可选组件")
         contentItem: ColumnLayout {

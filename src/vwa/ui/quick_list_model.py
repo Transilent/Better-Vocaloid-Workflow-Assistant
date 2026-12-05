@@ -52,7 +52,7 @@ class VwaListModel(QAbstractListModel):
             return self._rows[index]
         return None
 
-    def sync_rows(self, new_rows: Sequence[Any]) -> list[str]:
+    def sync_rows(self, new_rows: Sequence[Any], *, replace_dense_projection=False) -> list[str]:
         """Apply minimal incremental model mutations to match *new_rows*.
 
         Returns the list of diff op kinds applied (useful for tests/telemetry).
@@ -64,7 +64,22 @@ class VwaListModel(QAbstractListModel):
             return []
 
         applied: list[str] = []
-        if len(ops) == 1 and ops[0].kind == "reset":
+        if replace_dense_projection and (ops[0].kind == "reset" or len(ops) > 12):
+            # Filtered views identify selection by row data and can reuse delegates by position.
+            common_count = min(old_count, len(incoming))
+            if old_count > len(incoming):
+                self.beginRemoveRows(QModelIndex(), common_count, old_count - 1)
+                del self._rows[common_count:]
+                self.endRemoveRows()
+            if common_count:
+                self._rows[:common_count] = incoming[:common_count]
+                self.dataChanged.emit(self.index(0, 0), self.index(common_count - 1, 0), [ROW_DATA_ROLE])
+            if len(incoming) > old_count:
+                self.beginInsertRows(QModelIndex(), common_count, len(incoming) - 1)
+                self._rows.extend(incoming[common_count:])
+                self.endInsertRows()
+            applied.append("replace")
+        elif ops[0].kind == "reset":
             self.beginResetModel()
             self._rows = incoming
             self.endResetModel()
@@ -78,8 +93,7 @@ class VwaListModel(QAbstractListModel):
                     applied.append("remove")
                 elif op.kind == "insert":
                     self.beginInsertRows(QModelIndex(), op.first, op.last)
-                    for idx in range(op.first, op.last + 1):
-                        self._rows.insert(idx, incoming[idx])
+                    self._rows[op.first : op.first] = incoming[op.first : op.last + 1]
                     self.endInsertRows()
                     applied.append("insert")
                 elif op.kind == "update":

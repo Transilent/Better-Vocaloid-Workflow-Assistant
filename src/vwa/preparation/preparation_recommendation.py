@@ -265,7 +265,7 @@ def _detect_installed_roformer(row_map, resources):
     return None
 
 
-def probe_recommendation_cards(draft, language, preference, check):
+def probe_recommendation_cards(draft, language, preference, check, *, cache=None):
     """Probe hardware/components once and build 3 scene cards.
 
     Separation rule: BS-RoFormer is always the best separator.
@@ -274,30 +274,40 @@ def probe_recommendation_cards(draft, language, preference, check):
       install recommendation banner pointing to the right BS-RoFormer variant for this machine.
     """
     active_lang = language if language in PROFILES else draft.fields['language']
-    resources = local_resources(draft, preference)
+    cache = {} if cache is None else cache
+    resource_key = (preference, draft.fields['dml_adapter'], draft.fields['output_directory'])
+    if cache.get('resource_key') != resource_key:
+        resources = local_resources(draft, preference)
+        cache.clear()
+        cache.update(resource_key=resource_key, resources=resources)
+    else:
+        resources = cache['resources']
     _language, core, lyric = _plan_inputs(draft, active_lang)
     importing = draft.voice_mode == 'import'
     project = draft.fields['target'] != 'separation'
     preferred_bs = None if importing else _preferred_roformer_candidate(resources)
     if not importing:
         core.append('builtin')
-    rows = list(component_operations.preparation_catalog((*core, *lyric), alternate=preferred_bs, check=check))
-    row_map = {row['id']: row for row in rows}
-
-    # If the primary BS-RoFormer variant isn't installed, also check the sibling variant so an existing
-    # installation (e.g. ONNX on an AMD machine or PyTorch CPU/CUDA installed earlier) is never missed.
-    installed_bs = None if importing else _detect_installed_roformer(row_map, resources)
-    if not importing and installed_bs is None and preferred_bs is not None:
-        fallback_alt = (
-            ('roformer', 'cuda' if resources.cuda else 'cpu', '', '')
-            if preferred_bs[0] == 'roformer_onnx'
-            else ('roformer_onnx', 'webgpu', resources.precision or 'fp16', '')
-        )
-        extra = component_operations.preparation_catalog((), alternate=fallback_alt, check=check)
-        for row in extra:
-            row_map.setdefault(row['id'], row)
-            rows.append(row)
-        installed_bs = _detect_installed_roformer(row_map, resources)
+    core_key = tuple(core), preferred_bs
+    if cache.get('core_key') != core_key:
+        core_rows = component_operations.preparation_catalog(core, alternate=preferred_bs, check=check)
+        core_map = {row['id']: row for row in core_rows}
+        installed_bs = None if importing else _detect_installed_roformer(core_map, resources)
+        # A sibling variant can already be installed when the preferred one is unavailable.
+        if preferred_bs is not None and installed_bs is None:
+            fallback_alt = (
+                ('roformer', 'cuda' if resources.cuda else 'cpu', '', '')
+                if preferred_bs[0] == 'roformer_onnx'
+                else ('roformer_onnx', 'webgpu', resources.precision or 'fp16', '')
+            )
+            for row in component_operations.preparation_catalog((), alternate=fallback_alt, check=check):
+                core_map.setdefault(row['id'], row)
+            installed_bs = _detect_installed_roformer(core_map, resources)
+        cache.update(core_key=core_key, core_map=core_map, installed_bs=installed_bs)
+    else:
+        core_map, installed_bs = cache['core_map'], cache['installed_bs']
+    lyric_rows = component_operations.preparation_catalog(lyric, check=check)
+    row_map = {**core_map, **{row['id']: row for row in lyric_rows}}
 
     bs_banner = {}
     if not importing and installed_bs is None and preferred_bs is not None:

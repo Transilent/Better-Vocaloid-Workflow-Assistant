@@ -29,7 +29,7 @@ from vwa.tuning.style_presets import region_settings, time_range_settings
 from vwa.formats.svp_adapter import GROUPS_PARTLY_PROTECTED
 from vwa.tuning.tuning_engine import DEFAULTS, digest
 from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options, validate_plan
-from vwa.tuning.tuning_pitch_layer import PitchLayer
+from vwa.tuning.tuning_pitch_layer import PitchLayer, _normalize_strokes
 from vwa.tuning.tuning_score_edits import PHONEMES, ScoreEdits, _special_lyric
 from vwa.tuning.tuning_sources import all_standard_vpr, reference_controls, source_reason, validate_source
 from vwa.tuning.tuning_workflow import inspect_project, read_source, score_layout
@@ -180,6 +180,7 @@ class ProjectNotes:
         self.pitch_layer = pitch_layer
         self.native = pitch_layer.native if pitch_layer else None
         self.pitch_strokes = ()
+        self._stroke_sizes = {}
         self.sha256 = project['sha256']
         if context['source_sha256'] != self.sha256:
             raise ValueError('工程在读取轨道期间已改变，请重新载入。')
@@ -201,36 +202,67 @@ class ProjectNotes:
         self.minimum, self.maximum = 0., 0.
         self.notes, self._windows, self._lyrics, self._components, self._component_ends = {}, {}, {}, {}, {}
         for key, values in by_track.items():
-            values.sort(key=lambda row: (row['start_seconds'], row['end_seconds'], row['note_index']))
-            notes = tuple({'id': row['note_id'], 'trackId': key, 'trackName': self.tracks[key]['name'],
-                           'lyric': (row['lyric'] or '')[:300], 'pitch': row['pitch'],
-                           'start': row['start_seconds'], 'end': row['end_seconds'],
-                           **(score_editor.capabilities(row['note_id']) if score_editor else {}),
-                           **({'drawReason': pitch_layer.reason(row['note_id'], {
-                               'start': row['start_seconds'], 'end': row['end_seconds'],
-                               'lyric': row['lyric'] or ''})} if pitch_layer else {}),
-                           **({'readOnlyReason': row['read_only_reason']} if row.get('read_only_reason') else {})}
-                          for row in values)
-            if self.tracks[key]['editable'] and any(n.get('readOnlyReason') for n in notes):
+            self._index_track(key, values)
+            if self.tracks[key]['editable'] and any(n.get('readOnlyReason') for n in self._windows[key][0]):
                 self.tracks[key]['reason'] = GROUPS_PARTLY_PROTECTED
-            self.notes.update((row['id'], row) for row in notes)
-            ends, farthest = [], -math.inf
-            for row in notes:
-                farthest = max(farthest, row['end'])
-                ends.append(farthest)
-            self._windows[key] = (notes, ends)
-            components = note_components([row for row in values if not row.get('read_only_reason')])
-            self._components[key] = components
-            self._component_ends[key] = [row['end'] for row in components]
+        self._update_bounds()
+
+    def _index_track(self, key, values, *, reused=None):
+        values.sort(key=lambda row: (row['start_seconds'], row['end_seconds'], row['note_index']))
+        reused = reused or {}
+        notes = tuple(reused.get(row['note_id']) or self._note_view(key, row) for row in values)
+        self.notes.update((row['id'], row) for row in notes)
+        ends, farthest = [], -math.inf
+        for row in notes:
+            farthest = max(farthest, row['end'])
+            ends.append(farthest)
+        self._windows[key] = (notes, ends)
+        components = note_components([row for row in values if not row.get('read_only_reason')])
+        self._components[key] = components
+        self._component_ends[key] = [row['end'] for row in components]
+        text, owners = [], []
+        for i, row in enumerate(notes):
+            token = _lyric_key(row['lyric'])
+            text.append(token)
+            owners.extend((i,) * len(token))
+        self._lyrics[key] = (''.join(text), owners)
+
+    def _note_view(self, key, row):
+        note = {'id': row['note_id'], 'trackId': key, 'trackName': self.tracks[key]['name'],
+                'lyric': (row['lyric'] or '')[:300], 'pitch': row['pitch'],
+                'start': row['start_seconds'], 'end': row['end_seconds']}
+        if self.score_editor:
+            note.update(self.score_editor.capabilities(note['id']))
+        if self.pitch_layer:
+            note['drawReason'] = self.pitch_layer.reason(note['id'], {**note, 'lyric': row['lyric'] or ''})
+        if row.get('read_only_reason'):
+            note['readOnlyReason'] = row['read_only_reason']
+        return note
+
+    def _update_bounds(self):
+        self.minimum, self.maximum = 0., 0.
+        for notes, ends in self._windows.values():
             if notes:
                 self.minimum = min(self.minimum, notes[0]['start'])
-                self.maximum = max(self.maximum, farthest)
-            text, owners = [], []
-            for i, row in enumerate(notes):
-                token = _lyric_key(row['lyric'])
-                text.append(token)
-                owners.extend((i,) * len(token))
-            self._lyrics[key] = (''.join(text), owners)
+                self.maximum = max(self.maximum, ends[-1])
+
+    def _project_note_edits(self, result, rows):
+        context = self.score_editor.projected(list(rows))
+        patches = {row['note_id']: row for row in rows}
+        changed = {identity for identity in self.note_patches.keys() | patches.keys()
+                   if self.note_patches.get(identity) != patches.get(identity)}
+        by_track = {self.notes[identity]['trackId']: [] for identity in changed}
+        for row in context['notes']:
+            if row['track_id'] in by_track:
+                by_track[row['track_id']].append(row)
+        result.note_edits, result.note_patches = rows, patches
+        result.notes = self.notes.copy()
+        result._windows, result._lyrics = self._windows.copy(), self._lyrics.copy()
+        result._components, result._component_ends = self._components.copy(), self._component_ends.copy()
+        for key, values in by_track.items():
+            reused = {note['id']: note for note in self._windows[key][0] if note['id'] not in changed}
+            result._index_track(key, values, reused=reused)
+        result._update_bounds()
 
     @classmethod
     def load(cls, path, *, expected_sha256=None):
@@ -253,14 +285,18 @@ class ProjectNotes:
             return self
         if self.score_editor is None:
             raise ValueError('当前工程没有可编辑的原生音符。')
-        if rows == self.note_edits:
-            result = copy(self)
+        result = copy(self)
+        if rows != self.note_edits:
+            self._project_note_edits(result, rows)
+        if strokes == self.pitch_strokes:
+            sizes = self._stroke_sizes
+            strokes = self.pitch_strokes
         else:
-            result = ProjectNotes(self.project, self.score_editor.projected(list(rows)), score_editor=self.score_editor,
-                                  note_edits=rows, pitch_layer=self.pitch_layer)
+            strokes, sizes = _normalize_strokes(list(strokes), self._stroke_sizes)
         if strokes:
-            result.pitch_layer.resolve(strokes, result.note_patches)
-        result.pitch_strokes = strokes
+            result.pitch_layer.validate(strokes, result.note_patches, self._stroke_sizes, self.note_patches)
+        result.pitch_strokes = tuple(strokes)
+        result._stroke_sizes = sizes
         return result
 
     @property
