@@ -178,6 +178,10 @@
       "source": "src/vwa/chorus/chorus_ensemble.py"
     },
     {
+      "file": "src/vwa/analysis/tempo_estimator.py",
+      "source": "src/vwa/analysis/tempo_estimator.py"
+    },
+    {
       "file": "src/vwa/analysis/vocal_analyzer.py",
       "source": "src/vwa/analysis/vocal_analyzer.py"
     },
@@ -316,6 +320,10 @@
     {
       "file": "src/vwa/tuning/tuning_timeline.py",
       "source": "src/vwa/tuning/tuning_timeline.py"
+    },
+    {
+      "file": "src/vwa/tuning/review_audio_preview.py",
+      "source": "src/vwa/tuning/review_audio_preview.py"
     },
     {
       "file": "src/vwa/tuning/tuning_score_edits.py",

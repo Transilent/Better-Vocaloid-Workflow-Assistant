@@ -222,6 +222,59 @@ def load_prepared_style(job):
         return {}
 
 
+def load_review_report(job):
+    return task_store.read_json(Path(job) / 'midi/report.json') if job else {}
+
+
+def preparation_diagnostics(job, target=''):
+    report = load_review_report(job)
+    separation = task_store.read_json(Path(job) / 'separation-report.json')
+
+    def diagnostics(key):
+        return next((row for source in (report, separation)
+                     if isinstance(row := source.get(key), dict) and row), {})
+
+    tempo = diagnostics('tempo_analysis')
+    from vwa.formats.music_timing import validate_bpm
+
+    try:
+        bpm = validate_bpm(tempo.get('effective_bpm'))
+    except ValueError:
+        bpm = None
+    tempo_source = _text(tempo.get('tempo_source'))
+    bpm_formats = {
+        'auto_estimated': tr('BPM：{0}（自动测速）'),
+        'manual': tr('BPM：{0}（手动指定）'),
+        'fallback_default': tr('BPM：{0}（默认回退）'),
+    }
+    clarity = _text(diagnostics('dry_vocal_health').get('clarity'))
+    health_labels = {
+        'clean': tr('干声体检：干声清晰'),
+        'light_reverb': tr('干声体检：轻度混响'),
+        'heavy_reverb': tr('干声体检：混响较重，建议检查去混响处理'),
+        'weak_signal': tr('干声体检：有效人声偏弱'),
+    }
+    summary = report.get('review_summary')
+    summary = summary if isinstance(summary, dict) else {}
+    items = report.get('review_items')
+    items = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    secondary = sum(item.get('tier') == 'secondary' for item in items)
+
+    def count(key, default):
+        value = summary.get(key)
+        return value if type(value) is int and value >= 0 else default
+
+    high = count('high_count', len(items) - secondary)
+    secondary = count('secondary_count', secondary)
+    total = count('total', high + secondary)
+    return {
+        'bpmLabel': bpm_formats.get(tempo_source, tr('BPM：{0}')).format(f'{bpm:g}') if bpm else '',
+        'vocalHealthLabel': health_labels.get(clarity, ''), 'vocalHealthClarity': clarity or '',
+        'reviewHighCount': high, 'reviewSecondaryCount': secondary, 'reviewTotalCount': total,
+        'hasReviewTarget': bool(target and total), 'reviewArtifactId': target if total else '',
+    }
+
+
 def prepared_style_measurement(profile):
     from vwa.tuning.style_patch import MEASUREMENT_COUNTS, REFERENCE_MEASUREMENT
 
@@ -639,6 +692,14 @@ def detail(job, check=None, *, include_history=False):
     has_publication = bool(metadata.get('publication'))
     log_path = _task_log_path(path)
     request = _request_summary(row)
+    review_targets = targets.get('tuning', ()) if manageable else ()
+    review_target = next(iter(review_targets), '')
+    if review_target:
+        from vwa.tuning.tuning_score_edits import STRUCTURAL_FORMATS
+
+        structural_targets = {artifact['id'] for artifact in artifacts
+                              if Path(artifact['path']).suffix.lower().lstrip('.') in STRUCTURAL_FORMATS}
+        review_target = next((key for key in review_targets if key in structural_targets), review_target)
     result = {
         'jobId': _job_id(path),
         'title': title,
@@ -670,6 +731,7 @@ def detail(job, check=None, *, include_history=False):
         'artifacts': artifacts,
         'styleProfile': prepared_style_view(path, load_prepared_style(path))
         if not locked and not error_message and state in ('done', 'partial', 'completed') else {'available': False},
+        'preparationDiagnostics': preparation_diagnostics(path, review_target),
         'referenceVocalRoles': vocals if not locked and not error_message and action != 'processing' else {},
         'artifactDetails': artifact_details,
         'handoff': action,

@@ -1387,6 +1387,7 @@ class QuickBridge(QObject):
             elif previous in ('video_mixdown', 'publishing') and (dlv := self.loaded_panel('delivery')) is not None:
                 dlv.flush()
             elif previous == 'tuning' and (tn := self.loaded_panel('tuning')) is not None:
+                tn.stopReviewAudio()
                 tn._flush_draft()
         self.navigationChanged.emit()
         if skip_song_apply:
@@ -2373,6 +2374,13 @@ class QuickBridge(QObject):
     def tuneArtifact(self, artifact_id):
         self._checked_artifact(artifact_id, route='tuning')
 
+    @Slot(str)
+    def reviewTaskNotes(self, expected_job):
+        if expected_job == self.state.selected_task_id:
+            target = self.state.task_detail.get('preparationDiagnostics', {}).get('reviewArtifactId')
+            if target:
+                self._checked_artifact(target, route='tuning', open_review=True)
+
     @Slot()
     def mixTaskStems(self):
         self._checked_artifact(None, route='audio_mixdown')
@@ -2480,7 +2488,7 @@ class QuickBridge(QObject):
 
         self._work.start('mixdown-handoff', work, finish)
 
-    def _checked_artifact(self, artifact_id, *, route=None, expected_action=None):
+    def _checked_artifact(self, artifact_id, *, route=None, expected_action=None, open_review=False):
         job = self.state.selected_task_id
         if self.workBusy or not job or self.route != 'results':
             return
@@ -2511,6 +2519,8 @@ class QuickBridge(QObject):
                 plan = _task_actions.resolve_checked_artifact_plan(
                     shown, detail, job, artifact_id, route, expected, expected_action,
                 )
+                if open_review and detail['preparationDiagnostics']['reviewArtifactId'] != artifact_id:
+                    raise ValueError('当前交付已变化，请核对后再继续。')
             except (OSError, ValueError) as failure:
                 self._clear_work_task_lock()
                 self._error(failure)
@@ -2522,8 +2532,13 @@ class QuickBridge(QObject):
                     self._clear_work_task_lock()
                     self._error(ValueError('请选择调音工作台支持且已核验的工程。'))
                     return
+                if open_review:
+                    self.setTuningTab(0)
                 self.navigate('tuning', skip_song_apply=True)
-                self._tuning.accept_task(job, row)
+                if open_review:
+                    self._tuning.accept_task(job, row, openReview=True)
+                else:
+                    self._tuning.accept_task(job, row)
                 self._hold_tuning_handoff_lock(job)
             elif kind == 'open_local':
                 self._open_local(plan['path'])

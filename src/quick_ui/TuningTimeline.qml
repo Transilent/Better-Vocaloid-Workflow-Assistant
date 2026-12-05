@@ -30,6 +30,9 @@ CoreTimelineCanvas {
     required property var tracks
     required property var notes
     required property var regions
+    property var reviewMarkers: ({notes: ({}), gaps: []})
+    property string reviewActiveId: ""
+    property real reviewTimelineEnd: 0
     property bool compact: false
     signal noteFocused()
     signal regionFocused()
@@ -61,7 +64,7 @@ CoreTimelineCanvas {
     readonly property int hiddenLaneCount: Math.max(0, tracks.length - laneTracks.length)
 
     readonly property real origin: numberOr(view.timelineStart, 0)
-    readonly property real fullSpan: Math.max(0.001, numberOr(view.duration, 1))
+    readonly property real fullSpan: Math.max(0.001, numberOr(view.duration, 1), reviewTimelineEnd - origin)
     readonly property real fullEnd: origin + fullSpan
     readonly property real visibleSpan: clamp(numberOr(controller && controller.viewportSpan !== undefined ? controller.viewportSpan : view.viewportSpan, fullSpan),
         Math.min(fullSpan, 0.5), fullSpan)
@@ -815,6 +818,8 @@ CoreTimelineCanvas {
     onVisibleNotesChanged: { if (!panGesture) pitchSuggestion.restart(); scheduleScorePaint() }
     onLaneNotesChanged: scheduleScorePaint(); onLaneTracksChanged: scheduleScorePaint()
     onNoteRectsChanged: scheduleScorePaint(); onStyleSpansChanged: scheduleScorePaint()
+    onReviewMarkersChanged: scheduleScorePaint()
+    onReviewActiveIdChanged: scheduleScorePaint()
     onActiveTrackChanged: { closeLyric(); clearGesture(); scheduleScorePaint() }
     onScoreEditableChanged: if (!scoreEditable) closeLyric()
     onNoteToolChanged: { clearGesture(); scheduleScorePaint() }
@@ -881,8 +886,12 @@ CoreTimelineCanvas {
         if (!selectedNotes.length) addSelection(selectionStart, selectionEnd, false)
         addSelection(Math.min(pressTime, dragTime), Math.max(pressTime, dragTime), true)
 
+        const flagged = []
         const boxes = noteRects.map(box => {
             const note = box.note
+            const marker = reviewMarkers.notes[note.id]
+            if (marker) flagged.push([box.x, box.y, box.width, box.height,
+                marker.severity === "high", marker.id === reviewActiveId])
             const track = note.trackInk
             const style = styleForNote(note)
             const color = style && style.color ? style.color : track
@@ -893,6 +902,16 @@ CoreTimelineCanvas {
                 selected, note === hoveredNote,
                 noteTool && !note.timingReason && note.end <= visibleEnd && box.width >= 9 * scale]
         })
+        const gaps = []
+        for (const gap of reviewMarkers.gaps) {
+            if (gap.trackId !== activeTrack) continue
+            const left = Math.max(plotLeft, xForTime(gap.start))
+            const right = Math.min(plotRight, xForTime(gap.end))
+            const top = yForPitch(gap.pitch) + 2 * scale
+            const height = Math.max(1, pitchRowHeight - 4 * scale)
+            if (right > left && top + height > plotTop && top < plotBottom)
+                gaps.push([left, top, right - left, height, gap.lyric, gap.id === reviewActiveId])
+        }
         const lanes = []
         let footer = null
         if (multi) {
@@ -929,6 +948,7 @@ CoreTimelineCanvas {
         return {
             geometry: [plotLeft, plotRight, plotTop, plotBottom, pitchRowHeight, pitchOffset, rulerHeight, scale],
             marks: marks, selections: selections, notes: boxes, lanes: lanes, laneFooter: footer,
+            reviewFlags: flagged, reviewGaps: gaps,
             regions: [multi ? 0 : regionRowCount, regionRowHeight, vwaTr("风格"),
                 (styleSpans[activeTrack] || []).length ? "" : vwaTr("还未应用片段")],
             pitchLabel: qsTr("音高"), font: theme.uiFont

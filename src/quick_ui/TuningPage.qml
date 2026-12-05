@@ -38,16 +38,50 @@ Rectangle {
     property string laneTool: "note"
     readonly property bool canDrawExpression: hasProject && ["svp", "ustx"].includes(String(view.format || "").toLowerCase())
     property bool searchOpen: false
-    property var issues: []
-    property bool issuesTruncated: false
+    readonly property bool reviewOpen: controller.reviewPanelOpen
+    readonly property var reviewProgress: controller.reviewProgress
+    readonly property var reviewItems: controller.reviewItems
+    property var protectionIssues: ({rows: [], truncated: false})
     readonly property var draftReview: editStatus.draftReview || ({})
     function showDraftReview() {
         if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.opened)
             draftDialog.open()
     }
     onDraftReviewChanged: Qt.callLater(showDraftReview)
-    onVisibleChanged: { if (!visible && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
-    onTabChanged: { if (tab !== 0 && lyrics) lyrics.close(); Qt.callLater(showDraftReview) }
+    onVisibleChanged: {
+        if (!visible) {
+            if (lyrics) lyrics.close()
+            if (controller) controller.stopReviewAudio()
+        }
+        Qt.callLater(showDraftReview)
+    }
+    onTabChanged: {
+        if (tab !== 0) {
+            if (lyrics) lyrics.close()
+            if (controller) controller.stopReviewAudio()
+        }
+        Qt.callLater(showDraftReview)
+    }
+    onReviewOpenChanged: {
+        if (reviewOpen) {
+            if (lyrics) lyrics.close()
+            protectionIssues = controller.editingIssues()
+        } else if (secondaryReview) {
+            secondaryReview.expanded = false
+        }
+    }
+    Connections {
+        target: page.controller
+        function onEditingIssuesChanged() {
+            if (page.reviewOpen) page.protectionIssues = page.controller.editingIssues()
+        }
+        function onReviewFocusChanged() {
+            if (!page.reviewOpen) return
+            const active = page.controller.reviewActiveId
+            if (secondaryItems.model.some(row => row.id === active)) secondaryReview.expanded = true
+            Qt.callLater(page.scrollReviewCard)
+        }
+    }
     readonly property bool referencePanel: controller.studioPanelMode === "reference"
     readonly property bool referenceActive: controller.studioModeKey === "reference"
     readonly property bool hasReference: !!controller.studioReference
@@ -76,12 +110,6 @@ Rectangle {
     }
     function zoom(factor) {
         roll.zoomAt(factor, roll.visibleStart + roll.visibleSpan / 2)
-    }
-    function showIssues() {
-        const result = controller.editingIssues()
-        issues = result.rows || []
-        issuesTruncated = !!result.truncated
-        checks.open()
     }
     function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function tool(mode) {
@@ -119,6 +147,82 @@ Rectangle {
     }
     component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
     component Field: UiTextField { theme: page.theme; Layout.fillWidth: true }
+    component ReviewCard: UiCard {
+        id: reviewCard
+        required property var modelData
+        readonly property string reviewId: modelData.id
+        readonly property bool auditioning: page.controller.reviewAudioPlayingId === reviewId
+        objectName: "tuningReviewCard"
+        theme: page.theme; Layout.fillWidth: true
+        implicitHeight: cardContent.implicitHeight + 16
+        highlighted: page.controller.reviewActiveId === reviewId
+        ColumnLayout {
+            id: cardContent
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            anchors.margins: 8; spacing: 4
+            Flow {
+                Layout.fillWidth: true; spacing: 5
+                UiBadge { theme: page.theme; text: reviewCard.modelData.timeText }
+                UiBadge { theme: page.theme; text: reviewCard.modelData.trackName }
+                UiBadge { theme: page.theme; text: reviewCard.modelData.label }
+            }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                text: [reviewCard.modelData.reason, ...reviewCard.modelData.tags].filter(Boolean).join(" · ")
+            }
+            Flow {
+                Layout.fillWidth: true; spacing: 3
+                Tool {
+                    text: page.t("定位"); enabled: reviewCard.modelData.canLocate && !page.view.busy
+                    onClicked: page.controller.focusReviewItem(reviewCard.reviewId)
+                }
+                Tool {
+                    objectName: "tuningReviewAudio"
+                    text: page.t(reviewCard.auditioning ? "停止" : "试听原唱")
+                    enabled: page.controller.reviewAudioMode === "mix" ? page.controller.reviewMixAvailable : reviewCard.modelData.hasDry
+                    onClicked: page.controller.toggleReviewAudio(reviewCard.reviewId)
+                }
+                Tool {
+                    visible: reviewCard.modelData.canFix; enabled: !page.view.busy
+                    quiet: false; primary: true; text: page.t("一键修正")
+                    onClicked: page.controller.applyReviewFix(reviewCard.reviewId)
+                }
+                Tool {
+                    text: page.t("忽略"); enabled: !page.view.busy
+                    onClicked: page.controller.dismissReviewItem(reviewCard.reviewId)
+                }
+            }
+            RowLayout {
+                visible: reviewCard.modelData.editLyric
+                Layout.fillWidth: true
+                Field {
+                    id: reviewLyric
+                    objectName: "tuningReviewLyric"
+                    text: reviewCard.modelData.lyric
+                    placeholderText: page.t("修改歌词"); Accessible.name: placeholderText
+                    enabled: !page.view.busy
+                    onAccepted: page.controller.applyReviewLyric(reviewCard.reviewId, text)
+                }
+                Tool {
+                    text: page.t("保存歌词"); enabled: reviewLyric.enabled
+                    onClicked: page.controller.applyReviewLyric(reviewCard.reviewId, reviewLyric.text)
+                }
+            }
+        }
+    }
+
+    function scrollReviewCard() {
+        if (!reviewOpen || !controller) return
+        const active = controller.reviewActiveId
+        const primaryIndex = primaryItems.model.findIndex(row => row.id === active)
+        const secondaryIndex = secondaryItems.model.findIndex(row => row.id === active)
+        const card = primaryIndex >= 0 ? primaryItems.itemAt(primaryIndex)
+            : secondaryIndex >= 0 ? secondaryItems.itemAt(secondaryIndex) : null
+        if (!card || !card.visible) return
+        const top = card.mapToItem(reviewList, 0, 0).y
+        if (top < reviewFlick.contentY || top + card.height > reviewFlick.contentY + reviewFlick.height)
+            reviewFlick.contentY = Math.max(0, Math.min(top, reviewFlick.contentHeight - reviewFlick.height))
+    }
     component StudioAmount: UiSlider {
         required property string channel
         property bool supported: true
@@ -173,7 +277,7 @@ Rectangle {
 
     Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
     Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: lyrics.open() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: { page.controller.setReviewPanelOpen(false); lyrics.open() } }
     Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
     Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
     Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && lyrics.opened; onActivated: lyrics.close() }
@@ -263,7 +367,7 @@ Rectangle {
                 }
                 Button {
                     objectName: "tuningExport"
-                    visible: page.tab === 0
+                    visible: page.tab === 0 && !page.reviewOpen
                     enabled: page.hasProject && !page.view.busy
                     primary: true; leadingGlyph: "export_file"
                     text: page.t("导出虚拟歌手工程")
@@ -535,7 +639,7 @@ Rectangle {
                             leadingGlyph: "lyrics"
                             text: page.t("填词"); enabled: page.hasProject && !page.view.busy
                             helpText: page.withKey("填词", "tuning_lyrics", ["Ctrl+L"])
-                            onClicked: lyrics.open()
+                            onClicked: { page.controller.setReviewPanelOpen(false); lyrics.open() }
                         }
                         Tool {
                             glyph: "search"; text: page.t("搜词"); enabled: page.hasProject
@@ -546,15 +650,12 @@ Rectangle {
                         Tool {
                             objectName: "tuningCheckIssues"
                             leadingGlyph: "issues"
-                            text: page.t("检查")
+                            text: page.controller.issueCount > 0
+                                ? page.t("检查（{0}）").replace("{0}", page.controller.issueCount) : page.t("检查")
                             helpText: page.t("查看音符与编辑问题，点击即可定位。")
+                            selected: page.reviewOpen
                             enabled: page.hasProject && !page.view.busy
-                            onClicked: page.showIssues()
-                        }
-                        UiBadge {
-                            theme: page.theme
-                            readonly property int count: page.controller.issueCount
-                            visible: count > 0; text: String(count)
+                            onClicked: page.controller.toggleReviewPanel()
                         }
                     }
                 }
@@ -570,6 +671,9 @@ Rectangle {
                         tracks: page.tracks
                         notes: page.controller.notes
                         regions: page.controller.regions.filter(row => row.enabled)
+                        reviewMarkers: page.controller.reviewMarkers
+                        reviewActiveId: page.controller.reviewActiveId
+                        reviewTimelineEnd: page.controller.reviewTimelineEnd
                         showPlayhead: false
                         enableAudioTransport: false
                         compact: width < 640
@@ -737,7 +841,7 @@ Rectangle {
             }
             ScrollView {
                 id: inspector
-                visible: !lyrics.opened
+                visible: !lyrics.opened && !page.reviewOpen
                 objectName: "tuningInspectorPanel"
                 Layout.preferredWidth: page.width < 740 ? 220 : page.width < 1050 ? 304 : 328
                 Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
@@ -1226,6 +1330,143 @@ Rectangle {
                     }
                 }
             }
+            Rectangle {
+                objectName: "tuningReviewPanel"
+                visible: page.reviewOpen && !lyrics.opened
+                Layout.preferredWidth: page.width < 740 ? 240 : page.width < 1050 ? 304 : 328
+                Layout.minimumWidth: Layout.preferredWidth; Layout.maximumWidth: Layout.preferredWidth
+                Layout.fillHeight: true
+                color: page.theme.glassChrome
+                ColumnLayout {
+                    anchors.fill: parent; spacing: 6
+                    RowLayout {
+                        Layout.fillWidth: true; Layout.margins: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 2
+                            Label {
+                                text: page.t("待核对清单"); color: page.theme.text
+                                font.weight: Font.DemiBold
+                            }
+                            Caption {
+                                text: page.t("已处理 {0} / {1}").replace("{0}", page.reviewProgress.resolved)
+                                    .replace("{1}", page.reviewProgress.total)
+                            }
+                        }
+                        Tool { text: page.t("返回调音"); onClicked: page.controller.setReviewPanelOpen(false) }
+                    }
+                    Flow {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 3
+                        Repeater {
+                            model: [
+                                {key: "all", label: page.t("全部")}, {key: "pitch", label: page.t("音高")},
+                                {key: "split_ghost", label: page.t("碎音与切分")},
+                                {key: "lyric_gap", label: page.t("漏音与词")}
+                            ]
+                            delegate: Tool {
+                                required property var modelData
+                                selected: page.controller.reviewCategoryFilter === modelData.key
+                                text: modelData.label
+                                onClicked: page.controller.setReviewCategoryFilter(modelData.key)
+                            }
+                        }
+                    }
+                    Flow {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 3
+                        visible: page.controller.reviewMixAvailable || page.reviewProgress.autoGhostCount > 0
+                        Tool {
+                            visible: page.controller.reviewMixAvailable
+                            text: page.t("干声"); selected: page.controller.reviewAudioMode === "dry"
+                            onClicked: page.controller.setReviewAudioMode("dry")
+                        }
+                        Tool {
+                            visible: page.controller.reviewMixAvailable
+                            text: page.t("原曲"); selected: page.controller.reviewAudioMode === "mix"
+                            onClicked: page.controller.setReviewAudioMode("mix")
+                        }
+                        Tool {
+                            visible: page.reviewProgress.autoGhostCount > 0; enabled: !page.view.busy
+                            text: page.t("清理幽灵碎音（{0}）").replace("{0}", page.reviewProgress.autoGhostCount)
+                            onClicked: page.controller.cleanAllHighConfidenceGhosts()
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                        visible: !!page.controller.reviewNotice
+                        text: page.controller.reviewNotice; wrapMode: Text.Wrap; elide: Text.ElideNone
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    ScrollView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true; contentWidth: availableWidth
+                        Flickable {
+                            id: reviewFlick
+                            contentWidth: width; contentHeight: reviewList.implicitHeight + 12
+                            boundsBehavior: Flickable.StopAtBounds
+                            ColumnLayout {
+                                id: reviewList
+                                x: 8; y: 4; width: Math.max(0, reviewFlick.width - 20); spacing: 6
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: !page.reviewItems.length
+                                    text: page.t("当前筛选下没有待核对的音符。")
+                                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                                }
+                                Repeater {
+                                    id: primaryItems
+                                    model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "high") : []
+                                    delegate: ReviewCard {}
+                                }
+                                Section {
+                                    id: secondaryReview
+                                    objectName: "tuningSecondaryReview"
+                                    visible: secondaryItems.model.length > 0
+                                    title: page.t("次要提示（{0}）").replace("{0}", secondaryItems.model.length)
+                                    expanded: false
+                                    Repeater {
+                                        id: secondaryItems
+                                        model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "secondary") : []
+                                        delegate: ReviewCard {}
+                                    }
+                                }
+                                Section {
+                                    objectName: "tuningIssuesList"
+                                    visible: page.protectionIssues.rows.length > 0
+                                    title: page.t("编辑保护")
+                                    Repeater {
+                                        model: page.protectionIssues.rows
+                                        delegate: Tool {
+                                            required property var modelData
+                                            objectName: "tuningIssueRow"
+                                            Layout.fillWidth: true; leftAligned: true
+                                            text: [(modelData.lyric || page.t("无歌词音符")), modelData.reason].join(" · ")
+                                            onClicked: page.focusNote(modelData)
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                                        visible: page.protectionIssues.truncated
+                                        text: page.t("还有更多问题。处理当前清单后可重新检查。")
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    visible: !!page.reviewProgress.truncated
+                                    text: page.t("准备报告仅保留了优先级最高的核对项。")
+                                }
+                            }
+                        }
+                    }
+                    UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    Button {
+                        objectName: "tuningReviewExport"
+                        Layout.fillWidth: true; Layout.margins: 8
+                        enabled: page.hasProject && !page.view.busy
+                        primary: true; leadingGlyph: "export_file"
+                        text: page.t("导出候选工程")
+                        onClicked: page.exportProject()
+                    }
+                }
+            }
         }
         Loader {
             id: workshopLoader
@@ -1238,48 +1479,6 @@ Rectangle {
 
     PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.studio }
 
-    UiDialog {
-        id: checks
-        objectName: "tuningIssuesDialog"
-        theme: page.theme
-        title: page.t("检查音符与编辑问题")
-        width: Math.min(560, page.width - 32)
-        footer: Item {
-            implicitHeight: 50
-            Button {
-                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                anchors.rightMargin: 12
-                text: page.t("关闭")
-                onClicked: checks.close()
-            }
-        }
-        contentItem: ColumnLayout {
-            spacing: 7
-            Caption {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: !page.issues.length ? page.t("当前轨道没有发现问题。") : page.t("点击一项可定位到对应音符。")
-            }
-            ListView {
-                objectName: "tuningIssuesList"
-                visible: page.issues.length > 0
-                Layout.fillWidth: true; Layout.preferredHeight: Math.min(350, contentHeight)
-                model: page.issues; clip: true
-                delegate: Tool {
-                    required property var modelData
-                    objectName: "tuningIssueRow"
-                    width: ListView.view.width; leftAligned: true
-                    text: [(modelData.lyric || page.t("无歌词音符")), modelData.reason].filter(Boolean).join(" · ")
-                    onClicked: { page.focusNote(modelData); checks.close() }
-                }
-                ScrollBar.vertical: ScrollBar {}
-            }
-            Caption {
-                visible: page.issuesTruncated
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: page.t("还有更多问题。处理当前清单后可重新检查。")
-            }
-        }
-    }
     UiDialog {
         id: draftDialog
         objectName: "tuningDraftReviewDialog"
@@ -1322,6 +1521,8 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canUndoRegions; onActivated: page.controller.undoRegions() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
     Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.selection.regionId; onActivated: page.controller.removeSelectedRegion() }
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {

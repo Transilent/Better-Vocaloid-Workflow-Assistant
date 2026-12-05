@@ -2,6 +2,7 @@
 
 from ctypes import memmove
 from functools import cache, lru_cache
+import math
 from struct import Struct
 
 from PySide6.QtCore import Property, QPointF, QRectF, Qt, Signal
@@ -284,6 +285,34 @@ class TuningScorePaintItem(QQuickItem):
                 painter.drawRect(QRectF(x + .5, y + .5, max(0, w - 1), max(0, h - 1)))
                 if resize:
                     painter.fillRect(QRectF(x + w - 4 * scale, y + 3, round(scale), max(1, h - 6)), colors['text'])
+
+        painter.save()
+        painter.setClipRect(QRectF(left, top, right - left, bottom - top))
+        for x, y, w, h, high, active in scene.get('reviewFlags', ()):
+            ink = _color('#ff6961' if high else '#e8a23b', 1. if active else .78)
+            painter.fillRect(QRectF(x, y, w, min(h, (2.5 if active else 1.5) * scale)), ink)
+            if active:
+                painter.setPen(ink)
+                painter.drawRect(QRectF(x + .5, y + .5, max(0, w - 1), max(0, h - 1)))
+        for x, y, w, h, lyric, active in scene.get('reviewGaps', ()):
+            ink = _color('#e8a23b', .95 if active else .68)
+            painter.fillRect(QRectF(x, y, w, h), _color('#e8a23b', .20 if active else .10))
+            self._dashed_review_box(painter, x, y, w, h, ink, scale)
+            if lyric and h >= font_size + 2 and w >= round(18 * scale):
+                self._text(painter, colors['text'], lyric, x + pad, y + h / 2, w - 2 * pad)
+        painter.restore()
+
+    @staticmethod
+    def _dashed_review_box(painter, x, y, width, height, ink, scale):
+        dash, step = max(1, round(4 * scale)), max(2, round(7 * scale))
+        for offset in range(0, math.ceil(width), step):
+            length = min(dash, width - offset)
+            painter.fillRect(QRectF(x + offset, y, length, 1), ink)
+            painter.fillRect(QRectF(x + offset, y + height - 1, length, 1), ink)
+        for offset in range(0, math.ceil(height), step):
+            length = min(dash, height - offset)
+            painter.fillRect(QRectF(x, y + offset, 1, length), ink)
+            painter.fillRect(QRectF(x + width - 1, y + offset, 1, length), ink)
 
     @staticmethod
     def _text(painter, color, value, x, y, width=None):

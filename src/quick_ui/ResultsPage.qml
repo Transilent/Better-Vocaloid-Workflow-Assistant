@@ -11,6 +11,7 @@ Item {
     required property QtObject controller
     readonly property QtObject history: controller ? controller.history : null
     readonly property var detail: controller ? controller.taskDetail : ({})
+    readonly property var diagnostics: detail.preparationDiagnostics || ({})
     readonly property var preparedStyle: controller ? controller.taskStyleProfile : ({})
     readonly property string selected: controller ? controller.selectedTaskId : ""
     readonly property var current: controller ? controller.songs.current : ({})
@@ -382,6 +383,32 @@ Item {
                     TextNote {
                         Layout.fillWidth: true; elide: Text.ElideMiddle
                         text: page.selected
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        visible: !!page.diagnostics.bpmLabel || !!page.diagnostics.vocalHealthLabel
+                            || page.diagnostics.reviewTotalCount > 0
+                        spacing: 6
+                        UiBadge {
+                            theme: page.theme; visible: !!page.diagnostics.bpmLabel
+                            text: page.diagnostics.bpmLabel || ""
+                        }
+                        UiBadge {
+                            theme: page.theme; visible: !!page.diagnostics.vocalHealthLabel
+                            text: page.diagnostics.vocalHealthLabel || ""
+                        }
+                        UiBadge {
+                            theme: page.theme; visible: page.diagnostics.reviewTotalCount > 0
+                            text: qsTr("待核对 %1 项").arg(page.diagnostics.reviewTotalCount || 0)
+                        }
+                    }
+                    Action {
+                        objectName: "resultsReviewNotesButton"
+                        visible: page.diagnostics.hasReviewTarget === true
+                        enabled: !page.busy && !page.isRunning
+                        primary: true
+                        text: qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewTotalCount || 0)
+                        onClicked: page.controller.reviewTaskNotes(page.selected)
                     }
                     Action {
                         objectName: "resultsPreparedStyle"
