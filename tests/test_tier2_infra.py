@@ -234,8 +234,8 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m4-sbom-") as s
     sums_text = Path(out_paths["sha256sums"]).read_text(encoding="ascii")
     assert "VWA-Windows-x64.zip" in sums_text and "sbom.cdx.json" in sums_text
 
-# Installer, winget, signing docs & pytest conftest presence
-assert (APP / "packaging/installer/VWA.iss").is_file()
+# Velopack launcher, winget, signing docs & pytest conftest presence
+assert (APP / "packaging/velopack-launcher/VwaLauncher.csproj").is_file()
 assert (APP / "packaging/winget/Transilent.VWA.yaml").is_file()
 assert (APP / "docs/RELEASE_SIGNING.md").is_file()
 assert (APP / "tests/conftest.py").is_file()

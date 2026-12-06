@@ -337,7 +337,7 @@ def check_translation_first(root):
     assert not fit.points and not fit.local and not fit.review and abs(fit.movement - .05) < 1.e-7
     assert len(fit.anchors) == 13 and fit.residual_ms == 0
     project = ChorusProject.fresh().add((voice,))
-    with patch('vwa.chorus.chorus_audio._pedalboard', side_effect=AssertionError('translation needs no stretch')):
+    with patch('vwa.chorus.chorus_pitch_dsp.render_continuous_time_warp', side_effect=AssertionError('translation needs no stretch')):
         moved = render_track(replace(project, edits=(Edit(voice.id, 'timing', .36, 3.66, fit.movement),)),
                              voice, 'timing')[:, 0]
     np.testing.assert_array_equal(moved, np.pad(tone, (800, 0))[:len(tone)])

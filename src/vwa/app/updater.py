@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from vwa.app.vwa_io import installation_version_data
+from vwa.app.vwa_io import installation_version_data, semver_key
 import re
 import subprocess
 import sys
@@ -60,14 +60,7 @@ def current_channel():
         return 'stable'
 
 
-def version_key(value):
-    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?', value)
-    if not match:
-        raise ValueError('发布版本号无效。')
-    core = tuple(int(n) for n in match.groups()[:3])
-    suffix = match[4]
-    return core + (1 if suffix is None else 0,
-                   tuple((0, int(n)) if n.isdigit() else (1, n) for n in (suffix or '').split('.')))
+version_key = semver_key
 
 
 def is_newer(candidate, installed=None):

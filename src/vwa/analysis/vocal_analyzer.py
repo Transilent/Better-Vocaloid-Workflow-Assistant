@@ -614,7 +614,7 @@ def infer_pitch(path, cancel, progress, *, window=None):
 def prepare_audio(waveform, sample_rate):
     """Avoid stereo cancellation and hard clipping before the pitch model."""
     import numpy as np
-    import librosa
+    import soxr
     if type(sample_rate) not in (int, float) or not math.isfinite(sample_rate) or sample_rate < 8000:
         raise ValueError('音高提取需要有效的音频采样率。')
     x = np.asarray(waveform, dtype=np.float32)
@@ -628,7 +628,7 @@ def prepare_audio(waveform, sample_rate):
         average = x.mean(axis=1)
         x = average if np.mean(average * average) >= np.max(powers) * .2 else x[:, np.argmax(powers)]
     if sample_rate != 16000:
-        x = librosa.resample(x, orig_sr=sample_rate, target_sr=16000)
+        x = soxr.resample(x, float(sample_rate), 16000.0)
     peak = float(np.max(abs(x), initial=0))
     if peak > .98:
         x = x * (.98 / peak)

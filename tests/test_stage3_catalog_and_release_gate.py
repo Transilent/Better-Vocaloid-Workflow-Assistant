@@ -101,8 +101,17 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertEqual(preflight["gates"]["component_catalog"]["missing_modelscope"], [])
         self.assertEqual(preflight["gates"]["component_catalog"]["legacy_fallback_only"], [])
         self.assertTrue(preflight["gates"]["version_sync"]["ok"])
+        self.assertTrue(preflight["gates"]["package_manifests"]["ok"])
         self.assertTrue(preflight["gates"]["i18n_complete"]["ok"])
         self.assertTrue(preflight["gates"]["pyc_hygiene"]["ok"])
+
+        # 1b. Phase 0 hygiene: zero dead PyQt5 entries in dependencies/manifest.json & no Rubber Band PyDLL hack
+        from vwa.ui.quick_runtime import legacy_widget_runtime_file
+        from vwa.chorus import chorus_pitch_dsp
+        dep_manifest = json.loads((ROOT / "dependencies" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertFalse(any(legacy_widget_runtime_file(e["file"]) for e in dep_manifest["entries"]))
+        self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
+        self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
 
         # 2. Isolated copy sync_version_metadata updates all 4 files atomically
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-") as tmp:

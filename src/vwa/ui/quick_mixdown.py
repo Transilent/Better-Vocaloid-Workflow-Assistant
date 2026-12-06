@@ -340,7 +340,7 @@ class QuickMixdown(QObject):
 
     @Property('QVariantMap', notify=viewChanged)
     def view(self):
-        return copy.deepcopy(self._view)
+        return self._view
 
     @Property(int, notify=positionChanged)
     def position(self):
@@ -352,7 +352,7 @@ class QuickMixdown(QObject):
 
     @Property('QVariantList', notify=tracksChanged)
     def tracks(self):
-        return copy.deepcopy(self._tracks)
+        return self._tracks
 
     @Property(QObject, constant=True)
     def trackModel(self):
@@ -363,7 +363,7 @@ class QuickMixdown(QObject):
 
     @Property('QVariantMap', notify=alignmentChanged)
     def alignment(self):
-        return copy.deepcopy(self._alignment)
+        return self._alignment
 
     @Slot(float, float, result='QVariantMap')
     def alignmentWindow(self, start_ms, end_ms):
@@ -441,11 +441,11 @@ class QuickMixdown(QObject):
 
     @Property('QVariantList', notify=bandsChanged)
     def bands(self):
-        return copy.deepcopy(self._bands)
+        return self._bands
 
     @Property('QVariantList', notify=eqCurveChanged)
     def eqCurve(self):
-        return copy.deepcopy(self._eq_curve)
+        return self._eq_curve
 
     @Property('QVariantMap', notify=studioEqChanged)
     def studioEq(self):
@@ -462,28 +462,27 @@ class QuickMixdown(QObject):
 
     @Property('QVariantMap', notify=metersChanged)
     def meters(self):
-        return copy.deepcopy(self._meters)
+        return self._meters
 
     @Property('QVariantMap', notify=grHistoryChanged)
     def grHistory(self):
-        return copy.deepcopy(self._gr_history)
+        return self._gr_history
 
     @Property('QVariantMap', notify=spectrumChanged)
     def spectrum(self):
-        return copy.deepcopy(self._spectrum)
+        return self._spectrum
 
     @Property('QVariantList', notify=reverbCurveChanged)
     def reverbCurve(self):
-        curve = self._studio_reverb_curve if self._studio_id else self._reverb_curve
-        return copy.deepcopy(curve)
+        return self._studio_reverb_curve if self._studio_id else self._reverb_curve
 
     @Property('QVariantList', notify=presetsChanged)
     def presets(self):
-        return copy.deepcopy(self._presets)
+        return self._presets
 
     @Property('QVariantMap', notify=viewChanged)
     def support(self):
-        return copy.deepcopy(self._support)
+        return self._support
 
     @Property(bool, notify=viewChanged)
     def supportVisible(self):

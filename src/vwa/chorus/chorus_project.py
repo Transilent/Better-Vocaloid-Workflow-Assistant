@@ -16,7 +16,7 @@ SYLLABLE_GAIN = 'syllable_gain'
 SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata')
 LYRIC_LANGUAGES = ('ja', 'zh', 'en', 'yue')
 ALIGNMENT_ENGINES = ('auto', 'tifa')
-PITCH_ENGINES = ('auto', 'signalsmith', 'vwa', 'r3')
+PITCH_ENGINES = ('auto', 'signalsmith', 'vwa')
 NOTE_EDIT_KINDS = ('split', 'merge')
 SCORE_SOURCE_KINDS = ('external', 'preparation_draft')
 
@@ -463,6 +463,8 @@ class ChorusProject:
         if language not in ('', *LYRIC_LANGUAGES):
             raise ValueError('请选择受支持的歌词语言。')
         pitch_engine = data.get('pitch_engine', 'auto')
+        if pitch_engine == 'r3':
+            pitch_engine = 'auto'
         if pitch_engine not in PITCH_ENGINES:
             raise ValueError('修音引擎无效。')
         return cls(str(data['title']), str(data['id']), rate, tuple(records), score,

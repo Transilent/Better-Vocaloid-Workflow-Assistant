@@ -149,6 +149,18 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
     if not vs["ok"]:
         ok = False
 
+    # 1b. Declarative package-rules.json sync gate
+    if (root / "packaging" / "package-rules.json").is_file():
+        try:
+            from tools import sync_package_manifests
+            synced = sync_package_manifests.sync(root, write=False)
+            gates["package_manifests"] = synced
+            if not synced["ok"]:
+                ok = False
+        except Exception as exc:
+            ok = False
+            gates["package_manifests"] = {"ok": False, "error": str(exc)}
+
     # 3. i18n zero-missing gate
     i18n_script = root / "tools" / "extract_i18n.py"
     proc = subprocess.run(

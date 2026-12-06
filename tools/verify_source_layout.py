@@ -3,6 +3,16 @@ import json
 from pathlib import Path
 
 
+_LEGACY_ROOT_METADATA = (
+    'publish-selectors.json',
+    'source-files.json',
+    'portable-files.json',
+    'config.example.json',
+    'version.json',
+    'requirements-runtime.lock.txt',
+)
+
+
 def verify(root):
     root = Path(root).resolve()
     manifest = json.loads((root / 'packaging/source-files.json').read_text(encoding='utf-8'))
@@ -11,6 +21,14 @@ def verify(root):
     retired = manifest.get('retired_generated', ())
     stale = {name for name in retired if (root / name).exists()}
     stale.update(path.name for path in root.glob('*.py') if path.is_file())
+    stale.update(name for name in _LEGACY_ROOT_METADATA if (root / name).is_file())
+    legacy_quick = root / 'quick_ui'
+    if legacy_quick.is_dir():
+        stale.update(
+            path.relative_to(root).as_posix()
+            for path in legacy_quick.rglob('*')
+            if path.is_file() and (path.suffix in ('.qml', '.js') or path.name == 'qmldir')
+        )
     if stale:
         raise ValueError('Generated files remain. Run tools/Prepare-Source.ps1: ' + ', '.join(sorted(stale)))
     if len(catalog) != len(set(catalog)):

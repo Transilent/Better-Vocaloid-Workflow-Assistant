@@ -76,7 +76,8 @@ class V4UpdateTests(unittest.TestCase):
                 update.prepare_program_update('4.0.1', info, install,
                                               downloader=lambda *_: self.fail('download started for legacy source'))
             version_path.write_text(json.dumps({'version': '4.0.0-beta.1', **IDENTITY}), encoding='utf-8')
-            self.assertEqual(updater.compatible_update({**release, 'min_inplace_version': '4.0.0'}, root=install), info)
+            self.assertIsNone(updater.compatible_update({**release, 'min_inplace_version': '4.0.0'}, root=install))
+            self.assertEqual(updater.compatible_update({**release, 'min_inplace_version': '4.0.0-beta.1'}, root=install), info)
             plan = update.prepare_program_update('4.0.1', info, install, downloader=lambda *_: archive)
             with patch.object(update, 'installation_busy', return_value=False):
                 result = update.apply_update(plan)

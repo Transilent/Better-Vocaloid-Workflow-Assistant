@@ -42,6 +42,24 @@ class SidecarBusy(BlockingIOError):
     """Another process holds the first byte of the agreed sidecar."""
 
 
+_SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
+
+
+def semver_key(value: str):
+    """Canonical SemVer 2.0 sort key (prerelease < stable release)."""
+    if not isinstance(value, str):
+        raise ValueError('发布版本号无效。')
+    match = _SEMVER_RE.fullmatch(value.strip())
+    if not match:
+        raise ValueError('发布版本号无效。')
+    core = tuple(int(part) for part in match.groups()[:3])
+    suffix = match[4]
+    return core + (
+        1 if suffix is None else 0,
+        tuple((0, int(part)) if part.isdigit() else (1, part) for part in (suffix or '').split('.')),
+    )
+
+
 def file_stamp(path):
     try:
         info = os.stat(native_path(path))

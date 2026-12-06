@@ -126,23 +126,6 @@ def analysis_recording(project, track, folder, check):
                    score_lane=track.score_lane, timing_ref=track.timing_ref)
 
 
-def _pedalboard():
-    """Load the already managed optional DSP component via its public API."""
-    from vwa.mixdown.mixdown_runtime import cached_optional_packages, component_manifest, optional_packages
-
-    root, spec, _ = component_manifest()
-    packages = cached_optional_packages() or optional_packages(root, spec)
-    if packages:
-        path = str(packages)
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    try:
-        import pedalboard
-    except (ImportError, OSError) as error:
-        raise RuntimeError('修音需要混音效果组件（Pedalboard）。可先试听原声或仅对齐。') from error
-    return pedalboard
-
-
 PITCH_CONTEXT_S = .09
 PITCH_MAX_GAP_S = .095
 PITCH_SMOOTH_S = .028
@@ -354,14 +337,6 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto'):
         if dll is not None:
             st = dll.stat()
             engine_tag = f'{engine_tag}:{st.st_size}:{st.st_mtime_ns}'
-    elif resolved_engine == 'vwa' and engine == 'auto':
-        # Distinguish whether Pedalboard R3 is available so installing Pedalboard
-        # later invalidates fallback cache entries for >1 st shifts.
-        try:
-            _pedalboard()
-            engine_tag = f'{engine_tag}:r3ok'
-        except RuntimeError:
-            engine_tag = f'{engine_tag}:vwaonly'
     # Snapshot dry input so each independent voiced span reads immutable audio
     # and never perturbs a non-continuous neighbor.
     dry_source = samples.copy()
@@ -377,8 +352,7 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto'):
             samples[span_start:span_end] = cached
             continue
         clip = np.ascontiguousarray(dry.T)
-        edited = render_continuous_pitch(
-            clip, rate, shift, check, engine=engine, pedalboard_loader=_pedalboard).T
+        edited = render_continuous_pitch(clip, rate, shift, check, engine=engine).T
         if edited.shape != dry.shape or not np.isfinite(edited).all():
             raise ValueError('修音组件返回的长度、声道或采样无效。')
         edited = bypass_unvoiced_sibilants(dry, edited, rate, shift)

@@ -9,23 +9,11 @@ import subprocess
 from typing import Any, Callable, Iterable
 
 from vwa import APP_ROOT, DATA_ROOT, LAYOUT, resolve_layout_roots
-from vwa.app.vwa_io import atomic_json, installation_version_data
+from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key as _version_key
 from vwa.app.vwa_paths import effective_data_root, environment_value
 
 VELOPACK_PENDING_REL = Path("cache") / "updates" / "velopack-pending.json"
 RELEASES_BASE = "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases"
-
-
-def _version_key(value: str):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", str(value or "").strip())
-    if not match:
-        raise ValueError("发布版本号无效。")
-    core = tuple(int(n) for n in match.groups()[:3])
-    suffix = match[4]
-    return core + (
-        1 if suffix is None else 0,
-        tuple((0, int(n)) if n.isdigit() else (1, n) for n in (suffix or "").split(".")),
-    )
 
 
 def _infer_channel(version: str | None, declared: str | None = None) -> str:

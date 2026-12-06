@@ -17,7 +17,9 @@ import threading
 import time
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
 from vwa.state.project_state import read_preparation_status
-from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
+from vwa.app.vwa_io import (
+    SidecarBusy, cached_file_hash, exclusive_sidecar, file_hash as _RAW_FILE_HASH,
+)
 from vwa.app.vwa_paths import is_link_reparse
 
 SCHEMA = 1
@@ -270,29 +272,14 @@ def _metadata(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None)
 @contextmanager
 def _locked(job):
     """Independent of run.lock: inference children also commit their own outputs."""
-    import msvcrt
     job = Path(job).resolve()
     with _LOCK:
         lock_path = _safe(job / 'contract.lock', job)
-        with open(native_path(lock_path), 'a+b') as stream:
-            deadline = time.monotonic() + 20
-            while True:
-                stream.seek(0)
-                try:
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise ContractError('任务文件记录正在使用，请稍后重试。')
-                    time.sleep(.025)
-            try:
-                # Windows can lock a byte beyond EOF. Initialize only after
-                # acquiring it: another process may already own byte zero.
-                if stream.seek(0, 2) == 0:
-                    stream.write(b'0'); stream.flush()
+        try:
+            with exclusive_sidecar(lock_path, create=True, blocking=True, timeout=20.0):
                 yield
-            finally:
-                stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        except SidecarBusy as error:
+            raise ContractError('任务文件记录正在使用，请稍后重试。') from error
 
 
 def _write(job, data):
