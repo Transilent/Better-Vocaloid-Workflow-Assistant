@@ -442,12 +442,64 @@
       "source": "src/quick_ui/UiToastStack.qml"
     },
     {
+      "file": "src/quick_ui/VwaControls/Button.qml",
+      "source": "src/quick_ui/VwaControls/Button.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/CheckBox.qml",
+      "source": "src/quick_ui/VwaControls/CheckBox.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/ComboBox.qml",
+      "source": "src/quick_ui/VwaControls/ComboBox.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/Dialog.qml",
+      "source": "src/quick_ui/VwaControls/Dialog.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/Menu.qml",
+      "source": "src/quick_ui/VwaControls/Menu.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/MenuItem.qml",
+      "source": "src/quick_ui/VwaControls/MenuItem.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/MenuSeparator.qml",
+      "source": "src/quick_ui/VwaControls/MenuSeparator.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/ProgressBar.qml",
+      "source": "src/quick_ui/VwaControls/ProgressBar.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/ScrollBar.qml",
+      "source": "src/quick_ui/VwaControls/ScrollBar.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/Slider.qml",
+      "source": "src/quick_ui/VwaControls/Slider.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaControls/TextField.qml",
+      "source": "src/quick_ui/VwaControls/TextField.qml"
+    },
+    {
       "file": "src/quick_ui/VwaControls/ToolTip.qml",
       "source": "src/quick_ui/VwaControls/ToolTip.qml"
     },
     {
       "file": "src/quick_ui/VwaControls/qmldir",
       "source": "src/quick_ui/VwaControls/qmldir"
+    },
+    {
+      "file": "src/quick_ui/VwaTheme/VwaTheme.qml",
+      "source": "src/quick_ui/VwaTheme/VwaTheme.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaTheme/qmldir",
+      "source": "src/quick_ui/VwaTheme/qmldir"
     },
     {
       "file": "src/quick_ui/core/ArtifactDrawer.qml",

@@ -80,7 +80,14 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'components/native-audio/',
 )
 _QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
-_QUICK_STYLE_FILES = frozenset(('src/quick_ui/VwaControls/qmldir', 'src/quick_ui/VwaControls/ToolTip.qml'))
+_QUICK_STYLE_FILES = frozenset({
+    'src/quick_ui/VwaTheme/qmldir', 'src/quick_ui/VwaTheme/VwaTheme.qml',
+    'src/quick_ui/VwaControls/qmldir',
+    *(f'src/quick_ui/VwaControls/{name}.qml' for name in (
+        'ToolTip', 'Menu', 'MenuItem', 'MenuSeparator', 'Button', 'CheckBox',
+        'ComboBox', 'Dialog', 'ScrollBar', 'ProgressBar', 'TextField', 'Slider',
+    )),
+})
 _PACKAGED_PY_RE = re.compile(
     r'^src/(?:launch\.py|vwa/(?:__init__\.py|'
     r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'

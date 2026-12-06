@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 import QtQuick.Layouts
 
 Dialog {
     id: dialog
-    required property QtObject theme
+    property QtObject theme: VwaTheme
 
     parent: Overlay.overlay
     x: parent ? Math.round((parent.width - width) / 2) : 0

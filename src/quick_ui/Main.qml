@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 ApplicationWindow {
@@ -15,7 +16,8 @@ ApplicationWindow {
     required property bool systemDark
     required property bool showWindow
     property bool hardwareEffects: true
-    readonly property QtObject tokens: theme
+    readonly property QtObject theme: VwaTheme
+    readonly property var tokens: VwaTheme
     readonly property bool isMaximized: window.visibility === Window.Maximized
     function toggleMaximized() {
         if (window.isMaximized) window.showNormal()
@@ -155,27 +157,36 @@ ApplicationWindow {
     font.family: theme.uiFont
     font.pixelSize: theme.fontBody
     color: theme.bgBase
-    WorkspaceTheme {
-        id: theme
-        showArtwork: window.useArtwork
-        materialMode: String(window.preferences.material || "auto")
-        hardwareEffects: window.hardwareEffects
-        dark: window.preferences.theme === "dark"
-            || (window.preferences.theme === "system" && window.systemDark)
-        scale: window.initialScale || (window.preferences.ui_scale || 100) / 100
-        reduceMotion: window.initialReducedMotion || !!window.preferences.reduce_motion
-    }
-    WorkspaceTheme { id: popoverTheme }
+    Binding { target: VwaTheme; property: "showArtwork"; value: window.useArtwork }
+    Binding { target: VwaTheme; property: "materialMode"; value: String(window.preferences.material || "auto") }
+    Binding { target: VwaTheme; property: "hardwareEffects"; value: window.hardwareEffects }
     Binding {
-        when: stagePeekPopover.visible || songPopover.visible || spotlight.visible
-        restoreMode: Binding.RestoreNone
-        popoverTheme.showArtwork: theme.showArtwork
-        popoverTheme.materialMode: theme.materialMode
-        popoverTheme.hardwareEffects: theme.hardwareEffects
-        popoverTheme.dark: theme.dark
-        popoverTheme.scale: theme.scale
-        popoverTheme.reduceMotion: theme.reduceMotion
+        target: VwaTheme; property: "dark"
+        value: window.preferences.theme === "dark"
+            || (window.preferences.theme === "system" && window.systemDark)
     }
+    Binding {
+        target: VwaTheme; property: "scale"
+        value: window.initialScale || (window.preferences.ui_scale || 100) / 100
+    }
+    Binding {
+        target: VwaTheme; property: "reduceMotion"
+        value: window.initialReducedMotion || !!window.preferences.reduce_motion
+    }
+    palette.window: VwaTheme.bgSurface
+    palette.windowText: VwaTheme.text
+    palette.base: VwaTheme.bgBase
+    palette.alternateBase: VwaTheme.bgRaised
+    palette.text: VwaTheme.text
+    palette.button: VwaTheme.bgRaised
+    palette.buttonText: VwaTheme.text
+    palette.brightText: VwaTheme.text
+    palette.highlight: VwaTheme.selected
+    palette.highlightedText: VwaTheme.text
+    palette.placeholderText: VwaTheme.muted
+    palette.mid: VwaTheme.line
+    palette.toolTipBase: VwaTheme.bgRaised
+    palette.toolTipText: VwaTheme.text
 
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
@@ -644,12 +655,12 @@ ApplicationWindow {
             y = Math.max(48, Math.round(pt.y))
         }
         enter: Transition {
-            enabled: !popoverTheme.reduceMotion
+            enabled: !VwaTheme.reduceMotion
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 13
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
             blurSource: shellBody
             blurOffsetX: Math.max(0, stagePeekPopover.x - shellBody.x)
             blurOffsetY: Math.max(0, stagePeekPopover.y - shellBody.y)
@@ -661,19 +672,19 @@ ApplicationWindow {
                 spacing: 8
                 Label {
                     text: stagePeekPopover.stageTitle
-                    color: popoverTheme.text
-                    font.pixelSize: popoverTheme.fontTitle
+                    color: VwaTheme.text
+                    font.pixelSize: VwaTheme.fontTitle
                     font.weight: Font.DemiBold
                 }
                 UiBadge {
-                    theme: popoverTheme
+                    theme: VwaTheme
                     visible: stagePeekPopover.stageFiles.length > 0
                     text: String(stagePeekPopover.stageFiles.length)
                 }
                 Item { Layout.fillWidth: true }
                 UiButton {
                     objectName: "stagePeekGoWorkspace"
-                    theme: popoverTheme
+                    theme: VwaTheme
                     primary: true
                     implicitHeight: 28
                     leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
@@ -686,11 +697,11 @@ ApplicationWindow {
                     }
                 }
             }
-            UiDivider { theme: popoverTheme; Layout.fillWidth: true }
+            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
             Label {
                 visible: !!stagePeekPopover.stageTask.id
                 Layout.fillWidth: true
-                color: popoverTheme.accent
+                color: VwaTheme.accent
                 font.pixelSize: 12
                 text: [stagePeekPopover.stageTask.label, stagePeekPopover.stageTask.remaining || stagePeekPopover.stageTask.timing].filter(Boolean).join(" · ")
                 elide: Text.ElideRight
@@ -707,17 +718,17 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 34
                         radius: 8
-                        color: peekHover.hovered ? popoverTheme.glassControlHover : "transparent"
+                        color: peekHover.hovered ? VwaTheme.glassControlHover : "transparent"
                         HoverHandler { id: peekHover }
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 6; anchors.rightMargin: 4
                             spacing: 6
-                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: popoverTheme.muted; width: 15; height: 15 }
+                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: VwaTheme.muted; width: 15; height: 15 }
                             Label {
                                 Layout.fillWidth: true
                                 text: peekRow.modelData.name || ""
-                                color: popoverTheme.text
+                                color: VwaTheme.text
                                 font.pixelSize: 12
                                 elide: Text.ElideMiddle
                                 textFormat: Text.PlainText
@@ -725,14 +736,14 @@ ApplicationWindow {
                             Label {
                                 visible: !!peekRow.modelData.sizeText && !peekHover.hovered
                                 text: peekRow.modelData.sizeText || ""
-                                color: popoverTheme.muted
-                                font.family: popoverTheme.monoFont
+                                color: VwaTheme.muted
+                                font.family: VwaTheme.monoFont
                                 font.pixelSize: 11
                                 font.features: ({"tnum": 1})
                             }
                             UiButton {
                                 visible: peekHover.hovered && (peekRow.modelData.actions || []).length > 0
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 implicitHeight: 24
                                 leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
@@ -746,7 +757,7 @@ ApplicationWindow {
                             }
                             UiButton {
                                 visible: peekHover.hovered
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 glyph: "folder"
                                 padding: 0
@@ -762,15 +773,15 @@ ApplicationWindow {
                 visible: stagePeekPopover.stageFiles.length === 0 && !stagePeekPopover.stageTask.id
                 Layout.fillWidth: true
                 padding: 6
-                color: popoverTheme.muted
+                color: VwaTheme.muted
                 font.pixelSize: 12
                 text: window.t("暂无此阶段文件，可进入工作区开始创作。")
                 wrapMode: Text.Wrap
             }
-            UiDivider { theme: popoverTheme; Layout.fillWidth: true }
+            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
             UiButton {
                 objectName: "stagePeekOpenDrawer"
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -803,7 +814,7 @@ ApplicationWindow {
             y = Math.max(8, Math.min(Math.round(pt.y), maxY))
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 13
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
             blurSource: shellBody
             blurOffsetX: Math.max(0, songPopover.x - shellBody.x)
             blurOffsetY: Math.max(0, songPopover.y - shellBody.y)
@@ -828,12 +839,12 @@ ApplicationWindow {
             spacing: 4
             UiTextField {
                 id: songSearch
-                theme: popoverTheme
+                theme: VwaTheme
                 leadingGlyph: "search"
                 objectName: "shellSongSearch"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
-                font.pixelSize: popoverTheme.fontBody
+                font.pixelSize: VwaTheme.fontBody
                 placeholderText: window.t("搜最近歌曲…")
             }
             ScrollView {
@@ -857,7 +868,7 @@ ApplicationWindow {
                             HoverHandler { id: songRowHover }
                             UiButton {
                                 anchors.fill: parent
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 leftAligned: true
                                 quiet: true
                                 selected: songRowWrap.modelData.id === window.controller.songs.current.id
@@ -879,11 +890,11 @@ ApplicationWindow {
                                     delegate: Rectangle {
                                         required property string modelData
                                         width: 6; height: 6; radius: 3
-                                        color: modelData === "ready" ? popoverTheme.success
-                                            : modelData === "error" ? popoverTheme.error
+                                        color: modelData === "ready" ? VwaTheme.success
+                                            : modelData === "error" ? VwaTheme.error
                                             : "transparent"
                                         border.width: modelData === "idle" ? 1 : 0
-                                        border.color: popoverTheme.muted
+                                        border.color: VwaTheme.muted
                                         opacity: modelData === "idle" ? 0.45 : 0.92
                                     }
                                 }
@@ -894,7 +905,7 @@ ApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.rightMargin: 4
                                 anchors.verticalCenter: parent.verticalCenter
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 glyph: "folder"
                                 padding: 0
@@ -908,15 +919,15 @@ ApplicationWindow {
                         visible: window.controller.songs.recent.length === 0
                         Layout.fillWidth: true
                         padding: 8
-                        color: popoverTheme.muted
+                        color: VwaTheme.muted
                         font.pixelSize: 12
                         text: window.t("暂无最近歌曲，可在准备页新建。")
                     }
                 }
             }
-            Rectangle { Layout.fillWidth: true; height: 1; color: popoverTheme.glassBorderSubtle }
+            Rectangle { Layout.fillWidth: true; height: 1; color: VwaTheme.glassBorderSubtle }
             UiButton {
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -925,7 +936,7 @@ ApplicationWindow {
                 onClicked: if (window.controller.songs.newSong()) window.go("processing")
             }
             UiButton {
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -947,12 +958,12 @@ ApplicationWindow {
         modal: true
         focus: true
         enter: Transition {
-            enabled: !popoverTheme.reduceMotion
+            enabled: !VwaTheme.reduceMotion
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 16
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 16
             blurSource: shellBody
             blurOffsetX: Math.max(0, spotlight.x - shellBody.x)
             blurOffsetY: Math.max(0, spotlight.y - shellBody.y)
@@ -972,10 +983,10 @@ ApplicationWindow {
             const cmds = [
                 {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
                     run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
-                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: popoverTheme.dark ? "sun" : "moon",
-                    run: () => window.controller.support.setSetting("theme", popoverTheme.dark ? "light" : "dark")},
+                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: VwaTheme.dark ? "sun" : "moon",
+                    run: () => window.controller.support.setSetting("theme", VwaTheme.dark ? "light" : "dark")},
                 {group: window.t("快捷命令"), label: window.t("切换玻璃或纯色材质"), icon: "sparkles",
-                    run: () => window.controller.support.setSetting("material", popoverTheme.glassEnabled ? "solid" : "auto")},
+                    run: () => window.controller.support.setSetting("material", VwaTheme.glassEnabled ? "solid" : "auto")},
                 {group: window.t("快捷命令"), label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
                     run: () => window.toggleSidebar()},
                 {group: window.t("快捷命令"), label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
@@ -1044,7 +1055,7 @@ ApplicationWindow {
             UiTextField {
                 id: spotlightSearch
                 objectName: "shellSpotlightSearch"
-                theme: popoverTheme
+                theme: VwaTheme
                 leadingGlyph: "search"
                 Layout.fillWidth: true
                 placeholderText: window.t("搜索最近歌曲与快捷操作…")
@@ -1057,7 +1068,7 @@ ApplicationWindow {
                 visible: !spotlight.matches.length
                 Layout.fillWidth: true
                 text: window.t("没有找到歌曲或操作")
-                color: popoverTheme.muted
+                color: VwaTheme.muted
                 font.pixelSize: 13
                 padding: 10
             }
@@ -1072,7 +1083,7 @@ ApplicationWindow {
                 spacing: 2
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: UiScrollBar { theme: popoverTheme }
+                ScrollBar.vertical: UiScrollBar { theme: VwaTheme }
                 section.property: "group"
                 section.criteria: ViewSection.FullString
                 section.delegate: Item {
@@ -1083,8 +1094,8 @@ ApplicationWindow {
                         anchors.left: parent.left; anchors.leftMargin: 8
                         anchors.bottom: parent.bottom; anchors.bottomMargin: 3
                         text: section
-                        color: popoverTheme.muted
-                        font.family: popoverTheme.uiFont
+                        color: VwaTheme.muted
+                        font.family: VwaTheme.uiFont
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.3
@@ -1095,7 +1106,7 @@ ApplicationWindow {
                     required property int index
                     width: ListView.view.width
                     height: spotlightList.rowHeight
-                    theme: popoverTheme; leftAligned: true; quiet: true
+                    theme: VwaTheme; leftAligned: true; quiet: true
                     selected: ListView.isCurrentItem
                     leadingGlyph: modelData.icon
                     text: modelData.label
@@ -1106,7 +1117,7 @@ ApplicationWindow {
                     onClicked: spotlight.run(modelData)
                     UiBadge {
                         visible: !!text; text: modelData.key || ""
-                        theme: popoverTheme
+                        theme: VwaTheme
                         anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                     }
                 }
@@ -1681,15 +1692,6 @@ ApplicationWindow {
             || (route === "chorus" && (window.status.chorusPlaying || window.status.chorusDirty))
         active: visited
         visible: selected && status === Loader.Ready
-        WorkspaceTheme {
-            id: pageTheme
-            showArtwork: theme.showArtwork
-            materialMode: theme.materialMode
-            hardwareEffects: theme.hardwareEffects
-            dark: theme.dark
-            scale: theme.scale
-            reduceMotion: theme.reduceMotion
-        }
         NumberAnimation {
             id: pageFadeIn
             target: pageLoader
@@ -1709,7 +1711,7 @@ ApplicationWindow {
             if (!completed || visited)
                 return
             if (!source.toString()) {
-                const properties = { theme: pageTheme, controller: panel ? window.controller[panel] : window.controller }
+                const properties = { theme: window.theme, controller: panel ? window.controller[panel] : window.controller }
                 if (["tuning", "chorus", "audio_mixdown"].includes(route))
                     properties.pageActive = Qt.binding(() => pageLoader.pageActive)
                 setSource(Qt.resolvedUrl(file), properties)

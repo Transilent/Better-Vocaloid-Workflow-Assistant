@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 ComboBox {
     id: combo
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string fieldLabel: ""
 
     textRole: "label"

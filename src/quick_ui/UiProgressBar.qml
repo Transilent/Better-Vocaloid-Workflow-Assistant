@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 ProgressBar {
     id: control
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property color fillColor: theme.accent
 
     implicitWidth: Math.round(140 * theme.scale)

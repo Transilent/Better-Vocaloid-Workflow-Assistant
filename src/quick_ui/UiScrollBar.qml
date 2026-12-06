@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 ScrollBar {
     id: bar
-    required property QtObject theme
+    property QtObject theme: VwaTheme
 
     implicitWidth: orientation === Qt.Vertical ? Math.round(10 * theme.scale) : 0
     implicitHeight: orientation === Qt.Horizontal ? Math.round(10 * theme.scale) : 0

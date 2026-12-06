@@ -1,11 +1,11 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 MenuSeparator {
     id: sep
-    property QtObject theme: null
+    property QtObject theme: VwaTheme
     readonly property QtObject t: theme
-        || (sep.parent && sep.parent.parent && sep.parent.parent.theme ? sep.parent.parent.theme : null)
     readonly property real s: t ? (t.scale || 1) : 1
     readonly property bool isDark: t ? !!t.dark : true
 

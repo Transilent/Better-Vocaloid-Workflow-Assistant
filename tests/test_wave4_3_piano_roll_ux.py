@@ -331,7 +331,7 @@ class TuningPianoRollEditingTests(unittest.TestCase):
                 lane.close()
 
     def test_all_app_menus_use_themed_ui_menu_items(self):
-        """Every menu across src/quick_ui/ must use themed UiMenuItem/UiMenuSeparator (no dark-mode black text)."""
+        """App menus use themed wrappers; the native style reads the shared singleton."""
         import re
 
         pat_item = re.compile(r'\bMenuItem\b(?=\s*\{)')
@@ -341,6 +341,9 @@ class TuningPianoRollEditingTests(unittest.TestCase):
             if qml.name in ('UiMenuItem.qml', 'UiMenuSeparator.qml'):
                 continue
             text = qml.read_text(encoding='utf-8')
+            if qml.parent.name == 'VwaControls':
+                self.assertIn('import VwaTheme', text, qml.name)
+                continue
             if pat_item.search(text) or pat_sep.search(text):
                 offenders.append(str(qml.relative_to(SRC / 'quick_ui')))
         self.assertEqual(offenders, [], f'Unthemed MenuItem/MenuSeparator found in: {offenders}')
@@ -359,7 +362,8 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         raw_sb = [
             str(qml.relative_to(SRC / 'quick_ui'))
             for qml in sorted((SRC / 'quick_ui').rglob('*.qml'))
-            if qml.name != 'UiScrollBar.qml' and pat_sb.search(qml.read_text(encoding='utf-8'))
+            if qml.name != 'UiScrollBar.qml' and qml.parent.name != 'VwaControls'
+            and pat_sb.search(qml.read_text(encoding='utf-8'))
         ]
         self.assertEqual(raw_sb, [], f'Unthemed ScrollBar found in: {raw_sb}')
 

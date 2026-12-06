@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 Button {
     id: control
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property bool selected: false
     property color selectedTint: "transparent"
     property bool primary: false

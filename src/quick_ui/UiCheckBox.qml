@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 CheckBox {
     id: control
-    required property QtObject theme
+    property QtObject theme: VwaTheme
 
     implicitHeight: Math.max(Math.round(32 * theme.scale), implicitContentHeight + Math.round(6 * theme.scale))
     spacing: Math.round(8 * theme.scale)

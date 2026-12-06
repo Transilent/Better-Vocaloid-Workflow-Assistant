@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import VwaTheme
 
 Menu {
     id: menu
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     readonly property real s: theme ? (theme.scale || 1) : 1
     readonly property bool isDark: theme ? !!theme.dark : true
 
