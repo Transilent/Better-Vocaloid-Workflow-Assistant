@@ -134,8 +134,26 @@ class SettingsState:
         self.values['download_source'] = source if source in self.sources else self.sources[0]
         proxy_mode = config.get('network_proxy_mode', 'direct')
         self.values['network_proxy_mode'] = proxy_mode if proxy_mode in _CHOICES['network_proxy_mode'] else 'direct'
-        for key in ('gpu_backend', 'cpu_threads', 'alignment_engine', 'update_channel'):
+        for key in ('gpu_backend', 'cpu_threads', 'alignment_engine'):
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else _CHOICES[key][0]
+        raw_cfg_path = DATA_ROOT / 'config.json'
+        explicit_channel = None
+        if raw_cfg_path.is_file():
+            try:
+                raw_cfg = json.loads(raw_cfg_path.read_text(encoding='utf-8-sig'))
+                if isinstance(raw_cfg, dict):
+                    upd_sec = raw_cfg.get('updates')
+                    if isinstance(upd_sec, dict) and upd_sec.get('channel') in _CHOICES['update_channel']:
+                        explicit_channel = upd_sec['channel']
+                    elif raw_cfg.get('update_channel') in _CHOICES['update_channel']:
+                        explicit_channel = raw_cfg['update_channel']
+            except (OSError, ValueError, TypeError):
+                explicit_channel = None
+        if explicit_channel is not None:
+            self.values['update_channel'] = explicit_channel
+        else:
+            default_ch = updater.current_channel()
+            self.values['update_channel'] = default_ch if default_ch in _CHOICES['update_channel'] else 'stable'
         self.values['proxy_url'] = str(config.get('proxy_url') or '')
         for key in ('check_for_updates', 'auto_download_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
@@ -411,7 +429,12 @@ class SettingsState:
             else:
                 heading = f'发现新版本 {version}'
             if self.release.get('update'):
-                kind_label = '（含运行库增量补丁）' if self.release['update'].get('kind') == 'runtime_patch' else ''
+                upd = self.release['update']
+                kind_label = (
+                    '（增量更新）' if upd.get('is_delta')
+                    else '（含运行库增量补丁）' if upd.get('kind') == 'runtime_patch'
+                    else ''
+                )
                 msg = f'{heading}{kind_label}。'
             elif self.release.get('full_package_required') and full_notice:
                 msg = f'{heading}（需要全量更新）：{full_notice}'
@@ -514,6 +537,9 @@ class SettingsState:
 
     @staticmethod
     def installed_quick_frontend():
+        from vwa.app import velopack_bridge
+        if velopack_bridge.is_velopack_install(ROOT):
+            return True
         from vwa.ui.quick_runtime import installed_for_program_update
         return installed_for_program_update(ROOT)
 

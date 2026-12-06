@@ -518,6 +518,10 @@
       "source": "src/vwa/app/data_migration.py"
     },
     {
+      "file": "src/vwa/app/velopack_bridge.py",
+      "source": "src/vwa/app/velopack_bridge.py"
+    },
+    {
       "file": "src/vwa/ui/quick_gpu_geom.py",
       "source": "src/vwa/ui/quick_gpu_geom.py"
     },

@@ -97,7 +97,7 @@ def compatible_update(inventory, *, root=None):
     min_inplace = inventory.get('min_inplace_version')
     if isinstance(min_inplace, str) and min_inplace.strip() and installed_ver:
         try:
-            if version_key(installed_ver)[:3] < version_key(min_inplace.strip())[:3]:
+            if version_key(installed_ver) < version_key(min_inplace.strip()):
                 return None
         except ValueError:
             pass
@@ -245,9 +245,12 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
 
 
 def _discover_channel(source, reader, requested_channel):
-    urls = (MODELSCOPE_CHANNELS_URL, CHANNELS_URL) if source == 'modelscope' else (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
     if source == 'direct':
         urls = (CHANNELS_URL,)
+    elif source == 'modelscope' or (source == 'auto' and reader is read_small):
+        urls = (MODELSCOPE_CHANNELS_URL, CHANNELS_URL)
+    else:
+        urls = (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
     for url in urls:
         try:
             selected = _select_channel_entry(json.loads(reader(url, source)), requested_channel)
@@ -277,7 +280,12 @@ def check_release(source='auto', reader=read_small, *, channel=None):
     requested_channel = normalize_channel(channel if channel is not None else current_channel())
     allow_pre = requested_channel != 'stable'
 
-    if allow_pre or source == 'modelscope':
+    if reader is read_small:
+        from vwa.app import velopack_bridge
+        if velopack_bridge.is_velopack_install():
+            return velopack_bridge.check_update(source, channel=requested_channel)
+
+    if allow_pre or source == 'modelscope' or (source == 'auto' and reader is read_small):
         selected = _discover_channel(source, reader, requested_channel)
         if selected is not None:
             return _release_from_channel_entry(selected, source, reader, requested_channel)
@@ -369,6 +377,12 @@ def is_silent_download_eligible(release, max_bytes=SILENT_UPDATE_MAX_BYTES):
 def prepare_update(release, source='auto', progress=lambda *args: None, check=None,
                    root=ROOT, downloader=None, workers=None):
     source = normalize_source(source)
+    if (downloader is None
+            and (release.get('velopack')
+                 or (isinstance(release.get('update'), dict)
+                     and release['update'].get('kind') == 'velopack'))):
+        from vwa.app import velopack_bridge
+        return velopack_bridge.download_update(release, source, progress, check=check)
     from vwa.app.optional_components import download
     from tools.update_apply import prepare_program_update, prepare_runtime_patch
     root = Path(root).resolve()
@@ -453,6 +467,10 @@ def _reject_pending(root, plan, receipt, installed, reason, message):
 
 def pending_update(root=ROOT):
     root = Path(root).resolve()
+    from vwa.app import velopack_bridge
+    vpk_pending = velopack_bridge.pending_velopack_update(root)
+    if vpk_pending is not None:
+        return vpk_pending
     try:
         receipt = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8'))
         if (not isinstance(receipt, dict) or not isinstance(receipt.get('plan'), str)
@@ -508,6 +526,10 @@ def pending_update(root=ROOT):
 
 def restart_to_apply(plan):
     plan = Path(plan).resolve()
+    if plan.name == 'velopack-pending.json':
+        from vwa.app import velopack_bridge
+        velopack_bridge.apply_update(plan)
+        return
     if not plan.is_relative_to(ROOT / 'cache/updates'):
         raise ValueError('更新计划路径无效。')
     receipt = pending_update(ROOT)

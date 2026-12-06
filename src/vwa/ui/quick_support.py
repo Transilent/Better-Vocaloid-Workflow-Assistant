@@ -985,13 +985,34 @@ class QuickSupport(QObject):
         if self.discovery.kind:
             return
         from vwa.app.vwa_net import direct_urlopen
+        source = str(self.state.values.get('download_source') or 'auto')
+
         def work(stop, _send):
-            if not stop.is_set():
-                with direct_urlopen('https://api.github.com/', timeout=5, allow_system_proxy=True) as response:
-                    response.read(1)
-        def finish(_result, error):
-            self.owner.pushToast('连接正常。' if error is None else '连接失败，请检查代理地址或切换下载源。',
-                                 'success' if error is None else 'warning')
+            targets = (
+                [('GitHub', 'https://github.com/')] if source == 'direct'
+                else [('魔搭镜像', updater.MODELSCOPE_CHANNELS_URL)] if source == 'modelscope'
+                else [('魔搭镜像', updater.MODELSCOPE_CHANNELS_URL), ('GitHub', 'https://github.com/')]
+            )
+            last_error = None
+            for label, url in targets:
+                if stop.is_set():
+                    raise InterruptedError('Connection test cancelled')
+                try:
+                    with direct_urlopen(url, timeout=6, allow_system_proxy=True, public_download=True) as response:
+                        response.read(1)
+                    return label
+                except OSError as exc:
+                    last_error = exc
+            raise last_error or OSError('无法连接到更新与模型服务器。')
+
+        def finish(result, error):
+            if isinstance(error, InterruptedError):
+                return
+            if error is None:
+                self.owner.pushToast(f'连接正常（{result} 可用）。', 'success')
+            else:
+                self.owner.pushToast('连接失败，请检查代理地址或切换下载源。', 'warning')
+
         self.discovery.start('connection-test', work, finish)
 
     @Slot()
@@ -1265,9 +1286,18 @@ class QuickSupport(QObject):
                     and updater.is_silent_download_eligible(self.state.release)):
                 self._start_silent_download(dict(self.state.release))
 
-        self.discovery.start('update-check', lambda stop, _send: updater.check_release(
-            source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
-            channel=self.state.values.get('update_channel')), complete)
+        def run_check(stop, _send):
+            from vwa.app import velopack_bridge
+            channel = self.state.values.get('update_channel')
+            if velopack_bridge.is_velopack_install():
+                return velopack_bridge.check_update(source, channel=channel, check=stop.is_set)
+            return updater.check_release(
+                source,
+                reader=lambda url, route, **kwargs: read_small(url, route, timeout=5, check=stop.is_set, **kwargs),
+                channel=channel,
+            )
+
+        self.discovery.start('update-check', run_check, complete)
 
     def flushSettings(self, timeout=None):
         return self._appearance_writes.flush(timeout)
