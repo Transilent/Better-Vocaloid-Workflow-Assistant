@@ -17,7 +17,6 @@ Item {
     onDrawingActiveChanged: {
         if (drawingActive) {
             if (gridCanvas && gridCanvas.dirty) schedulePaint(gridCanvas)
-            if (spectrumCanvas && spectrumCanvas.dirty) schedulePaint(spectrumCanvas)
         } else {
             dragPublish.stop()
             flushDrag()
@@ -50,8 +49,6 @@ Item {
     readonly property var gridTheme: [theme.line, theme.selectedLine, theme.muted, theme.scale]
     readonly property color responseInk: theme.accent
     onGridThemeChanged: schedulePaint(gridCanvas)
-    onBeforeInkChanged: schedulePaint(spectrumCanvas)
-    onAfterInkChanged: schedulePaint(spectrumCanvas)
 
     readonly property real expectedMaxHz: Math.max(30, safeNumber(maxHz, 20000))
     readonly property int availableBands: Math.min(4, bands ? bands.length : 0)
@@ -59,10 +56,8 @@ Item {
     readonly property string spectrumSource: spectrum && spectrum.source ? String(spectrum.source) : ""
     readonly property string currentType: activeBand >= 0 ? String(bandValue(activeBand, "type", "bell")) : "bell"
 
-    onSpectrumChanged: schedulePaint(spectrumCanvas)
     onMaxHzChanged: {
         schedulePaint(gridCanvas)
-        schedulePaint(spectrumCanvas)
     }
 
     Timer {
@@ -458,29 +453,21 @@ Item {
                 }
             }
 
-            Canvas {
-                id: spectrumCanvas
-                property bool dirty: true
+            MixdownSpectrumItem {
+                id: spectrumGraph
                 objectName: "mixdownEqSpectrum"
                 x: chartFrame.plotBounds.left
                 y: chartFrame.plotBounds.top
                 width: chartFrame.plotBounds.width
                 height: chartFrame.plotBounds.height
-                renderTarget: Canvas.Image
-                onWidthChanged: root.schedulePaint(spectrumCanvas)
-                onHeightChanged: root.schedulePaint(spectrumCanvas)
-                onVisibleChanged: if (visible) root.schedulePaint(spectrumCanvas)
-                onAvailableChanged: if (available && visible) root.schedulePaint(spectrumCanvas)
-                onPaint: {
-                    if (!root.drawingActive) { dirty = true; return }
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    if (!root.hasSpectrum)
-                        return
-                    const freqs = root.spectrum.freqs;
-                    root.drawSpectrum(ctx, root.spectrum.after, freqs, width, height, root.afterInk, false);
-                    root.drawSpectrum(ctx, root.spectrum.before, freqs, width, height, root.beforeInk, true);
-                }
+                spectrum: root.drawingActive ? root.spectrum : ({})
+                minFreq: 20
+                maxFreq: root.expectedMaxHz
+                floorDb: root.spectrumFloor
+                beforeInk: root.beforeInk
+                afterInk: root.afterInk
+                fillAlpha: .12
+                lineWidth: 1.85 * root.theme.scale
             }
 
             EqResponseItem {
@@ -821,53 +808,4 @@ Item {
         }
     }
 
-    function drawSpectrum(ctx, values, freqs, width, height, ink, isBefore) {
-        if (!values || !freqs)
-            return;
-        const count = Math.min(values.length, freqs.length);
-        const maxHz = root.expectedMaxHz;
-        const pxPerLog = width / Math.log(maxHz / 20);
-        const floor = root.spectrumFloor;
-        let firstX = NaN;
-        let lastX = NaN;
-        let hasLevel = false;
-        ctx.beginPath();
-        for (let index = 0; index < count; ++index) {
-            const hz = Number(freqs[index]);
-            const level = Number(values[index]);
-            if (!isFinite(level) || !isFinite(hz) || hz < 20 || hz > maxHz)
-                continue;
-            const x = Math.log(hz / 20) * pxPerLog;
-            const y = root.clamp(level / floor, 0, 1) * height;
-            if (!isFinite(firstX)) {
-                firstX = x;
-                ctx.moveTo(x, y);
-            } else {
-                ctx.lineTo(x, y);
-            }
-            lastX = x;
-            hasLevel = hasLevel || level > floor;
-        }
-        if (!hasLevel || !isFinite(firstX) || !(lastX > firstX))
-            return;
-
-        const scale = root.theme.scale;
-        ctx.strokeStyle = ink;
-        ctx.globalAlpha = isBefore ? 0.86 : 0.93;
-        ctx.lineWidth = Math.max(1, (isBefore ? 1.2 : 1.85) * scale);
-        ctx.lineJoin = "round";
-        ctx.setLineDash(isBefore ? [3.5 * scale, 3 * scale] : []);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        if (!isBefore) {
-            ctx.lineTo(lastX, height);
-            ctx.lineTo(firstX, height);
-            ctx.closePath();
-            ctx.globalAlpha = 0.12;
-            ctx.fillStyle = ink;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-        }
-    }
 }

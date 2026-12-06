@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
-import "ChorusWaveform.js" as Wave
+import Vwa.AudioGraphs 1.0
 
 Rectangle {
     id: page
@@ -559,60 +559,53 @@ Rectangle {
                     function levelAt(y) { return Math.max(-18, Math.min(18, (1 - y / height * 2) * 22)) }
                     function plotTime(x, mods) { return snapToGrid(timeAt(x), mods) }
 
-                    Canvas {
+                    Item {
                         id: gainGraph
                         anchors.fill: parent
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.fillStyle = page.theme.bgBase; ctx.fillRect(0, 0, width, height)
-                            dynamics.paintTimeGrid(ctx, dynamics.timeRulerHeight, height, 0)
-                            const start = Math.max(dynamics.timeInset, dynamics.timePixel(page.view.rangeFirst))
-                            const end = Math.min(width, dynamics.timePixel(page.view.rangeLast))
-                            if (end > start) {
-                                ctx.fillStyle = page.theme.accent; ctx.globalAlpha = .12
-                                ctx.fillRect(start, dynamics.timeRulerHeight, end - start, height)
-                            }
-                            ctx.globalAlpha = .58
-                            ctx.strokeStyle = page.theme.muted
-                            ctx.beginPath()
-                            const center = height * .53
-                            for (let x = dynamics.timeInset; x < width; x += 2) {
-                                const time = Wave.sourceTime(dynamics.take.timing || [], dynamics.timeAt(x))
-                                const i = Math.floor((time - dynamics.take.offset) / (dynamics.take.duration || 1) * dynamics.levels.length)
-                                const amplitude = i >= 0 && i < dynamics.levels.length ? Math.abs(dynamics.levels[i]) : .001
-                                ctx.moveTo(x, center - amplitude * height * .32)
-                                ctx.lineTo(x, center + amplitude * height * .32)
-                            }
-                            ctx.stroke()
-                            ctx.globalAlpha = 1
-                            const yFor = db => height * (.53 - db / 44)
-                            for (const row of dynamics.gainRows) {
-                                const points = row.points.length ? row.points : [[row.start,row.gain],[row.end,row.gain]]
-                                dynamics.paintPitchCurve(ctx, points.length, i => Qt.point(dynamics.timePixel(points[i][0]),
-                                    yFor(points[i][1])), page.theme.accent, 2, [])
-                            }
-                            dynamics.paintPitchCurve(ctx, dynamics.stroke.length, i => {
-                                const point = dynamics.stroke[i]
-                                return Qt.point(dynamics.timePixel(point.time), yFor(point.db))
-                            }, dynamics.drawnCurveColor, 2, [])
-                            ctx.fillStyle = page.theme.muted
-                            ctx.font = "12px '" + page.theme.uiFont + "'"
-                            ctx.fillText("+18 dB", 6, height * .13)
-                            ctx.fillText("0 dB", 6, center)
-                            ctx.fillText("-18 dB", 6, height * .93)
+                        Rectangle { anchors.fill: parent; color: page.theme.bgBase }
+                        PitchTimeGridItem {
+                            y: dynamics.timeRulerHeight
+                            width: parent.width; height: parent.height - y
+                            viewport: [dynamics.timeStart, dynamics.timeSpan, dynamics.timeInset,
+                                dynamics.timeRight, dynamics.timeOrigin, dynamics.bpm, dynamics.snapDivision]
+                            style: [page.theme.gridSub, page.theme.gridBeat, page.theme.gridBar,
+                                page.theme.bgRaised, page.theme.lineSubtle, page.theme.muted, page.theme.uiFont, false]
                         }
-                    }
-                    onLevelsChanged: gainGraph.requestPaint()
-                    onGainRowsChanged: gainGraph.requestPaint()
-                    onTimeStartChanged: gainGraph.requestPaint()
-                    onTimeSpanChanged: gainGraph.requestPaint()
-                    onStrokeChanged: gainGraph.requestPaint()
-                    Connections {
-                        target: page
-                        function onViewChanged() { gainGraph.requestPaint() }
+                        Rectangle {
+                            x: Math.max(dynamics.timeInset, dynamics.timePixel(page.view.rangeFirst))
+                            y: dynamics.timeRulerHeight
+                            width: Math.max(0, Math.min(gainGraph.width, dynamics.timePixel(page.view.rangeLast)) - x)
+                            height: Math.max(0, gainGraph.height - y)
+                            color: page.theme.accent; opacity: .12
+                        }
+                        ChorusGainWaveformItem {
+                            x: dynamics.timeInset
+                            width: Math.max(0, dynamics.timeRight - x); height: parent.height
+                            visible: page.pageActive && dynamics.visible
+                            viewport: [dynamics.timeStart, dynamics.timeSpan]
+                            ink: page.theme.muted; opacity: .58
+                            source: visible ? ({peaks: dynamics.levels, duration: dynamics.take.duration,
+                                offset: dynamics.take.offset, timing: dynamics.take.timing || []}) : ({})
+                        }
+                        ChorusGainCurveItem {
+                            x: dynamics.timeInset
+                            width: Math.max(0, dynamics.timeRight - x); height: parent.height
+                            visible: page.pageActive && dynamics.visible
+                            viewport: [dynamics.timeStart, dynamics.timeSpan]
+                            ink: page.theme.accent; strokeInk: dynamics.drawnCurveColor
+                            source: visible ? ({rows: dynamics.gainRows, stroke: dynamics.stroke}) : ({})
+                        }
+                        Repeater {
+                            model: ["+18 dB", "0 dB", "-18 dB"]
+                            delegate: Text {
+                                required property int index
+                                required property string modelData
+                                x: 6
+                                y: gainGraph.height * [.13, .53, .93][index] - baselineOffset
+                                text: modelData; color: page.theme.muted
+                                font.family: page.theme.uiFont; font.pixelSize: 12
+                            }
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent

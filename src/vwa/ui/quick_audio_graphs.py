@@ -19,6 +19,8 @@ from vwa.ui.quick_gpu_geom import (
     extrude_area_fill,
     extrude_vertical_bars,
     make_vertex_color_node,
+    slice_visible_segment,
+    split_curve_points,
     upload_vertex_chunks,
 )
 
@@ -29,6 +31,10 @@ def register_audio_graphs():
     qmlRegisterType(MixdownWaveformItem, 'Vwa.AudioGraphs', 1, 0, 'MixdownWaveformItem')
     qmlRegisterType(PitchTimeGridItem, 'Vwa.AudioGraphs', 1, 0, 'PitchTimeGridItem')
     qmlRegisterType(EqResponseItem, 'Vwa.AudioGraphs', 1, 0, 'EqResponseItem')
+    for uri in ('Vwa.AudioGraphs', 'Vwa.Audio'):
+        qmlRegisterType(MixdownSpectrumItem, uri, 1, 0, 'MixdownSpectrumItem')
+        qmlRegisterType(ChorusGainWaveformItem, uri, 1, 0, 'ChorusGainWaveformItem')
+        qmlRegisterType(ChorusGainCurveItem, uri, 1, 0, 'ChorusGainCurveItem')
 
 
 @lru_cache(maxsize=256)
@@ -122,6 +128,121 @@ class _AudioGraphItem(QQuickItem):
             self._owned_children = [node]
         upload_vertex_chunks(node, self._build_chunks(window.effectiveDevicePixelRatio()))
         return node
+
+
+def _graph_property(kind, name, signal):
+    """Expose a rendering parameter and invalidate the scene graph on assignment."""
+    def get(item):
+        return getattr(item, '_' + name)
+
+    def set_value(item, value):
+        setattr(item, '_' + name, value)
+        signal.__get__(item, type(item)).emit()
+        item.update()
+
+    return Property(kind, get, set_value, notify=signal)
+
+
+def _curve_path(xs, ys):
+    path = QPainterPath()
+    for index, (x, y) in enumerate(zip(xs.tolist(), ys.tolist())):
+        if index == 0:
+            path.moveTo(x, y)
+        else:
+            path.lineTo(x, y)
+    return path
+
+
+class MixdownSpectrumItem(_AudioGraphItem):
+    """Realtime dBFS spectrum, with identical projections on RHI and software."""
+
+    spectrumChanged = Signal()
+    styleChanged = Signal()
+    minFreq = _graph_property(float, 'minFreq', styleChanged)
+    maxFreq = _graph_property(float, 'maxFreq', styleChanged)
+    floorDb = _graph_property(float, 'floorDb', styleChanged)
+    beforeInk = _graph_property(QColor, 'beforeInk', styleChanged)
+    afterInk = _graph_property(QColor, 'afterInk', styleChanged)
+    fillAlpha = _graph_property(float, 'fillAlpha', styleChanged)
+    lineWidth = _graph_property(float, 'lineWidth', styleChanged)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._spectrum = {}
+        self._minFreq, self._maxFreq, self._floorDb = 20., 20000., -96.
+        self._beforeInk, self._afterInk = QColor('#e7b671'), QColor('#63d5d9')
+        self._fillAlpha, self._lineWidth = .12, 1.85
+
+    @Property(QJSValue, notify=spectrumChanged)
+    def spectrum(self):
+        return QJSValue()
+
+    @spectrum.setter
+    def spectrum(self, value):
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        self._spectrum = raw or {}
+        self.spectrumChanged.emit()
+        self.update()
+
+    def _screen_curve(self, name):
+        width, height = float(self.width()), float(self.height())
+        limits = (self._minFreq, self._maxFreq, self._floorDb, width, height)
+        if (not np.isfinite(limits).all() or self._minFreq <= 0
+                or self._maxFreq <= self._minFreq or self._floorDb >= 0 or min(width, height) <= 0):
+            return None
+        freqs = np.asarray(self._spectrum.get('freqs', []), dtype=np.float64).reshape(-1)
+        levels = np.asarray(self._spectrum.get(name, []), dtype=np.float64).reshape(-1)
+        count = min(len(freqs), len(levels))
+        freqs, levels = freqs[:count], levels[:count]
+        valid = (np.isfinite(freqs) & np.isfinite(levels)
+                 & (freqs >= self._minFreq) & (freqs <= self._maxFreq))
+        freqs, levels = freqs[valid], levels[valid]
+        if len(freqs) < 2 or freqs[-1] <= freqs[0] or not (levels > self._floorDb).any():
+            return None
+        xs = (np.log(freqs / self._minFreq) * (width / np.log(self._maxFreq / self._minFreq))).astype(np.float32)
+        ys = (np.clip(levels / self._floorDb, 0., 1.) * height).astype(np.float32)
+        return decimate_screen_curve(xs, ys, max(256, int(width)))
+
+    def _curves(self):
+        scale = self._lineWidth / 1.85
+        # Match Canvas compositing: after stroke, after fill, then dashed before.
+        for name, ink, opacity, stroke, dash in (
+            ('after', self._afterInk, .93, max(1., self._lineWidth), ()),
+            ('before', self._beforeInk, .86, max(1., 1.2 * scale), (3.5 * scale, 3. * scale)),
+        ):
+            curve = self._screen_curve(name)
+            if curve is not None:
+                yield name, curve, ink, opacity, stroke, dash
+
+    def _build_chunks(self, dpr):
+        chunks = []
+        for name, (xs, ys), ink, opacity, stroke, dash in self._curves():
+            chunks.append(extrude_aa_ribbon(xs, ys, stroke, color_rgba(ink, opacity),
+                                           feather=max(.65, 1. / max(1., dpr)), dash=dash))
+            if name == 'after':
+                chunks.append(extrude_area_fill(xs, ys, self.height(), color_rgba(ink, self._fillAlpha)))
+        return chunks
+
+    def _paint_software(self, painter):
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for name, (xs, ys), ink, opacity, stroke, dash in self._curves():
+            path = _curve_path(xs, ys)
+            pen = QPen(ink, stroke)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            if dash:
+                # QPen dash lengths are measured in pen widths; Canvas uses pixels.
+                pen.setDashPattern([value / stroke for value in dash])
+            painter.setOpacity(opacity)
+            painter.setPen(pen)
+            painter.drawPath(path)
+            if name == 'after':
+                path.lineTo(float(xs[-1]), self.height())
+                path.lineTo(float(xs[0]), self.height())
+                path.closeSubpath()
+                painter.setOpacity(self._fillAlpha)
+                painter.fillPath(path, ink)
+        painter.setOpacity(1.)
 
 
 class ChorusWaveformItem(_AudioGraphItem):
@@ -231,6 +352,110 @@ class ChorusWaveformItem(_AudioGraphItem):
             path.lineTo(x, yb)
         painter.setPen(QPen(self._ink, 1))
         painter.drawPath(path)
+
+
+class ChorusGainWaveformItem(ChorusWaveformItem):
+    """Screen-bounded gain waveform with destination-to-source timing projection."""
+
+    def _sample_bars(self):
+        if len(self._viewport) != 2 or self.width() <= 0 or self.height() <= 0:
+            return None
+        first, span = self._viewport
+        duration = float(self._source.get('duration') or 1.)
+        offset = float(self._source.get('offset') or 0.)
+        if not np.isfinite([first, span, duration, offset]).all() or span <= 0 or duration <= 0:
+            return None
+        xs = np.arange(0., self.width(), 2., dtype=np.float32)
+        times = first + xs.astype(np.float64) * span / self.width()
+        mapped = times.copy()
+        for edit in self._source.get('timing', []):
+            mask = (times >= edit['start']) & (times < edit['end'])
+            points = edit.get('points', [])
+            if len(points) >= 2:
+                points = np.asarray(points, dtype=np.float64)
+                if not np.isfinite(points).all() or np.any(np.diff(points[:, 0]) <= 0):
+                    continue
+                # Extrapolate at the end segments exactly as Wave.sourceTime does.
+                right = np.clip(np.searchsorted(points[:, 0], times[mask], side='right'), 1, len(points) - 1)
+                a, b = points[right - 1], points[right]
+                mapped[mask] = a[:, 1] + (b[:, 1] - a[:, 1]) * (times[mask] - a[:, 0]) / (b[:, 0] - a[:, 0])
+            else:
+                mapped[mask] -= float(edit.get('shift', 0.))
+        amplitudes = np.full(len(xs), .001, dtype=np.float32)
+        finite = np.isfinite(mapped)
+        indices = np.floor((np.where(finite, mapped, offset) - offset) / duration * len(self._peaks_arr)).astype(np.int64)
+        valid = finite & (indices >= 0) & (indices < len(self._peaks_arr))
+        amplitudes[valid] = np.abs(np.nan_to_num(self._peaks_arr[indices[valid]], nan=0., posinf=0., neginf=0.))
+        center, scale = self.height() * .53, self.height() * .32
+        return xs, center - amplitudes * scale, center + amplitudes * scale
+
+    def _build_chunks(self, dpr):
+        bars = self._sample_bars()
+        if bars is None:
+            return []
+        return [extrude_vertical_bars(*bars, .5, color_rgba(self._ink))]
+
+
+class ChorusGainCurveItem(_AudioGraphItem):
+    """Committed and live gain strokes, projected only within the visible time span."""
+
+    sourceChanged = Signal()
+    strokeInkChanged = Signal()
+    strokeInk = _graph_property(QColor, 'strokeInk', strokeInkChanged)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._segments = []
+        self._strokeInk = QColor('#5cebdd')
+
+    @Property(QJSValue, notify=sourceChanged)
+    def source(self):
+        return QJSValue()
+
+    @source.setter
+    def source(self, value):
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        source = raw or {}
+        segments = []
+        for row in source.get('rows', []):
+            points = row.get('points') or [[row['start'], row['gain']], [row['end'], row['gain']]]
+            segments.extend((False, segment) for segment in split_curve_points(points))
+        stroke = [[point['time'], point['db']] for point in source.get('stroke', [])]
+        segments.extend((True, segment) for segment in split_curve_points(stroke))
+        self._segments = segments
+        self.sourceChanged.emit()
+        self.update()
+
+    def _screen_curves(self):
+        if len(self._viewport) != 2:
+            return
+        first, span = self._viewport
+        width, height = float(self.width()), float(self.height())
+        if not np.isfinite([first, span, width, height]).all() or min(span, width, height) <= 0:
+            return
+        for live, (xs, ys, *_bounds) in self._segments:
+            # Live pen strokes can reverse direction, so binary slicing is unsafe.
+            if not live:
+                xs, ys = slice_visible_segment(xs, ys, first, first + span)
+            if len(xs) < 2:
+                continue
+            sx = ((xs - first) * (width / span)).astype(np.float32)
+            sy = (height * (.53 - ys / 44.)).astype(np.float32)
+            sx, sy = decimate_screen_curve(sx, sy, max(256, int(width)))
+            yield sx, sy, self._strokeInk if live else self._ink
+
+    def _build_chunks(self, dpr):
+        return [extrude_aa_ribbon(xs, ys, 2., color_rgba(ink), feather=max(.65, 1. / max(1., dpr)))
+                for xs, ys, ink in self._screen_curves()]
+
+    def _paint_software(self, painter):
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for xs, ys, ink in self._screen_curves():
+            pen = QPen(ink, 2.)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawPath(_curve_path(xs, ys))
 
 
 class MixdownWaveformItem(_AudioGraphItem):

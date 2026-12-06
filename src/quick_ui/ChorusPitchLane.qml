@@ -419,8 +419,8 @@ CoreTimelineCanvas {
         }
     }
     Component.onCompleted: scheduleRebuild()
-    onTimeStartChanged: extendCurveWindow()
-    onTimeSpanChanged: extendCurveWindow()
+    onTimeStartChanged: { extendCurveWindow(); schedulePlotPaint() }
+    onTimeSpanChanged: { extendCurveWindow(); schedulePlotPaint() }
     onLowNoteChanged: lane.paintPiano()
     onHighNoteChanged: lane.paintPiano()
     onShowScoreBgChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
@@ -476,11 +476,11 @@ CoreTimelineCanvas {
     Canvas {
         id: plot
         parent: plotViewport
-        x: lane.timeToPlotX(lane.curveWindowFirst)
-        width: Math.ceil(lane.plotWidth() * lane.curveWindowSpan / lane.curveWindowScale)
+        // Keep the note-block backing image bounded to the visible viewport at every zoom.
+        x: 0
+        width: parent.width
         height: parent.height
-        transformOrigin: Item.TopLeft
-        transform: Scale { xScale: lane.curveWindowScale / lane.timeSpan }
+        renderTarget: Canvas.Image
         onWidthChanged: lane.schedulePlotPaint()
         onHeightChanged: lane.schedulePlotPaint()
         onPaint: {
@@ -499,7 +499,7 @@ CoreTimelineCanvas {
             c.rect(0, 0, width, height)
             c.clip()
 
-            function tx(t) { return (t - lane.curveWindowFirst) * lane.plotWidth() / lane.curveWindowScale }
+            function tx(t) { return lane.timeToPlotX(t) }
             function py(m) { return (high - m + .5) * rh }
 
             // 1b. Selection / loop range highlight

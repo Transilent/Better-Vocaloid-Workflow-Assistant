@@ -205,6 +205,196 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertEqual(img2.width(), 36)
         self.assertGreaterEqual(_render_icon_cached.cache_info().hits, 1)
 
+    def test_spectrum_log_frequency_db_projection_and_invalid_inputs(self):
+        from vwa.ui.quick_audio_graphs import MixdownSpectrumItem
+
+        item = MixdownSpectrumItem()
+        item.setWidth(600)
+        item.setHeight(192)
+        item.spectrum = {'freqs': np.array([10, 20, 200, 2000, 20000, 40000]),
+                         'after': np.array([-20, -96, -48, 0, 12, -10])}
+        xs, ys = item._screen_curve('after')
+        np.testing.assert_allclose(xs, [0, 200, 400, 600], atol=1e-4)
+        np.testing.assert_allclose(ys, [192, 96, 0, 0], atol=1e-4)
+        chunks = item._build_chunks(2.)
+        self.assertEqual(len(chunks), 2)
+        fill = chunks[1]
+        self.assertGreater(len(fill), 0)
+        self.assertGreaterEqual(float(fill['x'].min()), 0)
+        self.assertLessEqual(float(fill['x'].max()), 600)
+        self.assertGreaterEqual(float(fill['y'].min()), 0)
+        self.assertLessEqual(float(fill['y'].max()), 192)
+        item.minFreq, item.maxFreq, item.floorDb = 100., 10000., -80.
+        item.spectrum = {'freqs': [100, 1000, 10000], 'before': [-80, -40, 0]}
+        np.testing.assert_allclose(item._screen_curve('before'), [[0, 300, 600], [192, 96, 0]], atol=1e-4)
+        for source in ({}, {'freqs': [100], 'after': [0]},
+                       {'freqs': [100, 1000], 'after': [-80, -90]},
+                       {'freqs': [float('nan'), 0, float('inf'), 100], 'after': [0, 0, 0, float('nan')]}):
+            item.spectrum = source
+            self.assertEqual(item._build_chunks(1.), [])
+        item.spectrum = {'freqs': [100, 1000, 10000], 'after': [-40, float('inf'), -10]}
+        self.assertTrue(all(np.isfinite(c['x']).all() and np.isfinite(c['y']).all()
+                            for c in item._build_chunks(1.)))
+        for attr, value in (('floorDb', 0.), ('floorDb', float('nan')), ('minFreq', -1.)):
+            setattr(item, attr, value)
+            self.assertEqual(item._build_chunks(1.), [])
+
+    def test_gain_waveform_timing_and_curve_projection(self):
+        from PySide6.QtGui import QColor
+        from vwa.ui.quick_audio_graphs import ChorusGainCurveItem, ChorusGainWaveformItem
+
+        wave = ChorusGainWaveformItem()
+        wave.setWidth(8)
+        wave.setHeight(100)
+        wave.viewport = [0., 4.]
+        wave.ink = QColor('#ffffff')
+        wave.source = {'peaks': [.1, -.2, float('nan'), .4], 'duration': 4, 'offset': 0,
+                       'timing': [{'start': 1, 'end': 3, 'points': [], 'shift': 1}]}
+        xs, top, bottom = wave._sample_bars()
+        np.testing.assert_allclose(xs, [0, 2, 4, 6])
+        np.testing.assert_allclose(top, 53 - np.array([.1, .1, .2, .4]) * 32, atol=1e-5)
+        np.testing.assert_allclose(top + bottom, 106, atol=1e-5)
+        wave.source = {'peaks': [.1, .2, .3, .4], 'duration': 4, 'offset': 0,
+                       'timing': [{'start': 0, 'end': 4, 'points': [[0, 0], [4, 2]]}]}
+        np.testing.assert_allclose(wave._sample_bars()[1], 53 - np.array([.1, .1, .2, .2]) * 32, atol=1e-5)
+        curve = ChorusGainCurveItem()
+        curve.setWidth(400)
+        curve.setHeight(100)
+        curve.viewport = [10., 4.]
+        curve.ink, curve.strokeInk = QColor('#ff0000'), QColor('#00ff00')
+        curve.source = {'rows': [{'start': 10, 'end': 14, 'gain': 18, 'points': []}],
+                        'stroke': [{'time': 10, 'db': 0}, {'time': 12, 'db': -18}]}
+        curves = list(curve._screen_curves())
+        self.assertEqual(len(curves), 2)
+        np.testing.assert_allclose(curves[0][0], [0, 400])
+        np.testing.assert_allclose(curves[0][1], [100 * (.53 - 18 / 44)] * 2, atol=1e-5)
+        np.testing.assert_allclose(curves[1][1], [53, 100 * (.53 + 18 / 44)], atol=1e-5)
+        self.assertEqual(curves[1][2], QColor('#00ff00'))
+        for item in (wave, curve):
+            chunks = item._build_chunks(1.)
+            self.assertTrue(chunks)
+            self.assertTrue(all(np.isfinite(c['x']).all() and np.isfinite(c['y']).all() for c in chunks))
+            item.source = {}
+            item.viewport = [0., 0.]
+            self.assertEqual(item._build_chunks(1.), [])
+        curve.viewport = [0., 1.]
+        curve.source = {'rows': [{'points': [[0, 0], [.2, 1], None, [.4, float('nan')], [.6, 2], [1, 3]]}]}
+        self.assertEqual(len(list(curve._screen_curves())), 2)
+        curve.source = {'stroke': [{'time': t, 'db': 0} for t in [0., 2., -1., 1.]]}
+        np.testing.assert_allclose(next(curve._screen_curves())[0], [0, 800, -400, 400])
+
+    def test_new_audio_items_upload_hardware_geometry_and_paint_software(self):
+        from unittest.mock import patch
+        from PySide6.QtGui import QColor
+        from PySide6.QtQuick import QQuickItem, QSGGeometryNode, QSGRendererInterface
+        from vwa.ui.quick_audio_graphs import ChorusGainCurveItem, ChorusGainWaveformItem, MixdownSpectrumItem
+
+        class ImageNode:
+            def setOwnsTexture(self, _owns): pass
+            def setTexture(self, _texture): pass
+            def setRect(self, _rect): pass
+
+        class Window:
+            api = QSGRendererInterface.GraphicsApi.Software
+            image = None
+            def rendererInterface(self): return self
+            def graphicsApi(self): return self.api
+            def effectiveDevicePixelRatio(self): return 2.
+            def createImageNode(self): return ImageNode()
+            def createTextureFromImage(self, image):
+                self.image = image.copy()
+                return object()
+
+        spectrum = MixdownSpectrumItem()
+        spectrum.spectrum = {'freqs': [20, 200, 2000, 20000], 'before': [-80, -40, -10, -30],
+                             'after': [-70, -30, -20, -40]}
+        waveform = ChorusGainWaveformItem()
+        waveform.source = {'peaks': [.2, .5, .1, .8], 'duration': 4, 'offset': 0, 'timing': []}
+        curve = ChorusGainCurveItem()
+        curve.source = {'rows': [{'points': [[0, 0], [2, 18], [4, -18]]}]}
+        for item in (spectrum, waveform, curve):
+            item.setWidth(400)
+            item.setHeight(100)
+            item.viewport = [0., 4.]
+            item.ink = QColor('#ffffff')
+            window = Window()
+            with patch.object(QQuickItem, 'window', return_value=window):
+                node = item.updatePaintNode(None, None)
+                self.assertIsInstance(node, ImageNode)
+                self.assertEqual(window.image.width(), 800)
+                pixels = np.frombuffer(window.image.constBits(), dtype=np.uint8).reshape(-1, 4)
+                self.assertGreater(int(pixels[:, 3].max()), 0)
+                window.api = QSGRendererInterface.GraphicsApi.OpenGL
+                node = item.updatePaintNode(None, None)
+                self.assertIsInstance(node, QSGGeometryNode)
+                self.assertGreater(node.geometry().vertexCount(), 0)
+                self.assertIs(item.updatePaintNode(node, None), node)
+
+    def test_new_audio_items_render_in_an_offscreen_qml_view(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QColor
+        from PySide6.QtQml import QQmlComponent
+        from PySide6.QtQuick import QQuickView
+        from vwa.ui.quick_audio_graphs import register_audio_graphs
+
+        register_audio_graphs()
+        view = QQuickView()
+        view.setColor(QColor('transparent'))
+        component = QQmlComponent(view.engine())
+        component.setData(b'''
+            import QtQuick
+            import Vwa.Audio 1.0
+            Item {
+                width: 600; height: 100
+                MixdownSpectrumItem {
+                    width: 200; height: 100
+                    spectrum: ({freqs: [20, 200, 2000, 20000], after: [-70, -30, -20, -50]})
+                }
+                ChorusGainWaveformItem {
+                    x: 200; width: 200; height: 100; ink: "#ffffff"
+                    viewport: [0, 4]
+                    source: ({peaks: [.2, .5, .1, .8], duration: 4, offset: 0, timing: []})
+                }
+                ChorusGainCurveItem {
+                    x: 400; width: 200; height: 100; ink: "#ff0000"; strokeInk: "#00ff00"
+                    viewport: [0, 4]
+                    source: ({rows: [{points: [[0, 0], [2, 18], [4, -18]]}],
+                        stroke: [{time: 0, db: -8}, {time: 4, db: 8}]})
+                }
+            }
+        ''', QUrl())
+        self.assertFalse(component.isError(), '\n'.join(error.toString() for error in component.errors()))
+        root = component.create()
+        self.assertIsNotNone(root, '\n'.join(error.toString() for error in component.errors()))
+        try:
+            view.setContent(QUrl(), component, root)
+            view.show()
+            self.app.processEvents()
+            image = view.grabWindow()
+            self.assertFalse(image.isNull())
+            for column in range(3):
+                region = image.copy(column * image.width() // 3, 0, image.width() // 3, image.height())
+                pixels = np.frombuffer(region.constBits(), dtype=np.uint8).reshape(-1, 4)
+                self.assertGreater(int(pixels[:, 3].max()), 0)
+        finally:
+            view.close()
+            self.app.processEvents()
+
+    def test_p1b_qml_uses_gpu_graphs_and_viewport_bounded_pitch_canvas(self):
+        eq = (SRC / 'quick_ui/MixdownEq.qml').read_text(encoding='utf-8')
+        self.assertIn('MixdownSpectrumItem {', eq)
+        self.assertIn('objectName: "mixdownEqSpectrum"', eq)
+        self.assertNotIn('spectrumCanvas', eq)
+        self.assertNotIn('function drawSpectrum', eq)
+        chorus = (SRC / 'quick_ui/ChorusPage.qml').read_text(encoding='utf-8')
+        self.assertIn('ChorusGainWaveformItem {', chorus)
+        self.assertIn('ChorusGainCurveItem {', chorus)
+        self.assertNotIn('for (let x = dynamics.timeInset', chorus)
+        pitch = (SRC / 'quick_ui/ChorusPitchLane.qml').read_text(encoding='utf-8')
+        self.assertNotIn('transform: Scale', pitch)
+        self.assertIn('width: parent.width', pitch)
+        self.assertIn('function tx(t) { return lane.timeToPlotX(t) }', pitch)
+
     def test_qml_gpu_and_idle_preloader_contracts(self):
         ui_icon = (SRC / 'quick_ui/UiIcon.qml').read_text(encoding='utf-8')
         self.assertIn('image://vwa-icon/', ui_icon)
