@@ -4,9 +4,13 @@ import VwaTheme
 
 T.ProgressBar {
     id: control
-    implicitWidth: 140 * VwaTheme.scale
-    implicitHeight: 5 * VwaTheme.scale
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding)
     background: Rectangle {
+        implicitWidth: Math.round(140 * VwaTheme.scale)
+        implicitHeight: Math.round(5 * VwaTheme.scale)
         radius: height / 2
         color: VwaTheme.line
     }

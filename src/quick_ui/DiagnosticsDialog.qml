@@ -167,13 +167,13 @@ Dialog {
             }
         }
     }
-    FileDialog {
+    VwaFileDialog {
         id: exportBundleDialog
         title: dialog.tr("保存脱敏诊断包")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "zip"
         nameFilters: [dialog.tr("ZIP 压缩包 (*.zip)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => dialog.controller.exportDiagnosticsBundle(f)) }
+        onChosen: f => dialog.controller.exportDiagnosticsBundle(f)
     }
     UiDialog {
         id: issueDialog

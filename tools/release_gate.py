@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,7 +132,47 @@ def check_version_sync(root: Path = ROOT) -> dict:
     return {"ok": not errors, "version": ver, "channel": ch, "errors": errors}
 
 
-def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_launcher_build: bool = False) -> dict:
+def _find_qmllint(root: Path) -> str | None:
+    executable = shutil.which("qmllint.exe") or shutil.which("qmllint")
+    if not executable:
+        # PySide6 wheels and the Qt SDK commonly keep tools outside PATH.
+        candidates = [
+            root / "runtime/qt6/PySide6/qmllint.exe",
+            Path(sys.executable).parent / "Lib/site-packages/PySide6/qmllint.exe",
+        ]
+        for variable in ("VWA_TEST_QT6_ROOT", "QTDIR", "QT_ROOT_DIR"):
+            if os.environ.get(variable):
+                folder = Path(os.environ[variable])
+                candidates.extend((folder / "bin/qmllint.exe", folder / "PySide6/qmllint.exe"))
+        executable = next((str(path) for path in candidates if path.is_file()), None)
+    return executable
+
+
+def run_qml_lint(root: Path = ROOT) -> dict:
+    """Run the optional developer Qt linter without requiring it in portable runtimes."""
+    executable = _find_qmllint(root)
+    if not executable:
+        return {"ok": True, "skipped": True, "reason": "qmllint not installed"}
+    qml_root = root / "src/quick_ui"
+    files = sorted(qml_root.rglob("*.qml"))
+    try:
+        # Per-file calls stay below Windows' command-line length limit.
+        diagnostics = []
+        for path in files:
+            proc = subprocess.run(
+                [executable, "-I", str(qml_root), str(path)],
+                cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            if proc.returncode:
+                diagnostics.append({"file": path.relative_to(root).as_posix(), "exit_code": proc.returncode,
+                                    "output": (proc.stdout + proc.stderr).strip()})
+        return {"ok": not diagnostics, "executable": executable, "files": len(files), "diagnostics": diagnostics}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "executable": executable, "error": str(exc)}
+
+
+def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_launcher_build: bool = False,
+                  check_qml_lint: bool = False) -> dict:
     gates: dict[str, dict] = {}
     ok = True
 
@@ -184,6 +225,17 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
     gates["pyc_hygiene"] = {"ok": not pyc_files, "src_pyc_count": len(pyc_files)}
     if pyc_files:
         ok = False
+
+    # Static checks remain available even when developer Qt tools are stripped.
+    try:
+        from tools import verify_qml_bindings
+        gates["qml_bindings"] = {"ok": True, **verify_qml_bindings.verify(root)}
+    except (OSError, ValueError) as exc:
+        ok = False
+        gates["qml_bindings"] = {"ok": False, "error": str(exc)}
+    if check_qml_lint:
+        gates["qml_lint"] = run_qml_lint(root)
+        ok = ok and gates["qml_lint"]["ok"]
 
     # 5. Unified component catalog & mirror coverage
     try:
@@ -346,6 +398,7 @@ def main(argv=None) -> int:
     parser.add_argument("--channel", choices=("stable", "beta"), default=None)
     parser.add_argument("--strict-mirrors", action="store_true")
     parser.add_argument("--check-launcher-build", action="store_true")
+    parser.add_argument("--check-qml-lint", action="store_true")
     parser.add_argument("--release-dir", type=Path, default=None)
     parser.add_argument("--expect-delta", action="store_true")
     parser.add_argument("--mirror-base", default=None)
@@ -359,7 +412,8 @@ def main(argv=None) -> int:
         return 0
 
     if args.mode == "preflight":
-        res = run_preflight(strict_mirrors=args.strict_mirrors, check_launcher_build=args.check_launcher_build)
+        res = run_preflight(strict_mirrors=args.strict_mirrors, check_launcher_build=args.check_launcher_build,
+                            check_qml_lint=args.check_qml_lint)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
 

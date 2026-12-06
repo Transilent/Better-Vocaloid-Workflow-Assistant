@@ -18,6 +18,7 @@ CoreTimelineCanvas {
     required property QtObject controller
     required property var view
     required property int headerWidth
+    property var editActions: null
     property int externalSnap: -1
     property var curve: ({first: 0, step: .01, midi: [], target: [], notes: [], scoreNotes: [], trackReview: ({})})
     readonly property string tool: view.pitchTool || (view.pitchDraw ? "draw" : "note")
@@ -1346,17 +1347,19 @@ CoreTimelineCanvas {
                     onTriggered: lane.controller.snapPitchNotesToScore([])
                 }
                 UiMenuItem {
-                    text: lane.t("在此处拆分音符")
-                    enabled: !!lane.contextNote && lane.view.take.role === "vocal"
+                    action: lane.editActions ? lane.editActions.split : null
+                    text: action ? action.text : lane.t("在此处拆分音符")
+                    enabled: action ? action.enabled : !!lane.contextNote && lane.view.take.role === "vocal"
                     onTriggered: {
-                        if (lane.contextNote)
+                        if (!action && lane.contextNote)
                             lane.controller.splitPitchNote(lane.contextNote.takeStart, lane.contextNote.takeEnd, lane.contextTime)
                     }
                 }
                 UiMenuItem {
-                    text: lane.t("合并所选音符 (M)")
-                    enabled: lane.view.canMergeNotes && lane.view.take.role === "vocal"
-                    onTriggered: lane.controller.mergePitchNotes([])
+                    action: lane.editActions ? lane.editActions.merge : null
+                    text: action ? action.text : lane.t("合并所选音符 (M)")
+                    enabled: action ? action.enabled : lane.view.canMergeNotes && lane.view.take.role === "vocal"
+                    onTriggered: if (!action) lane.controller.mergePitchNotes([])
                 }
                 UiMenuItem {
                     text: lane.t("循环试听选中音符")
@@ -1373,9 +1376,10 @@ CoreTimelineCanvas {
                     }
                 }
                 UiMenuItem {
-                    text: lane.t("还原所选音符 (Del)")
-                    enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
-                    onTriggered: lane.controller.resetPitchNotes([], false)
+                    action: lane.editActions ? lane.editActions.deleteNotes : null
+                    text: action ? action.text : lane.t("还原所选音符 (Del)")
+                    enabled: action ? action.enabled : lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
+                    onTriggered: if (!action) lane.controller.resetPitchNotes([], false)
                 }
                 UiMenuItem {
                     text: lane.t("保留原音（锁定）")

@@ -582,6 +582,10 @@
       "source": "src/quick_ui/core/UiTextField.qml"
     },
     {
+      "file": "src/quick_ui/core/VwaFileDialog.qml",
+      "source": "src/quick_ui/core/VwaFileDialog.qml"
+    },
+    {
       "file": "src/quick_ui/core/WorkspaceTheme.qml",
       "source": "src/quick_ui/core/WorkspaceTheme.qml"
     },

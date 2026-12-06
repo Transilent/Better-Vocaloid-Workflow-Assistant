@@ -4,6 +4,7 @@ Pure standard-library AST + regex audit (zero PySide6 dependency) that catches:
 1. Nonexistent UiIcon glyph literals in src/quick_ui/**/*.qml vs IconPaths.js.
 2. Unbound shortcut IDs declared in src/vwa/ui/quick_ux_hub.py.
 3. Missing Python @Slot / @Property / Signal members referenced from QML pages.
+4. Unknown VwaTheme tokens and missing style-module QML files.
 """
 from __future__ import annotations
 
@@ -101,6 +102,52 @@ def check_shortcuts(root: Path) -> tuple[int, list[str]]:
     return len(ids), errors
 
 
+def _qml_code(text: str) -> str:
+    """Mask comments and strings while retaining line numbers for diagnostics."""
+    pattern = r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`'
+    return re.sub(pattern, lambda match: re.sub(r'[^\n]', ' ', match[0]), text)
+
+
+def check_theme_tokens(root: Path) -> tuple[int, list[str]]:
+    qml_root = root / 'src/quick_ui'
+    theme = qml_root / 'VwaTheme/VwaTheme.qml'
+    code = _qml_code(theme.read_text(encoding='utf-8-sig'))
+    tokens = set(re.findall(r'\bproperty\s+[\w<>]+\s+(\w+)\s*:', code))
+    errors: list[str] = []
+    checked = 0
+    for qml in sorted(qml_root.rglob('*.qml')):
+        code = _qml_code(qml.read_text(encoding='utf-8-sig'))
+        for match in re.finditer(r'\bVwaTheme\s*\.\s*(\w+)', code):
+            checked += 1
+            token = match[1]
+            if token not in tokens:
+                lineno = code.count('\n', 0, match.start()) + 1
+                rel = qml.relative_to(root).as_posix()
+                errors.append(f'Unknown VwaTheme token {token!r} at {rel}:{lineno}')
+    return checked, errors
+
+
+def check_style_modules(root: Path) -> tuple[int, list[str]]:
+    errors: list[str] = []
+    checked = 0
+    for module in ('VwaControls', 'VwaTheme'):
+        folder = root / 'src/quick_ui' / module
+        qmldir = folder / 'qmldir'
+        if not qmldir.is_file():
+            errors.append(f'Missing style module qmldir: {qmldir.relative_to(root).as_posix()}')
+            continue
+        for lineno, line in enumerate(qmldir.read_text(encoding='utf-8-sig').splitlines(), 1):
+            fields = line.split('#', 1)[0].split()
+            if not fields or fields[0] in {'module', 'plugin', 'optional', 'classname', 'typeinfo', 'depends', 'import', 'prefer', 'designersupported', 'static', 'system', 'linktarget'}:
+                continue
+            checked += 1
+            target = folder / fields[-1]
+            if target.suffix != '.qml' or not target.is_file():
+                rel = qmldir.relative_to(root).as_posix()
+                errors.append(f'Missing style module QML file {fields[-1]!r} at {rel}:{lineno}')
+    return checked, errors
+
+
 def check_qml_controller_bindings(root: Path) -> tuple[int, list[str]]:
     py_members = {
         key: _extract_python_qt_members(root / rel) | _QOBJECT_BUILTIN
@@ -193,7 +240,9 @@ def verify(root: Path = ROOT) -> dict[str, int]:
     shortcut_count, shortcut_errs = check_shortcuts(root)
     ref_count, ref_errs = check_qml_controller_bindings(root)
     vis_count, vis_errs = check_parent_child_visible_deadlocks(root)
-    errors = [*glyph_errs, *shortcut_errs, *ref_errs, *vis_errs]
+    theme_count, theme_errs = check_theme_tokens(root)
+    module_count, module_errs = check_style_modules(root)
+    errors = [*glyph_errs, *shortcut_errs, *ref_errs, *vis_errs, *theme_errs, *module_errs]
     if errors:
         raise ValueError('QML binding audit failed:\n  - ' + '\n  - '.join(errors))
     return {
@@ -201,6 +250,8 @@ def verify(root: Path = ROOT) -> dict[str, int]:
         'shortcuts': shortcut_count,
         'controller_refs': ref_count,
         'visible_bindings': vis_count,
+        'theme_refs': theme_count,
+        'style_module_entries': module_count,
     }
 
 
@@ -212,7 +263,8 @@ def main() -> int:
         return 1
     print(
         f"PASS verify_qml_bindings (glyphs={stats['glyphs']}, "
-        f"shortcuts={stats['shortcuts']}, controller_refs={stats['controller_refs']})"
+        f"shortcuts={stats['shortcuts']}, controller_refs={stats['controller_refs']}, "
+        f"theme_refs={stats['theme_refs']}, style_module_entries={stats['style_module_entries']})"
     )
     return 0
 

@@ -917,25 +917,27 @@ Rectangle {
         contentItem: UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("预设名称") }
         onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
     }
-    FileDialog {
+    VwaFileDialog {
         id: presetImport
         title: page.t("导入混音预设")
         nameFilters: [page.t("混音预设") + " (*.vwapreset *.json)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.importPresets(f)) }
+        onChosen: f => page.controller.importPresets(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: sourcePicker
         title: page.t("选择音频")
         nameFilters: page.pickerTrack === "instrumental"
             ? [page.t("音频") + " (*.wav *.mp3 *.m4a *.flac *.aiff *.ogg)"] : ["WAV (*.wav)"]
-        onAccepted: { const t = page.pickerTrack, f = selectedFile; Qt.callLater(() => page.controller.chooseSource(t, f)) }
+        captureContext: () => page.pickerTrack
+        onChosen: f => page.controller.chooseSource(chosenContext, f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: outputPicker
         title: page.t("导出混音 WAV")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "wav"
         nameFilters: ["WAV (*.wav)"]
-        onAccepted: { const f = selectedFile, b = page.bits, k = page.keepAudition; Qt.callLater(() => page.controller.exportStudioMix(f, b, k)) }
+        captureContext: () => ({bits: page.bits, keepAudition: page.keepAudition})
+        onChosen: f => page.controller.exportStudioMix(f, chosenContext.bits, chosenContext.keepAudition)
     }
 }

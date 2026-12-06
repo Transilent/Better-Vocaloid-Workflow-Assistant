@@ -7,6 +7,7 @@ Item {
     required property QtObject timelineTheme
     property bool showPlayhead: false
     property string transportKey: "Space"
+    property var transportKeys: [transportKey]
     property var undoKeys: ["Ctrl+Z"]
     property var redoKeys: ["Ctrl+Y", "Ctrl+Shift+Z"]
     property var findKeys: ["Ctrl+F"]
@@ -381,7 +382,7 @@ Item {
         onActivated: timeline.escapeRequested()
     }
     Shortcut {
-        sequence: timeline.transportKey
+        sequences: timeline.transportKeys
         enabled: timeline.enableAudioTransport && timeline.transportEnabled
         onActivated: timeline.transportRequested()
     }

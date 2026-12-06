@@ -369,6 +369,7 @@
     "src/quick_ui/core/UiStatusIconAtom.qml",
     "src/quick_ui/core/UiTextArea.qml",
     "src/quick_ui/core/UiTextField.qml",
+    "src/quick_ui/core/VwaFileDialog.qml",
     "src/quick_ui/core/WorkspaceTheme.qml",
     "src/vwa/__init__.py",
     "src/vwa/analysis/__init__.py",

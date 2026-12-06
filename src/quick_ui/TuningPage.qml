@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls as Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import Vwa.Tuning 1.0
@@ -38,7 +39,14 @@ Rectangle {
     property real trackHeight: 106
     property int laneChannel: 0
     property string laneTool: "note"
-    readonly property bool canDrawExpression: hasProject && ["svp", "ustx"].includes(String(view.format || "").toLowerCase())
+    readonly property string projectFormat: String(view.format || "").toLowerCase()
+    readonly property bool canDrawExpression: {
+        if (!hasProject) return false
+        if (["svp", "ustx"].includes(projectFormat)) return true
+        if (["vpr", "vprx"].includes(projectFormat))
+            return laneChannel === 1 || laneChannel === 3
+        return false
+    }
     property bool searchOpen: false
     readonly property bool reviewOpen: controller.reviewPanelOpen
     readonly property var reviewProgress: controller.reviewProgress
@@ -276,6 +284,50 @@ Rectangle {
             checked: !!page.brush.technique_pitch
             onToggled: page.controller.setBrushValue(fields.regionId, "technique_pitch", checked)
         }
+    }
+
+    // Shortcut owns every user binding; Actions share command state and dispatch.
+    Controls.Action {
+        id: undoAction
+        text: page.t("撤销")
+        enabled: !!page.editStatus.canUndoRegions && !page.view.busy
+        onTriggered: page.controller.undoRegions()
+    }
+    Controls.Action {
+        id: redoAction
+        text: page.t("重做")
+        enabled: !!page.editStatus.canRedoRegions && !page.view.busy
+        onTriggered: page.controller.redoRegions()
+    }
+    Controls.Action {
+        id: playAction
+        text: page.controller.referencePlaying ? page.t("停止试听") : page.t("试听参考")
+        enabled: page.hasProject && !page.view.busy
+        onTriggered: page.controller.toggleReferenceTransport(-1)
+    }
+    Controls.Action {
+        id: deleteAction
+        text: roll.selectedNotes.length > 1 ? page.t("删除所选音符 (Del)") : page.t("删除音符 (Del)")
+        enabled: !page.view.busy && ((roll.scoreEditable && roll.selectedNotes.length > 0) || !!page.selection.regionId)
+        onTriggered: {
+            if (roll.selectedNotes.length > 0) page.controller.deleteSelectedNotes()
+            else if (page.selection.regionId) page.controller.removeSelectedRegion()
+        }
+    }
+    Controls.Action {
+        id: splitAction
+        text: page.t("拆分")
+        enabled: roll.scoreEditable && roll.selectedNotes.length > 0 && !page.view.busy
+        onTriggered: source => {
+            const context = source && source.objectName === "tuningContextSplit"
+            page.controller.splitNoteAt(context ? roll.contextNote.id : roll.selectedNotes[0], context ? roll.contextTime : -1)
+        }
+    }
+    Controls.Action {
+        id: mergeAction
+        text: page.t("合并")
+        enabled: roll.scoreEditable && roll.selectedNotes.length >= 2 && !page.view.busy
+        onTriggered: page.controller.mergeSelectedNotes()
     }
 
     Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
@@ -575,28 +627,22 @@ Rectangle {
                             Layout.fillWidth: true; spacing: 2
                             Tool {
                                 leftPadding: 6; rightPadding: 6
-                                glyph: "undo"; text: page.t("撤销")
+                                glyph: "undo"; action: undoAction
                                 helpText: page.withKey("撤销", "tuning_undo", ["Ctrl+Z"])
-                                enabled: !!page.editStatus.canUndoRegions && !page.view.busy
-                                onClicked: page.controller.undoRegions()
                             }
                             Tool {
                                 leftPadding: 6; rightPadding: 6
-                                glyph: "redo"; text: page.t("重做")
+                                glyph: "redo"; action: redoAction
                                 helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
-                                enabled: !!page.editStatus.canRedoRegions && !page.view.busy
-                                onClicked: page.controller.redoRegions()
                             }
                             Tool {
                                 objectName: "tuningReferenceTransportButton"
                                 visible: page.hasProject && page.controller.referenceTransportAvailable
                                 leftPadding: 6; rightPadding: 6
                                 glyph: page.controller.referencePlaying ? "pause" : "play"
-                                text: page.controller.referencePlaying ? page.t("停止试听") : page.t("试听参考")
+                                action: playAction
                                 helpText: page.t("播放或停止参考干声 / 原曲 (Space)")
                                 selected: page.controller.referencePlaying
-                                enabled: !page.view.busy
-                                onClicked: page.controller.toggleReferenceTransport(-1)
                             }
                             Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
                             Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
@@ -699,6 +745,7 @@ Rectangle {
                     TuningTimeline {
                         pageActive: page.pageActive
                         id: roll
+                        editActions: ({split: splitAction, merge: mergeAction, deleteNotes: deleteAction})
                         anchors.fill: parent
                         theme: page.theme
                         controller: page.controller
@@ -837,7 +884,7 @@ Rectangle {
                         TuningCurvePaintItem {
                             objectName: "tuningExpressionLiveStroke"
                             anchors.fill: parent
-                            visible: expressionLane.visible && expressionLane.samples.length > 1 && page.laneTool === "draw"
+                            visible: expressionLane.visible && expressionLane.samples.length > 1 && page.laneTool !== "erase"
                             projection: [roll.visibleStart, roll.visibleSpan, roll.plotLeft, roll.plotWidth,
                                 height * 0.5, -height * 0.42]
                             layers: visible ? [{
@@ -848,25 +895,36 @@ Rectangle {
                         }
                         MouseArea {
                             x: roll.plotLeft; width: roll.plotWidth; height: parent.height
-                            enabled: page.canDrawExpression && !page.view.busy
-                                     && ["draw", "erase"].includes(page.laneTool)
-                            cursorShape: Qt.CrossCursor
-                            onPressed: mouse => { expressionLane.samples = []; expressionLane.capture(mouse.x, mouse.y) }
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            cursorShape: page.canDrawExpression && !page.view.busy ? Qt.CrossCursor : Qt.ForbiddenCursor
+                            ToolTip.visible: containsMouse && !pressed && !page.canDrawExpression && page.hasProject
+                            ToolTip.delay: 400
+                            ToolTip.text: page.t("这种工程格式的参数曲线只能查看。")
+                            onPressed: mouse => {
+                                if (!page.canDrawExpression || page.view.busy) return
+                                expressionLane.samples = []
+                                expressionLane.capture(mouse.x, mouse.y)
+                            }
                             onPositionChanged: mouse => {
-                                if (pressed) expressionLane.capture(mouse.x, mouse.y)
+                                if (pressed && page.canDrawExpression && !page.view.busy)
+                                    expressionLane.capture(mouse.x, mouse.y)
                             }
                             onReleased: mouse => {
+                                if (!page.canDrawExpression || page.view.busy || !expressionLane.samples.length) {
+                                    expressionLane.samples = []
+                                    return
+                                }
                                 expressionLane.capture(mouse.x, mouse.y)
-                                page.controller.paintExpression(expressionLane.channel, page.laneTool, expressionLane.samples)
+                                const activeTool = page.laneTool === "erase" ? "erase" : "draw"
+                                page.controller.paintExpression(expressionLane.channel, activeTool, expressionLane.samples)
                                 expressionLane.samples = []
                             }
                             onCanceled: { expressionLane.samples = [] }
                             onWheel: wheel => wheel.accepted = pressed || roll.viewportWheel(wheel, wheel.x)
                         }
                         WheelHandler {
-                            enabled: expressionLane.visible && !(page.canDrawExpression && !page.view.busy
-                                && ["draw", "erase"].includes(page.laneTool))
-                            onWheel: event => event.accepted = roll.viewportWheel(event, point.position.x - roll.plotLeft)
+                            enabled: false
                         }
                         Rectangle {
                             visible: page.controller.referencePlaying && isFinite(page.controller.referencePlayhead)
@@ -949,10 +1007,8 @@ Rectangle {
                                 objectName: "tuningMergeSelectedNotes"
                                 Layout.fillWidth: true
                                 quiet: true
-                                enabled: !page.view.busy && !!multiNoteSection.summary.canMerge
-                                text: page.t("合并")
+                                action: mergeAction
                                 helpText: page.t("合并同片段内连续选中的相邻音符 (M)")
-                                onClicked: page.controller.mergeSelectedNotes()
                             }
                             Tool {
                                 glyph: "refresh"
@@ -963,9 +1019,7 @@ Rectangle {
                             Tool {
                                 objectName: "tuningDeleteSelectedNotes"
                                 glyph: "trash"
-                                enabled: !page.view.busy && !!multiNoteSection.summary.canDelete
-                                text: page.t("删除所选音符 (Del)")
-                                onClicked: page.controller.deleteSelectedNotes()
+                                action: deleteAction
                             }
                         }
                     }
@@ -1036,17 +1090,13 @@ Rectangle {
                             }
                             Tool {
                                 objectName: "tuningSplitSingleNote"
-                                enabled: !page.view.busy && roll.scoreEditable
-                                text: page.t("拆分")
+                                action: splitAction
                                 helpText: page.t("从中点拆分此音符 (S)")
-                                onClicked: page.controller.splitNoteAt(page.note.id, -1)
                             }
                             Tool {
                                 objectName: "tuningDeleteSingleNote"
                                 glyph: "trash"
-                                enabled: !page.view.busy && roll.scoreEditable
-                                text: page.t("删除音符 (Del)")
-                                onClicked: page.controller.deleteSelectedNotes()
+                                action: deleteAction
                             }
                         }
                     }
@@ -1664,19 +1714,14 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("note") }
     Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("draw") }
     Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("erase") }
-    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canUndoRegions; onActivated: page.controller.undoRegions() }
-    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canRedoRegions; onActivated: page.controller.redoRegions() }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
     Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
     Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
     Shortcut {
         sequences: page.shortcut("tuning_delete", ["Delete", "Backspace"])
-        enabled: page.shortcutReady && (roll.selectedNotes.length > 0 || !!page.selection.regionId)
-        onActivated: {
-            if (roll.selectedNotes.length > 0)
-                page.controller.deleteSelectedNotes()
-            else if (page.selection.regionId)
-                page.controller.removeSelectedRegion()
-        }
+        enabled: page.shortcutReady && deleteAction.enabled
+        onActivated: deleteAction.trigger()
     }
     Shortcut {
         sequence: "Ctrl+A"
@@ -1690,18 +1735,18 @@ Rectangle {
     }
     Shortcut {
         sequence: "S"
-        enabled: page.shortcutReady && roll.scoreEditable && roll.selectedNotes.length === 1 && !page.view.busy
-        onActivated: page.controller.splitNoteAt(roll.selectedNotes[0], -1)
+        enabled: page.shortcutReady && splitAction.enabled && roll.selectedNotes.length === 1
+        onActivated: splitAction.trigger()
     }
     Shortcut {
         sequence: "M"
-        enabled: page.shortcutReady && roll.scoreEditable && roll.selectedNotes.length >= 2 && !page.view.busy
-        onActivated: page.controller.mergeSelectedNotes()
+        enabled: page.shortcutReady && mergeAction.enabled
+        onActivated: mergeAction.trigger()
     }
     Shortcut {
         sequence: "Space"
-        enabled: page.shortcutReady && page.hasProject && !page.view.busy
-        onActivated: page.controller.toggleReferenceTransport(-1)
+        enabled: page.shortcutReady && playAction.enabled
+        onActivated: playAction.trigger()
     }
     Shortcut {
         sequence: "Escape"
@@ -1709,24 +1754,24 @@ Rectangle {
         onActivated: roll.clearSelection()
     }
     Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
-    FileDialog {
+    VwaFileDialog {
         id: projectPicker
         objectName: "tuningProjectDialog"
         title: page.t("打开虚拟歌手工程")
         nameFilters: [page.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vprx *.vsqx *.acep *.ufdata)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.chooseProject(f)) }
+        onChosen: f => page.controller.chooseProject(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: referencePicker
         title: page.t("选择参考原唱")
         nameFilters: [page.t("音频") + " (*.wav *.mp3 *.flac)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.setStudioReference(f)) }
+        onChosen: f => page.controller.setStudioReference(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: destination
         objectName: "tuningProjectExportDialog"
         fileMode: FileDialog.SaveFile
         title: page.t("导出虚拟歌手工程")
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.exportStudioProject(f)) }
+        onChosen: f => page.controller.exportStudioProject(f)
     }
 }

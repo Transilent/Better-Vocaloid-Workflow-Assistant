@@ -615,11 +615,12 @@ Item {
 
     PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
 
-    FileDialog {
+    VwaFileDialog {
         id: linkFile
         property string job: ""
         title: qsTr("关联外部文件")
-        onAccepted: { const f = selectedFile, j = job; Qt.callLater(() => page.history.link(f, j)) }
+        captureContext: () => job
+        onChosen: f => page.history.link(f, chosenContext)
     }
 
     UiDialog {

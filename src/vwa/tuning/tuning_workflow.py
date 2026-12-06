@@ -1024,14 +1024,57 @@ def normalize_expression_gestures(rows):
     return copy.deepcopy(rows)
 
 
-def _ustx_expression(data, part, channel):
+_USTX_EXPRESSION_META = {
+    'loudness': ('dynamics (curve)', 'dyn', -240, 120),
+    'tension': ('tension (curve)', 'tenc', -100, 100),
+    'breathiness': ('breathiness (curve)', 'brec', -100, 100),
+    'voicing': ('voicing (curve)', 'voic', 0, 100),
+}
+_VPR_EXPRESSION = {
+    'loudness': (('dynamics', 'DYN'), 'dynamics', 64, 64.0, 0, 127),
+    'breathiness': (('breathiness', 'BRE'), 'breathiness', 0, 127.0, 0, 127),
+}
+
+
+def _ustx_expression(data, part, channel, *, ensure=False):
     from vwa.formats.ustx_adapter import _native_curve
 
     abbr, low, high = _USTX_EXPRESSION[channel]
-    if channel != 'loudness' and abbr not in (data.get('expressions') or {}):
-        return None, None
+    expressions = data.get('expressions')
+    if channel != 'loudness' and (not isinstance(expressions, dict) or abbr not in expressions):
+        if not ensure:
+            return None, None
+        if not isinstance(expressions, dict):
+            expressions = {}
+            data['expressions'] = expressions
+        name, _, lo, hi = _USTX_EXPRESSION_META[channel]
+        expressions[abbr] = {
+            'name': name, 'abbr': abbr, 'type': 'Curve',
+            'min': lo, 'max': hi, 'default_value': 0, 'is_flag': False, 'flag': '',
+        }
     index, curve, reason = _native_curve(data, part, abbr, limits=(low, high))
     return index, curve if not reason else None
+
+
+def _vpr_controller_entry(part, channel):
+    aliases, canonical, default_val, scale, low, high = _VPR_EXPRESSION[channel]
+    controllers = part.get('controllers') or []
+    for idx, entry in enumerate(controllers):
+        if isinstance(entry, dict) and entry.get('name') in aliases:
+            return idx, entry, canonical, default_val, scale, low, high
+    return None, None, canonical, default_val, scale, low, high
+
+
+def _vpr_curve_from_events(events, default_val, scale):
+    return {
+        'default': 0.0,
+        'points': [
+            value
+            for row in (events or ())
+            if isinstance(row, dict) and 'pos' in row and 'value' in row
+            for value in (row['pos'], max(-1.0, min(1.0, (row['value'] - default_val) / scale)))
+        ],
+    }
 
 
 def _expression_parts(data, format):
@@ -1050,11 +1093,14 @@ def _expression_parts(data, format):
         # Native channel protection and archive media stay with the adapter.
         for track_index, track in enumerate(data.get('tracks', [])):
             for part in track.get('parts', ()):
-                dynamics = next((curve for curve in part.get('controllers', []) if curve.get('name') == 'DYN'), {})
-                values = dynamics.get('events', [])
-                if values:
-                    yield track_index, part.get('pos', 0), {'loudness': {'points': [
-                        value for row in values for value in (row['pos'], (row['value'] - 64) / 64)]}}, layout.clock
+                curves = {}
+                for channel in _VPR_EXPRESSION:
+                    _, entry, _, default_val, scale, _, _ = _vpr_controller_entry(part, channel)
+                    events = (entry or {}).get('events') or []
+                    if events:
+                        curves[channel] = _vpr_curve_from_events(events, default_val, scale)
+                if curves:
+                    yield track_index, part.get('pos', 0) * layout.clock.step, curves, layout.clock
 
 
 def _expression_points(curve, format, channel):
@@ -1178,7 +1224,7 @@ def paint_studio_expression(data, format, gestures):
     """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
     if not gestures:
         return data
-    if format not in ('svp', 'ustx'):
+    if format not in ('svp', 'ustx', 'vpr', 'vprx'):
         raise ValueError('这种工程格式的参数曲线只能查看。')
     result = copy.deepcopy(data)
     layout = score_layout(result, format)[1]
@@ -1198,10 +1244,10 @@ def paint_studio_expression(data, format, gestures):
                                                   max(note.end - part.offset for note in part.notes))
                     if painted is not curve:
                         part.group['parameters'] = {**curves, channel: painted}
-    else:
+    elif format == 'ustx':
         for part in result.get('voice_parts', []):
             for channel, rows in by_track.get(part['track_no'], {}).items():
-                index, curve = _ustx_expression(result, part, channel)
+                index, curve = _ustx_expression(result, part, channel, ensure=True)
                 if curve is None:
                     continue
                 end = max((note['position'] + note['duration'] for note in part.get('notes', ())), default=0)
@@ -1215,6 +1261,36 @@ def paint_studio_expression(data, format, gestures):
                         curves.append(painted)
                     else:
                         curves[index] = painted
+    else:
+        for track_index, track in enumerate(result.get('tracks', [])):
+            channel_rows = by_track.get(track_index, {})
+            if not channel_rows:
+                continue
+            for part in track.get('parts', ()):
+                notes = part.get('notes') or []
+                if not notes:
+                    continue
+                part_pos = int(part.get('pos', 0))
+                part_end = max((int(n.get('pos', 0)) + int(n.get('duration', 0)) for n in notes), default=0)
+                if part_end <= 0:
+                    continue
+                for channel, rows in channel_rows.items():
+                    if channel not in _VPR_EXPRESSION:
+                        continue
+                    idx, entry, canonical, default_val, scale, low, high = _vpr_controller_entry(part, channel)
+                    curve = _vpr_curve_from_events((entry or {}).get('events') or [], default_val, scale)
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part_pos * layout.clock.step, 0, part_end)
+                    if painted is not curve:
+                        pts = painted.get('points', ())
+                        new_events = [
+                            {'pos': int(round(x)), 'value': max(low, min(high, int(round(default_val + y * scale))))}
+                            for x, y in zip(pts[::2], pts[1::2])
+                        ]
+                        controllers = part.setdefault('controllers', [])
+                        if idx is None:
+                            controllers.append({'name': canonical, 'events': new_events})
+                        else:
+                            controllers[idx] = {**controllers[idx], 'events': new_events}
     return result
 
 

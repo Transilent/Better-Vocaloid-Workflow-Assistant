@@ -227,6 +227,93 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
     def tearDown(self):
         vwa_io.safe_rmtree(self._tmp)
 
+    def test_tuning_actions_share_dispatch_and_preserve_shortcut_focus_guards(self):
+        import json
+        from PySide6.QtCore import QObject, QPointF, QUrl, Qt
+        from PySide6.QtTest import QTest
+        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from vwa.ui.quick_app import create_workspace
+
+        engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
+        try:
+            owner.navigate('tuning', skip_song_apply=True)
+            owner.setTuningTab(0)
+            source = self._tmp / 'actions.svp'
+            source.write_text(json.dumps(_sample_svp_dict()), encoding='utf-8')
+            tuning = owner.tuning
+            tuning.chooseProject(QUrl.fromLocalFile(str(source)))
+            deadline = monotonic() + 15
+            while monotonic() < deadline and (tuning.project is None or tuning.worker.kind):
+                QTest.qWait(30)
+            self.assertIsNotNone(tuning.project, tuning.message)
+            note = min(tuning.project.notes.values(), key=lambda row: row['start'])
+            tuning.selectNote(note['id'])
+            QTest.qWait(80)
+            split = self._find(window, 'tuningSplitSingleNote')
+            self.assertIsNotNone(split)
+            self.assertTrue(split.isEnabled())
+            point = split.mapToScene(QPointF(split.width() / 2, split.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.qWait(40)
+            self.assertEqual(len(tuning.project.notes), 5)
+            roll = self._find(window, 'tuningTimelineCanvas')
+            roll.forceActiveFocus()
+            for key, modifiers, count in (
+                (Qt.Key_Z, Qt.ControlModifier, 4),
+                (Qt.Key_Y, Qt.ControlModifier, 5),
+                (Qt.Key_Z, Qt.ControlModifier, 4),
+                (Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier, 5),
+            ):
+                QTest.keyClick(window, key, modifiers)
+                QTest.qWait(40)
+                self.assertEqual(len(tuning.project.notes), count)
+            # Rebinding updates Shortcut.sequences without activating Action's own shortcut.
+            ux = owner.ux
+            self.assertEqual(ux.recordShortcut('tuning_undo', int(Qt.Key_Z),
+                                             int((Qt.ControlModifier | Qt.AltModifier).value)), '')
+            QTest.qWait(40)
+            QTest.keyClick(window, Qt.Key_Z, Qt.ControlModifier)
+            self.assertEqual(len(tuning.project.notes), 5)
+            QTest.keyClick(window, Qt.Key_Z, Qt.ControlModifier | Qt.AltModifier)
+            QTest.qWait(40)
+            self.assertEqual(len(tuning.project.notes), 4)
+            QTest.keyClick(window, Qt.Key_Y, Qt.ControlModifier)
+            QTest.qWait(40)
+            self.assertEqual(len(tuning.project.notes), 5)
+            QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)
+            QTest.qWait(40)
+            search = self._find(window, 'tuningLyricSearch')
+            self.assertTrue(search.hasActiveFocus())
+            QTest.keyClick(window, Qt.Key_Z, Qt.ControlModifier | Qt.AltModifier)
+            QTest.keyClick(window, Qt.Key_Delete)
+            QTest.keyClick(window, Qt.Key_Space)
+            QTest.qWait(40)
+            self.assertEqual(len(tuning.project.notes), 5)
+            self.assertFalse(tuning.referencePlaying)
+            # Context splitting keeps its clicked position even in a multi-selection.
+            QTest.keyClick(window, Qt.Key_Escape)
+            notes = sorted(tuning.project.notes.values(), key=lambda row: row['start'])
+            target = notes[-2]
+            tuning.selectNotes([row['id'] for row in notes[-2:]])
+            roll.setProperty('contextNote', target)
+            split_time = target['start'] + (target['end'] - target['start']) * .25
+            roll.setProperty('contextTime', split_time)
+            QTest.qWait(40)
+            menu_item = window.findChild(QObject, 'tuningContextSplit')
+            self.assertIsNotNone(menu_item)
+            menu_script = engine.newQObject(menu_item)
+            action = menu_script.property('action')
+            self.assertTrue(action.strictlyEquals(engine.newQObject(split).property('action')))
+            self.assertTrue(action.property('enabled').toBool())
+            result = action.property('trigger').callWithInstance(action, [menu_script])
+            self.assertFalse(result.isError(), result.toString())
+            QTest.qWait(40)
+            self.assertEqual(len(tuning.project.notes), 6)
+            self.assertTrue(any(abs(row['end'] - split_time) < .001 for row in tuning.project.notes.values()))
+        finally:
+            owner.ux.resetShortcuts()
+            self._close_workspace(engine, window, owner, modes)
+
     def _iter_items(self, root):
         stack = [root]
         while stack:

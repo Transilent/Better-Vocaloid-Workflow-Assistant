@@ -4,8 +4,11 @@ import VwaTheme
 
 T.ComboBox {
     id: control
-    implicitWidth: Math.max(140 * VwaTheme.scale, implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: Math.max(34 * VwaTheme.scale, implicitContentHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding,
+                             implicitIndicatorHeight + topPadding + bottomPadding)
     leftPadding: (mirrored ? 30 : 10) * VwaTheme.scale
     rightPadding: (mirrored ? 10 : 30) * VwaTheme.scale
     verticalPadding: 6 * VwaTheme.scale
@@ -41,6 +44,8 @@ T.ComboBox {
         font: control.font
     }
     background: Rectangle {
+        implicitWidth: Math.round(140 * VwaTheme.scale)
+        implicitHeight: Math.round(34 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
         color: !control.enabled ? VwaTheme.disabledBg
             : control.down ? VwaTheme.pressed : control.hovered ? VwaTheme.hover : VwaTheme.bgRaised

@@ -1440,5 +1440,6 @@
   "切换玻璃或纯色材质": "Toggle glass or solid material",
   "工作区": "Workspaces",
   "快捷命令": "Quick Commands",
-  "在文件夹中显示": "Reveal in Folder"
+  "在文件夹中显示": "Reveal in Folder",
+  "这种工程格式的参数曲线只能查看。": "Parameter curves in this project format are view-only."
 }

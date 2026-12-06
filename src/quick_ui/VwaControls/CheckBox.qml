@@ -4,8 +4,11 @@ import VwaTheme
 
 T.CheckBox {
     id: control
-    implicitWidth: implicitContentWidth + leftPadding + rightPadding
-    implicitHeight: Math.max(32 * VwaTheme.scale, implicitContentHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding,
+                             implicitIndicatorHeight + topPadding + bottomPadding)
     padding: 4 * VwaTheme.scale
     spacing: 8 * VwaTheme.scale
     hoverEnabled: true

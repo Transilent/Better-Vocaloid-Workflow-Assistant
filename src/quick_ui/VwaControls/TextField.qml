@@ -4,8 +4,11 @@ import VwaTheme
 
 T.TextField {
     id: control
-    implicitWidth: Math.max(140 * VwaTheme.scale, implicitBackgroundWidth)
-    implicitHeight: Math.max(34 * VwaTheme.scale, contentHeight + topPadding + bottomPadding)
+    implicitWidth: implicitBackgroundWidth + leftInset + rightInset
+                   || Math.max(contentWidth, placeholderTextItem.implicitWidth) + leftPadding + rightPadding
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             contentHeight + topPadding + bottomPadding,
+                             placeholderTextItem.implicitHeight + topPadding + bottomPadding)
     leftPadding: 10 * VwaTheme.scale
     rightPadding: leftPadding
     topPadding: 7 * VwaTheme.scale
@@ -18,6 +21,7 @@ T.TextField {
     selectedTextColor: VwaTheme.text
     selectByMouse: true
     Text {
+        id: placeholderTextItem
         x: control.leftPadding
         y: control.topPadding
         width: control.availableWidth
@@ -32,6 +36,8 @@ T.TextField {
         textFormat: Text.PlainText
     }
     background: Rectangle {
+        implicitWidth: Math.round(140 * VwaTheme.scale)
+        implicitHeight: Math.round(34 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
         color: control.enabled ? VwaTheme.bgBase : VwaTheme.disabledBg
         border.width: control.activeFocus ? 2 : 1

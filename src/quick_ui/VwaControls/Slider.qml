@@ -9,10 +9,14 @@ T.Slider {
         ? Math.max(0, Math.min(1, previewPosition)) : position
     readonly property real displayVisualPosition: horizontal
         ? (mirrored ? 1 - displayPosition : displayPosition) : 1 - displayPosition
-    implicitWidth: horizontal ? 140 * VwaTheme.scale : 28 * VwaTheme.scale
-    implicitHeight: horizontal ? 28 * VwaTheme.scale : 140 * VwaTheme.scale
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitHandleWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitHandleHeight + topPadding + bottomPadding)
     hoverEnabled: true
     background: Rectangle {
+        implicitWidth: control.horizontal ? Math.round(140 * VwaTheme.scale) : Math.round(4 * VwaTheme.scale)
+        implicitHeight: control.horizontal ? Math.round(4 * VwaTheme.scale) : Math.round(140 * VwaTheme.scale)
         x: control.horizontal ? control.leftPadding + control.handle.width / 2
             : control.leftPadding + (control.availableWidth - width) / 2
         y: control.horizontal ? control.topPadding + (control.availableHeight - height) / 2

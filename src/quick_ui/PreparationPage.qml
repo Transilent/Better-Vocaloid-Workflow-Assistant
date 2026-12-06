@@ -1053,37 +1053,34 @@ Rectangle {
         }
     }
     PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
-    FileDialog {
+    VwaFileDialog {
         id: localLyrics; objectName: "preparationLocalLyricsDialog"; property string voice: "lead"; title: page.t("选择歌词文件")
         nameFilters: [page.t("歌词文件") + " (*.lrc *.txt *.yrc)"]
-        onAccepted: {
-            const v = voice, f = selectedFile
-            if (v === "lead" && page.sources.isLocalLrc(f))
-                page.offerLrc(f)
-            else
-                Qt.callLater(() => page.controller.importLyrics(v, f))
+        captureContext: () => {
+            const context = {voice: voice, offered: voice === "lead" && page.sources.isLocalLrc(selectedFile)}
+            if (context.offered) page.offerLrc(selectedFile)
+            return context
         }
+        onChosen: f => { if (!chosenContext.offered) page.controller.importLyrics(chosenContext.voice, f) }
     }
-    FileDialog {
+    VwaFileDialog {
         id: mediaDialog; title: page.t("选择本地歌曲或视频"); fileMode: FileDialog.OpenFiles
         nameFilters: [page.t("音频与视频") + " (*.wav *.mp3 *.flac *.m4a *.mp4 *.mkv *.mov *.aac *.ogg *.webm)"]
-        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => page.controller.acceptPreparationFiles(files)) }
+        onChosenFiles: files => page.controller.acceptPreparationFiles(files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: stems; title: page.t("选择分轨 WAV"); nameFilters: ["WAV (*.wav)"]
-        onAccepted: {
-            const key = page.stemKey, f = selectedFile, wasImporting = page.importing
-            Qt.callLater(() => {
-                page.controller.resetPreparationResult()
-                if (!wasImporting && key === "lead") { page.set("input_mode", "local"); page.controller.clearMusic() }
-                page.controller.chooseStem(key, f)
-                if ((page.controller.preparation.imported_stems || {}).lead) page.set("voice_mode", "import")
-            })
+        captureContext: () => ({key: page.stemKey, wasImporting: page.importing})
+        onChosen: f => {
+            page.controller.resetPreparationResult()
+            if (!chosenContext.wasImporting && chosenContext.key === "lead") { page.set("input_mode", "local"); page.controller.clearMusic() }
+            page.controller.chooseStem(chosenContext.key, f)
+            if ((page.controller.preparation.imported_stems || {}).lead) page.set("voice_mode", "import")
         }
     }
-    FileDialog {
+    VwaFileDialog {
         id: cookies; title: page.t("选择 B 站 Cookie 文件"); nameFilters: [page.t("文本文件") + " (*.txt)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.sources.importDownloadCookies(f)) }
+        onChosen: f => page.sources.importDownloadCookies(f)
     }
     FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
     WorkspaceTheme { id: dialogTheme }

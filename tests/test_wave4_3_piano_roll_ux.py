@@ -68,6 +68,57 @@ def _sample_svp_dict():
     }
 
 
+class DeferredFileDialogTests(unittest.TestCase):
+    def test_open_multiple_save_and_cancellation_preserve_acceptance_snapshots(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        engine = QQmlEngine()
+        component = QQmlComponent(engine)
+        component.setData(b'''
+import QtQuick
+import QtQuick.Dialogs
+import "core"
+VwaFileDialog {
+    property string marker: "before"
+    property var delivered: []
+    captureContext: () => marker
+    onChosen: file => { delivered = [{file: String(file), context: chosenContext}] }
+    onChosenFiles: files => { delivered = [{files: files.map(String), context: chosenContext}] }
+}
+''', QUrl.fromLocalFile(str(SRC / 'quick_ui/DeferredFileDialogTest.qml')))
+        with tempfile.TemporaryDirectory(prefix='vwa-file-dialog-', ignore_cleanup_errors=True) as temp:
+            first, second = Path(temp) / 'first.wav', Path(temp) / 'second.wav'
+            first.touch()
+            second.touch()
+            urls = [QUrl.fromLocalFile(str(first)), QUrl.fromLocalFile(str(second))]
+            for mode in (0, 1, 2):  # FileDialog.OpenFile, OpenFiles, SaveFile
+                with self.subTest(mode=mode):
+                    dialog = component.create()
+                    self.assertIsNotNone(dialog, component.errorString())
+                    try:
+                        self.assertTrue(dialog.setProperty('fileMode', mode))
+                        self.assertTrue(dialog.setProperty('selectedFile', urls[0]))
+                        dialog.accepted.emit()
+                        self.assertEqual(dialog.property('delivered').toVariant(), [])
+                        dialog.setProperty('marker', 'after')
+                        dialog.setProperty('selectedFile', urls[1])
+                        app.processEvents()
+                        delivered = dialog.property('delivered').toVariant()
+                        self.assertEqual(delivered[0]['context'], 'before')
+                        self.assertEqual(delivered[0].get('files', [delivered[0].get('file')]),
+                                         [urls[0].toString()])
+                        self.assertEqual('files' in delivered[0], mode == 1)
+                        dialog.rejected.emit()
+                        app.processEvents()
+                        self.assertEqual(dialog.property('delivered').toVariant(), delivered)
+                    finally:
+                        dialog.deleteLater()
+                        app.processEvents()
+
+
 class PianoTonePreviewTests(unittest.TestCase):
     def test_equal_temperament_wav_synthesis_and_caching(self):
         from vwa.ui.quick_piano_tone import PianoTonePreview, midi_frequency_hz, synthesize_piano_wav
@@ -539,6 +590,90 @@ Window {
         for rel in ('quick_ui/TuningTimeline.qml', 'quick_ui/TuningParameterLane.qml'):
             self.assertIsNone(pat_canvas.search((SRC / rel).read_text(encoding='utf-8')),
                               f'JS Canvas still present in {rel}')
+
+    def test_vwa_controls_do_not_inflate_ui_buttons_or_clip_leading_labels(self):
+        """VwaControls native style must follow Basic implicitBackgroundWidth sizing so UiButton stays compact."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtQuickControls2 import QQuickStyle
+        from vwa.ui.quick_icon_provider import VwaIconProvider
+
+        QQuickStyle.setStyle('VwaControls')
+        engine = QQmlApplicationEngine()
+        engine.addImportPath(str(SRC / 'quick_ui'))
+        engine.addImageProvider('vwa-icon', VwaIconProvider(APP))
+        qml = (
+            "import QtQuick\nimport QtQuick.Controls\nimport VwaTheme\n"
+            "Item {\n  width: 800; height: 200\n  Row {\n    spacing: 2\n"
+            "    UiButton { leftPadding: 6; rightPadding: 6; glyph: 'undo'; text: '撤销' }\n"
+            "    UiButton { leftPadding: 7; rightPadding: 7; text: '指针'; selected: true }\n"
+            "    UiButton { leftPadding: 7; rightPadding: 7; leadingGlyph: 'layers'; text: '单轨编辑' }\n"
+            "    UiButton { leftPadding: 7; rightPadding: 7; leadingGlyph: 'pitch'; text: '参数轨'; selected: true }\n"
+            "  }\n}\n"
+        )
+        engine.loadData(qml.encode('utf-8'), QUrl.fromLocalFile(str(SRC / 'quick_ui' / '_vwa_controls_size_probe.qml')))
+        root = engine.rootObjects()[0]
+        buttons = root.childItems()[0].childItems()
+        undo_btn, ptr_btn, track_btn, param_btn = buttons
+        self.assertLessEqual(undo_btn.width(), 38.0, f'Icon button inflated to {undo_btn.width()}px')
+        self.assertLessEqual(ptr_btn.width(), 52.0, f'Short label button inflated to {ptr_btn.width()}px')
+        for btn in (track_btn, param_btn):
+            ci = btn.property('contentItem')
+            lbl = btn.findChild(object, 'uiButtonLabel')
+            self.assertLessEqual(
+                lbl.x() + lbl.width(), ci.width() + 1.0,
+                f'{btn.property("text")} label overflowed contentItem: x={lbl.x()} w={lbl.width()} ci.w={ci.width()}',
+            )
+
+    def test_expression_painting_supports_ustx_auto_curves_and_vpr_controllers(self):
+        """USTX auto-creates missing tenc/brec descriptors and VPR/VPRX reads & paints dynamics/breathiness."""
+        from vwa.tuning import tuning_workflow as workflow
+
+        ustx = {
+            'ustx_version': '0.6',
+            'tempo': 120.0,
+            'tempos': [{'position': 0, 'bpm': 120.0}],
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'expressions': {},
+            'tracks': [{'singer': 'Demo'}],
+            'voice_parts': [{
+                'track_no': 0, 'position': 0,
+                'notes': [{'position': 0, 'duration': 960, 'tone': 60, 'lyric': 'a'}],
+                'curves': [],
+            }],
+        }
+        painted_ustx = workflow.paint_studio_expression(ustx, 'ustx', [
+            {'track': 0, 'channel': 'tension', 'tool': 'draw', 'points': [[0.1, 0.4], [0.5, 0.6]]},
+            {'track': 0, 'channel': 'breathiness', 'tool': 'draw', 'points': [[0.1, 0.2], [0.5, 0.3]]},
+        ])
+        self.assertIn('tenc', painted_ustx['expressions'])
+        self.assertIn('brec', painted_ustx['expressions'])
+        curves_out = workflow.studio_expression(painted_ustx, 'ustx', 0)
+        self.assertTrue(curves_out['tension'] and curves_out['breathiness'])
+
+        vpr = {
+            'version': {'major': 5, 'minor': 0, 'revision': 0},
+            'masterTrack': {
+                'tempo': {'events': [{'pos': 0, 'value': 12000}]},
+                'timeSig': {'events': [{'bar': 0, 'numer': 4, 'denom': 4}]},
+            },
+            'tracks': [{
+                'type': 0, 'name': 'Lead',
+                'parts': [{
+                    'pos': 480, 'duration': 1920,
+                    'notes': [{'pos': 0, 'duration': 960, 'number': 60, 'lyric': 'a'}],
+                    'controllers': [{'name': 'dynamics', 'events': [{'pos': 0, 'value': 64}, {'pos': 960, 'value': 64}]}],
+                }],
+            }],
+        }
+        painted_vpr = workflow.paint_studio_expression(vpr, 'vpr', [
+            {'track': 0, 'channel': 'loudness', 'tool': 'draw', 'points': [[0.6, 0.5], [1.0, 0.5]]},
+            {'track': 0, 'channel': 'breathiness', 'tool': 'draw', 'points': [[0.6, 0.4], [1.0, 0.4]]},
+        ])
+        vpr_curves = workflow.studio_expression(painted_vpr, 'vpr', 0)
+        self.assertTrue(vpr_curves['loudness'] and vpr_curves['breathiness'])
+        # Non-zero VPR part offset (480 ticks = 0.5s at 120 BPM) must round-trip in seconds
+        self.assertTrue(any(0.55 <= pt[0] <= 1.05 and pt[1] > 0.3 for seg in vpr_curves['breathiness'] for pt in seg))
 
 
 if __name__ == '__main__':

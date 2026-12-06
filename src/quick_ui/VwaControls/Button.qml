@@ -4,8 +4,10 @@ import VwaTheme
 
 T.Button {
     id: control
-    implicitWidth: Math.max(80 * VwaTheme.scale, implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: Math.max(34 * VwaTheme.scale, implicitContentHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding)
     horizontalPadding: 12 * VwaTheme.scale
     verticalPadding: 7 * VwaTheme.scale
     hoverEnabled: true
@@ -21,6 +23,8 @@ T.Button {
         textFormat: Text.PlainText
     }
     background: Rectangle {
+        implicitWidth: Math.round(64 * VwaTheme.scale)
+        implicitHeight: Math.round(32 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
         color: !control.enabled ? VwaTheme.disabledBg : control.down ? VwaTheme.pressed
             : control.checked ? VwaTheme.selected : control.hovered ? VwaTheme.hover

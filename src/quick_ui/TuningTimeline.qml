@@ -30,6 +30,7 @@ CoreTimelineCanvas {
     required property var tracks
     required property var notes
     required property var regions
+    property var editActions: null
     property var reviewMarkers: ({notes: ({}), gaps: []})
     property string reviewActiveId: ""
     property real reviewTimelineEnd: 0
@@ -1410,16 +1411,19 @@ CoreTimelineCanvas {
                 onTriggered: if (timeline.contextNote) timeline.openLyric(timeline.contextNote)
             }
             UiMenuItem {
-                text: timeline.vwaTr("在此处拆分音符 (S)")
+                objectName: "tuningContextSplit"
+                action: timeline.editActions ? timeline.editActions.split : null
+                text: action ? action.text : timeline.vwaTr("在此处拆分音符 (S)")
                 visible: !!timeline.contextNote && timeline.scoreEditable
-                enabled: !!timeline.contextNote && !timeline.view.busy
-                onTriggered: if (timeline.contextNote) timeline.controller.splitNoteAt(timeline.contextNote.id, timeline.contextTime)
+                enabled: action ? action.enabled : !!timeline.contextNote && !timeline.view.busy
+                onTriggered: if (!action && timeline.contextNote) timeline.controller.splitNoteAt(timeline.contextNote.id, timeline.contextTime)
             }
             UiMenuItem {
-                text: timeline.vwaTr("合并所选音符 (M)")
+                action: timeline.editActions ? timeline.editActions.merge : null
+                text: action ? action.text : timeline.vwaTr("合并所选音符 (M)")
                 visible: timeline.selectedNotes.length >= 2 && timeline.scoreEditable
-                enabled: !timeline.view.busy
-                onTriggered: timeline.controller.mergeSelectedNotes()
+                enabled: action ? action.enabled : !timeline.view.busy
+                onTriggered: if (!action) timeline.controller.mergeSelectedNotes()
             }
             UiMenuItem {
                 text: timeline.vwaTr("升高八度 (Ctrl+↑)")
@@ -1443,10 +1447,11 @@ CoreTimelineCanvas {
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
             }
             UiMenuItem {
-                text: timeline.vwaTr("删除所选音符 (Del)")
+                action: timeline.editActions ? timeline.editActions.deleteNotes : null
+                text: action ? action.text : timeline.vwaTr("删除所选音符 (Del)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
-                enabled: !timeline.view.busy
-                onTriggered: timeline.controller.deleteSelectedNotes()
+                enabled: action ? action.enabled : !timeline.view.busy
+                onTriggered: if (!action) timeline.controller.deleteSelectedNotes()
             }
             UiMenuItem {
                 text: timeline.vwaTr("在此处新建音符")

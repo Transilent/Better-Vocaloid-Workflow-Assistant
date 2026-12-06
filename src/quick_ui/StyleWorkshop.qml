@@ -1225,33 +1225,34 @@ Item {
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: referenceScore
         title: board.t("批量选择参考虚拟歌手工程")
         fileMode: FileDialog.OpenFiles
         nameFilters: [board.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vprx *.vsqx *.acep)"]
-        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => board.addPendingFiles(files)) }
+        onChosenFiles: files => board.addPendingFiles(files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: referenceAudio
         title: board.t("批量选择参考人声干声音频")
         fileMode: FileDialog.OpenFiles
         nameFilters: [board.t("音频文件") + " (*.wav *.mp3 *.flac *.m4a *.ogg *.aac)"]
-        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => board.addPendingFiles(files)) }
+        onChosenFiles: files => board.addPendingFiles(files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: inbound
         title: board.t("导入唱腔风格")
         nameFilters: ["VWA (*.vwastyle)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => board.controller.importBoardStyle(f)) }
+        onChosen: f => board.controller.importBoardStyle(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: outbound
         title: board.t("导出唱腔风格")
         fileMode: FileDialog.SaveFile
         nameFilters: ["VWA (*.vwastyle)"]
         defaultSuffix: "vwastyle"
-        onAccepted: { const id = board.target.id, ver = board.target.version, f = selectedFile; Qt.callLater(() => board.controller.exportBoardStyle(id, ver, f)) }
+        captureContext: () => ({id: board.target.id, version: board.target.version})
+        onChosen: f => board.controller.exportBoardStyle(chosenContext.id, chosenContext.version, f)
     }
     UiDialog {
         id: removeStyle

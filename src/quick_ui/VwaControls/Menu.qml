@@ -4,8 +4,10 @@ import VwaTheme
 
 T.Menu {
     id: control
-    implicitWidth: Math.max(212 * VwaTheme.scale, implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: implicitContentHeight + topPadding + bottomPadding
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            contentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             contentHeight + topPadding + bottomPadding)
     padding: Math.round(6 * VwaTheme.scale)
     margins: 8
     overlap: 1
@@ -19,6 +21,7 @@ T.Menu {
         boundsBehavior: Flickable.StopAtBounds
     }
     background: Rectangle {
+        implicitWidth: Math.round(200 * VwaTheme.scale)
         radius: VwaTheme.radiusLg
         color: VwaTheme.bgRaised
         border.color: VwaTheme.line

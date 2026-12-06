@@ -4,8 +4,11 @@ import VwaTheme
 
 T.MenuItem {
     id: control
-    implicitWidth: Math.max(188 * VwaTheme.scale, implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: Math.max(32 * VwaTheme.scale, implicitContentHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding,
+                             implicitIndicatorHeight + topPadding + bottomPadding)
     leftPadding: (checkable ? 32 : 12) * VwaTheme.scale
     rightPadding: (subMenu ? 28 : 12) * VwaTheme.scale
     topPadding: 6 * VwaTheme.scale
@@ -38,6 +41,8 @@ T.MenuItem {
         visible: !!control.subMenu
     }
     background: Rectangle {
+        implicitWidth: Math.round(180 * VwaTheme.scale)
+        implicitHeight: Math.round(32 * VwaTheme.scale)
         radius: VwaTheme.radiusSm
         color: !control.enabled ? "transparent" : control.highlighted || control.down
             ? VwaTheme.glassSelected : control.hovered ? VwaTheme.hover : "transparent"
