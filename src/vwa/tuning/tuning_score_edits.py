@@ -181,7 +181,7 @@ class NativeGroup:
         return max(self.minimum, before), min(self.maximum, after), after < end
 
 
-def _adapted_group(data, format, place):
+def _adapted_group(data, format, place, *, allow_curve_edits=False):
     step = getattr(place, 'step', SV_QUARTER // 480)
     path = native_group_path(format, place.track_index, place.index)
     raw = _native(data, path)
@@ -192,7 +192,10 @@ def _adapted_group(data, format, place):
         upper = place.length
         if upper is None:
             upper = max((note.end - place.offset) // step for note in place.notes)
-        if format == 'vsqx':
+        if allow_curve_edits:
+            timed = bool(raw.get('timingProtected'))
+            native_bend = False
+        elif format == 'vsqx':
             from vwa.formats.vsqx_adapter import projected_note_protection
 
             timed, native_bend = projected_note_protection(raw, lower)
@@ -213,7 +216,8 @@ def _adapted_group(data, format, place):
         relative = {'pitchDelta', 'energy', 'breathiness', 'tension', 'falsetto', 'gender', 'vuv',
                     'realEnergy', 'realBreathiness', 'realTension', 'realFalsetto'}
         unknown = any(v for key, v in params.items() if key not in relative)
-        return NativeGroup(path, raw, max(lower, first), min(10**8 - 1, upper), any(params.values()),
+        return NativeGroup(path, raw, max(lower, first), min(10**8 - 1, upper),
+                           False if allow_curve_edits else any(params.values()),
                            frozenset(place.protected), unknown_pitch=unknown)
     pitch = raw.get('pitch') or {'ticks': [], 'values': [], 'isAbsolute': True}
     ticks, values = pitch['ticks'], pitch['values']
@@ -240,7 +244,7 @@ def _vpr_phone_positions(note, phones):
     return positions if positions == tuple(sorted(positions)) else None
 
 
-def _adapted_target(format, group, index, old):
+def _adapted_target(format, group, index, old, *, allow_curve_edits=False):
     note = group.raw['notes'][index]
     start, end = old['onset'], old['onset'] + old['duration']
     timed = group.timed or (start, end) in group.protected
@@ -272,7 +276,7 @@ def _adapted_target(format, group, index, old):
         if isinstance(skill, dict) and type(skill.get('duration')) is int:
             minimum_duration = max(minimum_duration, min(old['duration'], skill['duration']))
         pitched = bool(note.get('directPitches')) or format == 'vprx' and locked
-        timed = timed or pitched or locked or positions is None or _authored_vibrato(note)
+        timed = timed or pitched or locked or positions is None or (not allow_curve_edits and _authored_vibrato(note))
         if format == 'vsqx' and start < group.minimum:
             timed = True
     elif format == 'acep':
@@ -338,9 +342,10 @@ class Target:
 
 
 class ScoreEdits:
-    def __init__(self, data, format, geometry, context):
+    def __init__(self, data, format, geometry, context, *, allow_curve_edits=False):
         self.format = format
         self.context = context
+        self.allow_curve_edits = bool(allow_curve_edits)
         project, layout = geometry
         self.vsqx_sequence = layout.sequence if format == 'vsqx' else None
         native_data = self.vsqx_sequence if self.vsqx_sequence is not None else data
@@ -383,7 +388,8 @@ class ScoreEdits:
                 group_key = track, place.key
                 self.group_rows.setdefault(group_key, []).append(row)
                 if group_key not in self.native_groups:
-                    self.native_groups[group_key] = _adapted_group(native_data, format, place)
+                    self.native_groups[group_key] = _adapted_group(
+                        native_data, format, place, allow_curve_edits=self.allow_curve_edits)
                 group = self.native_groups[group_key]
                 path = group.path
                 note = group.raw['notes'][local_index]
@@ -404,7 +410,7 @@ class ScoreEdits:
                     part_limits[path] = min(limit, maximum) if type(maximum) is int and maximum >= actual_end else actual_end
                 maximum = part_limits[path]
                 manual_phones = bool(note.get('phoneme_overrides') or note.get('phoneme_expressions'))
-                timed = _nonempty(group.get('curves')) or bool(note.get('phoneme_overrides'))
+                timed = (not self.allow_curve_edits and _nonempty(group.get('curves'))) or bool(note.get('phoneme_overrides'))
                 pitched = False
             else:
                 if place.ref.get('pitchOffset', 0):
@@ -425,13 +431,13 @@ class ScoreEdits:
                         maximum = min(maximum, end - place.offset)
                 manual_phones = bool(note.get('phonemes'))
                 attributes = note.get('attributes') or {}
-                timed = (_nonempty(group.get('parameters')) or bool(note.get('retakes'))
+                timed = ((not self.allow_curve_edits and _nonempty(group.get('parameters'))) or bool(note.get('retakes'))
                          or bool(note.get('phonemes')) or
                          (isinstance(attributes, dict) and bool(attributes.get('dur'))))
                 params = group.get('parameters') or {}
-                absolute_pitch = (_nonempty(group.get('pitchControls')) or
+                absolute_pitch = ((not self.allow_curve_edits and _nonempty(group.get('pitchControls'))) or
                                   bool(note.get('pitchControls') or note.get('retakes')))
-                pitched = absolute_pitch or _nonempty(params.get('pitchDelta'))
+                pitched = absolute_pitch or (not self.allow_curve_edits and _nonempty(params.get('pitchDelta')))
                 timed = timed or pitched
             raw_group = group.raw if adapted else group
             self.parts.setdefault((track, place.key), (place, path, step, minimum, maximum, raw_group))
@@ -445,7 +451,8 @@ class ScoreEdits:
                 continue
             floor, language, slots, linked = 1, None, 0, ()
             if adapted:
-                lyric_reason, timed, pitched, floor, language, slots = _adapted_target(format, group, local_index, old)
+                lyric_reason, timed, pitched, floor, language, slots = _adapted_target(
+                    format, group, local_index, old, allow_curve_edits=self.allow_curve_edits)
                 if format == 'ufdata':
                     minimum, maximum, curve_overlaps = group.pitch_window(old['onset'], old['onset']+old['duration'])
                     timed = timed or curve_overlaps
@@ -466,7 +473,7 @@ class ScoreEdits:
             structural_reason = ''
             if any(note.get(key) for key in ('locked', 'isLocked', 'isProtected', 'timingProtected')):
                 structural_reason = TIMING
-            if format == 'ustx' and (anchor := note.get('pitch')):
+            if not self.allow_curve_edits and format == 'ustx' and (anchor := note.get('pitch')):
                 points = anchor.get('data') if isinstance(anchor, dict) else None
                 if (not isinstance(points, list) or anchor.get('snap_first') is False
                         or points and (len(points) != 2 or any(
@@ -659,14 +666,15 @@ class ScoreEdits:
         key, (place, path, step, minimum, maximum, raw) = self._insert_part(edit)
         onset, remainder = divmod(edit['onset'] * step - place.offset, step)
         duration, pitch, lyric = (edit[field] for field in ('duration', 'pitch', 'lyric'))
-        if self.format in ('ustx', 'acep') and _nonempty(raw.get('curves' if self.format == 'ustx' else 'parameters')):
-            raise ValueError(TIMING)
-        if self.format in VOCALOID_FORMATS:
-            group = self.native_groups[track, key]
-            if group.timed or group.native_bend:
-                raise ValueError(PITCH if group.native_bend else TIMING)
-        if self.format == 'svp' and (_nonempty(raw.get('parameters')) or _nonempty(raw.get('pitchControls'))):
-            raise ValueError(TIMING)
+        if not self.allow_curve_edits:
+            if self.format in ('ustx', 'acep') and _nonempty(raw.get('curves' if self.format == 'ustx' else 'parameters')):
+                raise ValueError(TIMING)
+            if self.format in VOCALOID_FORMATS:
+                group = self.native_groups[track, key]
+                if group.timed or group.native_bend:
+                    raise ValueError(PITCH if group.native_bend else TIMING)
+            if self.format == 'svp' and (_nonempty(raw.get('parameters')) or _nonempty(raw.get('pitchControls'))):
+                raise ValueError(TIMING)
         if self.format in ('ustx', 'vpr') and raw.get('duration') is None:
             maximum = 2**30 - 1 - max(0, place.offset // step)
         elif self.format == 'ustx' and isinstance(raw.get('duration'), int):

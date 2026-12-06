@@ -166,16 +166,16 @@ Rectangle {
                         theme: page.theme; y: parent.height + 4
                         Repeater {
                             model: page.controller.presets.filter(row => row.key !== "custom")
-                            delegate: MenuItem {
+                            delegate: UiMenuItem {
                                 required property var modelData
                                 text: modelData.name || modelData.label || ""
                                 onTriggered: page.controller.applyStudioPreset(modelData.key)
                             }
                         }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSave.open() }
-                        MenuItem { text: page.t("导入混音预设…"); onTriggered: presetImport.open() }
-                        MenuItem { text: page.t("打开混音预设目录"); onTriggered: page.controller.openStudioPresetFolder() }
+                        UiMenuSeparator {}
+                        UiMenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSave.open() }
+                        UiMenuItem { text: page.t("导入混音预设…"); onTriggered: presetImport.open() }
+                        UiMenuItem { text: page.t("打开混音预设目录"); onTriggered: page.controller.openStudioPresetFolder() }
                     }
                 }
                 Tool {

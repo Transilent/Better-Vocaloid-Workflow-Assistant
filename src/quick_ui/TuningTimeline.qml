@@ -508,9 +508,9 @@ CoreTimelineCanvas {
     }
 
     function resizeEdge(box, x) {
-        if (!box || box.note.timingReason || box.width < 9 * scale)
+        if (!box || box.note.timingReason || box.width < 8 * scale)
             return ""
-        const hit = Math.min(box.width / 3, 9 * scale)
+        const hit = Math.min(box.width / 3, 10 * scale)
         if (box.note.end <= visibleEnd && x >= box.x + box.width - hit)
             return "resize"
         if (box.note.start >= visibleStart && x <= box.x + hit)
@@ -1447,8 +1447,9 @@ CoreTimelineCanvas {
             : timeline.pitchTool ? (timeline.hoveredNote && timeline.hoveredNote.drawReason
                     ? Qt.ForbiddenCursor : Qt.CrossCursor)
             : timeline.noteGesture && timeline.noteGesture.action
-                ? (timeline.noteGesture.action === "resize" || timeline.noteGesture.action === "resize_left"
-                    ? Qt.SizeHorCursor : Qt.ClosedHandCursor)
+                ? (timeline.noteGesture.action === "locked" ? Qt.ForbiddenCursor
+                    : (timeline.noteGesture.action === "resize" || timeline.noteGesture.action === "resize_left"
+                        ? Qt.SizeHorCursor : Qt.ClosedHandCursor))
             : timeline.styleTool ? Qt.CrossCursor
             : timeline.noteTool && timeline.resizeHit(timeline.hoveredBox, mouseX + x) ? Qt.SizeHorCursor
             : timeline.noteTool && timeline.hoveredNote && (!timeline.hoveredNote.timingReason || !timeline.hoveredNote.pitchReason)
@@ -1509,7 +1510,7 @@ CoreTimelineCanvas {
                 timeline.gestureType = "note"
                 const edge = timeline.resizeEdge(box, mouse.x + x)
                 const action = edge ? edge
-                    : (box.note.timingReason && box.note.pitchReason ? "" : "move")
+                    : (box.note.timingReason && box.note.pitchReason ? "locked" : "move")
                 timeline.noteGesture = {note: box.note, action: action}
                 timeline.lastAuditionPitch = box.note.pitch
                 if (!timeline.selectedNoteSet.has(box.note.id)) timeline.selectNote(box.note)
@@ -1544,7 +1545,17 @@ CoreTimelineCanvas {
                 const gesture = timeline.noteGesture
                 timeline.dragMouseX = mouse.x
                 timeline.dragMouseY = mouse.y
+                if (gesture.action === "locked") {
+                    if (Math.hypot(mouse.x - timeline.pressX, mouse.y - timeline.pressY) >= 4 * timeline.scale)
+                        timeline.noteGhost = {reason: gesture.note.timingReason || gesture.note.pitchReason}
+                    return
+                }
                 const request = timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers)
+                if (gesture.note.timingReason && !request.horizontal && request.pitch === gesture.note.pitch
+                        && Math.abs(mouse.x - timeline.pressX) >= 6 * timeline.scale) {
+                    timeline.noteGhost = {reason: gesture.note.timingReason}
+                    return
+                }
                 const last = timeline.ghostRequest
                 if (last && last.pitch === request.pitch && last.seconds === request.seconds
                         && last.horizontal === request.horizontal)
@@ -1609,7 +1620,8 @@ CoreTimelineCanvas {
             }
             if (kind === "note") {
                 const gesture = timeline.noteGesture
-                const request = gesture.action ? timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers) : null
+                const request = gesture.action && gesture.action !== "locked"
+                    ? timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers) : null
                 timeline.clearGesture()
                 if (request && (request.horizontal || request.pitch !== gesture.note.pitch)) {
                     if (timeline.controller.editNoteGeometry(gesture.note.id, gesture.action,
@@ -1652,49 +1664,52 @@ CoreTimelineCanvas {
             id: tuningNoteContextMenu
             objectName: "tuningNoteContextMenu"
             theme: timeline.theme
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("修改歌词 (F2)")
                 visible: !!timeline.contextNote && timeline.scoreEditable
                 enabled: !!timeline.contextNote && !timeline.contextNote.lyricReason
                 onTriggered: if (timeline.contextNote) timeline.openLyric(timeline.contextNote)
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("在此处拆分音符 (S)")
                 visible: !!timeline.contextNote && timeline.scoreEditable
                 enabled: !!timeline.contextNote && !timeline.view.busy
                 onTriggered: if (timeline.contextNote) timeline.controller.splitNoteAt(timeline.contextNote.id, timeline.contextTime)
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("合并所选音符 (M)")
                 visible: timeline.selectedNotes.length >= 2 && timeline.scoreEditable
                 enabled: !timeline.view.busy
                 onTriggered: timeline.controller.mergeSelectedNotes()
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("升高八度 (Ctrl+↑)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: !timeline.view.busy
                 onTriggered: timeline.controller.transposeSelectedNotes(12)
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("降低八度 (Ctrl+↓)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: !timeline.view.busy
                 onTriggered: timeline.controller.transposeSelectedNotes(-12)
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("恢复原始音高曲线")
                 visible: timeline.selectedNotes.length > 0
                 enabled: !timeline.view.busy && Number(timeline.controller.editStatus.pitchStrokeCount || 0) > 0
                 onTriggered: timeline.controller.restoreSelectedNotesCurve()
             }
-            MenuItem {
+            UiMenuSeparator {
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+            }
+            UiMenuItem {
                 text: timeline.vwaTr("删除所选音符 (Del)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: !timeline.view.busy
                 onTriggered: timeline.controller.deleteSelectedNotes()
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("在此处新建音符")
                 visible: !timeline.contextNote && timeline.scoreEditable
                 enabled: !timeline.view.busy
@@ -1704,13 +1719,13 @@ CoreTimelineCanvas {
                     timeline.controller.insertNoteAt(start, start + 0.25, pitch)
                 }
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("全选本轨音符 (Ctrl+A)")
                 visible: !timeline.contextNote
                 enabled: timeline.hasSource
                 onTriggered: timeline.controller.selectAllNotes()
             }
-            MenuItem {
+            UiMenuItem {
                 text: timeline.vwaTr("适配全曲视野 (Ctrl+0)")
                 visible: !timeline.contextNote
                 enabled: timeline.hasSource

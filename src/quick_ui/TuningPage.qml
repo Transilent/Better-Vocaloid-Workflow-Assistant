@@ -325,13 +325,13 @@ Rectangle {
                         y: parent.height + 4
                         Repeater {
                             model: page.projectFiles
-                            delegate: MenuItem {
+                            delegate: UiMenuItem {
                                 required property var modelData
                                 text: modelData.name
                                 onTriggered: page.controller.chooseProject(modelData.url)
                             }
                         }
-                        MenuItem { text: page.t("打开本地工程文件…"); onTriggered: projectPicker.open() }
+                        UiMenuItem { text: page.t("打开本地工程文件…"); onTriggered: projectPicker.open() }
                     }
                 }
                 UiBadge {
@@ -641,7 +641,7 @@ Rectangle {
                                     id: grid; theme: page.theme; y: parent.height + 4
                                     Repeater {
                                         model: [4, 8, 16, 0]
-                                        delegate: MenuItem {
+                                        delegate: UiMenuItem {
                                             required property int modelData
                                             text: modelData ? "1/" + modelData : page.t("关闭吸附")
                                             checkable: true

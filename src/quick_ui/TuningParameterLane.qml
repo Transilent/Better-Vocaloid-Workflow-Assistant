@@ -308,7 +308,7 @@ Rectangle {
     UiMenu {
         id: nodeMenu
         theme: lane.theme
-        MenuItem {
+        UiMenuItem {
             objectName: "tuningDeletePitchNode"
             text: lane.label("删除节点")
             onTriggered: {

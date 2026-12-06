@@ -427,7 +427,7 @@ Item {
                                         theme: board.theme; y: parent.height + 3
                                         Repeater {
                                             model: board.controller.boardTemplates
-                                            delegate: MenuItem {
+                                            delegate: UiMenuItem {
                                                 required property var modelData
                                                 text: board.t(modelData.label)
                                                 onTriggered: {
@@ -925,15 +925,15 @@ Item {
                                     UiMenu {
                                         id: rowMenu
                                         theme: board.theme; y: parent.height + 3
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: board.t("导出 .vwastyle 分享")
                                             onTriggered: {
                                                 board.target = styleCard.modelData
                                                 outbound.open()
                                             }
                                         }
-                                        MenuItem { text: board.t("复制一份"); onTriggered: board.controller.manageBoardStyle("copy", styleCard.modelData.id, styleCard.modelData.version) }
-                                        MenuItem {
+                                        UiMenuItem { text: board.t("复制一份"); onTriggered: board.controller.manageBoardStyle("copy", styleCard.modelData.id, styleCard.modelData.version) }
+                                        UiMenuItem {
                                             text: board.t("删除")
                                             onTriggered: { board.target = styleCard.modelData; removeStyle.open() }
                                         }

@@ -84,9 +84,9 @@ ComboBox {
             ScrollIndicator.vertical: ScrollIndicator {}
         }
         background: Rectangle {
-            color: combo.theme.glassElevated !== undefined ? combo.theme.glassElevated : combo.theme.surface
+            color: combo.theme.dark ? Qt.rgba(0.105, 0.122, 0.169, 0.98) : Qt.rgba(1.0, 1.0, 1.0, 0.99)
             border.width: 1
-            border.color: combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line
+            border.color: combo.theme.dark ? "#38405a" : "#cfd5e4"
             radius: combo.theme.radiusLg !== undefined ? combo.theme.radiusLg : Math.round(11 * combo.theme.scale)
             Rectangle {
                 z: -1

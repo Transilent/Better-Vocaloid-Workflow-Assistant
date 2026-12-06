@@ -530,7 +530,7 @@ Rectangle {
         theme: page.theme
         Repeater {
             model: page.controller.downloadSources
-            delegate: MenuItem {
+            delegate: UiMenuItem {
                 required property var modelData
                 text: modelData.label
                 onTriggered: page.controller.retryComponentFrom(modelData.value)

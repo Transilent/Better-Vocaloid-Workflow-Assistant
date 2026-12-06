@@ -717,7 +717,8 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
     from vwa.tuning.tuning_score_edits import ScoreEdits
     cancel()
     geometry=score_layout(data,format)
-    model=ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot))
+    model=ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot),
+                     allow_curve_edits=bool(options.get('allow_curve_edits')))
     if edits:
         progress('正在核对歌词和音符的修改…')
         edited,changes=model.materialize(data,edits)

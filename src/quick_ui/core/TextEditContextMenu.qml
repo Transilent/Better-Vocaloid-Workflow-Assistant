@@ -57,7 +57,7 @@ Item {
             enabled: !context.editor.readOnly && context.editor.length > 0
             onTriggered: context.editor.remove(0, context.editor.length)
         }
-        MenuSeparator {}
+        UiMenuSeparator {}
         Action {
             objectName: "textEditUndo"
             text: qsTr("撤销")

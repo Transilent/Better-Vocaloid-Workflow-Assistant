@@ -4,39 +4,41 @@ import QtQuick.Controls
 Menu {
     id: menu
     required property QtObject theme
+    readonly property real s: theme ? (theme.scale || 1) : 1
+    readonly property bool isDark: theme ? !!theme.dark : true
 
-    topPadding: Math.round(5 * (theme ? theme.scale : 1))
-    bottomPadding: Math.round(5 * (theme ? theme.scale : 1))
-    leftPadding: Math.round(5 * (theme ? theme.scale : 1))
-    rightPadding: Math.round(5 * (theme ? theme.scale : 1))
+    topPadding: Math.round(6 * s)
+    bottomPadding: Math.round(6 * s)
+    leftPadding: Math.round(6 * s)
+    rightPadding: Math.round(6 * s)
+
+    // Safety-net palette so even any native/default child inherits readable contrast.
+    palette.window: isDark ? "#1a1e2a" : "#ffffff"
+    palette.windowText: theme ? theme.text : (isDark ? "#f3f4f9" : "#16181f")
+    palette.base: isDark ? "#1a1e2a" : "#ffffff"
+    palette.text: theme ? theme.text : (isDark ? "#f3f4f9" : "#16181f")
+    palette.button: isDark ? "#232838" : "#f5f6fa"
+    palette.buttonText: theme ? theme.text : (isDark ? "#f3f4f9" : "#16181f")
+    palette.highlight: isDark ? "#2d3348" : (theme ? theme.selected : "#efeafd")
+    palette.highlightedText: isDark ? "#ffffff" : (theme ? theme.accentDeep : "#4328a6")
+    palette.mid: theme ? theme.line : (isDark ? "#2f3548" : "#d9dde8")
 
     background: Rectangle {
         readonly property QtObject t: menu.theme
-        implicitWidth: Math.round(212 * (t ? t.scale : 1))
-        radius: t && t.radiusLg !== undefined ? t.radiusLg : Math.round(11 * (t ? t.scale : 1))
-        color: t ? (t.glassElevated !== undefined ? t.glassElevated : t.surface) : "transparent"
+        implicitWidth: Math.round(212 * menu.s)
+        radius: t && t.radiusLg !== undefined ? t.radiusLg : Math.round(10 * menu.s)
+        color: menu.isDark ? Qt.rgba(0.105, 0.122, 0.169, 0.98) : Qt.rgba(1.0, 1.0, 1.0, 0.99)
         border.width: 1
-        border.color: t ? (t.glassBorder !== undefined ? t.glassBorder : t.line) : "transparent"
+        border.color: menu.isDark ? "#38405a" : "#cfd5e4"
         Rectangle {
             z: -1
             anchors.fill: parent
             anchors.leftMargin: -1
             anchors.rightMargin: -1
-            anchors.topMargin: 1
-            anchors.bottomMargin: -4
+            anchors.topMargin: 2
+            anchors.bottomMargin: -5
             radius: parent.radius + 1
-            color: parent.t && parent.t.glassShadow !== undefined ? parent.t.glassShadow : "transparent"
-        }
-        Rectangle {
-            visible: !!(parent.t && parent.t.glassEnabled)
-            anchors.fill: parent
-            anchors.margins: 1
-            radius: Math.max(0, parent.radius - 1)
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: menu.theme ? menu.theme.glassSheenTop : "transparent" }
-                GradientStop { position: 0.5; color: "transparent" }
-                GradientStop { position: 1.0; color: menu.theme ? menu.theme.glassSheenBottom : "transparent" }
-            }
+            color: menu.isDark ? Qt.rgba(0, 0, 0, 0.56) : Qt.rgba(0.10, 0.13, 0.24, 0.14)
         }
         Rectangle {
             anchors.left: parent.left
@@ -46,29 +48,11 @@ Menu {
             anchors.rightMargin: parent.radius
             anchors.topMargin: 1
             height: 1
-            color: parent.t && parent.t.glassSpecular !== undefined ? parent.t.glassSpecular : (parent.t && parent.t.dark ? "#14ffffff" : "#99ffffff")
+            color: menu.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.95)
         }
     }
 
-    delegate: MenuItem {
-        id: item
-        readonly property QtObject t: menu.theme
-        implicitWidth: Math.round(200 * (t ? t.scale : 1))
-        implicitHeight: Math.round(32 * (t ? t.scale : 1))
-        leftPadding: Math.round(10 * (t ? t.scale : 1))
-        rightPadding: Math.round(10 * (t ? t.scale : 1))
-        contentItem: Text {
-            text: item.text
-            font.pixelSize: Math.round(13 * (item.t ? item.t.scale : 1))
-            color: item.t ? (item.enabled ? item.t.text : item.t.muted) : "transparent"
-            opacity: item.enabled ? 1.0 : 0.55
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-        }
-        background: Rectangle {
-            radius: item.t && item.t.radiusSm !== undefined ? item.t.radiusSm : Math.round(6 * (item.t ? item.t.scale : 1))
-            color: item.t && item.highlighted && item.enabled ? item.t.selected : "transparent"
-        }
+    delegate: UiMenuItem {
+        theme: menu.theme
     }
 }

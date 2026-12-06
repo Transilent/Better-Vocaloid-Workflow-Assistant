@@ -281,7 +281,8 @@ class ProjectNotes:
         result._update_bounds()
 
     @classmethod
-    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None):
+    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None,
+             allow_curve_edits=False):
         path = Path(path).expanduser().resolve()
         snapshot = read_source(path, stop_check=stop_check)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
@@ -289,7 +290,8 @@ class ProjectNotes:
         geometry = snapshot.score.geometry
         project = inspect_project(path, snapshot=snapshot, geometry=geometry)
         context = context_for_snapshot(snapshot, geometry)
-        editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context)
+        editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context,
+                            allow_curve_edits=allow_curve_edits)
         pitch_layer = PitchLayer(snapshot.data, editor, geometry[1])
         if review_job and path.suffix.lower() in workflow.TUNING_SUFFIXES:
             indices = sorted(editor.editable_tracks)
@@ -311,7 +313,8 @@ class ProjectNotes:
                 if score_geometry is not None:
                     if score is not snapshot:
                         context = workflow.score_edit_context(score, score_geometry, snapshot)
-                    editor = ScoreEdits(score.data, score.format, score_geometry, context)
+                    editor = ScoreEdits(score.data, score.format, score_geometry, context,
+                                        allow_curve_edits=allow_curve_edits)
                     project['review_reference_tracks'] = sorted(reference_tracks)
         return cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
 
@@ -890,10 +893,12 @@ def verify_input(project, job: str, artifact, stop) -> None:
             raise SourceChanged('任务中的源工程或上游版本已改变，请从任务与结果重新交接。')
 
 
-def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False, legacy_sessions=None):
+def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False, legacy_sessions=None,
+                 allow_curve_edits=True):
     stop_check(stop)
     project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None,
-                                review_job=job if review_score else '', stop_check=stop.is_set)
+                                review_job=job if review_score else '', stop_check=stop.is_set,
+                                allow_curve_edits=allow_curve_edits)
     verify_input(project, job, artifact, stop)
     restored = edits.read(project, job)
     previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
@@ -919,7 +924,7 @@ def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, revie
 
 
 def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dict[str, Any]],
-                   has_review=lambda _job: False):
+                   has_review=lambda _job: False, allow_curve_edits=True):
     """Load any existing session from its immutable input snapshot."""
     path = Path(session).resolve()
     path = path / 'session.json' if path.is_dir() else path
@@ -933,7 +938,7 @@ def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dic
     job = spec.get('job') or ''
     project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'],
                                 review_job=job if has_review(job) else '', review_source=spec['source'],
-                                stop_check=stop.is_set)
+                                stop_check=stop.is_set, allow_curve_edits=allow_curve_edits)
     project.project['candidate_origin'] = deepcopy(spec.get('input_origin'))
     verify_input(project, '', None, stop)
     restored = edits.read(project, spec.get('job') or '', source=spec['source'])

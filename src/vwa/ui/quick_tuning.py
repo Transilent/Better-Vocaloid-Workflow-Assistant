@@ -364,6 +364,8 @@ class QuickTuning(QObject):
         options = deepcopy(self._options)
         if self.project.note_edits:
             options['note_edits'] = list(self.project.note_edits)
+            if getattr(self.project.score_editor, 'allow_curve_edits', False):
+                options['allow_curve_edits'] = True
         if self.project.pitch_strokes:
             options['pitch_strokes'] = list(self.project.pitch_strokes)
         return options
@@ -3691,9 +3693,49 @@ class QuickTuning(QObject):
                         return '啦'
         return 'a'
 
+    def _rebase_pitch_strokes(self, previous, edits):
+        """Clip or drop manual pitch strokes when their parent notes resize, split, or delete."""
+        strokes = previous.pitch_strokes
+        if not strokes:
+            return strokes
+        patches = {row['note_id']: row for row in edits if 'note_id' in row}
+        if not patches:
+            return strokes
+        from vwa.tuning.tuning_pitch_layer import _clip_points
+
+        layer = previous.pitch_layer
+        rebased = []
+        changed = False
+        for row in strokes:
+            identity = row['note_id']
+            patch = patches.get(identity, {})
+            if patch.get('deleted'):
+                changed = True
+                continue
+            prev_patch = previous.note_patches.get(identity, {})
+            if patch == prev_patch:
+                rebased.append(row)
+                continue
+            try:
+                inner_a, inner_b = layer._basis(identity, patch)[-2:]
+            except (ValueError, KeyError, TypeError):
+                changed = True
+                continue
+            pts = row['points']
+            if pts[0][0] >= inner_a and pts[-1][0] <= inner_b:
+                rebased.append(row)
+                continue
+            changed = True
+            clipped = _clip_points(pts, inner_a, inner_b)
+            if clipped and len(clipped) >= 2:
+                rebased.append({'note_id': identity, 'points': clipped})
+        return tuple(rebased) if changed else strokes
+
     def _commit_structural_edits(self, edits, notice, *, selected=None):
         previous = self.project
-        project = previous.with_note_edits(normalize_edits(edits))
+        normalized = normalize_edits(edits)
+        strokes = self._rebase_pitch_strokes(previous, normalized)
+        project = previous.with_edits(normalized, strokes)
         rows = project.rebase_regions(previous, self._regions)
         self._record_edit()
         if selected is None:
@@ -3899,7 +3941,8 @@ class QuickTuning(QObject):
         edits = previous.score_editor.update_many(previous.note_edits, changes)
         if tuple(edits) == previous.note_edits:
             return True
-        project = previous.with_note_edits(edits)
+        strokes = self._rebase_pitch_strokes(previous, edits)
+        project = previous.with_edits(edits, strokes)
         timing = any((previous.notes[key]['start'], previous.notes[key]['end'])
                      != (project.notes[key]['start'], project.notes[key]['end']) for key in changes)
         rows = project.rebase_regions(previous, self._regions) if timing else self._regions

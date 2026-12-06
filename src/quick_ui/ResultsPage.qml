@@ -550,16 +550,16 @@ Item {
                                             UiMenu {
                                                 id: fileOptions
                                                 theme: page.theme
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: qsTr("定位文件")
                                                     onTriggered: page.history.fileAction("reveal", fileLine.modelData.path)
                                                 }
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: file.playExternally ? qsTr("用外部播放器播放") : qsTr("打开文件")
                                                     onTriggered: page.history.fileAction(file.playExternally ? "play" : "open",
                                                                                          fileLine.modelData.path)
                                                 }
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: qsTr("移除关联（不删原文件）")
                                                     visible: !!fileLine.modelData.removable
                                                     height: visible ? implicitHeight : 0

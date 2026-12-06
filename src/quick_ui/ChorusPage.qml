@@ -201,14 +201,14 @@ Rectangle {
                     UiMenu {
                         id: imports
                         theme: page.theme; y: parent.height + 4
-                        MenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
-                        MenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
-                        MenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
-                        MenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
-                        MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
-                        MenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
+                        UiMenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
+                        UiMenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
+                        UiMenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
+                        UiMenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
+                        UiMenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
+                        UiMenuSeparator {}
+                        UiMenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
+                        UiMenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
                     }
                 }
                 RowLayout {
@@ -419,7 +419,7 @@ Rectangle {
                                 theme: page.theme; y: parent.height + 3
                                 Repeater {
                                     model: [4, 8, 16, 0]
-                                    delegate: MenuItem {
+                                    delegate: UiMenuItem {
                                         required property int modelData
                                         text: modelData ? "1/" + modelData : page.t("关闭吸附")
                                         checked: modelData === page.snapDivision; checkable: true
@@ -439,7 +439,7 @@ Rectangle {
                             UiMenu {
                                 id: scoreMenu
                                 theme: page.theme; y: parent.height + 3
-                                MenuItem {
+                                UiMenuItem {
                                     text: page.t("显示参考谱")
                                     enabled: !!page.view.score
                                     checkable: true; checked: page.view.showScoreBackground
@@ -447,7 +447,7 @@ Rectangle {
                                 }
                                 Repeater {
                                     model: page.scoreOptions()
-                                    delegate: MenuItem {
+                                    delegate: UiMenuItem {
                                         required property var modelData
                                         text: modelData.label
                                         enabled: !!page.view.take.id && !!page.view.score
@@ -455,19 +455,19 @@ Rectangle {
                                         onTriggered: page.controller.bindScore(page.view.take.id, modelData.value)
                                     }
                                 }
-                                MenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
-                                MenuSeparator {}
-                                MenuItem {
+                                UiMenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
+                                UiMenuSeparator {}
+                                UiMenuItem {
                                     text: page.t("自动对齐参考谱")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoAlignScore()
                                 }
-                                MenuItem {
+                                UiMenuItem {
                                     text: page.t("按参考谱修音高")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "pitch")
                                 }
-                                MenuItem {
+                                UiMenuItem {
                                     text: page.t("按参考谱修音高与节奏")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "both")

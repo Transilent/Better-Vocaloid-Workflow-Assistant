@@ -21,7 +21,7 @@ from vwa.tuning.tuning_pitch_layer import normalize_strokes
 from vwa.tuning.tuning_score_edits import normalize_edits
 
 
-EDITOR_OPTION_KEYS = frozenset(('note_edits', 'pitch_strokes'))
+EDITOR_OPTION_KEYS = frozenset(('note_edits', 'pitch_strokes', 'allow_curve_edits'))
 PRESERVE_FOR_EDIT = '改谱或手绘请使用“保留原表现”，再为新工程匹配参考。'
 
 
@@ -31,12 +31,15 @@ def editor_options(options):
     options = dict(options)
     edits = normalize_edits(options.pop('note_edits', []))
     strokes = normalize_strokes(options.pop('pitch_strokes', []))
+    allow_curve = bool(options.pop('allow_curve_edits', False))
     result = settings(options)
     if edits or strokes:
         if any('track_index' not in region for region in result['style_regions']):
             raise ValueError('改谱或手绘时，风格片段必须指定各自的轨道。')
     if edits:
         result['note_edits'] = edits
+        if allow_curve:
+            result['allow_curve_edits'] = True
     if strokes:
         result['pitch_strokes'] = strokes
     return result

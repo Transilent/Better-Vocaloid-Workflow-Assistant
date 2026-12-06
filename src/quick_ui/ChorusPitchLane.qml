@@ -1334,18 +1334,18 @@ CoreTimelineCanvas {
             UiMenu {
                 id: noteContextMenu
                 theme: lane.theme
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("对齐到最近半音 (Q)")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.snapPitchNotesToSemitone([])
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("对齐到背景 MIDI 音高")
                     visible: !!lane.view.score && !!lane.view.take.scoreLane
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.snapPitchNotesToScore([])
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("在此处拆分音符")
                     enabled: !!lane.contextNote && lane.view.take.role === "vocal"
                     onTriggered: {
@@ -1353,18 +1353,18 @@ CoreTimelineCanvas {
                             lane.controller.splitPitchNote(lane.contextNote.takeStart, lane.contextNote.takeEnd, lane.contextTime)
                     }
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("合并所选音符 (M)")
                     enabled: lane.view.canMergeNotes && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.mergePitchNotes([])
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("循环试听选中音符")
                     enabled: lane.selectedKeys.length > 0
                     onTriggered: lane.controller.loopSelectedNotes()
                 }
-                MenuSeparator {}
-                MenuItem {
+                UiMenuSeparator {}
+                UiMenuItem {
                     text: lane.t("精确调整音高与时间…")
                     enabled: !!lane.contextNote && lane.view.take.role === "vocal"
                     onTriggered: {
@@ -1372,18 +1372,18 @@ CoreTimelineCanvas {
                         precise.open()
                     }
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("还原所选音符 (Del)")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.resetPitchNotes([], false)
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("保留原音（锁定）")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.resetPitchNotes([], true)
                 }
-                MenuSeparator { visible: lane.manualPitchRange }
-                MenuItem {
+                UiMenuSeparator { visible: lane.manualPitchRange }
+                UiMenuItem {
                     visible: lane.manualPitchRange
                     text: lane.t("自动适配纵轴音域")
                     onTriggered: lane.resetPitchRange()

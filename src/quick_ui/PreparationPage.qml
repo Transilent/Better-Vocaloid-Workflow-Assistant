@@ -1425,15 +1425,15 @@ Rectangle {
         theme: dialogTheme
         Repeater {
             model: page.controller.preparationPresets
-            delegate: MenuItem {
+            delegate: UiMenuItem {
                 required property var modelData
                 text: modelData.name
                 onTriggered: page.controller.applyPreparationPreset(modelData.key)
             }
         }
-        MenuSeparator {}
-        MenuItem { text: page.t("将当前设置存为准备方案…"); onTriggered: savePreset.open() }
-        MenuItem { text: page.t("恢复默认设置"); onTriggered: page.controller.resetPreparationOptions() }
+        UiMenuSeparator {}
+        UiMenuItem { text: page.t("将当前设置存为准备方案…"); onTriggered: savePreset.open() }
+        UiMenuItem { text: page.t("恢复默认设置"); onTriggered: page.controller.resetPreparationOptions() }
     }
     UiDialog {
         id: savePreset

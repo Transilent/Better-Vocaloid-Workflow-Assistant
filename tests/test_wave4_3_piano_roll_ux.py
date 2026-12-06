@@ -241,6 +241,119 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         self.assertIn('pitch.nudgeSelectedPitch(100)', chorus_page)
         self.assertIn('pitch.nudgeSelectedPitch(10)', chorus_page)
 
+    def test_curved_svp_allows_drag_resize_and_export_with_manual_pitch_strokes(self):
+        """Projects with native parameter/pitch curves must remain draggable & resizable in Tuning UI."""
+        from PySide6.QtCore import QObject
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import apply_snapshot, read_source
+        from vwa.ui.quick_piano_tone import PianoTonePreview
+        from vwa.ui.quick_tuning import QuickTuning
+        from vwa.ui.quick_work import WorkerLane
+
+        quarter = 705_600_000
+        with tempfile.TemporaryDirectory(prefix='vwa-w43-curved-') as temp:
+            root = Path(temp)
+            data = _sample_svp_dict()
+            # Populate native pitchDelta and loudness parameters like a real tuned/prepared SVP.
+            data['tracks'][0]['mainGroup']['parameters'] = {
+                'pitchDelta': {'mode': 'linear', 'points': [0, 0, quarter, 45, 2 * quarter, -30, 4 * quarter, 0]},
+                'loudness': {'mode': 'linear', 'points': [0, 0, 2 * quarter, 2.5, 4 * quarter, 0]},
+                'tension': {'mode': 'linear', 'points': []},
+                'breathiness': {'mode': 'linear', 'points': []},
+                'voicing': {'mode': 'linear', 'points': []},
+                'gender': {'mode': 'linear', 'points': []},
+            }
+            src = root / 'curved.svp'
+            src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+            # Default strict load still reports curve protection for headless safety checks.
+            strict = ProjectNotes.load(src)
+            strict_first = sorted(strict.notes.values(), key=lambda r: r['start'])[0]
+            self.assertTrue(strict_first['timingReason'])
+            self.assertTrue(strict_first['pitchReason'])
+
+            # Interactive Tuning UI loads with allow_curve_edits=True so notes drag & resize freely.
+            parent = QObject()
+            parent.piano_tone = PianoTonePreview(hardware_playback=False)
+            lane = WorkerLane(parent, 'tuning-curved-test')
+            tuning = QuickTuning(parent, lane, root=root)
+            try:
+                project = ProjectNotes.load(src, allow_curve_edits=True)
+                tuning.project = project
+                tuning._mode = 'single'
+                tuning._active = next(iter(project.tracks))
+                tuning._selected = [tuning._active]
+                tuning._left, tuning._span = project.minimum, max(4.0, project.maximum - project.minimum)
+                tuning._update_notes(schedule_curves=False, notify_pitch=False)
+
+                ordered = sorted(tuning.project.notes.values(), key=lambda r: r['start'])
+                target_note = ordered[-1]
+                self.assertEqual(target_note['timingReason'], '')
+                self.assertEqual(target_note['pitchReason'], '')
+
+                # Draw a manual pitch stroke on the target note, then drag + resize both edges!
+                tuning.selectNotes([target_note['id']])
+                samples = [
+                    [target_note['start'] + 0.05, target_note['pitch'] + 0.6],
+                    [target_note['end'] - 0.05, target_note['pitch'] + 0.3],
+                ]
+                self.assertTrue(tuning.brushPitchAbsolute(tuning._active, 'draw', samples))
+                self.assertEqual(len(tuning.project.pitch_strokes), 1)
+
+                # Drag horizontally and vertically (+2 semitones, +0.1s)
+                self.assertTrue(tuning.editNoteGeometry(target_note['id'], 'move', target_note['start'] + 0.1, target_note['pitch'] + 2, True))
+                moved = tuning.project.notes[target_note['id']]
+                self.assertEqual(moved['pitch'], target_note['pitch'] + 2)
+                self.assertGreater(moved['start'], target_note['start'] + 0.05)
+
+                # Resize right edge (extend duration) and left edge (trim start)
+                self.assertTrue(tuning.editNoteGeometry(target_note['id'], 'resize', moved['end'] + 0.15, moved['pitch'], True))
+                wider = tuning.project.notes[target_note['id']]
+                self.assertGreater(wider['end'], moved['end'] + 0.1)
+                self.assertTrue(tuning.editNoteGeometry(target_note['id'], 'resize_left', wider['start'] + 0.1, wider['pitch'], True))
+                trimmed = tuning.project.notes[target_note['id']]
+                self.assertGreater(trimmed['start'], wider['start'] + 0.05)
+
+                # Export / apply_snapshot with draft options succeeds cleanly
+                opts = tuning._draft_options()
+                self.assertTrue(opts.get('allow_curve_edits'))
+                snap = read_source(src)
+                output, _report = apply_snapshot(
+                    snap,
+                    {**opts, 'expression_mode': 'preserve', 'track_indices': [0]},
+                    cancel=lambda: None,
+                    progress=lambda _msg: None,
+                )
+                out_note = output['tracks'][0]['mainGroup']['notes'][-1]
+                self.assertEqual(out_note['pitch'], target_note['pitch'] + 2)
+            finally:
+                tuning.close()
+                lane.close()
+
+    def test_all_app_menus_use_themed_ui_menu_items(self):
+        """Every menu across src/quick_ui/ must use themed UiMenuItem/UiMenuSeparator (no dark-mode black text)."""
+        import re
+
+        pat_item = re.compile(r'\bMenuItem\b(?=\s*\{)')
+        pat_sep = re.compile(r'\bMenuSeparator\b(?=\s*\{)')
+        offenders = []
+        for qml in sorted((SRC / 'quick_ui').rglob('*.qml')):
+            if qml.name in ('UiMenuItem.qml', 'UiMenuSeparator.qml'):
+                continue
+            text = qml.read_text(encoding='utf-8')
+            if pat_item.search(text) or pat_sep.search(text):
+                offenders.append(str(qml.relative_to(SRC / 'quick_ui')))
+        self.assertEqual(offenders, [], f'Unthemed MenuItem/MenuSeparator found in: {offenders}')
+
+        menu_item = (SRC / 'quick_ui/UiMenuItem.qml').read_text(encoding='utf-8')
+        self.assertIn('height: visible ? implicitHeight : 0', menu_item)
+        self.assertIn('item.t.text', menu_item)
+        menu_sep = (SRC / 'quick_ui/UiMenuSeparator.qml').read_text(encoding='utf-8')
+        self.assertIn('height: visible ? implicitHeight : 0', menu_sep)
+        ui_menu = (SRC / 'quick_ui/UiMenu.qml').read_text(encoding='utf-8')
+        self.assertIn('palette.windowText', ui_menu)
+        self.assertIn('delegate: UiMenuItem', ui_menu)
+
 
 if __name__ == '__main__':
     unittest.main()

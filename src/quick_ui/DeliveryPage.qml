@@ -541,11 +541,11 @@ Item {
                                         id: templates
                                         theme: page.theme
                                         y: parent.height + 4
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: qsTr("翻唱制作")
                                             onTriggered: page.insertCredits(qsTr("原唱：\n作词 / 作曲：\n翻唱：\n混音：\n视频："))
                                         }
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: qsTr("虚拟歌手翻唱")
                                             onTriggered: page.insertCredits(qsTr("原曲：\n演唱：\n调校：\n混音：\n视频："))
                                         }
