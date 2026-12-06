@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import Vwa.Tuning 1.0
 import "core"
 
 Rectangle {
@@ -790,13 +791,14 @@ Rectangle {
                         visible: page.laneChannel === 0
                         text: page.t("音高从原曲线起算，片段覆盖全曲风格，手绘优先。"); wrapMode: Text.Wrap
                     }
-                    Canvas {
+                    Rectangle {
                         id: expressionLane
                         objectName: "tuningExpressionLane"
                         visible: page.laneChannel !== 0
                         Layout.fillWidth: true; Layout.preferredHeight: 106
+                        color: page.theme.bgSurface
+                        clip: true
                         readonly property string channel: ["", "loudness", "tension", "breathiness"][page.laneChannel]
-                        readonly property var curves: visible ? page.controller.studioExpression[channel] || [] : []
                         property var samples: []
                         function capture(x, y) {
                             const at = roll.timeForPlotX(x)
@@ -804,7 +806,33 @@ Rectangle {
                             if (samples.length >= 510)
                                 samples = samples.filter((point, index) => index % 2 === 0)
                             samples = samples.concat([[at, value]])
-                            requestPaint()
+                        }
+                        TuningCurvePaintItem {
+                            objectName: "tuningExpressionGpuCurve"
+                            anchors.fill: parent
+                            visible: expressionLane.visible && page.pageActive
+                            curveSource: page.controller
+                            curveChannel: "expr_" + expressionLane.channel
+                            curveRevision: page.controller.gpuCurveRevision
+                            layerStyle: ({
+                                scale: page.theme.scale || 1,
+                                lineColor: String(page.theme.line),
+                                accentColor: String(page.theme.accent)
+                            })
+                            projection: [roll.visibleStart, roll.visibleSpan, roll.plotLeft, roll.plotWidth,
+                                height * 0.5, -height * 0.42]
+                        }
+                        TuningCurvePaintItem {
+                            objectName: "tuningExpressionLiveStroke"
+                            anchors.fill: parent
+                            visible: expressionLane.visible && expressionLane.samples.length > 1 && page.laneTool === "draw"
+                            projection: [roll.visibleStart, roll.visibleSpan, roll.plotLeft, roll.plotWidth,
+                                height * 0.5, -height * 0.42]
+                            layers: visible ? [{
+                                rows: [{ points: expressionLane.samples }],
+                                color: String(page.theme.manualCurve || page.theme.accent),
+                                width: 2.0 * (page.theme.scale || 1)
+                            }] : []
                         }
                         MouseArea {
                             x: roll.plotLeft; width: roll.plotWidth; height: parent.height
@@ -819,33 +847,8 @@ Rectangle {
                                 expressionLane.capture(mouse.x, mouse.y)
                                 page.controller.paintExpression(expressionLane.channel, page.laneTool, expressionLane.samples)
                                 expressionLane.samples = []
-                                expressionLane.requestPaint()
                             }
-                            onCanceled: { expressionLane.samples = []; expressionLane.requestPaint() }
-                        }
-                        readonly property real viewportStart: roll.visibleStart
-                        readonly property real viewportSpan: roll.visibleSpan
-                        onCurvesChanged: requestPaint()
-                        onViewportStartChanged: if (visible) requestPaint()
-                        onViewportSpanChanged: if (visible) requestPaint()
-                        onWidthChanged: requestPaint()
-                        onVisibleChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.fillStyle = page.theme.bgSurface
-                            ctx.fillRect(0, 0, width, height)
-                            ctx.strokeStyle = page.theme.line
-                            ctx.beginPath(); ctx.moveTo(roll.plotLeft, height / 2); ctx.lineTo(width, height / 2); ctx.stroke()
-                            ctx.save()
-                            ctx.beginPath(); ctx.rect(roll.plotLeft, 0, roll.plotWidth, height); ctx.clip()
-                            for (const curve of curves)
-                                roll.paintPitchCurve(ctx, curve.length, i => Qt.point(roll.xForTime(curve[i][0]),
-                                    height * (.5 - .42 * curve[i][1])), page.theme.accent, 1.7, [])
-                            if (samples.length && page.laneTool === "draw")
-                                roll.paintPitchCurve(ctx, samples.length, i => Qt.point(roll.xForTime(samples[i][0]),
-                                    height * (.5 - .42 * samples[i][1])), page.theme.manualCurve || page.theme.accent, 2, [])
-                            ctx.restore()
+                            onCanceled: { expressionLane.samples = [] }
                         }
                     }
                 }

@@ -112,6 +112,7 @@ class QuickTuning(QObject):
     reviewChanged = Signal()
     reviewFocusChanged = Signal()
     reviewAudioChanged = Signal()
+    gpuCurveRevisionChanged = Signal()
 
     def __init__(self, parent, worker, *, root=ROOT):
         super().__init__(parent)
@@ -227,6 +228,14 @@ class QuickTuning(QObject):
         self.changed.connect(self.lyricBatchChanged)
         self.changed.connect(self.editStatusChanged)
         self.reviewChanged.connect(self.editingIssuesChanged)
+        self._gpu_curve_revision = 0
+        self._gpu_segment_cache = {}
+        self.studioCurvesChanged.connect(self._bump_gpu_curves)
+        self.studioReferencePitchChanged.connect(self._bump_gpu_curves)
+        self.parameterPlotChanged.connect(self._bump_gpu_curves)
+        self.pitchCurvesChanged.connect(self._bump_gpu_curves)
+        self.notesChanged.connect(self._bump_gpu_curves)
+        self.beatMarksChanged.connect(self._bump_gpu_curves)
         bridge_task_changed = getattr(parent, 'taskChanged', None)
         if bridge_task_changed is not None:
             bridge_task_changed.connect(self._bridge_tasks_changed)
@@ -1194,6 +1203,185 @@ class QuickTuning(QObject):
 
         self.worker.start('tuning-exporting', work, finish)
 
+    @Property(int, notify=gpuCurveRevisionChanged)
+    def gpuCurveRevision(self):
+        return self._gpu_curve_revision
+
+    def _bump_gpu_curves(self):
+        self._gpu_curve_revision += 1
+        if len(self._gpu_segment_cache) > 24:
+            self._gpu_segment_cache.clear()
+        self.gpuCurveRevisionChanged.emit()
+
+    def _cached_gpu_segments(self, cache_key, builder):
+        hit = self._gpu_segment_cache.get(cache_key)
+        if hit is not None:
+            return hit
+        value = builder()
+        if len(self._gpu_segment_cache) >= 24:
+            self._gpu_segment_cache.pop(next(iter(self._gpu_segment_cache)))
+        self._gpu_segment_cache[cache_key] = value
+        return value
+
+    def gpu_curve_layers(self, channel: str, style: dict) -> list[dict]:
+        """Return pre-split NumPy GPU curve layers directly in Python (zero QJSValue round-trip)."""
+        from vwa.ui.quick_gpu_geom import split_curve_points
+
+        scale = float(style.get('scale', 1.0) or 1.0)
+        if channel == 'roll_base':
+            plot = self._studio_plot or {}
+            note_pitches = {n['id']: n['pitch'] for n in self._notes if n.get('trackId') == self._active}
+            ref_pts = self._reference_points
+            ref_segs = self._cached_gpu_segments(
+                ('ref', id(ref_pts), len(ref_pts)),
+                lambda: split_curve_points(ref_pts) if ref_pts else [],
+            )
+
+            def _offset_segs(kind_tag, rows):
+                if not rows:
+                    return []
+                key = ('roll', kind_tag, id(rows), id(self._notes), self._active)
+                def _build():
+                    segs = []
+                    for row in rows:
+                        pitch = note_pitches.get(row.get('noteId'))
+                        if pitch is not None:
+                            segs.extend(split_curve_points(row.get('points'), factor=0.01, offset=float(pitch)))
+                    return segs
+                return self._cached_gpu_segments(key, _build)
+
+            layers = []
+            if ref_segs:
+                layers.append({
+                    'rows': [{'_segments': ref_segs}],
+                    'color': style.get('referenceColor', '#999999'),
+                    'width': 1.5 * scale,
+                    'dash': style.get('referenceDash') or [6, 4],
+                })
+            orig_segs = _offset_segs('orig', plot.get('original'))
+            if orig_segs:
+                layers.append({
+                    'rows': [{'_segments': orig_segs}],
+                    'color': style.get('originalColor', '#888888'),
+                    'width': 1.5 * scale,
+                })
+            sty_segs = _offset_segs('style', plot.get('style'))
+            if sty_segs:
+                layers.append({
+                    'rows': [{'_segments': sty_segs}],
+                    'color': style.get('currentColor', '#58b4ff'),
+                    'width': 1.5 * scale,
+                })
+            return layers
+
+        if channel == 'roll_manual':
+            curves = self.pitchCurves
+            if not curves:
+                return []
+            segs = []
+            for row in curves:
+                segs.extend(split_curve_points(row.get('points')))
+            if not segs:
+                return []
+            return [{
+                'rows': [{'_segments': segs}],
+                'color': style.get('handColor', '#2dd4bf'),
+                'width': 2.2 * scale,
+                'halo': style.get('haloColor'),
+                'haloWidth': 4.6 * scale,
+            }]
+
+        if channel == 'param_base':
+            studio_mode = bool(style.get('studioMode', True))
+            plot = (self._studio_plot if studio_mode else self.parameterPlot) or {}
+            show_nodes = bool(style.get('showNodes', False))
+            layers = []
+            if style.get('showOriginal', True) and plot.get('original'):
+                rows = plot['original']
+                segs = self._cached_gpu_segments(
+                    ('param_orig', id(rows)),
+                    lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs, 'nodes': show_nodes and any(r.get('anchors') for r in rows)}],
+                        'color': style.get('originalColor', '#888888'),
+                        'width': 1.5 * scale,
+                        'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+                    })
+            if style.get('showStyle', True) and plot.get('style'):
+                rows = plot['style']
+                segs = self._cached_gpu_segments(
+                    ('param_style', id(rows)),
+                    lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs, 'nodes': show_nodes and any(r.get('anchors') for r in rows)}],
+                        'color': style.get('styleColor', '#58b4ff'),
+                        'width': 1.5 * scale,
+                        'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+                    })
+            return layers
+
+        if channel == 'param_manual':
+            if not style.get('showManual', True):
+                return []
+            curves = self.pitchCurves
+            if not curves:
+                return []
+            exclude_id = style.get('excludeNoteId')
+            show_nodes = bool(style.get('showNodes', False))
+            rows_out = []
+            for row in curves:
+                if exclude_id and row.get('noteId') == exclude_id:
+                    continue
+                segs = split_curve_points(row.get('offsets'))
+                if segs:
+                    rows_out.append({'_segments': segs, 'nodes': show_nodes})
+            if not rows_out:
+                return []
+            return [{
+                'rows': rows_out,
+                'color': style.get('manualColor', '#2dd4bf'),
+                'width': 1.5 * scale,
+                'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+            }]
+
+        if channel.startswith('expr_'):
+            expr_key = channel[5:]
+            curves = (self._studio_expression or {}).get(expr_key) or ()
+            layers = [{
+                'baseline': 0.0,
+                'color': style.get('lineColor', '#444444'),
+                'opacity': 1.0,
+            }]
+            if curves:
+                segs = self._cached_gpu_segments(
+                    ('expr', expr_key, id(curves)),
+                    lambda: [s for c in curves for s in split_curve_points(c)],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs}],
+                        'color': style.get('accentColor', '#58b4ff'),
+                        'width': 1.7 * scale,
+                        'fillOpacity': 0.14,
+                        'fillBaseline': 0.0,
+                    })
+            return layers
+
+        if channel == 'beats':
+            marks = self.beatMarks
+            if not marks:
+                return []
+            return [{
+                'beats': marks,
+                'color': style.get('lineColor', '#666666'),
+            }]
+
+        return []
+
     @Property('QVariantMap', notify=studioCurvesChanged)
     def studioPitch(self):
         return self._studio_plot
@@ -1244,7 +1432,53 @@ class QuickTuning(QObject):
                 _stop_check(stop)
 
             cancel()
-            if prepared is None:
+            import os
+            from vwa.app.compute_worker import compute_worker_enabled, get_compute_worker
+            from vwa.app.vwa_io import fingerprint
+
+            use_worker = (
+                compute_worker_enabled()
+                and (os.environ.get('VWA_TESTING') != '1' or os.environ.get('VWA_FORCE_COMPUTE_WORKER') == '1')
+                and (prepared is None or (isinstance(prepared, tuple) and len(prepared) == 2 and prepared[0] == '__worker__'))
+            )
+            if use_worker:
+                try:
+                    track_index = project.tracks[key]['index'] if key in project.tracks else None
+                    payload = {
+                        'path': str(project.project['path']),
+                        'sha256': project.sha256,
+                        'options': options,
+                        'options_key': fingerprint(options) if options else '',
+                        'amounts': amounts,
+                        'amounts_key': fingerprint(amounts),
+                        'gestures': gestures,
+                        'gestures_key': fingerprint(gestures),
+                        'handoff': {k: v for k, v in (handoff or {}).items() if k != 'cache'},
+                        'handoff_key': fingerprint({k: v for k, v in (handoff or {}).items() if k != 'cache'}),
+                        'track_index': track_index,
+                        'focused': focused,
+                        'first': first,
+                        'last': last,
+                        'note_patches': project.note_patches,
+                    }
+                    worker_out = get_compute_worker().call('studio_curves', payload, stop_event=stop)
+                    if worker_out.get('stale'):
+                        return None, {}, {}, {}
+                    return (
+                        ('__worker__', payload['options_key']),
+                        worker_out['plot'],
+                        worker_out['style'],
+                        worker_out['expression'],
+                    )
+                except InterruptedError:
+                    raise
+                except Exception:
+                    _LOG.debug('Compute worker fallback to in-process studio curves', exc_info=True)
+                    local_prepared = None
+            else:
+                local_prepared = prepared if not (isinstance(prepared, tuple) and len(prepared) == 2 and prepared[0] == '__worker__') else None
+
+            if local_prepared is None:
                 snapshot = workflow.read_source(project.project['path'])
                 if snapshot.sha256 != project.sha256:
                     return None, {}, {}, {}
@@ -1270,7 +1504,7 @@ class QuickTuning(QObject):
                 output = workflow.paint_studio_expression(output, snapshot.format, gestures)
                 material = snapshot.format, output, sty
             else:
-                material = prepared
+                material = local_prepared
             source_format, output, sty = material
             track_index = project.tracks[key]['index'] if key in project.tracks else None
             cancel()

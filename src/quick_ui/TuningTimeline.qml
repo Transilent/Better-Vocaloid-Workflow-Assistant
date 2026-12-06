@@ -1467,39 +1467,36 @@ CoreTimelineCanvas {
 
         PitchTexture {
             objectName: "tuningBasePitchInk"
-            layers: {
-                const pitches = new Map((timeline.activeNotes ? timeline.activeNotes.rows : [])
-                    .map(note => [note.id, note.pitch]))
-                const plot = timeline.pitchPlot || {}
-                function offsets(rows) {
-                    return (rows || []).filter(curve => pitches.has(curve.noteId)).map(curve => ({
-                        points: curve.points, factor: .01, offset: pitches.get(curve.noteId)
-                    }))
-                }
-                return [
-                    timeline.pitchLayer([{points: timeline.referencePitch || []}],
-                        timeline.referenceCurveColor, 1.5, timeline.referenceCurveDash, null),
-                    timeline.pitchLayer(offsets(plot.original), timeline.originalCurveColor, 1.5, [], null),
-                    timeline.pitchLayer(offsets(plot.style), timeline.currentCurveColor, 1.5, [], null)
-                ]
-            }
+            visible: timeline.drawingActive
+            curveSource: timeline.controller
+            curveChannel: "roll_base"
+            curveRevision: timeline.controller.gpuCurveRevision
+            layerStyle: ({
+                scale: timeline.scale,
+                referenceColor: String(timeline.referenceCurveColor),
+                referenceDash: timeline.referenceCurveDash,
+                originalColor: String(timeline.originalCurveColor),
+                currentColor: String(timeline.currentCurveColor)
+            })
         }
         PitchTexture {
             objectName: "tuningHandPitchInk"
-            visible: timeline.manualCurves.length > 0
-            layers: [timeline.pitchLayer(timeline.manualCurves, timeline.handColor, 2.2, [],
-                timeline.dark ? "#103333" : "#f5fffc")]
+            visible: timeline.drawingActive && timeline.manualCurves.length > 0
+            curveSource: timeline.controller
+            curveChannel: "roll_manual"
+            curveRevision: timeline.controller.gpuCurveRevision
+            layerStyle: ({
+                scale: timeline.scale,
+                handColor: String(timeline.handColor),
+                haloColor: timeline.dark ? "#103333" : "#f5fffc"
+            })
         }
     }
 
     component PitchTexture: TuningCurvePaintItem {
-        x: (timeline.curveBuffer.start - timeline.visibleStart) * timeline.pixelsPerSecond
-        y: (timeline.curveTopRow - timeline.pitchOffset) * timeline.pitchRowHeight
-        width: timeline.curveBuffer.span * timeline.plotWidth / Math.max(.001, timeline.curveBuffer.viewportSpan)
-        height: timeline.plotHeight + timeline.curveExtraRows * timeline.pitchRowHeight
-        transform: Scale { xScale: timeline.curveBuffer.viewportSpan / timeline.visibleSpan }
-        projection: [timeline.curveBuffer.start, timeline.curveBuffer.span, 0, width,
-            (127.5 - timeline.curveTopRow) * timeline.pitchRowHeight, -timeline.pitchRowHeight]
+        anchors.fill: parent
+        projection: [timeline.visibleStart, timeline.visibleSpan, 0, width,
+            (127.5 - timeline.pitchOffset) * timeline.pitchRowHeight, -timeline.pitchRowHeight]
     }
 
     Canvas {

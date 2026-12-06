@@ -10,6 +10,10 @@ from functools import lru_cache
 import hashlib
 from importlib import import_module
 import json
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None
 import os
 from pathlib import Path
 import re
@@ -247,10 +251,48 @@ def clear_file_hash_cache() -> None:
         _FILE_HASH_CACHE.clear()
 
 
+def fast_json_loads(raw: bytes | bytearray | memoryview | str):
+    """Parse UTF-8/UTF-8-BOM JSON using orjson when available, falling back to stdlib json."""
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        data = bytes(raw) if not isinstance(raw, bytes) else raw
+        if data.startswith(b"\xef\xbb\xbf"):
+            data = data[3:]
+        if _orjson is not None:
+            try:
+                return _orjson.loads(data)
+            except ValueError:
+                pass
+        return json.loads(data.decode("utf-8"))
+    text = raw[1:] if isinstance(raw, str) and raw.startswith("\ufeff") else raw
+    if _orjson is not None:
+        try:
+            return _orjson.loads(text)
+        except ValueError:
+            pass
+    return json.loads(text)
+
+
+def fast_json_dumps_bytes(data, *, indent: bool = False, sort_keys: bool = False) -> bytes:
+    """Serialize strict JSON (no NaN/Infinity) to UTF-8 bytes via orjson with stdlib fallback."""
+    if _orjson is not None:
+        option = 0
+        if indent:
+            option |= _orjson.OPT_INDENT_2
+        if sort_keys:
+            option |= _orjson.OPT_SORT_KEYS
+        try:
+            return _orjson.dumps(data, option=option)
+        except (TypeError, ValueError):
+            pass
+    if indent:
+        text = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=sort_keys, allow_nan=False)
+    else:
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys, allow_nan=False)
+    return text.encode("utf-8")
+
+
 def fingerprint(data) -> str:
-    return hashlib.sha256(
-        json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(fast_json_dumps_bytes(data, sort_keys=True)).hexdigest()
 
 
 def atomic_json(path, data) -> None:
@@ -269,17 +311,17 @@ def atomic_json(path, data) -> None:
 def _write_json(path, data) -> None:
     name = None
     replaced = False
+    payload = fast_json_dumps_bytes(data, indent=True)
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
+            mode="wb",
             dir=native_path(path.parent),
             prefix=path.name + ".",
             suffix=".tmp",
             delete=False,
         ) as stream:
             name = stream.name
-            json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
         target = native_path(path)

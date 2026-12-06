@@ -2919,3 +2919,5 @@ class QuickBridge(QObject):
         self._preparation_writes.wait_closed(max(0, deadline - monotonic()))
         if support is not None:
             support.wait_closed(max(0, deadline - monotonic()))
+        from vwa.app.compute_worker import shutdown_compute_worker
+        shutdown_compute_worker()

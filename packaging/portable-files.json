@@ -510,6 +510,18 @@
       "source": "src/vwa/app/compute_slot.py"
     },
     {
+      "file": "src/vwa/app/compute_worker.py",
+      "source": "src/vwa/app/compute_worker.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_gpu_geom.py",
+      "source": "src/vwa/ui/quick_gpu_geom.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_icon_provider.py",
+      "source": "src/vwa/ui/quick_icon_provider.py"
+    },
+    {
       "file": "src/vwa/app/operation_diagnostics.py",
       "source": "src/vwa/app/operation_diagnostics.py"
     },

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 import Vwa.AudioGraphs 1.0
+import Vwa.Tuning 1.0
 import "core"
 
 CoreTimelineCanvas {
@@ -595,30 +596,69 @@ CoreTimelineCanvas {
             }
             c.globalAlpha = 1
 
-            // 4. Raw vocal F0 (dashed) and compiled rendered pitch curve (solid)
-            function drawCurve(values, color, thick, applyDrag, dash) {
-                lane.paintPitchCurve(c, values.length, i => {
-                    if (values[i] < 0)
-                        return null
-                    const at = lane.curve.first + i * lane.curve.step
-                    let value = values[i]
-                    if (applyDrag && lane.draggingNote && Math.abs(lane.dragDeltaSemitones) > 1e-4) {
-                        for (const note of notes) {
+            // 4. Raw vocal F0 and rendered target pitch curves are GPU-rendered by chorusGpuPitchCurves.
+            c.restore()
+        }
+    }
+
+    TuningCurvePaintItem {
+        id: chorusGpuPitchCurves
+        objectName: "chorusGpuPitchCurves"
+        parent: plotViewport
+        anchors.fill: parent
+        z: 1
+        visible: lane.drawingActive
+        projection: [lane.timeStart, lane.timeSpan, 0, width,
+            (lane.highNote + 0.5) * lane.rowHeight(), -lane.rowHeight()]
+        layers: {
+            if (!visible)
+                return []
+            const source = lane.curve.midi || []
+            const target = lane.curve.target || []
+            const notes = lane.curve.notes || []
+            const first = Number(lane.curve.first || 0)
+            const step = Number(lane.curve.step || 0.01)
+            const dragging = lane.draggingNote && Math.abs(lane.dragDeltaSemitones) > 1e-4
+            function toPoints(values, applyDrag) {
+                const pts = []
+                for (let i = 0; i < values.length; ++i) {
+                    let v = values[i]
+                    if (v < 0) {
+                        pts.push(null)
+                        continue
+                    }
+                    const at = first + i * step
+                    if (applyDrag && dragging) {
+                        for (let j = 0; j < notes.length; ++j) {
+                            const note = notes[j]
                             if (lane.isSelected(note) && at >= note.start && at <= note.end) {
-                                value += lane.dragDeltaSemitones
+                                v += lane.dragDeltaSemitones
                                 break
                             }
                         }
                     }
-                    return Qt.point(tx(at), py(value))
-                }, color, thick, dash)
+                    pts.push([at, v])
+                }
+                return pts
             }
             const guide = lane.view.take.role === "guide"
-            drawCurve(source, guide ? lane.referenceCurveColor : lane.originalCurveColor,
-                1.1, false, guide ? lane.referenceCurveDash : [])
-            if (!guide)
-                drawCurve(target, lane.currentCurveColor, 1.9, true, [])
-            c.restore()
+            const result = []
+            if (source.length > 1) {
+                result.push({
+                    rows: [{ points: toPoints(source, false) }],
+                    color: String(guide ? lane.referenceCurveColor : lane.originalCurveColor),
+                    width: 1.1,
+                    dash: guide ? lane.referenceCurveDash : []
+                })
+            }
+            if (!guide && target.length > 1) {
+                result.push({
+                    rows: [{ points: toPoints(target, true) }],
+                    color: String(lane.currentCurveColor),
+                    width: 1.9
+                })
+            }
+            return result
         }
     }
 

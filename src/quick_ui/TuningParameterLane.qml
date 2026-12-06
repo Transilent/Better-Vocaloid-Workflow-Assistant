@@ -46,11 +46,8 @@ Rectangle {
     clip: true
 
     component ParameterTexture: TuningCurvePaintItem {
-        x: (lane.roll.curveBuffer.start - lane.roll.visibleStart) * lane.roll.pixelsPerSecond
-        width: lane.roll.curveBuffer.span * lane.roll.plotWidth / Math.max(.001, lane.roll.curveBuffer.viewportSpan)
-        height: parent.height
-        transform: Scale { xScale: lane.roll.curveBuffer.viewportSpan / lane.roll.visibleSpan }
-        projection: [lane.roll.curveBuffer.start, lane.roll.curveBuffer.span, 0, width,
+        anchors.fill: parent
+        projection: [lane.roll.visibleStart, lane.roll.visibleSpan, 0, width,
             lane.yForValue(0), (lane.yForValue(1) - lane.yForValue(-1)) / 2]
     }
 
@@ -492,33 +489,30 @@ Rectangle {
                         opacity: .1
                     }
 
-                    Repeater {
-                        model: lane.roll.beatMarks
-                        Rectangle {
-                            required property var modelData
-                            x: Math.round(lane.xForTime(modelData[0])) - lane.leftInset
-                            width: 1
-                            height: parent.height
-                            color: lane.theme.line
-                            opacity: modelData[1] === 2 ? .85 : modelData[1] === 1 ? .6 : .32
-                        }
+                    ParameterTexture {
+                        objectName: "tuningParameterBeatGrid"
+                        visible: lane.visible
+                        curveSource: lane.controller
+                        curveChannel: "beats"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: ({ lineColor: String(lane.theme.line) })
                     }
 
                     ParameterTexture {
                         objectName: "tuningParameterCurves"
-                        layers: {
-                            function band(rows, color) {
-                                return {rows: (rows || []).map(row => ({points: row.points,
-                                    nodes: lane.tool === "nodes" && !!row.anchors})),
-                                    color: color, width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}
-                            }
-                            const result = []
-                            if (lane.showOriginal)
-                                result.push(band(lane.plot.original, lane.originalColor))
-                            if (lane.showStyle)
-                                result.push(band(lane.plot.style, lane.styleColor))
-                            return result
-                        }
+                        visible: lane.visible
+                        curveSource: lane.controller
+                        curveChannel: "param_base"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: ({
+                            scale: lane.uiScale,
+                            studioMode: lane.studioMode,
+                            showOriginal: lane.showOriginal,
+                            showStyle: lane.showStyle,
+                            showNodes: lane.tool === "nodes",
+                            originalColor: String(lane.originalColor),
+                            styleColor: String(lane.styleColor)
+                        })
                     }
                     Rectangle {
                         visible: !!(lane.gesture && lane.gesture.note)
@@ -530,14 +524,20 @@ Rectangle {
                     }
                     ParameterTexture {
                         objectName: "tuningParameterManualCurves"
-                        visible: lane.showManual && lane.manual.length > 0
-                        layers: {
+                        visible: lane.visible && lane.showManual && lane.manual.length > 0
+                        curveSource: lane.controller
+                        curveChannel: "param_manual"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: {
                             const hit = lane.gesture && lane.gesture.hit
                             const moving = hit && hit.index >= 0 ? hit.row : null
-                            const rows = lane.manual.filter(row => row !== moving)
-                                .map(row => ({points: row.offsets, nodes: lane.tool === "nodes"}))
-                            return [{rows: rows, color: lane.manualColor,
-                                width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}]
+                            return {
+                                scale: lane.uiScale,
+                                showManual: lane.showManual,
+                                showNodes: lane.tool === "nodes",
+                                excludeNoteId: moving ? moving.noteId : "",
+                                manualColor: String(lane.manualColor)
+                            }
                         }
                     }
                 }

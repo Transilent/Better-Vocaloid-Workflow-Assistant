@@ -1539,16 +1539,35 @@ ApplicationWindow {
                 Timer {
                     id: pagePreloader
                     property bool first: true
-                    interval: first ? 1500 : 120
+                    property double lastActivityMs: Date.now()
+                    interval: first ? 8000 : 650
                     repeat: true
                     running: window.showWindow
                     onTriggered: {
-                        first = false
+                        if (first) {
+                            first = false
+                            // Continue to check idle gate before prefetching the first page.
+                        }
+                        if (Date.now() - lastActivityMs < 2000)
+                            return
+                        if (window.controller.loading || window.controller.workBusy
+                                || window.controller.componentBusy
+                                || (window.controller.operationActivities || []).length > 0)
+                            return
                         for (const loader of Array.from(pages.children)) {
-                            if (loader && typeof loader.prefetch === "function" && !loader.prefetched) { loader.prefetch(); return }
+                            if (loader && typeof loader.prefetch === "function" && !loader.prefetched) {
+                                loader.prefetch()
+                                return
+                            }
                         }
                         running = false
                     }
+                }
+                Connections {
+                    target: window
+                    function onWorkPageChanged() { pagePreloader.lastActivityMs = Date.now() }
+                    function onStageToolChanged() { pagePreloader.lastActivityMs = Date.now() }
+                    function onActiveFocusItemChanged() { pagePreloader.lastActivityMs = Date.now() }
                 }
                 Timer {
                     id: pagePruner

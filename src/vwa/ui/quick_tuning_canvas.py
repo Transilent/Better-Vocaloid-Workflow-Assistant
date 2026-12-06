@@ -1,17 +1,31 @@
-"""Scene-graph score rendering and cached tuning pitch paths."""
+"""Scene-graph score rendering and GPU analytical-AA tuning pitch/parameter curves."""
+from __future__ import annotations
 
-from ctypes import memmove
 from functools import cache, lru_cache
 import math
-from struct import Struct
 
-from PySide6.QtCore import Property, QPointF, QRectF, Qt, Signal
+import numpy as np
+from PySide6.QtCore import Property, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTextLayout, QTransform,
+    QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTextLayout, QTransform,
 )
 from PySide6.QtQml import QJSValue, qmlRegisterType
 from PySide6.QtQuick import (
-    QQuickItem, QQuickPaintedItem, QSGGeometry, QSGGeometryNode, QSGNode, QSGRendererInterface, QSGVertexColorMaterial,
+    QQuickItem, QSGNode, QSGRendererInterface,
+)
+
+from vwa.ui.quick_gpu_geom import (
+    RectBatch,
+    color_rgba,
+    decimate_screen_curve,
+    extrude_aa_ribbon,
+    extrude_area_fill,
+    extrude_nodes,
+    make_vertex_color_node,
+    premultiplied_rgba_int,
+    slice_visible_segment,
+    split_curve_points,
+    upload_vertex_chunks,
 )
 
 
@@ -29,14 +43,19 @@ def _font(family, size, bold=False):
     return font
 
 
+@lru_cache(maxsize=64)
+def _font_metrics(family, size, bold=False):
+    return QFontMetricsF(_font(family, size, bold))
+
+
+def _metrics_for(font: QFont) -> QFontMetricsF:
+    return _font_metrics(font.family(), max(1, font.pixelSize()), font.bold())
+
+
 def _color(value, opacity=1.0):
     color = QColor(value)
     color.setAlphaF(color.alphaF() * opacity)
     return color
-
-
-# QSGGeometry.ColoredPoint2D stores two floats and four premultiplied color bytes.
-_VERTEX = Struct('=ffBBBB')
 
 
 @lru_cache(maxsize=1024)
@@ -50,17 +69,11 @@ def _text_layout(value, font, width):
     return layout
 
 
-@lru_cache(maxsize=256)
-def _vertex_color(rgba):
-    alpha = rgba >> 24
-    return tuple(((rgba >> shift) & 255) * alpha // 255 for shift in (16, 8, 0)) + (alpha,)
-
-
 class _ScoreBatch:
-    """Record colored rectangles and text for Qt Quick's hardware renderer."""
+    """Record colored rectangles (vectorized via NumPy) and text for Qt Quick's hardware renderer."""
 
     def __init__(self):
-        self.vertices = bytearray()
+        self.rects = RectBatch()
         self.labels = {}
         self._font = QFont()
         self._color = QColor()
@@ -90,13 +103,9 @@ class _ScoreBatch:
             rect = rect.intersected(self._clip)
         if rect.isEmpty():
             return
-        rgba = _vertex_color((color if isinstance(color, QColor) else QColor(color)).rgba())
+        rgba = premultiplied_rgba_int((color if isinstance(color, QColor) else QColor(color)).rgba())
         x, y, w, h = rect.getRect()
-        left_top = _VERTEX.pack(x, y, *rgba)
-        right_top = _VERTEX.pack(x + w, y, *rgba)
-        left_bottom = _VERTEX.pack(x, y + h, *rgba)
-        right_bottom = _VERTEX.pack(x + w, y + h, *rgba)
-        self.vertices.extend(left_top + right_top + left_bottom + left_bottom + right_top + right_bottom)
+        self.rects.add(x, y, w, h, rgba)
 
     def drawRect(self, rect):
         x, y, w, h = rect.getRect()
@@ -117,14 +126,6 @@ _SCENE_KEYS = (
     'geometry', 'marks', 'selections', 'notes', 'lanes', 'laneFooter',
     'regions', 'pitchLabel', 'font',
 )
-_COLORED_POINT_ATTRS = None
-
-
-def _colored_point_attrs():
-    global _COLORED_POINT_ATTRS
-    if _COLORED_POINT_ATTRS is None:
-        _COLORED_POINT_ATTRS = QSGGeometry.defaultAttributes_ColoredPoint2D()
-    return _COLORED_POINT_ATTRS
 
 
 class TuningScorePaintItem(QQuickItem):
@@ -202,29 +203,13 @@ class TuningScorePaintItem(QQuickItem):
         else:
             node = old_node or QSGNode()
             if old_node is None:
-                attributes = _colored_point_attrs()
-                geometry = QSGGeometry(attributes, 0)
-                geometry.setDrawingMode(QSGGeometry.DrawingMode.DrawTriangles)
-                geometry.setVertexDataPattern(QSGGeometry.DataPattern.StreamPattern)
-                material = QSGVertexColorMaterial()
-                rects = QSGGeometryNode()
-                rects.setFlag(QSGNode.Flag.OwnedByParent, False)
-                rects.setFlag(QSGNode.Flag.OwnsGeometry)
-                rects.setFlag(QSGNode.Flag.OwnsMaterial)
-                rects.setGeometry(geometry)
-                rects.setMaterial(material)
+                rects = make_vertex_color_node()
                 node.appendChildNode(rects)
                 self._owned_children = [rects]
             rects = node.firstChild()
-            geometry = rects.geometry()
             batch = _ScoreBatch()
             self._draw(batch)
-            count = len(batch.vertices) // _VERTEX.size
-            geometry.allocate(count)
-            if count:
-                memmove(int(geometry.vertexData()), bytes(batch.vertices), len(batch.vertices))
-            geometry.markVertexDataDirty()
-            rects.markDirty(QSGNode.DirtyStateBit.DirtyGeometry)
+            upload_vertex_chunks(rects, [batch.rects.build()])
             text_node = rects.nextSibling()
             for rgba, labels in batch.labels.items():
                 if text_node is None:
@@ -253,6 +238,7 @@ class TuningScorePaintItem(QQuickItem):
 
         labels = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
         plain, bold = _font(family, 12), _font(family, 12, True)
+        plain_metrics = _metrics_for(plain)
         painter.save()
         painter.setClipRect(QRectF(0, top, right, bottom - top))
         for pitch in range(127 - int(offset), -1, -1):
@@ -293,7 +279,7 @@ class TuningScorePaintItem(QQuickItem):
             painter.fillRect(QRectF(x, ruler, 1, max(0, height - ruler)), color)
             painter.fillRect(QRectF(x, ruler - tick, 1, tick), color)
             if label and x >= label_end:
-                end = x + 5 + QFontMetricsF(plain).horizontalAdvance(label)
+                end = x + 5 + plain_metrics.horizontalAdvance(label)
                 if end <= right:
                     self._text(painter, colors['muted'], label, x + 5, ruler / 2)
                     label_end = end + 12
@@ -356,7 +342,7 @@ class TuningScorePaintItem(QQuickItem):
 
     @staticmethod
     def _text(painter, color, value, x, y, width=None):
-        metrics = QFontMetricsF(painter.font())
+        metrics = _metrics_for(painter.font())
         if width is not None and len(value) * metrics.height() > width:
             value = metrics.elidedText(value, Qt.TextElideMode.ElideRight, max(0, width))
             if value == '…':
@@ -415,18 +401,121 @@ class TuningScorePaintItem(QQuickItem):
         painter.fillRect(QRectF(0, header_y + header_height - 1, width, 1), colors['line'])
 
 
-class TuningCurvePaintItem(QQuickPaintedItem):
-    """Store paths in score coordinates and project them with one painter transform."""
+def _compile_layer(layer: dict) -> dict | None:
+    """Compile a layer spec (dict from QML or direct Python handle) into GPU-ready NumPy segments."""
+    if not isinstance(layer, dict):
+        return None
+    if 'highlight' in layer:
+        start, end = layer['highlight']
+        return {
+            'kind': 'highlight',
+            'start': float(start),
+            'end': float(end),
+            'rgba': color_rgba(layer['color'], float(layer.get('opacity', 0.09))),
+            'qcolor': _color(layer['color'], float(layer.get('opacity', 0.09))),
+        }
+    if 'beats' in layer:
+        marks = layer.get('beats') or ()
+        if not marks:
+            return None
+        base_color = layer.get('color', '#888888')
+        return {
+            'kind': 'beats',
+            'marks': [(float(m[0]), int(m[1])) for m in marks],
+            'rgba_levels': (
+                color_rgba(base_color, 0.32),
+                color_rgba(base_color, 0.60),
+                color_rgba(base_color, 0.85),
+            ),
+            'qcolors': (
+                _color(base_color, 0.32),
+                _color(base_color, 0.60),
+                _color(base_color, 0.85),
+            ),
+        }
+    if 'baseline' in layer:
+        return {
+            'kind': 'baseline',
+            'value': float(layer['baseline']),
+            'rgba': color_rgba(layer['color'], float(layer.get('opacity', 1.0))),
+            'qcolor': _color(layer['color'], float(layer.get('opacity', 1.0))),
+        }
+
+    color = layer.get('color', '#ffffff')
+    width = float(layer.get('width', 1.5))
+    dash_raw = layer.get('dash') or ()
+    dash = tuple(float(v) for v in dash_raw) if dash_raw else None
+    halo_color = layer.get('halo')
+    halo_width = float(layer.get('haloWidth', width + 2.4)) if halo_color else 0.0
+    node_width = float(layer.get('nodeWidth', 0.0))
+    fill_opacity = float(layer.get('fillOpacity', 0.0))
+    fill_baseline = float(layer.get('fillBaseline', 0.0))
+    segments = []
+    anchor_xs: list[np.ndarray] = []
+    anchor_ys: list[np.ndarray] = []
+    for row in layer.get('rows') or ():
+        if isinstance(row, tuple) and len(row) == 6 and isinstance(row[0], np.ndarray):
+            segments.append(row)
+            continue
+        factor = float(row.get('factor', 1.0))
+        offset = float(row.get('offset', 0.0))
+        show_nodes = bool(row.get('nodes', False))
+        pre_segments = row.get('_segments')
+        if pre_segments is not None:
+            row_segs = pre_segments
+        else:
+            row_segs = split_curve_points(row.get('points'), factor=factor, offset=offset)
+        segments.extend(row_segs)
+        if show_nodes:
+            for xs, ys, *_ in row_segs:
+                anchor_xs.append(xs)
+                anchor_ys.append(ys)
+    anchors = (
+        (np.concatenate(anchor_xs), np.concatenate(anchor_ys))
+        if anchor_xs else (np.empty(0, dtype=np.float32), np.empty(0, dtype=np.float32))
+    )
+    return {
+        'kind': 'curves',
+        'segments': segments,
+        'anchors': anchors,
+        'rgba': color_rgba(color),
+        'qcolor': _color(color),
+        'width': width,
+        'dash': dash,
+        'halo_rgba': color_rgba(halo_color) if halo_color else None,
+        'halo_qcolor': _color(halo_color) if halo_color else None,
+        'halo_width': halo_width,
+        'node_width': node_width,
+        'fill_rgba': color_rgba(color, fill_opacity) if fill_opacity > 0 else None,
+        'fill_qcolor': _color(color, fill_opacity) if fill_opacity > 0 else None,
+        'fill_baseline': fill_baseline,
+    }
+
+
+class TuningCurvePaintItem(QQuickItem):
+    """GPU SceneGraph analytical-AA curve renderer with zero-copy Python source support."""
 
     painted = Signal()
     layersChanged = Signal()
     projectionChanged = Signal()
+    curveSourceChanged = Signal()
+    curveChannelChanged = Signal()
+    curveRevisionChanged = Signal()
+    layerStyleChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._layers = []
-        self._projection = []
-        self.setAntialiasing(True)
+        self._layers: list[dict] = []
+        self._projection: list[float] = []
+        self._curve_source = None
+        self._curve_channel = ''
+        self._curve_revision = 0
+        self._layer_style: dict = {}
+        self._source_dirty = False
+        self._texture = None
+        self._owned_children = []
+        self.setFlag(QQuickItem.Flag.ItemHasContents)
+        self.setClip(True)
 
     @Property(QJSValue, notify=layersChanged)
     def layers(self):
@@ -434,49 +523,68 @@ class TuningCurvePaintItem(QQuickPaintedItem):
 
     @layers.setter
     def layers(self, value):
-        self._layers = []
-        for layer in value.toVariant() or []:
-            if 'highlight' in layer:
-                self._layers.append((layer['highlight'], _color(layer['color'], .09)))
-                continue
-            ink = _color(layer['color'])
-            width = layer['width']
-            pen = QPen(ink, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            pen.setCosmetic(True)
-            if layer.get('dash'):
-                pen.setDashPattern([length / width for length in layer['dash']])
-            halo = None
-            if layer.get('halo'):
-                halo = QPen(pen)
-                halo.setColor(_color(layer['halo']))
-                halo.setWidthF(layer['haloWidth'])
-            nodes = QPen(pen)
-            nodes.setWidthF(layer.get('nodeWidth', 0))
-            curves = []
-            anchors = []
-            for row in layer['rows']:
-                path = QPainterPath()
-                connected = False
-                factor, offset = row.get('factor', 1), row.get('offset', 0)
-                show_nodes = row.get('nodes', False)
-                for point in row['points']:
-                    if point is None:
-                        connected = False
-                        continue
-                    x, raw = point
-                    y = raw * factor + offset
-                    if show_nodes:
-                        anchors.append(QPointF(x, y))
-                    if connected:
-                        path.lineTo(x, y)
-                    else:
-                        path.moveTo(x, y)
-                    connected = True
-                if not path.isEmpty():
-                    curves.append((path, path.controlPointRect()))
-            self._layers.append((curves, pen, halo, QPolygonF(anchors), nodes))
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        compiled = []
+        for layer in raw or ():
+            entry = _compile_layer(layer)
+            if entry is not None:
+                compiled.append(entry)
+        self._layers = compiled
+        self._source_dirty = False
         self.layersChanged.emit()
         self.update()
+
+    @Property(QObject, notify=curveSourceChanged)
+    def curveSource(self):
+        return self._curve_source
+
+    @curveSource.setter
+    def curveSource(self, value):
+        if value is not self._curve_source:
+            self._curve_source = value
+            self._source_dirty = True
+            self.curveSourceChanged.emit()
+            self.update()
+
+    @Property(str, notify=curveChannelChanged)
+    def curveChannel(self):
+        return self._curve_channel
+
+    @curveChannel.setter
+    def curveChannel(self, value):
+        text = str(value or '')
+        if text != self._curve_channel:
+            self._curve_channel = text
+            self._source_dirty = True
+            self.curveChannelChanged.emit()
+            self.update()
+
+    @Property(int, notify=curveRevisionChanged)
+    def curveRevision(self):
+        return self._curve_revision
+
+    @curveRevision.setter
+    def curveRevision(self, value):
+        rev = int(value or 0)
+        if rev != self._curve_revision:
+            self._curve_revision = rev
+            self._source_dirty = True
+            self.curveRevisionChanged.emit()
+            self.update()
+
+    @Property(QJSValue, notify=layerStyleChanged)
+    def layerStyle(self):
+        return QJSValue()
+
+    @layerStyle.setter
+    def layerStyle(self, value):
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        style = raw if isinstance(raw, dict) else {}
+        if style != self._layer_style:
+            self._layer_style = style
+            self._source_dirty = True
+            self.layerStyleChanged.emit()
+            self.update()
 
     @Property(QJSValue, notify=projectionChanged)
     def projection(self):
@@ -484,38 +592,223 @@ class TuningCurvePaintItem(QQuickPaintedItem):
 
     @projection.setter
     def projection(self, value):
-        self._projection = value.toVariant() or []
-        self.projectionChanged.emit()
-        self.update()
+        raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        proj = [float(x) for x in (raw or ())]
+        if proj != self._projection:
+            self._projection = proj
+            self.projectionChanged.emit()
+            self.update()
 
-    def paint(self, painter):
-        if not self._projection:
+    def releaseResources(self):
+        self._texture = None
+        self._owned_children = []
+
+    def _refresh_from_source(self):
+        if not self._source_dirty or self._curve_source is None or not self._curve_channel:
             return
-        first, span, left, width, y_origin, y_scale = self._projection
-        if width <= 0 or span <= 0 or not y_scale:
+        self._source_dirty = False
+        fetcher = getattr(self._curve_source, 'gpu_curve_layers', None)
+        if fetcher is None:
             return
-        painter.setClipRect(QRectF(left, 0, width, self.height()))
+        raw_layers = fetcher(self._curve_channel, self._layer_style)
+        compiled = []
+        for layer in raw_layers or ():
+            entry = _compile_layer(layer)
+            if entry is not None:
+                compiled.append(entry)
+        self._layers = compiled
+
+    def _build_gpu_chunks(self, dpr: float) -> list[np.ndarray]:
+        if len(self._projection) < 6:
+            return []
+        first, span, left, width, y_origin, y_scale = self._projection[:6]
+        height = float(self.height())
+        if width <= 0 or height <= 0 or span <= 0 or not y_scale:
+            return []
         x_scale = width / span
-        painter.setWorldTransform(QTransform(x_scale, 0, 0, y_scale, left - first * x_scale, y_origin), True)
-        margin = 5 / x_scale
-        low, high = sorted((-y_origin / y_scale, (self.height() - y_origin) / y_scale))
-        y_margin = 5 / abs(y_scale)
+        margin = 6.0 / x_scale
+        x_lo = first - margin
+        x_hi = first + span + margin
+        y_a, y_b = -y_origin / y_scale, (height - y_origin) / y_scale
+        low, high = (y_a, y_b) if y_a <= y_b else (y_b, y_a)
+        y_margin = 6.0 / abs(y_scale)
+        y_lo = low - y_margin
+        y_hi = high + y_margin
+        feather = max(0.65, 1.0 / max(1.0, dpr))
+        max_bins = max(384, int(width * 1.15))
+        x_scale_f = np.float32(x_scale)
+        first_f = np.float32(first)
+        left_f = np.float32(left)
+        y_origin_f = np.float32(y_origin)
+        y_scale_f = np.float32(y_scale)
+
+        chunks: list[np.ndarray] = []
+        rects = RectBatch()
         for layer in self._layers:
-            if len(layer) == 2:
-                (start, end), color = layer
-                painter.fillRect(QRectF(start, low, end - start, high - low), color)
+            kind = layer['kind']
+            if kind == 'highlight':
+                rx0 = left + (layer['start'] - first) * x_scale
+                rx1 = left + (layer['end'] - first) * x_scale
+                if rx1 > left and rx0 < left + width:
+                    rects.add(rx0, 0.0, rx1 - rx0, height, layer['rgba'])
                 continue
-            curves, pen, halo, anchors, node_pen = layer
-            for path, bounds in curves:
-                if (bounds.right() < first - margin or bounds.left() > first + span + margin
-                        or bounds.bottom() < low - y_margin or bounds.top() > high + y_margin):
+            if kind == 'beats':
+                levels = layer['rgba_levels']
+                for t_mark, lvl in layer['marks']:
+                    bx = round(left + (t_mark - first) * x_scale)
+                    if left <= bx <= left + width:
+                        rects.add(float(bx), 0.0, 1.0, height, levels[min(2, max(0, lvl))])
+                continue
+            if kind == 'baseline':
+                by = round(y_origin + layer['value'] * y_scale)
+                if 0 <= by <= height:
+                    rects.add(left, float(by), width, 1.0, layer['rgba'])
+                continue
+
+            # Curves layer
+            fill_rgba = layer['fill_rgba']
+            halo_rgba = layer['halo_rgba']
+            rgba = layer['rgba']
+            stroke_w = layer['width']
+            halo_w = layer['halo_width']
+            dash = layer['dash']
+            base_y = y_origin + layer['fill_baseline'] * y_scale
+            for xs, ys, xmin, xmax, ymin, ymax in layer['segments']:
+                if xmax < x_lo or xmin > x_hi or ymax < y_lo or ymin > y_hi:
                     continue
-                if halo is not None:
-                    painter.setPen(halo)
+                vxs, vys = slice_visible_segment(xs, ys, x_lo, x_hi)
+                if len(vxs) < 2:
+                    continue
+                sx = left_f + (vxs - first_f) * x_scale_f
+                sy = y_origin_f + vys * y_scale_f
+                sx, sy = decimate_screen_curve(sx, sy, max_bins)
+                if fill_rgba is not None:
+                    chunks.append(extrude_area_fill(sx, sy, base_y, fill_rgba))
+                if halo_rgba is not None and halo_w > 0:
+                    chunks.append(extrude_aa_ribbon(sx, sy, halo_w, halo_rgba, feather=feather * 1.35, dash=dash))
+                chunks.append(extrude_aa_ribbon(sx, sy, stroke_w, rgba, feather=feather, dash=dash))
+
+            node_w = layer['node_width']
+            if node_w > 0:
+                axs, ays = layer['anchors']
+                if len(axs):
+                    mask = (axs >= x_lo) & (axs <= x_hi) & (ays >= y_lo) & (ays <= y_hi)
+                    if mask.any():
+                        nsx = left_f + (axs[mask] - first_f) * x_scale_f
+                        nsy = y_origin_f + ays[mask] * y_scale_f
+                        chunks.append(extrude_nodes(nsx, nsy, node_w * 0.5, rgba))
+
+        rect_verts = rects.build()
+        if len(rect_verts):
+            chunks.insert(0, rect_verts)
+        return chunks
+
+    def _paint_software(self, painter: QPainter):
+        if len(self._projection) < 6:
+            return
+        first, span, left, width, y_origin, y_scale = self._projection[:6]
+        height = self.height()
+        if width <= 0 or height <= 0 or span <= 0 or not y_scale:
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setClipRect(QRectF(left, 0, width, height))
+        x_scale = width / span
+        margin = 6.0 / x_scale
+        x_lo, x_hi = first - margin, first + span + margin
+        y_a, y_b = -y_origin / y_scale, (height - y_origin) / y_scale
+        low, high = (y_a, y_b) if y_a <= y_b else (y_b, y_a)
+        y_margin = 6.0 / abs(y_scale)
+        for layer in self._layers:
+            kind = layer['kind']
+            if kind == 'highlight':
+                rx0 = left + (layer['start'] - first) * x_scale
+                rx1 = left + (layer['end'] - first) * x_scale
+                painter.fillRect(QRectF(rx0, 0, rx1 - rx0, height), layer['qcolor'])
+                continue
+            if kind == 'beats':
+                for t_mark, lvl in layer['marks']:
+                    bx = round(left + (t_mark - first) * x_scale)
+                    if left <= bx <= left + width:
+                        painter.fillRect(QRectF(bx, 0, 1, height), layer['qcolors'][min(2, max(0, lvl))])
+                continue
+            if kind == 'baseline':
+                by = round(y_origin + layer['value'] * y_scale)
+                painter.fillRect(QRectF(left, by, width, 1), layer['qcolor'])
+                continue
+
+            pen = QPen(layer['qcolor'], layer['width'], Qt.PenStyle.SolidLine,
+                       Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            if layer['dash']:
+                pen.setDashPattern([d / max(0.5, layer['width']) for d in layer['dash']])
+            halo_pen = None
+            if layer['halo_qcolor'] is not None:
+                halo_pen = QPen(pen)
+                halo_pen.setColor(layer['halo_qcolor'])
+                halo_pen.setWidthF(layer['halo_width'])
+            base_y = y_origin + layer['fill_baseline'] * y_scale
+            for xs, ys, xmin, xmax, ymin, ymax in layer['segments']:
+                if xmax < x_lo or xmin > x_hi or ymax < low - y_margin or ymin > high + y_margin:
+                    continue
+                vxs, vys = slice_visible_segment(xs, ys, x_lo, x_hi)
+                if len(vxs) < 2:
+                    continue
+                sx = (left + (vxs - first) * x_scale).tolist()
+                sy = (y_origin + vys * y_scale).tolist()
+                path = QPainterPath()
+                path.moveTo(sx[0], sy[0])
+                for px, py in zip(sx[1:], sy[1:]):
+                    path.lineTo(px, py)
+                if layer['fill_qcolor'] is not None:
+                    fill_path = QPainterPath(path)
+                    fill_path.lineTo(sx[-1], base_y)
+                    fill_path.lineTo(sx[0], base_y)
+                    fill_path.closeSubpath()
+                    painter.fillPath(fill_path, QBrush(layer['fill_qcolor']))
+                if halo_pen is not None:
+                    painter.setPen(halo_pen)
                     painter.drawPath(path)
                 painter.setPen(pen)
                 painter.drawPath(path)
-            if not anchors.isEmpty():
-                painter.setPen(node_pen)
-                painter.drawPoints(anchors)
+            if layer['node_width'] > 0:
+                axs, ays = layer['anchors']
+                if len(axs):
+                    mask = (axs >= x_lo) & (axs <= x_hi)
+                    if mask.any():
+                        node_pen = QPen(layer['qcolor'], layer['node_width'], Qt.PenStyle.SolidLine,
+                                        Qt.PenCapStyle.RoundCap)
+                        painter.setPen(node_pen)
+                        pts = [QPointF(left + (float(ax) - first) * x_scale, y_origin + float(ay) * y_scale)
+                               for ax, ay in zip(axs[mask], ays[mask])]
+                        painter.drawPoints(QPolygonF(pts))
+
+    def updatePaintNode(self, old_node, _data):
+        window = self.window()
+        if window is None or not self.width() or not self.height():
+            return old_node
+        self._refresh_from_source()
+        if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
+            node = old_node or window.createImageNode()
+            scale = window.effectiveDevicePixelRatio()
+            image = QImage(max(1, round(self.width() * scale)), max(1, round(self.height() * scale)),
+                           QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            image.setDevicePixelRatio(scale)
+            painter = QPainter(image)
+            try:
+                self._paint_software(painter)
+            finally:
+                painter.end()
+            texture = window.createTextureFromImage(image)
+            node.setOwnsTexture(False)
+            node.setTexture(texture)
+            self._texture = texture
+            node.setRect(self.boundingRect())
+        else:
+            node = old_node
+            if node is None:
+                node = make_vertex_color_node()
+                self._owned_children = [node]
+            chunks = self._build_gpu_chunks(window.effectiveDevicePixelRatio())
+            upload_vertex_chunks(node, chunks)
         self.painted.emit()
+        return node

@@ -176,6 +176,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     from vwa.ui.quick_bridge import QuickBridge
     from vwa.ui.quick_tuning_canvas import register_tuning_painters
     from vwa.ui.quick_audio_graphs import register_audio_graphs
+    from vwa.ui.quick_icon_provider import VwaIconProvider
     from vwa.ui.quick_window_modes import WindowModes
 
     appearance = load_appearance()
@@ -192,6 +193,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     register_tuning_painters()
     register_audio_graphs()
     engine = QQmlApplicationEngine()
+    engine.addImageProvider('vwa-icon', VwaIconProvider(root))
     engine.addImportPath(str(root / 'src/quick_ui'))
     controller = QuickBridge(appearance)
     try:

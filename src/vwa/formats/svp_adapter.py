@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 
+from vwa.app.vwa_io import fast_json_dumps_bytes, fast_json_loads
 from vwa.app.vwa_paths import native_path
 
 
@@ -278,7 +279,7 @@ def json_payload(raw):
 
 
 def decode(raw):
-    return json.loads(json_payload(raw).decode('utf-8-sig'))
+    return fast_json_loads(json_payload(raw))
 
 
 def read(raw):
@@ -297,12 +298,11 @@ def encode(output, raw):
     if output == original:
         return raw
     trailer = raw[len(json_payload(raw)):]
-    encoding = 'utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8'
+    bom = b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b''
     version = original.get('version')
     if type(version) is int and version >= SV2_MIN:
-        text = json.dumps(output, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
-        return text.encode(encoding) + trailer
-    return json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False).encode(encoding) + trailer
+        return bom + fast_json_dumps_bytes(output, indent=False) + trailer
+    return bom + fast_json_dumps_bytes(output, indent=True) + trailer
 
 
 def curve_points(data, part):
