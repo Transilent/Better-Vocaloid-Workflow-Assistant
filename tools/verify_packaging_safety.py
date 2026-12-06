@@ -227,7 +227,17 @@ def read_archive(archive):
                 or row['info'].external_attr & 0x400
                 or stat.S_IFMT(row['info'].external_attr >> 16) not in (0, stat.S_IFREG)):
             raise ValueError(f'Invalid base ZIP member: {name}')
-        forbidden(name.removeprefix(layout + '/'))
+        relative = name.removeprefix(layout + '/')
+        source = portable.portable_bytecode_source(relative)
+        if source is None:
+            forbidden(relative)
+        else:
+            forbidden(source)
+            if source not in by_name or relative not in by_name:
+                raise ValueError(f'Portable bytecode has no paired inventoried source: {relative}')
+            if not 16 < row['info'].file_size <= UNPINNED_FILE_LIMIT:
+                raise ValueError(f'Invalid portable bytecode size: {relative}')
+            verify_archive_member(archive, layout, relative, by_name[relative])
     expected = {layout + '/' + name for name in by_name} | {layout + '/release-inventory.json'}
     if members.keys() != expected:
         raise ValueError('Base ZIP members differ from its inventory')

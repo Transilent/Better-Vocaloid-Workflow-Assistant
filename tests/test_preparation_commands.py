@@ -23,7 +23,7 @@ def make_audio(path):
     return path
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
+with tempfile.TemporaryDirectory(dir=APP, prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     from vwa.preparation.preparation_queue import PrepQueueStore
 

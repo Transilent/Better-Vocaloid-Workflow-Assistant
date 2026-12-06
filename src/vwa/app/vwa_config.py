@@ -73,7 +73,7 @@ _SECTIONS = {
     'general': {'language': 'zh_CN', 'theme': 'system', 'material': 'auto',
                 'ui_scale': 1.0, 'reduced_motion': False},
     'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
-                 'qt_graphics_api': 'auto', 'chorus_pitch_engine': 'signalsmith_8khz',
+                 'qt_graphics_api': 'auto',
                  'alignment_engine': 'tifa'},
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
                         'max_parallel_downloads': 2, 'default_jobs_dir': '',
@@ -93,14 +93,17 @@ _ALIASES = {
     'registered_jobs': ('network_storage', 'registered_jobs'),
     'check_for_updates': ('updates', 'auto_check'), 'auto_download_updates': ('updates', 'auto_download'),
     'update_channel': ('updates', 'channel'),
-    'proxy_url': ('network_storage', 'proxy_url'), 'gpu_backend': ('hardware', 'gpu_backend'),
-    'cpu_threads': ('hardware', 'cpu_threads'), 'chorus_pitch_engine': ('hardware', 'chorus_pitch_engine'),
+    'gpu_backend': ('hardware', 'gpu_backend'), 'cpu_threads': ('hardware', 'cpu_threads'),
     'alignment_engine': ('hardware', 'alignment_engine'),
 }
 
 
 def _canonical(raw, *, override_flat=False):
     raw = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+    # The settings UI historically writes proxy_url. It takes precedence over
+    # network_proxy_url when both flat spellings are supplied.
+    if 'proxy_url' in raw:
+        raw['network_proxy_url'] = raw.pop('proxy_url')
     result = {key: value for key, value in raw.items() if key not in _ALIASES and key not in _SECTIONS}
     result.setdefault('schema_version', CONFIG_SCHEMA_VERSION)
     for section, defaults in _SECTIONS.items():
@@ -114,10 +117,14 @@ def _canonical(raw, *, override_flat=False):
             if old == 'ui_language' and value == 'zh-CN':
                 value = 'zh_CN'
             if old == 'ui_scale' and type(value) is int:
-                value = value / 100
+                value = value / 100 if 50 <= value <= 300 else defaults[key]
             if old == 'audio_output_device' and value == '':
                 value = 'auto'
             result[section][key] = value
+    general = result['general']
+    scale = general['ui_scale']
+    if type(scale) not in (int, float) or not .5 <= scale <= 3.:
+        general['ui_scale'] = _SECTIONS['general']['ui_scale']
     network = result['network_storage']
     if network['preferred_mirror'] in ('ghfast', 'ghfast.top', 'gh_fast'):
         network['preferred_mirror'] = 'mirror'
@@ -135,6 +142,7 @@ def _compat_view(config):
         if old == 'audio_output_device' and value == 'auto':
             value = ''
         result[old] = value
+    result['proxy_url'] = result['network_proxy_url']
     return result
 
 
@@ -168,12 +176,12 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     so downgrades never lose user fields; malformed known keys heal to safe defaults.
     """
     warnings: list[str] = []
-    if not isinstance(raw, dict):
+    migrated = not isinstance(raw, dict)
+    if migrated:
         warnings.append("config_root_invalid: reset to defaults")
-        return _compat_view(_canonical({})), warnings, True
+        raw = {}
 
     result = _compat_view(_canonical(raw))
-    migrated = False
 
     raw_ver = result.get("schema_version")
     if type(raw_ver) is not int or raw_ver < CONFIG_SCHEMA_VERSION:
@@ -216,7 +224,7 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
 
     # Validate mdx_overlap (0.0 <= x < 1.0)
     overlap = result.get("mdx_overlap")
-    if type(overlap) not in (int, float) or not math.isfinite(overlap) or not (0.0 <= float(overlap) < 1.0):
+    if type(overlap) not in (int, float) or not (0.0 <= overlap < 1.0):
         warnings.append(f"config_invalid_mdx_overlap: {overlap!r} -> 0.5")
         result["mdx_overlap"] = 0.5
     else:

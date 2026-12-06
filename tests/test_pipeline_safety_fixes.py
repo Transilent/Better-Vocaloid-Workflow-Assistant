@@ -39,7 +39,7 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='pipeline-safety-') as folder:
+with tempfile.TemporaryDirectory(dir=APP, prefix='pipeline-safety-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
 
     # The GUI and preparation boundary use one explicit subpage denylist. A URL

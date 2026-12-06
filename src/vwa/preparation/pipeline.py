@@ -1272,11 +1272,17 @@ def run(job, until=None, *, retry_cpu=False):
         # Only a flag predating the previous terminal status is stale. A stop
         # requested after launch but before this child obtains the lock remains
         # current and is consumed by the first cancelled() check in _run().
-        discard_obsolete_cancel_request(job)
-        if retry_cpu and not cancellation_requested(job):
-            from vwa.app.error_recovery import retry_with_cpu
-            retry_with_cpu(job)
-        _run(job, until)
+        token = os.environ.get('VWA_RUN_CANCEL_TOKEN', '')
+        try:
+            discard_obsolete_cancel_request(job)
+            if retry_cpu and not cancellation_requested(job):
+                from vwa.app.error_recovery import retry_with_cpu
+                retry_with_cpu(job)
+            _run(job, until)
+        finally:
+            if re.fullmatch(r'[a-f0-9]{32}', token):
+                for kind in ('cancel', 'pause'):
+                    Path(native_path(job / f'.{kind}-{token}.flag')).unlink(missing_ok=True)
 
 
 def ensure_source_video(job):
@@ -1429,7 +1435,9 @@ def _run(job, until):
                 if key in cached_stages:
                     status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request))
                 index_stage(job, key, requirements(key, request), receipt=status['steps'][key].get('receipt'), replace=True)
+                status.pop('current_step', None)
                 save_preparation_status(job, status)
+            cancelled(job)
             if key == until:
                 break
         if until == target == 'separation':
@@ -1444,7 +1452,7 @@ def _run(job, until):
         save_preparation_status(job, status)
         reconcile(job)
         print(f"\n本轮处理完成：{job}", flush=True)
-    except BaseException as exc:
+    except Exception as exc:
         if isinstance(exc, PausedError):
             status["state"] = "paused"
             status.pop("error", None)
@@ -1464,9 +1472,8 @@ def _run(job, until):
             raise
         status["state"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
         status["error"] = str(exc)
-        if isinstance(exc, Exception):
-            from vwa.app.vwa_io import error_payload
-            status['error_details'] = error_payload(exc)
+        from vwa.app.vwa_io import error_payload
+        status['error_details'] = error_payload(exc)
         current = status.get('current_step')
         if current:
             status['steps'][current].update(state=status['state'], error=str(exc))
@@ -1483,6 +1490,9 @@ def _run(job, until):
     finally:
         status['elapsed_seconds'] = status.get('elapsed_seconds', 0) + max(0, time.time() - status.pop('run_started', time.time()))
         save_preparation_status(job, status)
+        legacy_status = job / 'status.json'
+        if status['state'] in ('paused', 'cancelled') or legacy_status.is_file():
+            atomic_json(legacy_status, status)
 
 
 def main():
@@ -1586,7 +1596,7 @@ def main():
     except (ValueError, FileNotFoundError) as exc:
         print(f"处理失败：{exc}", file=sys.stderr, flush=True)
         return 1
-    except BaseException:
+    except Exception:
         traceback.print_exc()
         return 1
     return 0

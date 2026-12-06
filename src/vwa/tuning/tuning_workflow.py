@@ -911,7 +911,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 'receipt_verified':result['receipt_verified']})
             if status_error:result['observer_errors'].append(status_error)
             return result
-        except BaseException as error:
+        except Exception as error:
             state='cancelled' if isinstance(error,InterruptedError) else 'failed'
             if committed and _isfile(target):
                 receipt_ok=_verified_receipt(receipt_path,target,signature,spec,options,deps) is not None

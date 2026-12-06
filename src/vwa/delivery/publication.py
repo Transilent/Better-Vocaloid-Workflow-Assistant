@@ -371,7 +371,7 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
         else:
             register_publication(job, bundle, expected_video=expected_video, check=check)
         return bundle.resolve()
-    except BaseException:
+    except Exception:
         # Preserve diagnostics without presenting an incomplete bundle as ready.
         atomic_json(bundle / "status.json", {"state": "prepare_failed"})
         raise

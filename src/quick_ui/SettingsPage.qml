@@ -265,11 +265,7 @@ Rectangle {
                     Layout.fillWidth: true
                     theme: page.theme
                     expanded: false
-                    title: page.t("修音与对齐引擎（一般无需修改）")
-                    Setting {
-                        title: page.t("人声修音引擎")
-                        action: Choice { key: "chorus_pitch_engine"; model: page.options(["Signalsmith 8 kHz（推荐）"], ["signalsmith_8khz"]) }
-                    }
+                    title: page.t("对齐引擎（一般无需修改）")
                     Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["TiFA"], ["tifa"]) } }
                 }
             }

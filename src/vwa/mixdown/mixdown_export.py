@@ -214,7 +214,7 @@ try:
         raise TypeError('mixdown worker did not return a dictionary')
     print(json.dumps({'event': 'done', 'fraction': 1.0, 'report': result},
                      ensure_ascii=False), flush=True)
-except BaseException as error:
+except Exception as error:
     print(type(error).__name__ + ': ' + str(error), file=sys.stderr, flush=True)
     raise SystemExit(1)
 """

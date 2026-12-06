@@ -1184,7 +1184,7 @@ def _worker_main() -> int:
     server = _RealtimeWorkerServer(ffmpeg_resolver=_resolve_worker_ffmpeg)
     try:
         _load_worker_runtime()
-    except BaseException as error:
+    except Exception as error:
         server.emit({
             "type": "fatal",
             "error_type": type(error).__name__,

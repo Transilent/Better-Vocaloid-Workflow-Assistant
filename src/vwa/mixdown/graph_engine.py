@@ -370,7 +370,8 @@ class MixGraph:
             if gain != self._requested_gain:
                 self._requested_gain = gain
                 self._monitor_changes.append((self.parameter_first_frame, gain))
-            if self._finished or self.duration_frames < old_duration:
+            if self._finished or (self.duration_frames < old_duration
+                                  and self._pre.position_frame >= self.duration_frames):
                 self.seek(min(self.position_frame, self.duration_frames))
 
     def set_parameters(self, request):

@@ -25,7 +25,6 @@ _CHOICES = {
     'network_proxy_mode': ('direct', 'system', 'custom'),
     'gpu_backend': ('auto', 'cuda', 'webgpu', 'dml', 'cpu'),
     'cpu_threads': (0, 2, 4, 8, 12, 16),
-    'chorus_pitch_engine': ('signalsmith_8khz',),
     'alignment_engine': ('tifa',),
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
@@ -33,7 +32,7 @@ _CHOICES = {
 _BOOL = {'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
 _CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
            'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
-           'chorus_pitch_engine', 'alignment_engine', 'update_channel'}
+           'alignment_engine', 'update_channel'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
 _UPDATE_NOTICE_LIMIT = 256 * 1024
 _TEXT_LIMIT = 60000
@@ -134,7 +133,7 @@ class SettingsState:
         self.values['download_source'] = source if source in self.sources else self.sources[0]
         proxy_mode = config.get('network_proxy_mode', 'direct')
         self.values['network_proxy_mode'] = proxy_mode if proxy_mode in _CHOICES['network_proxy_mode'] else 'direct'
-        for key in ('gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'):
+        for key in ('gpu_backend', 'cpu_threads', 'alignment_engine', 'update_channel'):
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else _CHOICES[key][0]
         self.values['proxy_url'] = str(config.get('proxy_url') or '')
         for key in ('check_for_updates', 'auto_download_updates', 'auto_restart_updates'):
