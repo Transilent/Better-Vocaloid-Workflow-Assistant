@@ -255,10 +255,10 @@ class PinnedComponentRoutes(unittest.TestCase):
         spec = json.loads((APP / 'components/roformer.json').read_text(encoding='utf-8'))
         weight, config = spec['weights']
         for source, first_hosts in {
-            'modelscope': ('modelscope.cn', 'github.com'),
+            'modelscope': ('modelscope.cn', 'www.modelscope.cn'),
             'github-release': ('github.com', 'github.com'),
-            'pypi-aliyun': ('modelscope.cn', 'github.com'),
-            'pytorch-sjtu': ('modelscope.cn', 'github.com'),
+            'pypi-aliyun': ('modelscope.cn', 'www.modelscope.cn'),
+            'pytorch-sjtu': ('modelscope.cn', 'www.modelscope.cn'),
         }.items():
             for item, first in zip((weight, config), first_hosts):
                 with self.subTest(source=source, file=item['name']):

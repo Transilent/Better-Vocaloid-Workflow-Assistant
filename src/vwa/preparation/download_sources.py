@@ -317,6 +317,10 @@ def _manifest_routes(item, source):
     if source == 'modelscope':
         return _unique([*preferred, *(row['url'] for row in records), *download_urls(url, 'mirror')])
     fallback = download_urls(url, source) if source in SOURCES else [url]
+    if not preferred and source in (*_COMPONENT_PYPI_IDS, PYTORCH_SOURCE_ID):
+        native = [row['url'] for row in records if row['id'] in _ROUTE_TIERS]
+        other = [row['url'] for row in records if row['id'] not in _ROUTE_TIERS]
+        return _unique([*native, *fallback, *other])
     return _unique([*preferred, *fallback])
 
 
@@ -482,28 +486,33 @@ def component_download_urls(item, source='auto'):
     """Route only verified component files; resolve unrelated files by their own source."""
     source = normalize_component_source(source)
     item = pinned_component_item(item)
+    alternate = _component_alternate(item)
+    if alternate:
+        url = item['url']
+        if source == 'direct':
+            return [url]
+        github, alt_modelscope = alternate
+        ms_mirrors = [row['url'] for row in item.get('mirrors', []) if row.get('id') == 'modelscope']
+        modelscope_urls = _unique([*ms_mirrors, alt_modelscope])
+        # The pinned weights/YAML come from ModelScope (when mirrored) and the
+        # GitHub release backup, with a verified relay as fallback.
+        gh_relay = _accelerated_url(github, 'gh-proxy')
+        if source == 'github-release':
+            mirrors = [github, gh_relay, *modelscope_urls]
+        else:
+            mirrors = [*modelscope_urls, github, gh_relay]
+        if source in ('modelscope', 'github-release'):
+            # A user who chose these routes can be on a network where Hugging
+            # Face is unreachable. Do not send these requests back there.
+            return _unique(mirrors)
+        if source == 'auto' and modelscope_urls:
+            return _unique([*modelscope_urls, url, github, gh_relay])
+        return _unique([url, *mirrors] if source == 'auto' else [*mirrors, url])
     if 'mirrors' in item or 'mirror_bases' in item:
         return _manifest_routes(item, source)
     url = item['url']
     if source == 'direct':
         return [url]
-    alternate = _component_alternate(item)
-    if alternate:
-        github, modelscope = alternate
-        # The mirror hosts weights only. The pinned YAML comes from the same
-        # GitHub release as the backup weight, with a verified relay as fallback.
-        gh_relay = _accelerated_url(github, 'gh-proxy')
-        if source == 'github-release':
-            mirrors = [github, gh_relay, modelscope]
-        else:
-            mirrors = [modelscope, github, gh_relay]
-        if source in ('modelscope', 'github-release'):
-            # A user who chose these routes can be on a network where Hugging
-            # Face is unreachable. Do not send these requests back there.
-            return _unique(mirrors)
-        if source == 'auto' and modelscope:
-            return _unique([modelscope, url, github, gh_relay])
-        return _unique([url, *mirrors] if source == 'auto' else [*mirrors, url])
     stations = component_stations(item)
     if not stations:
         # Updates reuse the pinned-file downloader, but their GitHub provider

@@ -32,9 +32,10 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
 
         audit = component_catalog.audit_mirror_coverage(ROOT)
         self.assertEqual(audit["total_components"], len(cat["components"]))
-        # Verify audit accurately reports currently covered vs still-pending ModelScope components
-        for must_be_covered in ("builtin", "uvr_inst", "kashi_g2p", "export_engine", "chinese", "expression", "roformer", "pedalboard"):
-            self.assertIn(must_be_covered, audit["covered"])
+        # All 14 components must now have full ModelScope / CN mirror coverage (zero gaps)
+        self.assertEqual(audit["covered_count"], audit["total_components"], audit)
+        self.assertEqual(audit["missing_modelscope"], [])
+        self.assertEqual(audit["legacy_fallback_only"], [])
 
     def test_catalog_rejects_unpinned_modelscope_master_branch_url(self):
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-pin-") as tmp:
@@ -94,9 +95,11 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             self.assertTrue(any(m["url"] == ms_url for m in decorated.get("mirrors", [])))
 
     def test_release_gate_version_sync_and_preflight(self):
-        # 1. Live workspace preflight (without strict_mirrors until ModelScope upload runs)
-        preflight = release_gate.run_preflight(root=ROOT, strict_mirrors=False, check_launcher_build=False)
+        # 1. Live workspace preflight with strict 100% mirror coverage enforced
+        preflight = release_gate.run_preflight(root=ROOT, strict_mirrors=True, check_launcher_build=False)
         self.assertTrue(preflight["ok"], json.dumps(preflight, ensure_ascii=False, indent=2))
+        self.assertEqual(preflight["gates"]["component_catalog"]["missing_modelscope"], [])
+        self.assertEqual(preflight["gates"]["component_catalog"]["legacy_fallback_only"], [])
         self.assertTrue(preflight["gates"]["version_sync"]["ok"])
         self.assertTrue(preflight["gates"]["i18n_complete"]["ok"])
         self.assertTrue(preflight["gates"]["pyc_hygiene"]["ok"])

@@ -131,7 +131,14 @@
       "bytes": 1903,
       "sha256": "1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34",
       "note": "Shared BS-RoFormer config.yaml used by both PyTorch and ONNX variants",
-      "mirrors": []
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/roformer-onnx/1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34/config.yaml",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
     }
   ]
 }

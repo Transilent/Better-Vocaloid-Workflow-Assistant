@@ -207,6 +207,42 @@
           "region": "cn"
         }
       ]
+    },
+    {
+      "bytes": 133548886,
+      "sha256": "d5c872b40246a7ca04080fcb958cb003cdbddd180c5bb887b0b28396016b9ae0",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/roformer-onnx/d5c872b40246a7ca04080fcb958cb003cdbddd180c5bb887b0b28396016b9ae0/bs_roformer_karaoke_frazer_becruily.fp16_10s.onnx",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 133660420,
+      "sha256": "51d62806b4bf7b809c59b3b1951c870a55ad2f5a4c835632ab30bfb7d05ef240",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/roformer-onnx/51d62806b4bf7b809c59b3b1951c870a55ad2f5a4c835632ab30bfb7d05ef240/bs_roformer_karaoke_frazer_becruily.fp16.onnx",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 1903,
+      "sha256": "1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/roformer-onnx/1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34/config.yaml",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
     }
   ],
   "core_repair_packs": {
@@ -238,6 +274,91 @@
           {
             "id": "modelscope",
             "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/761128adc171b92df632ba92e9d32e06e1bbe5ef/components/core-repair/VWA-Repair-export_engine-840fa88902e0a7ef.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "romaji_asr": {
+      "inventory_sha256": "d39735c0133b7745a00b9abeb92941d4ce959974c9077eeaeed9b447c3d873d2",
+      "asset": {
+        "name": "VWA-Repair-romaji_asr-d39735c0133b7745.zip",
+        "bytes": 175623164,
+        "sha256": "09a67aef35f2509316e238143031fd243fbd15b8b951cfca93d83f41d03297ba",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-romaji_asr-d39735c0133b7745.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-romaji_asr-d39735c0133b7745.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "tifa": {
+      "inventory_sha256": "23368a984b2c52fb1327a552f229355663b91daf033cc3b74596243a01ef4711",
+      "asset": {
+        "name": "VWA-Repair-tifa-23368a984b2c52fb.zip",
+        "bytes": 151090833,
+        "sha256": "3d273dac29f7c10ad7df72367985a4dc3d10016e4cd399340db0dcb24680a908",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-tifa-23368a984b2c52fb.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-tifa-23368a984b2c52fb.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "game": {
+      "inventory_sha256": "a5f281bf3429ec9d7df296018251d2e3e784273626ce4a760b390dec617d7bf4",
+      "asset": {
+        "name": "VWA-Repair-game-a5f281bf3429ec9d.zip",
+        "bytes": 179936030,
+        "sha256": "d06f2f1cdfad43049532e2b316db98fe220d02de117b66f25fe42ad25f21141f",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-game-a5f281bf3429ec9d.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-game-a5f281bf3429ec9d.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "rmvpe": {
+      "inventory_sha256": "8ba70327ab7bf59c5f931f82547407953331ef1dd84c0af45f7a6aab0f9e9307",
+      "asset": {
+        "name": "VWA-Repair-rmvpe-8ba70327ab7bf59c.zip",
+        "bytes": 334384433,
+        "sha256": "f2051d33df0e5ce62badcd462a29a84a0ad69835c2d840c21de62891d66908dd",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-rmvpe-8ba70327ab7bf59c.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-rmvpe-8ba70327ab7bf59c.zip",
+            "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "ffmpeg": {
+      "inventory_sha256": "9d1e9c4b894a5f47d7f16e3fc7abf4eb7a2da9b924675ab01ba664d3a2b26dd9",
+      "asset": {
+        "name": "VWA-Repair-ffmpeg-9d1e9c4b894a5f47.zip",
+        "bytes": 30277549,
+        "sha256": "6ceb5c4619ce875df9430abbf3759af748a0e26dc91d2843ba6b6bcb414d6df7",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-ffmpeg-9d1e9c4b894a5f47.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-ffmpeg-9d1e9c4b894a5f47.zip",
             "priority": 5,
             "region": "cn"
           }

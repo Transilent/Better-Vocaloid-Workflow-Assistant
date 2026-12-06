@@ -15,9 +15,12 @@ import os
 import shutil
 from stat import S_ISDIR, S_ISREG
 
-from vwa import APP_ROOT as ROOT, COMPONENTS_ROOT, DATA_ROOT
+from vwa import APP_ROOT as ROOT
 from vwa.app.vwa_io import file_hash
-from vwa.app.vwa_paths import dependency_manifest, is_link_reparse, native_path, relative_file_stat, resolved_root
+from vwa.app.vwa_paths import (
+    dependency_manifest, effective_components_root, effective_data_root,
+    is_link_reparse, native_path, relative_file_stat, resolved_root,
+)
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
 from vwa.preparation import download_sources
@@ -248,15 +251,16 @@ def _manifest_items(selectors, check=None):
 
 def _local_path(relative):
     path = Path(relative)
+    comp_root = effective_components_root(ROOT)
     if path.is_absolute():
-        if path.is_relative_to(COMPONENTS_ROOT):
-            path = path.relative_to(COMPONENTS_ROOT)
+        if path.is_relative_to(comp_root):
+            path = path.relative_to(comp_root)
         elif path.is_relative_to(ROOT):
             path = path.relative_to(ROOT)
         else:
             raise ValueError('组件路径超出安装目录。')
-    if COMPONENTS_ROOT != ROOT:
-        comp_path = relative_file_stat(resolved_root(COMPONENTS_ROOT), path, set())[0]
+    if comp_root != ROOT:
+        comp_path = relative_file_stat(resolved_root(comp_root), path, set())[0]
         if comp_path.exists():
             return comp_path
     return relative_file_stat(resolved_root(ROOT), path, set())[0]
@@ -280,8 +284,9 @@ def _core_report(component_id, check=None, progress=None):
     missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
     root, verified_dirs = resolved_root(ROOT), set()
-    split_components = (COMPONENTS_ROOT != ROOT)
-    comp_root, comp_verified = (resolved_root(COMPONENTS_ROOT), set()) if split_components else (None, None)
+    eff_comp = effective_components_root(ROOT)
+    split_components = (eff_comp != ROOT)
+    comp_root, comp_verified = (resolved_root(eff_comp), set()) if split_components else (None, None)
     issues = []
     for index, item in enumerate(items, 1):
         if check is not None and check():
@@ -376,8 +381,8 @@ def _repair_core(component_id, source, progress, check):
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
     from vwa.app.feature_components import _safe_target, resumable_cache_bytes
-    data_root = Path(DATA_ROOT).resolve()
-    comp_root = Path(COMPONENTS_ROOT).resolve()
+    data_root = effective_data_root(ROOT).resolve()
+    comp_root = effective_components_root(ROOT).resolve()
     folder = data_root / 'cache/feature-downloads' / ('core-' + component_id)
     checked_tree(folder, data_root)
     folder.mkdir(parents=True, exist_ok=True)
