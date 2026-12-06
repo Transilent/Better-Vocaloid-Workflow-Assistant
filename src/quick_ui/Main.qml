@@ -1652,6 +1652,7 @@ ApplicationWindow {
         width: parent.width
         height: parent.height
         readonly property bool selected: pages.displayed === route
+        readonly property bool pageActive: selected
         property bool completed: false
         property bool visited: false
         property bool prefetched: false
@@ -1688,11 +1689,12 @@ ApplicationWindow {
         function preload() {
             if (!completed || visited)
                 return
-            if (!source.toString())
-                setSource(Qt.resolvedUrl(file), {
-                    theme: pageTheme,
-                    controller: panel ? window.controller[panel] : window.controller
-                })
+            if (!source.toString()) {
+                const properties = { theme: pageTheme, controller: panel ? window.controller[panel] : window.controller }
+                if (["tuning", "chorus", "audio_mixdown"].includes(route))
+                    properties.pageActive = Qt.binding(() => pageLoader.pageActive)
+                setSource(Qt.resolvedUrl(file), properties)
+            }
             visited = true
         }
         function loadWhenVisible() {

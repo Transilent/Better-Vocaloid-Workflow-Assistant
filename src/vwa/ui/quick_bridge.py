@@ -29,6 +29,7 @@ from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
+from vwa.ui.quick_audio_focus import AudioFocusCoordinator
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
@@ -42,7 +43,7 @@ _CANCELLABLE_TUNING = _task_actions._CANCELLABLE_TUNING
 
 
 def _can_cancel(kind):
-    return _task_actions.can_cancel(kind)
+    return kind in ('lyrics', 'artifact-check', 'mixdown-handoff', 'preparation-log') or _task_actions.can_cancel(kind)
 
 
 _PREPARATION_STEP_LABELS = {
@@ -166,6 +167,9 @@ class QuickBridge(QObject):
     optionsChanged = Signal()
     componentSourceChanged = Signal()
     activityChanged = Signal()
+    preparationWorkChanged = Signal()
+    componentWorkChanged = Signal()
+    handoffWorkChanged = Signal()
     operationActivityChanged = Signal()
     preparationTaskChanged = Signal()
     preparationPresetsChanged = Signal()
@@ -204,6 +208,7 @@ class QuickBridge(QObject):
         self.preparationTaskChanged.connect(self.preparationDiagnosticsChanged)
         self._convert_return = 'processing'
         self.journal = journal_for()
+        self.audio_focus = AudioFocusCoordinator(self)
         config = load_config(False)
         self.state = WorkspaceController(component_source_preferences(config),
                                          default_source=config.get('download_source', 'auto'))
@@ -211,7 +216,11 @@ class QuickBridge(QObject):
         self._precision_user_selected = False
         self._catalog_has_disk_usage = False
         self.selectionChanged.connect(self.componentSourceChanged)
-        self._work = WorkerLane(self, 'vwa-workspace', journal=self.journal)
+        self._work = WorkerLane(self, 'vwa-preparation', journal=self.journal)
+        self._component_work = WorkerLane(self, 'vwa-component-work', journal=self.journal)
+        self._update_work = WorkerLane(self, 'vwa-update-download', journal=self.journal)
+        self._handoff_work = WorkerLane(self, 'vwa-handoffs', journal=self.journal)
+        self._log_read = WorkerLane(self, 'vwa-preparation-log', journal=self.journal)
         self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal, needs_scipy=True)
         self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal, needs_scipy=True)
         self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal, needs_scipy=True)
@@ -222,21 +231,21 @@ class QuickBridge(QObject):
         self._preset_read = WorkerLane(self, 'vwa-preparation-presets')
         self._job_roots_work = WorkerLane(self, 'vwa-task-roots', journal=self.journal)
         self._startup_cleanup = WorkerLane(self, 'vwa-startup-cleanup')
-        self._work.changed.connect(self._work_changed)
-        self._tuning_work.changed.connect(self._work_changed)
-        self._mixdown_work.changed.connect(self._work_changed)
-        self._delivery_work.changed.connect(self._work_changed)
-        self._task_work.changed.connect(self._work_changed)
-        self._catalog.changed.connect(self.activityChanged)
+        self._work.changed.connect(self.preparationWorkChanged)
+        self._component_work.changed.connect(self.componentWorkChanged)
+        self._handoff_work.changed.connect(self.handoffWorkChanged)
+        self._catalog.changed.connect(self.componentWorkChanged)
         self._catalog.changed.connect(self.componentTaskPlanChanged)
         self.draftChanged.connect(self._component_draft_changed)
         self._read.changed.connect(self.taskChanged)
         self._details.changed.connect(self.taskChanged)
         self._task_work.changed.connect(self.taskChanged)
+        self._task_work.changed.connect(self.preparationWorkChanged)
+        self._task_work.changed.connect(self.handoffWorkChanged)
         self.taskChanged.connect(self._task_changed_safety)
         self.taskSafetyChanged.connect(self.taskArtifactChanged)
         self.taskSafetyChanged.connect(self.taskPrimaryActionChanged)
-        self.activityChanged.connect(self.taskPrimaryActionChanged)
+        self.handoffWorkChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.operationActivityChanged)
         from vwa.ui.quick_recovery import QuickRecoveryBridge
@@ -280,6 +289,7 @@ class QuickBridge(QObject):
         self._notice = ''
         self._failure_detail = ''
         self._work_task_lock = None
+        self._handoff_task_lock = None
         self._task_mutation_job = ''
         self._detail_job_id = ''
         self._next_detail = None
@@ -299,8 +309,9 @@ class QuickBridge(QObject):
         self._activities = [
             self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
             self._task_work, self._catalog, self._read, self._details,
+            self._component_work, self._update_work, self._handoff_work, self._log_read,
         ]
-        self._quiet_lanes = [self._catalog, self._read, self._details]
+        self._quiet_lanes = [self._catalog, self._read, self._details, self._log_read]
         self._operation_timer = QTimer(self)
         self._operation_timer.setInterval(1000)
         self._operation_timer.timeout.connect(self.operationActivityChanged)
@@ -325,7 +336,7 @@ class QuickBridge(QObject):
     @cached_property
     def _support(self):
         from vwa.ui.quick_support import QuickSupport
-        panel = QuickSupport(self, self._work, update_source_options())
+        panel = QuickSupport(self, self._update_work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
         panel.startupChanged.connect(self.shellStatusChanged)
@@ -334,7 +345,7 @@ class QuickBridge(QObject):
         QTimer.singleShot(0, self.shellUpdateBannerChanged.emit)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
-        for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
+        for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery, panel.audio_probe_lane):
             self._observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
         return panel
@@ -432,12 +443,12 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def retryComponentFrom(self, source):
-        if not self.workBusy and not self.loading and any(value == source for _, value in self.state.source_options):
+        if not self.componentBusy and not self.loading and any(value == source for _, value in self.state.source_options):
             self._start_component('install', force=self.state.selected.get('status') == 'ready', source=source)
 
     @Slot()
     def setSelectedDefault(self):
-        if not self.workBusy and self.state.use_component(navigate=False):
+        if not self.componentBusy and self.state.use_component(navigate=False):
             self._update_draft(lambda: True, persist=True)
             self._notice = f'已选用 {self.state.selected.get("title", "")}'
             self.activityChanged.emit()
@@ -463,7 +474,7 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def uninstallComponent(self, component_id):
-        if self.workBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
+        if self.componentBusy or self.preparationBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
                                                    for row in self.state.rows):
             return
         runtime, precision = self.state.runtime, self.state.onnx_precision
@@ -484,7 +495,7 @@ class QuickBridge(QObject):
                            'success' if error is None else 'warning')
             self._sources.invalidate_component_check()
             self.refresh()
-        self._work.start('component-remove', work, finish, route='components')
+        self._component_work.start('component-remove', work, finish, route='components')
 
     @Slot()
     def returnFromConversion(self):
@@ -571,6 +582,8 @@ class QuickBridge(QObject):
     def _mixdown(self):
         from vwa.ui.quick_mixdown import QuickMixdown
         panel = QuickMixdown(self, self._mixdown_work)
+        self._observe_lane(panel.audio_release_lane)
+        self._quiet_lanes.append(panel.audio_release_lane)
         self._observe_panel(panel.viewChanged, panel.tracksChanged)
         panel.viewChanged.connect(self.shellStatusChanged)
         self._observe_lane(panel.support_lane)
@@ -582,7 +595,6 @@ class QuickBridge(QObject):
     def _chorus(self):
         from vwa.ui.quick_chorus import QuickChorus
         panel = QuickChorus(self)
-        panel.worker.changed.connect(self._work_changed)
         panel.mixdownHandoffReady.connect(self._open_chorus_mixdown)
         self._observe_panel(panel.tracksChanged, panel.worker.changed)
         panel.changed.connect(self.shellStatusChanged)
@@ -595,7 +607,6 @@ class QuickBridge(QObject):
     def _converter(self):
         from vwa.ui.quick_convert import QuickConvert
         panel = QuickConvert(self)
-        panel.worker.changed.connect(self._work_changed)
         panel.tuningHandoffRequested.connect(self._open_converted_in_tuning)
         panel.chorusScoreHandoffRequested.connect(self._open_converted_in_chorus)
         self._observe_panel(panel.worker.changed)
@@ -676,7 +687,7 @@ class QuickBridge(QObject):
             elif kind == 'update-download':
                 self._support.cancelUpdate()
             elif kind.startswith(('delivery-', 'style-board-')):
-                self._work.cancel()
+                lane.cancel()
             elif kind.startswith('chorus-'):
                 self._chorus.cancel()
             elif kind.startswith(('convert-', 'project-convert-')):
@@ -685,6 +696,8 @@ class QuickBridge(QObject):
                 self._tuning.cancel()
             elif kind in ('mixdown-export', 'mixdown-install', 'mixdown-support-probe'):
                 self._mixdown.cancel()
+            else:
+                lane.cancel()
             return
 
     @Property('QVariantList', notify=operationActivityChanged)
@@ -765,17 +778,13 @@ class QuickBridge(QObject):
             self.report_problem('workspace', error, route=self.state.route)
         self.activityChanged.emit()
 
-    def _work_changed(self):
-        self.activityChanged.emit()
-
     def _task_reference_groups(self):
         mixdown, tuning, delivery, chorus = (
             self.loaded_panel(name) for name in ('mixdown', 'tuning', 'delivery', 'chorus'))
         tracks = mixdown.tracks if mixdown is not None else []
         preparation = self.state.preparation_task if self.preparationBusy else {}
         operations = []
-        if self._work_task_lock:
-            operations.append(self._work_task_lock)
+        operations.extend(lock for lock in (self._work_task_lock, self._handoff_task_lock) if lock)
         if self._detail_job_id:
             operations.append({'label': '任务文件 · 正在核验', 'paths': (self._detail_job_id,)})
         if self._task_mutation_job:
@@ -848,6 +857,22 @@ class QuickBridge(QObject):
         values = tuple(str(path) for path in paths if path)
         self._work_task_lock = {'label': label, 'paths': values} if values else None
         self._invalidate_task_safety()
+
+    def _job_is_mutating(self, job):
+        target = Path(job).resolve()
+        preparing = self.state.preparation_task.get('job') if self.preparationBusy else None
+        return any(active and Path(active).resolve() == target for active in (preparing, self._task_mutation_job))
+
+    def _set_handoff_task_lock(self, label, *paths):
+        self._handoff_task_lock = {'label': label, 'paths': paths}
+        self.handoffWorkChanged.emit()
+        self._invalidate_task_safety()
+
+    def _clear_handoff_task_lock(self):
+        if self._handoff_task_lock is not None:
+            self._handoff_task_lock = None
+            self.handoffWorkChanged.emit()
+            self._invalidate_task_safety()
 
     def _clear_work_task_lock(self):
         if self._work_task_lock is not None:
@@ -925,9 +950,10 @@ class QuickBridge(QObject):
         if text:
             self.toastRequested.emit(tr(text), str(kind or 'info'))
 
-    @Property(str, notify=activityChanged)
+    @Property(str, notify=operationActivityChanged)
     def operationKind(self):
-        return self._task_work.kind or self._work.kind
+        return next((lane.kind for lane in (self._task_work, self._work, self._component_work,
+                                            self._handoff_work, self._update_work) if lane.kind), '')
 
     @Property(str, notify=settingsTabChanged)
     def settingsTab(self):
@@ -1196,13 +1222,21 @@ class QuickBridge(QObject):
             return diag
         return {}
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=preparationWorkChanged)
     def preparationBusy(self):
         return self._work.kind == 'preparation'
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=preparationWorkChanged)
     def workBusy(self):
         return bool(self._work.kind or self._task_work.kind)
+
+    @Property(bool, notify=componentWorkChanged)
+    def componentBusy(self):
+        return bool(self._component_work.kind)
+
+    @Property(bool, notify=handoffWorkChanged)
+    def handoffBusy(self):
+        return bool(self._handoff_work.kind or self._handoff_task_lock)
 
     @Property(bool, notify=taskChanged)
     def taskMutationBusy(self):
@@ -1278,15 +1312,15 @@ class QuickBridge(QObject):
     @Property(str, notify=optionsChanged)
     def onnxPrecision(self): return self.state.onnx_precision
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=componentWorkChanged)
     def busy(self):
         return self.state.active is not None
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=componentWorkChanged)
     def loading(self):
         return bool(self._catalog.kind)
 
-    @Property('QVariantMap', notify=activityChanged)
+    @Property('QVariantMap', notify=componentWorkChanged)
     def operation(self):
         return dict(self.state.operation)
 
@@ -1414,7 +1448,7 @@ class QuickBridge(QObject):
         job = self.state.selected_task_id
         running_here = bool(job and self.preparationBusy and self.state.preparation_task.get('job') == job)
         return quick_results.task_primary_action(self.state.task_detail, running_here=running_here,
-                                                 work_busy=self.workBusy or self.taskLoading)
+                                                 work_busy=self.handoffBusy or self.taskLoading or running_here)
 
     @Property(bool, notify=taskChanged)
     def taskLoading(self):
@@ -1723,11 +1757,19 @@ class QuickBridge(QObject):
         self._fetch_lyrics(voice, lambda: from_file(url.toLocalFile()), 'local' if voice == 'lead' else None)
 
     def _fetch_lyrics(self, voice, lookup, mode):
-        if self.workBusy:
+        if self.handoffBusy:
             return
         revision = self.state.draft.revision
 
+        def work(stop, _send):
+            reference = lookup() if not stop.is_set() else None
+            if stop.is_set():
+                raise InterruptedError
+            return reference
+
         def finish(reference, error):
+            if isinstance(error, InterruptedError):
+                return
             if error is not None:
                 self._error(error)
                 return
@@ -1739,7 +1781,7 @@ class QuickBridge(QObject):
                 return self.state.set_draft(draft.edit('reference_mode', mode) if mode else draft)
             self._update_draft(update)
 
-        self._work.start('lyrics', lambda _stop, _send: lookup(), finish)
+        self._handoff_work.start('lyrics', work, finish)
 
     @Slot('QVariantList')
     def acceptPreparationFiles(self, urls):
@@ -1816,7 +1858,7 @@ class QuickBridge(QObject):
     def _open_prepared(self, route, *, open_review=False):
         job = self.state.preparation_task.get('job', '')
         if (route not in ('tuning', 'chorus', 'audio_mixdown') or not job
-                or self.workBusy or self.state.preparation_task.get('state') != 'done'):
+                or self.handoffBusy or self.state.preparation_task.get('state') != 'done' or self._job_is_mutating(job)):
             return
         if route == 'chorus' and self.chorusHasUnsavedChanges:
             self.pushToast('请先保存人声修音，再打开新素材。', 'warning')
@@ -1840,6 +1882,7 @@ class QuickBridge(QObject):
                 raise ValueError('找不到可打开的文件。')
             return rows
         def finish(rows, error):
+            self._clear_handoff_task_lock()
             if self._closed or isinstance(error, InterruptedError):
                 return
             if error is not None:
@@ -1857,7 +1900,9 @@ class QuickBridge(QObject):
                 self._chorus.openPreparedJob(job)
             else:
                 self._mixdown.accept_task(job, rows)
-        self._work.start('artifact-check', work, finish, route='processing')
+        self._set_handoff_task_lock('任务产物 · 正在核验', job)
+        if not self._handoff_work.start('artifact-check', work, finish, route='processing'):
+            self._clear_handoff_task_lock()
 
     @Slot()
     def startPreparation(self):
@@ -1875,6 +1920,11 @@ class QuickBridge(QObject):
         self._preparation_writes.flush()
         draft = self.state.draft
         reuse_job = '' if existing or reprocess else self._sources.reusable_job()
+        target = existing or reprocess or reuse_job
+        if target and self._handoff_task_lock:
+            resolved = Path(target).resolve()
+            if any(Path(path).resolve() == resolved for path in self._handoff_task_lock['paths']):
+                return
         out_dir = draft.view['output_directory'].strip()
         if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
             draft = draft.edit('output_directory', str(output_directory()))
@@ -2011,20 +2061,20 @@ class QuickBridge(QObject):
 
     @Slot(str)
     def setRuntime(self, runtime):
-        if not self.workBusy and not self.loading and self.state.set_runtime(runtime):
+        if not self.componentBusy and not self.loading and self.state.set_runtime(runtime):
             self._runtime_user_selected = True
             self.optionsChanged.emit()
             self.refresh()
     @Slot(str)
     def setOnnxPrecision(self, precision):
-        if not self.workBusy and not self.loading and self.state.set_onnx_precision(precision):
+        if not self.componentBusy and not self.loading and self.state.set_onnx_precision(precision):
             self._precision_user_selected = True
             self.optionsChanged.emit()
             self.refresh()
 
     @Slot(str)
     def setDownloadSource(self, source):
-        if self.workBusy or self.loading:
+        if self.componentBusy or self.loading:
             return
         try:
             if self.state.set_download_source(source, save=save_component_source_preferences):
@@ -2035,13 +2085,13 @@ class QuickBridge(QObject):
 
     @Slot()
     def useComponent(self):
-        if not self.workBusy and not self.loading and self.state.use_component():
+        if not self.componentBusy and not self.loading and self.state.use_component():
             self.draftChanged.emit()
             self.navigationChanged.emit()
 
     @Slot()
     def useBuiltinComponent(self):
-        if not self.workBusy and not self.loading and self.state.use_builtin_component():
+        if not self.componentBusy and not self.loading and self.state.use_builtin_component():
             self._update_draft(lambda: True, persist=True)
             self.navigationChanged.emit()
 
@@ -2096,7 +2146,7 @@ class QuickBridge(QObject):
         self._start_component('verify')
 
     def _start_component(self, action, *, force=False, source=None):
-        if self.workBusy or self.loading or self._closed:
+        if self.componentBusy or self.loading or self._closed:
             return
         request = self.state.begin(action, force=force)
         if request is None:
@@ -2114,7 +2164,7 @@ class QuickBridge(QObject):
             nonlocal latest_phase
             latest_phase = phase(value.get('phase')) or latest_phase
             if self.state.progress(value['operation_id'], value['done'], value['total'], value['message']):
-                self.activityChanged.emit()
+                self.componentWorkChanged.emit()
 
         def finish(value, error):
             if error is not None:
@@ -2144,20 +2194,20 @@ class QuickBridge(QObject):
             if not self._exit_when_idle:
                 self.refresh()
 
-        started = self._work.start('component', lambda stop, send: _component_result(request, stop, send), finish, progress,
+        started = self._component_work.start('component', lambda stop, send: _component_result(request, stop, send), finish, progress,
                          label='正在准备组件…', facts={'component': request.component_id, 'runtime': request.runtime
                              if request.component_id == 'roformer' else '', 'action': request.action,
                              'source': request.source if request.action == 'install' else ''},
                          outcome=lambda value: value[:2])
         if not started:
             self.state.complete(request.operation_id, 'failed', '已有正在执行的组件操作，请稍候。')
-            self.activityChanged.emit()
+            self.componentWorkChanged.emit()
 
     @Slot()
     def cancelOperation(self):
         if self.state.cancel():
-            self._work.cancel()
-            self.activityChanged.emit()
+            self._component_work.cancel()
+            self.componentWorkChanged.emit()
 
     def _task_rows(self):
         selected_filter = self._task_state_filter
@@ -2334,17 +2384,22 @@ class QuickBridge(QObject):
     def refreshPreparationLog(self):
         task = self.state.preparation_task
         job, revision = task.get('job'), task.get('id')
-        if not job or self._read.kind:
+        if not job or self._log_read.kind:
             return
 
         def finish(text, error):
-            if (task.get('id'), task.get('job')) != (revision, job):
+            if isinstance(error, InterruptedError) or (task.get('id'), task.get('job')) != (revision, job):
                 return
             task['log_tail'] = str(error) if error else text
             self.preparationTaskChanged.emit()
 
-        self._read.start('preparation-log', lambda _stop, _send: preparation.read_log_tail(quick_results.task_log(job)),
-                         finish)
+        def work(stop, _send):
+            text = preparation.read_log_tail(quick_results.task_log(job))
+            if stop.is_set():
+                raise InterruptedError
+            return text
+
+        self._log_read.start('preparation-log', work, finish)
 
     @Slot()
     def openSelectedTaskFolder(self):
@@ -2552,7 +2607,7 @@ class QuickBridge(QObject):
         return True
 
     def open_registered_mix(self, job, artifact_id, path, sha256):
-        if self.workBusy or not job or not artifact_id:
+        if self.handoffBusy or not job or not artifact_id or self._job_is_mutating(job):
             return
 
         def work(stop, _send):
@@ -2564,7 +2619,7 @@ class QuickBridge(QObject):
             return rows
 
         def finish(rows, error):
-            self._clear_work_task_lock()
+            self._clear_handoff_task_lock()
             if self._exit_when_idle or isinstance(error, InterruptedError):
                 return
             if error:
@@ -2572,21 +2627,21 @@ class QuickBridge(QObject):
             else:
                 self._accept_media('video_mixdown', job, rows)
 
-        self._set_work_task_lock('任务产物 · 正在核验', job)
-        if not self._work.start('artifact-check', work, finish):
-            self._clear_work_task_lock()
+        self._set_handoff_task_lock('任务产物 · 正在核验', job)
+        if not self._handoff_work.start('artifact-check', work, finish):
+            self._clear_handoff_task_lock()
 
     def _hold_tuning_handoff_lock(self, job):
         """Keep a handoff lock until Tuning exposes the same loaded task."""
-        if not self._work_task_lock or self._closed:
-            self._clear_work_task_lock()
+        if not self._handoff_task_lock or self._closed:
+            self._clear_handoff_task_lock()
             return
         try:
             loaded = str(getattr(self._tuning, 'job', '') or '') == str(job)
         except (RuntimeError, TypeError, ValueError):
             loaded = False
         if loaded or self._tuning_work.kind not in ('tuning-loading', 'tuning-load'):
-            self._clear_work_task_lock()
+            self._clear_handoff_task_lock()
             return
         QTimer.singleShot(100, lambda: self._hold_tuning_handoff_lock(job))
     def _open_chorus_mixdown(self, payload):
@@ -2600,7 +2655,7 @@ class QuickBridge(QObject):
     @Slot(str, str)
     def open_independent_mix(self, path, sha256):
         """Send one verified standalone WAV to Video without claiming a task."""
-        if self.workBusy:
+        if self.handoffBusy:
             return
         try:
             candidate, expected = _task_actions.validate_independent_mix_candidate(
@@ -2630,11 +2685,11 @@ class QuickBridge(QObject):
                 return
             self.navigate('video_mixdown', skip_song_apply=True)
 
-        self._work.start('mixdown-handoff', work, finish)
+        self._handoff_work.start('mixdown-handoff', work, finish)
 
     def _checked_artifact(self, artifact_id, *, route=None, expected_action=None, open_review=False):
         job = self.state.selected_task_id
-        if self.workBusy or not job or self.route != 'results':
+        if self.handoffBusy or not job or self.route != 'results' or self._job_is_mutating(job):
             return
         shown = self.state.task_detail
         shown_rows = {row['id']: row for row in shown.get('artifacts', ())}
@@ -2646,16 +2701,16 @@ class QuickBridge(QObject):
 
         def finish(detail, error):
             if route != 'tuning':
-                self._clear_work_task_lock()
+                self._clear_handoff_task_lock()
             if self._exit_when_idle or isinstance(error, InterruptedError):
-                self._clear_work_task_lock()
+                self._clear_handoff_task_lock()
                 return
             if error is not None:
-                self._clear_work_task_lock()
+                self._clear_handoff_task_lock()
                 self._error(error)
                 return
             if self.state.selected_task_id != job or self.route != 'results':
-                self._clear_work_task_lock()
+                self._clear_handoff_task_lock()
                 return
             self.state.set_task_detail(job, detail)
             self.taskChanged.emit()
@@ -2666,14 +2721,14 @@ class QuickBridge(QObject):
                 if open_review and detail['preparationDiagnostics']['reviewArtifactId'] != artifact_id:
                     raise ValueError('当前交付已变化，请核对后再继续。')
             except (OSError, ValueError) as failure:
-                self._clear_work_task_lock()
+                self._clear_handoff_task_lock()
                 self._error(failure)
                 return
             kind = plan['action']
             if kind == 'tuning':
                 row = plan['row']
                 if not quick_results.is_tuning_project(row):
-                    self._clear_work_task_lock()
+                    self._clear_handoff_task_lock()
                     self._error(ValueError('请选择调音工作台支持且已核验的工程。'))
                     return
                 if open_review:
@@ -2696,7 +2751,7 @@ class QuickBridge(QObject):
                 self.state.handoff = plan['handoff']
                 self.taskChanged.emit()
                 if plan['handoff_kind'] == 'awaiting_tuning' and quick_results.is_tuning_project(row):
-                    self._set_work_task_lock('调音工程 · 正在载入', job)
+                    self._set_handoff_task_lock('调音工程 · 正在载入', job)
                     self.navigate('tuning', skip_song_apply=True)
                     self._tuning.accept_task(job, row)
                     self._hold_tuning_handoff_lock(job)
@@ -2707,12 +2762,12 @@ class QuickBridge(QObject):
                     self._open_local(plan['destination'])
 
         label = '调音工程 · 正在核验' if route == 'tuning' else '任务产物 · 正在核验'
-        self._set_work_task_lock(label, job)
+        self._set_handoff_task_lock(label, job)
         def work(stop, _send):
             return quick_results.detail(job, stop.is_set, include_history=True)
 
-        if not self._work.start('artifact-check', work, finish):
-            self._clear_work_task_lock()
+        if not self._handoff_work.start('artifact-check', work, finish):
+            self._clear_handoff_task_lock()
 
     def _open_local(self, path):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path))):
@@ -2833,6 +2888,7 @@ class QuickBridge(QObject):
         if self._closed:
             return
         self._closed = True
+        self.audio_focus.close()
         deadline = monotonic() + SHUTDOWN_TIMEOUT
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()

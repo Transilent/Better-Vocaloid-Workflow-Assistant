@@ -10,7 +10,7 @@ Rectangle {
     required property QtObject controller
     readonly property string category: railView.category || "all"
     property string removeId: ""
-    readonly property bool idle: !controller.workBusy && !controller.loading
+    readonly property bool idle: !controller.componentBusy && !controller.loading
     readonly property var hardware: controller.componentHardware
     property var railView: ({})
     property var inUse: []
@@ -432,7 +432,7 @@ Rectangle {
                                     Action {
                                         objectName: "componentUninstall"
                                         visible: !!page.current.can_remove
-                                        enabled: page.idle; quiet: true; leadingGlyph: "trash"
+                                        enabled: page.idle && !page.controller.preparationBusy; quiet: true; leadingGlyph: "trash"
                                         text: page.t("卸载"); helpText: page.t("释放当前版本占用的空间，保留歌曲工程。")
                                         onClicked: { page.removeId = page.current.id; removeDialog.open() }
                                     }

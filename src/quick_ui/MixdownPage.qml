@@ -10,10 +10,12 @@ Rectangle {
     required property QtObject theme
     required property QtObject controller
     property QtObject keyboard: null
+    property bool pageActive: true
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
-    readonly property var meters: controller.meters
+    readonly property bool drawingActive: pageActive && visible
+    readonly property var meters: drawingActive ? controller.meters : ({})
     readonly property var selected: tracks.find(row => row.id === selectedId) || ({})
     readonly property var fx: selected.fx || ({})
     readonly property var tabs: ["eq", "gr", "reverb", "align"]
@@ -79,6 +81,17 @@ Rectangle {
 
     component Button: UiButton { theme: page.theme; font.pixelSize: 13; explainTruncation: true }
     component Tool: Button { quiet: true; implicitHeight: 29; topPadding: 0; bottomPadding: 0 }
+    component AnalysisCanvas: Canvas {
+        readonly property bool paintActive: page.drawingActive && visible
+        property bool dirty: true
+        function invalidate() {
+            dirty = !paintActive || !available
+            if (!dirty) requestPaint()
+        }
+        onPaintActiveChanged: if (paintActive && dirty) invalidate()
+        onAvailableChanged: if (available && dirty) invalidate()
+        onVisibleChanged: invalidate()
+    }
     component Small: Label {
         color: page.theme.muted; font.pixelSize: 12; textFormat: Text.PlainText; elide: Text.ElideRight
     }
@@ -456,11 +469,12 @@ Rectangle {
                                 Item { Layout.fillWidth: true }
                             }
                             MixdownEq {
+                                pageActive: page.pageActive
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
                                 bands: page.controller.studioEq.bands
-                                eqCurve: page.controller.studioEq.curve
-                                spectrum: page.controller.spectrum
+                                eqCurve: page.drawingActive ? page.controller.studioEq.curve : []
+                                spectrum: page.drawingActive ? page.controller.spectrum : ({})
                                 spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
                                     : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
                                     : page.view.supportVisible && page.view.supportMessage ? page.t(page.view.supportMessage)
@@ -505,18 +519,19 @@ Rectangle {
                                         font.features: ({"tnum": 1})
                                         text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
                                     }
-                                    Canvas {
+                                    AnalysisCanvas {
                                         id: compressorHistory
                                         Layout.fillWidth: true
                                         Layout.margins: 8
                                         Layout.preferredHeight: 52
                                         readonly property var history: page.controller.grHistory || ({})
                                         readonly property var points: history.compressor || []
-                                        onHistoryChanged: requestPaint()
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
+                                        onHistoryChanged: invalidate()
+                                        onWidthChanged: invalidate()
+                                        onHeightChanged: invalidate()
                                         Accessible.name: page.t("近 30 秒压缩衰减")
                                         onPaint: {
+                                            if (!paintActive) { dirty = true; return }
                                             const ctx = getContext("2d")
                                             ctx.clearRect(0, 0, width, height)
                                             ctx.strokeStyle = page.theme.line
@@ -598,19 +613,20 @@ Rectangle {
                                         Item { Layout.fillWidth: true }
                                         Small { text: page.t("设置当前轨的空间和湿声比例") }
                                     }
-                                    Canvas {
+                                    AnalysisCanvas {
                                         id: decayGraph
                                         objectName: "mixReverbCurve"
                                         Layout.fillWidth: true; Layout.margins: 12
                                         Layout.preferredHeight: 142
                                         readonly property var points: page.controller.reverbCurve
                                         readonly property color ink: page.theme.accent
-                                        onPointsChanged: requestPaint()
-                                        onInkChanged: requestPaint()
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
+                                        onPointsChanged: invalidate()
+                                        onInkChanged: invalidate()
+                                        onWidthChanged: invalidate()
+                                        onHeightChanged: invalidate()
                                         Accessible.name: page.t("混响脉冲衰减")
                                         onPaint: {
+                                            if (!paintActive) { dirty = true; return }
                                             const ctx = getContext("2d")
                                             const top = 8, bottom = height - 8
                                             ctx.clearRect(0, 0, width, height)

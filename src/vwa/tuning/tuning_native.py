@@ -1,6 +1,7 @@
 """Read the original part and note records behind the common tuning layout."""
 
 from dataclasses import dataclass
+from functools import cached_property
 
 
 def at_path(data, path):
@@ -30,6 +31,25 @@ class NativePart:
 
 
 @dataclass(frozen=True)
+class _XmlPart:
+    placement: object
+    path: tuple
+    _parts: object
+
+    @cached_property
+    def _xml(self):
+        return self._parts[self.placement.track_index, self.placement.index]
+
+    @property
+    def raw(self):
+        return self._xml[0]
+
+    @property
+    def notes(self):
+        return self._xml[1]
+
+
+@dataclass(frozen=True)
 class NativeMedia:
     track: int | None
     raw: object
@@ -44,11 +64,10 @@ class NativeProject:
         self.source = data
         self.format = format
         self.clock = layout.clock
-        if format == 'vsqx':
-            self.tracks = layout.native_tracks
-        else:
+        self._layout = layout
+        if format != 'vsqx':
             root = data['project'] if format in ('acep', 'ufdata') else data
-            self.tracks = tuple(root['tracks'])
+            self._tracks = tuple(root['tracks'])
         self.parts = {}
         for track in layout.tracks:
             for placement in track.placements:
@@ -56,12 +75,17 @@ class NativeProject:
                         if format == 'svp' and placement.library_index is not None
                         else native_group_path(format, track.index, getattr(placement, 'index', None)))
                 if format == 'vsqx':
-                    raw, notes = layout.native_parts[track.index, placement.index]
+                    self.parts[track.index, placement.key] = _XmlPart(placement, path, layout.native_parts)
+                    continue
                 else:
                     raw = at_path(data, path)
                     notes = raw['notes']
                 self.parts[track.index, placement.key] = NativePart(placement, path, raw, notes)
         self.media = tuple(self._media(data, layout))
+
+    @cached_property
+    def tracks(self):
+        return self._layout.native_tracks if self.format == 'vsqx' else self._tracks
 
     def _media(self, data, layout):
         if self.format == 'svp':

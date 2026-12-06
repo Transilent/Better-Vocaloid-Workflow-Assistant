@@ -52,6 +52,9 @@ class QuickChorus(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
+        self._audio_focus = getattr(parent, 'audio_focus', None)
+        if self._audio_focus is not None:
+            self._audio_focus.register('chorus', self._stop_for_audio_focus)
         journal = getattr(parent, 'journal', None)
         self.worker = WorkerLane(self, 'vwa-chorus', needs_scipy=True, journal=journal)
         self.monitor_worker = WorkerLane(self, 'vwa-chorus-monitor', needs_scipy=True, journal=journal)
@@ -2057,11 +2060,7 @@ class QuickChorus(QObject):
         first, last = self._selection
         if not self._intent or not first <= self._position < last:
             self.seek(first)
-        self._intent = True
-        if self._session and not self._timer.isActive():
-            self._timer.start()
-        self._request_audio()
-        self.changed.emit()
+        self._claim_audio()
 
     @Slot()
     def stopGainAudition(self):
@@ -2414,9 +2413,9 @@ class QuickChorus(QObject):
         self._loop = True
         self.seek(first)
         if not self._intent or solo_changed:
-            self._intent = True
-            self._request_audio()
-        self.changed.emit()
+            self._claim_audio()
+        else:
+            self.changed.emit()
 
     @Slot(float)
     def stepPosition(self, delta_seconds):
@@ -2640,11 +2639,31 @@ class QuickChorus(QObject):
         self._loop = bool(enabled)
         self.changed.emit()
 
+    def _stop_for_audio_focus(self):
+        self._requested = None
+        self.monitor_worker.cancel()
+        self.leave()
+
+    def _claim_audio(self):
+        def start():
+            self._intent = True
+            if self._session and not self._timer.isActive():
+                self._timer.start()
+            self._request_audio()
+            self.changed.emit()
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('chorus', start)
+
     @Slot()
     def leave(self):
         """Pause chorus playback and release WASAPI device when navigating away so audio pages never collide."""
         if self._closed:
             return
+        if self._audio_focus is not None:
+            self._audio_focus.cancel_request('chorus')
         saved_pos = self._position
         had_session = self._session is not None or self._intent
         self._stop_session()
@@ -2669,11 +2688,7 @@ class QuickChorus(QObject):
             self.seek(self.project.start)
         self._last_nav_action = 'playhead'
         self._follow_position(self._position, lead_ratio=.18, edge_ratio=.92)
-        self._intent = True
-        if self._session and not self._timer.isActive():
-            self._timer.start()
-        self._request_audio()
-        self.changed.emit()
+        self._claim_audio()
 
     def _set_position(self, position):
         if position != self._position:
@@ -2795,6 +2810,8 @@ class QuickChorus(QObject):
             intent = self._intent
             self._stop_session()
             self._intent = intent
+        if self._audio_focus is not None and not self._audio_focus.owns('chorus'):
+            return
         if not self._session and self._intent:
             dll = native_output_path()
             if not dll:

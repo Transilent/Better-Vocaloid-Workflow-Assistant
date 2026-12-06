@@ -12,6 +12,18 @@ Item {
     required property QtObject theme
     required property QtObject controller
 
+    property bool pageActive: true
+    readonly property bool drawingActive: pageActive && visible
+    onDrawingActiveChanged: {
+        if (drawingActive) {
+            if (gridCanvas && gridCanvas.dirty) schedulePaint(gridCanvas)
+            if (spectrumCanvas && spectrumCanvas.dirty) schedulePaint(spectrumCanvas)
+        } else {
+            dragPublish.stop()
+            flushDrag()
+        }
+    }
+
     property string trackId: ""
     property var bands: []
     property var eqCurve: []
@@ -209,7 +221,9 @@ Item {
     }
 
     function schedulePaint(canvas) {
-        if (canvas && canvas.visible && canvas.available)
+        if (!canvas) return
+        canvas.dirty = !drawingActive || !canvas.visible || !canvas.available
+        if (!canvas.dirty)
             canvas.requestPaint()
     }
 
@@ -366,14 +380,16 @@ Item {
 
             Canvas {
                 id: gridCanvas
+                property bool dirty: true
                 anchors.fill: parent
                 renderTarget: Canvas.Image
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onAvailableChanged: if (available && visible) requestPaint()
+                onWidthChanged: root.schedulePaint(gridCanvas)
+                onHeightChanged: root.schedulePaint(gridCanvas)
+                onVisibleChanged: if (visible) root.schedulePaint(gridCanvas)
+                onAvailableChanged: if (available && visible) root.schedulePaint(gridCanvas)
 
                 onPaint: {
+                    if (!root.drawingActive) { dirty = true; return }
                     const ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
                     ctx.globalAlpha = 1;
@@ -444,17 +460,19 @@ Item {
 
             Canvas {
                 id: spectrumCanvas
+                property bool dirty: true
                 objectName: "mixdownEqSpectrum"
                 x: chartFrame.plotBounds.left
                 y: chartFrame.plotBounds.top
                 width: chartFrame.plotBounds.width
                 height: chartFrame.plotBounds.height
                 renderTarget: Canvas.Image
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onAvailableChanged: if (available && visible) requestPaint()
+                onWidthChanged: root.schedulePaint(spectrumCanvas)
+                onHeightChanged: root.schedulePaint(spectrumCanvas)
+                onVisibleChanged: if (visible) root.schedulePaint(spectrumCanvas)
+                onAvailableChanged: if (available && visible) root.schedulePaint(spectrumCanvas)
                 onPaint: {
+                    if (!root.drawingActive) { dirty = true; return }
                     const ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
                     if (!root.hasSpectrum)

@@ -215,7 +215,13 @@ def _native_group(format, data, part, score_target):
         from vwa.formats.vpr_adapter import PBS, PIT, _curve as controller
         path = native_group_path(format, part.track_index, part.index)
         raw = _get(data, path)
-        writable = all(controller(raw, name)[1] is not None for name in (PIT, PBS))
+        if format == 'vsqx':
+            from vwa.formats.vsqx_adapter import projected_curve_writable
+
+            writable = all(projected_curve_writable(row['events'], row['name'])
+                           for row in raw['controllers'] if row['name'] in (PIT, PBS))
+        else:
+            writable = all(controller(raw, name)[1] is not None for name in (PIT, PBS))
         return path, writable, set(part.direct_pitch_spans) | set(part.overlap_spans)
     if format in ('acep', 'ufdata'):
         # The adapters' style placements have already excluded unknown curve
@@ -298,7 +304,7 @@ class PitchLayer:
         """Read the candidate's pitch on the same placements as the editor."""
         if self.format == 'vsqx':
             from vwa.formats.vsqx_adapter import Layout
-            data = Layout(data).sequence
+            data = Layout(data, stop_check=cancel).sequence
         paths = {note.placement for note in self.notes.values()}
         return self.preview.curves(data, paths, cancel=cancel)
 

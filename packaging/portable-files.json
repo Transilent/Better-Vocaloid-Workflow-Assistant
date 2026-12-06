@@ -502,6 +502,14 @@
       "source": "src/vwa/ui/quick_work.py"
     },
     {
+      "file": "src/vwa/ui/quick_audio_focus.py",
+      "source": "src/vwa/ui/quick_audio_focus.py"
+    },
+    {
+      "file": "src/vwa/app/compute_slot.py",
+      "source": "src/vwa/app/compute_slot.py"
+    },
+    {
       "file": "src/vwa/app/operation_diagnostics.py",
       "source": "src/vwa/app/operation_diagnostics.py"
     },

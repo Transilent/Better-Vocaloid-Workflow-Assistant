@@ -167,6 +167,10 @@ class QuickSupport(QObject):
         self.owner = owner
         self.worker = worker
         self.journal = getattr(owner, 'journal', None) or journal_for()
+        self._audio_focus = getattr(owner, 'audio_focus', None)
+        self.audio_probe_lane = WorkerLane(self, 'vwa-audio-probe', journal=self.journal)
+        if self._audio_focus is not None:
+            self._audio_focus.register('settings_probe', self._stop_audio_probe)
         self.discovery = WorkerLane(self, 'vwa-update-discovery', journal=self.journal)
         self.silent_update_lane = WorkerLane(self, 'vwa-silent-update')
         self.storage_lane = WorkerLane(self, 'vwa-storage-management', journal=self.journal)
@@ -288,6 +292,9 @@ class QuickSupport(QObject):
             kind = ''
         if kind:
             add(_operation_label(kind))
+        for name in ('_work', '_component_work', '_handoff_work', '_update_work'):
+            if (lane := getattr(self.owner, name, None)) is not None and lane.kind:
+                add(_operation_label(lane.kind))
         try:
             if bool(self.owner.taskMutationBusy):
                 add('任务修改')
@@ -989,29 +996,49 @@ class QuickSupport(QObject):
 
     @Slot()
     def testAudioOutput(self):
-        if self.worker.kind:
+        if self.audio_probe_lane.kind or self._closed:
             return
         def work(stop, _send):
             from vwa.mixdown.audio_device_recovery import make_wasapi_output
             dll = ROOT / 'components/native-audio/vwa_native_output.dll'
+            if stop.is_set():
+                raise InterruptedError('Audio probe cancelled')
             if not dll.is_file():
                 import winsound
-                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                winsound.PlaySound('SystemAsterisk', winsound.SND_ALIAS | winsound.SND_NODEFAULT)
                 return
             import numpy as np
             time = np.arange(24000, dtype=np.float32) / 48000
             tone = (np.sin(880 * np.pi * time) * np.sin(2 * np.pi * time) ** 2 * .12).astype('float32')
             samples = np.column_stack((tone, tone))
+            if stop.is_set():
+                raise InterruptedError('Audio probe cancelled')
             with make_wasapi_output(dll, 48000, buffer_frames=32768) as output:
                 output.write(samples)
                 output.mark_end(len(samples), epoch=1)
                 output.set_playing()
-                stop.wait(.55)
+                if stop.wait(.55):
+                    raise InterruptedError('Audio probe cancelled')
                 output.raise_if_device_failed()
         def finish(_result, error):
+            if self._audio_focus is not None:
+                self._audio_focus.release('settings_probe')
+            if isinstance(error, InterruptedError):
+                return
             self.owner.pushToast('测试音已播放。' if error is None else '测试音播放失败，请检查输出设备。',
                                  'success' if error is None else 'warning')
-        self.worker.start('test-audio-output', work, finish)
+        def start():
+            if not self.audio_probe_lane.start('test-audio-output', work, finish) and self._audio_focus is not None:
+                self._audio_focus.release('settings_probe')
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('settings_probe', start)
+
+    def _stop_audio_probe(self):
+        self.audio_probe_lane.cancel()
+        return not self.audio_probe_lane.kind
 
     @Slot(str, 'QVariant')
     def setSetting(self, name, value):

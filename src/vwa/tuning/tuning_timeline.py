@@ -21,7 +21,7 @@ from vwa.tuning.style_patch import recipe_has_pitch
 from vwa.tuning.tuning_pitch_layer import EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS
 
 from vwa.preparation.preparation_languages import normalize_english_punctuation
-from vwa.formats.project_io import context_for_snapshot, note_components
+from vwa.formats.project_io import context_for_snapshot, copy_project_data, note_components
 from vwa.state.project_state import (
     PROJECT_FILE, existing_song_directory, read_project, resolve_paths, song_directory, update_project,
 )
@@ -32,7 +32,7 @@ from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options, vali
 from vwa.tuning.tuning_pitch_layer import PitchLayer, _normalize_strokes
 from vwa.tuning.tuning_score_edits import PHONEMES, ScoreEdits, _special_lyric
 from vwa.tuning.tuning_sources import all_standard_vpr, reference_controls, source_reason, validate_source
-from vwa.tuning.tuning_workflow import inspect_project, read_source, score_layout
+from vwa.tuning.tuning_workflow import inspect_project, read_source
 
 
 _REGION_FIELDS = frozenset(('id', 'track_id', 'start_note_id', 'end_note_id', 'recipe'))
@@ -281,12 +281,12 @@ class ProjectNotes:
         result._update_bounds()
 
     @classmethod
-    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None):
+    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None):
         path = Path(path).expanduser().resolve()
-        snapshot = read_source(path)
+        snapshot = read_source(path, stop_check=stop_check)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
             raise ValueError('已核验的工程在交接时发生变化。')
-        geometry = score_layout(snapshot.data, snapshot.format)
+        geometry = snapshot.score.geometry
         project = inspect_project(path, snapshot=snapshot, geometry=geometry)
         context = context_for_snapshot(snapshot, geometry)
         editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context)
@@ -299,13 +299,18 @@ class ProjectNotes:
             if (handoff.get('base') and handoff.get('source_sha256') == snapshot.sha256 and reference_tracks):
                 options = {'expression_mode': 'reference', 'track_indices': sorted(reference_tracks)}
                 try:
-                    score = workflow.reference_snapshot(snapshot, options, handoff, for_score_edits=True)
+                    if snapshot.format == 'vsqx':
+                        score = snapshot
+                        score_geometry = workflow.reference_score_geometry(snapshot, options, handoff)
+                    else:
+                        score = workflow.reference_snapshot(snapshot, options, handoff, for_score_edits=True)
+                        score_geometry = score.score.geometry if score is not snapshot else None
                 except (OSError, ValueError, KeyError, TypeError):
                     # Keep native protection when the prepared projection cannot be verified.
-                    score = snapshot
-                if score is not snapshot:
-                    score_geometry = score_layout(score.data, score.format)
-                    context = workflow.score_edit_context(score, score_geometry, snapshot)
+                    score_geometry = None
+                if score_geometry is not None:
+                    if score is not snapshot:
+                        context = workflow.score_edit_context(score, score_geometry, snapshot)
                     editor = ScoreEdits(score.data, score.format, score_geometry, context)
                     project['review_reference_tracks'] = sorted(reference_tracks)
         return cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
@@ -819,7 +824,7 @@ def session_candidate(session, reason: str = ''):
 
 def draft_projection(project, payload):
     options = payload['options'] if payload else {}
-    result = project.with_edits(options.get('note_edits', []), options.get('pitch_strokes', []))
+    result = project.with_edits(copy_project_data(options.get('note_edits', [])), options.get('pitch_strokes', []))
     if payload:
         result.verify_regions(payload['regions'])
     return result
@@ -888,7 +893,7 @@ def verify_input(project, job: str, artifact, stop) -> None:
 def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False, legacy_sessions=None):
     stop_check(stop)
     project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None,
-                                review_job=job if review_score else '')
+                                review_job=job if review_score else '', stop_check=stop.is_set)
     verify_input(project, job, artifact, stop)
     restored = edits.read(project, job)
     previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
@@ -927,7 +932,8 @@ def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dic
     snapshot = path.parent / spec['input_file']
     job = spec.get('job') or ''
     project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'],
-                                review_job=job if has_review(job) else '', review_source=spec['source'])
+                                review_job=job if has_review(job) else '', review_source=spec['source'],
+                                stop_check=stop.is_set)
     project.project['candidate_origin'] = deepcopy(spec.get('input_origin'))
     verify_input(project, '', None, stop)
     restored = edits.read(project, spec.get('job') or '', source=spec['source'])

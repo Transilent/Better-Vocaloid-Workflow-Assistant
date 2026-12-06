@@ -6,6 +6,12 @@ import "core"
 
 CoreTimelineCanvas {
     id: lane
+    property bool pageActive: true
+    readonly property bool drawingActive: pageActive && visible
+    property bool curveDirty: true
+    property bool pianoDirty: true
+    property bool plotDirty: true
+    property bool rebuildQueued: false
     objectName: "chorusPitchLane"
     required property QtObject theme
     required property QtObject controller
@@ -247,7 +253,7 @@ CoreTimelineCanvas {
         lowNote = Math.round(nextLow)
         highNote = lowNote + span
         manualPitchRange = true
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     function zoomPitch(factor, anchorMidi) {
@@ -260,7 +266,7 @@ CoreTimelineCanvas {
         lowNote = nextLow
         highNote = nextLow + nextSpan
         manualPitchRange = true
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     function resetPitchRange() {
@@ -269,8 +275,11 @@ CoreTimelineCanvas {
     }
 
     function rebuild() {
-        if (!lane.visible)
+        if (!lane.drawingActive) {
+            curveDirty = true
             return
+        }
+        curveDirty = false
         if (lastTrackId !== lane.view.selected) {
             lastTrackId = lane.view.selected || ""
             manualPitchRange = false
@@ -323,42 +332,82 @@ CoreTimelineCanvas {
             lowNote = Math.max(0, Math.floor(low) - 2)
             highNote = Math.max(lowNote + 8, Math.ceil(high) + 2)
         }
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     property bool _plotPaintQueued: false
-    function schedulePlotPaint() { if (!_plotPaintQueued) { _plotPaintQueued = true; Qt.callLater(() => { _plotPaintQueued = false; plot.requestPaint() }) } }
-    function extendCurveWindow() {
-        if (visible && (timeStart < curveWindowFirst - .001 ||
-                        timeStart + timeSpan > curveWindowFirst + curveWindowSpan + .001))
-            Qt.callLater(rebuild)
+    function schedulePlotPaint() {
+        plotDirty = true
+        if (!drawingActive || _plotPaintQueued)
+            return
+        _plotPaintQueued = true
+        Qt.callLater(() => {
+            _plotPaintQueued = false
+            if (drawingActive && plotDirty) {
+                plotDirty = false
+                plot.requestPaint()
+            }
+        })
     }
-    onVisibleChanged: rebuild()
+
+    function paintPiano() {
+        pianoDirty = !drawingActive
+        if (drawingActive)
+            pianoBackground.requestPaint()
+    }
+
+    function scheduleRebuild() {
+        curveDirty = true
+        if (!drawingActive || rebuildQueued)
+            return
+        rebuildQueued = true
+        Qt.callLater(() => {
+            rebuildQueued = false
+            if (curveDirty)
+                rebuild()
+        })
+    }
+
+    function extendCurveWindow() {
+        if (timeStart < curveWindowFirst - .001 ||
+                timeStart + timeSpan > curveWindowFirst + curveWindowSpan + .001)
+            scheduleRebuild()
+    }
+
+    onDrawingActiveChanged: {
+        if (drawingActive) {
+            if (curveDirty) scheduleRebuild()
+            if (pianoDirty) paintPiano()
+            if (plotDirty) schedulePlotPaint()
+        }
+    }
+    Component.onCompleted: scheduleRebuild()
     onTimeStartChanged: extendCurveWindow()
     onTimeSpanChanged: extendCurveWindow()
-    onLowNoteChanged: pianoBackground.requestPaint()
-    onHighNoteChanged: pianoBackground.requestPaint()
+    onLowNoteChanged: lane.paintPiano()
+    onHighNoteChanged: lane.paintPiano()
     onShowScoreBgChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
-    onDragDeltaSemitonesChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
-    onDraggingNoteChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
+    onDragDeltaSemitonesChanged: { schedulePlotPaint(); lane.paintPiano() }
+    onDraggingNoteChanged: { schedulePlotPaint(); lane.paintPiano() }
     Connections {
         target: lane.controller
-        function onChanged() { Qt.callLater(lane.rebuild) }
-        function onViewportSettled() { Qt.callLater(lane.rebuild) }
+        function onChanged() { lane.scheduleRebuild() }
+        function onViewportSettled() { lane.scheduleRebuild() }
     }
 
     Canvas {
         id: pianoBackground
         anchors.fill: parent
         anchors.margins: 1
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
-        onVisibleChanged: if (visible) requestPaint()
+        onWidthChanged: lane.paintPiano()
+        onHeightChanged: lane.paintPiano()
+        onVisibleChanged: if (visible) lane.paintPiano()
         Connections {
             target: lane.theme
-            function onDarkChanged() { pianoBackground.requestPaint() }
+            function onDarkChanged() { lane.paintPiano() }
         }
         onPaint: {
+            if (!lane.drawingActive) { lane.pianoDirty = true; return }
             const c = getContext("2d")
             c.reset()
             const rh = lane.rowHeight()
@@ -393,9 +442,10 @@ CoreTimelineCanvas {
         height: parent.height
         transformOrigin: Item.TopLeft
         transform: Scale { xScale: lane.curveWindowScale / lane.timeSpan }
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        onWidthChanged: lane.schedulePlotPaint()
+        onHeightChanged: lane.schedulePlotPaint()
         onPaint: {
+            if (!lane.drawingActive) { lane.plotDirty = true; return }
             const c = getContext("2d")
             c.reset()
             const source = lane.curve.midi || []
@@ -820,7 +870,7 @@ CoreTimelineCanvas {
                 lane.lowNote = nextLow
                 lane.highNote = nextLow + span
                 lane.manualPitchRange = true
-                plot.requestPaint()
+                lane.schedulePlotPaint()
             }
         }
         onDoubleClicked: lane.resetPitchRange()
@@ -902,11 +952,11 @@ CoreTimelineCanvas {
             function commitSelection(keys) {
                 lane.selectedKeys = keys
                 lane.controller.selectPitchNotes(lane.selectedSpans())
-                plot.requestPaint()
+                lane.schedulePlotPaint()
             }
 
             onEntered: { lane.hoverX = mouseX; lane.hoverY = mouseY }
-            onExited: { lane.hoverX = -1; lane.hoverY = -1; lane.hoveredNote = null; plot.requestPaint() }
+            onExited: { lane.hoverX = -1; lane.hoverY = -1; lane.hoveredNote = null; lane.schedulePlotPaint() }
 
             onWheel: wheel => wheel.accepted = lane.trackWheel(wheel, wheel.x + lane.timeInset)
 
@@ -998,7 +1048,7 @@ CoreTimelineCanvas {
                         lane.lowNote = nextLow
                         lane.highNote = nextLow + span
                         lane.manualPitchRange = true
-                        plot.requestPaint()
+                        lane.schedulePlotPaint()
                     }
                     return
                 }
@@ -1028,7 +1078,7 @@ CoreTimelineCanvas {
                         lane.marqueeActive = true
                         lane.marqueeX2 = mouse.x
                         lane.marqueeY2 = mouse.y
-                        plot.requestPaint()
+                        lane.schedulePlotPaint()
                     }
                 }
             }

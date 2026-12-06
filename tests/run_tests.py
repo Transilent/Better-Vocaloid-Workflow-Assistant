@@ -40,6 +40,7 @@ qt6_tests = (
     'test_setup_import_component_presentation.py',
     'test_tuning_lyric_panel.py',
     'test_startup_storage_perf_regressions.py',
+    'test_wave4_1_fluency_isolation.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
@@ -99,9 +100,12 @@ L1_RUNTIME_REQUIREMENTS = {
     'test_local_music.py': ('ffmpeg',),
     'test_core.py': ('ffmpeg',),
     'test_video_mixdown.py': ('ffmpeg',),
+    'test_reproducible_fixes.py': ('ffmpeg',),
     'test_launchers.py': ('portable_python',),
     # vocal2midi2 / Qwen3-ASR / ONNX inference runtime
     'test_manual_bpm.py': ('vocal2midi2',),
+    'test_task_contract.py': ('vocal2midi2',),
+    'test_cache_integrity.py': ('vocal2midi2',),
     'test_dependency_profiles.py': ('vocal2midi2',),
     'test_v2_backend.py': ('vocal2midi2',),
     'test_preparation_english.py': ('vocal2midi2',),

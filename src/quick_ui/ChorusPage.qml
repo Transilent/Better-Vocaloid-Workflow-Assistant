@@ -11,6 +11,7 @@ Rectangle {
     required property QtObject theme
     required property QtObject controller
     property QtObject keyboard: null
+    property bool pageActive: true
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var studio: controller.studio
@@ -460,6 +461,7 @@ Rectangle {
                 }
                 UiDivider { theme: page.theme; Layout.fillWidth: true }
                 ChorusPitchLane {
+                    pageActive: page.pageActive
                     id: pitch
                     visible: page.currentLayer === 0
                     Layout.fillWidth: true; Layout.fillHeight: true

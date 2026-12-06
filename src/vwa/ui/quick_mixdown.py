@@ -19,7 +19,7 @@ from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 from vwa.state.draft_recovery import apply_mixdown_draft
-from vwa.state.project_state import read_project, resolve_paths
+from vwa.state.project_state import read_project, resolve_paths, song_writes
 from vwa.state.undo_stack import UndoStack
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
@@ -96,6 +96,10 @@ class QuickMixdown(QObject):
 
     def __init__(self, parent, worker):
         super().__init__(parent)
+        self._audio_focus = getattr(parent, 'audio_focus', None)
+        self.audio_release_lane = WorkerLane(self, 'vwa-mixdown-audio-release')
+        if self._audio_focus is not None:
+            self._audio_focus.register('mixdown', self._stop_for_audio_focus)
         self._worker = worker
         self._closed = False
         self._shutdown_thread = None
@@ -252,11 +256,56 @@ class QuickMixdown(QObject):
         self._start_support_check()
         return True
 
+    def _stop_for_audio_focus(self):
+        self._preview_timer.stop()
+        player = self._player
+        if player is None:
+            return True
+        self._preview.release()
+        self._player = self._preview = None
+        self._resume_play_intent = False
+        self._clear_hotspots()
+        self._recompute_and_emit()
+
+        def stop(_stop, _send):
+            player.close(timeout=2.0)
+
+        def released(_value, error):
+            if error is None:
+                if not self._closed:
+                    self._create_player()
+                    self._recompute_and_emit()
+                self._audio_focus.release('mixdown')
+            else:
+                self._notice(error)
+
+        self.audio_release_lane.start('mixdown-audio-release', stop, released)
+        return False
+
+    def _start_audio(self):
+        if self._closed:
+            return
+        if self._player is None:
+            self._create_player()
+        if self._preview is not None:
+            self._preview.set_playing(True)
+            if self._preview.dirty or not self._player.ready:
+                self._schedule_preview(0)
+            self._recompute_and_emit()
+
+    def _claim_audio(self):
+        if self._audio_focus is None:
+            self._start_audio()
+        else:
+            self._audio_focus.claim('mixdown', self._start_audio)
+
     @Slot()
     def leave(self):
         """Pause preview playback, cancel stale preview load, and idle 30Hz polling when navigating away."""
         if self._closed or not self._initialized:
             return
+        if self._audio_focus is not None:
+            self._audio_focus.cancel_request('mixdown')
         self._preview_timer.stop()
         changed = False
         if self._preview is not None:
@@ -865,6 +914,11 @@ class QuickMixdown(QObject):
     def _refresh_preview(self):
         if self._closed or self._preview is None or self._player is None:
             return False
+        focus = self._audio_focus
+        if focus is not None and not focus.owns('mixdown'):
+            if focus.owner is not None:
+                return False
+            focus.claim('mixdown')
         if not self._support_ready or not self._player.available:
             self._clear_hotspots()
             return False
@@ -1190,8 +1244,9 @@ class QuickMixdown(QObject):
             else:
                 return
             self._preview.dirty = True
-            if enabled:
-                self._preview.set_playing(True)
+
+        if enabled:
+            self._claim_audio()
         self._schedule_preview(0)
         self._recompute_and_emit()
 
@@ -1374,10 +1429,8 @@ class QuickMixdown(QObject):
                     self._listen_reduction = ''
                     self._preview.dirty = True
                 self._preview.select('before' if selection == 'A' else 'after')
-                if can_audition:
-                    self._preview.set_playing(True)
-            if can_audition and (self._preview.dirty or not self._player.ready):
-                self._schedule_preview(0)
+            if can_audition:
+                self._claim_audio()
             self._recompute_and_emit()
         except Exception as error:
             self._notice(error)
@@ -1385,10 +1438,10 @@ class QuickMixdown(QObject):
     def togglePlay(self):
         if not self._ensure_entered():
             return
-        if self._preview is None or self._player is None or not self._support_ready:
+        if not self._support_ready:
             self._notice('连续试听组件尚未就绪。')
             return
-        if not self._player.available:
+        if self._player is not None and not self._player.available:
             self._notice('连续试听原生输出组件缺失。')
             return
         try:
@@ -1396,11 +1449,11 @@ class QuickMixdown(QObject):
                 valid = self._state.has_media()
             if not valid:
                 raise ValueError('请先选择歌声和伴奏。')
-            wanted = not self._preview.play_intent
-            self._preview.set_playing(wanted)
-            if wanted and (self._preview.dirty or not self._player.ready):
-                self._schedule_preview(0)
-            self._recompute_and_emit()
+            if self._preview is not None and self._preview.play_intent:
+                self._preview.set_playing(False)
+                self._recompute_and_emit()
+            else:
+                self._claim_audio()
         except Exception as error:
             self._notice(error)
 
@@ -1725,7 +1778,8 @@ class QuickMixdown(QObject):
             self._recompute_and_emit()
 
         def work(stop, send):
-            report = mixdown_export.execute(plan, stop.is_set, progress=send)
+            with song_writes.writing(plan.destination):
+                report = mixdown_export.execute(plan, stop.is_set, progress=send)
             if not report.get('output_sha256'):
                 report['output_sha256'] = file_sha256(plan.destination, stop.is_set)
             return report

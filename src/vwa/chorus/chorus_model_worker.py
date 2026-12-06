@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 
 from vwa.app.vwa_io import resilient_tempdir, safe_rmtree, sweep_stale_tempdirs
+from vwa.app.compute_slot import inference_slot
 
 __all__ = ('model_batch', 'resilient_tempdir', 'safe_rmtree', 'sweep_stale_tempdirs')
 
@@ -26,7 +27,7 @@ def model_batch(script, spec, cache, check, progress, labels, failure):
         request = folder / 'request.json'
         request.write_text(json.dumps(spec, ensure_ascii=False), encoding='utf-8')
         log_path = folder / 'worker.log'
-        with Win32JobObject(kill_on_close=True) as job:
+        with inference_slot.acquire(check=check), Win32JobObject(kill_on_close=True) as job:
             with log_path.open('w+b') as log:
                 proc = subprocess.Popen(
                     [str(child_python()), '-B', '-u', str(Path(script).resolve()), str(request)],

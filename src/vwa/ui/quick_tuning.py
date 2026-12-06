@@ -17,12 +17,13 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.formats.project_io import copy_project_data
 from vwa.tuning.preset_documents import PresetError
 from vwa.tuning.review_audio_preview import ReviewAudioPreview, resolve_review_audio_sources
 from vwa.state.preset_store import PresetStore
 from vwa.tuning import style_catalog
 from vwa.state.undo_stack import AutoSave, UndoStack
-from vwa.state.project_state import song_directory
+from vwa.state.project_state import song_directory, song_writes
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import recipe_has_pitch
 from vwa.tuning.style_presets import DETAIL_DEFAULTS, region_settings, time_range_settings
@@ -114,6 +115,9 @@ class QuickTuning(QObject):
 
     def __init__(self, parent, worker, *, root=ROOT):
         super().__init__(parent)
+        self._audio_focus = getattr(parent, 'audio_focus', None)
+        if self._audio_focus is not None:
+            self._audio_focus.register('tuning_review', self.stopReviewAudio)
         self.worker, self.root = worker, Path(root)
         self.project = None
         self.job, self.artifact = '', None
@@ -202,6 +206,10 @@ class QuickTuning(QObject):
         self._editor_watch = QFileSystemWatcher(self)
         self._editor_watch.fileChanged.connect(self._editor_saved)
         self._editor_watch.directoryChanged.connect(self._editor_saved)
+        self._editor_retry = QTimer(self)
+        self._editor_retry.setSingleShot(True)
+        self._editor_retry.setInterval(75)
+        self._editor_retry.timeout.connect(lambda: self._editor_saved(''))
         from vwa.ui.quick_work import WorkerLane
 
         self._curve_worker = WorkerLane(self, 'tuning-curves', needs_scipy=True)
@@ -1040,22 +1048,31 @@ class QuickTuning(QObject):
         return self._external_changed
 
     def _watch_editor(self):
+        self._editor_retry.stop()
         for path in self._editor_watch.files() + self._editor_watch.directories():
             self._editor_watch.removePath(path)
         if not self._display_source or not Path(self._display_source).is_file():
             self._editor_stamp = None
             return
         source = Path(self._display_source)
-        stat = source.stat()
-        self._editor_stamp = (stat.st_mtime_ns, stat.st_size)
+        self._editor_stamp = song_writes.stamp(source)
         self._editor_watch.addPaths([str(source), str(source.parent)])
 
-    def _editor_saved(self, _path):
-        try:
-            stat = Path(self._display_source).stat()
-        except OSError:
-            return  # Editors may replace files via an atomic rename.
-        if (stat.st_mtime_ns, stat.st_size) != self._editor_stamp:
+    def _editor_saved(self, path):
+        if not self._display_source:
+            return
+        source = Path(self._display_source)
+        stamp = song_writes.stamp(source)
+        if stamp is not None and str(source) not in self._editor_watch.files():
+            self._editor_watch.addPath(str(source))
+        if stamp == self._editor_stamp:
+            return
+        internal = song_writes.internal_change(source, stamp)
+        if internal is None or (stamp is None and path):
+            self._editor_retry.start()
+        elif internal:
+            self._editor_stamp = stamp
+        elif not self._external_changed:
             self._external_changed = True
             self.externalChangeChanged.emit()
 
@@ -1625,21 +1642,21 @@ class QuickTuning(QObject):
         focused = [index for index, row in enumerate(self._matches) if row['trackId'] == self._active]
         return focused or range(len(self._matches))
 
-    def _adopt_draft(self, stored):
+    def _adopt_draft(self, stored, *, projected=None):
         payload = stored['data']
-        self.project = _draft_projection(self.project, payload)
+        self.project = projected if projected is not None else _draft_projection(self.project, payload)
         self._portable_preferences_imported = False
-        self._options = deepcopy(payload['options']) if payload else self._new_project_defaults()
-        for key in EDITOR_OPTION_KEYS:
-            self._options.pop(key, None)
-        self._preset = deepcopy(payload['preset']) if payload else None
+        self._options = (copy_project_data({key: value for key, value in payload['options'].items()
+                                           if key not in EDITOR_OPTION_KEYS})
+                         if payload else self._new_project_defaults())
+        self._preset = copy_project_data(payload['preset']) if payload else None
         self._confirmed = bool(payload and payload['confirmed'])
-        self._regions = deepcopy(payload['regions']) if payload else []
+        self._regions = copy_project_data(payload['regions']) if payload else []
         studio = payload.get('studio', {}) if payload else {}
         self._studio_amounts = {**self._studio_amount_defaults(), 'loudness': self._options['dynamics_strength'],
                                 **studio.get('amounts', {})}
         self._muted_regions = set(studio.get('muted_regions', ()))
-        self._expression_gestures = deepcopy(studio.get('expression_gestures', []))
+        self._expression_gestures = copy_project_data(studio.get('expression_gestures', []))
         self._preset_review = self._draft_conflict = self._draft_review = None
         self._history.clear()
         self._autosave.cancel()
@@ -1795,7 +1812,7 @@ class QuickTuning(QObject):
         self._reload_session = Path(reload_session).resolve() if reload_session else None
         self._session_warning = warning
         self._saved_copy = ''
-        self._adopt_draft(stored)
+        self._adopt_draft(stored, projected=project)
         self._draft_review = review
         self._prepared_reference = handoff or {}
         self._parked_studio_references.clear()
@@ -3014,13 +3031,24 @@ class QuickTuning(QObject):
                 self._review_audio_timer.start()
             else:
                 self._review_audio_request = None
+            if self._review_audio_request is None and self._audio_focus is not None:
+                self._audio_focus.release('tuning_review')
             self.reviewAudioChanged.emit()
 
-        self._review_audio_worker.start('audition', lambda stop, _send: preview.play(
-            path, row['start'], row['end'], key=identity, cancelled=stop.is_set), finish)
+        def start():
+            if self._review_audio_request is request:
+                self._review_audio_worker.start('audition', lambda stop, _send: preview.play(
+                    path, row['start'], row['end'], key=identity, cancelled=stop.is_set), finish)
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('tuning_review', start)
 
     def _poll_review_audio(self):
         if not self._review_preview.playing:
+            if self._audio_focus is not None:
+                self._audio_focus.release('tuning_review')
             self._review_audio_timer.stop()
             self._review_audio_request = None
             self.reviewAudioChanged.emit()
@@ -3032,6 +3060,10 @@ class QuickTuning(QObject):
         self._review_audio_worker.cancel()
         self._review_audio_timer.stop()
         self._review_preview.stop()
+        if self._audio_focus is not None:
+            self._audio_focus.cancel_request('tuning_review')
+            if self._audio_focus.owns('tuning_review'):
+                self._audio_focus.release('tuning_review')
         if had_request:
             self.reviewAudioChanged.emit()
 
@@ -3691,8 +3723,10 @@ class QuickTuning(QObject):
             return
 
         def work(stop, _send):
-            return workflow.export_verified_copy(self._verify_candidate(stop), url.toLocalFile(),
-                                                 cancel=lambda: _stop_check(stop))
+            verified = self._verify_candidate(stop)
+            target = url.toLocalFile()
+            with song_writes.writing(target):
+                return workflow.export_verified_copy(verified, target, cancel=lambda: _stop_check(stop))
 
         def finish(path):
             self._saved_copy = path
@@ -3969,6 +4003,7 @@ class QuickTuning(QObject):
         if self._flush_draft():
             self._clear_recovery_marker(self._owned_recovery_marker)
         self._autosave.cancel()
+        self._editor_retry.stop()
         watched = self._editor_watch.files() + self._editor_watch.directories()
         if watched:
             self._editor_watch.removePaths(watched)

@@ -434,13 +434,13 @@ def apply_native_source(data, format, layout, indices, options, *, cancel, progr
 
 def restore_prepared_curves(data, clean, format, applied, changes):
     """Restore only the native slots written by the Preparation receipt."""
-    from vwa.formats.project_io import score_layout
+    from vwa.formats.project_io import copy_project_data, score_layout
 
     _, layout = score_layout(data, format)
     _, base = score_layout(clean, format)
     original = layout.sequence if format == 'vsqx' else data
     baseline = base.sequence if format == 'vsqx' else clean
-    output = deepcopy(original)
+    output = copy_project_data(original) if format != 'ustx' else deepcopy(original)
     selected = {(row['track_index'], row['group_placement'], row['parameter']) for row in changes
                 if row['parameter'] in applied.get(row['track_index'], ())}
     for index, key, name in sorted(selected):
@@ -475,13 +475,13 @@ def restore_prepared_curves(data, clean, format, applied, changes):
 
 def restore_prepared_pitch(data, clean, format, indices):
     """Restore the clean pitch lanes owned by a verified Preparation export."""
-    from vwa.formats.project_io import score_layout
+    from vwa.formats.project_io import copy_project_data, score_layout
 
     _, layout = score_layout(data, format)
     _, base = score_layout(clean, format)
     original = layout.sequence if format == 'vsqx' else data
     baseline = base.sequence if format == 'vsqx' else clean
-    output = deepcopy(original)
+    output = copy_project_data(original) if format != 'ustx' else deepcopy(original)
     for index in indices:
         prior = {part.key: part for part in base.tracks[index].placements}
         for part in layout.tracks[index].style_placements:
@@ -525,3 +525,48 @@ def restore_prepared_pitch(data, clean, format, indices):
         output, expected = merge_sequence(data, original, output, remove_missing_controls=True), output
         verify_sequence(output, expected)
     return output
+
+
+def restore_vsqx_sequence(layout, clean, applied, changes, pitch_indices):
+    """Assemble the same restored lanes for editor projections and native writes."""
+    from vwa.formats.vpr_adapter import PBS, PIT
+
+    source = layout.sequence
+    changed_parts = {}
+
+    def restore(part, prior, names, *, require_existing=False):
+        key = part.track_index, part.index
+        raw = changed_parts.get(key) or _part_data(source, 'vsqx', part)
+        base = _part_data(clean.sequence, 'vsqx', prior)
+        current = dict((row['name'], row) for row in raw['controllers'])
+        if require_existing and not names <= current.keys():
+            raise ValueError('无法核验准备时的纯音符底稿。')
+        for name in names:
+            current.pop(name, None)
+        current.update((row['name'], row) for row in base['controllers'] if row['name'] in names)
+        changed_parts[key] = {**raw, 'controllers': list(current.values())}
+
+    changes_by_part = {}
+    for change in changes:
+        track, key, name = (change[field] for field in ('track_index', 'group_placement', 'parameter'))
+        if name in applied.get(track, ()):
+            changes_by_part.setdefault((track, key), set()).add(name)
+    for (track, key), names in changes_by_part.items():
+        part = next((p for p in layout.tracks[track].placements if p.key == key), None)
+        prior = next((p for p in clean.tracks[track].placements if p.key == key), None)
+        if (part is None or prior is None
+                or _part_signature(part, layout.clock.step) != _part_signature(prior, clean.clock.step)):
+            raise ValueError('无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。')
+        restore(part, prior, names, require_existing=True)
+    for track in pitch_indices:
+        prior = {part.key: part for part in clean.tracks[track].placements}
+        for part in layout.tracks[track].style_placements:
+            if part.key not in prior:
+                raise ValueError('无法核验准备时的纯音符底稿。')
+            restore(part, prior[part.key], {PIT, PBS})
+    tracks = list(source['tracks'])
+    for track in {index for index, _ in changed_parts}:
+        original = tracks[track]
+        parts = [changed_parts.get((track, index), part) for index, part in enumerate(original['parts'])]
+        tracks[track] = {**original, 'parts': parts}
+    return {**source, 'tracks': tracks}

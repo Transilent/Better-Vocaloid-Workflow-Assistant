@@ -389,7 +389,14 @@ class NativePitch:
         self.clock = native.clock
         self.parts = {identity: (part, row['note_index']) for identity, row in rows.items()
                       if (part := native.parts.get((row['track_index'], row.get('group_placement', 'main')))) is not None}
-        self.original = self.curves(data, {part.path for part, _ in self.parts.values()})
+        self._data = data
+        self._original = None
+
+    @property
+    def original(self):
+        if self._original is None:
+            self._original = self.curves(self._data, {part.path for part, _ in self.parts.values()})
+        return self._original
 
     def curves(self, data, paths, *, cancel=lambda: None):
         result = {}
@@ -426,6 +433,8 @@ class NativePitch:
                     if points:
                         output[name].append({'noteId': identity, 'points': points,
                                              'anchors': curve.mode in ('anchors', 'absolute_anchors')})
+            if self.native.format == 'vsqx':
+                continue
             for curve, to_seconds in _note_controls(self.native.format, part.notes[index],
                                                     note['start'], note['end'], self.clock, patches.get(identity, {})):
                 xs, ys = (([left, right], curve.values) if curve.mode == 'constant'

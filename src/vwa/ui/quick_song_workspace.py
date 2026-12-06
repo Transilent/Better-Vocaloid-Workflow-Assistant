@@ -310,6 +310,14 @@ class QuickSongWorkspace(QObject):
         if chorus is not None and chorus.worker.kind:
             bridge.pushToast('请等当前修音处理结束后再切换歌曲。', 'warning')
             return False
+        writes = (
+            ('_tuning_work', {'tuning-running', 'tuning-exporting', 'tuning-registering'}),
+            ('_mixdown_work', {'mixdown-export', 'mixdown-register'}),
+            ('_delivery_work', {'delivery-export', 'delivery-pack', 'delivery-cover', 'delivery-original-cover'}),
+        )
+        if any(getattr(getattr(bridge, name, None), 'kind', '') in kinds for name, kinds in writes):
+            bridge.pushToast('请先保存修音，或等当前处理结束后再切换歌曲。', 'warning')
+            return False
         return True
 
     @Slot(str, result=bool)

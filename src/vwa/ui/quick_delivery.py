@@ -12,7 +12,7 @@ from vwa.app.i18n import tr
 from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
-from vwa.state.project_state import read_project, resolve_paths, update_project
+from vwa.state.project_state import read_project, resolve_paths, song_writes, update_project
 from vwa.state.ui_state import VIDEO_EXTS
 from vwa.ui.quick_work import WorkerLane
 
@@ -464,7 +464,8 @@ class QuickDelivery(QObject):
             with resilient_tempdir(prefix='delivery-mux-') as job:
                 if stop.is_set():
                     raise InterruptedError
-                video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
+                with song_writes.writing(output):
+                    video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
             return _export_provenance(str(output.resolve()), video, audio, round(offset * 1000), inputs)
         def finish(receipt):
             self._change(last_mp4_path=receipt['output_path'], export_provenance=receipt)
@@ -493,7 +494,8 @@ class QuickDelivery(QObject):
             try:
                 if not QImage(str(image)).save(str(pending)):
                     raise ValueError('无法保存封面。')
-                pending.replace(output)
+                with song_writes.writing(output):
+                    pending.replace(output)
             finally:
                 pending.unlink(missing_ok=True)
                 image.unlink(missing_ok=True)

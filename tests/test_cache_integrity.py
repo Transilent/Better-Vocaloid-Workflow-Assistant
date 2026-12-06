@@ -29,7 +29,8 @@ def run_fixture_job(job, **kwargs):
         return pipeline.run(job, **kwargs)
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='cache-integrity-') as tmp:
+(APP / 'jobs').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='cache-integrity-') as tmp:
     root = Path(tmp)
     source = root / 'input.wav'
     wave = np.full((44100 * 2, 2), .04, dtype='float32')

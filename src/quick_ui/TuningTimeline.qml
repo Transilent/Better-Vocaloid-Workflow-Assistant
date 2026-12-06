@@ -34,6 +34,11 @@ CoreTimelineCanvas {
     property string reviewActiveId: ""
     property real reviewTimelineEnd: 0
     property bool compact: false
+    property bool pageActive: true
+    readonly property bool drawingActive: pageActive && visible
+    property bool scoreDirty: true
+    property bool curveDirty: true
+    property bool inkDirty: true
     signal noteFocused()
     signal regionFocused()
 
@@ -46,8 +51,8 @@ CoreTimelineCanvas {
     readonly property bool noteTool: scoreEditable && !!view.noteTool
     readonly property bool styleTool: !view.busy && !!view.styleTool
     readonly property string pitchTool: !view.busy && !multi ? String(view.pitchTool || "") : ""
-    readonly property var pitchPlot: controller.studioPitch
-    readonly property var referencePitch: controller.studioReferencePitch
+    readonly property var pitchPlot: drawingActive ? controller.studioPitch : ({})
+    readonly property var referencePitch: drawingActive ? controller.studioReferencePitch : []
     readonly property color handColor: drawnCurveColor
     readonly property var manualCurves: controller.pitchCurves || []
     readonly property var beatMarks: controller.beatMarks || []
@@ -95,18 +100,18 @@ CoreTimelineCanvas {
     readonly property real plotHeight: plotBottom - plotTop
     readonly property real rowsInView: Math.min(128, plotHeight / pitchRowHeight)
     readonly property real pitchOffset: clamp(topRow, 0, 128 - rowsInView)
-    readonly property var indexedNotes: indexNotes()
+    readonly property var indexedNotes: drawingActive ? indexNotes() : ({})
     readonly property var activeNotes: indexedNotes[activeTrack]
     readonly property var visibleNotes: visibleSlice(activeNotes)
     readonly property var visibleLaneNotes: laneTracks.map(entry => visibleSlice(indexedNotes[String(entry.track.id)]))
     readonly property var laneNotes: multi ? [].concat(...visibleLaneNotes).sort(compareNotes) : []
     readonly property var interactionNotes: multi ? laneNotes : visibleNotes
-    readonly property var styleSpans: collectRegions()
+    readonly property var styleSpans: drawingActive ? collectRegions() : ({})
     readonly property var styledTracks: multi ? laneTracks.map(entry => String(entry.track.id))
         : activeTrack.length > 0 ? [activeTrack] : []
     readonly property int regionRowCount: hasSource ? (multi ? laneTracks.length : 1) : 0
-    readonly property var styleBlocks: collectStyleBlocks()
-    readonly property var noteRects: layoutNotes()
+    readonly property var styleBlocks: drawingActive ? collectStyleBlocks() : []
+    readonly property var noteRects: drawingActive ? layoutNotes() : []
     readonly property int visibleNoteCount: visibleNotes.length
     readonly property var focusedNote: visibleNotes.find(entry =>
         entry.trackId === focusedTrackId && entry.id === focusedNoteId)
@@ -546,7 +551,7 @@ CoreTimelineCanvas {
             points[points.length - 1] = sample
         else
             points.push(sample)
-        liveInk.requestPaint()
+        scheduleInkPaint()
     }
 
     function movePitch(rows) {
@@ -580,7 +585,7 @@ CoreTimelineCanvas {
     }
 
     function suggestPitch() {
-        if (!visibleNotes.length || (!centerOnSource && !checkTargetPitch))
+        if (!drawingActive || !visibleNotes.length || (!centerOnSource && !checkTargetPitch))
             return
         if (centerOnSource || !noteRects.length) {
             const first = visibleNotes.find(note => note.trackId === activeTrack) || visibleNotes[0]
@@ -765,7 +770,7 @@ CoreTimelineCanvas {
         ghostRequest = null
         if (pitchGesture) {
             pitchGesture = null
-            liveInk.requestPaint()
+            scheduleInkPaint()
         }
         pressX = -1
         pressY = -1
@@ -779,10 +784,61 @@ CoreTimelineCanvas {
 
     property bool _scorePaintQueued: false
     function scheduleScorePaint() {
-        if (!_scorePaintQueued) { _scorePaintQueued = true; Qt.callLater(() => { _scorePaintQueued = false; score.scene = scoreScene() }) }
+        scoreDirty = true
+        if (!drawingActive || _scorePaintQueued)
+            return
+        _scorePaintQueued = true
+        Qt.callLater(() => {
+            _scorePaintQueued = false
+            if (drawingActive && scoreDirty) {
+                scoreDirty = false
+                score.scene = scoreScene()
+            }
+        })
+    }
+
+    function scheduleInkPaint() {
+        inkDirty = !drawingActive
+        if (drawingActive)
+            liveInk.requestPaint()
+    }
+
+    function schedulePitchSuggestion() {
+        if (drawingActive)
+            pitchSuggestion.restart()
+    }
+
+    function scheduleCurveBuffer(settle) {
+        curveDirty = true
+        if (!drawingActive)
+            return
+        Qt.callLater(updateCurveBuffer)
+        if (settle)
+            curveZoomSettle.restart()
+    }
+
+    onDrawingActiveChanged: {
+        if (drawingActive) {
+            if (curveDirty) {
+                updateCurveBuffer(true)
+                updateCurveRows()
+            }
+            if (inkDirty)
+                scheduleInkPaint()
+            schedulePitchSuggestion()
+            if (scoreDirty)
+                scheduleScorePaint()
+        } else {
+            pitchSuggestion.stop()
+            curveZoomSettle.stop()
+            curveDirty = true
+        }
     }
 
     function updateCurveBuffer(exact) {
+        if (!drawingActive)
+            return
+        curveDirty = false
         const ratio = visibleSpan / curveBuffer.viewportSpan
         const reusableScale = exact ? ratio === 1 : ratio >= .77 && ratio <= 1.30
         if (reusableScale && visibleStart >= curveBuffer.start - .000001
@@ -799,6 +855,10 @@ CoreTimelineCanvas {
     }
 
     function updateCurveRows() {
+        if (!drawingActive) {
+            curveDirty = true
+            return
+        }
         if (pitchOffset < curveTopRow || pitchOffset > curveTopRow + curveExtraRows) {
             curveExtraRows = 16
             curveTopRow = pitchOffset - 8
@@ -813,9 +873,9 @@ CoreTimelineCanvas {
         return ""
     }
 
-    onSourceKeyChanged: { closeLyric(); clearGesture(); focusedTrackId = ""; focusedNoteId = ""; centerOnSource = true; pitchSuggestion.restart() }
+    onSourceKeyChanged: { closeLyric(); clearGesture(); focusedTrackId = ""; focusedNoteId = ""; centerOnSource = true; schedulePitchSuggestion() }
     onTargetKeyChanged: scheduleScorePaint()
-    onVisibleNotesChanged: { if (!panGesture) pitchSuggestion.restart(); scheduleScorePaint() }
+    onVisibleNotesChanged: { if (!panGesture) schedulePitchSuggestion(); scheduleScorePaint() }
     onLaneNotesChanged: scheduleScorePaint(); onLaneTracksChanged: scheduleScorePaint()
     onNoteRectsChanged: scheduleScorePaint(); onStyleSpansChanged: scheduleScorePaint()
     onReviewMarkersChanged: scheduleScorePaint()
@@ -825,10 +885,9 @@ CoreTimelineCanvas {
     onNoteToolChanged: { clearGesture(); scheduleScorePaint() }
     onPitchToolChanged: clearGesture(); onStyleToolChanged: clearGesture()
     onVisibleChanged: if (!visible) { closeLyric(); clearGesture() }
-    onVisibleStartChanged: { Qt.callLater(updateCurveBuffer); scheduleScorePaint() }
+    onVisibleStartChanged: { scheduleCurveBuffer(false); scheduleScorePaint() }
     onVisibleSpanChanged: {
-        Qt.callLater(updateCurveBuffer)
-        curveZoomSettle.restart()
+        scheduleCurveBuffer(true)
         scheduleScorePaint()
     }
     onPitchOffsetChanged: { updateCurveRows(); scheduleScorePaint() }
@@ -840,7 +899,7 @@ CoreTimelineCanvas {
     onHoveredNoteChanged: scheduleScorePaint()
     onHoveredLaneNoteChanged: scheduleScorePaint(); onActiveFocusChanged: scheduleScorePaint()
     onDarkChanged: scheduleScorePaint(); onWidthChanged: scheduleScorePaint(); onHeightChanged: scheduleScorePaint()
-    Component.onCompleted: { updateCurveBuffer(); updateCurveRows(); pitchSuggestion.restart(); scheduleScorePaint() }
+    Component.onCompleted: { updateCurveBuffer(); updateCurveRows(); schedulePitchSuggestion(); scheduleScorePaint() }
 
     Connections {
         target: timeline.controller
@@ -1449,6 +1508,7 @@ CoreTimelineCanvas {
         anchors.fill: pitchViewport
         renderTarget: Canvas.Image
         onPaint: {
+            if (!timeline.drawingActive) { timeline.inkDirty = true; return }
             const ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
             const gesture = timeline.pitchGesture

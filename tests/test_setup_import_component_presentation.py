@@ -140,7 +140,7 @@ class ReviewAndDiagnosticsTests(unittest.TestCase):
             bridge.selectComponent('roformer')
             bridge.retryComponentFrom('direct')
             for _ in range(60):
-                if not bridge.workBusy and not bridge.loading:
+                if not bridge.componentBusy and not bridge.loading:
                     break
                 QTest.qWait(50)
             request.assert_called_once()

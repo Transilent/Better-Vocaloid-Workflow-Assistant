@@ -1,13 +1,16 @@
 """The portable per-song document and preparation status compatibility."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime
 import hashlib
 from pathlib import Path, PureWindowsPath
+from threading import Lock
+from time import monotonic
 
 from vwa.app.vwa_io import atomic_json, exclusive_sidecar
-from vwa.app.vwa_paths import app_path
+from vwa.app.vwa_paths import app_path, native_path
 from vwa.state import legacy_reader
 
 PROJECT_FILE = 'project.vwa.json'
@@ -30,6 +33,55 @@ _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_p
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'last_export_paths', 'projects', 'stems', 'imported_stems'}
 PREPARATION_SCORE_SUFFIXES = frozenset({'.svp', '.vpr', '.vprx', '.vsqx', '.ustx', '.acep'})
+
+
+class SongWriteGuard:
+    """Match watcher notifications to completed writes of the exact file."""
+
+    def __init__(self, ttl=3):
+        self._ttl = ttl
+        self._lock = Lock()
+        self._active = {}
+        self._recent = {}
+
+    @staticmethod
+    def stamp(path):
+        try:
+            info = Path(native_path(path)).stat()
+        except OSError:
+            return None
+        return info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_ino
+
+    @contextmanager
+    def writing(self, path):
+        path = Path(path).resolve()
+        before = self.stamp(path)
+        with self._lock:
+            self._active[path] = self._active.get(path, 0) + 1
+        try:
+            yield
+            after = self.stamp(path)
+            if after is not None and after != before:
+                now = monotonic()
+                with self._lock:
+                    self._recent = {key: value for key, value in self._recent.items() if value[0] > now}
+                    self._recent[path] = now + self._ttl, after
+        finally:
+            with self._lock:
+                self._active[path] -= 1
+                if not self._active[path]:
+                    del self._active[path]
+
+    def internal_change(self, path, stamp):
+        path = Path(path).resolve()
+        with self._lock:
+            if path in self._active:
+                return None
+            until, written = self._recent.get(path, (0, None))
+            return until > monotonic() and written == stamp
+
+
+song_writes = SongWriteGuard()
 
 
 def _merge(base, changes):
@@ -159,7 +211,8 @@ def update_project(job, changes, *, replace=()):
         now = datetime.now().astimezone().isoformat(timespec='seconds')
         data.update(schema_version=SCHEMA_VERSION, created_at=data.get('created_at') or now, updated_at=now)
         data = _paths(data, job)
-        atomic_json(job / PROJECT_FILE, data)
+        with song_writes.writing(job / PROJECT_FILE):
+            atomic_json(job / PROJECT_FILE, data)
     return data
 
 
@@ -188,4 +241,5 @@ def save_preparation_status(job, status):
             data['title'] = discovered['title']
         data['created_at'] = data['created_at'] or datetime.now().astimezone().isoformat(timespec='seconds')
         data['updated_at'] = datetime.now().astimezone().isoformat(timespec='seconds')
-        atomic_json(job / PROJECT_FILE, _paths(data, job))
+        with song_writes.writing(job / PROJECT_FILE):
+            atomic_json(job / PROJECT_FILE, _paths(data, job))

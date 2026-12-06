@@ -192,12 +192,17 @@ def _adapted_group(data, format, place):
         upper = place.length
         if upper is None:
             upper = max((note.end - place.offset) // step for note in place.notes)
-        track_effects = data['tracks'][place.track_index].get('midiEffects') if format == 'vprx' else None
-        timed = (raw.get('timingProtected') or score_automation_changes_in_part(raw, lower)
-                 or track_effects and score_automation_changes_in_part({'midiEffects': track_effects}, lower)
-                 or len(place.notes) != len(raw['notes']))
-        _, bend = controller(raw, PIT)
-        native_bend = bend is None or any(event['value'] != 0 for event in bend['events'])
+        if format == 'vsqx':
+            from vwa.formats.vsqx_adapter import projected_note_protection
+
+            timed, native_bend = projected_note_protection(raw, lower)
+        else:
+            track_effects = data['tracks'][place.track_index].get('midiEffects') if format == 'vprx' else None
+            timed = (raw.get('timingProtected') or score_automation_changes_in_part(raw, lower)
+                     or track_effects and score_automation_changes_in_part({'midiEffects': track_effects}, lower))
+            _, bend = controller(raw, PIT)
+            native_bend = bend is None or any(event['value'] != 0 for event in bend['events'])
+        timed = timed or len(place.notes) != len(raw['notes'])
         return NativeGroup(path, raw, lower, min(upper, 2**30 - 1 - max(0, offset)),
                            timed, frozenset(place.overlap_spans), native_bend=native_bend)
     if format == 'acep':

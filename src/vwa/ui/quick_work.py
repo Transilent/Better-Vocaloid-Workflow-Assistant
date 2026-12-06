@@ -8,7 +8,7 @@ from threading import Event, Lock, current_thread, main_thread
 from time import monotonic
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from vwa.app.operation_diagnostics import bind, clock_text, describe, failure_fields, meter, phase, unbind
 from vwa.app.i18n import tr
 
@@ -165,6 +165,7 @@ class _Job:
     progress: object
     future: object = None
     latest: object = None
+    progress_pending: bool = False
     operation: dict = None
     started: float = 0.
     stage_started: float = 0.
@@ -207,8 +208,9 @@ def _activity(value, kind):
 class WorkerLane(QObject):
     changed = Signal()
     activityChanged = Signal()
+    _wake = Signal(object, bool)
 
-    def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=42, needs_scipy=False):
+    def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=120, needs_scipy=False):
         super().__init__(parent)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
         self._lock = Lock()
@@ -219,8 +221,10 @@ class WorkerLane(QObject):
         self._journal = journal
         self._namespace = namespace
         self._timer = QTimer(self)
-        self._timer.setInterval(poll_ms)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(max(100, min(150, poll_ms)))
         self._timer.timeout.connect(self._tick)
+        self._wake.connect(self._on_wake, Qt.ConnectionType.QueuedConnection)
 
     @property
     def kind(self):
@@ -260,7 +264,18 @@ class WorkerLane(QObject):
 
         def send(value):
             with self._lock:
+                if self._closed:
+                    return
                 job.latest = value
+                if job.progress_pending:
+                    return
+                job.progress_pending = True
+                self._wake.emit(job, False)
+
+        def completed(_future):
+            with self._lock:
+                if not self._closed:
+                    self._wake.emit(job, True)
 
         def run():
             token = bind(self._journal, operation)
@@ -273,7 +288,7 @@ class WorkerLane(QObject):
 
         job.future = self._executor.submit(run)
         self._job = job
-        self._timer.start()
+        job.future.add_done_callback(completed)
         self.changed.emit()
         self.activityChanged.emit()
         return True
@@ -330,6 +345,15 @@ class WorkerLane(QObject):
                             elapsed=int(monotonic() - job.started),
                             since_progress=int(monotonic() - job.last_progress), **job.measure, **evidence)
 
+    @Slot(object, bool)
+    def _on_wake(self, job, finished):
+        if self._closed or job is not self._job:
+            return
+        if finished or job.future.done():
+            self._tick()
+        elif not self._timer.isActive():
+            self._timer.start()
+
     def _tick(self):
         job = self._job
         if self._closed or job is None:
@@ -337,6 +361,7 @@ class WorkerLane(QObject):
         finished = job.future.done()
         with self._lock:
             latest, job.latest = job.latest, None
+            job.progress_pending = False
         if latest is not None:
             self._observe(job, latest)
             if job.progress is not None:
@@ -377,9 +402,10 @@ class WorkerLane(QObject):
             self.activityChanged.emit()
 
     def begin_close(self):
-        if self._closed:
-            return
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
         self._timer.stop()
         if self._job is not None:
             self._job.stop.set()

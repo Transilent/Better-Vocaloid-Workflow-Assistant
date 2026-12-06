@@ -27,7 +27,7 @@ Item {
         ? controller.activeOperations.find(item => item.job === selected
             || (item.kind === "preparation" && preparation.job === selected)) || ({})
         : ({})
-    readonly property bool busy: controller && (controller.workBusy || controller.taskMutationBusy)
+    readonly property bool busy: controller && (controller.handoffBusy || controller.taskMutationBusy)
     readonly property bool isRunning: !!active.id || detail.state === "running"
     readonly property bool isFailed: ["failed", "interrupted"].indexOf(detail.state) >= 0
     readonly property bool isResumableStopped: ["paused", "cancelled", "partial"].indexOf(detail.state) >= 0

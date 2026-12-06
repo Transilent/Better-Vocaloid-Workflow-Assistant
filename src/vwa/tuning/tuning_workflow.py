@@ -37,10 +37,11 @@ from vwa.tuning.tuning_native import NativeProject
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, SVP_PHONEME_ATTRIBUTES, reference_detail_options
 from vwa.tuning.tuning_sources import (
     RETAINED_CHANNELS, all_standard_vpr, apply_native_source, reference_pitch_measure,
-    restore_prepared_curves, restore_prepared_pitch, sources_for, validate_source,
+    restore_prepared_curves, restore_prepared_pitch, restore_vsqx_sequence, sources_for, validate_source,
 )
 from vwa.formats.svp_adapter import Layout, encode as encode_svp
 from vwa.formats.project_io import (
+    copy_project_data,
     STYLE_ADAPTERS,
     TUNING_SUFFIXES,
     SourceSnapshot,
@@ -303,23 +304,51 @@ def _reference_base(handoff, options, sha256):
     return base, applied
 
 
-def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
-    """Restore the generated expression channels while preserving measured pitch and score identity."""
+def _reference_inputs(snapshot, options, handoff, for_score_edits):
     base, applied = _reference_base(handoff, options, snapshot.sha256)
     pitch = {} if for_score_edits else _prepared_pitch_inputs(handoff, options)
     edited_pitch = _prepared_edited_pitch(handoff, options, for_score_edits=for_score_edits, snapshot=snapshot)
     if not base and not pitch and not edited_pitch:
-        return snapshot
+        return None, applied, pitch, edited_pitch
     baseline = base or handoff['base']
     clean = read_source(baseline[0])
     if clean.sha256 != baseline[1] or snapshot.sha256 != handoff['source_sha256']:
         raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    return clean, applied, pitch, edited_pitch
+
+
+def reference_score_geometry(snapshot, options, handoff):
+    """Project VSQX edit protections without generating a replacement XML file."""
+    clean, applied, _, edited_pitch = _reference_inputs(snapshot, options, handoff, True)
+    if clean is None:
+        return None
+    score, original = snapshot.score.geometry
+    layout = copy.copy(original)
+    layout.sequence = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
+                                           handoff['native_changes'], edited_pitch)
+    return score, layout
+
+
+def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
+    """Restore the generated expression channels while preserving measured pitch and score identity."""
+    clean, applied, pitch, edited_pitch = _reference_inputs(snapshot, options, handoff, for_score_edits)
+    if clean is None:
+        return snapshot
+    if snapshot.format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+
+        original = snapshot.score.geometry[1]
+        updated = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
+                                       handoff['native_changes'], edited_pitch)
+        output = merge_sequence(snapshot.data, original.sequence, updated, remove_missing_controls=True)
+        verify_sequence(output, updated)
+        return replace(snapshot, data=output)
     if snapshot.format != 'svp':
         output = restore_prepared_curves(snapshot.data, clean.data, snapshot.format, applied, handoff['native_changes'])
         if edited_pitch:
             output = restore_prepared_pitch(output, clean.data, snapshot.format, edited_pitch)
         return replace(snapshot, data=output)
-    data = copy.deepcopy(snapshot.data)
+    data = copy_project_data(snapshot.data)
     for index, names in applied.items():
         group = data['tracks'][index]['mainGroup']
         base_group = clean.data['tracks'][index]['mainGroup']

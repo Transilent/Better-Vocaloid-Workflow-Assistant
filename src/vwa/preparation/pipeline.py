@@ -928,6 +928,13 @@ def _separation_diagnostics(job, request, report):
         report['dry_vocal_health'] = analyze_dry_vocal_health(vocal, cancel=lambda: cancelled(job))
 
 
+def _run_model(job, function, *args, **kwargs):
+    from vwa.app.compute_slot import inference_slot
+
+    with inference_slot.acquire(check=lambda: cancelled(job)):
+        return function(*args, **kwargs)
+
+
 def separate(job, request):
     mode = request.get("voice_mode", "single")
     if request.get("imported_stems"):
@@ -1001,7 +1008,7 @@ def separate(job, request):
         report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
         print("已保留上一轮人声 / 伴奏分离结果，跳过重复计算。", flush=True)
     else:
-        report = separate_mdx(job / "audio/source.wav", job / "audio", config, job)
+        report = _run_model(job, separate_mdx, job / "audio/source.wav", job / "audio", config, job)
         _save_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, report)
     cancelled(job)
     vocals_sha = file_hash(job / "audio/vocals.wav")
@@ -1013,7 +1020,7 @@ def separate(job, request):
             print("已保留上一轮人声精修结果，跳过重复计算。", flush=True)
         else:
             from vwa.preparation.roformer_onnx import run_pipeline_separation
-            run_pipeline_separation(request['single_separator'], job, request, report, merge=True)
+            _run_model(job, run_pipeline_separation, request['single_separator'], job, request, report, merge=True)
             _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
     elif mode == "dual":
         pass2_files = ("lead.wav", "backing.wav")
@@ -1026,8 +1033,8 @@ def separate(job, request):
             config["mdx_model"] = str(ROOT / config["chorus_model"])
             config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
             print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
-            report["chorus"] = separate_mdx(job / "audio/vocals.wav", job / "audio", config, job,
-                                             output_names=("lead.wav", "backing.wav"))
+            report["chorus"] = _run_model(job, separate_mdx, job / "audio/vocals.wav", job / "audio", config,
+                                          job, output_names=("lead.wav", "backing.wav"))
             _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, {"chorus": report["chorus"]})
     elif mode in ('roformer', 'roformer_onnx'):
         pass2_files = ("lead.wav", "backing.wav")
@@ -1036,7 +1043,7 @@ def separate(job, request):
             print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
         else:
             from vwa.preparation.roformer_onnx import run_pipeline_separation
-            run_pipeline_separation(mode, job, request, report)
+            _run_model(job, run_pipeline_separation, mode, job, request, report)
             _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
     cancelled(job)
     if mode in ('dual', 'roformer', 'roformer_onnx'):
@@ -1096,7 +1103,7 @@ def _worker_gpu_fault_reason(job, label, error):
 
 def _run_midi_worker(argv, job, label, midi_device):
     try:
-        run_process(argv, job, label, cooperative=True)
+        _run_model(job, run_process, argv, job, label, cooperative=True)
     except RuntimeError as error:
         if str(midi_device or '').strip().lower() == 'cpu' or cancellation_requested(job):
             raise
@@ -1104,7 +1111,7 @@ def _run_midi_worker(argv, job, label, midi_device):
         if not reason:
             raise
         print(f"检测到 GPU 推理进程异常退出（{reason}），自动切换 CPU 重试当前声部……", flush=True)
-        run_process([*argv, '--device', 'cpu'], job, label + '_cpu', cooperative=True)
+        _run_model(job, run_process, [*argv, '--device', 'cpu'], job, label + '_cpu', cooperative=True)
 
 
 def midi(job, request):

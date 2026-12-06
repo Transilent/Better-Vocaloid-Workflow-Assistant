@@ -10,6 +10,7 @@ Rectangle {
     required property QtObject theme
     required property QtObject controller
     property QtObject keyboard: null
+    property bool pageActive: true
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property QtObject studio: controller.studio
     readonly property var view: controller.view
@@ -683,6 +684,7 @@ Rectangle {
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     TuningTimeline {
+                        pageActive: page.pageActive
                         id: roll
                         anchors.fill: parent
                         theme: page.theme
