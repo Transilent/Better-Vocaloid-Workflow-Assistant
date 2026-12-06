@@ -14,8 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from stat import S_ISREG
 
-from vwa import APP_ROOT
-from vwa.app.vwa_paths import dependency_manifest, relative_file_stat, resolved_root
+from vwa import APP_ROOT, COMPONENTS_ROOT, DATA_ROOT
+from vwa.app.vwa_paths import dependency_manifest, relative_file_stat, resolve_component_path, resolved_root
 from vwa.app.common import ROOT, TOOL_PATHS, atomic_json, file_hash, load_config
 from vwa.preparation.preparation_languages import QWEN_TITLE
 
@@ -46,10 +46,18 @@ def check(full=False, features=None, *, tool_paths=None):
         from vwa.app.dependency_profiles import group
         files = [e for e in files if group(e['file']) in selected]
     root, verified_dirs = resolved_root(ROOT), set()
+    split_components = (ROOT == APP_ROOT and COMPONENTS_ROOT != ROOT)
+    comp_root, comp_verified_dirs = (resolved_root(COMPONENTS_ROOT), set()) if split_components else (None, None)
 
     def verify(entry):
         try:
-            path, info = relative_file_stat(root, entry["file"], verified_dirs)
+            path, info = None, None
+            if comp_root is not None:
+                c_path, c_info = relative_file_stat(comp_root, entry["file"], comp_verified_dirs)
+                if c_info is not None:
+                    path, info = c_path, c_info
+            if info is None:
+                path, info = relative_file_stat(root, entry["file"], verified_dirs)
             if info is None or not S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
                 return {"component": "dependency_file", "file": entry["file"], "reason": "文件缺失或大小不符"}
             elif full and file_hash(path) != entry["sha256"]:
@@ -67,7 +75,7 @@ def check(full=False, features=None, *, tool_paths=None):
             if full and checked % 4000 == 0:
                 print(f"已校验 {checked}/{len(files)} 个依赖文件。", flush=True)
     native_audio = {}
-    native_dir = ROOT / 'components/native-audio'
+    native_dir = resolve_component_path('components/native-audio') if ROOT == APP_ROOT else ROOT / 'components/native-audio'
     for dll in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'):
         present = (native_dir / dll).is_file()
         native_audio[dll] = present
@@ -140,6 +148,6 @@ if __name__ == "__main__":
         result = check(args.full)
     except Exception as exc:
         result = {"state": "failed", "errors": [{"reason": str(exc)}]}
-    atomic_json(ROOT / "依赖检查报告.json", result)
+    atomic_json(DATA_ROOT / "依赖检查报告.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if result["state"] == "passed" else 1)

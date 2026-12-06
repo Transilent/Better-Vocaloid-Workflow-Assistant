@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 INDEX_SCHEMA_VERSION = 2
 INDEX_REL_PATH = Path("cache/tasks-index.sqlite3")
@@ -36,7 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_modified ON tasks(modified DESC);
 """
 
 
-def index_path(root=ROOT) -> Path:
+def index_path(root=DATA_ROOT) -> Path:
     return Path(os.path.abspath(root)) / INDEX_REL_PATH
 
 
@@ -82,7 +82,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
         raise
 
 
-def load_cached_entries(root=ROOT) -> tuple[dict[str, dict[str, Any]], bool]:
+def load_cached_entries(root=DATA_ROOT) -> tuple[dict[str, dict[str, Any]], bool]:
     """Load cached task rows keyed by absolute job path.
 
     Returns ``(entries, healthy)``. On corruption, automatically purges the
@@ -125,7 +125,7 @@ def load_cached_entries(root=ROOT) -> tuple[dict[str, dict[str, Any]], bool]:
         return {}, False
 
 
-def sync_entries(root=ROOT, entries: dict[str, dict[str, Any]] | None = None, *, limit: int = INDEX_MAX_ENTRIES) -> bool:
+def sync_entries(root=DATA_ROOT, entries: dict[str, dict[str, Any]] | None = None, *, limit: int = INDEX_MAX_ENTRIES) -> bool:
     """Incrementally sync task entries into the SQLite index (bounded by newest *limit*)."""
     db_path = index_path(root)
     entries = entries or {}

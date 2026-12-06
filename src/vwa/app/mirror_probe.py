@@ -20,7 +20,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from vwa.app.vwa_net import direct_urlopen
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 HEALTH_SCHEMA = 'vwa-mirror-health/1'
 HEALTH_TTL_SECONDS = 900.0
@@ -28,7 +28,7 @@ DEFAULT_PROBE_TIMEOUT = 3.0
 _HEALTH_LOCK = Lock()
 
 
-def health_cache_path(root: Path = ROOT) -> Path:
+def health_cache_path(root: Path = DATA_ROOT) -> Path:
     return Path(root).resolve() / 'cache' / 'mirror-health.json'
 
 
@@ -40,7 +40,7 @@ def _host_key(url: str) -> str:
         return ''
 
 
-def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[str, dict[str, Any]]:
+def load_health_cache(*, root: Path = DATA_ROOT, now: float | None = None) -> dict[str, dict[str, Any]]:
     path = health_cache_path(root)
     if not path.is_file():
         return {}
@@ -75,7 +75,7 @@ def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[st
     return fresh
 
 
-def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = ROOT) -> None:
+def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = DATA_ROOT) -> None:
     path = health_cache_path(root)
     if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink():
         raise ValueError('Mirror health cache must not use links')
@@ -98,7 +98,7 @@ def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = ROOT) ->
 
 
 def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
-                       root=ROOT, now=None, demoted=False):
+                       root=DATA_ROOT, now=None, demoted=False):
     """Persist host-only telemetry and preserve measured demotion across HEAD probes."""
     host = _host_key(url)
     if not host:
@@ -120,11 +120,11 @@ def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
             pass
 
 
-def demote_host(url, *, throughput_bps, root=ROOT, now=None):
+def demote_host(url, *, throughput_bps, root=DATA_ROOT, now=None):
     record_host_result(url, ok=False, throughput_bps=throughput_bps, root=root, now=now, demoted=True)
 
 
-def demoted_last(urls, *, root=ROOT):
+def demoted_last(urls, *, root=DATA_ROOT):
     """Keep declared provider order within the healthy and demoted groups."""
     cache = load_health_cache(root=root)
     return sorted(urls, key=lambda url: bool(cache.get(_host_key(url), {}).get('demoted')))

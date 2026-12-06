@@ -15,7 +15,7 @@ import os
 import shutil
 from stat import S_ISDIR, S_ISREG
 
-from vwa import APP_ROOT as ROOT
+from vwa import APP_ROOT as ROOT, COMPONENTS_ROOT, DATA_ROOT
 from vwa.app.vwa_io import file_hash
 from vwa.app.vwa_paths import dependency_manifest, is_link_reparse, native_path, relative_file_stat, resolved_root
 from vwa.preparation import check_dependencies
@@ -249,9 +249,16 @@ def _manifest_items(selectors, check=None):
 def _local_path(relative):
     path = Path(relative)
     if path.is_absolute():
-        if not path.is_relative_to(ROOT):
+        if path.is_relative_to(COMPONENTS_ROOT):
+            path = path.relative_to(COMPONENTS_ROOT)
+        elif path.is_relative_to(ROOT):
+            path = path.relative_to(ROOT)
+        else:
             raise ValueError('组件路径超出安装目录。')
-        path = path.relative_to(ROOT)
+    if COMPONENTS_ROOT != ROOT:
+        comp_path = relative_file_stat(resolved_root(COMPONENTS_ROOT), path, set())[0]
+        if comp_path.exists():
+            return comp_path
     return relative_file_stat(resolved_root(ROOT), path, set())[0]
 
 
@@ -273,13 +280,22 @@ def _core_report(component_id, check=None, progress=None):
     missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
     root, verified_dirs = resolved_root(ROOT), set()
+    split_components = (COMPONENTS_ROOT != ROOT)
+    comp_root, comp_verified = (resolved_root(COMPONENTS_ROOT), set()) if split_components else (None, None)
     issues = []
     for index, item in enumerate(items, 1):
         if check is not None and check():
             raise InterruptedError('已取消组件检查。')
         name = item['file']
         try:
-            path, info = (None, None) if missing_folder else relative_file_stat(root, name, verified_dirs)
+            path, info = None, None
+            if not missing_folder:
+                if comp_root is not None:
+                    c_path, c_info = relative_file_stat(comp_root, name, comp_verified)
+                    if c_info is not None:
+                        path, info = c_path, c_info
+                if info is None:
+                    path, info = relative_file_stat(root, name, verified_dirs)
             size = info.st_size if info is not None and S_ISREG(info.st_mode) else None
             installed += size or 0
             if size is None:
@@ -360,11 +376,12 @@ def _repair_core(component_id, source, progress, check):
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
     from vwa.app.feature_components import _safe_target, resumable_cache_bytes
-    root = Path(ROOT).resolve()
-    folder = root / 'cache/feature-downloads' / ('core-' + component_id)
-    checked_tree(folder, root)
+    data_root = Path(DATA_ROOT).resolve()
+    comp_root = Path(COMPONENTS_ROOT).resolve()
+    folder = data_root / 'cache/feature-downloads' / ('core-' + component_id)
+    checked_tree(folder, data_root)
     folder.mkdir(parents=True, exist_ok=True)
-    checked_tree(folder, root)
+    checked_tree(folder, data_root)
     with job_lock(folder):
         report = _core_report(component_id, check, progress)
         if not report['errors']:
@@ -376,23 +393,24 @@ def _repair_core(component_id, source, progress, check):
             if not asset:
                 raise ValueError('缺失文件没有完整、已校验的魔搭副本；请用匹配的安装包修复。')
             archive_cache = folder.parent / 'core-archive' / asset['sha256']
-            checked_tree(archive_cache, root)
+            checked_tree(archive_cache, data_root)
             archive_cache.mkdir(parents=True, exist_ok=True)
             missing = {row['path'] for row in report['errors']}
             items = [item for item in report['items'] if item['file'] in missing]
             needed = sum(item['bytes'] for item in items) + 32 * 1024**2 + asset['bytes'] - resumable_cache_bytes(archive_cache, asset)
-            if shutil.disk_usage(root).free < needed:
+            comp_root.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(comp_root).free < needed:
                 raise OSError('空间不足，已下载的文件会保留。')
             with job_lock(archive_cache):
                 archive = optional_components.download(asset, archive_cache, progress, check, source=source)
             with zipfile.ZipFile(archive) as zf:
                 for index, item in enumerate(items, 1):
-                    target = _safe_target(root, item)
+                    target = _safe_target(comp_root, item)
                     member = zf.getinfo('VWA/' + item['file'])
                     if member.file_size != item['bytes']:
                         raise ValueError('Core 包内的文件不符合本机清单。')
                     cache = folder / item['sha256']
-                    checked_tree(cache, root)
+                    checked_tree(cache, data_root)
                     cache.mkdir(exist_ok=True)
                     got = cache / f'verified-content-{index}'
                     if got.is_symlink() or (got.exists() and getattr(got.lstat(), 'st_file_attributes', 0) & 1024):
@@ -413,11 +431,12 @@ def _repair_core(component_id, source, progress, check):
             total = sum(item['bytes'] for item in items)
             caches = [folder / f"{item['sha256']}-{index}" for index, item in enumerate(items)]
             needed = sum(item['bytes'] - resumable_cache_bytes(cache, item) for item, cache in zip(items, caches))
-            if shutil.disk_usage(root).free < needed + 32 * 1024**2:
+            comp_root.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(comp_root).free < needed + 32 * 1024**2:
                 raise OSError('空间不足，已下载的文件会保留。')
             for item, cache in zip(items, caches):
-                target = _safe_target(root, item)
-                checked_tree(cache, root)
+                target = _safe_target(comp_root, item)
+                checked_tree(cache, data_root)
                 got = optional_components.download(
                     item, cache, lambda n, t, message: progress(done + n, total, message),
                     check, source=source,
@@ -427,10 +446,16 @@ def _repair_core(component_id, source, progress, check):
         if check is not None and check():
             raise InterruptedError('修复已取消；已下载文件仍可使用。')
         for item, got, target in staged:
-            target = _safe_target(root, item)
+            target = _safe_target(comp_root, item)
             target.parent.mkdir(parents=True, exist_ok=True)
-            _safe_target(root, item)
-            got.replace(target)
+            _safe_target(comp_root, item)
+            try:
+                got.replace(target)
+            except OSError:
+                tmp_target = target.with_name(target.name + '.staging')
+                shutil.copy2(got, tmp_target)
+                tmp_target.replace(target)
+                got.unlink(missing_ok=True)
         return {'ready': True, 'component': component_id}
 
 

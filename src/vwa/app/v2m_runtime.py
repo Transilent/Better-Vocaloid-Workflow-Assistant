@@ -4,7 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from vwa.app.common import ROOT, load_config, native_path
+from vwa.app.common import DATA_ROOT, ROOT, load_config, native_path, resolve_component_path
 
 
 def configure_llama_layout(llama, source):
@@ -54,14 +54,14 @@ def configure(root, *, pitch_only=False):
     # Both backends use the assistant's one FFmpeg installation.
     ffmpeg=Path(load_config()['ffmpeg']).parent
     os.environ['PATH']=str(ffmpeg)+os.pathsep+os.environ.get('PATH','')
-    cache = ROOT / "cache/numba"
+    cache = DATA_ROOT / "cache/numba"
     cache.mkdir(parents=True, exist_ok=True)
     os.environ["NUMBA_CACHE_DIR"] = native_path(cache)
     os.environ["V2M_PORTABLE_ROOT"] = str(root)
     os.environ["VOCALFLOW_V2M_ROOT"] = str(root)
-    temp = Path(os.environ.get("TMP", str(ROOT / "cache/v2m-temp"))).resolve()
-    if not temp.is_relative_to(ROOT):
-        temp = ROOT / "cache/v2m-temp"
+    temp = Path(os.environ.get("TMP", str(DATA_ROOT / "cache/v2m-temp"))).resolve()
+    if not (temp.is_relative_to(DATA_ROOT) or temp.is_relative_to(ROOT)):
+        temp = DATA_ROOT / "cache/v2m-temp"
     temp.mkdir(parents=True, exist_ok=True)
     os.environ["TMP"] = os.environ["TEMP"] = str(temp)
     # Libraries may have queried tempfile before the runtime was configured.
@@ -75,7 +75,7 @@ def configure(root, *, pitch_only=False):
     if not source.is_dir():
         fallback = Path('vocal2midi/inference/qwen3asr_dml/bin')
         shared = root.parent / fallback
-        source = shared if shared.is_dir() else ROOT / 'dependencies' / fallback
+        source = shared if shared.is_dir() else resolve_component_path(Path('dependencies') / fallback)
     binary = source
     os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
     # No installed source is changed. The runtime locates DLLs using its

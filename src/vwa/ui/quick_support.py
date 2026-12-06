@@ -17,7 +17,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
 from vwa.app import updater
-from vwa.app.common import ROOT, environment_value, output_directory, registered_job_roots
+from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
 from vwa.preparation.download_sources import read_small
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
@@ -27,7 +27,7 @@ from vwa.app.operation_diagnostics import (
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.app.support_info import FEEDBACK_URL, QQ_GROUP
 from vwa.state.task_store import format_size
-from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
@@ -1000,7 +1000,7 @@ class QuickSupport(QObject):
             return
         def work(stop, _send):
             from vwa.mixdown.audio_device_recovery import make_wasapi_output
-            dll = ROOT / 'components/native-audio/vwa_native_output.dll'
+            dll = resolve_component_path('components/native-audio/vwa_native_output.dll')
             if stop.is_set():
                 raise InterruptedError('Audio probe cancelled')
             if not dll.is_file():
@@ -1094,7 +1094,7 @@ class QuickSupport(QObject):
 
     @Property(QUrl, notify=settingsChanged)
     def jobFolderUrl(self):
-        return QUrl.fromLocalFile(str(self.state.values.get('output_directory') or ROOT / 'jobs'))
+        return QUrl.fromLocalFile(str(self.state.values.get('output_directory') or DEFAULT_JOBS_ROOT))
 
     def _refresh_job_roots(self):
         if self._closed or self._roots_lane.kind:
@@ -1310,7 +1310,7 @@ class QuickSupport(QObject):
     @Slot()
     def resetUpdateReminder(self):
         try:
-            self.state.preferences = startup_preferences.reset_reminder(ROOT)
+            self.state.preferences = startup_preferences.reset_reminder(effective_data_root(ROOT))
             self.state.update.update(message='已恢复版本提醒。')
             self.startupChanged.emit()
         except (OSError, ValueError) as exc:
@@ -1481,7 +1481,7 @@ class QuickSupport(QObject):
         render_backend = str(self.state.values.get('render_backend', 'auto'))
         render_label = f'{render_backend} (auto-fallback: software)' if environment_value('VWA_RENDER_FALLBACK') == '1' else render_backend
         proxy_mode = str(self.state.values.get('network_proxy_mode', 'direct'))
-        native_dir = ROOT / 'components/native-audio'
+        native_dir = resolve_component_path('components/native-audio')
         native_status = ', '.join(f'{d}={"ok" if (native_dir / d).is_file() else "missing"}'
                                   for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'))
         lines = [
@@ -1661,7 +1661,7 @@ class QuickSupport(QObject):
             return export_diagnostic_bundle(
                 target,
                 summary_text,
-                root=ROOT,
+                root=DATA_ROOT,
                 dependency_check=check_dependencies.check,
             )
 
@@ -1669,7 +1669,7 @@ class QuickSupport(QObject):
 
     @Slot()
     def openDiagnosticLogs(self):
-        folder = ROOT / LOG_DIR
+        folder = DATA_ROOT / LOG_DIR
         if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(folder))):
             self._diagnostics['message'] = tr('本机日志目录暂不可打开。')
             self.diagnosticsChanged.emit()

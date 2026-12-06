@@ -52,7 +52,7 @@ from vwa.mixdown.mixdown_workspace_state import (
     update_gr_history,
 )
 from vwa.state.preset_store import PresetStore
-from vwa.app.common import ROOT
+from vwa.app.common import DATA_ROOT, ROOT
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_work import WorkerLane, prepared_import_identity
@@ -242,7 +242,7 @@ class QuickMixdown(QObject):
                 self._start_support_check()
             return True
         self._initialized = True
-        cache_root = (ROOT / 'cache' / 'mixdown-preview').resolve()
+        cache_root = (DATA_ROOT / 'cache' / 'mixdown-preview').resolve()
         candidate = (cache_root / ('quick-' + uuid.uuid4().hex)).resolve()
         if not candidate.is_relative_to(cache_root):
             raise ValueError('混音缓存路径越界。')
@@ -332,7 +332,7 @@ class QuickMixdown(QObject):
             return
         try:
             candidate = Path(cache).resolve()
-            root = (ROOT / 'cache' / 'mixdown-preview').resolve()
+            root = (DATA_ROOT / 'cache' / 'mixdown-preview').resolve()
             if candidate.is_relative_to(root) and not candidate.is_symlink():
                 shutil.rmtree(candidate, ignore_errors=True)
         except OSError:
@@ -524,7 +524,7 @@ class QuickMixdown(QObject):
             from vwa.ui.quick_mixdown_player import QuickMixdownPlayer, native_output_path
             self._native_dll = native_output_path()
             if self._cache_dir is None:
-                cache_root = (ROOT / 'cache' / 'mixdown-preview').resolve()
+                cache_root = (DATA_ROOT / 'cache' / 'mixdown-preview').resolve()
                 self._cache_dir = (cache_root / ('quick-' + uuid.uuid4().hex)).resolve()
                 self._cache_dir.mkdir(parents=True, exist_ok=True)
             root, spec, installer, packages = self._component_paths or (None, None, None, None)
@@ -792,7 +792,7 @@ class QuickMixdown(QObject):
         if config is None:
             return
         from vwa.mixdown.mixdown_bus import measure_track_reverb
-        cache = self._cache_dir or ROOT / 'cache/mixdown-preview'
+        cache = self._cache_dir or DATA_ROOT / 'cache/mixdown-preview'
 
         def finish(value, error):
             if not self._closed and config == self._studio_reverb_config() and error is None:

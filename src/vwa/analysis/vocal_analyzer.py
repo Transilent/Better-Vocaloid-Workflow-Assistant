@@ -19,7 +19,7 @@ import sys
 from zipfile import BadZipFile
 
 from vwa.app.vwa_io import cached_file_hash, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT, native_path
+from vwa.app.vwa_paths import DATA_ROOT, ROOT, effective_components_root, effective_data_root, native_path, resolve_component_path
 
 if TYPE_CHECKING:
     import numpy as np
@@ -48,7 +48,7 @@ def cache_directory(path):
     for parent in Path(path).resolve().parents:
         if (parent / 'project.vwa.json').is_file():
             return parent / 'cache/analysis'
-    return ROOT / 'cache/analysis'
+    return effective_data_root(ROOT) / 'cache/analysis'
 
 
 def _identity(path, check):
@@ -543,8 +543,12 @@ def _estimate(paths, work, check, progress):
     from contextlib import ExitStack
     from vwa.chorus.chorus_model_worker import model_batch
 
-    model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
-    runtime = ROOT / 'dependencies/vocal2midi2'
+    if effective_components_root(ROOT) == ROOT and ROOT != Path(__file__).resolve().parents[3]:
+        model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
+        runtime = ROOT / 'dependencies/vocal2midi2'
+    else:
+        model = resolve_component_path('dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx')
+        runtime = resolve_component_path('dependencies/vocal2midi2')
     if not model.is_file() or not runtime.is_dir():
         raise FileNotFoundError('找不到音高分析模型。请安装所需组件后重试。')
     key = _model_key(model)
@@ -597,7 +601,7 @@ def infer_pitch(path, cancel, progress, *, window=None):
     import numpy as np
 
     path = Path(path).resolve()
-    work = ROOT / 'cache/analysis-work'
+    work = effective_data_root(ROOT) / 'cache/analysis-work'
     result = _estimate({path: '正在提取参考人声的音高…'}, work, cancel, lambda _i, text: progress(text))[path]
     if window is None or not len(result.midi_pitch):
         return result

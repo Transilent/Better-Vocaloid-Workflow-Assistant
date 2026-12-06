@@ -17,7 +17,7 @@ from unicodedata import category, normalize
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from vwa.app.common import ROOT, direct_urlopen, exclusive_sidecar
+from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, direct_urlopen, exclusive_sidecar
 from vwa.app import vwa_net
 
 LOG_DIR = Path('cache/diagnostics')
@@ -485,19 +485,22 @@ class Journal:
             worker.join(timeout=.8)
 
 
-def journal_for(root=ROOT):
+def journal_for(root=DATA_ROOT):
     root = Path(root).resolve()
     with _JOURNALS_LOCK:
         if root not in _JOURNALS:
-            try:
-                version = json.loads((root/'version.json').read_text(encoding='utf-8-sig'))['version']
-            except (OSError, ValueError, TypeError, KeyError):
-                version = ''
+            version = ''
+            for candidate in (root / 'version.json', ROOT / 'version.json'):
+                try:
+                    version = json.loads(candidate.read_text(encoding='utf-8-sig'))['version']
+                    break
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
             _JOURNALS[root] = Journal(root, version=version)
         return _JOURNALS[root]
 
 
-def close_journal(root=ROOT):
+def close_journal(root=DATA_ROOT):
     with _JOURNALS_LOCK:
         journal = _JOURNALS.pop(Path(root).resolve(), None)
     if journal is not None:
@@ -723,7 +726,17 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     short_parent = _win_short_path(str(resolved_p.parent))
     mixed_short = str(Path(short_parent) / resolved_p.name) if short_parent else ''
     candidates = []
-    for raw_root in (str(p), resolved, short_full, mixed_short, *(str(r) for r in extra_roots if r)):
+    implicit_roots = (ROOT, DATA_ROOT, COMPONENTS_ROOT)
+    all_raw = [str(p), resolved, short_full, mixed_short]
+    for r in (*implicit_roots, *extra_roots):
+        if r:
+            rp = Path(r)
+            all_raw.append(str(rp))
+            try:
+                all_raw.append(str(rp.resolve()))
+            except OSError:
+                pass
+    for raw_root in all_raw:
         if raw_root:
             candidates.append(raw_root)
             candidates.append(raw_root.replace('\\', '/'))
@@ -734,7 +747,7 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     return out
 
 
-def export_diagnostic_bundle(target_zip, summary_text: str, *, root=ROOT, dependency_check=None) -> dict:
+def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, dependency_check=None) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile
 

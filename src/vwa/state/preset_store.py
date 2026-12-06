@@ -646,9 +646,9 @@ class PresetStore:
         if root is None:
             # Resolve beside common.py, matching the source-relative default
             # without consulting mutable workspace preferences.
-            from vwa.app.common import ROOT
+            from vwa.app.common import DATA_ROOT
 
-            root = ROOT / "user-presets"
+            root = DATA_ROOT / "user-presets"
         self.root = _absolute_path(root)
         self.index_path = self.root / INDEX_FILENAME
         self.previous_index_path = self.root / PREVIOUS_INDEX_FILENAME

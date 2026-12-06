@@ -474,7 +474,8 @@ def selected_component_issues(draft):
         from vwa.app.feature_components import status
         if not status(QWEN_FEATURE)['ready']:
             issues.append(QWEN_MISSING_GUIDANCE)
-    models = ROOT / 'dependencies/vocal2midi2'
+    from vwa.app.vwa_paths import resolve_component_path
+    models = resolve_component_path('dependencies/vocal2midi2')
     if not (models / TIFA_MODEL / 'model.onnx').is_file():
         issues.append('TiFA 模型尚未安装，请在“模型与组件”检查本机文件。')
     if data['language'] == 'ja' and not all(

@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix='component-recovery-', dir=APP / 'work')
         original = payload.read_bytes()
         payload.write_bytes(b'VALUE=2\n')
         assert len(payload.read_bytes()) == len(original)
-        assert not world.status(world_root)['ready']
+        assert not world.status(world_root, verify=True)['ready']
         with patch.object(world, 'COMPONENT', world_root):
             try:
                 world.load()

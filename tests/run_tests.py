@@ -90,7 +90,7 @@ shared_tests = (
     'test_roformer_onnx_experimental.py',
     'test_full_package_migrator.py', 'test_migration_rules.py',
     'test_online_installer.py', 'test_release_network_regressions.py', 'test_update_channels.py',
-    'test_data_migrator.py',
+    'test_data_migrator.py', 'test_stage1_path_layers.py',
 )
 
 # L1 integration tests that depend on external multi-GB runtime packages/binaries
@@ -101,6 +101,7 @@ L1_RUNTIME_REQUIREMENTS = {
     # External ffmpeg binary
     'test_local_music.py': ('ffmpeg',),
     'test_core.py': ('ffmpeg',),
+    'test_mixdown_graph.py': ('ffmpeg',),
     'test_video_mixdown.py': ('ffmpeg',),
     'test_reproducible_fixes.py': ('ffmpeg',),
     'test_launchers.py': ('portable_python',),

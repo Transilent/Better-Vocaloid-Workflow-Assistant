@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from vwa.app.vwa_io import installation_version_data
 
 from vwa.app import vwa_config as appearance_state
-from vwa.app.common import ROOT, atomic_json, load_config, output_directory
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
 from vwa.app.support_info import QQ_GROUP
 from vwa.state.task_store import format_size
@@ -49,7 +49,7 @@ def component_source_preferences(config):
 
 
 def save_component_source_preferences(preferences):
-    appearance_state.save_config_changes({_COMPONENT_DOWNLOAD_KEY: preferences}, ROOT)
+    appearance_state.save_config_changes({_COMPONENT_DOWNLOAD_KEY: preferences}, DATA_ROOT)
 
 
 def _bounded_json(path, *, limit):
@@ -72,7 +72,7 @@ def _bounded_text(value, limit=_TEXT_LIMIT):
     return str(value)[:limit] if isinstance(value, str) else ''
 
 
-def load_update_recovery(root=ROOT):
+def load_update_recovery(root=DATA_ROOT):
     """Return only validated executable pending state and a bounded failure receipt."""
     root = Path(root).resolve()
     receipt = updater.pending_update(root)
@@ -99,7 +99,8 @@ def load_update_recovery(root=ROOT):
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
         try:
-            installed_ver = installation_version_data(root).get('version')
+            ver_root = root if (root / 'version.json').is_file() else ROOT
+            installed_ver = installation_version_data(ver_root).get('version')
         except (OSError, ValueError, TypeError):
             installed_ver = None
         if ver and ver == installed_ver:
@@ -122,7 +123,7 @@ def load_update_recovery(root=ROOT):
 class SettingsState:
     def __init__(self, sources):
         from vwa.app.vwa_config import load_validated_config
-        config, _cfg_warnings = load_validated_config(ROOT, persist_migration=False)
+        config, _cfg_warnings = load_validated_config(DATA_ROOT, persist_migration=False)
         self.sources = tuple(value for _, value in sources)
         self.values = appearance_state.normalize_appearance(config)
         theme = config.get('theme')
@@ -143,7 +144,7 @@ class SettingsState:
             self.values['output_directory'] = str(output_directory(raw_output))
         except ValueError:
             self.values['output_directory'] = raw_output
-        self.preferences = appearance_state.load_preferences(ROOT)
+        self.preferences = appearance_state.load_preferences(DATA_ROOT)
         self.release = {}
         self.update_plan = None
         self.pending_version = ''
@@ -268,7 +269,7 @@ class SettingsState:
             self.update.update(update_state='current', message=f'已成功更新至 v{ver}。')
         return False
 
-    def acknowledge_just_updated(self, root=ROOT):
+    def acknowledge_just_updated(self, root=DATA_ROOT):
         if not getattr(self, 'just_updated', None):
             return False
         self.just_updated = {}
@@ -322,7 +323,7 @@ class SettingsState:
         if persist is not None:
             persist({name: value})
         elif name in _CONFIG:
-            appearance_state.save_config_changes({name: value}, ROOT)
+            appearance_state.save_config_changes({name: value}, DATA_ROOT)
         else:
             appearance_state.save_appearance({name: value})
         self.values[name] = value
@@ -340,14 +341,14 @@ class SettingsState:
         self.tour_open = True
 
     def finish_tour(self, result):
-        self.preferences = appearance_state.finish_tour(ROOT, result)
+        self.preferences = appearance_state.finish_tour(DATA_ROOT, result)
         self.tour_open = False
 
     def show_whats_new(self):
         self.whats_new_open = True
 
     def dismiss_whats_new(self, version):
-        self.preferences = appearance_state.dismiss_whats_new(ROOT, version)
+        self.preferences = appearance_state.dismiss_whats_new(DATA_ROOT, version)
         self.whats_new_open = False
 
     def set_release(self, release, *, startup):
@@ -518,5 +519,5 @@ class SettingsState:
 
     def defer(self, seconds):
         if self.release.get('version'):
-            self.preferences = appearance_state.defer_reminder(ROOT, self.release['version'], seconds)
+            self.preferences = appearance_state.defer_reminder(DATA_ROOT, self.release['version'], seconds)
         self.update['update_open'] = False

@@ -8,7 +8,69 @@ import os
 from pathlib import Path
 import stat
 
-from vwa import APP_ROOT as ROOT
+from vwa import (
+    APP_ROOT as ROOT,
+    COMPONENTS_ROOT,
+    DATA_ROOT,
+    DEFAULT_JOBS_ROOT,
+    LAYOUT,
+    resolve_layout_roots,
+)
+
+_DATA_TOP_PREFIXES = frozenset({
+    'cache', 'jobs', 'user-presets', 'work', 'publish-packages', 'publish-ui.json',
+    'config.json', 'last_job.txt', 'launcher.log', 'launcher.log.1', '依赖检查报告.json',
+})
+_COMPONENT_TOP_PREFIXES = frozenset({
+    'dependencies', 'models', 'components',
+})
+
+
+def resolve_component_path(relative: str | Path) -> Path:
+    """Resolve a component/model/dependency path: prefer persistent COMPONENTS_ROOT, fall back to bundled APP_ROOT."""
+    rel = str(relative).replace('\\', '/').lstrip('/')
+    candidate = COMPONENTS_ROOT / rel
+    if COMPONENTS_ROOT == ROOT or candidate.exists():
+        return candidate
+    bundled = ROOT / rel
+    return bundled if bundled.exists() else candidate
+
+
+def component_install_path(*parts: str | Path) -> Path:
+    """Target write path for dynamically installed AI components (always in persistent COMPONENTS_ROOT)."""
+    return COMPONENTS_ROOT.joinpath(*parts)
+
+
+def data_path(*parts: str | Path) -> Path:
+    """Target path for mutable user config, cache, presets, and logs (always in persistent DATA_ROOT)."""
+    return DATA_ROOT.joinpath(*parts)
+
+
+def effective_data_root(module_root: Path | str | None = None) -> Path:
+    """Return DATA_ROOT normally, or module_root when a test monkeypatched module.ROOT."""
+    if module_root is not None:
+        cand = Path(module_root)
+        if cand != ROOT:
+            return cand
+    return DATA_ROOT
+
+
+def effective_components_root(module_root: Path | str | None = None) -> Path:
+    """Return COMPONENTS_ROOT normally, or module_root when a test monkeypatched module.ROOT."""
+    if module_root is not None:
+        cand = Path(module_root)
+        if cand != ROOT:
+            return cand
+    return COMPONENTS_ROOT
+
+
+def effective_jobs_root(module_root: Path | str | None = None) -> Path:
+    """Return DEFAULT_JOBS_ROOT normally, or module_root / 'jobs' when a test monkeypatched module.ROOT."""
+    if module_root is not None:
+        cand = Path(module_root)
+        if cand != ROOT:
+            return cand / 'jobs'
+    return DEFAULT_JOBS_ROOT
 
 TOOL_PATHS = (
     "python",
@@ -114,22 +176,40 @@ def legacy_tool_paths() -> dict:
 
 
 def app_path(value, *, resolve_links=True) -> Path:
-    """Resolve saved internal paths, including pre-consolidation history."""
+    """Resolve saved internal paths across APP_ROOT, DATA_ROOT, and COMPONENTS_ROOT."""
     text = str(value if value is not None else '').strip().strip('"').strip()
     if not text or is_device_or_drive_relative(text):
         raise ValueError("路径为空或不是有效的绝对路径。")
     text = strip_extended_prefix(text)
     if text.startswith("@/"):
-        path = Path(os.path.abspath(ROOT / text[2:]))
+        rel = text[2:].replace('\\', '/').lstrip('/')
+        top = rel.split('/', 1)[0]
+        if top in _DATA_TOP_PREFIXES:
+            base = DATA_ROOT
+        elif top in _COMPONENT_TOP_PREFIXES:
+            cand = Path(os.path.abspath(COMPONENTS_ROOT / rel))
+            bundled = Path(os.path.abspath(ROOT / rel))
+            base = COMPONENTS_ROOT if (COMPONENTS_ROOT == ROOT or cand.exists() or not bundled.exists()) else ROOT
+        else:
+            base = ROOT
+        path = Path(os.path.abspath(base / rel))
         if resolve_links:
             path = path.resolve()
-        if not path.is_relative_to(ROOT):
+        allowed_roots = {ROOT.resolve(), DATA_ROOT.resolve(), COMPONENTS_ROOT.resolve()} if resolve_links else {ROOT, DATA_ROOT, COMPONENTS_ROOT}
+        if not any(path.is_relative_to(r) for r in allowed_roots):
             raise ValueError("助手内部路径超出目录。")
         return path
     path = Path(text).expanduser()
     legacy = dependency_manifest().get("legacy_application_root")
     if legacy and path.is_absolute() and path.is_relative_to(Path(legacy)):
-        path = ROOT / path.relative_to(Path(legacy))
+        rel = path.relative_to(Path(legacy)).as_posix()
+        top = rel.split('/', 1)[0]
+        if top in _DATA_TOP_PREFIXES:
+            path = DATA_ROOT / rel
+        elif top in _COMPONENT_TOP_PREFIXES:
+            path = resolve_component_path(rel)
+        else:
+            path = ROOT / rel
     return path.resolve() if resolve_links else Path(os.path.abspath(path))
 
 
@@ -169,7 +249,11 @@ def relative_file_stat(root, relative, verified_dirs):
 
 def saved_path(value, *, resolve_links=True) -> str:
     path = app_path(value, resolve_links=resolve_links)
-    return "@/" + path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+    targets = [base.resolve() if resolve_links else base for base in (COMPONENTS_ROOT, DATA_ROOT, ROOT)]
+    for target in sorted(set(targets), key=lambda item: len(item.parts), reverse=True):
+        if path.is_relative_to(target):
+            return "@/" + path.relative_to(target).as_posix()
+    return str(path)
 
 
 def environment_value(name: str, default=None):

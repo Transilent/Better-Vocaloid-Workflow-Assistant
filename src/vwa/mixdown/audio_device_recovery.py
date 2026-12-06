@@ -11,7 +11,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from vwa.app import vwa_config
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT, resolve_component_path
 
 _RECOVERABLE_KEYWORDS = (
     'disconnected',
@@ -72,9 +72,13 @@ class DeviceReconnectGuard:
         self._attempts = 0
 
 
-def list_wasapi_devices(dll_path: str | Path | None = None, *, root: Path = ROOT) -> list[dict[str, Any]]:
+def list_wasapi_devices(dll_path: str | Path | None = None, *, root: Path = DATA_ROOT) -> list[dict[str, Any]]:
     """Return available WASAPI playback endpoints, always starting with default option."""
-    target = Path(dll_path) if dll_path else (Path(root).resolve() / 'components' / 'native-audio' / 'vwa_native_output.dll')
+    if dll_path:
+        target = Path(dll_path)
+    else:
+        direct = Path(root).resolve() / 'components' / 'native-audio' / 'vwa_native_output.dll'
+        target = direct if direct.is_file() else resolve_component_path('components/native-audio/vwa_native_output.dll')
     devices: list[dict[str, Any]] = []
     if target.is_file():
         try:
@@ -90,7 +94,7 @@ def resolve_device_index(
     *,
     devices: list[dict[str, Any]] | None = None,
     dll_path: str | Path | None = None,
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
 ) -> int:
     """Resolve configured audio_output_device name to a WASAPI index (-1 = system default)."""
     if preferred_name is None:
@@ -117,7 +121,7 @@ def make_wasapi_output(
     buffer_frames: int = 16384,
     period_frames: int = 512,
     *,
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
 ):
     """Create a NativeOutput bound to the user's configured WASAPI device (or system default)."""
     from vwa.mixdown.mixdown_native_output import NativeOutput

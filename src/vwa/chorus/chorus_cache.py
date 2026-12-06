@@ -29,10 +29,10 @@ def _cache_root() -> Path | None:
         return Path(explicit).expanduser().resolve()
     if os.environ.get('BVWA_TESTING') == '1' or os.environ.get('VWA_TESTING') == '1':
         return None
-    from vwa.app.common import ROOT
+    from vwa.app.common import DATA_ROOT
 
     # Guard against leaking cache files into src/ when imported directly from the source tree.
-    base = ROOT.parent if ROOT.name == 'src' else ROOT
+    base = DATA_ROOT.parent if DATA_ROOT.name == 'src' else DATA_ROOT
     return (base / 'cache/chorus-cas').resolve()
 
 

@@ -10,11 +10,19 @@ from functools import lru_cache
 from pathlib import Path
 
 from vwa.app.vwa_paths import (
+    COMPONENTS_ROOT,
+    DATA_ROOT,
+    DEFAULT_JOBS_ROOT,
     ROOT,
     TOOL_PATHS,
     app_path,
     canonical_kind,
+    component_install_path,
+    data_path,
     dependency_manifest,
+    effective_components_root,
+    effective_data_root,
+    effective_jobs_root,
     environment_value,
     is_device_or_drive_relative,
     is_drive_root,
@@ -23,6 +31,7 @@ from vwa.app.vwa_paths import (
     is_windows_system_dir,
     legacy_tool_paths,
     native_path,
+    resolve_component_path,
     saved_path,
     strip_extended_prefix,
 )
@@ -62,7 +71,7 @@ def direct_urlopen(request, timeout=30, *, allow_system_proxy=True, public_downl
 
 def workspace_state():
     from vwa.state.ui_state import load_ui_state
-    return load_ui_state(ROOT)
+    return load_ui_state(effective_data_root(ROOT))
 
 
 _FORBIDDEN_JOB_ROOT_DIRS = frozenset({
@@ -100,7 +109,7 @@ def _job_path(value, *, default=False):
     text = str(value if value is not None else '').strip().strip('"').strip()
     if not text:
         if default:
-            return ROOT / 'jobs'
+            return effective_jobs_root(ROOT)
         raise ValueError('请选择用于存放任务的文件夹。')
     if is_device_or_drive_relative(text):
         raise ValueError('请选择使用完整路径的本地任务文件夹。')
@@ -139,12 +148,13 @@ def validate_job_root(value, *, allow_single_job=False) -> Path:
     directory = _job_path(value)
     if is_drive_root(directory) or is_unc_path(directory) or is_windows_system_dir(directory):
         raise ValueError('任务目录不能是磁盘根目录、系统目录或网络位置。')
-    if directory == ROOT:
-        raise ValueError('不能将程序根目录直接设为任务目录，请选择独立文件夹。')
-    if directory.is_relative_to(ROOT):
-        rel = directory.relative_to(ROOT)
-        if rel.parts[0].casefold() in _FORBIDDEN_JOB_ROOT_DIRS:
-            raise ValueError('不能将程序内部目录设为任务保存位置，请选择独立文件夹。')
+    for protected_root in dict.fromkeys((ROOT, effective_data_root(ROOT), effective_components_root(ROOT))):
+        if directory == protected_root:
+            raise ValueError('不能将程序根目录直接设为任务目录，请选择独立文件夹。')
+        if directory.is_relative_to(protected_root):
+            rel = directory.relative_to(protected_root)
+            if rel.parts[0].casefold() in _FORBIDDEN_JOB_ROOT_DIRS or rel.parts[0].casefold() == 'components-data':
+                raise ValueError('不能将程序内部目录设为任务保存位置，请选择独立文件夹。')
     for legacy_root in _legacy_install_roots():
         if legacy_root != ROOT and directory.is_relative_to(legacy_root):
             raise ValueError('不能将旧版只读安装目录设为任务保存位置，请选择独立文件夹。')
@@ -207,8 +217,9 @@ def _save_output_directory(directory, *, use_default=False):
         except OSError:
             pass
     roots = list(dict.fromkeys([*roots, new_saved]))
-    save_config_changes({'output_directory': '' if use_default else new_saved, 'registered_job_roots': roots}, ROOT)
-    save_ui_state({'job_roots': roots}, ROOT)
+    data_root = effective_data_root(ROOT)
+    save_config_changes({'output_directory': '' if use_default else new_saved, 'registered_job_roots': roots}, data_root)
+    save_ui_state({'job_roots': roots}, data_root)
     return directory
 
 
@@ -218,7 +229,7 @@ def save_output_directory(value):
 
 def reset_output_directory():
     """Restore the bundled jobs folder and retain safe previous roots."""
-    return _save_output_directory(ROOT / 'jobs', use_default=True)
+    return _save_output_directory(effective_jobs_root(ROOT), use_default=True)
 
 
 def _scan_job_root(directory, check=None, max_entries=2000):
@@ -250,13 +261,14 @@ def register_job_folder(value):
     if not folder.is_dir():
         raise ValueError('请选择已存在的文件夹。')
     cfg = load_config(False)
+    data_root = effective_data_root(ROOT)
     if _is_task_folder(folder):
         jobs = list(dict.fromkeys([*(cfg.get('registered_jobs') or []), _saved_job_path(folder)]))
-        save_config_changes({'registered_jobs': jobs}, ROOT)
+        save_config_changes({'registered_jobs': jobs}, data_root)
         return {'kind': 'job', 'path': str(folder), 'found': 1}
     roots = list(dict.fromkeys([*_saved_root_list(cfg, workspace_state()), _saved_job_path(folder)]))
-    save_config_changes({'registered_job_roots': roots}, ROOT)
-    save_ui_state({'job_roots': roots}, ROOT)
+    save_config_changes({'registered_job_roots': roots}, data_root)
+    save_ui_state({'job_roots': roots}, data_root)
     return {'kind': 'root', 'path': str(folder), 'found': sum(1 for _ in _scan_job_root(folder))}
 
 
@@ -284,8 +296,9 @@ def unregister_job_root(value) -> bool:
         changes = {'registered_job_roots': kept}
         if reset_active:
             changes['output_directory'] = ''
-        save_config_changes(changes, ROOT)
-        save_ui_state({'job_roots': kept}, ROOT)
+        data_root = effective_data_root(ROOT)
+        save_config_changes(changes, data_root)
+        save_ui_state({'job_roots': kept}, data_root)
         return True
     return False
 
@@ -339,19 +352,20 @@ def remember_job(job):
     else:
         roots = list(dict.fromkeys([*_saved_root_list(cfg, state), parent_saved]))
         changes = {'registered_job_roots': roots}
+    data_root = effective_data_root(ROOT)
     if any(cfg.get(key) != value for key, value in changes.items()):
         try:
-            save_config_changes(changes, ROOT)
+            save_config_changes(changes, data_root)
         except (OSError, ValueError):
             pass
-    save_ui_state({'job_roots': roots, 'last_song_id': job.name, 'last_song_path': saved}, ROOT)
+    save_ui_state({'job_roots': roots, 'last_song_id': job.name, 'last_song_path': saved}, data_root)
 
 
 def _individual_jobs(config, state):
     last = state.get('last_song_path')
     if last is None:
         try:
-            last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
+            last = (effective_data_root(ROOT) / 'last_job.txt').read_text(encoding='utf-8').strip()
         except OSError:
             last = ''
     return [*config.get('registered_jobs', []), last] if last else config.get('registered_jobs', [])
@@ -403,7 +417,7 @@ def job_directories(check=None, max_entries_per_root=2000):
 def load_config(resolve_paths=True):
     from vwa.app.vwa_config import load_validated_config
 
-    config, _ = load_validated_config(ROOT)
+    config, _ = load_validated_config(effective_data_root(ROOT))
     return resolve_tools(config, config=config) if resolve_paths else config
 
 
@@ -425,7 +439,7 @@ def resolve_tools(tools, *, config=None):
                 current = load_config(False)
             value = current.get(key, value)
         path = Path(value)
-        result[key] = str(path if path.is_absolute() else ROOT / path)
+        result[key] = str(path if path.is_absolute() else resolve_component_path(path))
     return result
 
 
@@ -486,15 +500,16 @@ def model_identity(value):
     """
     path = Path(value).resolve()
     catalog = pinned_files()
-    if path.is_relative_to(ROOT):
-        name = path.relative_to(ROOT).as_posix()
+    matched_base = next((base for base in (COMPONENTS_ROOT, ROOT) if path.is_relative_to(base)), None)
+    if matched_base is not None:
+        name = path.relative_to(matched_base).as_posix()
         entries = [item for key, item in catalog.items()
                    if key == name or key.startswith(name + '/')]
         if entries:
             identities = []
             for item in sorted(entries, key=lambda entry: entry['file']):
                 try:
-                    size = (ROOT / item['file']).stat().st_size
+                    size = resolve_component_path(item['file']).stat().st_size
                 except FileNotFoundError:
                     # Uninstalled assets must not be equivalent to the pinned weights.
                     size = None
@@ -514,7 +529,7 @@ def inference_model_path(backend, value):
     if candidate.exists() or not (backend / 'backend-version.json').is_file():
         return candidate
     adjacent = backend.parent / 'vocal2midi' / path
-    return adjacent if adjacent.exists() else ROOT / 'dependencies/vocal2midi' / path
+    return adjacent if adjacent.exists() else resolve_component_path(Path('dependencies/vocal2midi') / path)
 
 
 def inference_inputs(job, request, voice):

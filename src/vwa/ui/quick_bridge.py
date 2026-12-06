@@ -11,6 +11,8 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import component_operations as components
 from vwa.app.common import (
+    DATA_ROOT,
+    DEFAULT_JOBS_ROOT,
     ROOT,
     load_config,
     output_directory,
@@ -36,7 +38,7 @@ from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
 from vwa.state.ui_state import save_ui_state
-from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
 from vwa.preparation import workflow
 
 
@@ -515,15 +517,16 @@ class QuickBridge(QObject):
         from vwa.app.vwa_config import load_preferences, tour_due
         from vwa.app.vwa_io import cleanup_stale_temp_files
 
+        data_root = effective_data_root(ROOT)
         self._startup_cleanup.start(
             'startup-cleanup',
-            lambda stop, _send: cleanup_stale_temp_files((ROOT, ROOT / 'cache'), check=stop.is_set()),
+            lambda stop, _send: cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set()),
             lambda _value, _error: None,
         )
         from vwa.state.workspace_settings import load_update_recovery
-        if tour_due(load_preferences(ROOT)):
+        if tour_due(load_preferences(data_root)):
             self.quickGuideRequested.emit()
-        if load_config(False).get('check_for_updates', True) or load_update_recovery(ROOT):
+        if load_config(False).get('check_for_updates', True) or load_update_recovery(data_root):
             self.support.begin_startup()
 
     def _offer_update_reminder(self):
@@ -546,8 +549,9 @@ class QuickBridge(QObject):
     def finishQuickGuide(self, chosen):
         from vwa.app.vwa_config import finish_tour, load_preferences, tour_due
         try:
-            if tour_due(load_preferences(ROOT)):
-                finish_tour(ROOT, 'completed' if chosen else 'skipped')
+            data_root = effective_data_root(ROOT)
+            if tour_due(load_preferences(data_root)):
+                finish_tour(data_root, 'completed' if chosen else 'skipped')
         except (OSError, ValueError):
             self.pushToast(tr('无法保存引导状态，请检查设置目录。'), 'warning')
 
@@ -562,7 +566,7 @@ class QuickBridge(QObject):
     @cached_property
     def _preparation_preset_library(self):
         from vwa.state.preset_store import PresetStore
-        return PresetStore(ROOT / 'user-presets')
+        return PresetStore(effective_data_root(ROOT) / 'user-presets')
 
     @cached_property
     def _tuning(self):
@@ -1178,17 +1182,17 @@ class QuickBridge(QObject):
 
         def work(stop, _send):
             snapshot = None
-            try:
-                from vwa.app.compute_worker import compute_worker_enabled, get_compute_worker
-                if (compute_worker_enabled()
-                        and (os.environ.get('VWA_TESTING') != '1' or os.environ.get('VWA_FORCE_COMPUTE_WORKER') == '1')):
-                    snapshot = get_compute_worker().call(
-                        'preset_scan',
-                        {'directory': str(self._preparation_preset_library.root), 'payload_type': 'preparation'},
-                        stop_event=stop,
-                    )
-            except Exception:
-                snapshot = None
+            if os.environ.get('VWA_TESTING') != '1' or os.environ.get('VWA_FORCE_COMPUTE_WORKER') == '1':
+                try:
+                    from vwa.app.compute_worker import compute_worker_enabled, get_compute_worker
+                    if compute_worker_enabled():
+                        snapshot = get_compute_worker().call(
+                            'preset_scan',
+                            {'directory': str(self._preparation_preset_library.root), 'payload_type': 'preparation'},
+                            stop_event=stop,
+                        )
+                except (OSError, ValueError, RuntimeError, TimeoutError):
+                    snapshot = None
             if snapshot is None:
                 snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
             return preparation.preset_catalog(snapshot, legacy), snapshot['payloads']
@@ -1586,7 +1590,7 @@ class QuickBridge(QObject):
         try:
             directory = output_directory()
         except (OSError, ValueError):
-            directory = ROOT / 'jobs'
+            directory = effective_jobs_root(ROOT)
         return QUrl.fromLocalFile(str(directory))
 
     @Slot(QUrl)

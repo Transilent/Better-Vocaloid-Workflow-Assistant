@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 from vwa.state import legacy_reader
 
 UI_STATE_REL = Path("cache/ui-state.json")
@@ -29,7 +29,7 @@ VALID_RESTORE_ROUTES = frozenset(
 )
 
 
-def load_ui_state(root=ROOT) -> dict[str, Any]:
+def load_ui_state(root=DATA_ROOT) -> dict[str, Any]:
     root = Path(os.path.abspath(root))
     path = root / UI_STATE_REL
     return _UI_STATE_CACHE.read(root, (path, root / 'cache/workspace.json'),
@@ -45,7 +45,7 @@ def _read_ui_state(root, path):
     return data
 
 
-def save_ui_state(changes: dict[str, Any], root=ROOT) -> dict[str, Any]:
+def save_ui_state(changes: dict[str, Any], root=DATA_ROOT) -> dict[str, Any]:
     root_path = Path(os.path.abspath(root))
     changes = dict(changes)
     if "last_route" in changes:
@@ -62,13 +62,13 @@ def save_ui_state(changes: dict[str, Any], root=ROOT) -> dict[str, Any]:
         return {**load_ui_state(root_path), **changes}
 
 
-def save_last_route(route: str, root=ROOT) -> None:
+def save_last_route(route: str, root=DATA_ROOT) -> None:
     key = str(route or "").strip()
     if key in VALID_RESTORE_ROUTES:
         save_ui_state({"last_route": key}, root=root)
 
 
-def load_last_route(root=ROOT, *, default: str = "processing") -> str:
+def load_last_route(root=DATA_ROOT, *, default: str = "processing") -> str:
     route = load_ui_state(root).get("last_page")
     return route if isinstance(route, str) and route in VALID_RESTORE_ROUTES else default
 
@@ -150,7 +150,7 @@ KIND_LABELS = {
 }
 
 
-def _read_raw(root: Path = ROOT) -> list[dict[str, Any]]:
+def _read_raw(root: Path = DATA_ROOT) -> list[dict[str, Any]]:
     items = load_ui_state(root).get('recent_songs')
     if items is None:
         legacy = legacy_reader.read_object(Path(root) / 'cache/recent-items.json')
@@ -181,7 +181,7 @@ def _read_raw(root: Path = ROOT) -> list[dict[str, Any]]:
 def list_recent(
     kind: str | None = None,
     *,
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
     prune_missing: bool = True,
 ) -> list[dict[str, Any]]:
     items = _read_raw(root)
@@ -201,7 +201,7 @@ def record_recent(
     *,
     title: str = '',
     fmt: str = '',
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
 ) -> list[dict[str, Any]]:
     norm_kind = str(kind or '').strip()
     if norm_kind not in VALID_KINDS:
@@ -228,7 +228,7 @@ def record_recent(
     return updated
 
 
-def clear_recent(root: Path = ROOT) -> None:
+def clear_recent(root: Path = DATA_ROOT) -> None:
     save_ui_state({'recent_songs': []}, root)
 
 

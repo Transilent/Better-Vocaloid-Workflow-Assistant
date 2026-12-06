@@ -359,6 +359,7 @@
     "src/vwa/app/component_operations.py",
     "src/vwa/app/compute_slot.py",
     "src/vwa/app/compute_worker.py",
+    "src/vwa/app/data_migration.py",
     "src/vwa/app/crash_dump.py",
     "src/vwa/app/dependency_profiles.py",
     "src/vwa/app/error_recovery.py",

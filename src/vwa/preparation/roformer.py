@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from vwa.app.common import ROOT, atomic_json, cancelled, file_hash, native_path, load_config
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, cancelled, file_hash, native_path, load_config
 from vwa.app.multi_file_commit import FileTransactionError, commit_file_pair
 
 
@@ -21,8 +21,8 @@ def separate_vocals(source, directory, job, device='auto', *, input_kind='vocals
             if file_hash(environment / item['name']) != item['sha256']:
                 raise ValueError('BS-RoFormer 权重／配置校验失败，请重新安装组件。')
         sys.path.insert(0, str(environment / 'packages'))
-        os.environ['PYMSS_PLUGINS_DIR'] = str(ROOT / 'cache/pymss-plugins')
-        os.environ['NUMBA_CACHE_DIR'] = native_path(ROOT / 'cache/numba')
+        os.environ['PYMSS_PLUGINS_DIR'] = str(DATA_ROOT / 'cache/pymss-plugins')
+        os.environ['NUMBA_CACHE_DIR'] = native_path(DATA_ROOT / 'cache/numba')
         import numpy as np
         import soundfile as sf
         import torch

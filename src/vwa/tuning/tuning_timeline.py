@@ -88,7 +88,8 @@ def split_batch_lyrics(text, mode='auto', *, language=''):
 
     # Import only when lyrics need Japanese readings. The vendored package is
     # outside src/ and loading it must not change the GUI process environment.
-    backend = str(ROOT / 'dependencies/vocal2midi2')
+    from vwa.app.vwa_paths import resolve_component_path
+    backend = str(resolve_component_path('dependencies/vocal2midi2'))
     if backend not in sys.path:
         sys.path.insert(0, backend)
     try:
@@ -670,8 +671,8 @@ class TuningState:
         self.root = Path(root)
 
     def _jobs_dir(self):
-        from vwa.app.common import ROOT, output_directory
-        return output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
+        from vwa.app.common import DATA_ROOT, ROOT, output_directory
+        return output_directory() if self.root.resolve() in (ROOT.resolve(), DATA_ROOT.resolve()) else self.root / 'jobs'
 
     def _recovery_dir(self, source):
         identity = hashlib.sha256(str(Path(source).resolve()).casefold().encode()).hexdigest()[:24]

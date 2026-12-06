@@ -7,7 +7,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
-from vwa.app.common import ROOT, extract_bv
+from vwa.app.common import DATA_ROOT, ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
@@ -349,7 +349,7 @@ class QuickDelivery(QObject):
             return
         from vwa.delivery.cover_art import cached_cover, original_cover
         job, saved = self.job, self.draft.get('reference_info', {})
-        folder = (Path(job) / 'delivery' if job else ROOT / 'cache' / 'delivery') / 'original-covers' / bv
+        folder = (Path(job) / 'delivery' if job else DATA_ROOT / 'cache' / 'delivery') / 'original-covers' / bv
         def work(stop, _send):
             info = publication.get_bilibili_reference(bv, job, saved)
             found = cached_cover(info, folder)
@@ -422,8 +422,7 @@ class QuickDelivery(QObject):
                     finish, '无法生成试看片段，请检查视频、混音和偏移量。')
 
     def _preview_directory(self):
-        from vwa.app.common import ROOT
-        folder = Path(self.job or ROOT) / 'cache' / 'delivery-preview'
+        folder = Path(self.job or DATA_ROOT) / 'cache' / 'delivery-preview'
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 

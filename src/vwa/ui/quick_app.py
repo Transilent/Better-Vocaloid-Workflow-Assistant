@@ -12,14 +12,16 @@ import time
 from vwa.ui.quick_runtime import acquire_application_lock, configure_quick_runtime
 
 
-from vwa import APP_ROOT as ROOT
+from vwa import APP_ROOT as ROOT, DATA_ROOT
+from vwa.app.vwa_paths import effective_data_root
 
-def _ipc_server_name(root=ROOT) -> str:
-    digest = hashlib.sha256(os.path.normcase(str(Path(root).resolve())).encode('utf-8')).hexdigest()[:16]
+def _ipc_server_name(root=None) -> str:
+    target = effective_data_root(ROOT) if root is None else Path(root)
+    digest = hashlib.sha256(os.path.normcase(str(target.resolve())).encode('utf-8')).hexdigest()[:16]
     return f'vwa-instance-{digest}'
 
 
-def _notify_running_instance(root=ROOT) -> bool:
+def _notify_running_instance(root=None) -> bool:
     """Ask the existing desktop instance to restore & raise its window."""
     try:
         from PySide6.QtNetwork import QLocalSocket
@@ -38,7 +40,7 @@ def _notify_running_instance(root=ROOT) -> bool:
         sock.disconnectFromServer()
 
 
-def _start_instance_server(window, root=ROOT):
+def _start_instance_server(window, root=None):
     """Listen on a per-installation local socket so second launches raise the window."""
     try:
         from PySide6.QtNetwork import QLocalServer
@@ -71,11 +73,12 @@ def _start_instance_server(window, root=ROOT):
     return server
 
 
-def _startup_probe_path(root=ROOT) -> Path:
-    return Path(root).resolve() / 'cache/startup-probe.json'
+def _startup_probe_path(root=None) -> Path:
+    target = effective_data_root(ROOT) if root is None else Path(root)
+    return target.resolve() / 'cache/startup-probe.json'
 
 
-def _begin_graphics_probe(root=ROOT, *, requested_software: bool = False, check_mode: bool = False):
+def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_mode: bool = False):
     """Detect prior pre-first-frame crashes and auto-fallback to software Qt Quick rendering."""
     from vwa.app.vwa_config import load_appearance
     appearance = load_appearance()
@@ -113,7 +116,7 @@ def _begin_graphics_probe(root=ROOT, *, requested_software: bool = False, check_
     return auto_fallback, auto_fallback
 
 
-def _clear_graphics_probe(root=ROOT):
+def _clear_graphics_probe(root=None):
     try:
         _startup_probe_path(root).unlink(missing_ok=True)
     except OSError:
@@ -263,21 +266,22 @@ def main(argv=None):
     guard, exit_code = None, None
     owns_probe = False
     try:
+        data_root = effective_data_root(ROOT)
         runtime = configure_quick_runtime(ROOT, options.quick_runtime, software=options.software)
         if not options.check:
-            guard = acquire_application_lock(ROOT)
+            guard = acquire_application_lock(data_root)
             if guard is None:
                 from PySide6.QtCore import QCoreApplication
 
                 ipc_app = QCoreApplication.instance()
                 if ipc_app is None:
                     ipc_app = QCoreApplication([sys.argv[0]])
-                activated = _notify_running_instance(ROOT)
+                activated = _notify_running_instance(data_root)
                 print('助手已在运行，已唤醒已有窗口。' if activated else '助手已在运行，请使用已打开的窗口。', flush=True)
                 return 2
         owns_probe = not check_mode and os.environ.get('VWA_TESTING') != '1'
         use_software, auto_fallback = _begin_graphics_probe(
-            ROOT, requested_software=options.software, check_mode=check_mode,
+            data_root, requested_software=options.software, check_mode=check_mode,
         )
         if use_software:
             os.environ['QT_QUICK_BACKEND'] = 'software'
@@ -285,12 +289,13 @@ def main(argv=None):
         return exit_code
     finally:
         try:
+            data_root = effective_data_root(ROOT)
             if owns_probe and exit_code == 0:
-                _clear_graphics_probe(ROOT)
+                _clear_graphics_probe(data_root)
             if guard is not None:
                 guard.unlock()
         finally:
-            close_journal(ROOT)
+            close_journal(effective_data_root(ROOT))
 
 
 def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
@@ -300,7 +305,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
     from vwa.app.operation_diagnostics import journal_for
     from vwa.ui.quick_work import ensure_scipy_loaded
 
-    journal = journal_for(ROOT)
+    data_root = effective_data_root(ROOT)
+    journal = journal_for(data_root)
     app = QGuiApplication([sys.argv[0]])
     app.setApplicationName('VWA')
     warnings = []
@@ -334,7 +340,7 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
         engine, window, controller, modes = create_workspace(app, show=not options.check,
                                                              defer_song_apply=not check_mode)
         if not check_mode:
-            ipc_server = _start_instance_server(window, ROOT)
+            ipc_server = _start_instance_server(window, data_root)
             first_frame = False
 
             def started():
@@ -344,7 +350,7 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                 first_frame = True
                 window.frameSwapped.disconnect(started)
                 if owns_probe:
-                    _clear_graphics_probe(ROOT)
+                    _clear_graphics_probe(data_root)
                 QTimer.singleShot(800, ensure_scipy_loaded)
                 QTimer.singleShot(0, controller.apply_restored_song)
 

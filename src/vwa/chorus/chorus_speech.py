@@ -20,9 +20,9 @@ ALIGNER_LABEL = 'TiFA'
 
 
 def _alignment_files():
-    from vwa.app.common import ROOT
+    from vwa.app.common import resolve_component_path
 
-    return ROOT / 'dependencies/vocal2midi2/models/tifa-1.0-onnx', TIFA_FILES
+    return resolve_component_path('dependencies/vocal2midi2/models/tifa-1.0-onnx'), TIFA_FILES
 
 
 def alignment_ready(engine):
@@ -79,12 +79,12 @@ def same_text(a, b):
 
 def speech_batch(clips, operation, cache, check, progress, *, aligner='auto', source=None):
     from vwa.chorus.chorus_model_worker import model_batch
-    from vwa.app.common import ROOT
+    from vwa.app.common import resolve_component_path
 
-    runtime = ROOT / 'dependencies/vocal2midi2'
+    runtime = resolve_component_path('dependencies/vocal2midi2')
     if not (runtime / 'inference').is_dir():
         raise FileNotFoundError('未找到 Vocal2Midi 本地运行库。')
-    core = ROOT / 'dependencies/vocal2midi/experiments'
+    core = resolve_component_path('dependencies/vocal2midi/experiments')
     rows = []
     for clip in clips:
         check()

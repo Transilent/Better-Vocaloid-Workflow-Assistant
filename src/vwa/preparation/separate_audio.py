@@ -30,9 +30,10 @@ def run(source, destination, dual=True):
     from vwa.preparation.mdx import separate
     report = separate(destination / "source.wav", destination, config, destination)
     if dual:
+        from vwa.app.vwa_paths import resolve_component_path
         chorus_config = dict(config)
-        chorus_config["mdx_model"] = str(ROOT / config["chorus_model"])
-        chorus_config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
+        chorus_config["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
+        chorus_config["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
         report["chorus"] = separate(destination / "vocals.wav", destination,
                                       chorus_config, destination, output_names=("lead.wav", "backing.wav"))
     for name in (("vocals", "instrumental", "lead", "backing") if dual else ("vocals", "instrumental")):

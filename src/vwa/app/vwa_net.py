@@ -6,7 +6,7 @@ import re
 import urllib.request
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT, effective_data_root
 
 _PUBLIC_HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}')
 _REDIRECT_HOST = re.compile(_PUBLIC_HOST.pattern.replace('[a-z0-9-]{0,61}', '[a-z0-9_-]{0,61}'))
@@ -111,7 +111,7 @@ def mirrored_asset(item, mirror_bases=None, *, immutable=False):
 
 
 def _proxy_preferences(root=None):
-    cfg_path = (ROOT if root is None else root) / 'config.json'
+    cfg_path = (effective_data_root(ROOT) if root is None else Path(root)) / 'config.json'
     try:
         data = json.loads(cfg_path.read_text(encoding='utf-8-sig'))
         section = data.get('network_storage')

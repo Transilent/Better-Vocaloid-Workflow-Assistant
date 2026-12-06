@@ -15,13 +15,13 @@ from tempfile import NamedTemporaryFile
 import time
 from typing import Any
 
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 DRAFT_SCHEMA = 'vwa-draft-recovery/1'
 VALID_WORKSPACES = frozenset({'chorus', 'mixdown'})
 
 
-def recovery_dir(root: Path = ROOT) -> Path:
+def recovery_dir(root: Path = DATA_ROOT) -> Path:
     return Path(root).resolve() / 'cache' / 'recovery'
 
 
@@ -32,11 +32,11 @@ def _normalize_workspace(workspace: str) -> str:
     return key
 
 
-def draft_path(workspace: str, root: Path = ROOT) -> Path:
+def draft_path(workspace: str, root: Path = DATA_ROOT) -> Path:
     return recovery_dir(root) / f'{_normalize_workspace(workspace)}.draft.json'
 
 
-def chorus_draft_project_path(root: Path = ROOT) -> Path:
+def chorus_draft_project_path(root: Path = DATA_ROOT) -> Path:
     return recovery_dir(root) / 'chorus.draft.vwachorus'
 
 
@@ -67,7 +67,7 @@ def save_draft(
     *,
     label: str = '',
     source_path: str = '',
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
 ) -> Path:
     key = _normalize_workspace(workspace)
     now = time.time()
@@ -85,7 +85,7 @@ def save_draft(
     return _atomic_write_json(draft_path(key, root), envelope)
 
 
-def load_draft(workspace: str, root: Path = ROOT) -> dict[str, Any] | None:
+def load_draft(workspace: str, root: Path = DATA_ROOT) -> dict[str, Any] | None:
     path = draft_path(workspace, root)
     if not path.is_file():
         return None
@@ -102,7 +102,7 @@ def load_draft(workspace: str, root: Path = ROOT) -> dict[str, Any] | None:
     return data
 
 
-def read_draft_meta(workspace: str, root: Path = ROOT) -> dict[str, Any] | None:
+def read_draft_meta(workspace: str, root: Path = DATA_ROOT) -> dict[str, Any] | None:
     data = load_draft(workspace, root)
     if data is None:
         return None
@@ -119,11 +119,11 @@ def read_draft_meta(workspace: str, root: Path = ROOT) -> dict[str, Any] | None:
     }
 
 
-def has_draft(workspace: str, root: Path = ROOT) -> bool:
+def has_draft(workspace: str, root: Path = DATA_ROOT) -> bool:
     return read_draft_meta(workspace, root) is not None
 
 
-def clear_draft(workspace: str, root: Path = ROOT) -> bool:
+def clear_draft(workspace: str, root: Path = DATA_ROOT) -> bool:
     key = _normalize_workspace(workspace)
     removed = False
     for target in (draft_path(key, root), *(
@@ -138,7 +138,7 @@ def clear_draft(workspace: str, root: Path = ROOT) -> bool:
     return removed
 
 
-def write_chorus_draft(project: Any, *, source_path: str = '', root: Path = ROOT) -> Path:
+def write_chorus_draft(project: Any, *, source_path: str = '', root: Path = DATA_ROOT) -> Path:
     """Persist a ChorusProject draft as both standard vwa-chorus/1 file and metadata."""
     document = asdict(project)
     if document.get('score') and isinstance(document['score'], dict):

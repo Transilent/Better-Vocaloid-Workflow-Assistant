@@ -17,7 +17,7 @@ from typing import Any
 from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
 from vwa.app.i18n import normalize_language
 from vwa.state import legacy_reader
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 CONFIG_SCHEMA_VERSION = 4
 _CONFIG_CACHE = StatCache()
@@ -147,7 +147,7 @@ def _compat_view(config):
 
 
 def save_config_changes(changes, root=None):
-    root = Path(os.path.abspath(ROOT if root is None else root))
+    root = Path(os.path.abspath(DATA_ROOT if root is None else root))
     target = root / 'config.json'
     with exclusive_sidecar(root / 'config.json.lock', blocking=True):
         current, _, prior_version = _cached_config(root)
@@ -158,15 +158,15 @@ def save_config_changes(changes, root=None):
 
 
 def load_appearance(root=None):
-    config, _ = load_validated_config(ROOT if root is None else root)
+    config, _ = load_validated_config(DATA_ROOT if root is None else root)
     return normalize_appearance(config)
 
 
 def save_appearance(values):
-    config, _ = load_validated_config(ROOT)
+    config, _ = load_validated_config(DATA_ROOT)
     prior = normalize_appearance(config)
     prepared = normalize_appearance({**prior, **values})
-    save_config_changes({key: prepared[key] for key in values if key in prepared})
+    save_config_changes({key: prepared[key] for key in values if key in prepared}, DATA_ROOT)
 
 
 def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
@@ -256,6 +256,10 @@ def _read_config(root):
         example = root / 'packaging/config.example.json'
         if not example.is_file():
             example = root / 'config.example.json'
+        if not example.is_file():
+            example = ROOT / 'packaging/config.example.json'
+        if not example.is_file():
+            example = ROOT / 'config.example.json'
         raw = legacy_reader.read_object(example)
     except (OSError, UnicodeError, ValueError) as exc:
         warnings.append(f'config_parse_error: {type(exc).__name__}')
@@ -287,7 +291,7 @@ def _backup_config(path, prior_version):
             backup.write_bytes(path.read_bytes())
 
 
-def load_validated_config(root=ROOT, *, persist_migration=False) -> tuple[dict[str, Any], list[str]]:
+def load_validated_config(root=DATA_ROOT, *, persist_migration=False) -> tuple[dict[str, Any], list[str]]:
     """Read and validate configuration with optional locked migration."""
     root = Path(os.path.abspath(root))
     clean, warnings, prior_version = _cached_config(root)
@@ -307,7 +311,7 @@ def load_validated_config(root=ROOT, *, persist_migration=False) -> tuple[dict[s
     return clean, warnings
 
 
-def unified_config_snapshot(root=ROOT) -> dict[str, Any]:
+def unified_config_snapshot(root=DATA_ROOT) -> dict[str, Any]:
     """Return a redacted, non-path configuration snapshot for diagnostics."""
     root = Path(root).resolve()
     cfg, warnings = load_validated_config(root, persist_migration=False)

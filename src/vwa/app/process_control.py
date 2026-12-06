@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from vwa.app.common import (
+    DATA_ROOT,
     ROOT,
     SidecarBusy,
     cancellation_requested,
@@ -250,7 +251,7 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
     temp = Path(job) / "temp"
     temp.mkdir(exist_ok=True)
     env.update(TMP=str(temp), TEMP=str(temp))
-    cache = ROOT / "cache/numba"
+    cache = DATA_ROOT / "cache/numba"
     cache.mkdir(parents=True, exist_ok=True)
     env["NUMBA_CACHE_DIR"] = native_path(cache)
     output = Path(job) / f"{label}.log"

@@ -5,11 +5,11 @@ import os
 import re
 import stat
 from pathlib import Path
-from vwa.app.common import ROOT, app_path, is_registered_job, job_directories, workspace_state
+from vwa.app.common import DATA_ROOT, ROOT, app_path, is_registered_job, job_directories, workspace_state
 from vwa.state.project_state import PROJECT_FILE, read_preparation_status, read_project, update_project
 from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_io import rmtree_checked
-from vwa.app.vwa_paths import is_link_reparse, native_path
+from vwa.app.vwa_paths import effective_data_root, is_link_reparse, native_path
 
 INDEX_MAX_ENTRIES = 256
 INDEX_MAX_BYTES = 8 * 1024**2
@@ -81,9 +81,10 @@ def record(job):
 def records(check=None):
     from vwa.state import task_index
 
-    old, valid = task_index.load_cached_entries(ROOT)
+    data_root = effective_data_root(ROOT)
+    old, valid = task_index.load_cached_entries(data_root)
     if not valid:
-        legacy_path = ROOT / 'cache/task-index.json'
+        legacy_path = data_root / 'cache/task-index.json'
         try:
             data = read_json(legacy_path) if legacy_path.stat().st_size <= INDEX_MAX_BYTES else {}
         except OSError:
@@ -133,7 +134,7 @@ def records(check=None):
     rows.sort(key=lambda r: r['modified'], reverse=True)
     if check and check():
         return []
-    task_index.sync_entries(ROOT, entries)
+    task_index.sync_entries(data_root, entries)
     return rows
 
 
@@ -144,7 +145,7 @@ def list_cached_rows():
     """Load the last task list without probing any job directory."""
     from vwa.state import task_index
 
-    entries, _ = task_index.load_cached_entries(ROOT)
+    entries, _ = task_index.load_cached_entries(effective_data_root(ROOT))
     return [{**row, 'path': Path(row['path']), 'state': row['status'].get('state', 'ready')}
             for entry in entries.values() if isinstance((row := entry['row']).get('path'), str)]
 
@@ -219,10 +220,11 @@ def delete(job, *, known=None, references=None):
             raise ValueError('其他任务仍引用此目录中的文件，请先更换引用：' + str(owner))
     checked_tree(job, job.parent)
     rmtree_checked(job)
+    data_root = effective_data_root(ROOT)
     last = workspace_state().get('last_song_path')
     if last is None:
         try:
-            last = (ROOT / 'last_job.txt').read_text(encoding='utf-8').strip()
+            last = (data_root / 'last_job.txt').read_text(encoding='utf-8').strip()
         except OSError:
             pass
     try:
@@ -230,7 +232,7 @@ def delete(job, *, known=None, references=None):
     except (OSError, ValueError):
         was_last_job = False
     if was_last_job:
-        save_ui_state({'last_song_id': '', 'last_song_path': ''}, ROOT)
+        save_ui_state({'last_song_id': '', 'last_song_path': ''}, data_root)
 
 
 def format_size(value):

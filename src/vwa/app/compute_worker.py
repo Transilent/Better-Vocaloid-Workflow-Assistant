@@ -7,6 +7,7 @@ waiting on Python's GIL.
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 from pathlib import Path
 import pickle
@@ -15,8 +16,10 @@ import subprocess
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from vwa import APP_ROOT
 
@@ -27,6 +30,7 @@ _CURVE_MAGIC = b'VWAC1'
 
 def pack_curves_f32(curves: dict[str, list[np.ndarray]]) -> bytes:
     """Serialize named lists of (N, 2) float32 curve segments into compact binary bytes."""
+    import numpy as np
     parts = [_CURVE_MAGIC, struct.pack('<I', len(curves))]
     for name, rows in curves.items():
         name_b = name.encode('utf-8')
@@ -44,6 +48,7 @@ def pack_curves_f32(curves: dict[str, list[np.ndarray]]) -> bytes:
 
 def unpack_curves_f32(raw: bytes | memoryview) -> dict[str, list[np.ndarray]]:
     """Deserialize compact binary curve bytes created by pack_curves_f32()."""
+    import numpy as np
     mv = memoryview(raw)
     if len(mv) < len(_CURVE_MAGIC) + 4 or bytes(mv[:len(_CURVE_MAGIC)]) != _CURVE_MAGIC:
         raise ValueError('Invalid binary curve header')
@@ -243,7 +248,8 @@ class ComputeWorkerClient:
         env = os.environ.copy()
         env['PYTHONUTF8'] = '1'
         env['VWA_COMPUTE_WORKER'] = '1'
-        pycache = self._app_root / 'cache' / 'pycache'
+        from vwa import DATA_ROOT
+        pycache = DATA_ROOT / 'cache' / 'pycache'
         cmd = [sys.executable, '-u']
         if env.get('PYTHONPYCACHEPREFIX'):
             pass
@@ -356,8 +362,8 @@ class ComputeWorkerClient:
                 try:
                     _write_frame(proc.stdin, {'task': 'shutdown'})
                     proc.wait(timeout=0.5)
-                except Exception:
-                    pass
+                except (OSError, ValueError, RuntimeError):
+                    logging.getLogger(__name__).debug('compute worker graceful shutdown skipped', exc_info=True)
             self._kill_locked()
 
 

@@ -514,6 +514,10 @@
       "source": "src/vwa/app/compute_worker.py"
     },
     {
+      "file": "src/vwa/app/data_migration.py",
+      "source": "src/vwa/app/data_migration.py"
+    },
+    {
       "file": "src/vwa/ui/quick_gpu_geom.py",
       "source": "src/vwa/ui/quick_gpu_geom.py"
     },

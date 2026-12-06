@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from vwa.app.vwa_io import resilient_tempdir
-from vwa.app.common import ROOT, atomic_json, file_hash, load_config, app_path
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, load_config, app_path
 
 XIAOHONGSHU = 'xiaohongshu'
 XIAOHONGSHU_CREATOR_URL = 'https://creator.xiaohongshu.com/'
@@ -175,7 +175,7 @@ def build_pack(job, draft, stop):
     elif cover is not None:
         parent = cover.parent
     else:
-        parent = ROOT / 'publish-packages'
+        parent = DATA_ROOT / 'publish-packages'
     parent.mkdir(parents=True, exist_ok=True)
     bundle = parent / '交付发布包'
     if bundle.exists():
@@ -277,7 +277,7 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
     info = inspect_video(video)
     stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
     prefix = bv if isinstance(bv, str) and re.fullmatch(r'BV[0-9a-zA-Z]{10}', bv) else 'Local'
-    bundle = Path(parent or ROOT / "publish-packages") / f"{prefix}_{stamp}"
+    bundle = Path(parent or DATA_ROOT / "publish-packages") / f"{prefix}_{stamp}"
     bundle.mkdir(parents=True)
     try:
         if cover_file or cover_mode == "original":

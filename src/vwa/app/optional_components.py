@@ -22,13 +22,13 @@ from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
-from vwa.app.common import ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
+from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app import component_health
 from vwa.preparation.download_sources import ranked_download_urls, normalize_component_source, pinned_component_item, source_name
 from vwa.app.operation_diagnostics import DownloadTrace, download_file, operation_event
 
-COMPONENT = ROOT / 'dependencies/optional/bs-roformer'
+COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/bs-roformer'
 MANIFEST = ROOT / 'components/roformer.json'
 RUNTIMES = ('cuda', 'cpu')
 _NOT_READY = 'BS-RoFormer 组件元数据检查未通过；文件可能未安装、缺失或路径无效。请在“模型与组件”页面重新安装或执行完整校验。'
@@ -514,8 +514,8 @@ def replace_verified_tree(stage, destination, backup, root, ready):
 
 def probe(directory):
     sys.path.insert(0, str(Path(directory) / 'packages'))
-    os.environ['NUMBA_CACHE_DIR'] = native_path(ROOT / 'cache/numba')
-    os.environ['PYMSS_PLUGINS_DIR'] = str(ROOT / 'cache/pymss-plugins')
+    os.environ['NUMBA_CACHE_DIR'] = native_path(DATA_ROOT / 'cache/numba')
+    os.environ['PYMSS_PLUGINS_DIR'] = str(DATA_ROOT / 'cache/pymss-plugins')
     import torch
     from pymss import MSSeparator
     torch.set_num_threads(6)
@@ -527,7 +527,7 @@ def probe(directory):
     spec = manifest()
     with MSSeparator(model_type='bs_roformer', model_path=str(Path(directory) / spec['weights'][0]['name']),
                      config_path=str(Path(directory) / 'config.yaml'), device='auto', use_tta=False,
-                     store_dirs=str(ROOT / 'cache/component-probe'),
+                     store_dirs=str(DATA_ROOT / 'cache/component-probe'),
                      inference_params={'batch_size': 1, 'normalize': False}) as separator:
         device = str(separator.device)
     result = {'torch': torch.__version__, 'cuda_available': cuda, 'device': device,

@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock, local
 
 from vwa.app.vwa_io import SidecarBusy, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 
 class ComputeResourceSlot:
@@ -57,4 +57,4 @@ class ComputeResourceSlot:
             self._lock.release()
 
 
-inference_slot = ComputeResourceSlot(ROOT / 'cache' / 'inference.lock')
+inference_slot = ComputeResourceSlot(DATA_ROOT / 'cache' / 'inference.lock')

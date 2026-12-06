@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from vwa.app.common import ROOT, atomic_json, file_hash
+from vwa.app.common import COMPONENTS_ROOT, ROOT, atomic_json, file_hash
 
 SPEC = {
     'name': 'pyworld-0.3.5-cp312-cp312-win_amd64.whl',
@@ -15,7 +15,7 @@ SPEC = {
     'sha256': '59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b',
     'bytes': 222700,
 }
-COMPONENT = ROOT / 'dependencies/optional/vocal-expression'
+COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/vocal-expression'
 REPAIR_GUIDANCE = 'WORLD 分析器尚未就绪，请在“模型与组件”下载安装或修复。'
 
 
@@ -95,7 +95,7 @@ def verify(root=None):
 
 
 def load():
-    state = status(COMPONENT)
+    state = status(COMPONENT, verify=True)
     if state['source'] == 'installed':
         packages = str(COMPONENT / 'current/packages')
         if packages not in sys.path:

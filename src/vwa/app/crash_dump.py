@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 DUMP_DIR_REL = Path("cache/diagnostics/dumps")
 TRACEBACK_FILE_REL = Path("cache/diagnostics/crash-traceback.log")
@@ -140,7 +140,7 @@ def write_minidump(target_path: str | Path, exception_pointers: int | None = Non
         return False
 
 
-def enable_crash_capture(root=ROOT, *, install_seh: bool = True, enable_faulthandler: bool | None = None) -> dict[str, Any]:
+def enable_crash_capture(root=DATA_ROOT, *, install_seh: bool = True, enable_faulthandler: bool | None = None) -> dict[str, Any]:
     """Enable crash capture into cache/diagnostics/.
 
     On Windows, Python 3.12's faulthandler registers a Vectored Exception Handler
@@ -202,7 +202,7 @@ def enable_crash_capture(root=ROOT, *, install_seh: bool = True, enable_faulthan
     }
 
 
-def recent_crash_artifacts(root=ROOT) -> dict[str, Any]:
+def recent_crash_artifacts(root=DATA_ROOT) -> dict[str, Any]:
     """Summarize recent crash logs and MiniDump metadata (strictly redacted)."""
     root = Path(root).resolve()
     tb_path = root / TRACEBACK_FILE_REL

@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 
-from vwa.app.common import ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
+from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
 from vwa.app import component_health
 from vwa.preparation.download_sources import normalize_component_source
 from vwa.app.optional_components import (
@@ -35,7 +35,7 @@ from vwa.app.optional_components import (
     replace_verified_tree,
 )
 
-COMPONENT = ROOT / 'dependencies/optional/bs-roformer-onnx'
+COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/bs-roformer-onnx'
 MANIFEST = ROOT / 'components/roformer-onnx.json'
 if not MANIFEST.is_file() and (ROOT.parent / 'components/roformer-onnx.json').is_file():
     MANIFEST = ROOT.parent / 'components/roformer-onnx.json'

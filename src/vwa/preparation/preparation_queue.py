@@ -14,21 +14,21 @@ from typing import Any
 from uuid import uuid4
 
 from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 QUEUE_SCHEMA = 'vwa-prep-queue/1'
 MAX_QUEUE_ITEMS = 32
 _QUEUE_CACHE = StatCache()
 
 
-def queue_path(root: Path = ROOT) -> Path:
+def queue_path(root: Path = DATA_ROOT) -> Path:
     return Path(root).resolve() / 'cache' / 'prep-queue.json'
 
 
 class PrepQueueStore:
     """File-backed FIFO queue for sequential multi-song preparation tasks."""
 
-    def __init__(self, root: Path = ROOT) -> None:
+    def __init__(self, root: Path = DATA_ROOT) -> None:
         self._path = queue_path(root)
 
     def _read_file(self) -> list[dict[str, Any]]:

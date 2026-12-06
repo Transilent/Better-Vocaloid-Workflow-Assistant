@@ -13,7 +13,7 @@ from vwa.app.i18n import tr
 from vwa.preparation.preparation_queue import PrepQueueStore
 from vwa.state import ui_state as recent_items
 from vwa.app import vwa_config
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 _LOG = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class QuickUxHub(QObject):
     shortcutsChanged = Signal()
     shortcutRecordingChanged = Signal()
 
-    def __init__(self, bridge, *, root: Path = ROOT):
+    def __init__(self, bridge, *, root: Path = DATA_ROOT):
         super().__init__(bridge)
         self._bridge = bridge
         self._root = Path(root).resolve()

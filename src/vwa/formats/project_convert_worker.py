@@ -22,7 +22,7 @@ import traceback
 from typing import Any
 
 
-from vwa.app.common import ROOT, file_hash
+from vwa.app.common import DATA_ROOT, ROOT, file_hash
 from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class, export_runtime
 from vwa.formats.project_convert_compat import (
     detect_tracks_language as _detect_language,
@@ -43,7 +43,7 @@ def _bootstrap_libresvip(*, protect_svp=False):
     runtime = export_runtime(ROOT)
     if runtime is None:
         raise FileNotFoundError('工程互转运行库缺失（dependencies/export/libresvip）。')
-    settings = ROOT / 'cache/export-app'
+    settings = DATA_ROOT / 'cache/export-app'
     settings.mkdir(parents=True, exist_ok=True)
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:

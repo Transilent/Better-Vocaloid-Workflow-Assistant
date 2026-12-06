@@ -21,7 +21,7 @@ from vwa.chorus import chorus_review_service as _review_svc
 from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter
 from vwa.chorus.chorus_speech import alignment_ready
 from vwa.chorus import chorus_viewmodel as _vm
-from vwa.app.common import ROOT
+from vwa.app.common import DATA_ROOT, ROOT
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.ui.quick_work import WorkerLane, prepared_import_identity
 
@@ -2596,7 +2596,7 @@ class QuickChorus(QObject):
             self._say('请选择有效的渲染版本。', error=True)
             return
         selection = (project.start, project.end) if whole else self._selection
-        handoff_root = ROOT / 'cache' / 'chorus-mixdown'
+        handoff_root = DATA_ROOT / 'cache' / 'chorus-mixdown'
         cache = self._cache_dir()
 
         def work(stop, send):
@@ -2635,7 +2635,7 @@ class QuickChorus(QObject):
 
     def _cache_dir(self):
         if self._scratch is None:
-            directory = ROOT / 'work'
+            directory = DATA_ROOT / 'work'
             directory.mkdir(parents=True, exist_ok=True)
             self._scratch = TemporaryDirectory(dir=directory, prefix='chorus-', ignore_cleanup_errors=True)
         return Path(self._scratch.name)
@@ -2775,7 +2775,7 @@ class QuickChorus(QObject):
             import numpy as np
             from vwa.chorus.chorus_audio import MonitorBuffer, render_monitor, render_score_guide
 
-            mix = render_monitor(project, variant, solo, ROOT / 'work', lambda: _check(stop),
+            mix = render_monitor(project, variant, solo, DATA_ROOT / 'work', lambda: _check(stop),
                                  lambda i, n, name: _meter(send, 'render', i, n, f'准备试听 · {name}'))
             if midi_guide_key is not None:
                 guide_pcm = render_score_guide(project, midi_guide_track)

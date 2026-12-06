@@ -14,7 +14,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from vwa.app.common import ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.formats.project_io import copy_project_data
@@ -115,7 +115,7 @@ class QuickTuning(QObject):
     referenceTransportChanged = Signal()
     gpuCurveRevisionChanged = Signal()
 
-    def __init__(self, parent, worker, *, root=ROOT):
+    def __init__(self, parent, worker, *, root=DATA_ROOT):
         super().__init__(parent)
         self._audio_focus = getattr(parent, 'audio_focus', None)
         if self._audio_focus is not None:
@@ -132,7 +132,7 @@ class QuickTuning(QObject):
         self.project = None
         self.job, self.artifact = '', None
         self.session, self.candidate = None, None
-        self._session_parent = ROOT / 'cache/tuning-sessions'
+        self._session_parent = self.root / 'cache/tuning-sessions'
         self._display_source = ''
         self._session_warning = ''
         self._portable_preferences_imported = False
@@ -511,7 +511,7 @@ class QuickTuning(QObject):
     def _draft_folder(self):
         key = self._display_source, self.job
         if self._draft_folder_cache[0] != key:
-            jobs = output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
+            jobs = output_directory() if self.root.resolve() in (ROOT.resolve(), DATA_ROOT.resolve()) else self.root / 'jobs'
             folder = song_directory(self._display_source, jobs, job=self.job) if self._display_source else jobs
             self._draft_folder_cache = key, folder
         return self._draft_folder_cache[1]
@@ -2026,7 +2026,7 @@ class QuickTuning(QObject):
 
         def work(stop, _send):
             legacy = None
-            if not job and sessions == ROOT / 'cache/tuning-sessions':
+            if not job and sessions == self.root / 'cache/tuning-sessions':
                 try:
                     legacy = validate_job_root(output_directory()) / 'tuning-sessions'
                 except (OSError, ValueError):

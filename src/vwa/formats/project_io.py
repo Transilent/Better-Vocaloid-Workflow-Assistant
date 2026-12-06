@@ -68,13 +68,13 @@ def validate_export_options(projects, audio):
 def library():
     import os
     import sys
-    from vwa.app.common import ROOT
+    from vwa.app.common import DATA_ROOT, ROOT
     from vwa.formats.conversion_registry import converter_class, export_runtime
 
     runtime = export_runtime(ROOT)
     if runtime is None:
         raise FileNotFoundError('找不到工程转换运行库，请在组件管理中检查安装。')
-    settings = ROOT / 'cache/export-app'
+    settings = DATA_ROOT / 'cache/export-app'
     settings.mkdir(parents=True, exist_ok=True)
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:

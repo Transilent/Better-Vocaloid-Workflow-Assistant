@@ -25,7 +25,7 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job, validate_job_root
+from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_component_path, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job, validate_job_root
 from vwa.state.project_state import read_preparation_status, save_preparation_status, update_project
 from vwa.app.common import direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
@@ -1030,8 +1030,8 @@ def separate(job, request):
                 report["chorus"] = copy.deepcopy(saved_p2["chorus"])
             print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
         else:
-            config["mdx_model"] = str(ROOT / config["chorus_model"])
-            config["mdx_metadata"] = str(ROOT / config["chorus_metadata"])
+            config["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
+            config["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
             print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
             report["chorus"] = _run_model(job, separate_mdx, job / "audio/vocals.wav", job / "audio", config,
                                           job, output_names=("lead.wav", "backing.wav"))
@@ -1374,7 +1374,7 @@ def _run(job, until):
                 raise FileNotFoundError(f"工具路径不存在：{config.get(key, key)}（可编辑 config.json 后重做任务）")
         if 'separation' in enabled and request.get("voice_mode") == "dual":
             for key in ("chorus_model", "chorus_metadata"):
-                if not config.get(key) or not (ROOT / config[key]).is_file():
+                if not config.get(key) or not resolve_component_path(config[key]).is_file():
                     raise FileNotFoundError(f"主唱/和声分离模型路径不存在：{config.get(key, key)}")
         for key, title, function in steps:
             if request.get("source_kind") == "local":
