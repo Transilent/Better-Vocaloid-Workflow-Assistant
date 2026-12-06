@@ -30,6 +30,7 @@ from vwa.ui import quick_results
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
 from vwa.ui.quick_audio_focus import AudioFocusCoordinator
+from vwa.ui.quick_piano_tone import PianoTonePreview
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
@@ -209,6 +210,7 @@ class QuickBridge(QObject):
         self._convert_return = 'processing'
         self.journal = journal_for()
         self.audio_focus = AudioFocusCoordinator(self)
+        self.piano_tone = PianoTonePreview()
         config = load_config(False)
         self.state = WorkspaceController(component_source_preferences(config),
                                          default_source=config.get('download_source', 'auto'))
@@ -2889,6 +2891,7 @@ class QuickBridge(QObject):
             return
         self._closed = True
         self.audio_focus.close()
+        self.piano_tone.stop()
         deadline = monotonic() + SHUTDOWN_TIMEOUT
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()

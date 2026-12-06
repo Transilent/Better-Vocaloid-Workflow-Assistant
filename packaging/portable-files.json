@@ -522,6 +522,10 @@
       "source": "src/vwa/ui/quick_icon_provider.py"
     },
     {
+      "file": "src/vwa/ui/quick_piano_tone.py",
+      "source": "src/vwa/ui/quick_piano_tone.py"
+    },
+    {
       "file": "src/vwa/app/operation_diagnostics.py",
       "source": "src/vwa/app/operation_diagnostics.py"
     },

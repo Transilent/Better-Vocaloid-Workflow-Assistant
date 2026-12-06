@@ -84,7 +84,8 @@ CoreTimelineCanvas {
     readonly property real selectionStart: numberOr(selection.start, Number.NaN)
     readonly property real selectionEnd: numberOr(selection.end, Number.NaN)
 
-    readonly property int pitchRowHeight: Math.round((compact ? 17 : 20) * scale)
+    property real verticalZoom: 1.0
+    readonly property int pitchRowHeight: Math.max(10, Math.round((compact ? 17 : 20) * scale * verticalZoom))
     readonly property real rulerHeight: Math.round(25 * scale)
     readonly property real laneRowHeight: Math.round((compact ? 37 : 43) * scale)
     readonly property real laneAreaHeight: multi ? laneTracks.length * laneRowHeight : 0
@@ -120,7 +121,16 @@ CoreTimelineCanvas {
     readonly property var hoveredBox: scoreMouse.containsMouse && !panGesture && !noteGesture && !pitchGesture
         ? noteBoxAt(scoreMouse.mouseX + plotLeft, scoreMouse.mouseY + plotTop) : null
     readonly property var hoveredNote: hoveredBox ? hoveredBox.note : null
-    readonly property string instructions: vwaTr("左右键选择相邻音符。中键拖动平移，滚轮缩放，Shift 滚轮横移。")
+    property int pressedKeyPitch: -1
+    property int hoveredKeyPitch: -1
+    property int lastAuditionPitch: -1
+    property var contextNote: null
+    property real contextTime: Number.NaN
+    property real dragMouseX: 0
+    property real dragMouseY: 0
+    readonly property int activePitch: pressedKeyPitch >= 0 ? pressedKeyPitch
+        : (noteGesture && ghostRequest ? ghostRequest.pitch : hoveredKeyPitch)
+    readonly property string instructions: vwaTr("左右键切换音符，Delete 删除，Ctrl+A 全选，右键拖空白平移，Alt+滚轮纵缩，Ctrl+滚轮横缩。")
 
     property real topRow: 63
     property bool centerOnSource: true
@@ -497,9 +507,19 @@ CoreTimelineCanvas {
         return null
     }
 
+    function resizeEdge(box, x) {
+        if (!box || box.note.timingReason || box.width < 9 * scale)
+            return ""
+        const hit = Math.min(box.width / 3, 9 * scale)
+        if (box.note.end <= visibleEnd && x >= box.x + box.width - hit)
+            return "resize"
+        if (box.note.start >= visibleStart && x <= box.x + hit)
+            return "resize_left"
+        return ""
+    }
+
     function resizeHit(box, x) {
-        return box && !box.note.timingReason && box.note.end <= visibleEnd
-            && box.width >= 9 * scale && x >= box.x + box.width - Math.min(box.width / 3, 9 * scale)
+        return resizeEdge(box, x).length > 0
     }
 
     function dragRequest(gesture, x, y, modifiers) {
@@ -512,6 +532,30 @@ CoreTimelineCanvas {
             ? clamp(note.pitch - Math.round((y - pressY) / pitchRowHeight), 0, 127) : note.pitch
         return {seconds: seconds, pitch: pitch, horizontal: horizontal}
     }
+
+    function pitchAtPlotY(y) {
+        return clamp(Math.floor(127 - (pitchOffset + y / Math.max(1, pitchRowHeight))), 0, 127)
+    }
+
+    function pitchFloatAtPlotY(y) {
+        return clamp(127.5 - (pitchOffset + y / Math.max(1, pitchRowHeight)), 0, 127)
+    }
+
+    function zoomPitch(factor, anchorY) {
+        const prev = pitchRowHeight
+        const nextZoom = clamp(verticalZoom * factor, 0.6, 2.6)
+        const nextHeight = Math.max(10, Math.round((compact ? 17 : 20) * scale * nextZoom))
+        if (nextHeight === prev)
+            return false
+        const relY = clamp((anchorY !== undefined ? anchorY : plotTop + plotHeight * 0.5) - plotTop, 0, plotHeight)
+        const anchorRow = pitchOffset + relY / Math.max(1, prev)
+        controller.deferInteractiveWork()
+        verticalZoom = nextZoom
+        topRow = clamp(anchorRow - relY / Math.max(1, nextHeight), 0, 128 - Math.min(128, plotHeight / nextHeight))
+        return true
+    }
+
+    onPitchZoomRequested: (delta, anchorY) => zoomPitch(delta > 0 ? 1.15 : 1 / 1.15, anchorY)
 
     function pitchNoteAt(x, y) {
         const exact = noteBoxAt(plotLeft + x, plotTop + y)
@@ -534,17 +578,15 @@ CoreTimelineCanvas {
         const gesture = pitchGesture
         if (!gesture)
             return
-        const note = gesture.note
-        const edge = Number(view.pitchEdgeSeconds || 0.018)
-        const seconds = clamp(timeForPlotX(x), note.start + edge, note.end - edge)
-        const range = Number(view.pitchMaxCents || 200)
-        const pitch = (yForPitch(note.pitch) + pitchRowHeight / 2 - (plotTop + y)) / pitchRowHeight * 100
-        const snap = view.snapEnabled && !(modifiers & Qt.AltModifier) ? 10 : 1
-        const sample = [seconds, clamp(Math.round(pitch / snap) * snap, -range, range)]
+        const seconds = clamp(timeForPlotX(x), origin, fullEnd)
+        const rawMidi = pitchFloatAtPlotY(y)
+        const snap = view.snapEnabled && !(modifiers & Qt.AltModifier) ? 0.1 : 0.01
+        const midiVal = Math.round(rawMidi / snap) * snap
+        const sample = [seconds, midiVal]
         const points = gesture.points
         const last = points.length ? points[points.length - 1] : null
         if (!force && last && Math.abs(xForTime(last[0]) - xForTime(seconds)) < 2 * scale
-                && Math.abs(last[1] - sample[1]) < 4)
+                && Math.abs(last[1] - sample[1]) < 0.04)
             return
         controller.deferInteractiveWork()
         if (points.length >= 2048)
@@ -611,8 +653,10 @@ CoreTimelineCanvas {
         const modifiers = event.modifiers
         if (noteTool && note.id && (modifiers === Qt.NoModifier || modifiers === Qt.ControlModifier)) {
             const next = note.pitch + direction * (modifiers === Qt.ControlModifier ? 12 : 1)
-            if (next >= 0 && next <= 127 && controller.editNoteGeometry(note.id, "move", note.start, next, false))
+            if (next >= 0 && next <= 127 && controller.editNoteGeometry(note.id, "move", note.start, next, false)) {
                 revealPitch(next, note.trackId, note.id)
+                controller.playPianoNote(next, true)
+            }
             return true
         }
         return movePitch(-direction)
@@ -714,8 +758,8 @@ CoreTimelineCanvas {
         }
     }
 
-    function viewportWheel(wheel, plotX) {
-        return trackWheel(wheel, plotLeft + plotX)
+    function viewportWheel(wheel, plotX, plotY) {
+        return trackWheel(wheel, plotLeft + plotX, plotY !== undefined ? plotTop + plotY : undefined)
     }
 
     function startRange(x, y, modifiers) {
@@ -743,20 +787,35 @@ CoreTimelineCanvas {
         return true
     }
 
-    function finishMarquee(x, y) {
+    function finishMarquee(x, y, modifiers) {
         const left = Math.min(x, pressX) + plotLeft
         const right = Math.max(x, pressX) + plotLeft
         const top = Math.min(y, pressY) + plotTop
         const bottom = Math.max(y, pressY) + plotTop
         const moved = right - left >= 3 * scale || bottom - top >= 3 * scale
+        const additive = !!(modifiers & Qt.ShiftModifier)
+        const toggle = !!(modifiers & Qt.ControlModifier)
         clearGesture()
         if (!moved) {
-            clearSelection()
+            if (!additive && !toggle)
+                clearSelection()
             return
         }
         const hits = noteRects.filter(box => box.x < right && box.x + box.width > left
             && box.y < bottom && box.y + box.height > top)
-        controller.selectNotes(hits.map(box => box.note.id))
+        const hitIds = hits.map(box => box.note.id)
+        let nextIds = hitIds
+        if (additive) {
+            nextIds = Array.from(new Set(selectedNotes.concat(hitIds)))
+        } else if (toggle) {
+            const nextSet = new Set(selectedNotes)
+            for (const id of hitIds) {
+                if (nextSet.has(id)) nextSet.delete(id)
+                else nextSet.add(id)
+            }
+            nextIds = Array.from(nextSet)
+        }
+        controller.selectNotes(nextIds)
         if (hits.length) {
             const note = hits[hits.length - 1].note
             revealPitch(note.pitch, note.trackId, note.id)
@@ -768,6 +827,7 @@ CoreTimelineCanvas {
         noteGesture = null
         noteGhost = null
         ghostRequest = null
+        lastAuditionPitch = -1
         if (pitchGesture) {
             pitchGesture = null
             scheduleInkPaint()
@@ -898,6 +958,7 @@ CoreTimelineCanvas {
     onFocusedNoteChanged: scheduleScorePaint(); onSelectedNoteSetChanged: scheduleScorePaint()
     onHoveredNoteChanged: scheduleScorePaint()
     onHoveredLaneNoteChanged: scheduleScorePaint(); onActiveFocusChanged: scheduleScorePaint()
+    onActivePitchChanged: scheduleScorePaint()
     onDarkChanged: scheduleScorePaint(); onWidthChanged: scheduleScorePaint(); onHeightChanged: scheduleScorePaint()
     Component.onCompleted: { updateCurveBuffer(); updateCurveRows(); schedulePitchSuggestion(); scheduleScorePaint() }
 
@@ -906,8 +967,22 @@ CoreTimelineCanvas {
         function onNoteLocated(pitch, track, identity) { timeline.revealPitch(pitch, track, identity) }
     }
 
-    Keys.onLeftPressed: event => event.accepted = !!gestureType || moveNoteCursor(-1)
-    Keys.onRightPressed: event => event.accepted = !!gestureType || moveNoteCursor(1)
+    Keys.onLeftPressed: event => {
+        if (gestureType) { event.accepted = true; return }
+        if ((event.modifiers & Qt.AltModifier) && noteTool && selectedNotes.length > 0) {
+            event.accepted = controller.nudgeSelectedNotes(-1)
+            return
+        }
+        event.accepted = moveNoteCursor(-1)
+    }
+    Keys.onRightPressed: event => {
+        if (gestureType) { event.accepted = true; return }
+        if ((event.modifiers & Qt.AltModifier) && noteTool && selectedNotes.length > 0) {
+            event.accepted = controller.nudgeSelectedNotes(1)
+            return
+        }
+        event.accepted = moveNoteCursor(1)
+    }
     Keys.onUpPressed: event => event.accepted = pitchKey(1, event)
     Keys.onDownPressed: event => event.accepted = pitchKey(-1, event)
     Keys.onPressed: function(event) {
@@ -915,13 +990,25 @@ CoreTimelineCanvas {
             if (event.key === Qt.Key_Escape)
                 clearGesture()
             event.accepted = true
+        } else if (event.key === Qt.Key_Escape) {
+            if (selectedNotes.length > 0 || selection.regionId || selectionEnd > selectionStart) {
+                clearSelection()
+                event.accepted = true
+            }
+        } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+            if (selectedNotes.length > 0) {
+                controller.deleteSelectedNotes()
+                event.accepted = true
+            } else if (selection.regionId) {
+                controller.removeSelectedRegion()
+                event.accepted = true
+            }
         } else if (event.key === Qt.Key_F2 && scoreEditable) {
             event.accepted = openLyric(focusedNote)
         } else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
             event.accepted = movePitch((event.key === Qt.Key_PageUp ? -1 : 1)
                 * Math.max(1, Math.floor(rowsInView) - 1))
-        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                   || event.key === Qt.Key_Space) {
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!focusedNote)
                 moveNoteCursor(1)
             if (focusedNote) {
@@ -1010,7 +1097,8 @@ CoreTimelineCanvas {
             reviewFlags: flagged, reviewGaps: gaps,
             regions: [multi ? 0 : regionRowCount, regionRowHeight, vwaTr("风格"),
                 (styleSpans[activeTrack] || []).length ? "" : vwaTr("还未应用片段")],
-            pitchLabel: qsTr("音高"), font: theme.uiFont
+            pitchLabel: qsTr("音高"), font: theme.uiFont,
+            activePitch: activePitch
         }
     }
 
@@ -1276,18 +1364,71 @@ CoreTimelineCanvas {
     }
 
     MouseArea {
+        id: tuningRulerMouse
+        objectName: "tuningRulerMouse"
+        x: timeline.plotLeft
+        y: 0
+        width: timeline.plotWidth
+        height: timeline.rulerHeight
+        acceptedButtons: Qt.LeftButton
+        hoverEnabled: true
+        enabled: timeline.hasSource
+        cursorShape: Qt.PointingHandCursor
+        ToolTip.visible: containsMouse
+        ToolTip.delay: 600
+        ToolTip.text: timeline.vwaTr("滚轮缩放时间；点击从此位置试听/停止参考音频")
+        onClicked: mouse => {
+            timeline.forceActiveFocus(Qt.MouseFocusReason)
+            timeline.controller.toggleReferenceTransport(timeline.timeForPlotX(mouse.x))
+        }
+        onWheel: function(wheel) {
+            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+            if (!dy) return
+            timeline.zoomAt(Math.pow(.82, dy / (wheel.pixelDelta.y ? 48 : 120)), timeline.timeForPlotX(wheel.x))
+            wheel.accepted = true
+        }
+    }
+
+    MouseArea {
+        id: tuningPianoGutter
+        objectName: "tuningPianoGutter"
         width: timeline.plotLeft
         y: timeline.plotTop
         height: timeline.plotHeight
-        acceptedButtons: Qt.NoButton
+        acceptedButtons: Qt.LeftButton
         hoverEnabled: true
         enabled: timeline.hasSource
-        ToolTip.visible: containsMouse
+        cursorShape: Qt.PointingHandCursor
+        ToolTip.visible: containsMouse && !pressed
         ToolTip.delay: 600
-        ToolTip.text: timeline.vwaTr("在键轨滚动查看其他音高")
+        ToolTip.text: timeline.vwaTr("点按或划过琴键试听标准音；滚轮滚动音域，Alt+滚轮缩放行高")
+        onPressed: function(mouse) {
+            timeline.forceActiveFocus(Qt.MouseFocusReason)
+            const p = timeline.pitchAtPlotY(mouse.y)
+            timeline.pressedKeyPitch = p
+            timeline.controller.playPianoNote(p, false)
+        }
+        onPositionChanged: function(mouse) {
+            const p = timeline.pitchAtPlotY(mouse.y)
+            if (pressed) {
+                if (p !== timeline.pressedKeyPitch) {
+                    timeline.pressedKeyPitch = p
+                    timeline.controller.playPianoNote(p, false)
+                }
+            } else {
+                timeline.hoveredKeyPitch = p
+            }
+        }
+        onReleased: timeline.pressedKeyPitch = -1
+        onCanceled: timeline.pressedKeyPitch = -1
+        onExited: { timeline.hoveredKeyPitch = -1; if (!pressed) timeline.pressedKeyPitch = -1 }
         onWheel: function(wheel) {
             const delta = wheel.pixelDelta.y || wheel.angleDelta.y
-            wheel.accepted = delta !== 0 && timeline.movePitch(delta > 0 ? -2 : 2)
+            if (!delta) return
+            if (wheel.modifiers & Qt.AltModifier)
+                wheel.accepted = timeline.zoomPitch(delta > 0 ? 1.15 : 1 / 1.15, timeline.plotTop + wheel.y)
+            else
+                wheel.accepted = timeline.movePitch(delta > 0 ? -2 : 2)
         }
     }
 
@@ -1298,7 +1439,7 @@ CoreTimelineCanvas {
         y: timeline.plotTop
         width: timeline.plotWidth
         height: timeline.plotHeight
-        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         preventStealing: true
         hoverEnabled: true
         enabled: timeline.hasSource && timeline.activeTrack.length > 0
@@ -1306,7 +1447,8 @@ CoreTimelineCanvas {
             : timeline.pitchTool ? (timeline.hoveredNote && timeline.hoveredNote.drawReason
                     ? Qt.ForbiddenCursor : Qt.CrossCursor)
             : timeline.noteGesture && timeline.noteGesture.action
-                ? (timeline.noteGesture.action === "resize" ? Qt.SizeHorCursor : Qt.ClosedHandCursor)
+                ? (timeline.noteGesture.action === "resize" || timeline.noteGesture.action === "resize_left"
+                    ? Qt.SizeHorCursor : Qt.ClosedHandCursor)
             : timeline.styleTool ? Qt.CrossCursor
             : timeline.noteTool && timeline.resizeHit(timeline.hoveredBox, mouseX + x) ? Qt.SizeHorCursor
             : timeline.noteTool && timeline.hoveredNote && (!timeline.hoveredNote.timingReason || !timeline.hoveredNote.pitchReason)
@@ -1314,6 +1456,7 @@ CoreTimelineCanvas {
         ToolTip.visible: !!timeline.hoveredNote && !pressed
         ToolTip.delay: 500
         ToolTip.text: timeline.hoveredNote ? timeline.noteDescription(timeline.hoveredNote) : ""
+        property bool rightPanned: false
         onPressed: function(mouse) {
             timeline.forceActiveFocus(Qt.MouseFocusReason)
             if (timeline.view.busy === true) {
@@ -1325,35 +1468,54 @@ CoreTimelineCanvas {
                 timeline.panGesture = timeline.beginPan(mouse.x, mouse.y)
                 return
             }
+            if (mouse.button === Qt.RightButton) {
+                timeline.pressX = mouse.x
+                timeline.pressY = mouse.y
+                rightPanned = false
+                const hitBox = timeline.noteBoxAt(mouse.x + x, mouse.y + y)
+                timeline.contextNote = hitBox ? hitBox.note : null
+                timeline.contextTime = timeline.snapTime(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
+                timeline.gestureType = "right_pan"
+                if (!hitBox)
+                    timeline.panGesture = timeline.beginPan(mouse.x, mouse.y)
+                return
+            }
             timeline.pressX = mouse.x
             timeline.pressY = mouse.y
+            timeline.dragMouseX = mouse.x
+            timeline.dragMouseY = mouse.y
             timeline.selectOnly = !!(mouse.modifiers & Qt.ShiftModifier)
             if (!timeline.selectOnly && timeline.pitchTool) {
                 timeline.gestureType = "pitch"
+                timeline.controller.deferInteractiveWork()
                 const note = timeline.pitchNoteAt(mouse.x, mouse.y)
-                if (note && !note.drawReason) {
-                    timeline.controller.deferInteractiveWork()
+                if (note && !note.drawReason)
                     timeline.selectNote(note)
-                    timeline.pitchGesture = {note: note, kind: timeline.pitchTool, points: []}
-                    timeline.pitchSample(mouse.x, mouse.y, mouse.modifiers, true)
-                }
+                timeline.pitchGesture = {note: note, kind: timeline.pitchTool, points: []}
+                timeline.pitchSample(mouse.x, mouse.y, mouse.modifiers, true)
                 return
             }
             const box = timeline.noteBoxAt(mouse.x + x, mouse.y + y)
-            if (!timeline.selectOnly && timeline.noteTool && box) {
+            if (timeline.noteTool && box) {
+                if (mouse.modifiers & Qt.ShiftModifier) {
+                    timeline.selectNoteWithModifiers(box.note, mouse.modifiers)
+                    return
+                }
                 if (mouse.modifiers & Qt.ControlModifier) {
                     timeline.gestureType = "toggle"
                     timeline.noteGesture = {note: box.note}
                     return
                 }
                 timeline.gestureType = "note"
-                const action = timeline.resizeHit(box, mouse.x + x) ? "resize"
-                    : box.note.timingReason && box.note.pitchReason ? "" : "move"
+                const edge = timeline.resizeEdge(box, mouse.x + x)
+                const action = edge ? edge
+                    : (box.note.timingReason && box.note.pitchReason ? "" : "move")
                 timeline.noteGesture = {note: box.note, action: action}
+                timeline.lastAuditionPitch = box.note.pitch
                 if (!timeline.selectedNoteSet.has(box.note.id)) timeline.selectNote(box.note)
                 return
             }
-            if (timeline.noteTool && !timeline.selectOnly) {
+            if (timeline.noteTool) {
                 timeline.gestureType = "marquee"
                 return
             }
@@ -1362,6 +1524,16 @@ CoreTimelineCanvas {
         onPositionChanged: function(mouse) {
             if (!pressed)
                 return
+            if (timeline.gestureType === "right_pan") {
+                if (!rightPanned && Math.hypot(mouse.x - timeline.pressX, mouse.y - timeline.pressY) >= 4 * timeline.scale) {
+                    rightPanned = true
+                    if (!timeline.panGesture)
+                        timeline.panGesture = timeline.beginPan(timeline.pressX, timeline.pressY)
+                }
+                if (rightPanned && timeline.panGesture)
+                    timeline.movePan(timeline.panGesture, mouse.x, mouse.y)
+                return
+            }
             if (timeline.panGesture) {
                 timeline.movePan(timeline.panGesture, mouse.x, mouse.y)
             } else if (timeline.gestureType === "marquee") {
@@ -1370,12 +1542,18 @@ CoreTimelineCanvas {
                 timeline.pitchSample(mouse.x, mouse.y, mouse.modifiers, false)
             } else if (timeline.noteGesture && timeline.noteGesture.action) {
                 const gesture = timeline.noteGesture
+                timeline.dragMouseX = mouse.x
+                timeline.dragMouseY = mouse.y
                 const request = timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers)
                 const last = timeline.ghostRequest
                 if (last && last.pitch === request.pitch && last.seconds === request.seconds
                         && last.horizontal === request.horizontal)
                     return
                 timeline.ghostRequest = request
+                if (gesture.action === "move" && request.pitch !== timeline.lastAuditionPitch) {
+                    timeline.lastAuditionPitch = request.pitch
+                    timeline.controller.playPianoNote(request.pitch, true)
+                }
                 timeline.noteGhost = request.horizontal || request.pitch !== gesture.note.pitch
                     ? timeline.controller.previewNoteGeometry(gesture.note.id, gesture.action,
                         request.seconds, request.pitch, request.horizontal) : null
@@ -1386,13 +1564,26 @@ CoreTimelineCanvas {
             const kind = timeline.gestureType
             if (!kind)
                 return
+            if (kind === "right_pan") {
+                const wasPan = rightPanned
+                rightPanned = false
+                if (wasPan && timeline.panGesture)
+                    timeline.movePan(timeline.panGesture, mouse.x, mouse.y)
+                timeline.clearGesture()
+                if (!wasPan) {
+                    if (timeline.contextNote && !timeline.selectedNoteSet.has(timeline.contextNote.id))
+                        timeline.selectNote(timeline.contextNote)
+                    tuningNoteContextMenu.popup(mouse.x, mouse.y)
+                }
+                return
+            }
             if (kind === "pan") {
                 timeline.movePan(timeline.panGesture, mouse.x, mouse.y)
                 timeline.clearGesture()
                 return
             }
             if (kind === "marquee") {
-                timeline.finishMarquee(mouse.x, mouse.y)
+                timeline.finishMarquee(mouse.x, mouse.y, mouse.modifiers)
                 return
             }
             if (kind === "toggle") {
@@ -1410,7 +1601,7 @@ CoreTimelineCanvas {
                     const times = gesture.points.map(point => point[0])
                     if (gesture.kind === "erase" || Math.max(...times) - Math.min(...times)
                             >= Number(timeline.view.pitchStrokeMinimum || .012))
-                        timeline.controller.editPitchStroke(gesture.note.id, gesture.kind, gesture.points)
+                        timeline.controller.brushPitchAbsolute(timeline.activeTrack, gesture.kind, gesture.points)
                 } else {
                     timeline.clearGesture()
                 }
@@ -1437,17 +1628,95 @@ CoreTimelineCanvas {
             if (box) timeline.selectNoteWithModifiers(box.note, modifiers)
             else timeline.clearSelection()
         }
-        onCanceled: timeline.clearGesture()
+        onCanceled: { rightPanned = false; timeline.clearGesture() }
         onDoubleClicked: function(mouse) {
             if (timeline.pitchTool || mouse.button !== Qt.LeftButton || mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
                 return
             const box = timeline.noteBoxAt(mouse.x + x, mouse.y + y)
-            if (box)
+            if (box) {
                 timeline.openLyric(box.note)
-            else
-                timeline.controller.setViewport(timeline.origin, timeline.fullSpan)
+            } else if (timeline.noteTool && timeline.scoreEditable && !timeline.view.busy) {
+                const start = timeline.snapTime(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
+                const bpmVal = Number(timeline.view.bpm || 120)
+                const div = Number(timeline.view.beatDivision || 8)
+                const dur = timeline.view.snapEnabled && bpmVal > 0 && div > 0
+                    ? Math.max(0.12, Math.min(1.0, (60 / bpmVal) * (4 / div)))
+                    : 0.25
+                const pitch = timeline.pitchAtPlotY(mouse.y)
+                timeline.controller.insertNoteAt(start, start + dur, pitch)
+            }
         }
-        onWheel: wheel => wheel.accepted = pressed || !!timeline.lyricNote || timeline.viewportWheel(wheel, wheel.x)
+        onWheel: wheel => wheel.accepted = pressed || !!timeline.lyricNote || timeline.viewportWheel(wheel, wheel.x, wheel.y)
+
+        UiMenu {
+            id: tuningNoteContextMenu
+            objectName: "tuningNoteContextMenu"
+            theme: timeline.theme
+            MenuItem {
+                text: timeline.vwaTr("修改歌词 (F2)")
+                visible: !!timeline.contextNote && timeline.scoreEditable
+                enabled: !!timeline.contextNote && !timeline.contextNote.lyricReason
+                onTriggered: if (timeline.contextNote) timeline.openLyric(timeline.contextNote)
+            }
+            MenuItem {
+                text: timeline.vwaTr("在此处拆分音符 (S)")
+                visible: !!timeline.contextNote && timeline.scoreEditable
+                enabled: !!timeline.contextNote && !timeline.view.busy
+                onTriggered: if (timeline.contextNote) timeline.controller.splitNoteAt(timeline.contextNote.id, timeline.contextTime)
+            }
+            MenuItem {
+                text: timeline.vwaTr("合并所选音符 (M)")
+                visible: timeline.selectedNotes.length >= 2 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.mergeSelectedNotes()
+            }
+            MenuItem {
+                text: timeline.vwaTr("升高八度 (Ctrl+↑)")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.transposeSelectedNotes(12)
+            }
+            MenuItem {
+                text: timeline.vwaTr("降低八度 (Ctrl+↓)")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.transposeSelectedNotes(-12)
+            }
+            MenuItem {
+                text: timeline.vwaTr("恢复原始音高曲线")
+                visible: timeline.selectedNotes.length > 0
+                enabled: !timeline.view.busy && Number(timeline.controller.editStatus.pitchStrokeCount || 0) > 0
+                onTriggered: timeline.controller.restoreSelectedNotesCurve()
+            }
+            MenuItem {
+                text: timeline.vwaTr("删除所选音符 (Del)")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.deleteSelectedNotes()
+            }
+            MenuItem {
+                text: timeline.vwaTr("在此处新建音符")
+                visible: !timeline.contextNote && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: {
+                    const start = isFinite(timeline.contextTime) ? timeline.contextTime : timeline.visibleStart
+                    const pitch = timeline.pitchAtPlotY(timeline.pressY)
+                    timeline.controller.insertNoteAt(start, start + 0.25, pitch)
+                }
+            }
+            MenuItem {
+                text: timeline.vwaTr("全选本轨音符 (Ctrl+A)")
+                visible: !timeline.contextNote
+                enabled: timeline.hasSource
+                onTriggered: timeline.controller.selectAllNotes()
+            }
+            MenuItem {
+                text: timeline.vwaTr("适配全曲视野 (Ctrl+0)")
+                visible: !timeline.contextNote
+                enabled: timeline.hasSource
+                onTriggered: timeline.controller.setViewport(timeline.origin, timeline.fullSpan)
+            }
+        }
     }
 
     function pitchLayer(rows, color, width, dash, halo) {
@@ -1515,8 +1784,7 @@ CoreTimelineCanvas {
                 const project = i => {
                     const point = gesture.points[i]
                     return Qt.point(timeline.xForTime(point[0]) - timeline.plotLeft,
-                        timeline.yForPitch(gesture.note.pitch + point[1] / 100)
-                        - timeline.plotTop + timeline.pitchRowHeight / 2)
+                        timeline.yForPitch(point[1]) - timeline.plotTop + timeline.pitchRowHeight / 2)
                 }
                 timeline.paintPitchCurve(ctx, gesture.points.length, project,
                     timeline.dark ? "#103333" : "#f5fffc", 4.6 * timeline.scale, [])
@@ -1531,10 +1799,8 @@ CoreTimelineCanvas {
                 }
                 const left = timeline.xForTime(first) - timeline.plotLeft
                 const right = timeline.xForTime(last) - timeline.plotLeft
-                ctx.fillStyle = Qt.rgba(0.96, 0.43, 0.55, 0.33)
-                const row = timeline.yForPitch(gesture.note.pitch) - timeline.plotTop
-                ctx.fillRect(left, row - 2 * timeline.pitchRowHeight,
-                    Math.max(2, right - left), 5 * timeline.pitchRowHeight)
+                ctx.fillStyle = Qt.rgba(0.96, 0.43, 0.55, 0.24)
+                ctx.fillRect(left, 0, Math.max(2, right - left), height)
             }
         }
     }
@@ -1555,6 +1821,62 @@ CoreTimelineCanvas {
                     timeline.theme.accent.a * .78)
                 border.color: timeline.theme.text
             }
+        }
+    }
+
+    Rectangle {
+        id: tuningDragHud
+        objectName: "tuningDragHud"
+        visible: !!timeline.noteGesture && !!timeline.ghostRequest && !(timeline.noteGhost && timeline.noteGhost.reason)
+        readonly property var primaryGhost: (timeline.noteGhost && timeline.noteGhost.notes && timeline.noteGhost.notes.length)
+            ? timeline.noteGhost.notes[0] : null
+        x: timeline.clamp(timeline.plotLeft + timeline.dragMouseX + 12, timeline.plotLeft + 6, timeline.plotRight - width - 6)
+        y: timeline.clamp(timeline.plotTop + timeline.dragMouseY - height - 10, timeline.plotTop + 4, timeline.plotBottom - height - 4)
+        z: 4
+        radius: Math.round(5 * timeline.scale)
+        color: timeline.theme.surface
+        border.color: timeline.theme.accent
+        implicitWidth: dragHudText.implicitWidth + Math.round(14 * timeline.scale)
+        implicitHeight: dragHudText.implicitHeight + Math.round(6 * timeline.scale)
+        Text {
+            id: dragHudText
+            anchors.centerIn: parent
+            color: timeline.theme.text
+            font.pixelSize: Math.max(11, Math.round(11 * timeline.scale))
+            font.weight: Font.DemiBold
+            font.features: ({"tnum": 1})
+            text: {
+                if (!timeline.noteGesture || !timeline.ghostRequest) return ""
+                const orig = timeline.noteGesture.note
+                const req = timeline.ghostRequest
+                const semi = req.pitch - orig.pitch
+                const g = tuningDragHud.primaryGhost
+                const dur = g ? Math.max(0, g.end - g.start) : Math.max(0, orig.end - orig.start)
+                let label = timeline.pitchName(req.pitch)
+                if (semi !== 0) label += " (" + (semi > 0 ? "+" : "") + semi + ")"
+                label += " · " + dur.toFixed(2) + "s"
+                return label
+            }
+        }
+    }
+
+    Item {
+        id: tuningReferencePlayhead
+        objectName: "tuningReferencePlayhead"
+        visible: timeline.controller.referencePlaying && isFinite(timeline.controller.referencePlayhead)
+            && px >= timeline.plotLeft && px <= timeline.plotRight
+        readonly property real px: isFinite(timeline.controller.referencePlayhead)
+            ? Math.round(timeline.xForTime(timeline.controller.referencePlayhead)) : -10
+        x: px
+        y: 0
+        width: 1
+        height: timeline.height
+        z: 4
+        Rectangle { anchors.fill: parent; color: timeline.theme.accent }
+        Rectangle {
+            x: -Math.floor(width / 2); y: 0
+            width: Math.round(7 * timeline.scale); height: Math.round(5 * timeline.scale)
+            radius: 2; color: timeline.theme.accent
         }
     }
 

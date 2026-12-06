@@ -42,6 +42,7 @@ qt6_tests = (
     'test_startup_storage_perf_regressions.py',
     'test_wave4_1_fluency_isolation.py',
     'test_wave4_2_gpu_and_worker.py',
+    'test_wave4_3_piano_roll_ux.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.

@@ -587,11 +587,23 @@ Rectangle {
                                 enabled: !!page.editStatus.canRedoRegions && !page.view.busy
                                 onClicked: page.controller.redoRegions()
                             }
+                            Tool {
+                                objectName: "tuningReferenceTransportButton"
+                                visible: page.hasProject && page.controller.referenceTransportAvailable
+                                leftPadding: 6; rightPadding: 6
+                                glyph: page.controller.referencePlaying ? "pause" : "play"
+                                text: page.controller.referencePlaying ? page.t("停止试听") : page.t("试听参考")
+                                helpText: page.t("播放或停止参考干声 / 原曲 (Space)")
+                                selected: page.controller.referencePlaying
+                                enabled: !page.view.busy
+                                onClicked: page.controller.toggleReferenceTransport(-1)
+                            }
                             Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_out"; text: page.t("缩小视野"); enabled: page.hasProject; onClicked: page.zoom(1.25) }
                             Tool { leftPadding: 6; rightPadding: 6; glyph: "zoom_in"; text: page.t("放大视野"); enabled: page.hasProject; onClicked: page.zoom(.8) }
                             Tool {
                                 leftPadding: 6; rightPadding: 6
                                 glyph: "expand"; text: page.t("适配全曲"); enabled: page.hasProject
+                                helpText: page.t("适配全曲视野 (Ctrl+0)")
                                 onClicked: page.controller.setViewport(roll.origin, roll.fullSpan)
                             }
                             Tool { leftPadding: 7; rightPadding: 7; objectName: "tuningNoteTool"; text: page.t("指针"); helpText: page.withKey("指针（点选/拖拽音符与改词）", "tuning_select", ["V"]); selected: page.view.noteTool; enabled: page.hasProject && !page.view.busy; onClicked: page.tool("note") }
@@ -849,6 +861,20 @@ Rectangle {
                                 expressionLane.samples = []
                             }
                             onCanceled: { expressionLane.samples = [] }
+                            onWheel: wheel => wheel.accepted = pressed || roll.viewportWheel(wheel, wheel.x)
+                        }
+                        WheelHandler {
+                            enabled: expressionLane.visible && !(page.canDrawExpression && !page.view.busy
+                                && ["draw", "erase"].includes(page.laneTool))
+                            onWheel: event => event.accepted = roll.viewportWheel(event, point.position.x - roll.plotLeft)
+                        }
+                        Rectangle {
+                            visible: page.controller.referencePlaying && isFinite(page.controller.referencePlayhead)
+                                && x >= roll.plotLeft && x <= roll.plotRight
+                            x: isFinite(page.controller.referencePlayhead) ? Math.round(roll.xForTime(page.controller.referencePlayhead)) : 0
+                            width: 1
+                            height: parent.height
+                            color: page.theme.accent
                         }
                     }
                 }
@@ -878,8 +904,74 @@ Rectangle {
                     width: inspector.availableWidth
                     spacing: 4
                     Section {
+                        id: multiNoteSection
+                        objectName: "tuningMultiNoteInspector"
+                        readonly property var summary: roll.selectedNotes.length > 1 ? page.controller.selectedNoteSummary() : ({count: 0})
+                        visible: roll.selectedNotes.length > 1
+                        title: page.t("已选 {0} 个音符").replace("{0}", roll.selectedNotes.length)
+                        Button {
+                            Layout.fillWidth: true
+                            quiet: true; leadingGlyph: "arrow_left"
+                            text: page.t("返回整体调音")
+                            onClicked: roll.clearSelection(true)
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            font.features: ({"tnum": 1})
+                            visible: Number(multiNoteSection.summary.count || 0) > 0
+                            text: {
+                                const s = multiNoteSection.summary
+                                if (!s || !s.count) return ""
+                                const lo = roll.pitchName(Number(s.minPitch || 60))
+                                const hi = roll.pitchName(Number(s.maxPitch || 60))
+                                return page.t("音域") + " " + (lo === hi ? lo : lo + "–" + hi)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            Repeater {
+                                model: [
+                                    {step: -12, label: "-8度"}, {step: -1, label: "-1"},
+                                    {step: 1, label: "+1"}, {step: 12, label: "+8度"}
+                                ]
+                                delegate: Tool {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    enabled: !page.view.busy && roll.scoreEditable
+                                    text: page.t(modelData.label)
+                                    onClicked: page.controller.transposeSelectedNotes(modelData.step)
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            Button {
+                                objectName: "tuningMergeSelectedNotes"
+                                Layout.fillWidth: true
+                                quiet: true
+                                enabled: !page.view.busy && !!multiNoteSection.summary.canMerge
+                                text: page.t("合并")
+                                helpText: page.t("合并同片段内连续选中的相邻音符 (M)")
+                                onClicked: page.controller.mergeSelectedNotes()
+                            }
+                            Tool {
+                                glyph: "refresh"
+                                enabled: !page.view.busy && !!multiNoteSection.summary.hasCurve
+                                text: page.t("恢复所选音符原始曲线")
+                                onClicked: page.controller.restoreSelectedNotesCurve()
+                            }
+                            Tool {
+                                objectName: "tuningDeleteSelectedNotes"
+                                glyph: "trash"
+                                enabled: !page.view.busy && !!multiNoteSection.summary.canDelete
+                                text: page.t("删除所选音符 (Del)")
+                                onClicked: page.controller.deleteSelectedNotes()
+                            }
+                        }
+                    }
+                    Section {
                         objectName: "tuningNoteInspector"
-                        visible: !!page.note.id
+                        visible: !!page.note.id && roll.selectedNotes.length <= 1
                         title: page.t("音符属性")
                         Button {
                             objectName: "tuningNoteBackToStyle"
@@ -891,7 +983,8 @@ Rectangle {
                         Caption {
                             Layout.fillWidth: true
                             font.features: ({"tnum": 1})
-                            text: page.t("音高") + " " + page.note.pitch + " · " + Number(page.note.start).toFixed(2) + "–" + Number(page.note.end).toFixed(2) + " s"
+                            text: roll.pitchName(Number(page.note.pitch || 60)) + " (" + page.note.pitch + ") · "
+                                + Number(page.note.start).toFixed(2) + "–" + Number(page.note.end).toFixed(2) + " s"
                         }
                         Field {
                             objectName: "tuningInspectorLyric"
@@ -931,12 +1024,30 @@ Rectangle {
                                 onMoved: if (entry.key) page.controller.editNoteDetail(page.note.id, entry.key, value)
                             }
                         }
-                        Button {
-                            Layout.fillWidth: true
-                            leadingGlyph: "refresh"
-                            enabled: !page.view.busy && !page.note.drawReason && Number(page.editStatus.pitchStrokeCount) > 0
-                            text: page.t("恢复此音符原始曲线")
-                            onClicked: page.controller.restoreNoteCurve(page.note.id)
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            Button {
+                                Layout.fillWidth: true
+                                leadingGlyph: "refresh"
+                                enabled: !page.view.busy && !page.note.drawReason && Number(page.editStatus.pitchStrokeCount) > 0
+                                text: page.t("恢复曲线")
+                                helpText: page.t("恢复此音符原始音高曲线")
+                                onClicked: page.controller.restoreNoteCurve(page.note.id)
+                            }
+                            Tool {
+                                objectName: "tuningSplitSingleNote"
+                                enabled: !page.view.busy && roll.scoreEditable
+                                text: page.t("拆分")
+                                helpText: page.t("从中点拆分此音符 (S)")
+                                onClicked: page.controller.splitNoteAt(page.note.id, -1)
+                            }
+                            Tool {
+                                objectName: "tuningDeleteSingleNote"
+                                glyph: "trash"
+                                enabled: !page.view.busy && roll.scoreEditable
+                                text: page.t("删除音符 (Del)")
+                                onClicked: page.controller.deleteSelectedNotes()
+                            }
                         }
                     }
                     Section {
@@ -1548,15 +1659,56 @@ Rectangle {
     }
 
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
-    Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: roll.activeFocus; onActivated: page.tool("note") }
-    Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: roll.activeFocus; onActivated: page.tool("draw") }
-    Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: roll.activeFocus; onActivated: page.tool("erase") }
+    readonly property bool shortcutReady: page.visible && page.tab === 0 && !page.textFocus
+        && !lyrics.opened && !draftDialog.opened && !(keyboard && keyboard.shortcutRecording)
+    Shortcut { sequences: page.shortcut("tuning_select", ["V", "1"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("note") }
+    Shortcut { sequences: page.shortcut("tuning_draw", ["B", "2"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("draw") }
+    Shortcut { sequences: page.shortcut("tuning_erase", ["E", "3"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.tool("erase") }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canUndoRegions; onActivated: page.controller.undoRegions() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.visible && !page.textFocus && page.editStatus.canRedoRegions; onActivated: page.controller.redoRegions() }
     Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
     Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
-    Shortcut { sequences: page.shortcut("tuning_delete", ["Delete"]); enabled: roll.activeFocus && !!page.selection.regionId; onActivated: page.controller.removeSelectedRegion() }
-    Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: roll.activeFocus; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
+    Shortcut {
+        sequences: page.shortcut("tuning_delete", ["Delete", "Backspace"])
+        enabled: page.shortcutReady && (roll.selectedNotes.length > 0 || !!page.selection.regionId)
+        onActivated: {
+            if (roll.selectedNotes.length > 0)
+                page.controller.deleteSelectedNotes()
+            else if (page.selection.regionId)
+                page.controller.removeSelectedRegion()
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+A"
+        enabled: page.shortcutReady && page.hasProject
+        onActivated: page.controller.selectAllNotes()
+    }
+    Shortcut {
+        sequence: "Ctrl+0"
+        enabled: page.shortcutReady && page.hasProject
+        onActivated: page.controller.setViewport(roll.origin, roll.fullSpan)
+    }
+    Shortcut {
+        sequence: "S"
+        enabled: page.shortcutReady && roll.scoreEditable && roll.selectedNotes.length === 1 && !page.view.busy
+        onActivated: page.controller.splitNoteAt(roll.selectedNotes[0], -1)
+    }
+    Shortcut {
+        sequence: "M"
+        enabled: page.shortcutReady && roll.scoreEditable && roll.selectedNotes.length >= 2 && !page.view.busy
+        onActivated: page.controller.mergeSelectedNotes()
+    }
+    Shortcut {
+        sequence: "Space"
+        enabled: page.shortcutReady && page.hasProject && !page.view.busy
+        onActivated: page.controller.toggleReferenceTransport(-1)
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: page.shortcutReady && !page.searchOpen && (roll.selectedNotes.length > 0 || !!page.selection.regionId || roll.selectionEnd > roll.selectionStart)
+        onActivated: roll.clearSelection()
+    }
+    Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     FileDialog {
         id: projectPicker
         objectName: "tuningProjectDialog"

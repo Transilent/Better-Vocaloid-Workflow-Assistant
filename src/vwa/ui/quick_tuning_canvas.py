@@ -239,6 +239,9 @@ class TuningScorePaintItem(QQuickItem):
         labels = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
         plain, bold = _font(family, 12), _font(family, 12, True)
         plain_metrics = _metrics_for(plain)
+        active_pitch = scene.get('activePitch', -1)
+        if active_pitch is None:
+            active_pitch = -1
         painter.save()
         painter.setClipRect(QRectF(0, top, right, bottom - top))
         for pitch in range(127 - int(offset), -1, -1):
@@ -252,11 +255,15 @@ class TuningScorePaintItem(QQuickItem):
             painter.fillRect(QRectF(0, y, left, row_height), colors['pianoWhite'])
             if sharp:
                 painter.fillRect(QRectF(0, y + 1, round(left * .81), max(0, row_height - 2)), colors['pianoBlack'])
+            if pitch == active_pitch:
+                painter.fillRect(QRectF(left, y, right - left, row_height), _color(colors['accent'], .16))
+                painter.fillRect(QRectF(0, y, left, row_height), _color(colors['accent'], .36))
             painter.fillRect(QRectF(0, round(y), right, 1), colors['gridSub' if name else 'gridBar'])
             baseline = y + row_height / 2
-            if left >= 24 and top + 7 <= baseline <= bottom - 7 and (not name or row_height >= 16):
+            if left >= 24 and top + 7 <= baseline <= bottom - 7 and (not name or row_height >= 16 or pitch == active_pitch):
                 painter.setFont(plain if name else bold)
-                self._text(painter, colors['text'], f'{labels[name]}{pitch // 12 - 1}', 7, baseline)
+                self._text(painter, colors['accent'] if pitch == active_pitch else colors['text'],
+                           f'{labels[name]}{pitch // 12 - 1}', 7, baseline)
         painter.fillRect(QRectF(left - 1, top, 1, bottom - top), colors['gridBeat'])
         painter.restore()
 

@@ -39,6 +39,7 @@ Item {
     property bool transportEnabled: true
     signal timeViewportRequested(real start, real span)
     signal pitchScrollRequested(real delta)
+    signal pitchZoomRequested(real delta, real anchorY)
     signal undoRequested()
     signal redoRequested()
     signal findRequested()
@@ -84,12 +85,14 @@ Item {
         requestViewport(first - delta * span / timeWidth, span)
     }
 
-    function trackWheel(event, pixel) {
+    function trackWheel(event, pixel, anchorY) {
         const dy = event.pixelDelta.y || event.angleDelta.y
         const dx = event.pixelDelta.x || event.angleDelta.x
         if (!dx && !dy)
             return false
-        if ((event.modifiers & Qt.ControlModifier) && dy)
+        if ((event.modifiers & Qt.AltModifier) && dy)
+            pitchZoomRequested(dy > 0 ? 1 : -1, anchorY !== undefined ? anchorY : (event.y || 0))
+        else if ((event.modifiers & Qt.ControlModifier) && dy)
             zoomTime(Math.pow(.82, dy / (event.pixelDelta.y ? 48 : 120)), timeAt(pixel))
         else if ((event.modifiers & Qt.ShiftModifier) || Math.abs(dx) > Math.abs(dy))
             dragTimeViewport(timeStart, (Math.abs(dx) > Math.abs(dy) ? dx : dy)
@@ -334,7 +337,7 @@ Item {
 
     WheelHandler {
         enabled: timeline.interactionEnabled
-        onWheel: event => event.accepted = timeline.trackWheel(event, point.position.x)
+        onWheel: event => event.accepted = timeline.trackWheel(event, point.position.x, point.position.y)
     }
     DragHandler {
         enabled: timeline.interactionEnabled

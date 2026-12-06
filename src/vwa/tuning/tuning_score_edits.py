@@ -843,6 +843,10 @@ class ScoreEdits:
             return {'onset': start, 'pitch': pitch}
         if action == 'resize':
             return {'duration': max(target.minimum_duration, min(target.maximum, position) - start)}
+        if action == 'resize_left':
+            end = start + duration
+            new_start = max(target.minimum, min(end - target.minimum_duration, position))
+            return {'onset': new_start, 'duration': end - new_start}
         raise ValueError('未知音符操作。')
 
     def geometry(self, identity, patch, changes):

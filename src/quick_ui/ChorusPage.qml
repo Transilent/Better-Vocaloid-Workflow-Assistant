@@ -133,6 +133,41 @@ Rectangle {
     }
     Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
     Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
+    Shortcut {
+        sequence: "Ctrl+A"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.take.role === "vocal"
+        onActivated: pitch.selectAllVocalNotes()
+    }
+    Shortcut {
+        sequence: "Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(100)
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-100)
+    }
+    Shortcut {
+        sequence: "Ctrl+Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(1200)
+    }
+    Shortcut {
+        sequence: "Ctrl+Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-1200)
+    }
+    Shortcut {
+        sequence: "Alt+Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(10)
+    }
+    Shortcut {
+        sequence: "Alt+Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-10)
+    }
 
     ColumnLayout {
         anchors.fill: parent

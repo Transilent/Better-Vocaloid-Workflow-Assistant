@@ -112,6 +112,7 @@ class QuickTuning(QObject):
     reviewChanged = Signal()
     reviewFocusChanged = Signal()
     reviewAudioChanged = Signal()
+    referenceTransportChanged = Signal()
     gpuCurveRevisionChanged = Signal()
 
     def __init__(self, parent, worker, *, root=ROOT):
@@ -119,6 +120,14 @@ class QuickTuning(QObject):
         self._audio_focus = getattr(parent, 'audio_focus', None)
         if self._audio_focus is not None:
             self._audio_focus.register('tuning_review', self.stopReviewAudio)
+        self._piano_tone = getattr(parent, 'piano_tone', None)
+        if self._piano_tone is None:
+            from vwa.ui.quick_piano_tone import PianoTonePreview
+            self._piano_tone = PianoTonePreview()
+        self._transport_start = 0.0
+        self._transport_wall = 0.0
+        self._transport_end = 0.0
+        self._transport_active = False
         self.worker, self.root = worker, Path(root)
         self.project = None
         self.job, self.artifact = '', None
@@ -216,7 +225,7 @@ class QuickTuning(QObject):
         self._curve_worker = WorkerLane(self, 'tuning-curves', needs_scipy=True)
         self._review_audio_worker = WorkerLane(self, 'tuning-review-audio', needs_scipy=True)
         self._review_audio_timer = QTimer(self)
-        self._review_audio_timer.setInterval(80)
+        self._review_audio_timer.setInterval(45)
         self._review_audio_timer.timeout.connect(self._poll_review_audio)
         self._curve_timer = QTimer(self); self._curve_timer.setSingleShot(True); self._curve_timer.setInterval(120); self._curve_timer.timeout.connect(self._render_studio_curves)
         self._viewport_settle = QTimer(self); self._viewport_settle.setSingleShot(True); self._viewport_settle.setInterval(120); self._viewport_settle.timeout.connect(self._settle_viewport)
@@ -1046,11 +1055,32 @@ class QuickTuning(QObject):
         self.regionsChanged.emit()
         self._dirty_draft()
 
+    @Slot(int, bool)
+    def playPianoNote(self, midi, soft=False):
+        if self._review_preview.playing or self._transport_active:
+            self.stopReviewAudio()
+        self._piano_tone.play(midi, soft=bool(soft))
+
+    @Slot()
+    def stopPianoNote(self):
+        self._piano_tone.stop()
+
     @Slot(str)
     def restoreNoteCurve(self, identity):
         if self.project and not self._editing_blocked:
             strokes = [row for row in self.project.pitch_strokes if row['note_id'] != identity]
             self._commit_pitch(strokes, '已恢复此音符的原始曲线。')
+
+    @Slot(result=bool)
+    def restoreSelectedNotesCurve(self):
+        if not self.project or self._editing_blocked or not self._selected_notes:
+            return False
+        selected = set(self._selected_notes)
+        strokes = [row for row in self.project.pitch_strokes if row['note_id'] not in selected]
+        if len(strokes) == len(self.project.pitch_strokes):
+            return False
+        self._commit_pitch(strokes, '已恢复所选音符的原始曲线。')
+        return True
 
     @Property(bool, notify=externalChangeChanged)
     def externalChange(self):
@@ -2678,6 +2708,56 @@ class QuickTuning(QObject):
             '已保存手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。')
 
     @Slot(str, str, 'QVariantList', result=bool)
+    def brushPitchAbsolute(self, track, kind, samples):
+        """Apply a continuous piano-roll pitch stroke across one or more notes in one undo step."""
+        if self._editing_blocked or not track or track != self._active or not samples:
+            return False
+        self.deferInteractiveWork()
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._pitch_block():
+                raise ValueError(reason)
+            project = self.project
+            visible = sorted((n for n in self._notes if n['trackId'] == track), key=lambda r: r['start'])
+            if not visible:
+                return False
+            pts = sorted(((float(p[0]), float(p[1])) for p in samples if p and len(p) >= 2), key=lambda p: p[0])
+            if not pts:
+                return False
+            lo_t, hi_t = pts[0][0], pts[-1][0]
+            strokes = project.pitch_strokes
+            changed = False
+            for note in visible:
+                if note.get('drawReason') or note['end'] <= lo_t or note['start'] >= hi_t:
+                    continue
+                edge = EDGE_SECONDS
+                n_lo, n_hi = note['start'] + edge, note['end'] - edge
+                if n_hi <= n_lo:
+                    continue
+                if kind == 'erase':
+                    seg = [[max(n_lo, min(n_hi, lo_t)), 0.0], [max(n_lo, min(n_hi, hi_t)), 0.0]]
+                else:
+                    seg = []
+                    for t_val, midi_val in pts:
+                        if note['start'] <= t_val <= note['end']:
+                            ct = max(n_lo, min(n_hi, t_val))
+                            cents = max(-MAX_CENTS, min(MAX_CENTS, (midi_val - float(note['pitch'])) * 100.0))
+                            seg.append([ct, cents])
+                    if len(seg) < 2 or seg[-1][0] - seg[0][0] < MIN_STROKE_SECONDS:
+                        continue
+                strokes = project.pitch_layer.gesture(
+                    strokes, project.note_patches, note['id'], kind, seg, normalize=None)
+                changed = True
+            if not changed:
+                return False
+            notice = '已保存跨音符手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。'
+            self._commit_pitch(strokes, notice)
+            return True
+        except (ValueError, ArithmeticError) as error:
+            self._error(error)
+            return False
+
+    @Slot(str, str, 'QVariantList', result=bool)
     def brushPitch(self, track, kind, samples):
         if self._editing_blocked or not track or track != self._active:
             return False
@@ -3281,16 +3361,24 @@ class QuickTuning(QObject):
 
     def _poll_review_audio(self):
         if not self._review_preview.playing:
+            was_transport = self._transport_active
+            self._transport_active = False
             if self._audio_focus is not None:
                 self._audio_focus.release('tuning_review')
             self._review_audio_timer.stop()
             self._review_audio_request = None
             self.reviewAudioChanged.emit()
+            if was_transport:
+                self.referenceTransportChanged.emit()
+        elif self._transport_active:
+            self.referenceTransportChanged.emit()
 
     @Slot()
     def stopReviewAudio(self):
         had_request = bool(self._review_audio_request)
+        was_transport = self._transport_active
         self._review_audio_request = None
+        self._transport_active = False
         self._review_audio_worker.cancel()
         self._review_audio_timer.stop()
         self._review_preview.stop()
@@ -3300,6 +3388,100 @@ class QuickTuning(QObject):
                 self._audio_focus.release('tuning_review')
         if had_request:
             self.reviewAudioChanged.emit()
+        if was_transport:
+            self.referenceTransportChanged.emit()
+
+    def _reference_transport_audio(self):
+        if self._studio_reference and Path(self._studio_reference).is_file():
+            return Path(self._studio_reference)
+        ref_sources = (self._prepared_reference or {}).get('sources') or {}
+        for voice in ('lead', 'vocals', 'backing'):
+            cand = ref_sources.get(voice)
+            if cand and Path(cand).is_file():
+                return Path(cand)
+        for voice in ('lead', 'vocals', 'backing'):
+            entry = self._review_sources.get(voice, {})
+            for mode in (self._review_audio_mode, 'dry', 'mix'):
+                cand = entry.get(mode)
+                if cand and Path(cand).is_file():
+                    return Path(cand)
+        return None
+
+    @Property(bool, notify=referenceTransportChanged)
+    def referencePlaying(self):
+        return bool(self._transport_active and self._review_preview.playing)
+
+    @Property(float, notify=referenceTransportChanged)
+    def referencePlayhead(self):
+        if not self._transport_active or not self._review_preview.playing:
+            return float('nan')
+        pos = self._transport_start + max(0.0, monotonic() - self._transport_wall)
+        return min(self._transport_end, pos)
+
+    @Property(bool, notify=changed)
+    def referenceTransportAvailable(self):
+        return self._reference_transport_audio() is not None
+
+    @Slot(float, result=bool)
+    def toggleReferenceTransport(self, start_sec=-1.0):
+        if self._transport_active or self._review_audio_request is not None:
+            self.stopReviewAudio()
+            return False
+        if not self.project:
+            return False
+        path = self._reference_transport_audio()
+        if path is None:
+            self._studio_notice = tr('当前工程尚未绑定参考干声，无法试听。')
+            self.changed.emit()
+            return False
+        if start_sec is not None and math.isfinite(start_sec) and start_sec >= 0.0:
+            origin = float(start_sec)
+        elif self._selected_notes:
+            starts = [self.project.notes[i]['start'] for i in self._selected_notes if i in self.project.notes]
+            origin = min(starts) if starts else max(0.0, self._left)
+        else:
+            origin = max(0.0, self._left)
+        end = min(max(self.project.maximum, origin + 1.0), origin + 20.0)
+        if end <= origin + 0.05:
+            end = origin + 5.0
+        request = ('__transport__', path)
+        self._review_audio_request = request
+        preview = self._review_preview
+
+        def finish(played, error):
+            if self._review_audio_request is not request:
+                return
+            if error is not None or not played or not preview.playing:
+                self._review_audio_request = None
+                self._transport_active = False
+                if self._audio_focus is not None:
+                    self._audio_focus.release('tuning_review')
+                if error is not None:
+                    self._studio_notice = tr('无法试听参考音频。')
+                    self.changed.emit()
+            else:
+                self._transport_start = origin
+                self._transport_end = end
+                self._transport_wall = monotonic()
+                self._transport_active = True
+                self._review_audio_timer.start()
+            self.reviewAudioChanged.emit()
+            self.referenceTransportChanged.emit()
+
+        def start():
+            if self._review_audio_request is request:
+                self._review_audio_worker.start(
+                    'audition',
+                    lambda stop, _send: preview.play(
+                        path, origin, end, key='__transport__', pad_sec=0.0, cancelled=stop.is_set),
+                    finish,
+                )
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('tuning_review', start)
+        return True
 
     def _resolve_review(self, identities, current):
         before = [row['id'] for row in self._pending_reviews(filtered=True)]
@@ -3463,7 +3645,7 @@ class QuickTuning(QObject):
         note = self._editable_note(identity)
         if not note:
             return None
-        if (horizontal or action == 'resize') and note['timingReason']:
+        if (horizontal or action in ('resize', 'resize_left')) and note['timingReason']:
             raise ValueError(note['timingReason'])
         if action == 'move' and pitch != note['pitch'] and note['pitchReason']:
             raise ValueError(note['pitchReason'])
@@ -3499,6 +3681,215 @@ class QuickTuning(QObject):
             if next_note and next_note['trackId'] == self._active:
                 return next_note
         return {}
+
+    def _default_insert_lyric(self):
+        if self.project:
+            for note in self.project.notes.values():
+                if note.get('trackId') == self._active:
+                    lyric = str(note.get('lyric') or '').strip()
+                    if any('\u4e00' <= ch <= '\u9fff' for ch in lyric):
+                        return '啦'
+        return 'a'
+
+    def _commit_structural_edits(self, edits, notice, *, selected=None):
+        previous = self.project
+        project = previous.with_note_edits(normalize_edits(edits))
+        rows = project.rebase_regions(previous, self._regions)
+        self._record_edit()
+        if selected is None:
+            self._selected_notes = tuple(i for i in self._selected_notes if i in project.notes)
+        else:
+            self._selected_notes = tuple(i for i in selected if i in project.notes)
+        self._selected_region = ''
+        if self._selected_notes:
+            self._start, self._end = self._note_bounds(project, self._selected_notes)
+        else:
+            self._start = self._end = 0.0
+        self._replace_edits(project, rows, notice)
+        return True
+
+    @Slot(result=bool)
+    def deleteSelectedNotes(self):
+        if not self.project or self._editing_blocked or not self._selected_notes:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            targets = {i for i in self._selected_notes if i in self.project.notes}
+            if not targets:
+                return False
+            # Newly inserted notes are removed directly; native notes get a deleted tombstone.
+            remaining_edits = [
+                row for row in self.project.note_edits
+                if row.get('note_id') not in targets and row.get('insert_id') not in targets
+            ]
+            native_targets = {i for i in targets if not i.startswith('ins_')}
+            edits = remaining_edits + [{'note_id': i, 'deleted': True} for i in sorted(native_targets)]
+            return self._commit_structural_edits(edits, '已删除所选音符，可撤销。', selected=())
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(self._selected_notes[0], error)
+            self._error(error)
+            return False
+
+    @Slot(str, float, result=bool)
+    def splitNoteAt(self, identity, seconds=-1.0):
+        if not self.project or self._editing_blocked or identity not in self.project.notes:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            note = self.project.notes[identity]
+            target = editor.targets.get(identity)
+            if target is None:
+                raise ValueError('所选音符不能拆分。')
+            if self.project.note_patches.get(identity, {}).get('split'):
+                raise ValueError('请先撤销此音符已有的拆分。')
+            split_sec = float(seconds) if (math.isfinite(seconds) and note['start'] < seconds < note['end']) else (
+                (note['start'] + note['end']) * 0.5
+            )
+            onset = round((editor.clock.to_position(split_sec) - target.offset) / target.step)
+            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': note['pitch']}})
+            return self._commit_structural_edits(edits, '已拆分音符，可撤销。', selected=(identity,))
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    @Slot(result=bool)
+    def mergeSelectedNotes(self):
+        if not self.project or self._editing_blocked or len(self._selected_notes) < 2:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            ordered = sorted(
+                (self.project.notes[i] for i in self._selected_notes if i in self.project.notes),
+                key=lambda row: (row['start'], row['end']),
+            )
+            if len(ordered) < 2:
+                return False
+            head = ordered[0]['id']
+            edits = list(self.project.note_edits)
+            editor = self.project.score_editor
+            for partner in ordered[1:]:
+                edits = plan_merge_notes(editor, head, partner['id'], edits)
+            return self._commit_structural_edits(edits, '已合并所选音符，可撤销。', selected=(head,))
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(self._selected_notes[0], error)
+            self._error(error)
+            return False
+
+    @Slot(float, float, int, result=bool)
+    def insertNoteAt(self, start_sec, end_sec, pitch):
+        if not self.project or self._editing_blocked or not self._active:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            track_index = self.project.tracks[self._active]['index']
+            parts = [(part_key, part) for (trk, part_key), part in editor.parts.items() if trk == track_index]
+            if not parts:
+                raise ValueError('当前轨道没有可写入的片段。')
+            start_pos = editor.clock.to_position(float(start_sec))
+            end_pos = editor.clock.to_position(max(float(end_sec), float(start_sec) + 0.05))
+            # Pick the part containing start_pos, or fallback to the first part.
+            chosen_key, chosen_part = parts[0]
+            for pk, part in parts:
+                place, _, step, minimum, _, _ = part
+                if start_pos >= place.offset + minimum * step:
+                    chosen_key, chosen_part = pk, part
+            place, _, step, minimum, _, _ = chosen_part
+            min_global = (place.offset + minimum * step + step - 1) // step
+            onset = max(min_global, round(start_pos / step))
+            duration = max(1, round((end_pos - start_pos) / step))
+            insert_id = 'ins_' + uuid4().hex[:16]
+            row = {
+                'op': 'insert',
+                'insert_id': insert_id,
+                'track_index': track_index,
+                'onset': onset,
+                'duration': duration,
+                'pitch': max(0, min(127, int(pitch))),
+                'lyric': self._default_insert_lyric(),
+            }
+            if chosen_key != 'main':
+                row['part_key'] = str(chosen_key)
+            edits = [*self.project.note_edits, row]
+            ok = self._commit_structural_edits(edits, '已新建音符，可撤销。', selected=(insert_id,))
+            if ok:
+                self.playPianoNote(row['pitch'], True)
+            return ok
+        except (ValueError, KeyError, TypeError, StopIteration) as error:
+            self._error(error)
+            return False
+
+    @Slot(result=bool)
+    def selectAllNotes(self):
+        if not self.project or self.worker.kind or not self._active:
+            return False
+        ids = [n['id'] for n in self.project.notes.values() if n.get('trackId') == self._active]
+        if not ids:
+            return False
+        self.selectNotes(ids)
+        return True
+
+    @Slot(int, result=bool)
+    def transposeSelectedNotes(self, semitones):
+        if not self.project or self._editing_blocked or not self._selected_notes or not semitones:
+            return False
+        primary = self._selected_notes[-1]
+        note = self.project.notes.get(primary)
+        if not note:
+            return False
+        target_pitch = max(0, min(127, int(note['pitch']) + int(semitones)))
+        if target_pitch == note['pitch']:
+            return False
+        ok = self.editNoteGeometry(primary, 'move', note['start'], target_pitch, False)
+        if ok:
+            self.playPianoNote(target_pitch, True)
+        return ok
+
+    @Slot(int, result=bool)
+    def nudgeSelectedNotes(self, direction):
+        if not self.project or self._editing_blocked or not self._selected_notes or not direction:
+            return False
+        primary = self._selected_notes[-1]
+        note = self.project.notes.get(primary)
+        if not note:
+            return False
+        clock = self.project.score_editor.clock
+        division = self._view_preferences.get('beat_division') or 16
+        step_sec = 0.05
+        if self._view_preferences.get('snap') and division > 0 and clock is not None:
+            pos = clock.to_position(note['start'])
+            grid = max(1, round(clock.quarter * 4 / division)) if hasattr(clock, 'quarter') else None
+            if grid:
+                step_sec = max(0.01, abs(clock.to_seconds(pos + grid) - note['start']))
+            else:
+                step_sec = 0.0625
+        next_start = max(self.project.minimum, note['start'] + int(direction) * step_sec)
+        return self.editNoteGeometry(primary, 'move', next_start, note['pitch'], True)
+
+    @Slot(result='QVariantMap')
+    def selectedNoteSummary(self):
+        if not self.project or not self._selected_notes:
+            return {'count': 0}
+        notes = [self.project.notes[i] for i in self._selected_notes if i in self.project.notes]
+        if not notes:
+            return {'count': 0}
+        pitches = [int(n['pitch']) for n in notes]
+        selected_set = {n['id'] for n in notes}
+        has_curve = any(row['note_id'] in selected_set for row in self.project.pitch_strokes)
+        return {
+            'count': len(notes),
+            'minPitch': min(pitches),
+            'maxPitch': max(pitches),
+            'canMerge': len(notes) >= 2 and not self._score_block(),
+            'canDelete': not self._score_block(),
+            'hasCurve': has_curve,
+        }
 
     def _commit_note(self, identity, changes, notice):
         return self._commit_notes({identity: changes}, notice)

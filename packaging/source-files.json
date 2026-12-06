@@ -544,6 +544,7 @@
     "src/vwa/ui/quick_audio_focus.py",
     "src/vwa/ui/quick_gpu_geom.py",
     "src/vwa/ui/quick_icon_provider.py",
+    "src/vwa/ui/quick_piano_tone.py",
     "src/vwa/ui/quick_work.py",
     "src/vwa/ui/win_taskbar.py",
     "tests/__init__.py",

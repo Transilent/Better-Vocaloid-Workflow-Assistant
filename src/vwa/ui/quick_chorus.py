@@ -53,6 +53,10 @@ class QuickChorus(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         self._audio_focus = getattr(parent, 'audio_focus', None)
+        self._piano_tone = getattr(parent, 'piano_tone', None)
+        if self._piano_tone is None:
+            from vwa.ui.quick_piano_tone import PianoTonePreview
+            self._piano_tone = PianoTonePreview()
         if self._audio_focus is not None:
             self._audio_focus.register('chorus', self._stop_for_audio_focus)
         journal = getattr(parent, 'journal', None)
@@ -2217,6 +2221,16 @@ class QuickChorus(QObject):
             if b > a:
                 parsed.append((a, b))
         return tuple(sorted(set(parsed)))
+
+    @Slot(int, bool)
+    def playPianoNote(self, midi, soft=False):
+        if soft and self._playing:
+            return
+        self._piano_tone.play(midi, soft=bool(soft))
+
+    @Slot()
+    def stopPianoNote(self):
+        self._piano_tone.stop()
 
     @Slot('QVariantList')
     def selectPitchNotes(self, spans):

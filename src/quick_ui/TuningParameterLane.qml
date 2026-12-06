@@ -254,14 +254,16 @@ Rectangle {
         }
     }
 
-    onStudioModeChanged: if (studioMode) switchTool("inspect")
-    Component.onCompleted: if (studioMode) switchTool("inspect")
+    onStudioModeChanged: if (studioMode && tool === "line") switchTool("freehand")
+    Component.onCompleted: if (studioMode) switchTool("freehand")
     Connections {
         target: lane
         function onViewChanged() {
             if (lane.studioMode) {
-                const choice = lane.view.pitchTool === "draw" ? "freehand" : lane.view.pitchTool === "erase" ? "erase" : "inspect"
-                if (choice !== lane.tool) lane.switchTool(choice)
+                if (lane.view.pitchTool === "draw" && lane.tool !== "freehand" && lane.tool !== "line" && lane.tool !== "nodes")
+                    lane.switchTool("freehand")
+                else if (lane.view.pitchTool === "erase" && lane.tool !== "erase")
+                    lane.switchTool("erase")
             }
         }
     }
@@ -324,11 +326,11 @@ Rectangle {
         spacing: Math.round(3 * lane.uiScale)
 
         RowLayout {
-            visible: !lane.studioMode
             Layout.fillWidth: true
             spacing: Math.round(4 * lane.uiScale)
 
             Text {
+                visible: !lane.studioMode
                 text: lane.label("音高")
                 color: lane.theme.text
                 font.pixelSize: Math.round(12 * lane.uiScale)
@@ -357,6 +359,7 @@ Rectangle {
                 }
             }
             UiComboBox {
+                visible: !lane.studioMode
                 objectName: "tuningBeatDivision"
                 theme: lane.theme
                 implicitHeight: Math.round(25 * lane.uiScale)
@@ -598,6 +601,15 @@ Rectangle {
                         }
                         ctx.restore()
                     }
+                }
+
+                Rectangle {
+                    visible: lane.controller.referencePlaying && isFinite(lane.controller.referencePlayhead)
+                        && x >= lane.leftInset && x < lane.rightInset
+                    x: isFinite(lane.controller.referencePlayhead) ? Math.round(lane.xForTime(lane.controller.referencePlayhead)) : 0
+                    width: 1
+                    height: parent.height
+                    color: lane.theme.accent
                 }
 
                 Rectangle {
