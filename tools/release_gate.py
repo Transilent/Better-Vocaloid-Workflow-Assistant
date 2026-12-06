@@ -1,0 +1,369 @@
+"""Single-command VWA release preflight, version sync, and post-build/mirror verification gate."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools import build_velopack
+from tools.verify_source_layout import verify as verify_source_layout
+from vwa.app import component_catalog
+
+_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+_COMMIT40 = re.compile(r"/resolve/[0-9a-f]{40}/")
+
+
+def sync_version_metadata(version: str, *, channel: str | None = None, root: Path = ROOT) -> dict:
+    """Atomically synchronize version across version.json, migration-rules.json, MigrationRules.cs, and VwaLauncher.csproj."""
+    ver = version.strip().removeprefix("v")
+    m = _SEMVER.fullmatch(ver)
+    if not m:
+        raise ValueError(f"Invalid SemVer: {version!r}")
+    eff_channel = channel or ("beta" if m.group(4) else "stable")
+    if eff_channel not in ("stable", "beta"):
+        raise ValueError(f"Invalid channel: {eff_channel!r}")
+    if eff_channel == "stable" and m.group(4):
+        raise ValueError(f"Stable channel cannot carry prerelease version {ver!r}")
+    asm_ver = f"{m.group(1)}.{m.group(2)}.{m.group(3)}.0"
+
+    updated: list[str] = []
+
+    # 1. packaging/version.json
+    ver_path = root / "packaging" / "version.json"
+    ver_doc = json.loads(ver_path.read_text(encoding="utf-8-sig"))
+    ver_doc["version"] = ver
+    ver_doc["channel"] = eff_channel
+    ver_path.write_text(json.dumps(ver_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    updated.append("packaging/version.json")
+
+    # 2. packaging/migration-rules.json
+    rules_path = root / "packaging" / "migration-rules.json"
+    if rules_path.is_file():
+        rules_doc = json.loads(rules_path.read_text(encoding="utf-8-sig"))
+        if isinstance(rules_doc.get("v3_to_v4"), dict):
+            rules_doc["v3_to_v4"]["target_version"] = ver
+            rules_path.write_text(json.dumps(rules_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            updated.append("packaging/migration-rules.json")
+
+    # 3. packaging/MigrationRules.cs
+    cs_path = root / "packaging" / "MigrationRules.cs"
+    if cs_path.is_file():
+        cs_text = cs_path.read_text(encoding="utf-8")
+        new_cs = re.sub(
+            r'AssemblyInformationalVersion\("[^"]+"\)',
+            f'AssemblyInformationalVersion("{ver}")',
+            cs_text,
+        )
+        new_cs = re.sub(
+            r'AssemblyVersion\("[^"]+"\)',
+            f'AssemblyVersion("{asm_ver}")',
+            new_cs,
+        )
+        new_cs = re.sub(
+            r'AssemblyFileVersion\("[^"]+"\)',
+            f'AssemblyFileVersion("{asm_ver}")',
+            new_cs,
+        )
+        if new_cs != cs_text:
+            cs_path.write_text(new_cs, encoding="utf-8")
+            updated.append("packaging/MigrationRules.cs")
+
+    # 4. packaging/velopack-launcher/VwaLauncher.csproj
+    csproj_path = root / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
+    if csproj_path.is_file():
+        proj_text = csproj_path.read_text(encoding="utf-8")
+        new_proj = re.sub(r"<Version>[^<]+</Version>", f"<Version>{ver}</Version>", proj_text)
+        new_proj = re.sub(r"<AssemblyVersion>[^<]+</AssemblyVersion>", f"<AssemblyVersion>{asm_ver}</AssemblyVersion>", new_proj)
+        new_proj = re.sub(r"<FileVersion>[^<]+</FileVersion>", f"<FileVersion>{asm_ver}</FileVersion>", new_proj)
+        if new_proj != proj_text:
+            csproj_path.write_text(new_proj, encoding="utf-8")
+            updated.append("packaging/velopack-launcher/VwaLauncher.csproj")
+
+    return {"version": ver, "channel": eff_channel, "assembly_version": asm_ver, "updated": updated}
+
+
+def check_version_sync(root: Path = ROOT) -> dict:
+    ver_doc = json.loads((root / "packaging" / "version.json").read_text(encoding="utf-8-sig"))
+    ver = str(ver_doc.get("version") or "").strip()
+    ch = str(ver_doc.get("channel") or "").strip().lower()
+    errors: list[str] = []
+    m = _SEMVER.fullmatch(ver)
+    if not m:
+        errors.append(f"Invalid version in packaging/version.json: {ver!r}")
+    elif m.group(4) and ch != "beta":
+        errors.append(f"Prerelease version {ver} must declare channel='beta', got {ch!r}")
+    elif not m.group(4) and ch != "stable":
+        errors.append(f"Stable version {ver} must declare channel='stable', got {ch!r}")
+
+    rules_path = root / "packaging" / "migration-rules.json"
+    if rules_path.is_file():
+        rules = json.loads(rules_path.read_text(encoding="utf-8-sig"))
+        target = (rules.get("v3_to_v4") or {}).get("target_version")
+        if target != ver:
+            errors.append(f"packaging/migration-rules.json target_version={target!r} != version.json {ver!r}")
+
+    cs_path = root / "packaging" / "MigrationRules.cs"
+    if cs_path.is_file():
+        cs_text = cs_path.read_text(encoding="utf-8")
+        if f'AssemblyInformationalVersion("{ver}")' not in cs_text:
+            errors.append(f"packaging/MigrationRules.cs missing AssemblyInformationalVersion({ver!r})")
+
+    csproj_path = root / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
+    if csproj_path.is_file():
+        proj_text = csproj_path.read_text(encoding="utf-8")
+        if f"<Version>{ver}</Version>" not in proj_text:
+            errors.append(f"VwaLauncher.csproj <Version> != {ver!r}")
+
+    return {"ok": not errors, "version": ver, "channel": ch, "errors": errors}
+
+
+def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_launcher_build: bool = False) -> dict:
+    gates: dict[str, dict] = {}
+    ok = True
+
+    # 1. Canonical source layout
+    try:
+        verify_source_layout(root)
+        gates["source_layout"] = {"ok": True}
+    except Exception as exc:
+        ok = False
+        gates["source_layout"] = {"ok": False, "error": str(exc)}
+
+    # 2. Version metadata sync
+    vs = check_version_sync(root)
+    gates["version_sync"] = vs
+    if not vs["ok"]:
+        ok = False
+
+    # 3. i18n zero-missing gate
+    i18n_script = root / "tools" / "extract_i18n.py"
+    proc = subprocess.run(
+        [sys.executable, "-B", str(i18n_script), "--check", "--max-missing-en", "0", "--max-missing-ja", "0"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    gates["i18n_complete"] = {
+        "ok": proc.returncode == 0,
+        "summary": (proc.stdout or proc.stderr).strip(),
+    }
+    if proc.returncode != 0:
+        ok = False
+
+    # 4. src/ bytecode hygiene
+    pyc_files = [str(p.relative_to(root)) for p in (root / "src").rglob("*.pyc")]
+    gates["pyc_hygiene"] = {"ok": not pyc_files, "src_pyc_count": len(pyc_files)}
+    if pyc_files:
+        ok = False
+
+    # 5. Unified component catalog & mirror coverage
+    try:
+        audit = component_catalog.audit_mirror_coverage(root)
+        cat_ok = (not audit["missing_modelscope"]) if strict_mirrors else True
+        gates["component_catalog"] = {
+            "ok": cat_ok,
+            "covered": f"{audit['covered_count']}/{audit['total_components']}",
+            "missing_modelscope": audit["missing_modelscope"],
+            "legacy_fallback_only": audit["legacy_fallback_only"],
+        }
+        if not cat_ok:
+            ok = False
+    except Exception as exc:
+        ok = False
+        gates["component_catalog"] = {"ok": False, "error": str(exc)}
+
+    # 6. Optional real .NET 8 Velopack launcher build check
+    if check_launcher_build:
+        try:
+            with tempfile.TemporaryDirectory(prefix="vwa-gate-launcher-") as tmp:
+                ver = vs["version"] or "4.0.0-beta.4"
+                exe = build_velopack.publish_launcher(Path(tmp), version=ver)
+                info = subprocess.run(
+                    [str(exe), "--vwa-update-info"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=15,
+                )
+                parsed = json.loads(info.stdout.strip().splitlines()[-1])
+                build_ok = info.returncode == 0 and bool(parsed.get("ok"))
+                gates["velopack_launcher"] = {"ok": build_ok, "appId": parsed.get("appId")}
+                if not build_ok:
+                    ok = False
+        except Exception as exc:
+            ok = False
+            gates["velopack_launcher"] = {"ok": False, "error": str(exc)}
+
+    return {"ok": ok, "mode": "preflight", "gates": gates}
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_release_artifacts(
+    release_dir: Path,
+    *,
+    channel: str,
+    expect_delta: bool = False,
+    mirror_base: str | None = None,
+) -> dict:
+    """Verify local Velopack release artifacts and optionally live ModelScope HTTP 206 Range parity."""
+    folder = Path(release_dir).resolve()
+    errors: list[str] = []
+    feed_path = folder / f"releases.{channel}.json"
+    if not feed_path.is_file():
+        return {"ok": False, "errors": [f"Missing feed file: {feed_path}"]}
+
+    feed = json.loads(feed_path.read_text(encoding="utf-8-sig"))
+    assets = feed.get("Assets") or []
+    if not isinstance(assets, list) or not assets:
+        errors.append("Feed contains no Assets.")
+
+    has_full = False
+    has_delta = False
+    verified_files: list[str] = []
+
+    for row in assets:
+        fname = str(row.get("FileName") or "")
+        expected_size = int(row.get("Size") or 0)
+        expected_sha = str(row.get("SHA256") or "").strip().lower()
+        fpath = folder / fname
+        if not fpath.is_file():
+            errors.append(f"Missing asset file referenced by feed: {fname}")
+            continue
+        actual_size = fpath.stat().st_size
+        if expected_size > 0 and actual_size != expected_size:
+            errors.append(f"Size mismatch for {fname}: got {actual_size}, expected {expected_size}")
+            continue
+        if expected_sha:
+            actual_sha = _file_sha256(fpath)
+            if actual_sha != expected_sha:
+                errors.append(f"SHA-256 mismatch for {fname}: got {actual_sha}, expected {expected_sha}")
+                continue
+        if row.get("Type") == "Full" or fname.endswith("-full.nupkg"):
+            has_full = True
+        if row.get("Type") == "Delta" or fname.endswith("-delta.nupkg"):
+            has_delta = True
+        verified_files.append(fname)
+
+    if not has_full:
+        errors.append("No Full .nupkg found in release feed.")
+    if expect_delta and not has_delta:
+        errors.append("Expected at least one Delta .nupkg in release feed (--expect-delta).")
+
+    for bundle_name in (f"VWA-{channel}-Setup.exe", f"VWA-{channel}-Portable.zip"):
+        if not (folder / bundle_name).is_file():
+            errors.append(f"Missing installer/portable bundle: {bundle_name}")
+
+    # Optional live anonymous HTTP 206 Range verification against ModelScope mirror
+    live_checks: list[dict] = []
+    if mirror_base:
+        base_url = mirror_base.strip().rstrip("/")
+        host = (urlsplit(base_url).hostname or "").lower()
+        if "modelscope.cn" in host and not _COMMIT40.search(urlsplit(base_url).path + "/"):
+            errors.append(f"ModelScope mirror_base MUST be pinned to an immutable 40-char commit SHA: {base_url}")
+        else:
+            for check_name in (feed_path.name, *verified_files):
+                local = folder / check_name
+                if not local.is_file():
+                    continue
+                url = f"{base_url}/{quote(check_name, safe='')}"
+                length = local.stat().st_size
+                try:
+                    if length <= 65536:
+                        with urlopen(Request(url, headers={"Accept-Encoding": "identity"}), timeout=25) as resp:
+                            remote_bytes = resp.read(length + 1)
+                        if remote_bytes != local.read_bytes():
+                            errors.append(f"Live mirror content mismatch for {check_name}")
+                        else:
+                            live_checks.append({"file": check_name, "mode": "full", "bytes": length, "ok": True})
+                    else:
+                        with local.open("rb") as lf:
+                            for offset in (0, max(0, length - 1024)):
+                                size = min(1024, length - offset)
+                                end = offset + size - 1
+                                lf.seek(offset)
+                                req = Request(url, headers={"Range": f"bytes={offset}-{end}", "Accept-Encoding": "identity"})
+                                with urlopen(req, timeout=25) as resp:
+                                    if resp.status != 206 or resp.read(size + 1) != lf.read(size):
+                                        errors.append(f"Live mirror HTTP 206 mismatch for {check_name} @ {offset}")
+                                        break
+                            else:
+                                live_checks.append({"file": check_name, "mode": "range206", "bytes": length, "ok": True})
+                except Exception as exc:
+                    errors.append(f"Live mirror probe failed for {check_name}: {exc}")
+
+    return {
+        "ok": not errors,
+        "mode": "verify-release",
+        "channel": channel,
+        "verified_assets": verified_files,
+        "has_full": has_full,
+        "has_delta": has_delta,
+        "live_checks": live_checks,
+        "errors": errors,
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("preflight", "sync-version", "verify-release"), required=True)
+    parser.add_argument("--version", default="")
+    parser.add_argument("--channel", choices=("stable", "beta"), default=None)
+    parser.add_argument("--strict-mirrors", action="store_true")
+    parser.add_argument("--check-launcher-build", action="store_true")
+    parser.add_argument("--release-dir", type=Path, default=None)
+    parser.add_argument("--expect-delta", action="store_true")
+    parser.add_argument("--mirror-base", default=None)
+    args = parser.parse_args(argv)
+
+    if args.mode == "sync-version":
+        if not args.version:
+            parser.error("--version is required for --mode sync-version")
+        res = sync_version_metadata(args.version, channel=args.channel)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.mode == "preflight":
+        res = run_preflight(strict_mirrors=args.strict_mirrors, check_launcher_build=args.check_launcher_build)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
+    if not args.release_dir:
+        parser.error("--release-dir is required for --mode verify-release")
+    meta = build_velopack.read_version_meta()
+    ch = args.channel or meta["channel"]
+    res = verify_release_artifacts(
+        args.release_dir,
+        channel=ch,
+        expect_delta=args.expect_delta,
+        mirror_base=args.mirror_base,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

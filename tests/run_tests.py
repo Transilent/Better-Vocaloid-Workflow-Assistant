@@ -91,6 +91,7 @@ shared_tests = (
     'test_full_package_migrator.py', 'test_migration_rules.py',
     'test_online_installer.py', 'test_release_network_regressions.py', 'test_update_channels.py',
     'test_data_migrator.py', 'test_stage1_path_layers.py', 'test_stage2_velopack_updater.py',
+    'test_stage3_catalog_and_release_gate.py',
 )
 
 # L1 integration tests that depend on external multi-GB runtime packages/binaries

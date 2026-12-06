@@ -18,6 +18,40 @@ DATASET = "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror"
 TREE = "https://www.modelscope.cn/api/v1/datasets/Transilent/vwa-release-mirror/repo/tree"
 
 
+def build_pack_from_dir(source_dir, items, destination):
+    """Build a verified standalone repair ZIP directly from a local VWA runtime directory."""
+    source_dir = Path(source_dir).resolve()
+    with TemporaryDirectory(dir=destination.parent) as scratch:
+        staged = Path(scratch) / destination.name
+        with zipfile.ZipFile(staged, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as pack:
+            for item in sorted(items, key=lambda row: row['file']):
+                src_file = (source_dir / item['file']).resolve()
+                if not src_file.is_relative_to(source_dir) or not src_file.is_file():
+                    raise FileNotFoundError(f'Missing runtime input file: {item["file"]}')
+                if src_file.stat().st_size != item['bytes']:
+                    raise ValueError(f'Wrong runtime input size: {item["file"]}')
+                member = 'VWA/' + item['file']
+                entry = zipfile.ZipInfo(member)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.external_attr = 0o100644 << 16
+                digest = hashlib.sha256()
+                with src_file.open('rb') as src, pack.open(entry, 'w') as out:
+                    while chunk := src.read(1024**2):
+                        digest.update(chunk)
+                        out.write(chunk)
+                if digest.hexdigest() != item['sha256']:
+                    raise ValueError(f'Wrong runtime input SHA-256: {item["file"]}')
+        with staged.open('rb') as stream:
+            pin = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if destination.exists():
+            with destination.open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != pin:
+                    raise FileExistsError(destination)
+        else:
+            staged.rename(destination)
+    return {'name': destination.name, 'sha256': pin, 'bytes': destination.stat().st_size}
+
+
 def build_pack(archive, items, destination):
     with TemporaryDirectory(dir=destination.parent) as scratch:
         staged = Path(scratch) / destination.name
@@ -80,7 +114,9 @@ def verify_public(built, out, revision):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--core', type=Path, required=True)
+    src_group = parser.add_mutually_exclusive_group(required=True)
+    src_group.add_argument('--core', type=Path, help='Release Core/Full ZIP archive')
+    src_group.add_argument('--from-dir', type=Path, help='Local verified VWA runtime directory')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--component', action='append', choices=tuple(ops._CORE_FILES), required=True)
     parser.add_argument('--verify-public', metavar='MODELSCOPE_COMMIT')
@@ -90,20 +126,33 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     built = {}
     source_manifest = json.loads((ROOT / 'dependencies/manifest.json').read_text(encoding='utf-8-sig'))
-    with zipfile.ZipFile(args.core) as archive:
-        member_manifest = json.loads(archive.read('VWA/dependencies/manifest.json'))
-        remote_pins = {item['file']: (item['bytes'], item['sha256']) for item in member_manifest['entries']}
+    if args.from_dir is not None:
         for key in args.component:
             selectors = ops._CORE_FILES[key]
             items = [item for item in source_manifest['entries'] if any(
                 item['file'] == selector or (selector.endswith('/') and item['file'].startswith(selector))
                 for selector in selectors)]
-            if not items or any(remote_pins.get(item['file']) != (item['bytes'], item['sha256']) for item in items):
-                raise ValueError(f'{key} does not match the packaged release inventory')
+            if not items:
+                raise ValueError(f'{key} has no entries in dependencies/manifest.json')
             inventory = ops._core_inventory_pin(items)
             destination = args.out / f'VWA-Repair-{key}-{inventory[:16]}.zip'
             built[key] = {'inventory_sha256': inventory, 'files': len(items),
-                          'asset': build_pack(archive, items, destination)}
+                          'asset': build_pack_from_dir(args.from_dir, items, destination)}
+    else:
+        with zipfile.ZipFile(args.core) as archive:
+            member_manifest = json.loads(archive.read('VWA/dependencies/manifest.json'))
+            remote_pins = {item['file']: (item['bytes'], item['sha256']) for item in member_manifest['entries']}
+            for key in args.component:
+                selectors = ops._CORE_FILES[key]
+                items = [item for item in source_manifest['entries'] if any(
+                    item['file'] == selector or (selector.endswith('/') and item['file'].startswith(selector))
+                    for selector in selectors)]
+                if not items or any(remote_pins.get(item['file']) != (item['bytes'], item['sha256']) for item in items):
+                    raise ValueError(f'{key} does not match the packaged release inventory')
+                inventory = ops._core_inventory_pin(items)
+                destination = args.out / f'VWA-Repair-{key}-{inventory[:16]}.zip'
+                built[key] = {'inventory_sha256': inventory, 'files': len(items),
+                              'asset': build_pack(archive, items, destination)}
     # Local receipt only. Runtime must not use an entry until it has a verified public URL.
     (args.out / 'STAGED-RECEIPT.json').write_text(json.dumps(built, indent=2) + '\n', encoding='utf8')
     result = verify_public(built, args.out, args.verify_public) if args.verify_public else built

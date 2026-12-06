@@ -522,6 +522,10 @@
       "source": "src/vwa/app/velopack_bridge.py"
     },
     {
+      "file": "src/vwa/app/component_catalog.py",
+      "source": "src/vwa/app/component_catalog.py"
+    },
+    {
       "file": "src/vwa/ui/quick_gpu_geom.py",
       "source": "src/vwa/ui/quick_gpu_geom.py"
     },
@@ -1088,6 +1092,10 @@
     {
       "file": "src/vwa/mixdown/mixdown_presets.py",
       "source": "src/vwa/mixdown/mixdown_presets.py"
+    },
+    {
+      "file": "components/catalog.json",
+      "source": "components/catalog.json"
     },
     {
       "file": "components/pedalboard.json",

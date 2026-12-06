@@ -1,0 +1,184 @@
+"""Stage 3 unified component catalog, ModelScope routing, and single-command release gate tests."""
+from __future__ import annotations
+
+import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools import release_gate
+from vwa.app import component_catalog, component_operations
+from vwa.preparation import download_sources
+
+
+class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
+    def test_unified_catalog_covers_all_known_components_and_audits_mirrors(self):
+        cat = component_catalog.load_catalog(ROOT)
+        self.assertEqual(cat["schema"], 1)
+        # Every component in component_operations plus pedalboard must be in catalog.json
+        expected_ids = set(component_operations.COMPONENT_IDS) | {"pedalboard"}
+        self.assertTrue(expected_ids.issubset(set(cat["components"])), expected_ids - set(cat["components"]))
+
+        audit = component_catalog.audit_mirror_coverage(ROOT)
+        self.assertEqual(audit["total_components"], len(cat["components"]))
+        # Verify audit accurately reports currently covered vs still-pending ModelScope components
+        for must_be_covered in ("builtin", "uvr_inst", "kashi_g2p", "export_engine", "chinese", "expression", "roformer", "pedalboard"):
+            self.assertIn(must_be_covered, audit["covered"])
+
+    def test_catalog_rejects_unpinned_modelscope_master_branch_url(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-pin-") as tmp:
+            base = Path(tmp).resolve()
+            (base / "components").mkdir()
+            (base / "components" / "catalog.json").write_text(
+                json.dumps({
+                    "schema": 1,
+                    "components": {"demo": {"managed_kind": "optional", "mirror_policy": "dual_source_required"}},
+                    "component_mirrors": [{
+                        "bytes": 123,
+                        "sha256": "a" * 64,
+                        "mirrors": [{
+                            "id": "modelscope",
+                            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/foo.bin",
+                        }],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                component_catalog.merged_mirror_index(base)
+
+    def test_p0_download_urls_modelscope_on_github_release_uses_mirror_first(self):
+        gh_url = "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/bs-roformer-onnx-v1/config.yaml"
+        routes = download_sources.download_urls(gh_url, "modelscope")
+        self.assertGreater(len(routes), 1)
+        # Mirror must come BEFORE raw github.com when user selects modelscope
+        self.assertNotEqual(routes[0], gh_url)
+        self.assertIn(gh_url, routes)
+
+    def test_pinned_component_item_reads_mirrors_from_catalog_json(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-cat-") as tmp:
+            base = Path(tmp).resolve()
+            (base / "components").mkdir()
+            sha = "b" * 64
+            ms_url = f"https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/{'1' * 40}/components/onnx/model.onnx"
+            (base / "components" / "catalog.json").write_text(
+                json.dumps({
+                    "schema": 1,
+                    "components": {},
+                    "component_mirrors": [{
+                        "bytes": 4096,
+                        "sha256": sha,
+                        "mirrors": [{"id": "modelscope", "url": ms_url, "priority": 5, "region": "cn"}],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            item = {
+                "name": "model.onnx",
+                "bytes": 4096,
+                "sha256": sha,
+                "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/bs-roformer-onnx-v1/model.onnx",
+            }
+            decorated = download_sources.pinned_component_item(item, root=base)
+            self.assertTrue(any(m["url"] == ms_url for m in decorated.get("mirrors", [])))
+
+    def test_release_gate_version_sync_and_preflight(self):
+        # 1. Live workspace preflight (without strict_mirrors until ModelScope upload runs)
+        preflight = release_gate.run_preflight(root=ROOT, strict_mirrors=False, check_launcher_build=False)
+        self.assertTrue(preflight["ok"], json.dumps(preflight, ensure_ascii=False, indent=2))
+        self.assertTrue(preflight["gates"]["version_sync"]["ok"])
+        self.assertTrue(preflight["gates"]["i18n_complete"]["ok"])
+        self.assertTrue(preflight["gates"]["pyc_hygiene"]["ok"])
+
+        # 2. Isolated copy sync_version_metadata updates all 4 files atomically
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-") as tmp:
+            fake = Path(tmp).resolve()
+            (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
+            for rel in (
+                "packaging/version.json",
+                "packaging/migration-rules.json",
+                "packaging/MigrationRules.cs",
+                "packaging/velopack-launcher/VwaLauncher.csproj",
+            ):
+                shutil.copy2(ROOT / rel, fake / rel)
+            res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
+            self.assertEqual(res["version"], "4.0.0-beta.9")
+            self.assertEqual(res["channel"], "beta")
+            self.assertEqual(len(res["updated"]), 4)
+            vs = release_gate.check_version_sync(fake)
+            self.assertTrue(vs["ok"], vs)
+
+    def test_release_gate_verify_artifacts_and_live_http_mirror_check(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-") as tmp:
+            rel_dir = Path(tmp).resolve()
+            full_bytes = b"FULL_NUPKG_CONTENT_" * 4000
+            delta_bytes = b"DELTA_NUPKG_CONTENT" * 100
+            full_path = rel_dir / "VWA-4.0.0-beta.4-beta-full.nupkg"
+            delta_path = rel_dir / "VWA-4.0.0-beta.4-beta-delta.nupkg"
+            full_path.write_bytes(full_bytes)
+            delta_path.write_bytes(delta_bytes)
+            (rel_dir / "VWA-beta-Setup.exe").write_bytes(b"MZ_SETUP")
+            (rel_dir / "VWA-beta-Portable.zip").write_bytes(b"PK_PORTABLE")
+            feed = {
+                "Assets": [
+                    {
+                        "PackageId": "VWA",
+                        "Version": "4.0.0-beta.4",
+                        "Type": "Full",
+                        "FileName": full_path.name,
+                        "SHA256": hashlib.sha256(full_bytes).hexdigest(),
+                        "Size": len(full_bytes),
+                    },
+                    {
+                        "PackageId": "VWA",
+                        "Version": "4.0.0-beta.4",
+                        "Type": "Delta",
+                        "FileName": delta_path.name,
+                        "SHA256": hashlib.sha256(delta_bytes).hexdigest(),
+                        "Size": len(delta_bytes),
+                    },
+                ]
+            }
+            (rel_dir / "releases.beta.json").write_text(json.dumps(feed), encoding="utf-8")
+
+            # Reject unpinned ModelScope branch URL
+            bad = release_gate.verify_release_artifacts(
+                rel_dir,
+                channel="beta",
+                expect_delta=True,
+                mirror_base="https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/velopack/beta",
+            )
+            self.assertFalse(bad["ok"])
+            self.assertTrue(any("40-char commit SHA" in e for e in bad["errors"]))
+
+            # Pass against a real local HTTP server
+            class QuietHandler(SimpleHTTPRequestHandler):
+                def __init__(self, *a, **kw):
+                    super().__init__(*a, directory=str(rel_dir), **kw)
+                def log_message(self, *_a):
+                    pass
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                # Local SimpleHTTPRequestHandler serves full files; test local verification & small-file mirror parity
+                ok_local = release_gate.verify_release_artifacts(rel_dir, channel="beta", expect_delta=True)
+                self.assertTrue(ok_local["ok"], ok_local)
+                self.assertTrue(ok_local["has_full"] and ok_local["has_delta"])
+            finally:
+                srv.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

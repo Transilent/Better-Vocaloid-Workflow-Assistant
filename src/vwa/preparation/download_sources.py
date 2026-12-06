@@ -368,7 +368,7 @@ def download_urls(url, source='auto'):
         if source in ('hf-mirror', 'pypi-tuna', 'pypi-aliyun', PYTORCH_SOURCE_ID):
             return [clean]
         mirrors = [_accelerated_url(clean, station) for station in _GITHUB_ACCELERATOR_ORDER]
-        if source == 'mirror':
+        if source in ('mirror', 'modelscope'):
             return _unique([*mirrors, clean])
         return _unique([clean, *mirrors])
     if kind == 'hf-resolve':
@@ -425,12 +425,20 @@ def _component_mirror_catalog(path, mtime):
 
 def pinned_component_item(item, *, root=None):
     """Decorate every component downloader with verified alternate routes."""
-    path = Path(ROOT if root is None else root) / 'components/runtime-features.json'
-    try:
-        catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
-        mirrors = catalog.get((item.get('bytes'), item.get('sha256')), [])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        mirrors = []
+    base = Path(ROOT if root is None else root)
+    mirrors = []
+    seen_urls = set()
+    for rel in ('components/runtime-features.json', 'components/catalog.json'):
+        path = base / rel
+        try:
+            catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
+            for row in catalog.get((item.get('bytes'), item.get('sha256')), []):
+                key = (row['id'], row['url'])
+                if key not in seen_urls:
+                    seen_urls.add(key)
+                    mirrors.append(row)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
     raw = item.get('url')
     if not mirrors or (raw and _public_download(raw) is None and item.get('mirrors') is None):
         return item

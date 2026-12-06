@@ -26,7 +26,7 @@ import time
 
 from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
 from vwa.app import component_health
-from vwa.preparation.download_sources import normalize_component_source
+from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 from vwa.app.optional_components import (
     cancelled,
     download,
@@ -382,7 +382,7 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
                     continue
             def update(done, count, message, base=completed, number=index + 1):
                 progress(base + done, total, f'{message} · 文件 {number}/{len(items)}')
-            download_path = download(item, owned / 'downloads', update, check, source=source)
+            download_path = download(pinned_component_item(item), owned / 'downloads', update, check, source=source)
             downloads.append(download_path)
             if item['name'].endswith('.whl'):
                 progress(completed + item['bytes'], total, '正在安装隔离 WebGPU 运行库')

@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "description": "Unified single-source catalog for all VWA AI models, runtimes, and optional components.",
+  "mirror_policy": {
+    "primary_provider": "modelscope",
+    "modelscope_repo": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror",
+    "require_immutable_commit_sha": true
+  },
+  "components": {
+    "builtin": {
+      "category": "separation",
+      "title": "Karaoke 2",
+      "managed_kind": "core",
+      "selectors": [
+        "models/UVR_MDXNET_KARA_2.onnx",
+        "models/mdx-model-data.json"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "uvr_inst": {
+      "category": "separation",
+      "title": "UVR-MDX-NET Inst HQ 3",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
+        "dependencies/models/mdx-model-data.json"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "romaji_asr": {
+      "category": "lyrics",
+      "title": "RomajiASR",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/romajiASR/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "kashi_g2p": {
+      "category": "lyrics",
+      "title": "kashi-g2p-onnx",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi2/models/kashi-g2p-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "tifa": {
+      "category": "analysis",
+      "title": "TiFA 1.0",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi2/models/tifa-1.0-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "game": {
+      "category": "analysis",
+      "title": "GAME 1.0.3",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "rmvpe": {
+      "category": "analysis",
+      "title": "RMVPE",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/RMVPE/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "ffmpeg": {
+      "category": "runtime",
+      "title": "FFmpeg",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/ffmpeg/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "export_engine": {
+      "category": "runtime",
+      "title": "LibreSVIP",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/export/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "chinese": {
+      "category": "lyrics",
+      "title": "Qwen3-ASR-1.7B-DML",
+      "managed_kind": "feature",
+      "manifest_ref": "components/runtime-features.json#features.chinese",
+      "mirror_policy": "dual_source_required"
+    },
+    "expression": {
+      "category": "analysis",
+      "title": "WORLD (pyworld)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/runtime-features.json#features.expression",
+      "mirror_policy": "dual_source_required"
+    },
+    "roformer": {
+      "category": "separation",
+      "title": "BS-RoFormer (PyTorch)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/roformer.json",
+      "mirror_policy": "dual_source_required"
+    },
+    "roformer_onnx": {
+      "category": "separation",
+      "title": "BS-RoFormer ONNX (WebGPU/CPU)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/roformer-onnx.json",
+      "mirror_policy": "dual_source_required"
+    },
+    "pedalboard": {
+      "category": "runtime",
+      "title": "Pedalboard Audio DSP",
+      "managed_kind": "optional",
+      "manifest_ref": "components/pedalboard.json",
+      "mirror_policy": "pypi_mirrors"
+    }
+  },
+  "component_mirrors": [
+    {
+      "bytes": 1903,
+      "sha256": "1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34",
+      "note": "Shared BS-RoFormer config.yaml used by both PyTorch and ONNX variants",
+      "mirrors": []
+    }
+  ]
+}

@@ -25,6 +25,7 @@ ROOT_FILES = {
     'THIRD_PARTY_NOTICES.md',
     'THIRD_PARTY_NOTICES.zh-CN.md',
     'VWA.exe',
+    'components/catalog.json',
     'components/miniaudio-LICENSE.txt',
     'components/native-audio/chorus-pitch.json',
     'components/native-audio/native-audio.json',
