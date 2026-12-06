@@ -275,7 +275,7 @@ def _adapted_target(format, group, index, old, *, allow_curve_edits=False):
         skill = note.get('singingSkill')
         if isinstance(skill, dict) and type(skill.get('duration')) is int:
             minimum_duration = max(minimum_duration, min(old['duration'], skill['duration']))
-        pitched = bool(note.get('directPitches')) or format == 'vprx' and locked
+        pitched = (not allow_curve_edits and bool(note.get('directPitches'))) or (format == 'vprx' and locked)
         timed = timed or pitched or locked or positions is None or (not allow_curve_edits and _authored_vibrato(note))
         if format == 'vsqx' and start < group.minimum:
             timed = True
@@ -285,7 +285,7 @@ def _adapted_target(format, group, index, old, *, allow_curve_edits=False):
         if (custom_timing or note.get('pronunciation') or note.get('syllable')
                 or note.get('freezedDefaultSyllable')):
             lyric_reason = PHONEMES
-        timed = timed or custom_timing
+        timed = timed or (not allow_curve_edits and bool(custom_timing))
     elif note.get('phoneme'):
         lyric_reason = PHONEMES
     return lyric_reason, timed, pitched, minimum_duration, lang, slots
@@ -410,7 +410,9 @@ class ScoreEdits:
                     part_limits[path] = min(limit, maximum) if type(maximum) is int and maximum >= actual_end else actual_end
                 maximum = part_limits[path]
                 manual_phones = bool(note.get('phoneme_overrides') or note.get('phoneme_expressions'))
-                timed = (not self.allow_curve_edits and _nonempty(group.get('curves'))) or bool(note.get('phoneme_overrides'))
+                timed = not self.allow_curve_edits and (
+                    _nonempty(group.get('curves')) or bool(note.get('phoneme_overrides'))
+                )
                 pitched = False
             else:
                 if place.ref.get('pitchOffset', 0):
@@ -431,12 +433,16 @@ class ScoreEdits:
                         maximum = min(maximum, end - place.offset)
                 manual_phones = bool(note.get('phonemes'))
                 attributes = note.get('attributes') or {}
-                timed = ((not self.allow_curve_edits and _nonempty(group.get('parameters'))) or bool(note.get('retakes'))
-                         or bool(note.get('phonemes')) or
-                         (isinstance(attributes, dict) and bool(attributes.get('dur'))))
+                timed = not self.allow_curve_edits and (
+                    _nonempty(group.get('parameters')) or bool(note.get('retakes'))
+                    or bool(note.get('phonemes'))
+                    or (isinstance(attributes, dict) and bool(attributes.get('dur')))
+                )
                 params = group.get('parameters') or {}
-                absolute_pitch = ((not self.allow_curve_edits and _nonempty(group.get('pitchControls'))) or
-                                  bool(note.get('pitchControls') or note.get('retakes')))
+                absolute_pitch = not self.allow_curve_edits and (
+                    _nonempty(group.get('pitchControls'))
+                    or bool(note.get('pitchControls') or note.get('retakes'))
+                )
                 pitched = absolute_pitch or (not self.allow_curve_edits and _nonempty(params.get('pitchDelta')))
                 timed = timed or pitched
             raw_group = group.raw if adapted else group
@@ -453,7 +459,7 @@ class ScoreEdits:
             if adapted:
                 lyric_reason, timed, pitched, floor, language, slots = _adapted_target(
                     format, group, local_index, old, allow_curve_edits=self.allow_curve_edits)
-                if format == 'ufdata':
+                if format == 'ufdata' and not self.allow_curve_edits:
                     minimum, maximum, curve_overlaps = group.pitch_window(old['onset'], old['onset']+old['duration'])
                     timed = timed or curve_overlaps
                     pitched = group.pitch_absolute and curve_overlaps
@@ -469,7 +475,7 @@ class ScoreEdits:
                     word = self._word_key(track, language, old['lyric'])
                     self.vpr_words[word] = phones if self.vpr_words.get(word, phones) == phones else None
             else:
-                lyric_reason = PHONEMES if manual_phones or _special_lyric(old['lyric'], extended=False) else ''
+                lyric_reason = PHONEMES if (not self.allow_curve_edits and manual_phones) or _special_lyric(old['lyric'], extended=False) else ''
             structural_reason = ''
             if any(note.get(key) for key in ('locked', 'isLocked', 'isProtected', 'timingProtected')):
                 structural_reason = TIMING
@@ -588,14 +594,15 @@ class ScoreEdits:
                          if self.format in VOCALOID_FORMATS and 'lyric' in patch else target.pronunciation)
         return field_views(target.fields, {**target.old, **patch}), patch.get('pronunciation', pronunciation)
 
-    def _structural_target(self, identity):
+    def _structural_target(self, identity, *, deleting=False):
         if self.format not in STRUCTURAL_FORMATS:
             raise ValueError(UNSUPPORTED)
         target = self.targets.get(identity)
         if target is None:
             raise ValueError('所选音符不能进行结构修改。')
+        lyric_block = '' if (deleting and self.allow_curve_edits) else target.lyric_reason
         if reason := (target.structural_reason or target.timing_reason or target.pitch_reason
-                      or target.lyric_reason or (VOCALOID_LINKED_LYRIC if target.linked_notes else '')):
+                      or lyric_block or (VOCALOID_LINKED_LYRIC if target.linked_notes else '')):
             raise ValueError(reason)
         return target
 
@@ -714,7 +721,7 @@ class ScoreEdits:
             if target is None:
                 raise ValueError('所选音符的身份或原生编辑能力已变化，请重新载入。')
             if edit.get('deleted'):
-                self._structural_target(identity)
+                self._structural_target(identity, deleting=True)
                 deleted.add(identity)
                 continue
             local = dict(target.old)
@@ -920,6 +927,12 @@ class ScoreEdits:
                     _native(native, path[:-1])[path[-1]] = value
                 changed[field] = {'before': target.old[field], 'after': value}
             if changed:
+                if self.format == 'svp' and 'lyric' in changed and 'pronunciation' not in changed and native.get('phonemes'):
+                    derived['phonemes'] = {'before': native['phonemes'], 'after': ''}
+                    native['phonemes'] = ''
+                elif self.format == 'ustx' and 'lyric' in changed and native.get('phoneme_overrides'):
+                    derived['phoneme_overrides'] = {'before': native['phoneme_overrides'], 'after': []}
+                    native['phoneme_overrides'] = []
                 if self.format == 'ufdata' and changed.keys() & {'onset', 'duration'}:
                     end = edit.get('onset', target.old['onset']) + edit.get('duration', target.old['duration'])
                     derived['tickOff'] = {'before': native['tickOff'], 'after': end}

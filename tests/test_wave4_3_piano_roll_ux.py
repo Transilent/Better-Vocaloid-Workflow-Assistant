@@ -675,6 +675,52 @@ Window {
         # Non-zero VPR part offset (480 ticks = 0.5s at 120 BPM) must round-trip in seconds
         self.assertTrue(any(0.55 <= pt[0] <= 1.05 and pt[1] > 0.3 for seg in vpr_curves['breathiness'] for pt in seg))
 
+    def test_interactive_note_edits_unlock_prepared_phonemes_dur_retakes_and_overrides(self):
+        """Interactive mode (allow_curve_edits=True) unlocks move/resize/lyric/delete on SVP/USTX notes with phonemes/dur/retakes."""
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import read_project
+
+        svp = _sample_svp_dict()
+        notes = svp['tracks'][0]['mainGroup']['notes']
+        notes[0]['phonemes'] = 'n i'
+        notes[0]['attributes'] = {'dur': [0.9, 1.1]}
+        notes[1]['phonemes'] = 'h a o'
+        notes[1]['retakes'] = {'pitch': [{'id': 1, 'seed': 42}]}
+        notes[1]['pitchControls'] = [{'type': 'point', 'pos': 0, 'pitch': 62}]
+        svp['tracks'][0]['mainGroup']['parameters']['pitchDelta'] = {'mode': 'cubic', 'points': [0, 12.0, 705_600_000, -8.0]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svp_path = Path(tmp) / 'prepared.svp'
+            svp_path.write_text(json.dumps(svp, ensure_ascii=False), encoding='utf-8')
+
+            strict = ProjectNotes.load(svp_path, allow_curve_edits=False)
+            strict_notes = sorted(strict.notes.values(), key=lambda r: r['start'])
+            self.assertTrue(strict_notes[0]['timingReason'])
+            self.assertTrue(strict_notes[0]['lyricReason'])
+            self.assertTrue(strict_notes[1]['pitchReason'])
+
+            interactive = ProjectNotes.load(svp_path, allow_curve_edits=True)
+            inter_notes = sorted(interactive.notes.values(), key=lambda r: r['start'])
+            for row in (inter_notes[0], inter_notes[1]):
+                self.assertEqual(row['timingReason'], '')
+                self.assertEqual(row['pitchReason'], '')
+                self.assertEqual(row['lyricReason'], '')
+
+            # Timing/pitch edit preserves phonemes and dur; lyric edit clears stale phonemes
+            raw = read_project(svp_path, 'svp')
+            edited_geom, _ = interactive.score_editor.materialize(raw, [
+                {'note_id': inter_notes[0]['id'], 'duration': 600_000_000, 'pitch': 61},
+                {'note_id': inter_notes[1]['id'], 'lyric': '呀'},
+                {'note_id': inter_notes[3]['id'], 'deleted': True},
+            ])
+            out_notes = edited_geom['tracks'][0]['mainGroup']['notes']
+            self.assertEqual(len(out_notes), 3)
+            self.assertEqual(out_notes[0]['duration'], 600_000_000)
+            self.assertEqual(out_notes[0]['phonemes'], 'n i')
+            self.assertEqual(out_notes[0]['attributes']['dur'], [0.9, 1.1])
+            self.assertEqual(out_notes[1]['lyrics'], '呀')
+            self.assertEqual(out_notes[1]['phonemes'], '')
+
 
 if __name__ == '__main__':
     unittest.main()
