@@ -704,7 +704,7 @@ Rectangle {
                         controller: page.controller
                         view: page.view
                         tracks: page.tracks
-                        notes: page.controller.notes
+                        notes: [] // The Python timeline projects directly from ProjectNotes.
                         regions: page.controller.regions.filter(row => row.enabled)
                         reviewMarkers: page.controller.reviewMarkers
                         reviewActiveId: page.controller.reviewActiveId

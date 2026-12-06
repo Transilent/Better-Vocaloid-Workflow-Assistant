@@ -102,18 +102,27 @@ CoreTimelineCanvas {
     readonly property real plotHeight: plotBottom - plotTop
     readonly property real rowsInView: Math.min(128, plotHeight / pitchRowHeight)
     readonly property real pitchOffset: clamp(topRow, 0, 128 - rowsInView)
-    readonly property var indexedNotes: drawingActive ? indexNotes() : ({})
-    readonly property var activeNotes: indexedNotes[activeTrack]
-    readonly property var visibleNotes: visibleSlice(activeNotes)
-    readonly property var visibleLaneNotes: laneTracks.map(entry => visibleSlice(indexedNotes[String(entry.track.id)]))
+    readonly property int sceneRevision: controller.timeline.revision
+    readonly property var viewportState: ({
+        activeTrack: activeTrack, visibleStart: visibleStart, visibleSpan: visibleSpan,
+        plotLeft: plotLeft, plotRight: plotRight, plotTop: plotTop, plotBottom: plotBottom,
+        pitchRowHeight: pitchRowHeight, pitchOffset: pitchOffset, scale: scale,
+        rulerHeight: rulerHeight, regionRowHeight: regionRowHeight, regionRowCount: regionRowCount,
+        regionBandHeight: regionBandHeight, multi: multi,
+        laneTrackIds: laneTracks.map(entry => String(entry.track.id)),
+        accent: theme.accent, font: theme.uiFont, beatMarks: beatMarks
+    })
+    readonly property var visibleNotes: drawingActive
+        ? controller.timeline.visibleNotes([activeTrack], viewportState, sceneRevision) : []
+    readonly property var visibleLaneNotes: drawingActive
+        ? laneTracks.map(entry => controller.timeline.visibleNotes([String(entry.track.id)], viewportState, sceneRevision)) : []
     readonly property var laneNotes: multi ? [].concat(...visibleLaneNotes).sort(compareNotes) : []
-    readonly property var interactionNotes: multi ? laneNotes : visibleNotes
+    readonly property bool hasPitchNotes: drawingActive && controller.timeline.hasPitchNotes(viewportState, sceneRevision)
     readonly property var styleSpans: drawingActive ? collectRegions() : ({})
     readonly property var styledTracks: multi ? laneTracks.map(entry => String(entry.track.id))
         : activeTrack.length > 0 ? [activeTrack] : []
     readonly property int regionRowCount: hasSource ? (multi ? laneTracks.length : 1) : 0
     readonly property var styleBlocks: drawingActive ? collectStyleBlocks() : []
-    readonly property var noteRects: drawingActive ? layoutNotes() : []
     readonly property int visibleNoteCount: visibleNotes.length
     readonly property var focusedNote: visibleNotes.find(entry =>
         entry.trackId === focusedTrackId && entry.id === focusedNoteId)
@@ -152,7 +161,6 @@ CoreTimelineCanvas {
     property var ghostRequest: null
     property var lyricNote: null
     property var pitchGesture: null
-    property var edgeCache: null
 
     activeFocusOnTab: hasSource
     Accessible.role: Accessible.Pane
@@ -204,69 +212,8 @@ CoreTimelineCanvas {
             || a.pitch - b.pitch || a.end - b.end || a.id.localeCompare(b.id)
     }
 
-    function intervalIndex(rows) {
-        let end = -Infinity
-        return { rows: rows, ends: rows.map(note => end = Math.max(end, note.end)) }
-    }
 
-    function visibleSlice(index) {
-        if (!index)
-            return []
-        let low = 0
-        let high = index.ends.length
-        while (low < high) {
-            const mid = (low + high) >> 1
-            if (index.ends[mid] <= visibleStart) low = mid + 1
-            else high = mid
-        }
-        const result = []
-        for (let i = low; i < index.rows.length; ++i) {
-            const note = index.rows[i]
-            if (note.start >= visibleEnd) break
-            if (note.end > visibleStart) result.push(note)
-        }
-        return result
-    }
 
-    function indexNotes() {
-        const laneMap = Object.create(null)
-        for (let i = 0; i < laneTracks.length; ++i)
-            laneMap[String(laneTracks[i].track.id)] = laneTracks[i]
-        const rows = Object.create(null)
-        for (const note of notes) {
-            const trackId = String(note.trackId)
-            const lane = laneMap[trackId]
-            if (lane === undefined && trackId !== activeTrack)
-                continue
-            const start = numberOr(note.start, Number.NaN)
-            const end = numberOr(note.end, Number.NaN)
-            const pitch = numberOr(note.pitch, Number.NaN)
-            if (!(end > start && Number.isInteger(pitch) && pitch >= 0 && pitch <= 127))
-                continue
-            if (!rows[trackId]) rows[trackId] = []
-            const visual = { id: String(note.id), trackId: trackId,
-                lane: lane || {track: findTrack(trackId), index: trackOrder(trackId), order: 0},
-                lyric: String(note.lyric || "").trim(), pitch: pitch, start: start, end: end,
-                readOnlyReason: String(note.readOnlyReason || ""), lyricReason: String(note.lyricReason || ""),
-                timingReason: String(note.timingReason || ""), pitchReason: String(note.pitchReason || ""),
-                drawReason: String(note.drawReason || "") }
-            visual.trackInk = trackColor(visual.lane.index)
-            rows[trackId].push(visual)
-        }
-        const result = Object.create(null)
-        for (const trackId of Object.keys(rows)) {
-            const ordered = rows[trackId].sort(compareNotes)
-            const index = intervalIndex(ordered)
-            const pitches = []
-            for (const note of ordered) {
-                if (!pitches[note.pitch]) pitches[note.pitch] = []
-                pitches[note.pitch].push(note)
-            }
-            index.pitches = pitches.map(intervalIndex)
-            result[trackId] = index
-        }
-        return result
-    }
 
     function findTrack(trackId) {
         return tracks.find(entry => String(entry.id) === String(trackId)) || {id: trackId, name: ''}
@@ -304,79 +251,8 @@ CoreTimelineCanvas {
         return blocks
     }
 
-    function collectEdges() {
-        const all = new Set()
-        const perTrack = Object.create(null)
-        const snapTracks = new Set(Object.keys(targetTracks))
-        for (const note of interactionNotes) {
-            if (note.lane.track.editable === false)
-                continue
-            if (!perTrack[note.trackId])
-                perTrack[note.trackId] = new Set()
-            for (const edge of [note.start, note.end]) {
-                if (snapTracks.has(note.trackId))
-                    all.add(edge)
-                perTrack[note.trackId].add(edge)
-            }
-        }
-        const byTime = (a, b) => a - b
-        const tracks = Object.create(null)
-        for (const id of Object.keys(perTrack))
-            tracks[id] = Array.from(perTrack[id]).sort(byTime)
-        return {all: Array.from(all).sort(byTime), tracks: tracks}
-    }
 
-    function snapTime(seconds, modifiers, trackId, ignore) {
-        if (!view.snapEnabled || !snapAllowed(modifiers))
-            return seconds
-        if (ignore && view.beatDivision)
-            return controller.snapBeat(seconds)
-        const source = interactionNotes
-        if (!edgeCache || edgeCache.notes !== source || edgeCache.targets !== targetTracks)
-            edgeCache = { notes: source, targets: targetTracks, edges: collectEdges() }
-        const edges = trackId ? edgeCache.edges.tracks[trackId] || [] : edgeCache.edges.all
-        if (!edges.length)
-            return view.beatDivision ? controller.snapBeat(seconds) : seconds
-        let left = 0
-        let right = edges.length
-        while (left < right) {
-            const mid = (left + right) >> 1
-            if (edges[mid] < seconds)
-                left = mid + 1
-            else
-                right = mid
-        }
-        let a = left - 1
-        let b = left
-        function ignored(edge) { return ignore && (edge === ignore.start || edge === ignore.end) }
-        while (a >= 0 && ignored(edges[a])) --a
-        while (b < edges.length && ignored(edges[b])) ++b
-        const before = a >= 0 ? edges[a] : Infinity
-        const after = b < edges.length ? edges[b] : Infinity
-        const nearest = Math.abs(seconds - before) <= Math.abs(seconds - after) ? before : after
-        if (Math.abs(nearest - seconds) * plotWidth / visibleSpan <= 9 * scale)
-            return nearest
-        return view.beatDivision ? controller.snapBeat(seconds) : seconds
-    }
 
-    function styleForNote(note) {
-        if (note.readOnlyReason)
-            return null
-        const spans = styleSpans[note.trackId]
-        if (!spans)
-            return null
-        let first = 0
-        let last = spans.length
-        while (first < last) {
-            const middle = (first + last) >> 1
-            if (Number(spans[middle].end) <= note.start + 0.000001)
-                first = middle + 1
-            else
-                last = middle
-        }
-        return first < spans.length && Number(spans[first].start) < note.end - 0.000001
-            ? spans[first] : null
-    }
 
     function pitchName(pitch) {
         const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -406,14 +282,6 @@ CoreTimelineCanvas {
         return laneTracks[index] || null
     }
 
-    function laneNoteAt(x, y, trackId) {
-        if (x < plotLeft || x > plotRight)
-            return null
-        const at = timeForPlotX(x - plotLeft)
-        const candidates = laneNotes.filter(note => note.trackId === String(trackId)
-            && note.start <= at + 0.000001 && note.end >= at - 0.000001)
-        return candidates.sort((a, b) => a.end - a.start - (b.end - b.start))[0] || null
-    }
 
     function laneDescription(lane) {
         if (!lane)
@@ -443,80 +311,33 @@ CoreTimelineCanvas {
             + ":" + String(seconds % 60).padStart(2, "0") + fraction
     }
 
-    function appendNoteRects(result, cluster, slots, rowTop) {
-        const inset = Math.max(2, Math.round(2 * scale))
-        const step = (pitchRowHeight - 2 * inset) / slots
-        for (const entry of cluster) {
-            const top = rowTop + inset + entry.slot * step
-            const bottom = top + step - (slots > 1 ? 1 : 0)
-            const y = Math.max(plotTop, top)
-            const endY = Math.min(plotBottom, bottom)
-            if (endY > y) {
-                result.push({ note: entry.note, x: entry.left, y: y,
-                    width: entry.right - entry.left, height: endY - y,
-                    full: entry.full && y === top && endY === bottom })
-            }
-        }
-    }
 
-    function layoutNotes() {
-        // Reserve subrows only where notes collide on the same semitone. Paint
-        // and hit testing both use the resulting, clipped rectangles.
-        const result = []
-        if (!activeNotes) return result
-        const maxSlots = Math.max(1, Math.floor((pitchRowHeight - 4) / 5))
-        const low = Math.max(0, Math.floor(128 - pitchOffset - rowsInView))
-        const high = Math.min(127, Math.ceil(127 - pitchOffset))
-        for (let pitch = low; pitch <= high; ++pitch) {
-            const rowTop = yForPitch(pitch)
-            if (rowTop + pitchRowHeight <= plotTop || rowTop >= plotBottom) continue
-            let cluster = []
-            let ends = []
-            let clusterEnd = -Infinity
-            for (const note of visibleSlice(activeNotes.pitches[pitch])) {
-                const rawLeft = xForTime(note.start)
-                const rawRight = xForTime(note.end)
-                const left = Math.max(plotLeft, rawLeft)
-                const right = Math.min(plotRight, Math.max(rawLeft + 2, rawRight))
-                if (right <= left)
-                    continue
-                if (left >= clusterEnd && cluster.length) {
-                    appendNoteRects(result, cluster, ends.length, rowTop)
-                    cluster = []
-                    ends = []
-                    clusterEnd = -Infinity
-                }
-                let slot = ends.findIndex(end => end <= left)
-                if (slot < 0)
-                    slot = ends.length < maxSlots ? ends.length : ends.indexOf(Math.min(...ends))
-                ends[slot] = Math.max(ends[slot] || -Infinity, right)
-                clusterEnd = Math.max(clusterEnd, right)
-                cluster.push({ note: note, left: left, right: right, slot: slot,
-                    full: rawLeft >= plotLeft - 0.5 && rawRight <= plotRight + 0.5 })
-            }
-            appendNoteRects(result, cluster, ends.length || 1, rowTop)
-        }
-        return result
-    }
+
+
 
     function noteBoxAt(x, y) {
-        for (let i = noteRects.length - 1; i >= 0; --i) {
-            const box = noteRects[i]
-            if (x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height)
-                return box
-        }
-        return null
+        // Observe the revision when called from a hover binding.
+        const revision = sceneRevision
+        const hit = controller.timeline.hitTest(x, y, viewportState, noteGhost && !noteGhost.reason ? noteGhost.notes || [] : [])
+        return hit.noteId ? hit : null
     }
 
     function resizeEdge(box, x) {
-        if (!box || box.note.timingReason || box.width < 8 * scale)
-            return ""
-        const hit = Math.min(box.width / 3, 10 * scale)
-        if (box.note.end <= visibleEnd && x >= box.x + box.width - hit)
-            return "resize"
-        if (box.note.start >= visibleStart && x <= box.x + hit)
-            return "resize_left"
-        return ""
+        return box ? box.edge : ""
+    }
+
+    function snapAt(seconds, modifiers, trackId, ignore) {
+        return controller.timeline.snapTime(seconds, snapAllowed(modifiers), trackId || "", ignore || {}, viewportState)
+    }
+
+    function pitchNoteAt(x, y) {
+        const note = controller.timeline.pitchNoteAt(x + plotLeft, y + plotTop, viewportState, view.pitchMaxCents || 200)
+        return note.id ? note : null
+    }
+
+    function laneNoteAt(x, y, trackId) {
+        const note = controller.timeline.laneNoteAt(x, String(trackId), viewportState)
+        return note.id ? note : null
     }
 
     function resizeHit(box, x) {
@@ -528,7 +349,7 @@ CoreTimelineCanvas {
         const dx = x - pressX
         const horizontal = !note.timingReason && Math.abs(dx) >= 2 * scale
         const edge = gesture.action === "resize" ? note.end : note.start
-        const seconds = horizontal ? snapTime(edge + dx * visibleSpan / plotWidth, modifiers, note.trackId, note) : edge
+        const seconds = horizontal ? snapAt(edge + dx * visibleSpan / plotWidth, modifiers, note.trackId, note) : edge
         const pitch = gesture.action === "move" && !note.pitchReason
             ? clamp(note.pitch - Math.round((y - pressY) / pitchRowHeight), 0, 127) : note.pitch
         return {seconds: seconds, pitch: pitch, horizontal: horizontal}
@@ -558,22 +379,6 @@ CoreTimelineCanvas {
 
     onPitchZoomRequested: (delta, anchorY) => zoomPitch(delta > 0 ? 1.15 : 1 / 1.15, anchorY)
 
-    function pitchNoteAt(x, y) {
-        const exact = noteBoxAt(plotLeft + x, plotTop + y)
-        if (exact)
-            return exact.note
-        const time = timeForPlotX(x)
-        let nearest = null
-        let distance = ((view.pitchMaxCents || 200) / 100 + 0.65) * pitchRowHeight
-        for (const note of visibleNotes) {
-            const gap = Math.abs(plotTop + y - yForPitch(note.pitch) - pitchRowHeight / 2)
-            if (note.start <= time && time < note.end && gap < distance) {
-                distance = gap
-                nearest = note
-            }
-        }
-        return nearest
-    }
 
     function pitchSample(x, y, modifiers, force) {
         const gesture = pitchGesture
@@ -630,7 +435,7 @@ CoreTimelineCanvas {
     function suggestPitch() {
         if (!drawingActive || !visibleNotes.length || (!centerOnSource && !checkTargetPitch))
             return
-        if (centerOnSource || !noteRects.length) {
+        if (centerOnSource || !hasPitchNotes) {
             const first = visibleNotes.find(note => note.trackId === activeTrack) || visibleNotes[0]
             topRow = clamp(Math.round(127 - first.pitch - (rowsInView - 1) / 2), 0, 128 - rowsInView)
         }
@@ -768,14 +573,14 @@ CoreTimelineCanvas {
         pressY = y
         selectOnly = !!(modifiers & Qt.ShiftModifier)
         gestureType = styleTool && !selectOnly ? "style" : "range"
-        pressTime = snapTime(timeForPlotX(x), modifiers, "")
+        pressTime = snapAt(timeForPlotX(x), modifiers, "")
         dragTime = pressTime
     }
 
     function finishRange(x, modifiers) {
         const kind = gestureType
         const moved = Math.abs(x - pressX) >= 3 * scale
-        const end = snapTime(timeForPlotX(x), modifiers, "")
+        const end = snapAt(timeForPlotX(x), modifiers, "")
         const first = Math.min(pressTime, end)
         const last = Math.max(pressTime, end)
         clearGesture()
@@ -802,9 +607,7 @@ CoreTimelineCanvas {
                 clearSelection()
             return
         }
-        const hits = noteRects.filter(box => box.x < right && box.x + box.width > left
-            && box.y < bottom && box.y + box.height > top)
-        const hitIds = hits.map(box => box.note.id)
+        const hitIds = controller.timeline.marqueeNoteIds(left, top, right, bottom, viewportState)
         let nextIds = hitIds
         if (additive) {
             nextIds = Array.from(new Set(selectedNotes.concat(hitIds)))
@@ -817,8 +620,8 @@ CoreTimelineCanvas {
             nextIds = Array.from(nextSet)
         }
         controller.selectNotes(nextIds)
-        if (hits.length) {
-            const note = hits[hits.length - 1].note
+        if (hitIds.length) {
+            const note = visibleNotes.find(entry => entry.id === hitIds[hitIds.length - 1])
             revealPitch(note.pitch, note.trackId, note.id)
             noteFocused()
         }
@@ -853,7 +656,7 @@ CoreTimelineCanvas {
             _scorePaintQueued = false
             if (drawingActive && scoreDirty) {
                 scoreDirty = false
-                score.scene = scoreScene()
+                controller.timeline.projectScene(score, viewportState, sceneInteraction)
             }
         })
     }
@@ -938,7 +741,7 @@ CoreTimelineCanvas {
     onTargetKeyChanged: scheduleScorePaint()
     onVisibleNotesChanged: { if (!panGesture) schedulePitchSuggestion(); scheduleScorePaint() }
     onLaneNotesChanged: scheduleScorePaint(); onLaneTracksChanged: scheduleScorePaint()
-    onNoteRectsChanged: scheduleScorePaint(); onStyleSpansChanged: scheduleScorePaint()
+    onHasPitchNotesChanged: scheduleScorePaint(); onStyleSpansChanged: scheduleScorePaint()
     onReviewMarkersChanged: scheduleScorePaint()
     onReviewActiveIdChanged: scheduleScorePaint()
     onActiveTrackChanged: { closeLyric(); clearGesture(); scheduleScorePaint() }
@@ -1019,89 +822,24 @@ CoreTimelineCanvas {
         }
     }
 
-    function scoreScene() {
-        const marks = []
-        forEachTimeMark((seconds, level, label) => {
-            const x = Math.round(xForTime(seconds))
-            if (x >= plotLeft && x < plotRight) marks.push([x, level, label])
-        })
-        const selections = []
-        function addSelection(first, last, drag) {
-            if (last > first)
-                selections.push([Math.max(plotLeft, xForTime(first)), Math.min(plotRight, xForTime(last)), drag])
-        }
-        if (!selectedNotes.length) addSelection(selectionStart, selectionEnd, false)
-        addSelection(Math.min(pressTime, dragTime), Math.max(pressTime, dragTime), true)
 
-        const flagged = []
-        const boxes = noteRects.map(box => {
-            const note = box.note
-            const marker = reviewMarkers.notes[note.id]
-            if (marker) flagged.push([box.x, box.y, box.width, box.height,
-                marker.severity === "high", marker.id === reviewActiveId])
-            const track = note.trackInk
-            const style = styleForNote(note)
-            const color = style && style.color ? style.color : track
-            const selected = selectedNoteSet.has(note.id)
-                || (activeFocus && note === focusedNote && !selectedNotes.length)
-            return [box.x, box.y, box.width, box.height, Qt.color(color), multi && style ? track : null,
-                box.full ? note.lyric : "", !!note.readOnlyReason || note.lane.track.editable === false,
-                selected, note === hoveredNote,
-                noteTool && !note.timingReason && note.end <= visibleEnd && box.width >= 9 * scale]
-        })
-        const gaps = []
-        for (const gap of reviewMarkers.gaps) {
-            if (gap.trackId !== activeTrack) continue
-            const left = Math.max(plotLeft, xForTime(gap.start))
-            const right = Math.min(plotRight, xForTime(gap.end))
-            const top = yForPitch(gap.pitch) + 2 * scale
-            const height = Math.max(1, pitchRowHeight - 4 * scale)
-            if (right > left && top + height > plotTop && top < plotBottom)
-                gaps.push([left, top, right - left, height, gap.lyric, gap.id === reviewActiveId])
-        }
-        const lanes = []
-        let footer = null
-        if (multi) {
-            for (let row = 0; row < laneTracks.length; ++row) {
-                const lane = laneTracks[row]
-                const trackId = String(lane.track.id)
-                const track = trackColor(lane.index)
-                const notes = []
-                for (const note of visibleLaneNotes[row]) {
-                    const x = xForTime(note.start)
-                    const left = Math.max(plotLeft, x)
-                    const right = Math.min(plotRight, Math.max(x + 2 * scale, xForTime(note.end)))
-                    if (right <= left) continue
-                    const style = styleForNote(note)
-                    notes.push([left, right - left, note.pitch, Qt.color(style && style.color ? style.color : track),
-                        note.lyric, note === hoveredLaneNote])
-                }
-                const spans = []
-                for (const region of styleSpans[trackId] || []) {
-                    if (region.end <= visibleStart || region.start >= visibleEnd) continue
-                    const x = Math.max(plotLeft, xForTime(Number(region.start)))
-                    const end = Math.min(plotRight, xForTime(Number(region.end)))
-                    if (end > x) spans.push([x, end - x, Qt.color(region.color || track)])
-                }
-                lanes.push([String(lane.track.name || trackId), activeTrack === trackId, track, notes, spans])
-            }
-            const track = targetTracks[activeTrack]
-            const name = track ? String(track.track.name) : String(findTrack(activeTrack).name || activeTrack || "—")
-            const hidden = hiddenLaneCount > 0
-                ? " · " + vwaTr("另有 {count} 轨，从焦点框选择").replace("{count}", hiddenLaneCount) : ""
-            footer = [vwaTr("当前时间没有歌词"), vwaTr("焦点钢琴卷帘") + " · " + name + hidden,
-                laneY(laneTracks.length), focusHeaderHeight, laneRowHeight, regionBandHeight]
-        }
-        return {
-            geometry: [plotLeft, plotRight, plotTop, plotBottom, pitchRowHeight, pitchOffset, rulerHeight, scale],
-            marks: marks, selections: selections, notes: boxes, lanes: lanes, laneFooter: footer,
-            reviewFlags: flagged, reviewGaps: gaps,
-            regions: [multi ? 0 : regionRowCount, regionRowHeight, vwaTr("风格"),
-                (styleSpans[activeTrack] || []).length ? "" : vwaTr("还未应用片段")],
-            pitchLabel: qsTr("音高"), font: theme.uiFont,
-            activePitch: activePitch
-        }
-    }
+    readonly property var sceneInteraction: ({
+        selectedNoteIds: selectedNotes, focusedNoteId: focusedNoteId, activeFocus: activeFocus,
+        hoveredNoteId: hoveredNote ? hoveredNote.id : "",
+        hoveredLaneNoteId: hoveredLaneNote ? hoveredLaneNote.id : "",
+        noteTool: noteTool, activePitch: activePitch,
+        selectionStart: selectionStart, selectionEnd: selectionEnd, pressTime: pressTime, dragTime: dragTime,
+        previewNotes: noteGhost && !noteGhost.reason ? noteGhost.notes || [] : [],
+        reviewMarkers: reviewMarkers, reviewActiveId: reviewActiveId,
+        regionLabel: vwaTr("风格"), emptyRegionLabel: vwaTr("还未应用片段"), pitchLabel: qsTr("音高"),
+        laneFooter: multi ? [vwaTr("当前时间没有歌词"),
+            vwaTr("焦点钢琴卷帘") + " · " + String(findTrack(activeTrack).name || activeTrack || "—")
+                + (hiddenLaneCount > 0 ? " · " + vwaTr("另有 {count} 轨，从焦点框选择").replace("{count}", hiddenLaneCount) : ""),
+            laneY(laneTracks.length), focusHeaderHeight, laneRowHeight, regionBandHeight] : null
+    })
+    onViewportStateChanged: scheduleScorePaint()
+    onSceneInteractionChanged: scheduleScorePaint()
+    onSceneRevisionChanged: scheduleScorePaint()
 
     TuningScorePaintItem {
         id: score
@@ -1179,7 +917,7 @@ CoreTimelineCanvas {
                         return
                     }
                     if (pressed && isFinite(timeline.pressTime))
-                        timeline.dragTime = timeline.snapTime(timeline.timeForPlotX(mouse.x - timeline.plotLeft), mouse.modifiers, "")
+                        timeline.dragTime = timeline.snapAt(timeline.timeForPlotX(mouse.x - timeline.plotLeft), mouse.modifiers, "")
                     timeline.hoveredLaneNote = timeline.laneNoteAt(mouse.x,
                         mouse.y + laneInput.y, modelData.track.id)
                 }
@@ -1330,14 +1068,14 @@ CoreTimelineCanvas {
                     const shift = delta * timeline.visibleSpan / timeline.plotWidth
                     const track = String(styleBlock.region.trackId)
                     if (mode === "left") {
-                        start = timeline.clamp(timeline.snapTime(first + shift, mouse.modifiers, track),
+                        start = timeline.clamp(timeline.snapAt(first + shift, mouse.modifiers, track),
                                                timeline.origin, last - .025)
                     } else if (mode === "right") {
-                        end = timeline.clamp(timeline.snapTime(last + shift, mouse.modifiers, track),
+                        end = timeline.clamp(timeline.snapAt(last + shift, mouse.modifiers, track),
                                              first + .025, timeline.fullEnd)
                     } else {
-                        const nearFirst = timeline.snapTime(first + shift, mouse.modifiers, track) - first
-                        const nearLast = timeline.snapTime(last + shift, mouse.modifiers, track) - last
+                        const nearFirst = timeline.snapAt(first + shift, mouse.modifiers, track) - first
+                        const nearLast = timeline.snapAt(last + shift, mouse.modifiers, track) - last
                         const snapped = nearFirst === shift ? nearLast : nearLast === shift ? nearFirst
                             : (Math.abs(nearFirst - shift) <= Math.abs(nearLast - shift) ? nearFirst : nearLast)
                         const bounded = timeline.clamp(snapped, timeline.origin - first, timeline.fullEnd - last)
@@ -1476,7 +1214,7 @@ CoreTimelineCanvas {
                 rightPanned = false
                 const hitBox = timeline.noteBoxAt(mouse.x + x, mouse.y + y)
                 timeline.contextNote = hitBox ? hitBox.note : null
-                timeline.contextTime = timeline.snapTime(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
+                timeline.contextTime = timeline.snapAt(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
                 timeline.gestureType = "right_pan"
                 if (!hitBox)
                     timeline.panGesture = timeline.beginPan(mouse.x, mouse.y)
@@ -1570,7 +1308,7 @@ CoreTimelineCanvas {
                     ? timeline.controller.previewNoteGeometry(gesture.note.id, gesture.action,
                         request.seconds, request.pitch, request.horizontal) : null
             } else if (isFinite(timeline.pressTime))
-                timeline.dragTime = timeline.snapTime(timeline.timeForPlotX(mouse.x), mouse.modifiers, "")
+                timeline.dragTime = timeline.snapAt(timeline.timeForPlotX(mouse.x), mouse.modifiers, "")
         }
         onReleased: function(mouse) {
             const kind = timeline.gestureType
@@ -1649,7 +1387,7 @@ CoreTimelineCanvas {
             if (box) {
                 timeline.openLyric(box.note)
             } else if (timeline.noteTool && timeline.scoreEditable && !timeline.view.busy) {
-                const start = timeline.snapTime(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
+                const start = timeline.snapAt(timeline.timeForPlotX(mouse.x), mouse.modifiers, timeline.activeTrack)
                 const bpmVal = Number(timeline.view.bpm || 120)
                 const div = Number(timeline.view.beatDivision || 8)
                 const dur = timeline.view.snapEnabled && bpmVal > 0 && div > 0
@@ -1827,25 +1565,6 @@ CoreTimelineCanvas {
             width: visible ? Math.max(2, timeline.xForTime(liveInk.eraseBounds.last) - timeline.plotLeft - x) : 0
             height: parent.height
             color: Qt.rgba(0.96, 0.43, 0.55, 0.24)
-        }
-    }
-
-    Item {
-        x: timeline.plotLeft; y: timeline.plotTop
-        width: timeline.plotWidth; height: timeline.plotHeight
-        clip: true
-        Repeater {
-            model: (timeline.noteGhost || {}).notes || []
-            Rectangle {
-                required property var modelData
-                x: timeline.xForTime(modelData.start) - timeline.plotLeft
-                y: timeline.yForPitch(modelData.pitch) - timeline.plotTop + 2
-                width: Math.max(2, timeline.xForTime(modelData.end) - timeline.plotLeft - x)
-                height: timeline.pitchRowHeight - 4
-                color: Qt.rgba(timeline.theme.accent.r, timeline.theme.accent.g, timeline.theme.accent.b,
-                    timeline.theme.accent.a * .78)
-                border.color: timeline.theme.text
-            }
         }
     }
 

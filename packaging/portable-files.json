@@ -1210,6 +1210,10 @@
       "source": "src/vwa/tuning/style_presets.py"
     },
     {
+      "file": "src/vwa/tuning/timeline_scene.py",
+      "source": "src/vwa/tuning/timeline_scene.py"
+    },
+    {
       "file": "src/vwa/tuning/tuning_clock.py",
       "source": "src/vwa/tuning/tuning_clock.py"
     },

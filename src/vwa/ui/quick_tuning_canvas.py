@@ -5,7 +5,7 @@ from functools import cache, lru_cache
 import math
 
 import numpy as np
-from PySide6.QtCore import Property, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import Property, QObject, QPointF, QRectF, Qt, Signal, Slot
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTextLayout, QTransform,
 )
@@ -13,6 +13,8 @@ from PySide6.QtQml import QJSValue, qmlRegisterType
 from PySide6.QtQuick import (
     QQuickItem, QSGNode, QSGRendererInterface,
 )
+
+from vwa.tuning.timeline_scene import SCENE_KEYS, TRACK_COLORS, TimelineScene
 
 from vwa.ui.quick_gpu_geom import (
     RectBatch,
@@ -122,14 +124,105 @@ _PALETTE_KEYS = (
     'surface', 'raised', 'base', 'pitchBlack', 'pitchWhite', 'pianoBlack', 'pianoWhite',
     'gridSub', 'gridBeat', 'gridBar', 'accent', 'text', 'muted', 'line', 'lineSubtle',
 )
-_SCENE_KEYS = (
-    'geometry', 'marks', 'selections', 'notes', 'lanes', 'laneFooter',
-    'regions', 'pitchLabel', 'font',
-)
+_SCENE_KEYS = SCENE_KEYS
+
+
+class TuningTimelineController(QObject):
+    """Small QML command surface; full score snapshots stay in Python."""
+
+    changed = Signal()
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self._revision = 0
+        self._projector = TimelineScene(owner.project)
+        owner.notesChanged.connect(self._invalidate)
+        owner.regionsChanged.connect(self._invalidate)
+
+    def _invalidate(self):
+        self._revision += 1
+        self.changed.emit()
+
+    @Property(int, notify=changed)
+    def revision(self):
+        return self._revision
+
+    def _engine(self):
+        if self._projector.project is not self.owner.project:
+            self._projector = TimelineScene(self.owner.project)
+        return self._projector
+
+    @staticmethod
+    def _viewport(viewport):
+        result = dict(viewport)
+        color = result.get('accent')
+        if isinstance(color, QColor):
+            result['accent'] = color.name(QColor.NameFormat.HexArgb)
+        return result
+
+    def _note(self, note, viewport):
+        tracks = list(self.owner.project.tracks.values()) if self.owner.project else []
+        index = next((i for i, track in enumerate(tracks) if track['id'] == note['trackId']), 0)
+        track = tracks[index] if tracks else {'id': note['trackId'], 'name': ''}
+        lanes = viewport.get('laneTrackIds', [])
+        order = lanes.index(note['trackId']) if note['trackId'] in lanes else 0
+        return {**note, 'lyric': str(note.get('lyric', '')).strip(),
+                'lane': {'track': track, 'index': index, 'order': order},
+                'trackInk': viewport.get('accent', '#4e9af1') if index == 0 else TRACK_COLORS[index % len(TRACK_COLORS)]}
+
+    @Slot('QVariantList', 'QVariantMap', int, result='QVariantList')
+    def visibleNotes(self, tracks, viewport, _revision):
+        viewport = self._viewport(viewport)
+        return [self._note(note, viewport) for note in self._engine().visible_notes(tracks, viewport)]
+
+    @Slot('QVariantMap', int, result=bool)
+    def hasPitchNotes(self, viewport, _revision):
+        return bool(self._engine().layout_notes(viewport))
+
+    @Slot(QObject, 'QVariantMap', 'QVariantMap')
+    def projectScene(self, item, viewport, interaction):
+        if isinstance(item, TuningScorePaintItem):
+            snapshot = self._engine().build_score_scene(self._viewport(viewport), interaction,
+                                                       regions=[r for r in self.owner.regions if r['enabled']])
+            item.set_python_scene(snapshot)
+
+    @Slot(float, float, 'QVariantMap', result='QVariantMap')
+    @Slot(float, float, 'QVariantMap', 'QVariantList', result='QVariantMap')
+    def hitTest(self, x, y, viewport, preview=()):
+        viewport = self._viewport(viewport)
+        hit = self._engine().hit_test(x, y, viewport, preview=preview,
+                                      regions=[r for r in self.owner.regions if r['enabled']])
+        if 'note' in hit:
+            hit['note'] = self._note(hit['note'], viewport)
+        return hit
+
+    @Slot(float, float, float, float, 'QVariantMap', result='QVariantList')
+    def marqueeNoteIds(self, x0, y0, x1, y1, viewport):
+        return self._engine().notes_in_marquee(x0, y0, x1, y1, viewport)
+
+    @Slot(float, str, 'QVariantMap', result='QVariantMap')
+    def laneNoteAt(self, x, track, viewport):
+        note = self._engine().lane_note_at(x, track, viewport)
+        return self._note(note, viewport) if note else {}
+
+    @Slot(float, float, 'QVariantMap', float, result='QVariantMap')
+    def pitchNoteAt(self, x, y, viewport, max_cents):
+        note = self._engine().pitch_note_at(x, y, viewport, max_cents)
+        return self._note(note, viewport) if note else {}
+
+    @Slot(float, bool, str, 'QVariantMap', 'QVariantMap', result=float)
+    def snapTime(self, seconds, allowed, track, ignore, viewport):
+        division = self.owner._view_preferences['beat_division']
+        targets = [key for key in self.owner._selected if key in viewport.get('laneTrackIds', ())]
+        tracks = [track] if track else (targets if self.owner._mode == 'multi' else [self.owner._active])
+        return self._engine().snap_time(seconds, viewport, track_ids=tracks,
+                                       enabled=allowed and self.owner._view_preferences['snap'],
+                                       ignore=ignore or None, grid=self.owner.snapBeat if division else None)
 
 
 class TuningScorePaintItem(QQuickItem):
-    """Paint a snapshot submitted by QML, sharing its note hit rectangles."""
+    """Paint a Python scene snapshot; retain the legacy QML scene setter."""
 
     painted = Signal()
     sceneChanged = Signal()
@@ -150,6 +243,10 @@ class TuningScorePaintItem(QQuickItem):
     @scene.setter
     def scene(self, value):
         raw = value.toVariant() if hasattr(value, 'toVariant') else value
+        self.set_python_scene(raw)
+
+    def set_python_scene(self, raw):
+        """Submit an owned Python snapshot without a QJSValue conversion."""
         if isinstance(raw, dict) and all(key in raw for key in _SCENE_KEYS):
             self._scene = raw
             self.sceneChanged.emit()

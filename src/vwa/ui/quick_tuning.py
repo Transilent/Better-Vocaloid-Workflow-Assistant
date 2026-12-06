@@ -115,6 +115,15 @@ class QuickTuning(QObject):
     referenceTransportChanged = Signal()
     gpuCurveRevisionChanged = Signal()
 
+    @cached_property
+    def _timeline_controller(self):
+        from vwa.ui.quick_tuning_canvas import TuningTimelineController
+        return TuningTimelineController(self)
+
+    @Property(QObject, constant=True)
+    def timeline(self):
+        return self._timeline_controller
+
     def __init__(self, parent, worker, *, root=DATA_ROOT):
         super().__init__(parent)
         self._audio_focus = getattr(parent, 'audio_focus', None)
@@ -3660,7 +3669,7 @@ class QuickTuning(QObject):
         try:
             changes = self._note_gesture(identity, action, seconds, pitch, horizontal)
             if changes is not None:
-                return {'notes': [self.project.score_editor.geometry(note, self.project.note_patches.get(note, {}), change)
+                return {'notes': [{'id': note, **self.project.score_editor.geometry(note, self.project.note_patches.get(note, {}), change)}
                                   for note, change in changes.items()]}
         except (ValueError, ArithmeticError) as error:
             return {'reason': tr(str(error))}

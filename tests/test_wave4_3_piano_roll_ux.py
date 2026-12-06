@@ -230,6 +230,11 @@ class TuningPianoRollEditingTests(unittest.TestCase):
                       'tuningDragHud', 'tuningReferencePlayhead', 'resize_left',
                       'brushPitchAbsolute', 'playPianoNote'):
             self.assertIn(token, tuning_tl)
+        for obsolete in ('function intervalIndex(', 'function indexNotes(', 'function visibleSlice(',
+                         'function collectEdges(', 'function snapTime(', 'function scoreScene(', 'score.scene ='):
+            self.assertNotIn(obsolete, tuning_tl)
+        self.assertIn('controller.timeline.projectScene(score, viewportState, sceneInteraction)', tuning_tl)
+        self.assertNotIn('notes: page.controller.notes', tuning_page)
 
         chorus_tl = (SRC / 'quick_ui/ChorusPitchLane.qml').read_text(encoding='utf-8')
         for token in ('chorusPianoGutter', 'chorusRulerMouse', 'playPianoNote',
@@ -240,6 +245,168 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         self.assertIn('pitch.selectAllVocalNotes()', chorus_page)
         self.assertIn('pitch.nudgeSelectedPitch(100)', chorus_page)
         self.assertIn('pitch.nudgeSelectedPitch(10)', chorus_page)
+
+    def test_python_scene_submission_keeps_legacy_setter_and_preview_picking(self):
+        from vwa.ui.quick_tuning_canvas import TuningScorePaintItem
+
+        with tempfile.TemporaryDirectory(prefix='vwa-scene-', ignore_cleanup_errors=True) as temp:
+            parent, lane, tuning = self._make_tuning(Path(temp))
+            try:
+                from test_timeline_scene import viewport
+
+                view = {**viewport(), 'activeTrack': tuning._active}
+                item = TuningScorePaintItem()
+                adapter = tuning.timeline
+                adapter.projectScene(item, view, {'noteTool': True})
+                snapshot = item._scene
+                self.assertTrue(snapshot['notes'])
+                item.set_python_scene(snapshot)
+                self.assertIs(item._scene, snapshot)
+                item.scene = snapshot
+                self.assertIs(item._scene, snapshot)
+                note = next(iter(tuning.project.notes.values()))
+                preview = tuning.previewNoteGeometry(note['id'], 'move', note['start'] + .1, note['pitch'] + 1, True)
+                self.assertEqual(preview['notes'][0]['id'], note['id'])
+                adapter.projectScene(item, view, {'previewNotes': preview['notes']})
+                box = next(b for b in adapter._engine().layout_notes(view, preview['notes']) if b['note']['id'] == note['id'])
+                hit = adapter.hitTest(box['x'] + box['width'] / 2, box['y'] + 2, view, preview['notes'])
+                self.assertEqual(hit['noteId'], note['id'])
+                self.assertEqual(hit['note']['pitch'], note['pitch'] + 1)
+                self.assertIn([box[k] for k in ('x', 'y', 'width', 'height')], [n[:4] for n in item._scene['notes']])
+                tuning.selectNote(note['id'])
+                self.assertTrue(tuning.editNoteGeometry(note['id'], 'move', note['start'], note['pitch'] + 2, False))
+                adapter.projectScene(item, view, {})
+                self.assertIs(adapter._engine().project, tuning.project)
+                item.scene = {}
+                self.assertEqual(item._scene, {})
+            finally:
+                tuning.close()
+                lane.close()
+
+    def test_real_qml_pointer_selection_drag_resize_marquee_lyric_and_zoom(self):
+        from PySide6.QtCore import QObject, QPoint, Qt, QUrl, QEvent, QCoreApplication, qInstallMessageHandler
+        from PySide6.QtQml import QQmlComponent, QQmlEngine
+        from PySide6.QtQuickControls2 import QQuickStyle
+        from PySide6.QtTest import QTest
+        from vwa.ui.quick_tuning_canvas import register_tuning_painters
+        from vwa.ui.quick_app import apply_ui_font
+        from test_delivery_history_presentation import visual_items
+
+        register_tuning_painters()
+        QQuickStyle.setStyle('Basic')
+        apply_ui_font(self.app)
+        warnings = []
+        previous_handler = qInstallMessageHandler(lambda kind, context, message: warnings.append(message))
+        try:
+            with tempfile.TemporaryDirectory(prefix='vwa-roll-pointer-', ignore_cleanup_errors=True) as temp:
+                parent, lane, tuning = self._make_tuning(Path(temp))
+                tuning.setSnapEnabled(False)
+                engine = QQmlEngine()
+                engine.addImportPath(str(SRC / 'quick_ui'))
+                engine.rootContext().setContextProperty('testTuning', tuning)
+                component = QQmlComponent(engine)
+                component.setData(b'''
+import QtQuick
+import "core"
+Window {
+    width: 1000; height: 500; visible: true
+    WorkspaceTheme { id: palette }
+    TuningTimeline {
+        anchors.fill: parent
+        theme: palette; controller: testTuning; view: testTuning.view
+        tracks: testTuning.tracks; notes: []; regions: testTuning.regions
+    }
+}
+''', QUrl.fromLocalFile(str(SRC / 'quick_ui/PointerSceneTest.qml')))
+                window = component.create()
+                try:
+                    self.assertIsNotNone(window, component.errorString())
+                    QTest.qWait(100)
+                    roll = next(visual_items(window.contentItem(), 'tuningTimelineCanvas'))
+                    roll.setProperty('topRow', 55.)
+                    painter = next(visual_items(window.contentItem(), 'tuningScorePaint'))
+
+                    def boxes():
+                        QTest.qWait(35)
+                        view = roll.property('viewportState').toVariant()
+                        return tuning.timeline._engine().layout_notes(view)
+
+                    def point(box, edge='body'):
+                        x = box['x'] + (2 if edge == 'left' else box['width'] - 2 if edge == 'right' else box['width'] / 2)
+                        return QPoint(round(x), round(box['y'] + box['height'] / 2))
+
+                    def drag(first, last, modifiers=Qt.NoModifier):
+                        QTest.mouseMove(window, first, delay=20)
+                        QTest.mousePress(window, Qt.LeftButton, modifiers, first)
+                        QTest.mouseMove(window, (first + last) / 2, delay=20)
+                        QTest.mouseMove(window, last, delay=35)
+                        QTest.mouseRelease(window, Qt.LeftButton, modifiers, last)
+                        QTest.qWait(40)
+
+                    initial = boxes()
+                    self.assertEqual(len(initial), 4)
+                    self.assertEqual(len(painter._scene['notes']), 4)
+                    first = initial[-1]
+                    identity = first['note']['id']
+                    QTest.mouseClick(window, Qt.LeftButton, pos=point(first))
+                    self.assertEqual(tuning._selected_notes, (identity,))
+                    second = next(b for b in initial if b['note']['id'] != identity)
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.ControlModifier, point(second))
+                    self.assertEqual(set(tuning._selected_notes), {identity, second['note']['id']})
+                    QTest.mouseClick(window, Qt.LeftButton, pos=point(first))
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.ShiftModifier, point(second))
+                    self.assertEqual(len(tuning._selected_notes), 4)
+                    QTest.mouseClick(window, Qt.LeftButton, pos=point(first))
+                    original = dict(tuning.project.notes[identity])
+                    start = point(first)
+                    drag(start, start + QPoint(24, -20))
+                    self.assertGreater(tuning.project.notes[identity]['start'], original['start'], (tuning.message, warnings))
+                    self.assertEqual(tuning.project.notes[identity]['pitch'], original['pitch'] + 1)
+                    tuning.undoRegions()
+                    first = next(b for b in boxes() if b['note']['id'] == identity)
+                    drag(point(first, 'right'), point(first, 'right') + QPoint(-20, 0))
+                    self.assertLess(tuning.project.notes[identity]['end'], original['end'])
+                    tuning.undoRegions()
+                    first = next(b for b in boxes() if b['note']['id'] == identity)
+                    drag(point(first, 'left'), point(first, 'left') + QPoint(18, 0))
+                    self.assertGreater(tuning.project.notes[identity]['start'], original['start'])
+                    self.assertAlmostEqual(tuning.project.notes[identity]['end'], original['end'])
+                    tuning.undoRegions()
+                    boxes()
+                    drag(QPoint(61, 490), QPoint(986, 50))
+                    self.assertEqual(len(tuning._selected_notes), 4)
+                    first = next(b for b in boxes() if b['note']['id'] == identity)
+                    QTest.mouseDClick(window, Qt.LeftButton, pos=point(first))
+                    QTest.qWait(40)
+                    editor = next(visual_items(window.contentItem(), 'tuningInlineLyric'))
+                    self.assertTrue(editor.property('visible'))
+                    editor.setProperty('text', 'edited')
+                    QTest.keyClick(window, Qt.Key_Return)
+                    QTest.qWait(40)
+                    self.assertEqual(tuning.project.notes[identity]['lyric'], 'edited')
+                    QTest.mouseClick(window, Qt.RightButton, pos=point(first))
+                    QTest.qWait(40)
+                    self.assertTrue(roll.findChild(QObject, 'tuningNoteContextMenu').property('visible'))
+                    QTest.keyClick(window, Qt.Key_Escape)
+                    old_span = tuning.viewportSpan
+                    roll.zoomAt(.8, 1.)
+                    QTest.qWait(40)
+                    self.assertLess(tuning.viewportSpan, old_span)
+                    old_left = tuning.viewportStart
+                    roll.panBy(.2)
+                    QTest.qWait(40)
+                    self.assertGreater(tuning.viewportStart, old_left)
+                    self.assertFalse([m for m in warnings if 'TuningTimeline.qml' in m or 'Traceback' in m], warnings)
+                finally:
+                    if window:
+                        window.close()
+                        window.deleteLater()
+                    engine.deleteLater()
+                    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                    tuning.close()
+                    lane.close()
+        finally:
+            qInstallMessageHandler(previous_handler)
 
     def test_curved_svp_allows_drag_resize_and_export_with_manual_pitch_strokes(self):
         """Projects with native parameter/pitch curves must remain draggable & resizable in Tuning UI."""

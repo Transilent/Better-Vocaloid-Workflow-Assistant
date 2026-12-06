@@ -526,6 +526,7 @@
     "src/vwa/tuning/style_patch.py",
     "src/vwa/tuning/style_pitch.py",
     "src/vwa/tuning/style_presets.py",
+    "src/vwa/tuning/timeline_scene.py",
     "src/vwa/tuning/tuning_clock.py",
     "src/vwa/tuning/tuning_engine.py",
     "src/vwa/tuning/tuning_execution.py",
