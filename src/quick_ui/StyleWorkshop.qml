@@ -878,7 +878,7 @@ Item {
                     objectName: "styleLibrary"
                     anchors.fill: parent; spacing: 8; clip: true
                     model: board.visibleStyles
-                    ScrollBar.vertical: ScrollBar {}
+                    ScrollBar.vertical: UiScrollBar { theme: board.theme }
                     delegate: UiCard {
                         id: styleCard
                         required property var modelData

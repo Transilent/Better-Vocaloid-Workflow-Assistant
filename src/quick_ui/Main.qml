@@ -1072,7 +1072,7 @@ ApplicationWindow {
                 spacing: 2
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: UiScrollBar { theme: popoverTheme }
                 section.property: "group"
                 section.criteria: ViewSection.FullString
                 section.delegate: Item {

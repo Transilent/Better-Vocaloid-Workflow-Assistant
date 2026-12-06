@@ -545,61 +545,54 @@ Rectangle {
                     }
                 }
 
-                Canvas {
+                Item {
                     id: liveGraph
                     objectName: "tuningParameterLiveInk"
-                    anchors.fill: parent
-                    renderTarget: Canvas.Image
-                    Connections {
-                        target: lane
-                        function onPointerChanged() { liveGraph.requestPaint() }
-                        function onGestureChanged() { liveGraph.requestPaint() }
-                    }
-
-                    function brushPreview(ctx, points) {
-                        ctx.save()
-                        ctx.globalAlpha = .25
-                        graph.stroke(ctx, points, lane.manualColor, false)
-                        ctx.globalAlpha = 1
-                        ctx.beginPath()
-                        const guard = Number(lane.view.pitchEdgeSeconds || .018)
-                        for (const note of lane.brushWindows) {
-                            const left = lane.xForTime(note.start + guard)
-                            const right = lane.xForTime(note.end - guard)
-                            if (right > left && right >= lane.leftInset && left <= lane.rightInset)
-                                ctx.rect(left, 0, right - left, height)
-                        }
-                        ctx.clip()
-                        graph.stroke(ctx, points, lane.manualColor, false)
-                        ctx.restore()
-                    }
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        ctx.clearRect(0, 0, width, height)
+                    x: lane.leftInset
+                    width: Math.max(0, lane.rightInset - x)
+                    height: parent.height
+                    clip: true
+                    readonly property var liveState: {
                         const g = lane.gesture
-                        if (!g || !lane.pointer)
-                            return
-                        ctx.save()
-                        ctx.beginPath()
-                        ctx.rect(lane.leftInset, 0, lane.rightInset - lane.leftInset, height)
-                        ctx.clip()
-                        if (g.kind === "nodes" && g.hit.index >= 0 && lane.showManual) {
+                        const ptr = lane.pointer
+                        if (!g || !ptr)
+                            return null
+                        if (g.kind === "nodes" && g.hit && g.hit.index >= 0 && lane.showManual) {
                             const points = g.hit.row.offsets.slice()
-                            points[g.hit.index] = lane.pointer
-                            graph.stroke(ctx, points, lane.manualColor, true)
-                        } else if (g.kind === "line") {
-                            graph.stroke(ctx, [g.first, lane.pointer], lane.manualColor, true)
-                        } else if (g.kind === "freehand") {
-                            brushPreview(ctx, [...g.points, lane.pointer])
-                        } else if (g.kind === "erase") {
-                            const first = lane.xForTime(g.first[0]), last = lane.xForTime(lane.pointer[0])
-                            ctx.fillStyle = lane.theme.error
-                            ctx.globalAlpha = .28
-                            ctx.fillRect(Math.min(first, last), 0, Math.max(2, Math.abs(first - last)), height)
+                            points[g.hit.index] = ptr
+                            return {kind: "curve", points: points, nodes: true}
                         }
-                        ctx.restore()
+                        if (g.kind === "line")
+                            return {kind: "curve", points: [g.first, ptr], nodes: true}
+                        if (g.kind === "freehand")
+                            return {kind: "curve", points: [...g.points, ptr], nodes: false}
+                        if (g.kind === "erase")
+                            return {kind: "erase", first: g.first[0], last: ptr[0]}
+                        return null
+                    }
+
+                    ParameterTexture {
+                        visible: !!(liveGraph.liveState && liveGraph.liveState.kind === "curve"
+                                    && liveGraph.liveState.points.length >= 2)
+                        layers: visible ? [{
+                            rows: [{points: liveGraph.liveState.points}],
+                            color: String(lane.manualColor),
+                            width: 2.2 * lane.uiScale,
+                            dash: [],
+                            nodeWidth: liveGraph.liveState.nodes ? 6.5 * lane.uiScale : 0
+                        }] : []
+                    }
+
+                    Rectangle {
+                        visible: !!(liveGraph.liveState && liveGraph.liveState.kind === "erase")
+                        readonly property real xA: visible ? lane.xForTime(liveGraph.liveState.first) - lane.leftInset : 0
+                        readonly property real xB: visible ? lane.xForTime(liveGraph.liveState.last) - lane.leftInset : 0
+                        x: Math.min(xA, xB)
+                        y: 0
+                        width: Math.max(2, Math.abs(xB - xA))
+                        height: parent.height
+                        color: lane.theme.error
+                        opacity: .28
                     }
                 }
 

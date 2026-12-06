@@ -203,7 +203,7 @@ Rectangle {
             contentWidth: width
             contentHeight: form.implicitHeight + 36
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: UiScrollBar { theme: page.theme; policy: ScrollBar.AsNeeded }
             ColumnLayout {
                 id: form
                 objectName: "preparationForm"
@@ -1177,7 +1177,7 @@ Rectangle {
                 contentWidth: width
                 contentHeight: recommendationCardsCol.implicitHeight + 6
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: UiScrollBar { theme: dialogTheme; policy: ScrollBar.AsNeeded }
                 ColumnLayout {
                     id: recommendationCardsCol
                     width: recommendationDetails.width - 4

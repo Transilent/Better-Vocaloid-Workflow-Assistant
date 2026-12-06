@@ -137,7 +137,11 @@ def _handle_studio_curves(payload: dict) -> dict:
         handoff = payload.get('handoff') or {}
         amounts = payload.get('amounts') or {}
         gestures = payload.get('gestures') or []
-        proj = ProjectNotes.load(path, expected_sha256=expected_sha)
+        proj = ProjectNotes.load(
+            path,
+            expected_sha256=expected_sha,
+            allow_curve_edits=bool((options or {}).get('allow_curve_edits', True)),
+        )
         sty = {}
         baseline = snapshot
         output = snapshot.data
@@ -180,7 +184,8 @@ def _handle_preset_scan(payload: dict) -> dict:
     from vwa.state.preset_store import PresetStore
 
     store = PresetStore(Path(payload['directory']))
-    return store.snapshot()
+    payload_type = payload.get('payload_type')
+    return store.snapshot(payload_type=payload_type) if payload_type else store.snapshot()
 
 
 _HANDLERS = {

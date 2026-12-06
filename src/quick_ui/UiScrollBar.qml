@@ -15,7 +15,8 @@ ScrollBar {
         implicitHeight: Math.round((bar.hovered || bar.pressed ? 6 : 4) * bar.theme.scale)
         radius: Math.min(width, height) / 2
         color: bar.pressed ? bar.theme.accent : bar.theme.muted
-        opacity: bar.active || bar.hovered || bar.pressed ? (bar.pressed ? 0.82 : bar.hovered ? 0.58 : 0.34) : 0.0
+        opacity: (bar.policy === ScrollBar.AlwaysOn || bar.active || bar.hovered || bar.pressed)
+            ? (bar.pressed ? 0.85 : bar.hovered ? 0.62 : 0.36) : 0.0
         Behavior on opacity {
             enabled: !bar.theme.reduceMotion
             NumberAnimation { duration: 150 }

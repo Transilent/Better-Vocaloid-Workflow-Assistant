@@ -89,7 +89,7 @@ Rectangle {
             contentWidth: width
             contentHeight: listing.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: UiScrollBar { theme: drawer.theme; policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
                 id: listing

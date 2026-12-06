@@ -1176,8 +1176,21 @@ class QuickBridge(QObject):
             return
         legacy = dict(self._legacy_workflow_presets)
 
-        def work(_stop, _send):
-            snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
+        def work(stop, _send):
+            snapshot = None
+            try:
+                from vwa.app.compute_worker import compute_worker_enabled, get_compute_worker
+                if (compute_worker_enabled()
+                        and (os.environ.get('VWA_TESTING') != '1' or os.environ.get('VWA_FORCE_COMPUTE_WORKER') == '1')):
+                    snapshot = get_compute_worker().call(
+                        'preset_scan',
+                        {'directory': str(self._preparation_preset_library.root), 'payload_type': 'preparation'},
+                        stop_event=stop,
+                    )
+            except Exception:
+                snapshot = None
+            if snapshot is None:
+                snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
             return preparation.preset_catalog(snapshot, legacy), snapshot['payloads']
 
         def finish(result, error):

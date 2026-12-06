@@ -354,6 +354,21 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         self.assertIn('palette.windowText', ui_menu)
         self.assertIn('delegate: UiMenuItem', ui_menu)
 
+        # Every ScrollBar across src/quick_ui/ must use themed UiScrollBar
+        pat_sb = re.compile(r'(?<![A-Za-z0-9_])ScrollBar\s*\{')
+        raw_sb = [
+            str(qml.relative_to(SRC / 'quick_ui'))
+            for qml in sorted((SRC / 'quick_ui').rglob('*.qml'))
+            if qml.name != 'UiScrollBar.qml' and pat_sb.search(qml.read_text(encoding='utf-8'))
+        ]
+        self.assertEqual(raw_sb, [], f'Unthemed ScrollBar found in: {raw_sb}')
+
+        # TuningTimeline & TuningParameterLane should have zero remaining JS Canvas painters
+        pat_canvas = re.compile(r'(?<![A-Za-z0-9_])Canvas\s*\{')
+        for rel in ('quick_ui/TuningTimeline.qml', 'quick_ui/TuningParameterLane.qml'):
+            self.assertIsNone(pat_canvas.search((SRC / rel).read_text(encoding='utf-8')),
+                              f'JS Canvas still present in {rel}')
+
 
 if __name__ == '__main__':
     unittest.main()

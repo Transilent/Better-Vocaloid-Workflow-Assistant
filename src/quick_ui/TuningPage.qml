@@ -486,7 +486,7 @@ Rectangle {
                         visible: page.tracksExpanded && page.hasProject
                         model: page.tracks
                         clip: true
-                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.vertical: UiScrollBar { theme: page.theme }
                         delegate: RowLayout {
                             required property var modelData
                             required property int index

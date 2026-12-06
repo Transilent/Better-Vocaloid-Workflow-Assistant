@@ -57,7 +57,7 @@ UiDialog {
             clip: true
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: UiScrollBar { theme: library.theme }
             model: (library.view.entries || []).filter(row =>
                 (!library.types[library.filterIndex] || row.type === library.types[library.filterIndex])
                 && (!library.onlyFavorites || row.favorite))

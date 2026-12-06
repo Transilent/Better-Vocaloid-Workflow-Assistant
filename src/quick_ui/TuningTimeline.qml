@@ -39,6 +39,7 @@ CoreTimelineCanvas {
     property bool scoreDirty: true
     property bool curveDirty: true
     property bool inkDirty: true
+    property int liveInkRevision: 0
     signal noteFocused()
     signal regionFocused()
 
@@ -860,7 +861,7 @@ CoreTimelineCanvas {
     function scheduleInkPaint() {
         inkDirty = !drawingActive
         if (drawingActive)
-            liveInk.requestPaint()
+            liveInkRevision += 1
     }
 
     function schedulePitchSuggestion() {
@@ -1783,40 +1784,49 @@ CoreTimelineCanvas {
             (127.5 - timeline.pitchOffset) * timeline.pitchRowHeight, -timeline.pitchRowHeight]
     }
 
-    Canvas {
+    Item {
         id: liveInk
         objectName: "tuningLivePitchInk"
         anchors.fill: pitchViewport
-        renderTarget: Canvas.Image
-        onPaint: {
-            if (!timeline.drawingActive) { timeline.inkDirty = true; return }
-            const ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
-            const gesture = timeline.pitchGesture
-            if (!gesture || !gesture.points.length)
-                return
-            if (gesture.kind === "draw") {
-                const project = i => {
-                    const point = gesture.points[i]
-                    return Qt.point(timeline.xForTime(point[0]) - timeline.plotLeft,
-                        timeline.yForPitch(point[1]) - timeline.plotTop + timeline.pitchRowHeight / 2)
-                }
-                timeline.paintPitchCurve(ctx, gesture.points.length, project,
-                    timeline.dark ? "#103333" : "#f5fffc", 4.6 * timeline.scale, [])
-                timeline.paintPitchCurve(ctx, gesture.points.length, project,
-                    timeline.handColor, 2.2 * timeline.scale, [])
-            } else {
-                let first = Infinity
-                let last = -Infinity
-                for (const point of gesture.points) {
-                    first = Math.min(first, point[0])
-                    last = Math.max(last, point[0])
-                }
-                const left = timeline.xForTime(first) - timeline.plotLeft
-                const right = timeline.xForTime(last) - timeline.plotLeft
-                ctx.fillStyle = Qt.rgba(0.96, 0.43, 0.55, 0.24)
-                ctx.fillRect(left, 0, Math.max(2, right - left), height)
+        clip: true
+        readonly property var activeGesture: {
+            const _rev = timeline.liveInkRevision
+            const g = timeline.pitchGesture
+            return (timeline.drawingActive && g && g.points && g.points.length) ? g : null
+        }
+        readonly property var eraseBounds: {
+            const g = activeGesture
+            if (!g || g.kind === "draw")
+                return null
+            let first = Infinity
+            let last = -Infinity
+            for (const point of g.points) {
+                if (point[0] < first) first = point[0]
+                if (point[0] > last) last = point[0]
             }
+            return isFinite(first) && isFinite(last) ? {first: first, last: last} : null
+        }
+
+        PitchTexture {
+            visible: !!(liveInk.activeGesture && liveInk.activeGesture.kind === "draw"
+                        && liveInk.activeGesture.points.length >= 2)
+            layers: visible ? [{
+                rows: [{points: liveInk.activeGesture.points}],
+                color: String(timeline.handColor),
+                width: 2.2 * timeline.scale,
+                dash: [],
+                halo: timeline.dark ? "#103333" : "#f5fffc",
+                haloWidth: 4.6 * timeline.scale
+            }] : []
+        }
+
+        Rectangle {
+            visible: !!liveInk.eraseBounds
+            x: visible ? timeline.xForTime(liveInk.eraseBounds.first) - timeline.plotLeft : 0
+            y: 0
+            width: visible ? Math.max(2, timeline.xForTime(liveInk.eraseBounds.last) - timeline.plotLeft - x) : 0
+            height: parent.height
+            color: Qt.rgba(0.96, 0.43, 0.55, 0.24)
         }
     }
 
@@ -1971,7 +1981,8 @@ CoreTimelineCanvas {
         }
     }
 
-    ScrollBar {
+    UiScrollBar {
+        theme: timeline.theme
         objectName: "tuningPitchScrollBar"
         x: timeline.plotRight
         y: timeline.plotTop

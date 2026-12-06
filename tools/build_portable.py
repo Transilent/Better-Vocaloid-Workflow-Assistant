@@ -788,8 +788,8 @@ def main(argv=None):
     parser.add_argument('--base-layout-root', choices=LAYOUT_ROOTS,
                         help='Require the base ZIP to use the canonical VWA root')
     parser.add_argument('--compression', type=int, choices=range(10), default=6)
-    parser.add_argument('--precompile-pycache', action='store_true',
-                        help='Include a relocatable checked-hash bytecode cache for the portable Python runtime')
+    parser.add_argument('--precompile-pycache', action=argparse.BooleanOptionalAction, default=True,
+                        help='Include a relocatable checked-hash bytecode cache for the portable Python runtime (default: enabled)')
     parser.add_argument('--split-mib', type=int, default=0)
     parser.add_argument('--full-package-required', action='store_true',
                         help='Push a universal full-package update notice to all existing clients (omit in-place update assets)')
