@@ -705,28 +705,34 @@ def score_edit_context(snapshot, geometry, identity_snapshot):
 
 
 def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=None,handoff=None,
-                   identity_snapshot=None):
+                   identity_snapshot=None, score_editor=None, observe_score=None):
     """Resolve edits against the native baseline, then apply style and manual pitch."""
     data,format=snapshot.data,snapshot.format
     edits,strokes=options.get('note_edits',[]),options.get('pitch_strokes',[])
     if not (edits or strokes):
+        if observe_score is not None:
+            observe_score(data)
         output,report=apply_project(data,options,format,cancel=cancel,progress=progress,cache=cache)
         if observe_style is not None and report.get('pitch_changed'):
             observe_style(output)
         return output,report
     from vwa.tuning.tuning_score_edits import ScoreEdits
     cancel()
-    geometry=score_layout(data,format)
-    model=ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot),
-                     allow_curve_edits=bool(options.get('allow_curve_edits')))
+    geometry=snapshot.score.geometry
+    model=score_editor or ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot),
+                                    allow_curve_edits=bool(options.get('allow_curve_edits')))
     if edits:
         progress('正在核对歌词和音符的修改…')
         edited,changes=model.materialize(data,edits)
     else:
         edited,changes=data,[]
+    if observe_score is not None:
+        observe_score(edited)
     if strokes:
         from vwa.tuning.tuning_pitch_layer import PitchLayer, apply_layer
-        spans=PitchLayer(data,model,geometry[1],preview=False).resolve(
+        layer=PitchLayer(data,model,geometry[1],preview=False)
+        layer.bind_inserts(model,edits)
+        spans=layer.resolve(
             strokes,{row['note_id']:row for row in edits if 'note_id' in row})
     cancel()
     indices={row['track_index'] for row in changes}
@@ -775,7 +781,7 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
     report['pitch_changed'] |= bool(reference_pitch)
     if reference_pitch and report['status'] == 'unchanged':
         report['status'] = 'applied'
-    if observe_style is not None and report['pitch_changed']:
+    if observe_style is not None and (report['pitch_changed'] or edits and options.get('allow_curve_edits')):
         observe_style(output)
     manual=[]
     if strokes:
@@ -1308,10 +1314,12 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
     handoff = prepared_reference_handoff(job, source)
     baseline = reference_snapshot(snapshot, options or {}, handoff)
+    score_base = [baseline.data]
     output, _ = apply_snapshot(baseline, options, cancel=cancel, progress=progress,
                                cache=handoff.get('cache'), handoff=handoff,
-                               identity_snapshot=snapshot) if options else (baseline.data, {})
-    output = blend_studio_expression(baseline.data, output, format, studio_blend_amounts(options, amounts))
+                               identity_snapshot=snapshot,
+                               observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
+    output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures)
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)

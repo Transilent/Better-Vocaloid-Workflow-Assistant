@@ -1,7 +1,7 @@
 """A note-anchored manual pitch layer over the original native performance."""
 from bisect import bisect_left, bisect_right
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import groupby
 import json
 import math
@@ -298,21 +298,32 @@ class PitchLayer:
                     continue
             self.notes[identity] = Anchor(path, key, part.track_index, part.offset, step, onset, duration, pitch, lyric)
             self.tracks.add(part.track_index)
-        self.preview = NativePitch(self.native, score.rows, data) if preview else None
+        self.preview = NativePitch(self.native, score.rows, data, score) if preview else None
 
     def curve_sources(self, data, *, cancel=lambda: None):
         """Read the candidate's pitch on the same placements as the editor."""
         if self.format == 'vsqx':
             from vwa.formats.vsqx_adapter import Layout
             data = Layout(data, stop_check=cancel).sequence
-        paths = {note.placement for note in self.notes.values()}
+        paths = {part.path for part, _ in self.preview.parts.values()}
         return self.preview.curves(data, paths, cancel=cancel)
 
-    def plot(self, notes, start, end, styled, patches=None):
-        return self.preview.plot(notes, start, end, styled, patches)
+    def bind_inserts(self, score, edits):
+        """Give source-bound split children the same manual-pitch capability."""
+        if not score.allow_curve_edits:
+            return
+        for edit in score._flatten_splits(edits):
+            source = self.notes.get(edit.get('source_note_id'))
+            if edit.get('op') == 'insert' and source:
+                self.notes[edit['insert_id']] = replace(
+                    source, onset=edit['onset'] - source.offset // source.step,
+                    duration=edit['duration'], pitch=edit['pitch'])
+
+    def plot(self, notes, start, end, styled, patches=None, edits=None):
+        return self.preview.plot(notes, start, end, styled, patches, edits)
 
     def reason(self, identity, note):
-        if identity not in self.notes or not _singing_lyric(note['lyric']):
+        if identity not in self.notes or not (_singing_lyric(note['lyric']) or note['lyric'] == '-'):
             return PROTECTED
         return SHORT if note['end'] - note['start'] < MIN_NOTE_SECONDS else ''
 

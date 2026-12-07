@@ -113,6 +113,7 @@ def _read_frame(stream):
 # ---------------------------------------------------------------------------
 
 _WORKER_MATERIAL_CACHE: dict[tuple, tuple] = {}
+_WORKER_BASE_CACHE: dict[tuple, tuple] = {}
 
 
 def _handle_ping(payload: dict) -> dict:
@@ -135,34 +136,43 @@ def _handle_studio_curves(payload: dict) -> dict:
     )
     cached = _WORKER_MATERIAL_CACHE.get(content_key)
     if cached is None:
-        snapshot = workflow.read_source(path)
-        if snapshot.sha256 != expected_sha:
-            return {'stale': True}
         options = payload.get('options')
         handoff = payload.get('handoff') or {}
         amounts = payload.get('amounts') or {}
         gestures = payload.get('gestures') or []
-        proj = ProjectNotes.load(
-            path,
-            expected_sha256=expected_sha,
-            allow_curve_edits=bool((options or {}).get('allow_curve_edits', True)),
-        )
+        base_key = path, expected_sha, bool((options or {}).get('allow_curve_edits', True))
+        base = _WORKER_BASE_CACHE.get(base_key)
+        if base is None:
+            snapshot = workflow.read_source(path)
+            if snapshot.sha256 != expected_sha:
+                return {'stale': True}
+            proj = ProjectNotes.load(path, expected_sha256=expected_sha, snapshot=snapshot,
+                                     allow_curve_edits=base_key[-1])
+            if len(_WORKER_BASE_CACHE) >= 3:
+                _WORKER_BASE_CACHE.pop(next(iter(_WORKER_BASE_CACHE)))
+            _WORKER_BASE_CACHE[base_key] = snapshot, proj
+        else:
+            snapshot, proj = base
         sty = {}
         baseline = snapshot
         output = snapshot.data
+        score_base = [snapshot.data]
         if options and (options.get('expression_mode') == 'preserve'
                         or (options.get('expression_mode') == 'reference' and options.get('reference_sources'))):
             try:
                 baseline = workflow.reference_snapshot(snapshot, options, handoff)
+                score_base[0] = baseline.data
                 output, _report = workflow.apply_snapshot(
                     baseline, options, cache=handoff.get('cache'),
                     handoff=handoff, identity_snapshot=snapshot,
+                    score_editor=proj.score_editor if baseline is snapshot else None,
+                    observe_score=lambda data: score_base.__setitem__(0, data),
                     observe_style=lambda data: sty.update(proj.pitch_layer.curve_sources(data)),
                 )
             except ValueError:
                 baseline = snapshot
         output = workflow.blend_studio_expression(
-            baseline.data, output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
+            score_base[0], output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
         output = workflow.paint_studio_expression(output, snapshot.format, gestures)
         if len(_WORKER_MATERIAL_CACHE) >= 3:
             _WORKER_MATERIAL_CACHE.pop(next(iter(_WORKER_MATERIAL_CACHE)))
@@ -176,7 +186,8 @@ def _handle_studio_curves(payload: dict) -> dict:
     last = float(payload['last'])
     note_patches = payload.get('note_patches') or {}
     expression = workflow.studio_expression(output, source_format, track_index)
-    plot = proj.pitch_layer.plot(focused, first, last, sty, note_patches)
+    plot = proj.pitch_layer.plot(focused, first, last, sty, note_patches,
+                                (payload.get('options') or {}).get('note_edits'))
     return {
         'stale': False,
         'plot': plot,

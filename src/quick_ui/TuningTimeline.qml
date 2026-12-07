@@ -353,7 +353,8 @@ CoreTimelineCanvas {
         const seconds = horizontal ? snapAt(edge + dx * visibleSpan / plotWidth, modifiers, note.trackId, note) : edge
         const pitch = gesture.action === "move" && !note.pitchReason
             ? clamp(note.pitch - Math.round((y - pressY) / pitchRowHeight), 0, 127) : note.pitch
-        return {seconds: seconds, pitch: pitch, horizontal: horizontal}
+        return {seconds: seconds, pitch: pitch, horizontal: horizontal,
+            pushNeighbors: gesture.action !== "move" && Boolean(modifiers & Qt.AltModifier)}
     }
 
     function pitchAtPlotY(y) {
@@ -629,6 +630,7 @@ CoreTimelineCanvas {
     }
 
     function clearGesture() {
+        if (controller && typeof controller.clearNoteGhost === "function") controller.clearNoteGhost()
         noteGesture = null
         noteGhost = null
         ghostRequest = null
@@ -1298,7 +1300,7 @@ CoreTimelineCanvas {
                 }
                 const last = timeline.ghostRequest
                 if (last && last.pitch === request.pitch && last.seconds === request.seconds
-                        && last.horizontal === request.horizontal)
+                        && last.horizontal === request.horizontal && last.pushNeighbors === request.pushNeighbors)
                     return
                 timeline.ghostRequest = request
                 if (gesture.action === "move" && request.pitch !== timeline.lastAuditionPitch) {
@@ -1307,7 +1309,7 @@ CoreTimelineCanvas {
                 }
                 timeline.noteGhost = request.horizontal || request.pitch !== gesture.note.pitch
                     ? timeline.controller.previewNoteGeometry(gesture.note.id, gesture.action,
-                        request.seconds, request.pitch, request.horizontal) : null
+                        request.seconds, request.pitch, request.horizontal, request.pushNeighbors) : null
             } else if (isFinite(timeline.pressTime))
                 timeline.dragTime = timeline.snapAt(timeline.timeForPlotX(mouse.x), mouse.modifiers, "")
         }
@@ -1361,11 +1363,11 @@ CoreTimelineCanvas {
             if (kind === "note") {
                 const gesture = timeline.noteGesture
                 const request = gesture.action && gesture.action !== "locked"
-                    ? timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers) : null
+                    ? (timeline.ghostRequest || timeline.dragRequest(gesture, mouse.x, mouse.y, mouse.modifiers)) : null
                 timeline.clearGesture()
                 if (request && (request.horizontal || request.pitch !== gesture.note.pitch)) {
                     if (timeline.controller.editNoteGeometry(gesture.note.id, gesture.action,
-                            request.seconds, request.pitch, request.horizontal))
+                            request.seconds, request.pitch, request.horizontal, request.pushNeighbors))
                         timeline.revealPitch(request.pitch, gesture.note.trackId, gesture.note.id)
                 } else timeline.selectNote(gesture.note)
                 return

@@ -516,6 +516,7 @@
     "src/vwa/state/workspace_routes.py",
     "src/vwa/state/workspace_settings.py",
     "src/vwa/tuning/__init__.py",
+    "src/vwa/tuning/curve_follow.py",
     "src/vwa/tuning/gesture_catalog.py",
     "src/vwa/tuning/preset_cli.py",
     "src/vwa/tuning/preset_documents.py",

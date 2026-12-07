@@ -1,7 +1,7 @@
 """Revision-bound edits to native scores without format conversion."""
 from bisect import bisect_right
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
@@ -65,16 +65,29 @@ def _score_integer(field, value):
 
 def _normalize_insert(row):
     required = {'op', 'insert_id', 'track_index', 'onset', 'duration', 'pitch', 'lyric'}
-    if not required <= row.keys() <= required | {'part_key'}:
+    source_fields = {'source_note_id', 'source_onset', 'source_duration'}
+    if not required <= row.keys() <= required | {'part_key', 'split', 'curve_offset'} | source_fields:
         raise ValueError('插入音符的字段无效。')
     identity = row['insert_id']
-    if not isinstance(identity, str) or not re.fullmatch(r'ins_[0-9a-f]{12,24}', identity):
+    source = row.get('source_note_id')
+    if source is not None and (not source_fields <= row.keys()
+                               or not isinstance(source, str) or not re.fullmatch(r'note_[0-9a-f]{24}', source)):
         raise ValueError('插入音符的身份无效。')
-    item = dict(row, lyric=_lyric(row['lyric']))
-    if _special_lyric(item['lyric']):
+    pattern = r'note_[0-9a-f]{24}' if source else r'ins_[0-9a-f]{12,24}'
+    if not isinstance(identity, str) or not re.fullmatch(pattern, identity):
+        raise ValueError('插入音符的身份无效。')
+    item = dict(row, lyric='-' if source and row['lyric'] == '-' else _lyric(row['lyric']))
+    if _special_lyric(item['lyric']) and not (source and item['lyric'] == '-'):
         raise ValueError('请输入可演唱的插入歌词。')
     for field in ('track_index', 'onset', 'duration', 'pitch'):
         item[field] = _score_integer(field, row[field])
+    if source:
+        item['source_onset'] = _score_integer('onset', row['source_onset'])
+        item['source_duration'] = _score_integer('duration', row['source_duration'])
+    if 'split' in row:
+        item['split'] = _normalize_split(row['split'])
+    if 'curve_offset' in row:
+        item['curve_offset'] = _curve_offset(row['curve_offset'])
     if 'part_key' in row and (not isinstance(row['part_key'], str) or not 0 < len(row['part_key']) <= 128):
         raise ValueError('插入音符的片段无效。')
     return item
@@ -92,7 +105,7 @@ def _normalize_split(value):
 
 
 def _normalize_note_edit(row):
-    if not row.keys() <= FIELDS | {'note_id', 'deleted', 'split'} or len(row) < 2:
+    if not row.keys() <= FIELDS | {'note_id', 'deleted', 'split', 'curve_offset'} or len(row) < 2:
         raise ValueError('音符修改含有未知字段。')
     identity = row.get('note_id')
     if not isinstance(identity, str) or not re.fullmatch(r'note_[0-9a-f]{24}', identity):
@@ -104,6 +117,8 @@ def _normalize_note_edit(row):
     item = {'note_id': identity}
     if 'split' in row:
         item['split'] = _normalize_split(row['split'])
+    if 'curve_offset' in row:
+        item['curve_offset'] = _curve_offset(row['curve_offset'])
     for key in FIELDS & row.keys():
         value = row[key]
         if key == 'lyric':
@@ -117,6 +132,12 @@ def _normalize_note_edit(row):
         else:
             item[key] = _score_integer(key, value)
     return item
+
+
+def _curve_offset(value):
+    if type(value) is not int or not -2**52 < value < 2**52:
+        raise ValueError('音符位置无效。')
+    return value
 
 
 def normalize_edits(rows):
@@ -137,6 +158,10 @@ def normalize_edits(rows):
             raise ValueError('音符修改清单无效或过长。')
         output.append(item)
     return sorted(output, key=lambda row: (row.get('note_id', ''), row.get('insert_id', '')))
+
+
+def _split_identity(identity, onset):
+    return 'note_' + hashlib.sha256(f'{identity}:split:{onset}'.encode()).hexdigest()[:24]
 
 
 def _nonempty(value):
@@ -710,11 +735,15 @@ class ScoreEdits:
     def _plan(self, edits):
         if self.format not in FORMATS:
             raise ValueError(UNSUPPORTED)
+        if self.allow_curve_edits:
+            edits = self._flatten_splits(edits)
         changed, changed_timing = {}, set()
         field_edits, deleted, added, split_phones = [], set(), [], {}
         for edit in edits:
             if edit.get('op') == 'insert':
-                added.append(self._plan_insert(edit))
+                addition = self._plan_insert(edit)
+                added.append(addition)
+                self._register_insert(edit, addition[0], addition[2])
                 continue
             identity = edit['note_id']
             target = self.targets.get(identity)
@@ -725,7 +754,7 @@ class ScoreEdits:
                 deleted.add(identity)
                 continue
             local = dict(target.old)
-            patch = {key: value for key, value in edit.items() if key != 'split'}
+            patch = {key: value for key, value in edit.items() if key not in ('split', 'curve_offset')}
             for field in edit.keys() & FIELDS:
                 if field in local and edit[field] == local[field]:
                     continue
@@ -764,9 +793,13 @@ class ScoreEdits:
                 if head is not None:
                     split_phones[identity] = head
                 # Split children stay stable across draft reload and Undo/Redo.
-                child = 'note_' + hashlib.sha256((identity + ':split').encode()).hexdigest()[:24]
-                added.append((path, native, {**row, **second_interval, 'note_id': child, 'pitch': pitch,
-                                             'lyric': lyric, 'lyric_raw': lyric, 'lyric_known': True}))
+                child = _split_identity(identity, second)
+                child_row = {**row, **second_interval, 'note_id': child, 'pitch': pitch,
+                             'lyric': lyric, 'lyric_raw': lyric, 'lyric_known': True}
+                added.append((path, native, child_row))
+                self.targets[child] = replace(target, old={**target.old, 'onset': second,
+                                                           'duration': second_duration, 'pitch': pitch, 'lyric': lyric})
+                self.rows[child] = child_row
                 duration = patch['duration'] = first_duration
                 changed_timing.add(identity)
             field_edits.append(patch)
@@ -823,8 +856,11 @@ class ScoreEdits:
             if native is None:
                 track = row['track_index']
                 _, _, step, _, _, raw = self.parts[track, row['group_placement']]
+                source_edit = next(edit for edit in edits if edit.get('insert_id') == row['note_id'])
+                source_target = self.targets.get(source_edit.get('source_note_id'))
                 native, _ = self._new_note(track, raw, row['onset_tick'] // step, row['duration_tick'] // step,
-                                           row['pitch'], row['lyric'])
+                                           row['pitch'], row['lyric'], target=source_target,
+                                           head_lyric=source_target.old['lyric'] if source_target else None)
                 added[index] = path, native, row
         return {**self.context, 'notes': notes, 'tracks': tracks}, field_edits, deleted, added, split_phones
 
@@ -832,17 +868,76 @@ class ScoreEdits:
         return self.update_many(rows, {identity: changes})
 
     def update_many(self, rows, changes_by_note):
+        rows = self._flatten_splits(rows) if self.allow_curve_edits else rows
         other = {row.get('note_id', row.get('insert_id')): dict(row) for row in rows}
         for identity, changes in changes_by_note.items():
             target = self.targets.get(identity)
             if target is None:
                 raise ValueError('此音符不能修改。')
+            if other.get(identity, {}).get('op') == 'insert':
+                edit = {**other[identity], **changes}
+                if 'onset' in changes:
+                    edit['onset'] = (target.offset + changes['onset'] * target.step) // target.step
+                other[identity] = edit
+                continue
             edit = {**other.pop(identity, {'note_id': identity}), **changes}
             edit = {key: value for key, value in edit.items()
-                    if key == 'note_id' or value != target.old.get(key)}
+                    if key == 'note_id' or value != target.old.get(key, 0 if key == 'curve_offset' else None)}
             if len(edit) > 1:
                 other[identity] = edit
         return normalize_edits(list(other.values()))
+
+    def _register_insert(self, edit, path, row):
+        template = self.targets.get(edit.get('source_note_id')) or next(
+            (t for t in self.targets.values() if t.path[:-2] == path), None)
+        if template:
+            self.targets[row['note_id']] = replace(template,
+                old={**template.old, 'onset': row['onset_tick'] // template.step,
+                     'duration': row['duration_tick'] // template.step, 'pitch': row['pitch'], 'lyric': row['lyric']},
+                lyric_reason='', timing_reason='', pitch_reason='', structural_reason='')
+            self.rows[row['note_id']] = row
+
+    def _flatten_splits(self, rows):
+        """Persist split children as source-bound inserts before the next edit."""
+        result = []
+        for row in rows:
+            if 'split' not in row:
+                result.append(row)
+                continue
+            identity = row.get('note_id', row.get('insert_id'))
+            if identity not in self.targets and row.get('op') == 'insert':
+                addition = self._plan_insert(row)
+                self._register_insert(row, addition[0], addition[2])
+            target = self.targets[identity]
+            split = row['split']
+            start = row.get('onset', target.old['onset'])
+            if row.get('op') == 'insert':
+                start -= target.offset // target.step
+            end = start + row.get('duration', target.old['duration'])
+            cut = split['onset']
+            source = row.get('source_note_id', identity)
+            shift = row.get('curve_offset', start - target.old['onset']
+                            if row.get('duration', target.old['duration']) == target.old['duration'] else 0)
+            source_start = row.get('source_onset', target.old['onset'])
+            source_end = source_start + row.get('source_duration', target.old['duration'])
+            source_end = min([source_end, *(r['source_onset'] for r in rows
+                                           if r.get('source_note_id') == source
+                                           and r['source_onset'] > source_start)])
+            source_cut = min(source_end, cut - shift)
+            head = {k: v for k, v in row.items() if k != 'split'}
+            head['duration'] = cut - start
+            head['curve_offset'] = shift
+            if 'source_duration' in head:
+                head['source_duration'] = source_cut - source_start
+            child = {'op': 'insert', 'insert_id': _split_identity(identity, cut), 'track_index': target.track,
+                     'part_key': str(self.rows[identity].get('group_placement', 'main')),
+                     'onset': (target.offset + cut * target.step) // target.step, 'duration': end - cut,
+                     'pitch': split.get('pitch', row.get('pitch', target.old['pitch'])),
+                     'lyric': split.get('lyric', '-'), 'source_note_id': source,
+                     'source_onset': source_cut, 'source_duration': source_end - source_cut,
+                     'curve_offset': shift}
+            result.extend((head, child))
+        return result
 
     def gesture(self, identity, current, action, seconds, pitch, horizontal):
         target = self.targets.get(identity)
@@ -867,19 +962,100 @@ class ScoreEdits:
     def geometry(self, identity, patch, changes):
         target = self.targets[identity]
         note = {**target.old, **patch, **changes}
+        if patch.get('split') and 'duration' not in changes:
+            note['duration'] = patch['split']['onset'] - note['onset']
         first = target.offset + note['onset'] * target.step
         return {'start': self.clock.to_seconds(first),
                 'end': self.clock.to_seconds(first + note['duration'] * target.step), 'pitch': note['pitch']}
 
-    def gesture_selection(self, patches, selected, primary, action, seconds, pitch, horizontal):
+    def gesture_selection(self, patches, selected, primary, action, seconds, pitch, horizontal,
+                          push_neighbors=False, *, edits=None):
+        """Resolve a gesture once, in native units, for both the ghost and commit."""
+        selected = tuple(selected)
+        context = self.projected(list(edits if edits is not None else patches.values()))
+        current_rows = {row['note_id']: row for row in context['notes']}
+        edit_rows = {row.get('note_id', row.get('insert_id')): row for row in
+                     (self._flatten_splits(edits) if edits is not None and self.allow_curve_edits else patches.values())}
+        # Split heads use their visible duration, rather than the unsplit baseline.
+        effective = dict(patches)
+        for identity in selected:
+            target = self.targets.get(identity)
+            row = current_rows.get(identity)
+            if target is None or row is None:
+                raise ValueError('选区内有受保护的音符。')
+            effective[identity] = {**patches.get(identity, {}),
+                                   'onset': row['onset_tick'] // target.step,
+                                   'duration': row['duration_tick'] // target.step,
+                                   'pitch': row['pitch'],
+                                   **({'curve_offset': edit_rows[identity]['curve_offset']}
+                                      if 'curve_offset' in edit_rows.get(identity, {}) else {})}
+        patches = effective
         patch = patches.get(primary, {})
         changes = self.gesture(primary, patch, action, seconds, pitch, horizontal)
-        if len(selected) == 1:
-            return {primary: changes}
         anchor = self.targets[primary]
         original = {**anchor.old, **patch}
         delta = {name: (value - original[name]) * (anchor.step if name != 'pitch' else 1)
                  for name, value in changes.items() if value != original[name]}
+        # All notes share one delta. Intersect every part and neighbor constraint
+        # before applying it, keeping vertical movement independent of timing.
+        lower, upper = -math.inf, math.inf
+        pitch_lower, pitch_upper = -127, 127
+        neighbor = None
+        selected_set = set(selected)
+        for identity in selected:
+            target = self.targets[identity]
+            row = current_rows[identity]
+            start = row['project_onset_tick']
+            end = start + row['duration_tick']
+            before, after = target.offset + target.minimum * target.step, target.offset + target.maximum * target.step
+            previous = following = None
+            for other in context['notes']:
+                if (other['track_index'] != target.track or other['note_id'] == identity
+                        or action == 'move' and other['note_id'] in selected_set):
+                    continue
+                a, b = other['project_onset_tick'], other['project_onset_tick'] + other['duration_tick']
+                if b <= start and b >= before:
+                    before, previous = b, other
+                if a >= end and a <= after:
+                    after, following = a, other
+            if push_neighbors and len(selected) == 1 and action in ('resize', 'resize_left'):
+                peer = following if action == 'resize' else previous
+                peer_target = self.targets.get(peer['note_id']) if peer else None
+                if (peer_target and peer_target.path[:-2] == target.path[:-2]
+                        and not peer_target.timing_reason and not peer_target.structural_reason):
+                    a = peer['project_onset_tick']
+                    b = a + peer['duration_tick']
+                    if action == 'resize':
+                        floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - MIN_STRUCTURAL_SECONDS)
+                                           - peer_target.offset) / peer_target.step)
+                        after = min(target.offset + target.maximum * target.step,
+                                    peer_target.offset + min(floor, (b - peer_target.offset) // peer_target.step
+                                                            - peer_target.minimum_duration) * peer_target.step)
+                    else:
+                        floor = math.ceil((self.clock.to_position(self.clock.to_seconds(a) + MIN_STRUCTURAL_SECONDS)
+                                           - peer_target.offset) / peer_target.step)
+                        before = max(target.offset + target.minimum * target.step,
+                                     peer_target.offset + max(floor, (a - peer_target.offset) // peer_target.step
+                                                              + peer_target.minimum_duration) * peer_target.step)
+                    neighbor = peer, peer_target
+            if action == 'move':
+                lower, upper = max(lower, before - start), min(upper, after - end)
+            elif action == 'resize':
+                lower = max(lower, target.minimum_duration * target.step - (end - start))
+                upper = min(upper, after - end)
+            else:
+                lower = max(lower, before - start)
+                upper = min(upper, end - start - target.minimum_duration * target.step)
+            pitch_lower, pitch_upper = max(pitch_lower, -row['pitch']), min(pitch_upper, 127 - row['pitch'])
+        time_field = 'duration' if action == 'resize' else 'onset'
+        if time_field in delta:
+            quantum = math.lcm(*(self.targets[i].step for i in selected))
+            delta[time_field] = max(math.ceil(lower / quantum),
+                                    min(math.floor(upper / quantum), round(delta[time_field] / quantum))) * quantum
+            if action == 'resize_left':
+                delta['duration'] = -delta[time_field]
+        if 'pitch' in delta:
+            delta['pitch'] = max(pitch_lower, min(pitch_upper, delta['pitch']))
         result = {}
         for identity in selected:
             target = self.targets.get(identity)
@@ -897,14 +1073,34 @@ class ScoreEdits:
                     or geometry['duration'] < target.minimum_duration):
                 raise ValueError('所选音符无法一起移到此位置或拉伸到此长度。')
             result[identity] = proposed
+            if self.allow_curve_edits and (horizontal or action != 'move'):
+                previous_offset = current.get('curve_offset', current['onset'] - target.old['onset']
+                                              if current['duration'] == target.old['duration'] else 0)
+                result[identity]['curve_offset'] = previous_offset + (
+                    proposed.get('onset', current['onset']) - current['onset'] if action == 'move' else 0)
+        if neighbor:
+            peer, target = neighbor
+            primary_geometry = self.geometry(primary, patches[primary], result[primary])
+            edge = primary_geometry['end' if action == 'resize' else 'start']
+            position = round((self.clock.to_position(edge) - target.offset) / target.step)
+            a = peer['onset_tick'] // target.step
+            b = a + peer['duration_tick'] // target.step
+            if action == 'resize' and position > a:
+                result[peer['note_id']] = {'onset': position, 'duration': b - position}
+            elif action == 'resize_left' and position < b:
+                result[peer['note_id']] = {'duration': position - a}
         return result
 
     def materialize(self, data, rows):
         edits = normalize_edits(rows)
+        if self.allow_curve_edits:
+            edits = normalize_edits(self._flatten_splits(edits))
         output = deepcopy(self.vsqx_sequence if self.vsqx_sequence is not None else data)
         if not edits:
             return deepcopy(data), []
-        _, field_edits, deleted, added, split_phones = self._plan(edits)
+        projected, field_edits, deleted, added, split_phones = self._plan(edits)
+        if self.allow_curve_edits:
+            self._follow_curves(output, projected, edits)
         details = []
         for edit in field_edits:
             target = self.targets[edit['note_id']]
@@ -988,6 +1184,59 @@ class ScoreEdits:
             verify_sequence(output, edited)
         return output, details
 
+    def _follow_curves(self, output, projected, edits):
+        from vwa.tuning.curve_follow import Interval, follow_native_group
+
+        after = {row['note_id']: row for row in projected['notes']}
+        mappings = {}
+        for edit in edits:
+            if edit.get('op') == 'insert':
+                if source := edit.get('source_note_id'):
+                    target = self.targets[source]
+                    row = after[edit['insert_id']]
+                    start = row['onset_tick'] // target.step
+                    end = start + row['duration_tick'] // target.step
+                    mappings.setdefault(target.path[:-2], []).append(Interval(
+                        edit['source_onset'], edit['source_onset'] + edit['source_duration'],
+                        start, end, row['pitch'] - target.old['pitch'],
+                        time_shift=edit.get('curve_offset')))
+                continue
+            identity = edit['note_id']
+            target = self.targets[identity]
+            old = target.old
+            a, b = old['onset'], old['onset'] + old['duration']
+            source_end = min([b, *(r['source_onset'] for r in edits if r.get('source_note_id') == identity)])
+            new = after.get(identity)
+            path = target.path[:-2]
+            rows = mappings.setdefault(path, [])
+            if new is None:
+                # A merge owns the deleted successor's performance as well.
+                owner = next((row for row in projected['notes']
+                              if row['track_index'] == target.track
+                              and row.get('group_placement', 'main') == self.rows[identity].get('group_placement', 'main')
+                              and row['project_onset_tick'] <= target.offset + a * target.step
+                              and row['project_onset_tick'] + row['duration_tick'] >= target.offset + b * target.step), None)
+                rows.append(Interval(a, b, a, b, owner['pitch'] - old['pitch'] if owner else 0, owner is None))
+                continue
+            start = new['onset_tick'] // target.step
+            end = start + new['duration_tick'] // target.step
+            if split := edit.get('split'):
+                cut = split['onset']
+                child = _split_identity(identity, cut)
+                tail = after[child]
+                rows.extend((Interval(a, a + cut - start, start, end, new['pitch'] - old['pitch']),
+                             Interval(a + cut - start, b, cut,
+                                      cut + tail['duration_tick'] // target.step, tail['pitch'] - old['pitch'])))
+            elif (a, b, old['pitch']) != (start, end, new['pitch']) or edit.get('curve_offset'):
+                # An extended merge must not erase its successor's owned slice.
+                merged = [self.targets[i['note_id']].old['onset'] for i in edits if i.get('deleted')
+                          and self.targets[i['note_id']].path[:-2] == path
+                          and b <= self.targets[i['note_id']].old['onset'] < end]
+                rows.append(Interval(a, source_end, start, min(merged) if merged else end, new['pitch'] - old['pitch'],
+                                     time_shift=edit.get('curve_offset')))
+        for path, rows in mappings.items():
+            follow_native_group(_native(output, path), self.format, rows)
+
 
 def plan_merge_notes(score_edits, first_note_id, second_note_id, existing_edits=()):
     """Extend the first note and delete its immediate successor as one validated draft."""
@@ -995,7 +1244,8 @@ def plan_merge_notes(score_edits, first_note_id, second_note_id, existing_edits=
     second = score_edits._structural_target(second_note_id)
     if first_note_id == second_note_id or first.track != second.track or first.path[:-1] != second.path[:-1]:
         raise ValueError('合并需要同一片段内的两个相邻音符。')
-    edits = normalize_edits(list(existing_edits))
+    edits = normalize_edits(score_edits._flatten_splits(existing_edits) if score_edits.allow_curve_edits
+                            else list(existing_edits))
     patches = {edit.get('note_id'): edit for edit in edits if 'note_id' in edit}
     if any(patches.get(identity, {}).keys() & {'deleted', 'split'} for identity in (first_note_id, second_note_id)):
         raise ValueError('请先撤销这两个音符已有的删除或拆分。')
@@ -1009,9 +1259,10 @@ def plan_merge_notes(score_edits, first_note_id, second_note_id, existing_edits=
             if left['onset_tick'] + left['duration_tick'] > right['onset_tick']:
                 break
             duration = (right['onset_tick'] + right['duration_tick'] - left['onset_tick']) // first.step
-            pending = [edit for edit in edits if edit.get('note_id') != second_note_id]
+            inserted = any(edit.get('insert_id') == second_note_id for edit in edits)
+            pending = [edit for edit in edits if edit.get('note_id', edit.get('insert_id')) != second_note_id]
             pending = score_edits.update(pending, first_note_id, {'duration': duration})
-            merged = normalize_edits([*pending, {'note_id': second_note_id, 'deleted': True}])
+            merged = normalize_edits(pending if inserted else [*pending, {'note_id': second_note_id, 'deleted': True}])
             score_edits.projected(merged)
             return merged
     raise ValueError('合并需要同一片段内按时间排列且不重叠的两个相邻音符。')

@@ -208,6 +208,10 @@ class QuickTuning(QObject):
         self._studio_prepared = None
         self._curve_interaction_end = 0.0
         self._studio_plot = {}
+        self._ghost_transforms = {}
+        self._ghost_plot = None
+        self._ghost_expression = None
+        self._visual_note_cache = {}
         self._studio_expression = {}
         self._expression_gestures = []
         self._studio_reference = ''
@@ -1270,8 +1274,11 @@ class QuickTuning(QObject):
 
         scale = float(style.get('scale', 1.0) or 1.0)
         if channel == 'roll_base':
-            plot = self._studio_plot or {}
+            plot = (self._ghost_plot if self._ghost_plot is not None else self._studio_plot) or {}
             note_pitches = {n['id']: n['pitch'] for n in self._notes if n.get('trackId') == self._active}
+            for identity, transform in self._ghost_transforms.items():
+                if identity in note_pitches:
+                    note_pitches[identity] += transform.pitch_delta
             ref_pts = self._reference_points
             ref_segs = self._cached_gpu_segments(
                 ('ref', id(ref_pts), len(ref_pts)),
@@ -1281,7 +1288,7 @@ class QuickTuning(QObject):
             def _offset_segs(kind_tag, rows):
                 if not rows:
                     return []
-                key = ('roll', kind_tag, id(rows), id(self._notes), self._active)
+                key = ('roll', kind_tag, id(rows), id(self._notes), self._active, self._gpu_curve_revision)
                 def _build():
                     segs = []
                     for row in rows:
@@ -1317,6 +1324,9 @@ class QuickTuning(QObject):
 
         if channel == 'roll_manual':
             curves = self.pitchCurves
+            if self._ghost_transforms:
+                from vwa.tuning.curve_follow import follow_plot
+                curves = follow_plot({'manual': curves}, self._ghost_transforms, absolute=True)['manual']
             if not curves:
                 return []
             segs = []
@@ -1334,7 +1344,8 @@ class QuickTuning(QObject):
 
         if channel == 'param_base':
             studio_mode = bool(style.get('studioMode', True))
-            plot = (self._studio_plot if studio_mode else self.parameterPlot) or {}
+            plot = ((self._ghost_plot if self._ghost_plot is not None else self._studio_plot)
+                    if studio_mode else self.parameterPlot) or {}
             show_nodes = bool(style.get('showNodes', False))
             layers = []
             if style.get('showOriginal', True) and plot.get('original'):
@@ -1377,7 +1388,12 @@ class QuickTuning(QObject):
             for row in curves:
                 if exclude_id and row.get('noteId') == exclude_id:
                     continue
-                segs = split_curve_points(row.get('offsets'))
+                points = row.get('offsets')
+                if (transform := self._ghost_transforms.get(row.get('noteId'))) and points:
+                    from vwa.tuning.curve_follow import follow_points
+                    points = [[x, y] for x, y in follow_points(points, [transform], quantum=1e-7)
+                              if transform.new_start <= x <= transform.new_end]
+                segs = split_curve_points(points)
                 if segs:
                     rows_out.append({'_segments': segs, 'nodes': show_nodes})
             if not rows_out:
@@ -1391,7 +1407,8 @@ class QuickTuning(QObject):
 
         if channel.startswith('expr_'):
             expr_key = channel[5:]
-            curves = (self._studio_expression or {}).get(expr_key) or ()
+            expression = self._ghost_expression if self._ghost_expression is not None else self._studio_expression
+            curves = (expression or {}).get(expr_key) or ()
             layers = [{
                 'baseline': 0.0,
                 'color': style.get('lineColor', '#444444'),
@@ -1520,19 +1537,23 @@ class QuickTuning(QObject):
                 local_prepared = prepared if not (isinstance(prepared, tuple) and len(prepared) == 2 and prepared[0] == '__worker__') else None
 
             if local_prepared is None:
-                snapshot = workflow.read_source(project.project['path'])
+                snapshot = project.snapshot
                 if snapshot.sha256 != project.sha256:
                     return None, {}, {}, {}
                 sty = {}
                 baseline = snapshot
                 output = snapshot.data
+                score_base = [snapshot.data]
                 if options and (options['expression_mode'] == 'preserve'
                                 or (options['expression_mode'] == 'reference' and options.get('reference_sources'))):
                     try:
                         baseline = workflow.reference_snapshot(snapshot, options, handoff)
+                        score_base[0] = baseline.data
                         output, _report = workflow.apply_snapshot(
                             baseline, options, cancel=cancel, progress=send, cache=handoff.get('cache'),
                             handoff=handoff, identity_snapshot=snapshot,
+                            score_editor=project.score_editor if baseline is snapshot else None,
+                            observe_score=lambda data: score_base.__setitem__(0, data),
                             observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)),
                         )
                     except ValueError as error:
@@ -1540,7 +1561,7 @@ class QuickTuning(QObject):
                         _LOG.debug('Curve preview: %s', error)
                 cancel()
                 output = workflow.blend_studio_expression(
-                    baseline.data, output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
+                    score_base[0], output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
                 cancel()
                 output = workflow.paint_studio_expression(output, snapshot.format, gestures)
                 material = snapshot.format, output, sty
@@ -1551,7 +1572,7 @@ class QuickTuning(QObject):
             cancel()
             expression = workflow.studio_expression(output, source_format, track_index)
             cancel()
-            plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches)
+            plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches, project.note_edits)
             return material, plot, sty, expression
 
         def finish(result, error):
@@ -2103,6 +2124,8 @@ class QuickTuning(QObject):
         self._studio_reference, self._studio_notice = '', ''
         self._reference_points = []
         self._studio_plot, self._studio_expression = {}, {}
+        self._visual_note_cache.clear()
+        self.clearNoteGhost()
         self.studioCurvesChanged.emit()
         self.studioReferencePitchChanged.emit()
         self._external_changed = False
@@ -3649,10 +3672,9 @@ class QuickTuning(QObject):
                 rows.insert(0, {**note, 'reason': reason})
         return {'rows': [{**row, 'reason': tr(row['reason'])} for row in rows], 'truncated': truncated}
 
-    def _note_gesture(self, identity, action, seconds, pitch, horizontal):
+    def _note_gesture(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
         if self._score_tool != 'note':
             return None
-        self.deferInteractiveWork()
         note = self._editable_note(identity)
         if not note:
             return None
@@ -3662,28 +3684,51 @@ class QuickTuning(QObject):
             raise ValueError(note['pitchReason'])
         selected = self._selected_notes if identity in self._selected_notes else (identity,)
         return self.project.score_editor.gesture_selection(self.project.note_patches, selected, identity,
-                                                           action, seconds, pitch, horizontal)
+                                                           action, seconds, pitch, horizontal,
+                                                           push_neighbors, edits=self.project.note_edits)
 
     @Slot(str, str, float, int, bool, result='QVariantMap')
-    def previewNoteGeometry(self, identity, action, seconds, pitch, horizontal):
+    @Slot(str, str, float, int, bool, bool, result='QVariantMap')
+    def previewNoteGeometry(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
         try:
-            changes = self._note_gesture(identity, action, seconds, pitch, horizontal)
+            self.deferInteractiveWork()
+            changes = self._note_gesture(identity, action, seconds, pitch, horizontal, push_neighbors)
             if changes is not None:
-                return {'notes': [{'id': note, **self.project.score_editor.geometry(note, self.project.note_patches.get(note, {}), change)}
-                                  for note, change in changes.items()]}
+                notes = [{'id': note, **self.project.score_editor.geometry(note, self.project.note_patches.get(note, {}), change)}
+                         for note, change in changes.items()]
+                from vwa.tuning.curve_follow import follow_expression, follow_plot, note_transforms
+                self._ghost_transforms = note_transforms(self.project.notes,
+                                                        {**self.project.notes, **{n['id']: n for n in notes}})
+                self._ghost_plot = follow_plot(self._studio_plot, self._ghost_transforms)
+                active = {i: m for i, m in self._ghost_transforms.items()
+                          if self.project.notes[i]['trackId'] == self._active}
+                self._ghost_expression = follow_expression(self._studio_expression, active)
+                self._bump_gpu_curves()
+                return {'notes': notes}
         except (ValueError, ArithmeticError) as error:
             return {'reason': tr(str(error))}
         return {}
 
+    @Slot()
+    def clearNoteGhost(self):
+        if self._ghost_transforms:
+            self._ghost_transforms = {}
+            self._ghost_plot = self._ghost_expression = None
+            self._bump_gpu_curves()
+
     @Slot(str, str, float, int, bool, result=bool)
-    def editNoteGeometry(self, identity, action, seconds, pitch, horizontal):
+    @Slot(str, str, float, int, bool, bool, result=bool)
+    def editNoteGeometry(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
         try:
-            changes = self._note_gesture(identity, action, seconds, pitch, horizontal)
+            self._curve_interaction_end = 0.0
+            changes = self._note_gesture(identity, action, seconds, pitch, horizontal, push_neighbors)
             return changes is not None and self._commit_notes(changes, '音符已更新，可撤销。')
         except (ValueError, ArithmeticError) as error:
             self._remember_edit_issue(identity, error)
             self._error(error)
             return False
+        finally:
+            self.clearNoteGhost()
 
     @Slot(str, int, result='QVariantMap')
     def nextEditableLyric(self, identity, direction):
@@ -3707,37 +3752,36 @@ class QuickTuning(QObject):
         strokes = previous.pitch_strokes
         if not strokes:
             return strokes
-        patches = {row['note_id']: row for row in edits if 'note_id' in row}
-        if not patches:
-            return strokes
         from vwa.tuning.tuning_pitch_layer import _clip_points
-
-        layer = previous.pitch_layer
+        projected = previous.with_edits(edits, ())
+        layer = projected.pitch_layer
         rebased = []
         changed = False
         for row in strokes:
             identity = row['note_id']
-            patch = patches.get(identity, {})
-            if patch.get('deleted'):
-                changed = True
-                continue
-            prev_patch = previous.note_patches.get(identity, {})
-            if patch == prev_patch:
-                rebased.append(row)
-                continue
-            try:
-                inner_a, inner_b = layer._basis(identity, patch)[-2:]
-            except (ValueError, KeyError, TypeError):
-                changed = True
-                continue
-            pts = row['points']
-            if pts[0][0] >= inner_a and pts[-1][0] <= inner_b:
+            old_note = previous.notes.get(identity)
+            new_note = projected.notes.get(identity)
+            if old_note == new_note:
                 rebased.append(row)
                 continue
             changed = True
-            clipped = _clip_points(pts, inner_a, inner_b)
-            if clipped and len(clipped) >= 2:
-                rebased.append({'note_id': identity, 'points': clipped})
+            candidates = ([new_note] if new_note else []) + [
+                note for key, note in projected.notes.items() if key not in previous.notes
+                and note['trackId'] == old_note['trackId'] and old_note['start'] < note['start'] < old_note['end']]
+            old_basis = previous.pitch_layer._basis(identity, previous.note_patches.get(identity, {}))
+            for note in candidates:
+                key = note['id']
+                try:
+                    basis = layer._basis(key, projected.note_patches.get(key, {}))
+                except (ValueError, KeyError, TypeError):
+                    continue
+                same_length = abs((note['end'] - note['start']) - (old_note['end'] - old_note['start'])) < 1e-9
+                shift = 0 if key == identity and same_length else round((old_basis[2] - basis[2]) / basis[0].step)
+                points = [[x + shift, y] for x, y in row['points']]
+                left, right = max(points[0][0], basis[-2]), min(points[-1][0], basis[-1])
+                clipped = _clip_points(points, left, right)
+                if clipped and len(clipped) >= 2:
+                    rebased.append({'note_id': key, 'points': clipped})
         return tuple(rebased) if changed else strokes
 
     def _commit_structural_edits(self, edits, notice, *, selected=None):
@@ -3774,7 +3818,13 @@ class QuickTuning(QObject):
                 row for row in self.project.note_edits
                 if row.get('note_id') not in targets and row.get('insert_id') not in targets
             ]
-            native_targets = {i for i in targets if not i.startswith('ins_')}
+            inserted = {row['insert_id'] for row in self.project.note_edits if row.get('op') == 'insert'}
+            if self.project.score_editor.allow_curve_edits:
+                flattened = self.project.score_editor._flatten_splits(self.project.note_edits)
+                inserted.update(row['insert_id'] for row in flattened if row.get('op') == 'insert')
+                remaining_edits = [row for row in flattened
+                                   if row.get('note_id', row.get('insert_id')) not in targets]
+            native_targets = targets - inserted
             edits = remaining_edits + [{'note_id': i, 'deleted': True} for i in sorted(native_targets)]
             return self._commit_structural_edits(edits, '已删除所选音符，可撤销。', selected=())
         except (ValueError, KeyError, TypeError) as error:
@@ -3794,7 +3844,7 @@ class QuickTuning(QObject):
             target = editor.targets.get(identity)
             if target is None:
                 raise ValueError('所选音符不能拆分。')
-            if self.project.note_patches.get(identity, {}).get('split'):
+            if not editor.allow_curve_edits and self.project.note_patches.get(identity, {}).get('split'):
                 raise ValueError('请先撤销此音符已有的拆分。')
             split_sec = float(seconds) if (math.isfinite(seconds) and note['start'] < seconds < note['end']) else (
                 (note['start'] + note['end']) * 0.5
@@ -3851,10 +3901,16 @@ class QuickTuning(QObject):
                 place, _, step, minimum, _, _ = part
                 if start_pos >= place.offset + minimum * step:
                     chosen_key, chosen_part = pk, part
-            place, _, step, minimum, _, _ = chosen_part
+            place, _, step, minimum, maximum, _ = chosen_part
             min_global = (place.offset + minimum * step + step - 1) // step
             onset = max(min_global, round(start_pos / step))
             duration = max(1, round((end_pos - start_pos) / step))
+            # Fit a double-click's default length into the actual free gap.
+            next_start = min((round(editor.clock.to_position(n['start']) / step)
+                              for n in self.project.notes.values()
+                              if n['trackId'] == self._active and n['start'] >= float(start_sec)),
+                             default=(place.offset + maximum * step) // step)
+            duration = min(duration, next_start - onset)
             insert_id = 'ins_' + uuid4().hex[:16]
             row = {
                 'op': 'insert',
@@ -3956,7 +4012,8 @@ class QuickTuning(QObject):
                      != (project.notes[key]['start'], project.notes[key]['end']) for key in changes)
         rows = project.rebase_regions(previous, self._regions) if timing else self._regions
         self._record_edit()
-        self._selected_region, self._selected_notes = '', tuple(changes)
+        selected = tuple(i for i in self._selected_notes if i in changes) or tuple(changes)
+        self._selected_region, self._selected_notes = '', selected
         self._start, self._end = self._note_bounds(project, self._selected_notes)
         self._replace_edits(project, rows, notice)
         return True
@@ -3973,6 +4030,36 @@ class QuickTuning(QObject):
         changed_pitch = self.project.pitch_strokes != project.pitch_strokes
         changed_regions = rows != self._regions or (muted is not None and muted != self._muted_regions)
         keep_style = changed_pitch and not changed_score and not changed_regions
+        if changed_score:
+            from vwa.app.vwa_io import fingerprint
+            from vwa.tuning.curve_follow import follow_expression, follow_plot, note_transforms
+            transforms = note_transforms(self.project.notes, project.notes)
+            def visual_key(projection, regions):
+                return fingerprint((projection.sha256, projection.note_edits, regions, self._options,
+                                    self._studio_amounts, self._expression_gestures, self._active))
+            self._visual_note_cache[visual_key(self.project, self._regions)] = self._studio_plot, self._studio_expression
+            cached = self._visual_note_cache.get(visual_key(project, rows))
+            if cached is not None:
+                self._studio_plot, self._studio_expression = cached
+            else:
+                self._studio_plot = follow_plot(self._studio_plot, transforms)
+                active = {i: m for i, m in transforms.items() if self.project.notes[i]['trackId'] == self._active}
+                self._studio_expression = follow_expression(self._studio_expression, active)
+            if len(self._visual_note_cache) > 32:
+                self._visual_note_cache.pop(next(iter(self._visual_note_cache)))
+            self._ghost_transforms = {}
+            self._ghost_plot = self._ghost_expression = None
+            self._bump_gpu_curves()
+            self.studioCurvesChanged.emit()
+            pitch_only = (not changed_regions and not self._regions and not self._prepared_reference
+                          and self._options.get('expression_mode', 'preserve') == 'preserve'
+                          and bool(transforms) and all(not m.deleted and m.old_start == m.new_start
+                                                      and m.old_end == m.new_end for m in transforms.values()))
+            if pitch_only:
+                keep_style = True
+                self._studio_prepared = None
+                self._studio_stamp += 1
+                self._studio_content_stamp += 1
         if muted is not None:
             self._muted_regions = set(muted)
         self.project = project
@@ -4002,6 +4089,9 @@ class QuickTuning(QObject):
         if changed_regions:
             self.regionsChanged.emit()
         self._dirty_draft(keep_style=keep_style, schedule_curves=not keep_style, notify=False)
+        if changed_score and self._studio_active and not keep_style:
+            self._curve_timer.stop()
+            QTimer.singleShot(0, self._render_studio_curves)
         if changed_score:
             self.parameterPlotChanged.emit()
         if notify:

@@ -384,13 +384,15 @@ def _note_controls(format, raw, start, end, clock, patch):
 
 
 class NativePitch:
-    def __init__(self, native, rows, data):
+    def __init__(self, native, rows, data, score=None):
         self.native = native
         self.clock = native.clock
         self.parts = {identity: (part, row['note_index']) for identity, row in rows.items()
                       if (part := native.parts.get((row['track_index'], row.get('group_placement', 'main')))) is not None}
         self._data = data
         self._original = None
+        self._score = score
+        self._followed = None
 
     @property
     def original(self):
@@ -406,12 +408,22 @@ class NativePitch:
                 result[path] = curves
         return result
 
-    def plot(self, notes, start, end, styled, patches=None):
+    def plot(self, notes, start, end, styled, patches=None, edits=None):
         output = {'original': [], 'style': []}
         patches = patches or {}
+        original = self.original
+        if self._score and self._score.allow_curve_edits and edits:
+            key = tuple(edits)
+            if self._followed is None or self._followed[0] != key:
+                data, _ = self._score.materialize(self._data, list(edits))
+                self._followed = key, self.curves(data, {part.path for part, _ in self.parts.values()})
+            original = self._followed[1]
         for note in notes[:300]:
             identity = note['id']
             item = self.parts.get(identity)
+            if item is None and self._score and (target := self._score.targets.get(identity)):
+                item = next(((part, target.path[-1]) for part, _ in self.parts.values()
+                             if part.path == target.path[:-2]), None)
             if item is None:
                 continue
             part, index = item
@@ -420,7 +432,7 @@ class NativePitch:
                 continue
             offset, step = part.placement.offset, self.clock.step
             first, last = ((self.clock.to_position(t) - offset) / step for t in (left, right))
-            for name, source in (('original', self.original), ('style', styled)):
+            for name, source in (('original', original), ('style', styled)):
                 for curve in source.get(part.path, ()):
                     key = note['pitch']
                     if not _number(key):

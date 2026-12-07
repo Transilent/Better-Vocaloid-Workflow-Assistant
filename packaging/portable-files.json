@@ -1170,6 +1170,10 @@
       "source": "src/vwa/tuning/__init__.py"
     },
     {
+      "file": "src/vwa/tuning/curve_follow.py",
+      "source": "src/vwa/tuning/curve_follow.py"
+    },
+    {
       "file": "src/vwa/tuning/gesture_catalog.py",
       "source": "src/vwa/tuning/gesture_catalog.py"
     },

@@ -283,9 +283,9 @@ class ProjectNotes:
 
     @classmethod
     def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None,
-             allow_curve_edits=False):
+             allow_curve_edits=False, snapshot=None):
         path = Path(path).expanduser().resolve()
-        snapshot = read_source(path, stop_check=stop_check)
+        snapshot = snapshot or read_source(path, stop_check=stop_check)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
             raise ValueError('已核验的工程在交接时发生变化。')
         geometry = snapshot.score.geometry
@@ -317,7 +317,9 @@ class ProjectNotes:
                     editor = ScoreEdits(score.data, score.format, score_geometry, context,
                                         allow_curve_edits=allow_curve_edits)
                     project['review_reference_tracks'] = sorted(reference_tracks)
-        return cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
+        result = cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
+        result.snapshot = snapshot
+        return result
 
     def with_note_edits(self, rows):
         return self.with_edits(rows, self.pitch_strokes)
@@ -331,6 +333,10 @@ class ProjectNotes:
         result = copy(self)
         if rows != self.note_edits:
             self._project_note_edits(result, rows)
+            if self.score_editor.allow_curve_edits:
+                result.pitch_layer = copy(self.pitch_layer)
+                result.pitch_layer.notes = self.pitch_layer.notes.copy()
+                result.pitch_layer.bind_inserts(self.score_editor, rows)
         if strokes == self.pitch_strokes:
             sizes = self._stroke_sizes
             strokes = self.pitch_strokes

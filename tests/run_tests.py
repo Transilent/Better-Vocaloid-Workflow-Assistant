@@ -43,6 +43,7 @@ qt6_tests = (
     'test_wave4_1_fluency_isolation.py',
     'test_wave4_2_gpu_and_worker.py',
     'test_wave4_3_piano_roll_ux.py',
+    'test_note_editing_overhaul.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
