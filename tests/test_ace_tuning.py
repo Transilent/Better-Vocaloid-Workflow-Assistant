@@ -159,6 +159,21 @@ class AceFormats(unittest.TestCase):
         track['pitch']['values'][4] = 62
         self.assertIsNone(acep_adapter._uf_curve(track))
 
+    def test_acep2_cbor_undefined_and_state_blob_are_normalised(self):
+        _, cbor = codecs()
+        score = ace_score()
+        blob = b'{"params":{"preset":2},"v":1}'
+        score['tracks'][0]['externalFxChain'] = [{'stateBlob': blob}]
+        score['tracks'][0]['patterns'][0]['notes'][0]['phonemeTimings'] = [['m', cbor.undefined, .1]]
+        data = ACEP.read(wrap_ace(score, binary=True))
+        note = data['project']['tracks'][0]['patterns'][0]['notes'][0]
+        self.assertIsNone(note['phonemeTimings'][0][1])
+        self.assertEqual(data['project']['tracks'][0]['externalFxChain'][0]['stateBlob'], b64encode(blob).decode())
+        self.assertTrue(ACEP.Layout(data).tracks[0].placements)
+        score['vendorTag'] = cbor.CBORTag(1, 'opaque')
+        with self.assertRaises(ValueError):
+            ACEP.read(wrap_ace(score, binary=True))
+
     def setUp(self):
         (APP/'work').mkdir(exist_ok=True)
         temp = TemporaryDirectory(prefix='ace-workflow-',dir=APP/'work')
