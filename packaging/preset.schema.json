@@ -329,6 +329,7 @@
                 "language": {
                   "enum": [
                     "zh",
+                    "yue",
                     "ja",
                     "en"
                   ]

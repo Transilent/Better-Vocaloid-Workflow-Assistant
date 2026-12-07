@@ -674,6 +674,10 @@
       "source": "src/vwa/app/gpu_backend.py"
     },
     {
+      "file": "src/vwa/app/http_transfer.py",
+      "source": "src/vwa/app/http_transfer.py"
+    },
+    {
       "file": "src/vwa/app/i18n.py",
       "source": "src/vwa/app/i18n.py"
     },

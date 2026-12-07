@@ -546,7 +546,7 @@ class DownloadTrace:
                     self.redirects.append(target)
 
         base = self.opener.func if isinstance(self.opener, partial) else self.opener
-        if base in (direct_urlopen, vwa_net.direct_urlopen):
+        if base in (direct_urlopen, vwa_net.direct_urlopen) or getattr(base, '_vwa_supports_on_redirect', False):
             options = dict(self.opener.keywords) if isinstance(self.opener, partial) else {}
             previous = options.pop('on_redirect', None)
 

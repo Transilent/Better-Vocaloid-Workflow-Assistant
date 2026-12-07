@@ -215,6 +215,18 @@ def signalsmith_pitch_time_warp_available(root=None, environment=None):
     return dll is not None and _signalsmith_pitch_time_warp_api(str(dll)) is not None
 
 
+def _sanitize_f0_hz(f0_hz, expected_len: int):
+    if f0_hz is None:
+        return None
+    arr = np.asarray(f0_hz, dtype=np.float64)
+    if arr.ndim != 1 or len(arr) != expected_len:
+        raise ValueError('基频引导曲线长度与修音曲线不一致。')
+    valid = np.isfinite(arr) & (arr >= 55.0) & (arr <= 1600.0)
+    if not np.any(valid):
+        return None
+    return np.ascontiguousarray(np.where(valid, arr, 0.0), dtype=np.float64)
+
+
 def _signalsmith_pitch_time_warp_stream(
     clip, rate, pad_frames, source_map, shift, check,
     *, tonality_hz=_SIGNALSMITH_TONALITY_HZ, formants=True, f0_hz=None, window_ms=_SIGNALSMITH_VOCAL_WINDOW_MS,
@@ -232,7 +244,7 @@ def _signalsmith_pitch_time_warp_stream(
     source = np.ascontiguousarray(clip, dtype=np.float32)
     smap = np.ascontiguousarray(source_map, dtype=np.float64)
     ctrl = np.ascontiguousarray(shift, dtype=np.float64) if shift is not None else None
-    f0_arr = np.ascontiguousarray(f0_hz, dtype=np.float64) if f0_hz is not None else None
+    f0_arr = _sanitize_f0_hz(f0_hz, out_frames)
     output = np.empty((channels, out_frames), dtype=np.float32)
     if vocal_fn is not None:
         latency = vocal_fn(
@@ -326,7 +338,7 @@ def _signalsmith_stream(
     channels, frames = clip.shape
     source = np.ascontiguousarray(clip, dtype=np.float32)
     control = np.ascontiguousarray(shift, dtype=np.float64)
-    f0_arr = np.ascontiguousarray(f0_hz, dtype=np.float64) if f0_hz is not None else None
+    f0_arr = _sanitize_f0_hz(f0_hz, frames)
     output = np.empty_like(source)
     if vocal_fn is not None:
         latency = vocal_fn(
@@ -471,7 +483,7 @@ def resolve_pitch_engine(engine='auto'):
     return 'signalsmith' if signalsmith_available() else 'vwa'
 
 
-def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboard_loader=None):
+def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboard_loader=None, f0_hz=None):
     """Unified continuous pitch rendering path independent of manual/auto edit flags."""
     del pedalboard_loader  # Retained only for signature compatibility; Pedalboard/R3 hack retired.
     if clip.shape[1] != len(shift):
@@ -480,7 +492,7 @@ def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboa
         return clip
     resolved = resolve_pitch_engine(engine)
     if resolved == 'signalsmith':
-        return render_signalsmith_pitch(clip, rate, shift, check)
+        return render_signalsmith_pitch(clip, rate, shift, check, f0_hz=f0_hz)
     return render_vocal_pitch(clip, rate, shift, check)
 
 

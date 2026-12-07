@@ -14,6 +14,12 @@ import time
 import urllib.request
 
 from vwa.app.common import atomic_json, direct_urlopen, file_hash
+from vwa.app.http_transfer import (
+    ensure_not_reparse,
+    read_available,
+    resolve_transfer_opener,
+    validate_download_item,
+)
 from vwa.preparation.download_sources import normalize_component_source, ranked_download_urls, source_name
 from vwa.app.operation_diagnostics import DownloadTrace
 from vwa.app import mirror_probe
@@ -78,10 +84,6 @@ class TransferWatchdog:
         return min(normal, max(.1, remaining)) if self.minimum else normal
 
 
-def read_available(response, size):
-    return getattr(response, 'read1', response.read)(size)
-
-
 def sequential_partial(item, folder):
     """Reuse the contiguous prefix when a server cannot honor parallel ranges."""
     folder = Path(folder).resolve()
@@ -105,36 +107,28 @@ def sequential_partial(item, folder):
 
 
 def download(item, folder, progress, check=None, source='auto', workers=4,
-             opener=direct_urlopen, segment_bytes=32 * 1024**2, *, routes=None,
+             opener=None, segment_bytes=32 * 1024**2, *, routes=None,
              min_rate_bytes_per_sec=DEFAULT_MIN_RATE, slow_grace_seconds=DEFAULT_GRACE,
              slow_window_seconds=DEFAULT_WINDOW, health_root=None):
     """Every segment must match its range; unverified bytes never become a target."""
     if not 1 <= workers <= 8 or segment_bytes < 1024:
         raise ValueError('下载连接数应为 1–8。')
     folder = Path(folder).resolve()
-    name = item['name']
-    if name in ('', '.', '..') or Path(name).name != name or any(c in name for c in ('/', '\\', ':')):
-        raise ValueError('Invalid download filename')
-    total = item['bytes']
-    if not isinstance(total, int) or total < 1 or not re.fullmatch('[a-f0-9]{64}', item['sha256']):
-        raise ValueError('下载清单无效。')
+    name, total = validate_download_item(item, require_sha256=True)
     source = normalize_component_source(source)
     if routes is None:
         routes = ranked_download_urls(item, source, root=health_root)
-    if opener is direct_urlopen and item['url'].startswith('https://'):
-        opener = partial(direct_urlopen, public_download=True)
+    opener = resolve_transfer_opener(opener, direct_urlopen, item['url'])
     health_kwargs = {} if health_root is None else {'root': health_root}
     if source in ('auto', 'mirror'):
         routes = mirror_probe.demoted_last(routes, **health_kwargs)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
-    if target.is_symlink() or (target.exists() and getattr(target.lstat(), 'st_file_attributes', 0) & 1024):
-        raise ValueError('下载目标不能是链接。')
+    ensure_not_reparse(target, '下载目标不能是链接。')
     if target.is_file() and target.stat().st_size == total and file_hash(target) == item['sha256']:
         return target
     stage = folder / (name + '.segments')
-    if stage.is_symlink() or (stage.exists() and getattr(stage.lstat(), 'st_file_attributes', 0) & 1024):
-        raise ValueError('下载缓存不能是链接目录。')
+    ensure_not_reparse(stage, '下载缓存不能是链接目录。')
     stage.mkdir(exist_ok=True)
     metadata = {'bytes': total, 'sha256': item['sha256'], 'segment_bytes': segment_bytes}
     receipt = stage / 'segments.json'
@@ -143,22 +137,19 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         raise ValueError('下载缓存与当前清单不一致，请先清理下载缓存。')
     old_assembly = stage / 'assembled.partial'
     if old_assembly.exists():
-        if old_assembly.is_symlink() or getattr(old_assembly.lstat(),'st_file_attributes',0)&1024:
-            raise ValueError('下载缓存不能包含链接。')
+        ensure_not_reparse(old_assembly, '下载缓存不能包含链接。')
         if not saved: raise ValueError('旧下载缓存缺少清单，无法迁移。')
         old_assembly.unlink()  # Legacy assembly duplicates the retained pieces.
     count = (total + segment_bytes - 1) // segment_bytes
     data = stage / 'data.part'
-    if data.is_symlink() or (data.exists() and getattr(data.lstat(), 'st_file_attributes', 0) & 1024):
-        raise ValueError('下载缓存不能包含链接。')
+    ensure_not_reparse(data, '下载缓存不能包含链接。')
     lengths = saved.get('lengths', [0] * count) if data.exists() else [0] * count
     if (not isinstance(lengths, list) or len(lengths) != count or
             any(not isinstance(n, int) or not 0 <= n <= min(segment_bytes, total-i*segment_bytes) for i,n in enumerate(lengths))):
         raise ValueError('下载续传记录无效，请清理该文件的下载缓存。')
     legacy = [stage / f'{index:06d}.part' for index in range(count)]
-    for index, path in enumerate(legacy):
-        if path.is_symlink() or (path.exists() and getattr(path.lstat(), 'st_file_attributes', 0) & 1024):
-            raise ValueError('下载缓存不能包含链接。')
+    for path in legacy:
+        ensure_not_reparse(path, '下载缓存不能包含链接。')
     if data.exists() and data.stat().st_size != total:
         raise ValueError('下载缓存大小异常，请清理该文件的下载缓存。')
     if not data.exists():

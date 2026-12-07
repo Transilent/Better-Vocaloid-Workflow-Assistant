@@ -128,6 +128,21 @@ def network_proxy_mode(root=None) -> str:
     return _proxy_preferences(root)[0]
 
 
+def validate_public_redirect(location: str, newurl: str) -> str:
+    """Validate one redirect hop against SSRF, private hosts, and path traversal."""
+    try:
+        if any(ord(c) < 32 or ord(c) == 127 or c in '\\#' for c in location):
+            raise ValueError()
+        raw_path = urlsplit(location).path
+        if raw_path and raw_path != '/':
+            absolute_path = raw_path if raw_path.startswith('/') else '/' + raw_path
+            if not _safe_parts(absolute_path.removesuffix('/'), redirect=True):
+                raise ValueError()
+        return public_mirror_url(newurl, redirect=True)
+    except ValueError:
+        raise OSError('Unsafe public download redirect') from None
+
+
 class _PublicDownloadRedirects(urllib.request.HTTPRedirectHandler):
     def __init__(self, on_redirect=None, *, public_download=True):
         self.on_redirect = on_redirect
@@ -135,19 +150,8 @@ class _PublicDownloadRedirects(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if self.public_download:
-            try:
-                location = headers.get('Location', headers.get('URI', newurl))
-                if any(ord(c) < 32 or ord(c) == 127 or c in '\\#' for c in location):
-                    raise ValueError()
-                # urllib resolves relative redirects before calling this method.
-                raw_path = urlsplit(location).path
-                if raw_path and raw_path != '/':
-                    absolute_path = raw_path if raw_path.startswith('/') else '/' + raw_path
-                    if not _safe_parts(absolute_path.removesuffix('/'), redirect=True):
-                        raise ValueError()
-                public_mirror_url(newurl, redirect=True)
-            except ValueError:
-                raise OSError('Unsafe public download redirect') from None
+            location = headers.get('Location', headers.get('URI', newurl))
+            validate_public_redirect(location, newurl)
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is not None and self.on_redirect is not None:
             self.on_redirect(newurl)

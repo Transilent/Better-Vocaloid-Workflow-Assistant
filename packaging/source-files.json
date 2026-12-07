@@ -392,6 +392,7 @@
     "src/vwa/app/feature_components.py",
     "src/vwa/app/full_package_migrator.py",
     "src/vwa/app/gpu_backend.py",
+    "src/vwa/app/http_transfer.py",
     "src/vwa/app/i18n.py",
     "src/vwa/app/launch.py",
     "src/vwa/app/list_diff.py",

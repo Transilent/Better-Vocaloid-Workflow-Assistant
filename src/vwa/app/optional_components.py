@@ -215,23 +215,21 @@ def cancelled(check):
         raise InterruptedError('已取消安装；已下载的数据会保留，重试可继续下载。')
 
 
-def download(item, folder, progress, check=None, opener=direct_urlopen, source='auto', workers=None, *,
+def download(item, folder, progress, check=None, opener=None, source='auto', workers=None, *,
              min_rate_bytes_per_sec=None, slow_grace_seconds=None, slow_window_seconds=None, health_root=None):
     """Honor Range only when the server confirms the exact offset and total."""
+    from vwa.app import mirror_probe
+    from vwa.app.http_transfer import ensure_not_reparse, resolve_transfer_opener, validate_download_item
+
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    name = item['name']
-    if name in ('', '.', '..') or Path(name).name != name or any(c in name for c in ('/', '\\', ':')):
-        raise ValueError('Invalid download filename')
+    name, _total = validate_download_item(item, require_sha256=False)
     target = folder / name
     partial = folder / (name + '.partial')
-    from vwa.app import mirror_probe
     source = normalize_component_source(source)
     item = pinned_component_item(item)
     routes = ranked_download_urls(item, source, root=health_root)
-    if opener is direct_urlopen and item['url'].startswith('https://'):
-        from functools import partial as bind
-        opener = bind(direct_urlopen, public_download=True)
+    opener = resolve_transfer_opener(opener, direct_urlopen, item['url'])
     health_kwargs = {} if health_root is None else {'root': health_root}
     if source in ('auto', 'mirror'):
         routes = mirror_probe.demoted_last(routes, **health_kwargs)
@@ -309,8 +307,7 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                         # A fallback returning 200 must not erase accumulated bytes.
                         # Try from zero separately, retaining whichever prefix is longer.
                         transfer = restart
-                        if transfer.is_symlink() or (transfer.exists() and getattr(transfer.lstat(), 'st_file_attributes', 0) & 1024):
-                            raise ValueError('下载缓存不能是链接。')
+                        ensure_not_reparse(transfer, '下载缓存不能是链接。')
                         offset = 0
                 else:
                     raise ValueError(f'下载服务器返回状态 {code}')

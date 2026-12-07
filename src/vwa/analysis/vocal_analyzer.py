@@ -197,21 +197,9 @@ def expression_signal(audio, rate):
 
 def _k_weighting(rate):
     """BS.1770 shelf and RLB high-pass, bilinear coefficients at the input rate."""
-    shelf_k = math.tan(math.pi * 1681.974450955533 / rate)
-    shelf_q = .7071752369554196
-    high_gain = 10 ** (3.999843853973347 / 20)
-    middle_gain = high_gain ** .4996667741545416
-    shelf_norm = 1 + shelf_k / shelf_q + shelf_k ** 2
-    shelf = [(high_gain + middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
-             2 * (shelf_k ** 2 - high_gain) / shelf_norm,
-             (high_gain - middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
-             1., 2 * (shelf_k ** 2 - 1) / shelf_norm,
-             (1 - shelf_k / shelf_q + shelf_k ** 2) / shelf_norm]
-    rlb_k = math.tan(math.pi * 38.13547087602444 / rate)
-    rlb_q = .5003270373238773
-    rlb_norm = 1 + rlb_k / rlb_q + rlb_k ** 2
-    return [shelf, [1., -2., 1., 1., 2 * (rlb_k ** 2 - 1) / rlb_norm,
-                    (1 - rlb_k / rlb_q + rlb_k ** 2) / rlb_norm]]
+    from vwa.mixdown.mixdown_metering import k_weighting_sos
+
+    return k_weighting_sos(rate)
 
 
 def perceptual_loudness_frames(path, cancel=lambda: None):
