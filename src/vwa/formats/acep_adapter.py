@@ -85,27 +85,40 @@ def _inflate(payload, expected=None):
         raise ValueError(ACE_BAD) from error
 
 
-def _check_cbor_json(value):
-    # CBOR is richer than JSON. Inspect only the known JSON-shaped score with
-    # bounded depth and element count; never interpret opaque CBOR tags.
+def _check_cbor_json(value, codec=None):
+    # CBOR is richer than JSON. ACE Studio writes two non-JSON encodings that
+    # are not score data: unset fields use CBOR `undefined` (0xf7), and opaque
+    # plugin state blobs (tracks[].externalFxChain[].stateBlob) use CBOR byte
+    # strings. Rejecting the whole project for either one made every ACEP2 file
+    # unreadable, so normalise only those two known encodings and keep rejecting
+    # any other opaque CBOR value (tags, sets, ...).
+    undefined = getattr(codec, 'undefined', None)
     count = 0
     def visit(item, depth):
         nonlocal count
         count += 1
         if depth > 64 or count > 3_000_000:
             raise ValueError(ACE_BAD)
+        if item is None:
+            return None
+        if undefined is not None and item is undefined:
+            return None
+        if type(item) is bytes:
+            return b64encode(item).decode('ascii')
         if type(item) is dict:
+            values = {}
             for key, content in item.items():
                 if type(key) is not str:
                     raise ValueError(ACE_BAD)
-                visit(content, depth + 1)
-        elif type(item) is list:
-            for content in item:
-                visit(content, depth + 1)
-        elif not (item is None or type(item) in (bool, str, int)
-                  or type(item) is float and math.isfinite(item)):
+                values[key] = visit(content, depth + 1)
+            return values
+        if type(item) is list:
+            return [visit(content, depth + 1) for content in item]
+        if not (type(item) in (bool, str, int)
+                or type(item) is float and math.isfinite(item)):
             raise ValueError(ACE_BAD)
-    visit(value, 0)
+        return item
+    return visit(value, 0)
 
 
 def _read_ace(raw):
@@ -127,7 +140,7 @@ def _read_ace(raw):
             data = codec.CBORDecoder(stream, max_depth=64, allow_duplicate_keys=False).decode()
             if stream.read(1):
                 raise ValueError(ACE_BAD)
-            _check_cbor_json(data)
+            data = _check_cbor_json(data, codec)
         except (codec.CBORDecodeError, TypeError, ValueError, RecursionError, OverflowError) as error:
             raise ValueError(ACE_BAD) from error
         return {'container': 'acep2', 'project': data}
