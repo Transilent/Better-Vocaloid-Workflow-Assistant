@@ -287,7 +287,7 @@ def _add_portable_bytecode(archive, layout_root, sources, dependencies, remainin
     # Use checked hashes: ZIP extraction can change source mtimes, and an
     # extracted installation can be moved or receive a source-only update.
     runtimes = {f'cpython-{match[1]}' for name in dependencies
-                if (match := re.fullmatch(r'dependencies/vocal2midi/python/python(\d+)\.dll', name))}
+                if (match := re.fullmatch(r'dependencies/vocal2midi/python/python(\d{2,})\.dll', name))}
     tag = sys.implementation.cache_tag
     if not tag or not re.fullmatch(r'cpython-\d+', tag) or (runtimes and runtimes != {tag}):
         raise ValueError('Run bytecode precompilation using the portable CPython version.')
