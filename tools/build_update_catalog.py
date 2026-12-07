@@ -398,12 +398,12 @@ def stamp_mirrors(folder, version, mirror_bases, *, output='release-assets.json'
 
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
           notes='', output='release-assets.json', target_manifest=None, mirror_bases=None,
-          channel=None, channels_manifest=None):
+          channel=None, channels_manifest=None, min_inplace_version='4.0.0'):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
     resolved_channel = _infer_channel(version, channel)
     result = {'version': version, 'channel': resolved_channel, 'release_notes': notes, **desktop_identity(metadata),
-              'min_inplace_version': '4.0.0',
+              'min_inplace_version': str(min_inplace_version or '4.0.0'),
               'target_runtime_sha256': digest(Path(target_manifest or ROOT / 'dependencies/manifest.json'))}
     if mirror_bases is not None:
         result['mirror_bases'] = mirror_records(mirror_bases, base=True)
@@ -438,6 +438,8 @@ def main(argv=None):
     cli.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     cli.add_argument('--stamp-mirrors', action='store_true', help='Stamp existing release metadata using --mirror-bases')
     cli.add_argument('--target-manifest', type=Path)
+    cli.add_argument('--min-inplace-version', default='4.0.0')
+    cli.add_argument('--notes', default='')
     cli.add_argument('--output', default='release-assets.json')
     args = cli.parse_args(argv)
     def load(path):
@@ -457,7 +459,8 @@ def main(argv=None):
                    runtime_patches=[load(path) for path in args.runtime_patch],
                    portable_variants=variants, target_manifest=args.target_manifest, output=args.output,
                    mirror_bases=load(args.mirror_bases) if args.mirror_bases else None,
-                   channel=args.channel, channels_manifest=args.channels_manifest)
+                   channel=args.channel, channels_manifest=args.channels_manifest,
+                   notes=args.notes, min_inplace_version=args.min_inplace_version)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
