@@ -1487,7 +1487,8 @@ class QuickSupport(QObject):
     @Slot()
     def openRelease(self):
         version = self.state.release.get('version')
-        QDesktopServices.openUrl(QUrl(updater.RELEASES + (f'/tag/v{version.removeprefix("v")}' if version else '/latest')))
+        source = self.state.values.get('download_source', 'auto')
+        QDesktopServices.openUrl(QUrl(updater.release_page_url(version, source)))
 
     @Slot()
     def openFeedback(self): QDesktopServices.openUrl(QUrl(FEEDBACK_URL))

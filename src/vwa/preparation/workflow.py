@@ -39,7 +39,7 @@ def requires_world(options):
     return options.get('target') != 'separation' and bool(options.get('project_formats'))
 
 
-DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi',
+DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',
                    'voice_mode': 'dual', 'midi_steps': 16, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
@@ -72,7 +72,7 @@ def validate_options(options):
         if type(result[key]) is not bool:
             raise ValueError('导出开关必须为开启或关闭。')
     choices = {'language': LANGUAGES, 'voice_mode': ('dual', 'single', 'import', 'roformer', 'roformer_onnx'),
-               'zh_lyric_mode': ('hanzi', 'pinyin'), 'midi_steps': (8, 16, 32),
+               'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'), 'midi_steps': (8, 16, 32),
                'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'),
                'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml')}
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))

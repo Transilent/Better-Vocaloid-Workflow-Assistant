@@ -23,7 +23,7 @@ _CHOICES = {
     'expression_tier': workflow.EXPRESSION_TIERS,
     'input_mode': ('local', 'bilibili'), 'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx'),
     'separator_model': ('dual', 'roformer', 'roformer_onnx'), 'target': ('separation', 'midi', 'subtitles'),
-    'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'),
+    'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'),
     'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'), 'separation_flow': ('cascade', 'independent'),
     'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml'),
     'midi_steps': (8, 16, 32),
@@ -38,7 +38,7 @@ _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', '
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
-    'language', 'recognize_lyrics', 'zh_lyric_mode', 'midi_steps', 'midi_backend',
+    'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats',
     'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch',

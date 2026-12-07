@@ -19,7 +19,7 @@ from vwa.app.vwa_paths import dependency_manifest, relative_file_stat, resolve_c
 from vwa.app.common import ROOT, TOOL_PATHS, atomic_json, file_hash, load_config
 from vwa.preparation.preparation_languages import QWEN_TITLE
 
-QWEN_MISSING_GUIDANCE = ('中文和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 英文歌词识别”下载或修复；'
+QWEN_MISSING_GUIDANCE = ('中文、粤语和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 粤语 / 英文歌词识别”下载或修复；'
                          '下载可取消并继续。')
 
 

@@ -476,6 +476,8 @@ def legacy_midi_signature(job, request, voice):
                     export_pitch=request.get('export_pitch',False),alignment_engine=request.get('alignment_engine','hfa'))
     if request['language'] == 'zh' and 'zh_lyric_mode' in request:
         data['zh_lyric_mode'] = request['zh_lyric_mode']
+    if request['language'] == 'yue' and 'yue_lyric_mode' in request:
+        data['yue_lyric_mode'] = request['yue_lyric_mode']
     if request.get('bpm') is not None:
         from vwa.formats.music_timing import effective_bpm
         data['bpm'] = effective_bpm(request)

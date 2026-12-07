@@ -24,7 +24,7 @@ from vwa.preparation.preparation_languages import lyric_continuation
 
 REFERENCE_FORMAT_NOTICE = 'SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。'
 
-SVP_LANGUAGES = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
+SVP_LANGUAGES = {'zh': 'mandarin', 'yue': 'cantonese', 'ja': 'japanese', 'en': 'english'}
 # Bank and program from Yamaha's English CYBER DIVA demonstration project.
 ENGLISH_VSQX_VOICE = {'default_lang_id': 1, 'default_comp_id': 'BCLPDYL3MBTL2CD5',
                       'default_singer_name': 'CYBER_DIVA'}

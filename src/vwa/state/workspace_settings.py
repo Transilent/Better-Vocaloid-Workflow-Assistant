@@ -544,6 +544,6 @@ class SettingsState:
         return installed_for_program_update(ROOT)
 
     def defer(self, seconds):
+        self.update['update_open'] = False
         if self.release.get('version'):
             self.preferences = appearance_state.defer_reminder(DATA_ROOT, self.release['version'], seconds)
-        self.update['update_open'] = False

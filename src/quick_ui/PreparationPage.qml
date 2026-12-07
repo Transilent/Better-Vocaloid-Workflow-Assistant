@@ -597,13 +597,22 @@ Rectangle {
                                 onActivated: page.set("language", currentValue)
                             }
                             Choice {
-                                fieldLabel: page.t("中文歌词格式")
+                                fieldLabel: page.draft.language === "yue" ? page.t("粤语歌词格式") : page.t("中文歌词格式")
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 110
-                                enabled: !page.locked && page.draft.recognize_lyrics && page.draft.language === "zh"
-                                model: page.options(["汉字", "拼音"], ["hanzi", "pinyin"])
-                                currentIndex: page.indexOf(model, page.draft.zh_lyric_mode)
-                                onActivated: page.set("zh_lyric_mode", currentValue)
+                                enabled: !page.locked && page.draft.recognize_lyrics
+                                    && (page.draft.language === "zh" || page.draft.language === "yue")
+                                model: page.draft.language === "yue"
+                                    ? page.options(["汉字", "粤拼"], ["hanzi", "jyutping"])
+                                    : page.options(["汉字", "拼音"], ["hanzi", "pinyin"])
+                                currentIndex: page.indexOf(
+                                    model,
+                                    page.draft.language === "yue" ? page.draft.yue_lyric_mode : page.draft.zh_lyric_mode
+                                )
+                                onActivated: page.set(
+                                    page.draft.language === "yue" ? "yue_lyric_mode" : "zh_lyric_mode",
+                                    currentValue
+                                )
                             }
                         }
                     }

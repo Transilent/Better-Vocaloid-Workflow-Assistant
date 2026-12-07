@@ -23,6 +23,7 @@ CHANNELS_URL = RELEASES + '/download/' + CHANNELS_TAG + '/' + CHANNELS_NAME
 MODELSCOPE_CHANNELS_URL = (
     'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json'
 )
+MODELSCOPE_RELEASES = 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/files'
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2
@@ -69,6 +70,15 @@ def is_newer(candidate, installed=None):
 
 def asset_url(version, name):
     return RELEASES + '/download/v' + version.removeprefix('v') + '/' + quote(name, safe='')
+
+
+def release_page_url(version=None, source='auto'):
+    """Return the browser-accessible release page matching the user's download route."""
+    route = normalize_source(source)
+    if route != 'direct':
+        return MODELSCOPE_RELEASES
+    clean = str(version or '').strip().removeprefix('v')
+    return RELEASES + (f'/tag/v{clean}' if clean else '/latest')
 
 
 def legacy_release(inventory):

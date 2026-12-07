@@ -1441,5 +1441,13 @@
   "工作区": "Workspaces",
   "快捷命令": "Quick Commands",
   "在文件夹中显示": "Reveal in Folder",
-  "这种工程格式的参数曲线只能查看。": "Parameter curves in this project format are view-only."
+  "这种工程格式的参数曲线只能查看。": "Parameter curves in this project format are view-only.",
+  "粤语歌词格式": "Cantonese lyric format",
+  "粤拼": "Jyutping",
+  "粤语识别": "Cantonese recognition",
+  "中文 / 粤语 / 英文歌词识别": "Chinese / Cantonese / English lyric recognition",
+  "中文、粤语和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 粤语 / 英文歌词识别”下载或修复；下载可取消并继续。": "Chinese, Cantonese, and English lyric recognition requires Qwen3-ASR. Open \"Models & Components -> Chinese / Cantonese / English lyric recognition\" to download or repair it; downloads can be cancelled and resumed.",
+  "歌词语言请选择中文、粤语、日语或英文。": "Please choose Chinese, Cantonese, Japanese, or English for lyric language.",
+  "粤语歌词格式请选择汉字或粤拼。": "Please choose Hanzi or Jyutping for Cantonese lyric format.",
+  "任务中的粤语歌词格式无效，请重新建立任务。": "The Cantonese lyric format in this task is invalid; please create a new task."
 }

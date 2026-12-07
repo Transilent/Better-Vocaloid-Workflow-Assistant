@@ -54,7 +54,7 @@ def singer_candidate(description, title=""):
 
 def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, parent=None,
                voice_mode="dual", imported_stems=None, midi_steps=16, backing_lyrics="", remember=True,
-               local_music=None, roformer_device='auto', zh_lyric_mode='hanzi',
+               local_music=None, roformer_device='auto', zh_lyric_mode='hanzi', yue_lyric_mode='hanzi',
                workflow_graph=None, separation_device=None, midi_device=None,
                midi_backend=None, alignment_engine=None, project_formats=None,
                audio_formats=None, export_pitch=None, include_instrumental=True, lyric_reference=None,
@@ -126,7 +126,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         raise ValueError('请选择当前支持的音符提取与歌词对齐方式。')
     midi_backend, alignment_engine = DEFAULT_MIDI_BACKEND, DEFAULT_ALIGNMENT_ENGINE
     if language not in LANGUAGES:
-        raise ValueError('歌词语言请选择中文、日语或英文。')
+        raise ValueError('歌词语言请选择中文、粤语、日语或英文。')
     from vwa.preparation.workflow import validate_graph
     if workflow_graph is not None:
         end_stage = validate_graph(workflow_graph)
@@ -174,6 +174,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         raise ValueError("未知的分轨模式。")
     if zh_lyric_mode not in ('hanzi', 'pinyin'):
         raise ValueError('中文歌词格式请选择汉字或拼音。')
+    if yue_lyric_mode not in ('hanzi', 'jyutping'):
+        raise ValueError('粤语歌词格式请选择汉字或粤拼。')
     if midi_steps not in (8, 16, 32):
         raise ValueError("MIDI 推理步数应为 8、16 或 32。")
     if roformer_device not in ('auto', 'cpu', 'cuda', 'webgpu'):
@@ -210,6 +212,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         'lyric_lines': clean_lyrics(lyrics, preserve_lines=True, language=language).splitlines(),
         'backing_lyric_lines': clean_lyrics(backing_lyrics, preserve_lines=True, language=language).splitlines(),
         "zh_lyric_mode": zh_lyric_mode,
+        **({"yue_lyric_mode": yue_lyric_mode} if language == "yue" else {}),
         "recognize_lyrics": bool(recognize_lyrics), "tools": tools,
         'created_at': dt.datetime.now().astimezone().isoformat(),
         **({'workflow_graph': workflow_graph} if workflow_graph is not None else {}),
@@ -1514,6 +1517,7 @@ def main():
     parser.add_argument("--notes-only", action="store_true")
     parser.add_argument('--output-dir', help='Parent directory for a new task; defaults to the application jobs folder')
     parser.add_argument('--zh-lyric-mode', choices=('hanzi', 'pinyin'), default='hanzi')
+    parser.add_argument('--yue-lyric-mode', choices=('hanzi', 'jyutping'), default='hanzi')
     parser.add_argument("--voice-mode", choices=("single", "dual", "import", "roformer", "roformer_onnx"), default="dual")
     parser.add_argument('--roformer-device', choices=('auto', 'cpu', 'cuda', 'webgpu'), default='auto')
     parser.add_argument('--separation-flow', choices=('cascade','independent'), default='cascade')
@@ -1576,6 +1580,7 @@ def main():
                              roformer_device=args.roformer_device,
                              separation_flow=args.separation_flow,reference_calibration=args.calibration_profile,
                              zh_lyric_mode=args.zh_lyric_mode,
+                             yue_lyric_mode=args.yue_lyric_mode,
                              parent=args.output_dir,
                              local_music=args.audio_file,
                              midi_backend=args.midi_backend,project_formats=args.project_formats,
