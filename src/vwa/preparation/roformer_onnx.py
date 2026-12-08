@@ -333,27 +333,58 @@ def separate_vocals(source, directory, job, device: str = 'auto', *, input_kind:
             '--input-kind', str(input_kind),
             '--report', str(report_file),
         ]
+        from vwa.app.process_control import assign_process_job, terminate_tree
+        import queue
+        import threading
+
         env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
+        assign_process_job(process)
         tail: list[str] = []
+        out_q: queue.Queue[bytes | None] = queue.Queue()
+
+        def _drain() -> None:
+            try:
+                if process.stdout is not None:
+                    for raw_line in process.stdout:
+                        out_q.put(raw_line)
+            finally:
+                out_q.put(None)
+
+        reader = threading.Thread(target=_drain, name='vwa-roformer-onnx-stdout', daemon=True)
+        reader.start()
         try:
-            assert process.stdout is not None
-            for raw_line in process.stdout:
+            while True:
                 cancelled(job)
+                try:
+                    raw_line = out_q.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if raw_line is None:
+                    break
                 line = raw_line.decode('utf-8', errors='replace').rstrip('\r\n')
                 if line:
                     print(line, flush=True)
                     tail.append(line)
                     if len(tail) > 40:
                         tail.pop(0)
+            reader.join(timeout=1.0)
             code = process.wait()
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait()
+                terminate_tree(process)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
         cancelled(job)
         if code != 0 or not report_file.is_file():
             detail = '\n'.join(tail[-12:])

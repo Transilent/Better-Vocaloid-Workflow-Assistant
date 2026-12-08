@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS meta (
     value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tasks (
-    job_path TEXT PRIMARY KEY,
+    job_path TEXT PRIMARY KEY COLLATE NOCASE,
     stamps_json TEXT NOT NULL,
     title TEXT NOT NULL,
     modified REAL NOT NULL,
@@ -92,8 +92,9 @@ def load_cached_entries(root=DATA_ROOT) -> tuple[dict[str, dict[str, Any]], bool
     if not db_path.is_file():
         return {}, False
     try:
-        conn = sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True, timeout=0.05)
+        conn = sqlite3.connect(str(db_path), timeout=0.05)
         try:
+            conn.execute("PRAGMA query_only = ON")
             version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
             if version != (str(INDEX_SCHEMA_VERSION),):
                 return {}, False
@@ -140,18 +141,28 @@ def sync_entries(root=DATA_ROOT, entries: dict[str, dict[str, Any]] | None = Non
         try:
             conn = _connect(db_path)
             try:
-                existing = {
-                    key: (stamps, row)
-                    for key, stamps, row in conn.execute("SELECT job_path, stamps_json, row_json FROM tasks")
-                }
-                to_delete = [k for k in existing if k not in keep_keys]
+                raw_existing = conn.execute("SELECT job_path, stamps_json, row_json FROM tasks").fetchall()
+                existing: dict[str, tuple[str, str, str]] = {}
+                dup_deletes: list[str] = []
+                for db_key, stamps, row_val in raw_existing:
+                    norm = path_key(db_key)
+                    if norm in existing:
+                        dup_deletes.append(db_key)
+                    else:
+                        existing[norm] = (db_key, stamps, row_val)
+                to_delete = list(dup_deletes) + [db_key for norm, (db_key, _, _) in existing.items() if norm not in keep_keys]
                 to_upsert = []
                 for job_path, record in ordered:
                     stamps_str = json.dumps(record["stamps"], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
                     key = path_key(job_path)
                     row = {"path": job_path, "next_action": "needs_review", **record["row"]}
                     row_str = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
-                    if existing.get(key) != (stamps_str, row_str):
+                    prior = existing.get(key)
+                    if prior is None or (prior[1], prior[2]) != (stamps_str, row_str):
+                        to_upsert.append((key, stamps_str, str(row.get("title", "")),
+                                          float(row.get("modified", 0.0)), row_str))
+                    elif prior[0] != key:
+                        to_delete.append(prior[0])
                         to_upsert.append((key, stamps_str, str(row.get("title", "")),
                                           float(row.get("modified", 0.0)), row_str))
                 if to_delete or to_upsert:

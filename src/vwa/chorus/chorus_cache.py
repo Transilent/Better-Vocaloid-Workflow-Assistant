@@ -6,11 +6,12 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import struct
-from tempfile import NamedTemporaryFile
 import threading
 import zlib
 
 import numpy as np
+
+from vwa.app.vwa_io import atomic_write_bytes
 
 
 _MAX_MEMORY_SPANS = 64
@@ -105,15 +106,10 @@ def save_pitch_span(key: str, audio: np.ndarray):
     target = folder / f'{key}.zspan'
     if target.is_file():
         return
-    tmp = None
     try:
         header = _ZSPAN_HEADER.pack(_ZSPAN_MAGIC, int(arr.shape[0]), int(arr.shape[1]))
         compressed = zlib.compress(arr.tobytes(), level=1)
-        with NamedTemporaryFile(dir=folder, prefix='.span-', suffix='.zspan', delete=False) as handle:
-            tmp = Path(handle.name)
-            handle.write(header)
-            handle.write(compressed)
-        os.replace(tmp, target)
+        atomic_write_bytes(target, header + compressed)
         global _DISK_WRITES
         with _LOCK:
             _DISK_WRITES += 1
@@ -121,8 +117,7 @@ def save_pitch_span(key: str, audio: np.ndarray):
         if should_prune:
             _prune_disk_spans(folder)
     except OSError:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+        pass
 
 
 def _prune_disk_spans(folder: Path):

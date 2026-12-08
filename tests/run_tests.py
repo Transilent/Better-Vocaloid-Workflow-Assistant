@@ -44,6 +44,8 @@ qt6_tests = (
     'test_wave4_2_gpu_and_worker.py',
     'test_wave4_3_piano_roll_ux.py',
     'test_note_editing_overhaul.py',
+    'test_wave2_shutdown_and_jobs.py',
+    'test_wave2_persistence_and_paths.py',
     )
 
 # Shared/backend tests and Quick controller tests that do not need Qt 6.
@@ -93,6 +95,7 @@ shared_tests = (
     'test_online_installer.py', 'test_release_network_regressions.py', 'test_update_channels.py',
     'test_data_migrator.py', 'test_stage1_path_layers.py', 'test_stage2_velopack_updater.py',
     'test_stage3_catalog_and_release_gate.py',
+    'test_wave2_audio_locks.py',
 )
 
 # L1 integration tests that depend on external multi-GB runtime packages/binaries

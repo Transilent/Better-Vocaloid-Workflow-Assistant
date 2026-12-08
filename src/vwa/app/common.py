@@ -114,7 +114,7 @@ def _job_path(value, *, default=False):
     if is_device_or_drive_relative(text):
         raise ValueError('请选择使用完整路径的本地任务文件夹。')
     text = strip_extended_prefix(text)
-    if text.startswith('@/'):
+    if text == '@jobs' or text.startswith(('@/', '@jobs/')):
         return app_path(text, resolve_links=False)
     try:
         path = Path(text).expanduser()

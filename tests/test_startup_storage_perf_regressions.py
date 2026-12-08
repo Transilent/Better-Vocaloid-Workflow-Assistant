@@ -164,13 +164,22 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(handoff.call_count, 2)
         self.assertEqual(task_index.INDEX_SCHEMA_VERSION, 2)
         self.assertEqual(task_store.list_cached_rows()[0]['path'], job)
-        with patch.object(sqlite3, 'connect', wraps=sqlite3.connect) as connect, \
+        original_connect = sqlite3.connect
+        conns = []
+
+        def tracked_connect(*args, **kwargs):
+            conn = original_connect(*args, **kwargs)
+            conns.append(conn)
+            return conn
+
+        with patch.object(sqlite3, 'connect', side_effect=tracked_connect) as connect, \
                 patch.object(task_index, '_connect', side_effect=AssertionError('ran DDL')):
             entries, healthy = task_index.load_cached_entries(self.root)
             self.assertTrue(healthy)
             self.assertEqual(entries[task_index.path_key(job)]['row']['next_action'], 'audio_ready')
-            self.assertTrue(connect.call_args.args[0].endswith('?mode=ro'))
-            self.assertTrue(connect.call_args.kwargs['uri'])
+            self.assertFalse(str(connect.call_args.args[0]).endswith('?mode=ro'))
+            self.assertFalse(bool(connect.call_args.kwargs.get('uri', False)))
+            self.assertTrue(len(conns) == 1)
         with patch.object(sqlite3, 'connect', side_effect=sqlite3.OperationalError('database is locked')), \
                 patch.object(task_index, '_purge_sqlite_files') as purge:
             self.assertEqual(task_index.load_cached_entries(self.root), ({}, False))

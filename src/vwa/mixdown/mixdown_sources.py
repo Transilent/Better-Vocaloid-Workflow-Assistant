@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 import uuid
 
 import re
+from vwa.app.vwa_io import atomic_json
 from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled, MixdownError, _check_cancel, _ffmpeg_executable, _run_ffmpeg
 from vwa.mixdown import mixdown_request as request_contract
 from vwa.mixdown import mixdown_nodes as nodes
@@ -296,11 +297,7 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             "backing": final_backing.name if final_backing is not None else None,
             "backing_frames": backing_frames,
         }
-        manifest_temp = generation / ("manifest-%s.tmp" % uuid.uuid4().hex)
-        manifest_temp.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8",
-        )
-        os.replace(manifest_temp, generation / "manifest.json")
+        atomic_json(generation / "manifest.json", manifest)
         prepared = _PreparedSources(
             token=token,
             sample_rate=sample_rate,

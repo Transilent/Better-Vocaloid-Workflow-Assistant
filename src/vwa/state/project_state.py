@@ -8,10 +8,21 @@ import hashlib
 from pathlib import Path, PureWindowsPath
 from threading import Lock
 from time import monotonic
+import logging
 
-from vwa.app.vwa_io import atomic_json, exclusive_sidecar
+from vwa.app.vwa_io import (
+    FutureSchemaError,
+    atomic_json,
+    exclusive_sidecar,
+    preserve_corrupt_file,
+    read_json_with_recovery,
+)
 from vwa.app.vwa_paths import app_path, native_path
 from vwa.state import legacy_reader
+
+_LOG = logging.getLogger(__name__)
+_RECOVERY_LOCK = Lock()
+_RECOVERED_JOBS: dict[str, str] = {}
 
 PROJECT_FILE = 'project.vwa.json'
 SCHEMA_VERSION = 4
@@ -93,7 +104,7 @@ def _merge(base, changes):
 def resolve_path(job, value):
     """Resolve stored song paths at their current location."""
     path = Path(value)
-    if value.startswith('@/'):
+    if value == '@jobs' or value.startswith(('@/', '@jobs/')):
         return app_path(value)
     return path if path.is_absolute() or PureWindowsPath(value).is_absolute() else Path(job) / path
 
@@ -188,12 +199,58 @@ def _upgrade(job, records):
     }
 
 
-def read_project(job):
+def _validate_project_doc(data) -> bool:
+    if not isinstance(data, dict):
+        return False
+    ver = data.get('schema_version')
+    if type(ver) is int and ver > SCHEMA_VERSION:
+        raise FutureSchemaError(f'future project schema_version={ver}')
+    return ver == SCHEMA_VERSION
+
+
+def _record_project_recovery(job: Path, source: str) -> None:
+    key = str(Path(job).resolve()).casefold()
+    with _RECOVERY_LOCK:
+        _RECOVERED_JOBS[key] = source
+    _LOG.warning('Project %s recovered from %s (已从备份恢复)', job, source)
+
+
+def peek_project_recovery(job) -> str | None:
+    key = str(Path(job).resolve()).casefold()
+    with _RECOVERY_LOCK:
+        return _RECOVERED_JOBS.get(key)
+
+
+def consume_project_recovery(job) -> str | None:
+    key = str(Path(job).resolve()).casefold()
+    with _RECOVERY_LOCK:
+        return _RECOVERED_JOBS.pop(key, None)
+
+
+def read_project(job, *, allow_future_readonly: bool = False):
     job = Path(job).resolve()
     path = job / PROJECT_FILE
-    data = legacy_reader.read_object(path) if path.exists() else _upgrade(job, legacy_reader.read_job(job))
-    if path.exists() and data.get('schema_version') != SCHEMA_VERSION:
-        raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
+    data, source = read_json_with_recovery(path, backups=2, validator=_validate_project_doc)
+    if source == 'future_schema':
+        if not allow_future_readonly:
+            raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
+        future_version = data.get('schema_version')
+        merged = _merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data)
+        merged['schema_version'] = future_version
+        merged['future_readonly'] = True
+        return _paths(merged, job)
+    if source in ('bak-1', 'bak-2'):
+        _record_project_recovery(job, source)
+    elif source == 'corrupt':
+        records = legacy_reader.read_job(job)
+        if any(records.values()):
+            preserve_corrupt_file(path)
+            data = _upgrade(job, records)
+            _record_project_recovery(job, 'legacy')
+        else:
+            raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
+    elif source == 'missing':
+        data = _upgrade(job, legacy_reader.read_job(job))
     return _paths(_merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data), job)
 
 
@@ -201,7 +258,7 @@ def update_project(job, changes, *, replace=()):
     job = Path(job).resolve()
     job.mkdir(parents=True, exist_ok=True)
     with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
-        data = _merge(read_project(job), changes)
+        data = _merge(read_project(job, allow_future_readonly=False), changes)
         for key in replace:
             parts = (key,) if isinstance(key, str) else key
             target, incoming = data, changes
@@ -212,14 +269,14 @@ def update_project(job, changes, *, replace=()):
         data.update(schema_version=SCHEMA_VERSION, created_at=data.get('created_at') or now, updated_at=now)
         data = _paths(data, job)
         with song_writes.writing(job / PROJECT_FILE):
-            atomic_json(job / PROJECT_FILE, data)
+            atomic_json(job / PROJECT_FILE, data, backups=2)
     return data
 
 
 def read_preparation_status(job):
     job = Path(job)
-    current = legacy_reader.read_object(job / PROJECT_FILE)
-    if current:
+    current, _ = read_json_with_recovery(job / PROJECT_FILE, backups=2, validator=_validate_project_doc)
+    if isinstance(current, dict) and current:
         return current.get('preparation', {}).get('processor') or {}
     return legacy_reader.read_object(job / 'status.json')
 
@@ -228,7 +285,7 @@ def save_preparation_status(job, status):
     # Each processor snapshot replaces the last one, including cleared errors.
     job = Path(job).resolve()
     with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
-        data = read_project(job)
+        data = read_project(job, allow_future_readonly=False)
         current = data['preparation']
         current.update(_preparation(status, current['mode']))
         discovered = _upgrade(job, legacy_reader.read_job(job))
@@ -242,4 +299,4 @@ def save_preparation_status(job, status):
         data['created_at'] = data['created_at'] or datetime.now().astimezone().isoformat(timespec='seconds')
         data['updated_at'] = datetime.now().astimezone().isoformat(timespec='seconds')
         with song_writes.writing(job / PROJECT_FILE):
-            atomic_json(job / PROJECT_FILE, _paths(data, job))
+            atomic_json(job / PROJECT_FILE, _paths(data, job), backups=2)

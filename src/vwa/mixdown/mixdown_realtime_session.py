@@ -52,6 +52,8 @@ def _copy_state(value):
         if all(type(item) in _SNAPSHOT_SCALARS for item in value):
             return list(value)
         return [_copy_state(item) for item in value]
+    if kind is tuple and all(type(item) in _SNAPSHOT_SCALARS for item in value):
+        return value
     return copy.deepcopy(value)
 
 
@@ -190,11 +192,12 @@ class RealtimeAuditionSession:
 
     def snapshot(self):
         with self._lock:
-            return _copy_state(self._snapshot)
+            return self._snapshot
 
     def _publish(self, state):
+        snapshot = _copy_state(state)
         with self._lock:
-            self._snapshot = _copy_state(state)
+            self._snapshot = snapshot
 
     def _telemetry_record_for_frame(self, media_frame, epoch):
         if media_frame is None:
@@ -373,7 +376,7 @@ class RealtimeAuditionSession:
                     try:
                         self._renderer.close()
                     finally:
-                        self._snapshot['state'] = 'closed'
+                        self._snapshot = {**self._snapshot, 'state': 'closed'}
                         self._done.set()
             return
         if thread is threading.current_thread():
@@ -389,7 +392,7 @@ class RealtimeAuditionSession:
         self.close()
 
     def _run(self):
-        state = self.snapshot()
+        state = _copy_state(self.snapshot())
         pending = None
         pending_start = pending_offset = 0
         epoch = 1
@@ -574,7 +577,7 @@ class RealtimeAuditionSession:
                 state.update(native=native, play_intent=intent,
                              max_queue_frames=max(state['max_queue_frames'], queued),
                              renderer_frame=int(self._renderer.position_frame),
-                             render_ms=list(render_times))
+                             render_ms=tuple(render_times))
                 self._publish(state)
                 if not wrote or queued >= self.target_queue_frames:
                     if os.name == 'nt':

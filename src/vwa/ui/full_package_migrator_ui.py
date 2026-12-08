@@ -202,7 +202,9 @@ def create_web_server(
                 state.update(
                     state='done', percent=100, speed_bps=0.0, receipt=receipt, exit_code=0, message=msg,
                 )
-            threading.Timer(1.2 if receipt.get('deferred_swap') else 2.0, done_event.set).start()
+            done_timer = threading.Timer(1.2 if receipt.get('deferred_swap') else 2.0, done_event.set)
+            done_timer.daemon = True
+            done_timer.start()
         except InterruptedError:
             with lock:
                 state.update(state='cancelled', speed_bps=0.0, message='已取消；已下载分片保留在缓存中，下次可断点续传。')
@@ -303,7 +305,9 @@ def create_web_server(
                 with lock:
                     state.update(exit_code=2 if not bridge_mode else 0, closed=True)
                 self._send_json(200, {'ok': True})
-                threading.Timer(0.3, done_event.set).start()
+                skip_timer = threading.Timer(0.3, done_event.set)
+                skip_timer.daemon = True
+                skip_timer.start()
             elif self.path == '/api/browse':
                 chosen = _browse_folder_native(old_root.parent)
                 self._send_json(200, {'path': str(Path(chosen) / f'VWA-{target_version.removeprefix("v")}') if chosen else ''})

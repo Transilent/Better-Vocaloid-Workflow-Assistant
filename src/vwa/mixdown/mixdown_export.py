@@ -266,6 +266,8 @@ def _run_worker(request, check, progress=None, *, mode):
                 cwd=str(application_root() or Path(__file__).resolve().parents[3]),
                 creationflags=flags,
                 text=True, encoding='utf-8', errors='replace', bufsize=1)
+            from vwa.app.process_control import assign_process_job
+            assign_process_job(process)
 
             def read_output():
                 try:

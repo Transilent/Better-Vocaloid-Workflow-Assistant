@@ -71,28 +71,6 @@
       "wheel_sha256": "59b48961c2ac34fb01efeb1a77d3eda69c41b676858cbc3a82dfb7602c0c762b"
     }
   },
-  "core_repair_archive": {
-    "asset": {
-      "name": "VWA-Windows-x64-Core.zip",
-      "bytes": 639016141,
-      "sha256": "1bb3b0b38d165ce4bddf9ac6db7aec64ed339c48e2dd79f274cedc3ba21e0f75",
-      "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.0.0-beta.1/VWA-Windows-x64-Core.zip",
-      "mirrors": [
-        {
-          "id": "modelscope",
-          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/fec9642b6d12a48bac6d8ea65d67ec3c40c0bf75/v4.0.0-beta.1/VWA-Windows-x64-Core.zip",
-          "priority": 10,
-          "region": "cn"
-        }
-      ]
-    },
-    "component_pins": {
-      "kashi_g2p": "31b5cd2c6c11c256696958f5400b00225a2749a48ad58ed3328115ce74e2d4f6",
-      "tifa": "23368a984b2c52fb1327a552f229355663b91daf033cc3b74596243a01ef4711",
-      "ffmpeg": "9d1e9c4b894a5f47d7f16e3fc7abf4eb7a2da9b924675ab01ba664d3a2b26dd9",
-      "export_engine": "840fa88902e0a7ef8845953500f667470b4f4dca8a8eb24b61d3dc08a4d4f341"
-    }
-  },
   "component_mirrors": [
     {
       "bytes": 52786726,

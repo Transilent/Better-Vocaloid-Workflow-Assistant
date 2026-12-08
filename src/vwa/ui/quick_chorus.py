@@ -5,7 +5,9 @@ import logging
 from math import nextafter
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 import os
+import threading
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
@@ -23,7 +25,7 @@ from vwa.chorus.chorus_speech import alignment_ready
 from vwa.chorus import chorus_viewmodel as _vm
 from vwa.app.common import DATA_ROOT, ROOT
 from vwa.formats.project_convert_compat import strip_extended_prefix
-from vwa.ui.quick_work import WorkerLane, prepared_import_identity
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane, prepared_import_identity, wait_for_lanes
 
 _LOG = logging.getLogger(__name__)
 
@@ -104,6 +106,7 @@ class QuickChorus(QObject):
         self._cache = OrderedDict()
         self._notice, self._error, self._export, self._scratch = '', False, None, None
         self._reconnect_guard = DeviceReconnectGuard()
+        self._closing_sessions = []
         self._closed = False
         self._timer = QTimer(self, interval=33)
         self._timer.timeout.connect(self._clock)
@@ -2897,6 +2900,12 @@ class QuickChorus(QObject):
             self._intent = False
             self.changed.emit()
 
+    @property
+    def has_stragglers(self):
+        if any(thread.is_alive() for thread in self._closing_sessions):
+            return True
+        return any(lane.has_straggler for lane in (self.worker, self.monitor_worker))
+
     def _stop_session(self, *, timeout=None):
         self._timer.stop()
         session, self._session = self._session, None
@@ -2904,25 +2913,42 @@ class QuickChorus(QObject):
         self._seek_serial = None
         self._session_geometry = self._current_key = None
         self._active_variant = ''
-        if session:
-            if timeout is None:
-                session.close()
-            else:
-                session.close(timeout=timeout)
+        self._closing_sessions = [thread for thread in self._closing_sessions if thread.is_alive()]
+        if session is not None:
+            def close_old():
+                try:
+                    if timeout is not None:
+                        session.close(timeout=max(0.0, float(timeout)))
+                    else:
+                        session.close()
+                except TypeError:
+                    session.close()
+                except Exception as exc:
+                    _LOG.debug('Chorus audio close ignored: %s', exc)
 
-    def close(self, timeout=2.5):
+            thread = threading.Thread(target=close_old, name='vwa-chorus-session-close', daemon=True)
+            self._closing_sessions.append(thread)
+            thread.start()
+        if timeout is not None and self._closing_sessions:
+            deadline = monotonic() + max(0.0, float(timeout))
+            for thread in list(self._closing_sessions):
+                if thread.is_alive():
+                    thread.join(timeout=max(0.0, deadline - monotonic()))
+            self._closing_sessions = [thread for thread in self._closing_sessions if thread.is_alive()]
+
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
         if self._closed:
             return
         self._closed = True
+        deadline = monotonic() + max(0.0, float(timeout))
         self._edit_publish.stop()
         self._viewport_publish.stop()
         self._viewport_settle.stop()
-        self.worker.close()
-        self.monitor_worker.close()
-        try:
-            self._stop_session(timeout=timeout)
-        except RuntimeError as error:
-            _LOG.debug('Chorus audio is still closing: %s', error)
-            return
-        if self._scratch:
+        lanes = (self.worker, self.monitor_worker)
+        for lane in lanes:
+            if not lane.is_closed:
+                lane.begin_close()
+        wait_for_lanes(lanes, max(0.0, deadline - monotonic()))
+        self._stop_session(timeout=max(0.0, deadline - monotonic()))
+        if self._scratch and not self._closing_sessions:
             safe_rmtree(self._scratch.name)

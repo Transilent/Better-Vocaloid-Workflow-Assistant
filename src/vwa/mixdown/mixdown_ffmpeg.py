@@ -61,6 +61,8 @@ def _run_ffmpeg(argv: list[str], log_path: Path, cancel: Callable[[], Any] | Non
                 stderr=log,
                 creationflags=creationflags,
             )
+            from vwa.app.process_control import assign_process_job
+            assign_process_job(process)
             deadline = time.monotonic() + timeout if timeout is not None else None
             while True:
                 try:

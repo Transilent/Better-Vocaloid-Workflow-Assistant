@@ -15,7 +15,7 @@ from vwa.tuning.style_patch import (
     MEASUREMENT_COUNTS, MEASUREMENT_CURVES, REFERENCE_MEASUREMENT, read_style_sources, reference_measurement,
 )
 from vwa.tuning.tuning_timeline import stop_check
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
 class QuickStyleBoard(QObject):
@@ -42,8 +42,8 @@ class QuickStyleBoard(QObject):
     def cancel(self):
         self.worker.cancel()
 
-    def close(self):
-        self.worker.close()
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        self.worker.close(timeout=max(0.0, float(timeout)))
         if self._audition_dir:
             self._audition_dir.cleanup()
             self._audition_dir = None

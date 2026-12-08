@@ -392,12 +392,15 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             completed += item['bytes']
         cancelled(check)
         progress(total, total, '正在验证隔离 ONNX / WebGPU 环境')
+        from vwa.app.process_control import assign_process_job, terminate_tree
+
         env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen(
             [load_config()['python'], '-B', '-u', str(Path(__file__).resolve()), '--probe', str(stage)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
+        assign_process_job(process)
         output = b''
         started = time.monotonic()
         try:
@@ -411,8 +414,11 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
                         raise TimeoutError('实验组件验证超时，请重试。')
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait()
+                terminate_tree(process)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         text = output.decode('utf-8', errors='replace')
         if process.returncode or 'COMPONENT_PROBE=' not in text:
             raise RuntimeError('隔离 WebGPU 环境验证失败：\n' + text[-2500:])

@@ -2,6 +2,7 @@
 from os.path import normcase, normpath
 from pathlib import Path
 import stat
+from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
@@ -14,7 +15,7 @@ from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.project_state import read_project, resolve_paths, song_writes, update_project
 from vwa.state.ui_state import VIDEO_EXTS
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
 VIDEO_EXTENSIONS = VIDEO_EXTS
@@ -284,9 +285,10 @@ class QuickDelivery(QObject):
         if self.worker.kind:
             self.worker.cancel()
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        deadline = monotonic() + max(0.0, float(timeout))
         self.flush()
-        self._probe_worker.close()
+        self._probe_worker.close(timeout=max(0.0, deadline - monotonic()))
 
     def _set_info(self, path, info):
         if path == self.draft.get('video_path'):

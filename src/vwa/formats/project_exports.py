@@ -6,6 +6,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import argparse
+import io
 import json
 import logging
 import math
@@ -18,7 +19,7 @@ from uuid import uuid4
 from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
-from vwa.app.vwa_io import cached_file_hash, publish_without_overwrite
+from vwa.app.vwa_io import atomic_write_bytes, cached_file_hash, publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
 
@@ -503,7 +504,7 @@ def remove_pitch_data(path, fmt):
                 note.pop('pitch', None)
                 # Keep vibrato disabled without injecting depth/period presets.
                 note['vibrato'] = {'length': 0}
-        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+        atomic_write_bytes(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode('utf-8'))
     elif fmt == 'svp':
         from vwa.analysis.pitch_accuracy import clear_explicit_pitch_scaffolding
         raw = path.read_bytes()
@@ -518,8 +519,8 @@ def remove_pitch_data(path, fmt):
                 for key in list(attributes):
                     if key.startswith(('tF0','dF0','pF0')):
                         attributes.pop(key)
-        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',', ':')).encode('utf-8')
-                         + (b'\x00' if raw.endswith(b'\x00') else b''))
+        atomic_write_bytes(path, json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                           + (b'\x00' if raw.endswith(b'\x00') else b''))
     elif fmt == 'vsqx':
         tree = ET.parse(path)
         root = tree.getroot()
@@ -531,7 +532,9 @@ def remove_pitch_data(path, fmt):
                     element.get('id') in ('P','S','PIT','PBS','pit','pbs') for element in child.iter()
                 ):
                     parent.remove(child)
-        tree.write(path,encoding='utf-8',xml_declaration=True)
+        buf = io.BytesIO()
+        tree.write(buf, encoding='utf-8', xml_declaration=True)
+        atomic_write_bytes(path, buf.getvalue())
 
 
 VOCALOID_PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx'))
@@ -651,7 +654,7 @@ def restore_english_ustx_lyrics(path, project):
             note['lyric'] = expected.pop(key)
     if expected:
         raise ValueError('USTX 导出漏写音符，无法保留完整的英文歌词。')
-    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding='utf-8')
+    atomic_write_bytes(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode('utf-8'))
     return restored
 
 
@@ -667,18 +670,20 @@ def portable_audio_reference(path, fmt, source):
             if ref.get('isInstrumental') and ref.get('audio'):
                 ref['audio']['filename']=relative
                 count+=1
-        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8')+(b'\x00' if raw.endswith(b'\x00') else b''))
+        atomic_write_bytes(path, json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8')+(b'\x00' if raw.endswith(b'\x00') else b''))
     elif fmt=='ustx':
         import yaml
         data=read_ustx(path)
         for part in data.get('wave_parts',[]): part['relative_path']=relative;count+=1
-        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+        atomic_write_bytes(path, yaml.safe_dump(data,allow_unicode=True,sort_keys=False).encode('utf-8'))
     elif fmt=='vsqx':
         tree=ET.parse(path);root=tree.getroot()
         ET.register_namespace('',root.tag.partition('}')[0].removeprefix('{'))
         for element in root.iter():
             if element.tag.rsplit('}',1)[-1]=='filePath': element.text=relative;count+=1
-        tree.write(path,encoding='utf-8',xml_declaration=True)
+        buf = io.BytesIO()
+        tree.write(buf, encoding='utf-8', xml_declaration=True)
+        atomic_write_bytes(path, buf.getvalue())
     if count!=1: raise ValueError(fmt.upper()+' 导出未保留伴奏，请检查导出日志。')
 
 
@@ -770,7 +775,7 @@ def _write_native_reference(path, job, request, tracks, fmt):
             finally:
                 candidate.unlink(missing_ok=True)
         else:
-            path.write_bytes(adapter.encode(output, path.read_bytes()))
+            atomic_write_bytes(path, adapter.encode(output, path.read_bytes()))
             if read_source(path).data != output:
                 raise ValueError('参考唱腔工程回读不一致。')
     details.update(reference_channels=sorted({row['parameter'] for row in changes}),

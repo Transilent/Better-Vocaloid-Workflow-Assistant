@@ -274,7 +274,7 @@ class ComputeWorkerClient:
         )
         cmd.extend(['-c', bootstrap])
         creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        self._proc = subprocess.Popen(
+        proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -282,12 +282,24 @@ class ComputeWorkerClient:
             env=env,
             creationflags=creationflags,
         )
+        from vwa.app.process_control import assign_process_job
+        assign_process_job(proc)
+        self._proc = proc
         return self._proc
 
     def _kill_locked(self) -> None:
         proc, self._proc = self._proc, None
         if proc is None:
             return
+        if proc.poll() is None:
+            try:
+                from vwa.app.process_control import terminate_tree
+                terminate_tree(proc)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
         for pipe in (proc.stdin, proc.stdout):
             if pipe is not None:
                 try:
@@ -296,9 +308,8 @@ class ComputeWorkerClient:
                     pass
         if proc.poll() is None:
             try:
-                proc.terminate()
                 proc.wait(timeout=0.5)
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 try:
                     proc.kill()
                 except OSError:
@@ -337,7 +348,7 @@ class ComputeWorkerClient:
             deadline = time.monotonic() + max(0.5, float(timeout))
             while io_thread.is_alive():
                 io_thread.join(timeout=0.05)
-                if stop_event is not None and stop_event.is_set():
+                if self._closed or (stop_event is not None and stop_event.is_set()):
                     self._kill_locked()
                     io_thread.join(timeout=0.3)
                     raise InterruptedError('Compute cancelled')
@@ -367,14 +378,32 @@ class ComputeWorkerClient:
 
     def close(self) -> None:
         self._closed = True
-        with self._lock:
-            proc = self._proc
-            if proc is not None and proc.poll() is None:
+        proc = self._proc
+        if self._lock.acquire(blocking=False):
+            try:
+                proc = self._proc
+                if proc is not None and proc.poll() is None:
+                    try:
+                        _write_frame(proc.stdin, {'task': 'shutdown'})
+                        proc.wait(timeout=0.5)
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                        logging.getLogger(__name__).debug('compute worker graceful shutdown skipped', exc_info=True)
+                self._kill_locked()
+            finally:
+                self._lock.release()
+            return
+        # Another thread holds _lock (likely blocked inside call()); kill the child
+        # process tree without waiting on _lock so call() unblocks immediately.
+        if proc is not None and proc.poll() is None:
+            try:
+                from vwa.app.process_control import terminate_tree
+                terminate_tree(proc)
+            except (OSError, ValueError, subprocess.SubprocessError):
                 try:
-                    _write_frame(proc.stdin, {'task': 'shutdown'})
-                    proc.wait(timeout=0.5)
-                except (OSError, ValueError, RuntimeError):
-                    logging.getLogger(__name__).debug('compute worker graceful shutdown skipped', exc_info=True)
+                    proc.kill()
+                except OSError:
+                    pass
+        with self._lock:
             self._kill_locked()
 
 

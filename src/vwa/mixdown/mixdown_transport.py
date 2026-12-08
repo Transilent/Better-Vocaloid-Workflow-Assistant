@@ -161,64 +161,75 @@ class ResidentProcessClient:
 
     def start(self) -> dict[str, Any]:
         """Start the resident worker and wait for its runtime-ready event."""
-        with self._state_lock:
-            if self._closing:
-                raise ServiceUnavailable('常驻试听进程正在关闭')
-            if self.is_alive and self._ready is not None:
-                return dict(self._ready)
-            if self._process is not None:
-                self._discard_dead_process()
-            self._events = queue.Queue()
-            self._stderr.clear()
-            self._ready_event = threading.Event()
-            self._reader_done = threading.Event()
-            self._ready = None
-            bootstrap = (
-                "import os,sys; "
-                "paths=[p for p in "
-                "os.environ.get('VWA_MIXDOWN_EXTRA_PATHS','').split(os.pathsep) if p]; "
-                "[sys.path.insert(0,p) for p in reversed(paths)]; "
-                f"import {self._WORKER_MODULE} as service; "
-                "raise SystemExit(service._worker_main())"
-            )
-            command = [
-                self.python_executable, '-B', '-u', '-c', bootstrap,
-            ]
-            creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-            worker_cwd = Path(__file__).resolve().parents[3]
-            try:
-                process = subprocess.Popen(
-                    command,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding='utf-8',
-                    errors='replace',
-                    bufsize=1,
-                    env=self._worker_environment(),
-                    cwd=str(worker_cwd),
-                    creationflags=creationflags,
-                    start_new_session=(os.name != 'nt'),
-                )
-            except OSError as error:
-                raise ServiceStartError("无法启动常驻试听进程：%s" % error) from error
-            self._process = process
-            self._start_count += 1
-            self._stdout_thread = threading.Thread(
-                target=self._stdout_loop,
-                args=(process,),
-                name='mixdown-audition-stdout',
-                daemon=True,
-            )
-            self._stderr_thread = threading.Thread(
-                target=self._stderr_loop,
-                args=(process,),
-                name='mixdown-audition-stderr',
-                daemon=True,
-            )
-            self._stderr_thread.start()
-            self._stdout_thread.start()
+        while True:
+            stale_process = None
+            stale_threads: tuple[threading.Thread | None, ...] = ()
+            with self._state_lock:
+                if self._closing:
+                    raise ServiceUnavailable('常驻试听进程正在关闭')
+                if self.is_alive and self._ready is not None:
+                    return dict(self._ready)
+                if self._process is not None:
+                    stale_process = self._process
+                    stale_threads = self._take_threads_locked()
+                    self._process = None
+                else:
+                    self._events = queue.Queue()
+                    self._stderr.clear()
+                    self._ready_event = threading.Event()
+                    self._reader_done = threading.Event()
+                    self._ready = None
+                    bootstrap = (
+                        "import os,sys; "
+                        "paths=[p for p in "
+                        "os.environ.get('VWA_MIXDOWN_EXTRA_PATHS','').split(os.pathsep) if p]; "
+                        "[sys.path.insert(0,p) for p in reversed(paths)]; "
+                        f"import {self._WORKER_MODULE} as service; "
+                        "raise SystemExit(service._worker_main())"
+                    )
+                    command = [
+                        self.python_executable, '-B', '-u', '-c', bootstrap,
+                    ]
+                    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+                    worker_cwd = Path(__file__).resolve().parents[3]
+                    try:
+                        process = subprocess.Popen(
+                            command,
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            encoding='utf-8',
+                            errors='replace',
+                            bufsize=1,
+                            env=self._worker_environment(),
+                            cwd=str(worker_cwd),
+                            creationflags=creationflags,
+                            start_new_session=(os.name != 'nt'),
+                        )
+                    except OSError as error:
+                        raise ServiceStartError("无法启动常驻试听进程：%s" % error) from error
+                    from vwa.app.process_control import assign_process_job
+                    assign_process_job(process)
+                    self._process = process
+                    self._start_count += 1
+                    self._stdout_thread = threading.Thread(
+                        target=self._stdout_loop,
+                        args=(process,),
+                        name='mixdown-audition-stdout',
+                        daemon=True,
+                    )
+                    self._stderr_thread = threading.Thread(
+                        target=self._stderr_loop,
+                        args=(process,),
+                        name='mixdown-audition-stderr',
+                        daemon=True,
+                    )
+                    self._stderr_thread.start()
+                    self._stdout_thread.start()
+                    break
+            self._join_threads(stale_threads)
+            self._cleanup_process(stale_process)
 
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
@@ -340,35 +351,57 @@ class ResidentProcessClient:
                 break
         return events
 
+    def _take_threads_locked(self) -> tuple[threading.Thread | None, threading.Thread | None]:
+        threads = (self._stdout_thread, self._stderr_thread)
+        self._stdout_thread = None
+        self._stderr_thread = None
+        return threads
+
     def close(self, timeout: float | None = None) -> int | None:
-        """Gracefully stop the worker, force-kill its tree on timeout, and join."""
+        """Gracefully stop the worker, force-kill its tree on timeout, and join under a single deadline."""
+        wait_seconds = self.shutdown_timeout if timeout is None else max(0.0, float(timeout))
+        deadline = time.monotonic() + wait_seconds
+        threads: tuple[threading.Thread | None, ...] = ()
         with self._state_lock:
             process = self._process
             if process is None:
-                return None
-            if process.poll() is not None:
-                self._join_threads()
-                self._cleanup_process(process)
-                return process.returncode
-            self._closing = True
+                threads = self._take_threads_locked()
+            else:
+                self._closing = True
+                if process.poll() is not None:
+                    threads = self._take_threads_locked()
+        if process is None:
+            self._join_threads(threads, timeout=max(0.0, deadline - time.monotonic()))
+            return None
+        if process.poll() is not None:
+            self._join_threads(threads, timeout=max(0.05, deadline - time.monotonic()))
+            self._cleanup_process(process)
+            return process.returncode
         try:
             self._send({'cmd': 'shutdown'})
         except ServiceUnavailable:
             pass
-        wait_seconds = self.shutdown_timeout if timeout is None else max(0.0, float(timeout))
+        remaining = max(0.0, deadline - time.monotonic())
         try:
-            process.wait(timeout=wait_seconds)
+            process.wait(timeout=remaining)
         except subprocess.TimeoutExpired:
-            self._terminate_process_tree(process)
-        self._join_threads()
+            self._terminate_process_tree(process, timeout=max(0.1, deadline - time.monotonic()))
+        with self._state_lock:
+            threads = self._take_threads_locked()
+        self._join_threads(threads, timeout=min(1.0, max(0.1, deadline - time.monotonic())))
         self._cleanup_process(process)
         return process.returncode
 
-    def _join_threads(self) -> None:
+    def _join_threads(self, threads: tuple[threading.Thread | None, ...] | None = None, *,
+                      timeout: float = 1.0) -> None:
+        if threads is None:
+            with self._state_lock:
+                threads = self._take_threads_locked()
         current = threading.current_thread()
-        for thread in (self._stdout_thread, self._stderr_thread):
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        for thread in threads:
             if thread is not None and thread is not current:
-                thread.join(timeout=2.0)
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def _cleanup_process(self, process: subprocess.Popen[str]) -> None:
         for stream in (process.stdin, process.stdout, process.stderr):
@@ -382,53 +415,52 @@ class ResidentProcessClient:
                 self._ready = None
 
     def _discard_dead_process(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        self._join_threads()
+        with self._state_lock:
+            process = self._process
+            if process is None:
+                return
+            threads = self._take_threads_locked()
+            self._process = None
+        self._join_threads(threads)
         self._cleanup_process(process)
-        self._process = None
 
-    def _terminate_process_tree(self, process: subprocess.Popen[str]) -> None:
+    def _terminate_process_tree(self, process: subprocess.Popen[str], *, timeout: float = 1.0) -> None:
         if process.poll() is not None:
             return
         if os.name == 'nt':
             try:
-                subprocess.run(
-                    ['taskkill', '/PID', str(process.pid), '/T', '/F'],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5.0,
-                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+                from vwa.app.process_control import terminate_tree
+                terminate_tree(process)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
         else:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except OSError:
                 process.terminate()
         try:
-            process.wait(timeout=3.0)
+            process.wait(timeout=min(0.5, max(0.05, float(timeout))))
         except subprocess.TimeoutExpired:
             try:
                 process.kill()
             except OSError:
                 pass
             try:
-                process.wait(timeout=2.0)
+                process.wait(timeout=0.3)
             except subprocess.TimeoutExpired:
                 pass
 
     def _force_stop(self) -> None:
-        process = self._process
-        if process is None:
-            return
         with self._state_lock:
+            process = self._process
+            if process is None:
+                return
             self._closing = True
+            threads = self._take_threads_locked()
         if process.poll() is None:
             self._terminate_process_tree(process)
-        self._join_threads()
+        self._join_threads(threads)
         self._cleanup_process(process)

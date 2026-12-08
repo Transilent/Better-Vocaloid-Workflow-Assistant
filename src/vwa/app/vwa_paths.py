@@ -176,26 +176,44 @@ def legacy_tool_paths() -> dict:
 
 
 def app_path(value, *, resolve_links=True) -> Path:
-    """Resolve saved internal paths across APP_ROOT, DATA_ROOT, and COMPONENTS_ROOT."""
+    """Resolve saved internal paths across APP_ROOT, DATA_ROOT, COMPONENTS_ROOT, and DEFAULT_JOBS_ROOT."""
     text = str(value if value is not None else '').strip().strip('"').strip()
     if not text or is_device_or_drive_relative(text):
         raise ValueError("路径为空或不是有效的绝对路径。")
     text = strip_extended_prefix(text)
+    if text == "@jobs" or text.startswith("@jobs/"):
+        rel = "" if text == "@jobs" else text[6:].replace('\\', '/').lstrip('/')
+        base = DEFAULT_JOBS_ROOT
+        path = Path(os.path.abspath(base / rel if rel else base))
+        if resolve_links:
+            path = path.resolve()
+        bound = base.resolve() if resolve_links else base
+        if not path.is_relative_to(bound):
+            raise ValueError("助手内部路径超出目录。")
+        return path
     if text.startswith("@/"):
         rel = text[2:].replace('\\', '/').lstrip('/')
         top = rel.split('/', 1)[0]
-        if top in _DATA_TOP_PREFIXES:
-            base = DATA_ROOT
-        elif top in _COMPONENT_TOP_PREFIXES:
-            cand = Path(os.path.abspath(COMPONENTS_ROOT / rel))
-            bundled = Path(os.path.abspath(ROOT / rel))
-            base = COMPONENTS_ROOT if (COMPONENTS_ROOT == ROOT or cand.exists() or not bundled.exists()) else ROOT
+        if top == 'jobs':
+            sub = rel.split('/', 1)[1] if '/' in rel else ''
+            base = DEFAULT_JOBS_ROOT
+            path = Path(os.path.abspath(base / sub if sub else base))
         else:
-            base = ROOT
-        path = Path(os.path.abspath(base / rel))
+            if top in _DATA_TOP_PREFIXES:
+                base = DATA_ROOT
+            elif top in _COMPONENT_TOP_PREFIXES:
+                cand = Path(os.path.abspath(COMPONENTS_ROOT / rel))
+                bundled = Path(os.path.abspath(ROOT / rel))
+                base = COMPONENTS_ROOT if (COMPONENTS_ROOT == ROOT or cand.exists() or not bundled.exists()) else ROOT
+            else:
+                base = ROOT
+            path = Path(os.path.abspath(base / rel))
         if resolve_links:
             path = path.resolve()
-        allowed_roots = {ROOT.resolve(), DATA_ROOT.resolve(), COMPONENTS_ROOT.resolve()} if resolve_links else {ROOT, DATA_ROOT, COMPONENTS_ROOT}
+        allowed_roots = (
+            {ROOT.resolve(), DATA_ROOT.resolve(), COMPONENTS_ROOT.resolve(), DEFAULT_JOBS_ROOT.resolve()}
+            if resolve_links else {ROOT, DATA_ROOT, COMPONENTS_ROOT, DEFAULT_JOBS_ROOT}
+        )
         if not any(path.is_relative_to(r) for r in allowed_roots):
             raise ValueError("助手内部路径超出目录。")
         return path
@@ -204,7 +222,10 @@ def app_path(value, *, resolve_links=True) -> Path:
     if legacy and path.is_absolute() and path.is_relative_to(Path(legacy)):
         rel = path.relative_to(Path(legacy)).as_posix()
         top = rel.split('/', 1)[0]
-        if top in _DATA_TOP_PREFIXES:
+        if top == 'jobs':
+            sub = rel.split('/', 1)[1] if '/' in rel else ''
+            path = DEFAULT_JOBS_ROOT / sub if sub else DEFAULT_JOBS_ROOT
+        elif top in _DATA_TOP_PREFIXES:
             path = DATA_ROOT / rel
         elif top in _COMPONENT_TOP_PREFIXES:
             path = resolve_component_path(rel)
@@ -249,6 +270,10 @@ def relative_file_stat(root, relative, verified_dirs):
 
 def saved_path(value, *, resolve_links=True) -> str:
     path = app_path(value, resolve_links=resolve_links)
+    jobs_base = DEFAULT_JOBS_ROOT.resolve() if resolve_links else DEFAULT_JOBS_ROOT
+    if path.is_relative_to(jobs_base):
+        rel = path.relative_to(jobs_base).as_posix()
+        return "@jobs" if rel == "." else f"@jobs/{rel}"
     targets = [base.resolve() if resolve_links else base for base in (COMPONENTS_ROOT, DATA_ROOT, ROOT)]
     for target in sorted(set(targets), key=lambda item: len(item.parts), reverse=True):
         if path.is_relative_to(target):

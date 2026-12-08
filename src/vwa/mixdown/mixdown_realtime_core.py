@@ -94,8 +94,17 @@ class RealtimePreviewPlayerCore:
         self._messages = queue.Queue()
         self._closing = False
         self._done = threading.Event()
+        self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name='VWA live transport', daemon=True)
         self._thread.start()
+
+    def _current_generation(self):
+        with self._lock:
+            return self._generation
+
+    def _set_generation(self, value):
+        with self._lock:
+            self._generation = value
 
     def _emit(self, name, *arguments):
         if self._event_sink is not None:
@@ -107,7 +116,7 @@ class RealtimePreviewPlayerCore:
 
     @property
     def generation(self):
-        return self._generation
+        return self._current_generation()
 
     @property
     def play_intent(self):
@@ -130,6 +139,7 @@ class RealtimePreviewPlayerCore:
         return copy.deepcopy(self._snapshot)
 
     def _queue(self, kind, value=None, token=None):
+        gen = self._current_generation()
         with self._condition:
             if self._closing:
                 return False
@@ -139,11 +149,11 @@ class RealtimePreviewPlayerCore:
                 # Coalesce only within the current generation; play/pause order
                 # is retained in the remaining queue.
                 self._commands = deque(row for row in self._commands
-                                       if not (row[0] == kind and row[2] == self._generation))
+                                       if not (row[0] == kind and row[2] == gen))
             if len(self._commands) >= 64:
-                self._messages.put(('error', self._generation, '连续试听控制队列已满'))
+                self._messages.put(('error', gen, '连续试听控制队列已满'))
                 return False
-            self._commands.append((kind, value, self._generation, token))
+            self._commands.append((kind, value, gen, token))
             self._condition.notify()
         return True
 
@@ -156,13 +166,13 @@ class RealtimePreviewPlayerCore:
                     if self._closing:
                         break
                     kind, value, generation, token = self._commands.popleft()
-                if generation != self._generation and kind != 'release':
+                if generation != self._current_generation() and kind != 'release':
                     continue
                 try:
                     if kind == 'open':
                         self._service.start()
                         started = True
-                        if generation != self._generation:
+                        if generation != self._current_generation():
                             continue
                         self._service.open(value['request'], dll_path=self.dll_path,
                                            position_ms=value['position'],
@@ -185,11 +195,11 @@ class RealtimePreviewPlayerCore:
             try:
                 self._service.close(timeout=1.5)
             except Exception as error:
-                self._messages.put(('error', self._generation, str(error)))
+                self._messages.put(('error', self._current_generation(), str(error)))
             self._done.set()
 
     def open(self, request, *, position_ms=0, autoplay=False, key='after'):
-        self._generation = uuid.uuid4().hex
+        self._set_generation(uuid.uuid4().hex)
         self._ready = False
         self.failed = False
         self.loading = True
@@ -235,7 +245,7 @@ class RealtimePreviewPlayerCore:
 
     def release(self):
         result = self._queue('release')
-        self._generation = None
+        self._set_generation(None)
         self._ready = self.loading = self._intent = False
         self._pending_seek = self._pending_parameters = None
         self._position = self._duration = 0
@@ -265,7 +275,8 @@ class RealtimePreviewPlayerCore:
         return self._state
 
     def source(self):
-        return self._generation if self.ready else None
+        gen = self._current_generation()
+        return gen if self.ready else None
 
     def _set_state(self, state):
         if state != self._state:
@@ -292,7 +303,7 @@ class RealtimePreviewPlayerCore:
                 kind, generation, data = self._messages.get_nowait()
             except queue.Empty:
                 break
-            if generation != self._generation:
+            if generation != self._current_generation():
                 continue
             if kind == 'error':
                 self._fail(data)
@@ -304,7 +315,8 @@ class RealtimePreviewPlayerCore:
             if event.get('type') in ('crashed', 'exited', 'fatal', 'protocol_error'):
                 self._fail(event.get('message') or event.get('stderr_tail') or '连续试听服务已退出')
                 continue
-            if event.get('request_id') != self._generation or self.failed:
+            current_gen = self._current_generation()
+            if event.get('request_id') != current_gen or self.failed:
                 continue
             kind = event.get('type')
             if kind == 'error':
@@ -327,7 +339,7 @@ class RealtimePreviewPlayerCore:
                     self._position = min(self._position, self._duration)
                 self._emit('durationChanged', self._duration)
                 self._emit('positionChanged', self._position)
-                self._emit('sourceChanged', self._generation)
+                self._emit('sourceChanged', current_gen)
                 self._emit('mediaStatusChanged', MediaStatus.LoadedMedia)
                 self._emit('prepared')
             elif kind == 'live_state':

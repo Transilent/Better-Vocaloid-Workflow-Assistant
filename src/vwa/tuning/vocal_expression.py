@@ -4,6 +4,7 @@ import copy
 import json
 import math
 from pathlib import Path
+from vwa.app.vwa_io import atomic_write_bytes
 from vwa.tuning.tuning_expression_helpers import (
     STYLE_CONTROL_NAMES, SVP_PHONEME_ATTRIBUTES, control_labels, control_limits, singing_lyric,
 )
@@ -557,5 +558,5 @@ def apply_svp(path, sources, strength=.6, cancel=lambda: None, *, dynamics=True,
     serialized = json.dumps(output, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     saved = json.loads(serialized)
     _parameter_statuses(saved, report['tracks'], report['parameters'])
-    path.write_bytes(serialized + (b'\x00' if raw.endswith(b'\x00') else b''))
+    atomic_write_bytes(path, serialized + (b'\x00' if raw.endswith(b'\x00') else b''))
     return report

@@ -103,6 +103,7 @@ class QuickMixdown(QObject):
         self._worker = worker
         self._closed = False
         self._shutdown_thread = None
+        self._retiring_threads = []
         self._initialized = False
         self._lock = threading.RLock()
         self._active_kind = ''
@@ -193,6 +194,10 @@ class QuickMixdown(QObject):
         self._native_dll = None
         self._component_paths = None
         self._reconnect_guard = _handoff_svc.make_reconnect_guard()
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        self._reconnect_timer.timeout.connect(self._execute_device_reconnect)
+        self._reconnect_callback = None
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(90)
@@ -556,6 +561,21 @@ class QuickMixdown(QObject):
             self._support['playerAvailable'] = False
             self._state.message = '连续试听初始化失败：' + str(error)
 
+    def _retire_player_async(self, old):
+        if old is None:
+            return
+        self._retiring_threads = [thread for thread in self._retiring_threads if thread.is_alive()]
+
+        def dispose():
+            try:
+                old.close(timeout=2.0)
+            except Exception as exc:
+                _LOG.debug("old player close ignored: %s", exc)
+
+        thread = threading.Thread(target=dispose, name='vwa-mixdown-retire', daemon=True)
+        self._retiring_threads.append(thread)
+        thread.start()
+
     def _replace_player(self):
         old = self._player
         if self._preview is not None:
@@ -566,11 +586,7 @@ class QuickMixdown(QObject):
             except Exception as exc:
                 _LOG.debug("preview release before restart ignored: %s", exc)
         self._player = self._preview = None
-        if old is not None:
-            try:
-                old.close(timeout=2.0)
-            except Exception as exc:
-                _LOG.debug("old player close ignored: %s", exc)
+        self._retire_player_async(old)
         self._create_player()
         if self._player is not None and self._resume_play_intent:
             self._player.set_play_intent(True)
@@ -984,18 +1000,41 @@ class QuickMixdown(QObject):
                 self._state.set_duration(self._player.duration())
         self._recompute_and_emit()
 
+    def schedule_device_reconnect(self, message, *, was_playing=False, on_reconnected=None):
+        if self._closed:
+            return None
+        if on_reconnected is not None:
+            self._reconnect_callback = on_reconnected
+        if self._reconnect_timer.isActive():
+            return int(self._reconnect_timer.interval())
+        backoff = _handoff_svc.try_schedule_device_reconnect(
+            self._reconnect_guard, was_playing=was_playing, message=message,
+        )
+        if backoff is None:
+            return None
+        with self._lock:
+            self._state.message = '音频设备变化，正在自动重连…'
+        self._recompute_and_emit()
+        self._reconnect_timer.setInterval(int(backoff))
+        self._reconnect_timer.start()
+        return int(backoff)
+
+    def _execute_device_reconnect(self):
+        if self._closed:
+            return
+        self._replace_player()
+        callback = self._reconnect_callback
+        self._reconnect_callback = None
+        if callable(callback):
+            callback()
+
     def _player_error(self, message):
         was_playing = bool(self._player is not None and self._player.play_intent)
         seeking = self._preview is not None and self._preview.pending_seek is not None
         if self._preview is not None:
             self._preview.failed()
         self._clear_hotspots()
-        backoff = _handoff_svc.try_schedule_device_reconnect(self._reconnect_guard, was_playing=was_playing, message=message)
-        if backoff is not None and not self._closed:
-            with self._lock:
-                self._state.message = '音频设备变化，正在自动重连…'
-            self._recompute_and_emit()
-            QTimer.singleShot(backoff, lambda: (not self._closed and self._player and self._state.has_media()) and (self._player.set_play_intent(True), self._refresh_preview()))
+        if self.schedule_device_reconnect(message, was_playing=was_playing) is not None:
             return
         with self._lock:
             self._state.message = (('定位未完成：' if seeking else '') + str(message))[:1600]
@@ -2408,6 +2447,14 @@ class QuickMixdown(QObject):
             self._notice('接收修音分轨失败：' + str(error))
             return False
 
+    @property
+    def has_stragglers(self):
+        if self._shutdown_thread is not None and self._shutdown_thread.is_alive():
+            return True
+        if any(thread.is_alive() for thread in self._retiring_threads):
+            return True
+        return any(lane.has_straggler for lane in self.findChildren(WorkerLane))
+
     def begin_close(self):
         if self._closed:
             return
@@ -2420,6 +2467,7 @@ class QuickMixdown(QObject):
         self._poll_timer.stop()
         self._freshness_timer.stop()
         self._support_retry.stop()
+        self._reconnect_timer.stop()
         if self._active_kind:
             self._worker.cancel()
         for lane in self.findChildren(WorkerLane):
@@ -2438,17 +2486,21 @@ class QuickMixdown(QObject):
                 except Exception as exc:
                     _LOG.debug("Player close on shutdown failed: %s", exc)
                     return
-            self._discard_cache_dir()
-            self._cache_dir = None
+            for thread in list(self._retiring_threads):
+                if thread.is_alive():
+                    thread.join(timeout=1.0)
+            if not any(thread.is_alive() for thread in self._retiring_threads):
+                self._discard_cache_dir()
+                self._cache_dir = None
 
-        self._shutdown_thread = threading.Thread(target=dispose, name='vwa-mixdown-shutdown')
+        self._shutdown_thread = threading.Thread(target=dispose, name='vwa-mixdown-shutdown', daemon=True)
         self._shutdown_thread.start()
 
     def wait_closed(self, timeout):
         from vwa.ui.quick_work import wait_for_lanes
 
-        deadline = time.monotonic() + timeout
-        wait_for_lanes(self.findChildren(WorkerLane), timeout)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        wait_for_lanes(self.findChildren(WorkerLane), max(0.0, deadline - time.monotonic()))
         thread = self._shutdown_thread
         if thread is not None:
             thread.join(timeout=max(0, deadline - time.monotonic()))
@@ -2456,6 +2508,10 @@ class QuickMixdown(QObject):
                 _LOG.debug('Mixdown player is still closing in the background')
             else:
                 self._shutdown_thread = None
+        for retiring in list(self._retiring_threads):
+            if retiring.is_alive():
+                retiring.join(timeout=max(0.0, deadline - time.monotonic()))
+        self._retiring_threads = [retiring for retiring in self._retiring_threads if retiring.is_alive()]
 
     def close(self, timeout=2.5):
         self.begin_close()

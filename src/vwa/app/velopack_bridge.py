@@ -4,11 +4,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
+import threading
 from typing import Any, Callable, Iterable
 
 from vwa import APP_ROOT, DATA_ROOT, LAYOUT, resolve_layout_roots
+from vwa.app.process_control import assign_process_job, terminate_tree
 from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key as _version_key
 from vwa.app.vwa_paths import effective_data_root, environment_value
 
@@ -152,10 +155,11 @@ def check_update(
         errors="replace",
         creationflags=_creationflags(),
     )
+    assign_process_job(proc)
     try:
         while proc.poll() is None:
             if check is not None and check():
-                proc.terminate()
+                terminate_tree(proc)
                 raise InterruptedError("已取消检查更新。")
             try:
                 stdout, stderr = proc.communicate(timeout=0.2)
@@ -164,13 +168,13 @@ def check_update(
                 timeout_rem = timeout - 0.2
                 timeout = timeout_rem
                 if timeout <= 0:
-                    proc.kill()
+                    terminate_tree(proc)
                     raise TimeoutError("检查更新超时，请检查网络连接或切换下载来源。")
         else:
             stdout, stderr = proc.communicate(timeout=2)
     finally:
         if proc.poll() is None:
-            proc.kill()
+            terminate_tree(proc)
 
     data = _parse_last_json(stdout)
     if proc.returncode != 0 or not data.get("ok"):
@@ -256,14 +260,44 @@ def download_update(
         bufsize=1,
         creationflags=_creationflags(),
     )
+    assign_process_job(proc)
     ready_payload: dict[str, Any] | None = None
     last_error: str = ""
+    out_queue: queue.Queue[str | None] = queue.Queue()
+    stderr_chunks: list[str] = []
+
+    def _drain_stdout() -> None:
+        try:
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    out_queue.put(raw_line)
+        finally:
+            out_queue.put(None)
+
+    def _drain_stderr() -> None:
+        if proc.stderr is not None:
+            try:
+                chunk = proc.stderr.read()
+                if chunk:
+                    stderr_chunks.append(chunk)
+            except (OSError, ValueError):
+                pass
+
+    t_out = threading.Thread(target=_drain_stdout, name="vwa-velopack-stdout", daemon=True)
+    t_err = threading.Thread(target=_drain_stderr, name="vwa-velopack-stderr", daemon=True)
+    t_out.start()
+    t_err.start()
     try:
-        assert proc.stdout is not None
-        for raw_line in proc.stdout:
+        while True:
             if check is not None and check():
-                proc.terminate()
+                terminate_tree(proc)
                 raise InterruptedError("已取消下载更新。")
+            try:
+                raw_line = out_queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if raw_line is None:
+                break
             text = raw_line.strip()
             if not text.startswith("{"):
                 continue
@@ -284,11 +318,19 @@ def download_update(
                     progress(total, total, "下载完成并已通过 SHA-256 校验。")
             elif msg.get("ok") is False:
                 last_error = str(msg.get("message") or msg.get("error") or "下载更新失败。")
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
         rc = proc.wait(timeout=15)
-        stderr = proc.stderr.read() if proc.stderr else ""
+        stderr = "".join(stderr_chunks)
     finally:
         if proc.poll() is None:
-            proc.kill()
+            terminate_tree(proc)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None and hasattr(stream, "close"):
+                try:
+                    stream.close()
+                except (OSError, ValueError):
+                    pass
 
     if rc != 0 or ready_payload is None:
         raise OSError(last_error or stderr.strip() or "Velopack 更新下载失败。")

@@ -189,9 +189,9 @@ class QuickPreparationSources(QObject):
 
         self._card_worker.start('preparation-recommendation', work, finish)
 
-    def close(self):
+    def close(self, timeout=2.5):
         self.clearRecommendation()
-        self._card_worker.close()
+        self._card_worker.close(timeout=timeout)
 
     @Slot(str, result=bool)
     def applyRecommendationCard(self, priority):

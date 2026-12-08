@@ -246,15 +246,20 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                             raise
             notify(True)
             try:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futures = [pool.submit(fetch, index) for index in range(count)]
-                    try:
-                        for future in as_completed(futures):
-                            future.result()
-                    except BaseException:
-                        abort.set()
-                        for future in futures: future.cancel()
-                        raise
+                pool = ThreadPoolExecutor(max_workers=workers)
+                futures = [pool.submit(fetch, index) for index in range(count)]
+                completed_cleanly = False
+                try:
+                    for future in as_completed(futures):
+                        future.result()
+                    completed_cleanly = True
+                except BaseException:
+                    abort.set()
+                    for future in futures:
+                        future.cancel()
+                    raise
+                finally:
+                    pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
             finally:
                 save()
             cancelled()

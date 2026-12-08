@@ -1,10 +1,11 @@
 """A cancellable worker lane that delivers only the latest progress to Qt."""
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError, wait
+from concurrent.futures import Future, TimeoutError, wait
 from dataclasses import dataclass
 import logging
 from pathlib import Path
-from threading import Event, Lock, current_thread, main_thread
+import queue
+from threading import Event, Lock, Thread, current_thread
 from time import monotonic
 from uuid import uuid4
 
@@ -14,21 +15,89 @@ from vwa.app.i18n import tr
 
 SHUTDOWN_TIMEOUT = 2.5
 _LOG = logging.getLogger(__name__)
+_SCIPY_LOCK = Lock()
 _scipy_checked = False
 
 
 def ensure_scipy_loaded():
-    """Load SciPy's native dependencies before a DSP thread can reach them."""
+    """Load SciPy's native dependencies safely before a DSP worker reaches them."""
     global _scipy_checked
     if _scipy_checked:
         return
-    if current_thread() is not main_thread():
-        raise RuntimeError('SciPy must be initialized on the main thread')
-    try:
-        import scipy.signal  # noqa: F401
-    except ImportError:
-        _LOG.debug('SciPy is unavailable', exc_info=True)
-    _scipy_checked = True
+    with _SCIPY_LOCK:
+        if _scipy_checked:
+            return
+        try:
+            import scipy.signal  # noqa: F401
+        except ImportError:
+            _LOG.debug('SciPy is unavailable', exc_info=True)
+        _scipy_checked = True
+
+
+class _DaemonSerialExecutor:
+    """Lightweight serial executor backed by a single daemon thread.
+
+    Avoids concurrent.futures.ThreadPoolExecutor's atexit _python_exit join so
+    stalled C calls or sockets cannot hold pythonw.exe open past shutdown.
+    """
+
+    def __init__(self, *, thread_name_prefix: str = 'vwa-worker'):
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._lock = Lock()
+        self._shutdown = False
+        self._thread_name = thread_name_prefix
+        self._thread: Thread | None = None
+
+    def _ensure_thread_locked(self) -> None:
+        if self._thread is None:
+            self._thread = Thread(target=self._run, name=self._thread_name, daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            future, fn, args, kwargs = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn(*args, **kwargs)
+            except Exception as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        with self._lock:
+            if self._shutdown:
+                raise RuntimeError('cannot schedule new futures after shutdown')
+            future: Future = Future()
+            self._ensure_thread_locked()
+            self._queue.put((future, fn, args, kwargs))
+            return future
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        with self._lock:
+            already = self._shutdown
+            self._shutdown = True
+            thread = self._thread
+        if cancel_futures:
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    item[0].cancel()
+        if not already and thread is not None:
+            self._queue.put(None)
+        if wait and thread is not None and thread is not current_thread():
+            thread.join()
+
+    def is_alive(self) -> bool:
+        thread = self._thread
+        return bool(thread is not None and thread.is_alive())
 
 
 def wait_for_lanes(lanes, timeout=SHUTDOWN_TIMEOUT):
@@ -59,7 +128,7 @@ class DeferredPreferenceWrites:
     def __init__(self, parent, save, report_error, *, delay_ms=250):
         self._save = save
         self._report_error = report_error
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='vwa-preferences')
+        self._executor = _DaemonSerialExecutor(thread_name_prefix='vwa-preferences')
         self._timer = QTimer(parent)
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
@@ -67,6 +136,7 @@ class DeferredPreferenceWrites:
         self._pending = {}
         self._in_flight = None
         self._closing = None
+        self._closing_tracked = None
         self._closed = False
 
     def schedule(self, changes):
@@ -138,7 +208,12 @@ class DeferredPreferenceWrites:
 
         if previous is not None or pending:
             self._closing = self._executor.submit(finish)
+            self._closing_tracked = self._closing
         self._executor.shutdown(wait=False)
+
+    @property
+    def has_straggler(self) -> bool:
+        return self._closing_tracked is not None and not self._closing_tracked.done()
 
     def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
         if self._closing is not None:
@@ -212,9 +287,10 @@ class WorkerLane(QObject):
 
     def __init__(self, parent, name, *, journal=None, namespace='', poll_ms=120, needs_scipy=False):
         super().__init__(parent)
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
+        self._executor = _DaemonSerialExecutor(thread_name_prefix=name)
         self._lock = Lock()
         self._job = None
+        self._closing_tracked = None
         self._closed = False
         self._needs_scipy = needs_scipy
         self.completing_failure = False
@@ -409,11 +485,16 @@ class WorkerLane(QObject):
         self._timer.stop()
         if self._job is not None:
             self._job.stop.set()
+            self._closing_tracked = self._job.future
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     @property
     def closing_future(self):
         return self._job.future if self._closed and self._job is not None else None
+
+    @property
+    def has_straggler(self) -> bool:
+        return self._closing_tracked is not None and not self._closing_tracked.done()
 
     def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
         job = self._job if self._closed else None

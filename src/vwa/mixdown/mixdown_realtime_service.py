@@ -357,6 +357,7 @@ class _RealtimeWorkerServer:
         self._session: Any = None
         self._graph: Any = None
         self._session_generation: str | None = None
+        self._ready_generation: str | None = None
         self._failure_pending: tuple[str, str, str] | None = None
         self._parameter_control_by_revision: dict[int, str] = {}
         self._seek_control_by_serial: dict[int, str] = {}
@@ -443,14 +444,14 @@ class _RealtimeWorkerServer:
     def _emit_protocol_error(self, message: str) -> None:
         with self._condition:
             generation = self._desired_generation
-            self.emit({
-                "type": "error",
-                "request_id": generation,
-                "generation": generation,
-                "error_type": "ProtocolError",
-                "message": message,
-                "auto_restart": False,
-            })
+        self.emit({
+            "type": "error",
+            "request_id": generation,
+            "generation": generation,
+            "error_type": "ProtocolError",
+            "message": message,
+            "auto_restart": False,
+        })
 
     def handle_command(self, command: Mapping[str, Any]) -> None:
         name = command.get("cmd")
@@ -464,27 +465,29 @@ class _RealtimeWorkerServer:
             elif name == "ping":
                 with self._condition:
                     generation = self._desired_generation
-                    self.emit({
-                        "type": "pong",
-                        "request_id": generation,
-                        "requested_generation": command.get("request_id"),
-                    })
+                self.emit({
+                    "type": "pong",
+                    "request_id": generation,
+                    "requested_generation": command.get("request_id"),
+                })
             else:
                 raise ValueError("unknown command: %r" % name)
-        except _StaleControlError:
+        except _StaleControlError as stale:
+            if stale.args and isinstance(stale.args[0], dict):
+                self.emit(stale.args[0])
             return
         except Exception as error:
             with self._condition:
                 current = self._desired_generation
-                self.emit({
-                    "type": "error",
-                    "request_id": current,
-                    "generation": current,
-                    "rejected_generation": command.get("request_id"),
-                    "error_type": type(error).__name__,
-                    "message": str(error),
-                    "auto_restart": False,
-                })
+            self.emit({
+                "type": "error",
+                "request_id": current,
+                "generation": current,
+                "rejected_generation": command.get("request_id"),
+                "error_type": type(error).__name__,
+                "message": str(error),
+                "auto_restart": False,
+            })
 
     def _accept_open(self, command: Mapping[str, Any]) -> None:
         generation = command.get("request_id")
@@ -530,13 +533,13 @@ class _RealtimeWorkerServer:
             self._seek_control_by_serial.clear()
             self._latest_seek = None
             self._latest_control_id = None
-            self.emit({
-                "type": "opening",
-                "request_id": generation,
-                "phase": "queued",
-                "replaced_generation": replaced_generation,
-            })
             self._condition.notify_all()
+        self.emit({
+            "type": "opening",
+            "request_id": generation,
+            "phase": "queued",
+            "replaced_generation": replaced_generation,
+        })
 
     def _accept_release(self, command: Mapping[str, Any]) -> None:
         generation, control_id = self._control_identity(command)
@@ -551,12 +554,12 @@ class _RealtimeWorkerServer:
                 generation, "release", control_id, {}, time.monotonic(),
             ))
             self._latest_control_id = control_id
-            self.emit({
-                "type": "releasing",
-                "request_id": generation,
-                "control_id": control_id,
-            })
             self._condition.notify_all()
+        self.emit({
+            "type": "releasing",
+            "request_id": generation,
+            "control_id": control_id,
+        })
 
     def _accept_control(self, command: Mapping[str, Any], name: str) -> None:
         generation, control_id = self._control_identity(command)
@@ -601,14 +604,14 @@ class _RealtimeWorkerServer:
             while len(self._controls) > MAX_CONTROL_COMMANDS:
                 self._controls.popleft()
             self._latest_control_id = control_id
-            self.emit({
-                "type": "control_accepted",
-                "request_id": generation,
-                "control_id": control_id,
-                "cmd": name,
-                "coalesced_control_ids": coalesced,
-            })
             self._condition.notify_all()
+        self.emit({
+            "type": "control_accepted",
+            "request_id": generation,
+            "control_id": control_id,
+            "cmd": name,
+            "coalesced_control_ids": coalesced,
+        })
 
     def _control_identity(self, command: Mapping[str, Any]) -> tuple[str, str]:
         generation = command.get("request_id")
@@ -622,13 +625,12 @@ class _RealtimeWorkerServer:
     def _validate_generation_locked(self, generation: str) -> None:
         if not self._desired_generation or generation != self._desired_generation:
             current = self._desired_generation
-            self.emit({
+            raise _StaleControlError({
                 "type": "stale_control",
                 "request_id": current,
                 "generation": current,
                 "rejected_generation": generation,
             })
-            raise _StaleControlError("control belongs to a stale generation")
 
     def _request_stop(self) -> None:
         with self._condition:
@@ -698,6 +700,7 @@ class _RealtimeWorkerServer:
         self._session = None
         self._graph = None
         self._session_generation = None
+        self._ready_generation = None
         self._accepting_controls = False
         return session, graph
 
@@ -722,11 +725,11 @@ class _RealtimeWorkerServer:
             if (self._stop or self._desired_generation != spec.generation
                     or not self._accepting_controls):
                 return
-            self.emit({
-                "type": "opening",
-                "request_id": spec.generation,
-                "phase": "preparing_source",
-            })
+        self.emit({
+            "type": "opening",
+            "request_id": spec.generation,
+            "phase": "preparing_source",
+        })
         graph = None
         session = None
         try:
@@ -743,18 +746,21 @@ class _RealtimeWorkerServer:
             if sample_rate <= 0 or channels <= 0 or duration_frames < 0:
                 raise ValueError("graph returned invalid stream metadata")
             with self._condition:
-                if (self._stop or self._desired_generation != spec.generation
-                        or self._pending_open is not None
-                        or not self._accepting_controls):
-                    self._close_graph(graph)
-                    current = self._desired_generation
-                    if current is not None:
-                        self.emit({
-                            "type": "open_discarded",
-                            "request_id": current,
-                            "discarded_generation": spec.generation,
-                        })
-                    return
+                discard_graph = (
+                    self._stop or self._desired_generation != spec.generation
+                    or self._pending_open is not None
+                    or not self._accepting_controls
+                )
+                current = self._desired_generation if discard_graph else None
+            if discard_graph:
+                self._close_graph(graph)
+                if current is not None:
+                    self.emit({
+                        "type": "open_discarded",
+                        "request_id": current,
+                        "discarded_generation": spec.generation,
+                    })
+                return
 
             factory_factory = self._output_factory_factory
             if factory_factory is None:
@@ -781,44 +787,53 @@ class _RealtimeWorkerServer:
                 open_seek_serial = session.seek(position_frame, autoplay=spec.autoplay)
 
             with self._condition:
-                if (self._stop or self._desired_generation != spec.generation
-                        or self._pending_open is not None
-                        or not self._accepting_controls):
-                    self._close_resources(session, graph)
-                    current = self._desired_generation
-                    if current is not None:
-                        self.emit({
-                            "type": "open_discarded",
-                            "request_id": current,
-                            "discarded_generation": spec.generation,
-                        })
-                    return
-                self._session = session
-                self._graph = graph
-                self._session_generation = spec.generation
-                self._seek_control_by_serial.clear()
-                self._parameter_control_by_revision.clear()
-                self._latest_seek = _SeekBinding(
-                    generation=spec.generation,
-                    serial=(
-                        None if open_seek_serial is None else int(open_seek_serial)
-                    ),
-                    frame=position_frame,
-                    autoplay=spec.autoplay,
-                    control_id=None,
+                discard_session = (
+                    self._stop or self._desired_generation != spec.generation
+                    or self._pending_open is not None
+                    or not self._accepting_controls
                 )
-                session.start()
-                # Keep generation ownership through ready publication so a
-                # newer open cannot trail an old live_ready event.
-                self.emit({
-                    "type": "live_ready",
-                    "request_id": spec.generation,
-                    "generation": spec.generation,
-                    "sample_rate": sample_rate,
-                    "channels": channels,
-                    "duration_frames": duration_frames,
-                    "position_frame": position_frame,
-                })
+                current = self._desired_generation if discard_session else None
+                if not discard_session:
+                    self._session = session
+                    self._graph = graph
+                    self._session_generation = spec.generation
+                    self._ready_generation = None
+                    self._seek_control_by_serial.clear()
+                    self._parameter_control_by_revision.clear()
+                    self._latest_seek = _SeekBinding(
+                        generation=spec.generation,
+                        serial=(
+                            None if open_seek_serial is None else int(open_seek_serial)
+                        ),
+                        frame=position_frame,
+                        autoplay=spec.autoplay,
+                        control_id=None,
+                    )
+            if discard_session:
+                self._close_resources(session, graph)
+                if current is not None:
+                    self.emit({
+                        "type": "open_discarded",
+                        "request_id": current,
+                        "discarded_generation": spec.generation,
+                    })
+                return
+            session.start()
+            self.emit({
+                "type": "live_ready",
+                "request_id": spec.generation,
+                "generation": spec.generation,
+                "sample_rate": sample_rate,
+                "channels": channels,
+                "duration_frames": duration_frames,
+                "position_frame": position_frame,
+            })
+            with self._condition:
+                if (not self._stop
+                        and self._session is session
+                        and self._desired_generation == spec.generation
+                        and self._accepting_controls):
+                    self._ready_generation = spec.generation
         except Exception as error:
             with self._condition:
                 owns_generation = (
@@ -857,12 +872,13 @@ class _RealtimeWorkerServer:
                 )
             return
         with self._condition:
-            if self._desired_generation == pending.generation:
-                self.emit({
-                    "type": "live_released",
-                    "request_id": pending.generation,
-                    "control_id": pending.control_id,
-                })
+            emit_released = self._desired_generation == pending.generation
+        if emit_released:
+            self.emit({
+                "type": "live_released",
+                "request_id": pending.generation,
+                "control_id": pending.control_id,
+            })
 
     def _process_control(self, pending: _PendingControl) -> None:
         with self._condition:
@@ -955,14 +971,14 @@ class _RealtimeWorkerServer:
             if self._desired_generation != generation:
                 return
             self._accepting_controls = False
-            self.emit({
-                "type": "error",
-                "request_id": generation,
-                "generation": generation,
-                "error_type": error_type,
-                "message": message,
-                "auto_restart": False,
-            })
+        self.emit({
+            "type": "error",
+            "request_id": generation,
+            "generation": generation,
+            "error_type": error_type,
+            "message": message,
+            "auto_restart": False,
+        })
 
     def _close_graph(self, graph: Any) -> None:
         if graph is None:
@@ -997,6 +1013,7 @@ class _RealtimeWorkerServer:
                 session = self._session
                 if (generation is None or session is None
                         or self._session_generation != generation
+                        or self._ready_generation != generation
                         or not self._accepting_controls):
                     continue
             try:
@@ -1016,15 +1033,13 @@ class _RealtimeWorkerServer:
                     str(snapshot.get("error") or "realtime session failed"),
                 )
                 continue
+            enriched = None
             with self._condition:
-                if (self._desired_generation != generation
-                        or self._session is not session):
-                    continue
-                enriched = self._enrich_snapshot_locked(
-                    generation, snapshot,
-                )
-                # Publish under generation ownership so a newer open cannot
-                # receive a trailing live_state from the old session.
+                if (self._desired_generation == generation
+                        and self._session is session
+                        and self._ready_generation == generation):
+                    enriched = self._enrich_snapshot_locked(generation, snapshot)
+            if enriched is not None:
                 self.emit({
                     "type": "live_state",
                     "request_id": generation,

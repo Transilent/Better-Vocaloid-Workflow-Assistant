@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from vwa.app.vwa_io import installation_version_data, semver_key
+from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 import re
 import subprocess
 import sys
@@ -425,18 +425,7 @@ def _installed_version(root):
 
 
 def _write_cache_json(root, name, data):
-    path = Path(root) / 'cache/updates' / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                         prefix=name + '-', suffix='.tmp', delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-        os.replace(temporary, path)
-    finally:
-        if temporary:
-            temporary.unlink(missing_ok=True)
+    atomic_json(Path(root) / 'cache/updates' / name, data)
 
 
 def _discard_matching_pending(root, plan, version):

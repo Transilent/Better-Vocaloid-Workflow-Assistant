@@ -6,7 +6,13 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
+from vwa.app.vwa_io import (
+    StatCache,
+    atomic_json,
+    exclusive_sidecar,
+    preserve_corrupt_file,
+    read_json_with_recovery,
+)
 from vwa.app.vwa_paths import DATA_ROOT, ROOT
 from vwa.state import legacy_reader
 
@@ -39,7 +45,9 @@ def load_ui_state(root=DATA_ROOT) -> dict[str, Any]:
 def _read_ui_state(root, path):
     data = {key: val for key, val in legacy_reader.read_workspace(root).items()
             if key not in ('appearance', 'output_directory')}
-    data.update(legacy_reader.read_object(path))
+    recovered, _ = read_json_with_recovery(path, backups=2)
+    if isinstance(recovered, dict):
+        data.update(recovered)
     if 'last_page' not in data and 'last_route' in data:
         data['last_page'] = data.pop('last_route')
     return data
@@ -54,8 +62,11 @@ def save_ui_state(changes: dict[str, Any], root=DATA_ROOT) -> dict[str, Any]:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with exclusive_sidecar(target.with_suffix('.lock'), blocking=True):
+            _, source = read_json_with_recovery(target, backups=2)
+            if source == 'corrupt':
+                preserve_corrupt_file(target)
             state = {**load_ui_state(root_path), **changes}
-            atomic_json(target, state)
+            atomic_json(target, state, backups=2)
             _UI_STATE_CACHE.invalidate(root_path)
             return state
     except OSError:

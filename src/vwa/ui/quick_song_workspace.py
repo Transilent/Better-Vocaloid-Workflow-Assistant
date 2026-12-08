@@ -514,12 +514,12 @@ class QuickSongWorkspace(QObject):
             else:
                 bridge.delivery.pick('mix_audio_path', url)
 
-    def close(self):
+    def close(self, timeout=2.5):
         self._file_timer.stop()
-        from vwa.ui.quick_work import wait_for_lanes
+        from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
 
         lanes = self._lane, self._files_lane
-        if any(not lane.is_closed for lane in lanes):
-            for lane in lanes:
+        for lane in lanes:
+            if not lane.is_closed:
                 lane.begin_close()
-            wait_for_lanes(lanes)
+        wait_for_lanes(lanes, SHUTDOWN_TIMEOUT if timeout is None else timeout)

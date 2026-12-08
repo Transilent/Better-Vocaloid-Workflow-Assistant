@@ -520,7 +520,7 @@ class QuickBridge(QObject):
         data_root = effective_data_root(ROOT)
         self._startup_cleanup.start(
             'startup-cleanup',
-            lambda stop, _send: cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set()),
+            lambda stop, _send: cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set),
             lambda _value, _error: None,
         )
         from vwa.state.workspace_settings import load_update_recovery
@@ -2903,18 +2903,18 @@ class QuickBridge(QObject):
         if not self.hasActiveOperations and not self.mixPreviewLoading:
             self.closeReady.emit()
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
         if self._closed:
-            return
+            return False
         self._closed = True
+        from vwa.app.process_control import set_app_closing
+        set_app_closing(True)
         self.audio_focus.close()
         self.piano_tone.stop()
-        deadline = monotonic() + SHUTDOWN_TIMEOUT
+        deadline = monotonic() + max(0.0, float(timeout))
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()
         self._operation_timer.stop()
-        if (ux := self.loaded_panel('ux')) is not None:
-            ux._reconnect_timer.stop()
         lanes = self.findChildren(WorkerLane)
         for lane in lanes:
             lane.begin_close()
@@ -2922,22 +2922,28 @@ class QuickBridge(QObject):
         support = self.loaded_panel('support')
         if support is not None:
             support.begin_close()
-        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'delivery', 'history', 'sources'):
+        if (mixdown := self.loaded_panel('mixdown')) is not None:
+            with QSignalBlocker(mixdown):
+                mixdown.begin_close()
+        for name in ('tuning', 'chorus', 'converter', 'delivery', 'history', 'sources'):
             if (panel := self.loaded_panel(name)) is not None:
                 with QSignalBlocker(panel):
-                    if name == 'mixdown':
-                        panel.begin_close()
-                    elif name == 'chorus':
-                        panel.close(timeout=max(0, deadline - monotonic()))
-                    else:
-                        panel.close()
-        self._songs.close()
+                    panel.close(timeout=max(0.0, deadline - monotonic()))
+        self._songs.close(timeout=max(0.0, deadline - monotonic()))
         self._recovery.close()
-        wait_for_lanes(lanes, max(0, deadline - monotonic()))
-        if (mixdown := self.loaded_panel('mixdown')) is not None:
-            mixdown.wait_closed(max(0, deadline - monotonic()))
-        self._preparation_writes.wait_closed(max(0, deadline - monotonic()))
+        wait_for_lanes(lanes, max(0.0, deadline - monotonic()))
+        if mixdown is not None:
+            mixdown.wait_closed(max(0.0, deadline - monotonic()))
+        self._preparation_writes.wait_closed(max(0.0, deadline - monotonic()))
         if support is not None:
-            support.wait_closed(max(0, deadline - monotonic()))
+            support.wait_closed(max(0.0, deadline - monotonic()))
         from vwa.app.compute_worker import shutdown_compute_worker
         shutdown_compute_worker()
+        had_stragglers = any(lane.has_straggler for lane in lanes) or self._preparation_writes.has_straggler
+        if (chorus := self.loaded_panel('chorus')) is not None and getattr(chorus, 'has_stragglers', False):
+            had_stragglers = True
+        if mixdown is not None and getattr(mixdown, 'has_stragglers', False):
+            had_stragglers = True
+        if support is not None and getattr(support._appearance_writes, 'has_straggler', False):
+            had_stragglers = True
+        return had_stragglers

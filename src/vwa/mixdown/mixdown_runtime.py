@@ -196,6 +196,7 @@ def activate_pedalboard(packages: str | os.PathLike[str] | None = None,
     )
     creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     try:
+        from vwa.app.process_control import assign_process_job
         process = subprocess.Popen(
             [str(child_python()), '-B', '-c', code],
             stdin=subprocess.DEVNULL,
@@ -207,6 +208,7 @@ def activate_pedalboard(packages: str | os.PathLike[str] | None = None,
             env=worker_environment(candidate),
             creationflags=creationflags,
         )
+        assign_process_job(process)
     except OSError as error:
         return False, 'Pedalboard 组件检查失败：' + str(error)
     deadline = time.monotonic() + 20.0
@@ -245,20 +247,27 @@ def run_component_installer(action: str, root: Path, installer: Path,
         argv.extend(['--python', str(python)])
     if action == 'install' and force:
         argv.append('--force')
+    from vwa.app.process_control import assign_process_job
     env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
     process = subprocess.Popen(
         argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding='utf-8', errors='replace', env=env,
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    assign_process_job(process)
+    stdout = stderr = ''
     try:
-        while process.poll() is None:
-            check_cancel(check)
-            time.sleep(0.10)
-        stdout, stderr = process.communicate()
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=0.10)
+                break
+            except subprocess.TimeoutExpired:
+                check_cancel(check)
+    except BaseException:
+        _terminate_process(process)
+        raise
     finally:
         if process.poll() is None:
             _terminate_process(process)
-            process.wait(timeout=5)
     if process.returncode:
         detail = (stderr or stdout).strip().splitlines()
         raise RuntimeError(detail[-1] if detail else '混音组件安装器返回失败。')

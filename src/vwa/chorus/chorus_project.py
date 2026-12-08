@@ -6,8 +6,10 @@ import json
 import math
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from uuid import uuid4
+
+from vwa.app.vwa_io import atomic_json, read_json_with_recovery
+from vwa.app.vwa_paths import DEFAULT_JOBS_ROOT, app_path
 
 
 ROLES = ('vocal', 'guide', 'backing', 'take')
@@ -271,6 +273,39 @@ class NoteEdit:
             raise ValueError('音符合并范围无效。')
 
 
+def _portable_chorus_path(value: str, base_dir: Path | None) -> str:
+    text = str(value or '').strip()
+    if not text:
+        return text
+    if text == '@jobs' or text.startswith(('@/', '@jobs/')):
+        return text
+    try:
+        resolved = Path(text).expanduser().resolve()
+    except OSError:
+        return text
+    if base_dir is not None:
+        base_resolved = Path(base_dir).expanduser().resolve()
+        if resolved.is_relative_to(base_resolved):
+            return resolved.relative_to(base_resolved).as_posix()
+    jobs_root = DEFAULT_JOBS_ROOT.resolve()
+    if resolved.is_relative_to(jobs_root):
+        rel = resolved.relative_to(jobs_root).as_posix()
+        return '@jobs' if rel == '.' else f'@jobs/{rel}'
+    return text
+
+
+def _resolve_chorus_path(value: str, base_dir: Path | None) -> str:
+    text = str(value or '').strip()
+    if not text:
+        return text
+    if text == '@jobs' or text.startswith(('@/', '@jobs/')):
+        return str(app_path(text))
+    candidate = Path(text)
+    if not candidate.is_absolute() and base_dir is not None:
+        return str((Path(base_dir).expanduser().resolve() / candidate).resolve())
+    return text
+
+
 @dataclass(frozen=True)
 class ChorusProject:
     title: str = '未命名修音'
@@ -370,44 +405,46 @@ class ChorusProject:
     def note_edits_for(self, track):
         return tuple(edit for edit in self.note_edits if edit.track == track)
 
-    def to_document(self):
+    def to_document(self, *, base_dir=None):
         document = asdict(self)
+        for track in document.get('tracks', ()):
+            if track.get('path'):
+                track['path'] = _portable_chorus_path(track['path'], base_dir)
         if self.score:
             document['score'].pop('lanes')
+            if document['score'].get('path'):
+                document['score']['path'] = _portable_chorus_path(document['score']['path'], base_dir)
         document['schema'] = 'vwa-chorus/1'
         return document
 
     def save(self, path):
         path = Path(path).expanduser().resolve()
-        document = self.to_document()
-        temporary = None
-        try:
-            with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                    prefix='.chorus-', suffix='.tmp', delete=False) as stream:
-                temporary = Path(stream.name)
-                json.dump(document, stream, ensure_ascii=False, indent=2, allow_nan=False)
-                stream.write('\n')
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-            return path
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        document = self.to_document(base_dir=path.parent)
+        atomic_json(path, document, backups=2)
+        return path
 
     @classmethod
     def open(cls, path, check=lambda: None, progress=lambda _: None):
-        return cls.from_document(json.loads(Path(path).read_text(encoding='utf-8-sig')), check, progress)
+        target = Path(path).expanduser().resolve()
+        data, source = read_json_with_recovery(
+            target, backups=2, validator=lambda doc: isinstance(doc, dict) and doc.get('schema') == 'vwa-chorus/1',
+        )
+        if data is None:
+            if source == 'missing':
+                raise FileNotFoundError(str(target))
+            raise ValueError('请选择新版 VWA 修音工程。')
+        return cls.from_document(data, check, progress, base_dir=target.parent)
 
     @classmethod
-    def from_document(cls, data, check=lambda: None, progress=lambda _: None):
+    def from_document(cls, data, check=lambda: None, progress=lambda _: None, *, base_dir=None):
         if data.get('schema') != 'vwa-chorus/1':
             raise ValueError('请选择新版 VWA 修音工程。')
         records = []
         for raw in data['tracks']:
             check()
             progress(str(raw['name']))
-            source = Recording.read(raw['path'], raw['role'], identity=str(raw['id']))
+            track_path = _resolve_chorus_path(raw['path'], base_dir)
+            source = Recording.read(track_path, raw['role'], identity=str(raw['id']))
             if source.sha != raw['sha']:
                 raise ValueError(f'源文件和保存工程时不一致：{source.name}')
             records.append(replace(source, name=str(raw['name']), offset=number(raw['offset']),
@@ -422,8 +459,9 @@ class ChorusProject:
         if data['score']:
             raw_score = data['score']
             source_kind = str(raw_score.get('source_kind', 'external'))
+            score_path = _resolve_chorus_path(raw_score['path'], base_dir)
             score = Score.read(
-                raw_score['path'],
+                score_path,
                 source_kind=source_kind,
                 source_job=str(raw_score.get('source_job', '')),
                 source_label=str(raw_score.get('source_label', '')),

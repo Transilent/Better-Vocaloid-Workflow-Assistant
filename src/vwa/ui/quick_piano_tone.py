@@ -83,6 +83,7 @@ class PianoTonePreview:
             hardware_playback = (sys.platform == 'win32') and not headless
         self._hardware = bool(hardware_playback)
         self._muted = False
+        self._active_wav: bytes | None = None
         self.last_midi: int | None = None
         self.last_soft: bool = False
 
@@ -102,21 +103,27 @@ class PianoTonePreview:
         self.last_midi = note
         self.last_soft = bool(soft)
         if not self._hardware:
+            self._active_wav = wav
             return True
+        self._active_wav = wav
         try:
             import winsound
 
             winsound.PlaySound(wav, winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
             return True
         except (OSError, RuntimeError, ImportError):
+            self._active_wav = None
             return False
 
     def stop(self) -> None:
-        if not self._hardware:
-            return
         try:
-            import winsound
+            if not self._hardware:
+                return
+            try:
+                import winsound
 
-            winsound.PlaySound(None, winsound.SND_PURGE)
-        except (OSError, RuntimeError, ImportError):
-            pass
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except (OSError, RuntimeError, ImportError):
+                pass
+        finally:
+            self._active_wav = None

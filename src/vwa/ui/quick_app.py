@@ -15,6 +15,8 @@ from vwa.ui.quick_runtime import acquire_application_lock, configure_quick_runti
 from vwa import APP_ROOT as ROOT, DATA_ROOT
 from vwa.app.vwa_paths import effective_data_root
 
+_LAST_CLOSE_HAD_STRAGGLERS = False
+
 def _ipc_server_name(root=None) -> str:
     target = effective_data_root(ROOT) if root is None else Path(root)
     digest = hashlib.sha256(os.path.normcase(str(target.resolve())).encode('utf-8')).hexdigest()[:16]
@@ -261,10 +263,13 @@ def main(argv=None):
     parser.add_argument('--desktop', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     from vwa.app.operation_diagnostics import close_journal
+    from vwa.app.process_control import terminate_all_managed_jobs
 
     check_mode = options.check or options.smoke_test
     guard, exit_code = None, None
     owns_probe = False
+    global _LAST_CLOSE_HAD_STRAGGLERS
+    _LAST_CLOSE_HAD_STRAGGLERS = False
     try:
         data_root = effective_data_root(ROOT)
         runtime = configure_quick_runtime(ROOT, options.quick_runtime, software=options.software)
@@ -289,6 +294,7 @@ def main(argv=None):
         return exit_code
     finally:
         try:
+            terminate_all_managed_jobs()
             data_root = effective_data_root(ROOT)
             if owns_probe and exit_code == 0:
                 _clear_graphics_probe(data_root)
@@ -296,6 +302,16 @@ def main(argv=None):
                 guard.unlock()
         finally:
             close_journal(effective_data_root(ROOT))
+        if (_LAST_CLOSE_HAD_STRAGGLERS and not check_mode
+                and os.environ.get('VWA_TESTING') != '1'):
+            try:
+                if sys.stdout is not None:
+                    sys.stdout.flush()
+                if sys.stderr is not None:
+                    sys.stderr.flush()
+            except OSError:
+                pass
+            os._exit(int(exit_code or 0))
 
 
 def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
@@ -445,7 +461,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
         if modes is not None:
             modes.close()
         if controller is not None:
-            controller.close()
+            global _LAST_CLOSE_HAD_STRAGGLERS
+            _LAST_CLOSE_HAD_STRAGGLERS = bool(controller.close())
         if engine is not None:
             engine.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 import time
 from threading import Lock
 from typing import Any, Callable, Sequence
@@ -19,6 +18,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from vwa.app.vwa_io import atomic_json
 from vwa.app.vwa_net import direct_urlopen
 from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
@@ -79,22 +79,7 @@ def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = DATA_ROO
     path = health_cache_path(root)
     if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink():
         raise ValueError('Mirror health cache must not use links')
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=path.parent,
-            prefix='.mirror-health-', suffix='.tmp', delete=False,
-        ) as stream:
-            tmp = Path(stream.name)
-            json.dump({'schema': HEALTH_SCHEMA, 'hosts': hosts}, stream, ensure_ascii=False, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+    atomic_json(path, {'schema': HEALTH_SCHEMA, 'hosts': hosts})
 
 
 def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
@@ -165,7 +150,9 @@ def probe_urls(
         return {}
     checked_at = time.time() if now is None else float(now)
     results: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=min(4, len(unique_by_host))) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(4, len(unique_by_host)))
+    completed_cleanly = False
+    try:
         futures = {
             pool.submit(probe, target_url, timeout): host
             for host, target_url in unique_by_host.items()
@@ -183,6 +170,9 @@ def probe_urls(
             }
             results[host] = entry
             record_host_result(unique_by_host[host], ok=ok, latency_ms=latency_ms, root=root, now=checked_at)
+        completed_cleanly = True
+    finally:
+        pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
     cache = load_health_cache(root=root, now=checked_at)
     return {host: cache.get(host, result) for host, result in results.items()}
 

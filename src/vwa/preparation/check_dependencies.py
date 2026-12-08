@@ -67,13 +67,18 @@ def check(full=False, features=None, *, tool_paths=None):
         return None
 
     checked = 0
-    with ThreadPoolExecutor(max_workers=4 if full else 1) as pool:
+    pool = ThreadPoolExecutor(max_workers=4 if full else 1)
+    completed_cleanly = False
+    try:
         for issue in pool.map(verify, files):
             if issue:
                 missing.append(issue)
             checked += 1
             if full and checked % 4000 == 0:
                 print(f"已校验 {checked}/{len(files)} 个依赖文件。", flush=True)
+        completed_cleanly = True
+    finally:
+        pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
     native_audio = {}
     native_dir = resolve_component_path('components/native-audio') if ROOT == APP_ROOT else ROOT / 'components/native-audio'
     for dll in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'):

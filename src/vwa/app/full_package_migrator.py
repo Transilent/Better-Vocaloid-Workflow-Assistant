@@ -98,6 +98,49 @@ MIGRATED_DIRS = tuple(MIGRATION_RULES['directories'].values())
 _INTERNAL_CONFIG_KEYS = frozenset(MIGRATION_RULES['config']['protected_keys'])
 
 
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    target = Path(path)
+    Path(_native_path(target.parent)).mkdir(parents=True, exist_ok=True)
+    name = None
+    replaced = False
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='wb',
+            dir=_native_path(target.parent),
+            prefix=target.name + '.',
+            suffix='.tmp',
+            delete=False,
+        ) as stream:
+            name = stream.name
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        target_native = _native_path(target)
+        for attempt in range(10):
+            try:
+                os.replace(name, target_native)
+                replaced = True
+                break
+            except OSError as error:
+                if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 9:
+                    raise
+                time.sleep(min(0.35, 0.02 * 2**attempt))
+    finally:
+        if name and not replaced:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+
+
+def _atomic_write_json(path: Path, payload: object, *, compact: bool = False) -> None:
+    if compact:
+        text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    else:
+        text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+    _atomic_write_bytes(Path(path), text.encode('utf-8'))
+
+
 def _native_path(path: Path) -> str:
     value = os.path.abspath(os.fspath(path))
     if os.name != 'nt' or value.startswith('\\\\?\\'):
@@ -286,14 +329,11 @@ def default_target_directory(source_root: Path, target_version: str) -> Path:
 
 def write_handoff(source_root: Path, target_version: str, source: str = 'auto') -> Path:
     path = Path(source_root).resolve() / HANDOFF_REL
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         'schema_version': 1, 'target_version': target_version.removeprefix('v'),
         'source': normalize_source(source), 'requested_at': datetime.now(timezone.utc).isoformat(),
     }
-    tmp = path.with_suffix('.json.tmp')
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    os.replace(_native_path(tmp), _native_path(path))
+    _atomic_write_json(path, payload)
     return path
 
 
@@ -494,10 +534,12 @@ def _download_chunked(
     native_part = _native_path(partial)
 
     def _save_state() -> None:
-        tmp = state_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'bytes': expected_bytes, 'sha256': expected_sha,
-                                   'chunk_size': chunk_size, 'completed': sorted(completed)}), encoding='utf-8')
-        os.replace(_native_path(tmp), _native_path(state_path))
+        _atomic_write_json(
+            state_path,
+            {'bytes': expected_bytes, 'sha256': expected_sha,
+             'chunk_size': chunk_size, 'completed': sorted(completed)},
+            compact=True,
+        )
 
     def _fetch_chunk(c_idx: int, start: int, end: int) -> None:
         nonlocal done_bytes
@@ -1016,7 +1058,7 @@ def migrate_user_data(
                     if not isinstance(existing, dict):
                         raise ValueError('无法读取当前设置。')
                     merged.update(existing)
-                new_cfg_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                _atomic_write_json(new_cfg_path, merged)
                 migrated['config_migrated'] = True
         except (OSError, ValueError):
             if final_root is not None:
@@ -1082,8 +1124,7 @@ def migrate_user_data(
         'source_root': str(old_root), 'source_version': installed_version(old_root),
         'target_root': str(rewrite_root), 'target_version': installed_version(dst_root), 'summary': migrated}
     receipt_path = dst_root / RECEIPT_REL
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    _atomic_write_json(receipt_path, receipt)
     return receipt
 
 
@@ -1227,12 +1268,12 @@ def run_migration(
                 receipt['mode'] = 'in_place_move_deferred'
                 receipt['deferred_swap'] = True
                 receipt['launched'] = bool(auto_launch)
-                (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                _atomic_write_json(staged / RECEIPT_REL, receipt)
                 _spawn_deferred_inplace_swap(old_root, staged, auto_launch)
                 deferred_swap = True
                 return receipt
 
-            (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            _atomic_write_json(staged / RECEIPT_REL, receipt)
             backup_dir = old_root.parent / f'{old_root.name}.old-{os.getpid()}'
             if backup_dir.exists():
                 shutil.rmtree(_native_path(backup_dir), ignore_errors=True)
@@ -1282,7 +1323,7 @@ def run_migration(
             if target.exists() and (not target.is_dir() or any(target.iterdir())):
                 raise FileExistsError('新版目录已有内容；旧版未更改。')
             receipt['startup_verified'] = True
-            (staged / RECEIPT_REL).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            _atomic_write_json(staged / RECEIPT_REL, receipt)
             if target.is_dir():
                 target.rmdir()  # Never remove non-empty or concurrently populated destinations.
             os.rename(_native_path(staged), _native_path(target))

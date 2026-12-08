@@ -42,6 +42,10 @@ class SidecarBusy(BlockingIOError):
     """Another process holds the first byte of the agreed sidecar."""
 
 
+class FutureSchemaError(ValueError):
+    """Raised when an on-disk document uses a newer schema version than supported."""
+
+
 _SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
 
 
@@ -313,23 +317,22 @@ def fingerprint(data) -> str:
     return hashlib.sha256(fast_json_dumps_bytes(data, sort_keys=True)).hexdigest()
 
 
-def atomic_json(path, data) -> None:
-    path = Path(path)
-    Path(native_path(path.parent)).mkdir(parents=True, exist_ok=True)
-    key = str(path.absolute()).casefold()
-    with _ATOMIC_GUARD:
-        lock = _ATOMIC_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _ATOMIC_LOCKS[key] = lock
-    with lock:
-        _write_json(path, data)
+def _replace_with_retry(source, target) -> None:
+    target_native = native_path(target)
+    source_native = native_path(source)
+    for attempt in range(10):
+        try:
+            os.replace(source_native, target_native)
+            return
+        except OSError as error:
+            if os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 9:
+                raise
+            time.sleep(min(0.35, 0.02 * 2**attempt))
 
 
-def _write_json(path, data) -> None:
+def _write_temp_and_replace(path: Path, payload: bytes, *, before_replace=None) -> None:
     name = None
     replaced = False
-    payload = fast_json_dumps_bytes(data, indent=True)
     try:
         with tempfile.NamedTemporaryFile(
             mode="wb",
@@ -342,22 +345,115 @@ def _write_json(path, data) -> None:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        target = native_path(path)
-        for attempt in range(10):
-            try:
-                os.replace(name, target)
-                replaced = True
-                break
-            except OSError as error:
-                if os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 9:
-                    raise
-                time.sleep(min(0.35, 0.02 * 2**attempt))
+        if before_replace is not None:
+            before_replace()
+        _replace_with_retry(name, path)
+        replaced = True
     finally:
         if name and not replaced:
             try:
                 os.unlink(name)
             except OSError:
                 pass
+
+
+def _rotate_backups(path: Path, backups: int) -> None:
+    if backups <= 0 or not os.path.isfile(native_path(path)):
+        return
+    for index in range(backups, 1, -1):
+        older = path.with_name(f"{path.name}.bak-{index}")
+        newer = path.with_name(f"{path.name}.bak-{index - 1}")
+        if os.path.isfile(native_path(newer)):
+            _replace_with_retry(newer, older)
+    try:
+        with open(native_path(path), "rb") as stream:
+            existing = stream.read()
+    except FileNotFoundError:
+        return
+    _write_temp_and_replace(path.with_name(f"{path.name}.bak-1"), existing)
+
+
+def _atomic_lock(path: Path) -> threading.RLock:
+    key = str(path.absolute()).casefold()
+    with _ATOMIC_GUARD:
+        lock = _ATOMIC_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _ATOMIC_LOCKS[key] = lock
+        return lock
+
+
+def atomic_write_bytes(path, data: bytes | bytearray | memoryview, *, backups: int = 0, before_replace=None) -> None:
+    payload = data if isinstance(data, bytes) else bytes(data)
+    target = Path(path)
+    Path(native_path(target.parent)).mkdir(parents=True, exist_ok=True)
+    with _atomic_lock(target):
+        if int(backups) > 0:
+            _rotate_backups(target, int(backups))
+        _write_temp_and_replace(target, payload, before_replace=before_replace)
+
+
+def atomic_json(path, data, *, backups: int = 0) -> None:
+    payload = fast_json_dumps_bytes(data, indent=True)
+    atomic_write_bytes(path, payload, backups=backups)
+
+
+def _write_json(path, data) -> None:
+    atomic_json(path, data)
+
+
+def preserve_corrupt_file(path) -> Path | None:
+    target = Path(path)
+    if not os.path.isfile(native_path(target)):
+        return None
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    candidate = target.with_name(f"{target.name}.corrupt-{stamp}")
+    if os.path.exists(native_path(candidate)):
+        candidate = target.with_name(f"{target.name}.corrupt-{stamp}-{uuid.uuid4().hex[:6]}")
+    with _atomic_lock(target):
+        if not os.path.isfile(native_path(target)):
+            return None
+        _replace_with_retry(target, candidate)
+        return candidate
+
+
+def read_json_with_recovery(path, *, backups: int = 2, validator=None) -> tuple[dict | None, str]:
+    target = Path(path)
+    candidates: list[tuple[str, Path]] = [("primary", target)]
+    for index in range(1, max(0, int(backups)) + 1):
+        candidates.append((f"bak-{index}", target.with_name(f"{target.name}.bak-{index}")))
+
+    primary_corrupt = False
+    for source, candidate in candidates:
+        if not os.path.isfile(native_path(candidate)):
+            continue
+        try:
+            text = candidate.read_text(encoding="utf-8-sig")
+            parsed = fast_json_loads(text)
+            if validator is None:
+                valid = isinstance(parsed, dict)
+            else:
+                valid = bool(validator(parsed))
+        except FutureSchemaError:
+            if source == "primary":
+                return parsed, "future_schema"
+            continue
+        except (OSError, UnicodeError, ValueError, TypeError):
+            valid = False
+        if not valid:
+            if source == "primary":
+                primary_corrupt = True
+            continue
+        if source != "primary":
+            bak_bytes = candidate.read_bytes()
+            if primary_corrupt and os.path.isfile(native_path(target)):
+                preserve_corrupt_file(target)
+            try:
+                atomic_write_bytes(target, bak_bytes, backups=0)
+            except OSError:
+                pass
+        return parsed, source
+    return (None, "corrupt") if primary_corrupt else (None, "missing")
 
 
 def cleanup_stale_temp_files(directories, max_age_seconds=3600, *, check=None):

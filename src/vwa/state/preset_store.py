@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from vwa.app.common import SidecarBusy, exclusive_sidecar, native_path
-from vwa.app.vwa_io import StatCache
+from vwa.app.vwa_io import StatCache, atomic_write_bytes
 from vwa.tuning.preset_documents import (
     CONTRACTS, PREPARATION_KEYS,
     ID_PATTERN,
@@ -242,15 +242,7 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
             "库索引在写入期间被移除，请刷新后重试。",
         )
 
-    name = None
-    try:
-        descriptor, name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=native_path(parent)
-        )
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
+    def _before_replace():
         _recheck_guard(guard)
         if not _leaf_unchanged(path, leaf_before):
             raise _failure(
@@ -269,8 +261,9 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
                     "library_stale",
                     "库索引在写入期间发生变化，请刷新后重试。",
                 )
-        os.replace(native_path(name), native_path(path))
-        name = None
+
+    try:
+        atomic_write_bytes(path, raw, before_replace=_before_replace)
         _recheck_guard(guard)
         _regular_info(path, code="library_corrupt", label=path.name)
         if _read_bytes(
@@ -288,12 +281,6 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
             "无法原子写入预设库元数据。",
             reason=str(error),
         ) from error
-    finally:
-        if name is not None:
-            try:
-                Path(name).unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _publish_immutable(path: Path, raw: bytes) -> bool:

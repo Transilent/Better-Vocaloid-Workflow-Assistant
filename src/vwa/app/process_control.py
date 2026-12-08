@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import threading
 import time
 
 from vwa.app.common import (
@@ -207,9 +208,17 @@ def _terminate_kernel32():
 
 
 def terminate_tree(process):
-    if os.name != 'nt':
-        if process.poll() is None:
-            process.terminate()
+    if process is None:
+        return
+    if os.name != 'nt' or not hasattr(process, '_handle') or not hasattr(process, 'pid'):
+        try:
+            if process.poll() is None:
+                if hasattr(process, 'terminate'):
+                    process.terminate()
+                elif hasattr(process, 'kill'):
+                    process.kill()
+        except OSError:
+            pass
         return
     # A wrapper may have exited while its children are still running. The
     # retained Popen handle identifies the original process even after exit.
@@ -364,3 +373,70 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
                 else:
                     terminate_tree(process)
                 process.wait(timeout=10)
+
+
+_CLOSING_FLAG = threading.Event()
+_MANAGED_LOCK = threading.Lock()
+_MANAGED_JOB: Win32JobObject | None = None
+_MANAGED_PROCS: list[subprocess.Popen] = []
+
+
+def set_app_closing(closing: bool = True) -> None:
+    """Signal process-wide shutdown so cooperative subprocess waits shorten their grace period."""
+    if closing:
+        _CLOSING_FLAG.set()
+    else:
+        _CLOSING_FLAG.clear()
+
+
+def is_app_closing() -> bool:
+    return _CLOSING_FLAG.is_set()
+
+
+def assign_process_job(process) -> bool:
+    """Attach a child Popen instance to the process-wide Win32 Job Object (KILL_ON_CLOSE)."""
+    global _MANAGED_JOB
+    if process is None:
+        return False
+    with _MANAGED_LOCK:
+        alive: list[subprocess.Popen] = []
+        for item in _MANAGED_PROCS:
+            try:
+                if item.poll() is None:
+                    alive.append(item)
+            except (OSError, ValueError, TypeError):
+                continue
+        _MANAGED_PROCS[:] = alive
+        _MANAGED_PROCS.append(process)
+        if os.name != "nt":
+            return False
+        if _MANAGED_JOB is None or not _MANAGED_JOB.active:
+            _MANAGED_JOB = Win32JobObject(kill_on_close=True)
+        return _MANAGED_JOB.assign(process)
+
+
+def terminate_all_managed_jobs() -> None:
+    """Atomically terminate all child process trees tracked by assign_process_job()."""
+    global _MANAGED_JOB
+    with _MANAGED_LOCK:
+        job, _MANAGED_JOB = _MANAGED_JOB, None
+        procs = list(_MANAGED_PROCS)
+        _MANAGED_PROCS.clear()
+    if job is not None:
+        try:
+            job.terminate(1)
+        finally:
+            job.close()
+    for proc in procs:
+        try:
+            running = proc.poll() is None
+        except (OSError, ValueError, TypeError):
+            running = False
+        if running:
+            try:
+                terminate_tree(proc)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass

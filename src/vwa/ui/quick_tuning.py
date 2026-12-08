@@ -50,6 +50,7 @@ from vwa.tuning.tuning_timeline import (
     verify_input as _verify_input,
 )
 from vwa.tuning import tuning_workflow as workflow
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
 
 
 _REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)
@@ -4761,25 +4762,34 @@ class QuickTuning(QObject):
 
         self._command('preset', '正在处理本机预设库…', work, finish)
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        deadline = monotonic() + max(0.0, float(timeout))
         self._closed = True
         self._pending_load = None
         self.stopReviewAudio()
-        self._review_audio_worker.close()
-        self._review_preview.cleanup()
+        self._review_audio_timer.stop()
+        self._viewport_settle.stop()
+        self._selection_notify.stop()
+        self._editor_retry.stop()
+        self._curve_timer.stop()
         if self._flush_draft():
             self._clear_recovery_marker(self._owned_recovery_marker)
         self._autosave.cancel()
-        self._editor_retry.stop()
         watched = self._editor_watch.files() + self._editor_watch.directories()
         if watched:
             self._editor_watch.removePaths(watched)
-        self._curve_timer.stop()
-        self._curve_worker.close()
+        lanes = [self._review_audio_worker, self._curve_worker]
         if getattr(self, '_reference_worker', None):
-            self._reference_worker.close()
+            lanes.append(self._reference_worker)
         if '_style_board' in self.__dict__:
-            self.__dict__['_style_board'].close()
+            lanes.append(self.__dict__['_style_board'].worker)
+        for lane in lanes:
+            if not lane.is_closed:
+                lane.begin_close()
+        wait_for_lanes(lanes, max(0.0, deadline - monotonic()))
+        self._review_preview.cleanup()
+        if '_style_board' in self.__dict__:
+            self.__dict__['_style_board'].close(timeout=max(0.0, deadline - monotonic()))
 
 
 def _view_brush(brush):

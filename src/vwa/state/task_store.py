@@ -11,21 +11,7 @@ from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_io import rmtree_checked
 from vwa.app.vwa_paths import effective_data_root, is_link_reparse, native_path
 
-INDEX_MAX_ENTRIES = 256
 INDEX_MAX_BYTES = 8 * 1024**2
-
-
-def _bounded_index(entries, rows):
-    """Cache recent metadata only. All tasks remain visible in the returned rows."""
-    selected, used = {}, 128
-    for row in rows:
-        if len(selected)>=INDEX_MAX_ENTRIES: break
-        key=str(row['path']);record=entries[key]
-        text=json.dumps({key:record},ensure_ascii=False,indent=2)
-        cost=len(text.encode('utf-8'))+4*(text.count('\n')+1)+16
-        if used+cost>INDEX_MAX_BYTES: continue
-        selected[key]=record;used+=cost
-    return selected
 
 
 def read_json(path):

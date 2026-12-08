@@ -11,10 +11,10 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 import time
 from typing import Any
 
+from vwa.app.vwa_io import atomic_json
 from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 DRAFT_SCHEMA = 'vwa-draft-recovery/1'
@@ -41,24 +41,9 @@ def chorus_draft_project_path(root: Path = DATA_ROOT) -> Path:
 
 
 def _atomic_write_json(path: Path, document: dict[str, Any]) -> Path:
-    path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=path.parent,
-            prefix=f'.{path.name}-', suffix='.tmp', delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            json.dump(document, stream, ensure_ascii=False, indent=2, allow_nan=False)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        return path
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    resolved = Path(path).resolve()
+    atomic_json(resolved, document)
+    return resolved
 
 
 def save_draft(

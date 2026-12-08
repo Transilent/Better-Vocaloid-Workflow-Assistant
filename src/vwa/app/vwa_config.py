@@ -14,7 +14,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
+from vwa.app.vwa_io import (
+    FutureSchemaError,
+    StatCache,
+    atomic_json,
+    exclusive_sidecar,
+    preserve_corrupt_file,
+    read_json_with_recovery,
+)
 from vwa.app.i18n import normalize_language
 from vwa.state import legacy_reader
 from vwa.app.vwa_paths import DATA_ROOT, ROOT
@@ -146,14 +153,31 @@ def _compat_view(config):
     return result
 
 
+def _clean_obsolete_fields(doc: dict[str, Any]) -> bool:
+    cleaned = False
+    if doc.get('chorus_pitch_engine') == 'signalsmith_8khz':
+        doc.pop('chorus_pitch_engine', None)
+        cleaned = True
+    hw = doc.get('hardware')
+    if isinstance(hw, dict) and hw.get('chorus_pitch_engine') == 'signalsmith_8khz':
+        hw.pop('chorus_pitch_engine', None)
+        cleaned = True
+    return cleaned
+
+
 def save_config_changes(changes, root=None):
     root = Path(os.path.abspath(DATA_ROOT if root is None else root))
     target = root / 'config.json'
     with exclusive_sidecar(root / 'config.json.lock', blocking=True):
-        current, _, prior_version = _cached_config(root)
+        current, warnings, prior_version, _ = _cached_config(root)
+        if type(prior_version) is int and prior_version > CONFIG_SCHEMA_VERSION:
+            raise ValueError('高版本配置文件禁止在当前版本覆盖写入。')
+        if any(w.startswith('config_parse_error:') for w in warnings):
+            preserve_corrupt_file(target)
         stored = _canonical({**_canonical(current), **changes}, override_flat=True)
+        _clean_obsolete_fields(stored)
         _backup_config(target, prior_version)
-        atomic_json(target, stored)
+        atomic_json(target, stored, backups=2)
         _CONFIG_CACHE.invalidate(root)
 
 
@@ -180,8 +204,15 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     if migrated:
         warnings.append("config_root_invalid: reset to defaults")
         raw = {}
+    else:
+        raw_mirror = raw.get('download_source')
+        nested_mirror = raw.get('network_storage', {}).get('preferred_mirror') if isinstance(raw.get('network_storage'), dict) else None
+        if raw_mirror in ('ghfast', 'ghfast.top', 'gh_fast') or nested_mirror in ('ghfast', 'ghfast.top', 'gh_fast'):
+            migrated = True
 
     result = _compat_view(_canonical(raw))
+    if _clean_obsolete_fields(result):
+        migrated = True
 
     raw_ver = result.get("schema_version")
     if type(raw_ver) is not int or raw_ver < CONFIG_SCHEMA_VERSION:
@@ -243,16 +274,29 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
             ))
             result[key] = cleaned
 
-    return _compat_view(_canonical(result, override_flat=True)), warnings, migrated
+    cleaned = _compat_view(_canonical(result, override_flat=True))
+    if _clean_obsolete_fields(cleaned):
+        migrated = True
+    return cleaned, warnings, migrated
 
 
 def _read_config(root):
     cfg_path = root / 'config.json'
     warnings = []
     prior_version = None
-    try:
-        raw = json.loads(cfg_path.read_text(encoding='utf-8-sig'))
-    except FileNotFoundError:
+    validation_state = {'non_dict': False}
+
+    def _validate(parsed: Any) -> bool:
+        if not isinstance(parsed, dict):
+            validation_state['non_dict'] = True
+            return False
+        ver = parsed.get('schema_version')
+        if type(ver) is int and ver > CONFIG_SCHEMA_VERSION:
+            raise FutureSchemaError(f'future config schema_version={ver}')
+        return True
+
+    data, source = read_json_with_recovery(cfg_path, backups=2, validator=_validate)
+    if source == 'missing':
         example = root / 'packaging/config.example.json'
         if not example.is_file():
             example = root / 'config.example.json'
@@ -261,16 +305,24 @@ def _read_config(root):
         if not example.is_file():
             example = ROOT / 'config.example.json'
         raw = legacy_reader.read_object(example)
-    except (OSError, UnicodeError, ValueError) as exc:
-        warnings.append(f'config_parse_error: {type(exc).__name__}')
+    elif source == 'corrupt':
+        if not validation_state['non_dict']:
+            warnings.append('config_parse_error: invalid_or_corrupt')
         raw = None
+    elif source == 'future_schema':
+        prior_version = data.get('schema_version')
+        warnings.append(f'config_future_schema: {prior_version}')
+        raw = data
     else:
+        if source.startswith('bak-'):
+            warnings.append(f'config_recovered_from_{source}')
+        raw = data
         prior_version = raw.get('schema_version', 1) if isinstance(raw, dict) else 1
-        if isinstance(raw, dict) and prior_version != CONFIG_SCHEMA_VERSION:
+        if isinstance(raw, dict) and (type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION):
             raw = legacy_reader.read_config(root, raw)
 
-    clean, val_warnings, _ = validate_and_migrate(raw)
-    return clean, warnings + val_warnings, prior_version
+    clean, val_warnings, migrated = validate_and_migrate(raw)
+    return clean, warnings + val_warnings, prior_version, migrated
 
 
 def _cached_config(root):
@@ -294,17 +346,25 @@ def _backup_config(path, prior_version):
 def load_validated_config(root=DATA_ROOT, *, persist_migration=False) -> tuple[dict[str, Any], list[str]]:
     """Read and validate configuration with optional locked migration."""
     root = Path(os.path.abspath(root))
-    clean, warnings, prior_version = _cached_config(root)
-    if persist_migration and prior_version is not None and (
-            type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION):
+    clean, warnings, prior_version, migrated = _cached_config(root)
+    needs_write = prior_version is not None and (
+        type(prior_version) is not int
+        or prior_version < CONFIG_SCHEMA_VERSION
+        or (prior_version == CONFIG_SCHEMA_VERSION and migrated)
+    )
+    if persist_migration and needs_write:
         target = root / 'config.json'
         try:
             with exclusive_sidecar(root / 'config.json.lock', blocking=True):
-                clean, warnings, prior_version = _cached_config(root)
-                if prior_version is not None and (
-                        type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION):
+                clean, warnings, prior_version, migrated = _cached_config(root)
+                needs_write = prior_version is not None and (
+                    type(prior_version) is not int
+                    or prior_version < CONFIG_SCHEMA_VERSION
+                    or (prior_version == CONFIG_SCHEMA_VERSION and migrated)
+                )
+                if needs_write:
                     _backup_config(target, prior_version)
-                    atomic_json(target, _canonical(clean))
+                    atomic_json(target, _canonical(clean), backups=2)
                     _CONFIG_CACHE.invalidate(root)
         except OSError as exc:
             warnings.append(f'config_migration_persist_failed: {type(exc).__name__}')

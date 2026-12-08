@@ -134,11 +134,7 @@ class QuickUxHub(QObject):
         self._prep_queue = PrepQueueStore(self._root)
         self._was_prep_busy = False
         self._queue_running = False
-        self._reconnect_guard = _audio_rec.DeviceReconnectGuard(max_attempts=1, cooldown_seconds=2.0, backoff_ms=300)
-        self._reconnect_timer = QTimer(self)
-        self._reconnect_timer.setSingleShot(True)
-        self._reconnect_timer.setInterval(self._reconnect_guard.backoff_ms)
-        self._reconnect_timer.timeout.connect(self._execute_mixdown_reconnect)
+        self._selected_audio_device = str(config.get('audio_output_device') or '')
         self._audio_devices_cache: list[dict] | None = None
         if hasattr(self._bridge, 'activityChanged'):
             self._bridge.activityChanged.connect(self._watch_preparation_queue)
@@ -490,22 +486,18 @@ class QuickUxHub(QObject):
         if player is None or state is None:
             return
         if not getattr(player, 'failed', False):
-            if getattr(player, 'ready', False):
-                self._reconnect_guard.reset()
+            if getattr(player, 'ready', False) and hasattr(mixdown, '_reconnect_guard'):
+                mixdown._reconnect_guard.reset()
             return
         msg = str(getattr(state, 'message', '') or '')
-        if not self._reconnect_timer.isActive() and self._reconnect_guard.should_attempt(msg):
-            self._reconnect_guard.mark_attempt()
-            self._reconnect_timer.start()
-
-    def _execute_mixdown_reconnect(self):
-        mixdown = self._panel('mixdown')
-        if mixdown is None or getattr(mixdown, '_closed', False):
-            return
-        replace_fn = getattr(mixdown, '_replace_player', None)
-        if callable(replace_fn):
-            replace_fn()
-            self._bridge.pushToast('音频输出设备已变动，已自动切换并恢复试听', 'info')
+        schedule_fn = getattr(mixdown, 'schedule_device_reconnect', None)
+        if callable(schedule_fn):
+            was_playing = bool(getattr(player, 'play_intent', False))
+            schedule_fn(
+                msg,
+                was_playing=was_playing,
+                on_reconnected=lambda: self._bridge.pushToast('音频输出设备已变动，已自动切换并恢复试听', 'info'),
+            )
 
     @Property('QVariantList', notify=audioDevicesChanged)
     def audioOutputDevices(self):
@@ -530,23 +522,26 @@ class QuickUxHub(QObject):
 
     @Property(str, notify=audioDevicesChanged)
     def selectedAudioOutputDevice(self) -> str:
-        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
-        return str(cfg.get('audio_output_device') or '')
+        return self._selected_audio_device
 
     @Slot()
     def refreshAudioDevices(self):
         self._audio_devices_cache = _audio_rec.list_wasapi_devices(root=self._root)
+        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
+        self._selected_audio_device = str(cfg.get('audio_output_device') or '')
         self.audioDevicesChanged.emit()
 
     @Slot(str)
     def selectAudioOutputDevice(self, device_name: str):
-        from vwa.app.vwa_io import atomic_json
-        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
         clean = str(device_name or '').strip()
-        if str(cfg.get('audio_output_device') or '') == clean:
+        if self._selected_audio_device == clean:
             return
-        cfg['audio_output_device'] = clean
-        atomic_json(self._root / 'config.json', cfg)
+        try:
+            vwa_config.save_config_changes({'audio_output_device': clean}, self._root)
+        except (OSError, ValueError):
+            self._bridge.pushToast(tr('音频输出设备未能保存，请检查设置目录。'), 'warning')
+            return
+        self._selected_audio_device = clean
         self.audioDevicesChanged.emit()
         self._bridge.pushToast(tr('音频输出设备已更新'), 'success')
 

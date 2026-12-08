@@ -624,9 +624,10 @@ def read_log_tail(path, size=16384):
     return data.decode('utf-8', errors='replace').replace('\x00', '')
 
 
-def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, retry_cpu=False):
+def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, retry_cpu=False,
+                cancel_grace_seconds=None, is_closing=None):
     """Run the established pipeline in a child, with cancel/pause flags unique to it."""
-    from vwa.app.process_control import terminate_tree
+    from vwa.app.process_control import assign_process_job, is_app_closing, terminate_tree
 
     job = app_path(job)
     token = uuid4().hex if (stop is not None or pause is not None) else None
@@ -642,11 +643,16 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
     path = Path(native_path(job / 'pipeline.log'))
     requested = False
     pause_sent = False
+    cancel_deadline = None
     last_read = 0.
     try:
         if marker is not None and stop is not None and stop.is_set():
             marker.touch()
             requested = True
+            grace = (float(cancel_grace_seconds) if cancel_grace_seconds is not None
+                     else 1.5 if (bool(is_closing() if callable(is_closing) else is_closing) or is_app_closing())
+                     else 3.0)
+            cancel_deadline = monotonic() + max(0.0, grace)
         elif pause_marker is not None and pause is not None and pause.is_set():
             pause_marker.touch()
             pause_sent = True
@@ -656,6 +662,7 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                 reader.seek(offset)
                 process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env=env,
                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                assign_process_job(process)
                 try:
                     while True:
                         if on_line:
@@ -673,10 +680,23 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                         try:
                             code = process.wait(timeout=.10)
                         except subprocess.TimeoutExpired:
-                            if stop is not None and stop.is_set() and not requested:
-                                marker.touch()
-                                requested = True
-                            if pause is not None and pause.is_set() and not pause_sent:
+                            if stop is not None and stop.is_set():
+                                if not requested and marker is not None:
+                                    marker.touch()
+                                    requested = True
+                                if cancel_deadline is None:
+                                    grace = (float(cancel_grace_seconds) if cancel_grace_seconds is not None
+                                             else 1.5 if (bool(is_closing() if callable(is_closing) else is_closing)
+                                                          or is_app_closing())
+                                             else 3.0)
+                                    cancel_deadline = monotonic() + max(0.0, grace)
+                                if monotonic() >= cancel_deadline:
+                                    terminate_tree(process)
+                                    try:
+                                        return process.wait(timeout=2.0)
+                                    except subprocess.TimeoutExpired:
+                                        return 1
+                            if pause is not None and pause.is_set() and not pause_sent and pause_marker is not None:
                                 pause_marker.touch()
                                 pause_sent = True
                             continue
@@ -687,7 +707,10 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                 finally:
                     if process.poll() is None:
                         terminate_tree(process)
-                        process.wait(timeout=10)
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            pass
     finally:
         if marker is not None:
             marker.unlink(missing_ok=True)

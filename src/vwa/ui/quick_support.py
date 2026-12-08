@@ -1321,9 +1321,9 @@ class QuickSupport(QObject):
         wait_for_lanes(self.findChildren(WorkerLane), timeout)
         self._appearance_writes.wait_closed(max(0, deadline - monotonic()))
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
         self.begin_close()
-        self.wait_closed()
+        self.wait_closed(timeout)
 
     @Slot(int)
     def deferUpdate(self, seconds):

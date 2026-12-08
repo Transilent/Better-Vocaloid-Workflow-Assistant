@@ -338,7 +338,20 @@ class MixGraph:
             # Limiter state from a different location must never leak across seek.
             history = int(math.ceil(self.sample_rate * .1))
             start = max(0, frame - history)
-            self._pre.seek(start, preroll_frames=preroll_frames)
+        prepare_seek = getattr(self._pre, 'prepare_seek', None)
+        apply_seek = getattr(self._pre, 'apply_seek', None)
+        prepared_pre = (
+            prepare_seek(start, preroll_frames=preroll_frames)
+            if callable(prepare_seek) and callable(apply_seek) else None
+        )
+        with self._lock:
+            self._ensure_open()
+            if not 0 <= frame <= self.duration_frames:
+                raise ValueError('seek is outside the song')
+            if prepared_pre is not None:
+                apply_seek(prepared_pre)
+            else:
+                self._pre.seek(start, preroll_frames=preroll_frames)
             self._limiter.reset()
             self._meter = StreamingMeter(self.sample_rate)
             self._reset_limiter_history(start)
@@ -363,8 +376,11 @@ class MixGraph:
         audio_plan, gain = plan
         with self._lock:
             self._ensure_open()
+        self._pre.apply_parameters(audio_plan)
+        need_seek = None
+        with self._lock:
+            self._ensure_open()
             old_duration = self.duration_frames
-            self._pre.apply_parameters(audio_plan)
             self.duration_frames = int(self._pre.duration_frames)
             self.parameter_first_frame = int(self._pre.position_frame)
             if gain != self._requested_gain:
@@ -372,7 +388,9 @@ class MixGraph:
                 self._monitor_changes.append((self.parameter_first_frame, gain))
             if self._finished or (self.duration_frames < old_duration
                                   and self._pre.position_frame >= self.duration_frames):
-                self.seek(min(self.position_frame, self.duration_frames))
+                need_seek = min(self.position_frame, self.duration_frames)
+        if need_seek is not None:
+            self.seek(need_seek)
 
     def set_parameters(self, request):
         self.apply_parameters(self.prepare_parameters(request))

@@ -448,5 +448,5 @@ class QuickHistory(QObject):
                                     lambda stop, _send: clear_projects(jobs, clean_only, stop), finish)
         return True
 
-    def close(self):
-        self._measure_lane.close()
+    def close(self, timeout=2.5):
+        self._measure_lane.close(timeout=timeout)
