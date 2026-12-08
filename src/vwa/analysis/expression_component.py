@@ -9,6 +9,8 @@ import sys
 
 from vwa.app.common import COMPONENTS_ROOT, ROOT, atomic_json, file_hash
 
+LOADER_VERSION = 1  # Bump when expression_component loading/feature extraction behavior changes.
+
 SPEC = {
     'name': 'pyworld-0.3.5-cp312-cp312-win_amd64.whl',
     'url': 'https://files.pythonhosted.org/packages/b6/29/9c9c0dad7575faea3dbc3cbc8b69e0365b35912332068afd79a2b93d822d/pyworld-0.3.5-cp312-cp312-win_amd64.whl',

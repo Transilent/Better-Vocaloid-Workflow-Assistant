@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/app.svg" width="80" alt="VWA 图标"></p>
+<p align="center"><img src="assets/app.png" width="80" alt="VWA 图标"></p>
 
 # VWA 3.0.0（术力口工作流助手）
 

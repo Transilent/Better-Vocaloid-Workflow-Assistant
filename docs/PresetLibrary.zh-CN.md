@@ -55,19 +55,4 @@ UTF-8 JSON，允许 BOM，上限 256 KiB，嵌套深度最多 16。未知字段�
 
 写入使用跨进程侧锁和预期 revision；其他窗口修改后，本窗口旧操作提示冲突，刷新后重新确认。内容先落盘，索引最后原子替换。损坏索引或引用文件明确报错。“恢复上一索引”是显式操作，保留损坏现场，恢复最近一次可用的前一索引；不能保证挽回所有历史或损坏内容。库、导入与导出路径不得经过符号链接或 Windows 重解析点，请使用普通本地目录。
 
-## 命令行
-
-在准备好源码布局的应用目录，使用现有 Python：
-
-```powershell
-python -B preset_cli.py list
-python -B preset_cli.py example mixdown
-python -B preset_cli.py validate .\my.vwa-preset.json
-python -B preset_cli.py import .\my.vwa-preset.json
-python -B preset_cli.py export user.example.clear_vocal 0.1.0 .\shared.vwa-preset.json
-python -B preset_cli.py --root C:\VWA-Presets list
-```
-
-`import --as-copy` 显式附加为独立副本；普通导入保留原始字节和 ID/版本，精确重复幂等，同版本冲突拒绝覆盖。此规则适用于所有类型。
-
-还支持 `schema`、`show`、`copy --name`、`rename --alias`、`favorite on|off`、`delete`、`recover`。输出 JSON，失败返回码 2；界面和 CLI 共用相同格式及事务规则。
+`import --as-copy` 显式附加为独立副本；普通导入保留原始字节和 ID/版本，精确重复幂等，同版本冲突拒绝覆盖。此规则适用于所有类型；桌面界面共用相同格式及事务规则（`preset_documents.py` 与 `preset_library.py`）。

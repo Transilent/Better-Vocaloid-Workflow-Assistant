@@ -295,13 +295,12 @@ def test_ci_workflow_guardrails_intact():
         'contents: read',
         'tools/verify_source_layout.py',
         'tools/ci_hygiene_check.py',
+        'tools/sync_package_manifests.py --check',
+        'tools/verify_packaging_safety.py',
+        'tools/release_gate.py --mode preflight --strict-mirrors',
         'ruff check src tools tests',
         'tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0',
-        'tests/test_source_layout.py',
-        'tests/test_architecture_guards.py',
-        'tests/test_amd_gpu_foundation.py',
-        'tests/test_hotfix_v211_regressions.py',
-        'tests/test_roformer_onnx_experimental.py',
+        'tests/run_tests.py --ci-l0',
     )
     missing = [item for item in required_snippets if item not in text]
     assert not missing, f'Required CI guardrails removed from .github/workflows/ci.yml: {missing}'

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "description": "Explicit allowlist of runtime-matched dynamic i18n keys that are not extracted as a single literal in Python tr() or QML.",
+  "keys": {
+    "试音文件内容与校准预设不匹配：{0}": {
+      "domain": "tuning",
+      "reason": "Concatenated at runtime in src/vwa/tuning/tuning_expression_helpers.py and matched via i18n._patterns."
+    }
+  }
+}

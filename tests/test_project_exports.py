@@ -60,20 +60,25 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert styled_data['tracks'][0]['mainGroup']['notes']==baseline['tracks'][0]['mainGroup']['notes']
     assert all(file_hash(job/'exports'/('voices.'+fmt))==digest for fmt,digest in base_hashes.items())
     assert outputs_intact(job,styled)
-    # Every algorithm dependency must invalidate candidate reuse even when the
-    # verified baseline bytes and user settings remain unchanged.
+    # Explicit version bumps must invalidate candidate reuse even when the
+    # verified baseline bytes and user settings remain unchanged; .py source
+    # file hashes must no longer poison the candidate key.
     from vwa.formats import project_exports
+    from vwa.tuning import style_pitch, style_presets, tuning_plan_core, vocal_expression
     style_path,style_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
     detailed_path,detailed_signature=project_exports._style_target(job,{**styled,'style_detail':{'onset':.625}},
                                                                    {'sha256':base_hashes['svp']})
     assert detailed_path!=style_path and detailed_signature!=style_signature,'Phase controls must invalidate candidate cache'
-    for dependency in ('style_presets.py','style_pitch.py','tuning_expression_helpers.py','vocal_expression.py'):
-        def updated_hash(path):
-            value=file_hash(path)
-            return value+'-updated' if Path(path).name==dependency else value
-        with patch('vwa.formats.project_exports.file_hash',side_effect=updated_hash):
+    for module, attr in (
+        (project_exports, 'STYLE_CANDIDATE_CACHE_VERSION'),
+        (style_presets, 'VERSION'),
+        (style_pitch, 'VERSION'),
+        (tuning_plan_core, 'VERSION'),
+        (vocal_expression, 'ALGORITHM_VERSION'),
+    ):
+        with patch.object(module, attr, getattr(module, attr) + 1):
             updated_path,updated_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
-            assert updated_signature!=style_signature and updated_path!=style_path,dependency
+            assert updated_signature!=style_signature and updated_path!=style_path,f'{module.__name__}.{attr}'
     style_bytes=candidate.read_bytes()
     with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
         export_job(job,styled)

@@ -629,6 +629,9 @@ def selected_track(data,index):
     return tracks[index]
 
 
+RETAINED_CACHE_SCHEMA_VERSION = 2  # Bump when retained-expression compatibility or extraction changes.
+
+
 def retained_signature(job, request):
     spec = request['retained_expression']
     job = Path(job).resolve()
@@ -638,7 +641,7 @@ def retained_signature(job, request):
         path = (job / row['file']).resolve()
         if not path.is_relative_to(job) or file_hash(path) != row['sha256']:
             raise ValueError('待保留的参数工程缺失或已改变，已停止导出。')
-    return {'spec': spec, 'adapter': file_hash(Path(__file__))}
+    return {'spec': spec, 'adapter': RETAINED_CACHE_SCHEMA_VERSION}
 
 
 def retain_parameters(target, source, *, track_index=0, source_track_index=0,

@@ -375,13 +375,14 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
     with patch('vwa.tuning.vocal_timbre.feature_frames',return_value=(frames,metadata)), patch('vwa.tuning.vocal_expression.automation',return_value={'mode':'linear','points':[]}):
         raises(ValueError,apply_svp,path,[{'voice':'lead','path':folder/'not-read.wav'}],.6,dynamics=False,timbre=PARAMETERS)
     assert path.read_bytes()==original
-    # A mapping-only edit can reuse expensive WORLD features. An extraction or
-    # analyzer-loader change must invalidate them, even if the audio is the same.
+    # A mapping-only edit can reuse expensive WORLD features. An explicit extraction
+    # or analyzer-loader version bump must invalidate them, while .py source edits must not.
     source=(APP/'src/vwa/tuning/vocal_timbre.py').read_text(encoding='utf-8-sig')
     extractor_identity=_feature_code_signature(source)
     assert _feature_code_signature(source.replace('ALGORITHM_VERSION = 8','ALGORITHM_VERSION = 999'))==extractor_identity
-    assert _feature_code_signature(source.replace('centered_tilt / 12','centered_tilt / 13'))==extractor_identity
-    assert _feature_code_signature(source.replace('f0_floor=65','f0_floor=60'))!=extractor_identity
+    assert _feature_code_signature(source.replace('f0_floor=65','f0_floor=60'))==extractor_identity
+    with patch('vwa.tuning.vocal_timbre.FEATURE_EXTRACTION_VERSION', 999):
+        assert _feature_code_signature()!=extractor_identity
     # Cached WORLD features can be remapped at another strength or with other
     # controls. Changed input/notes and corruption must trigger analysis again.
     reference = folder/'cache-source.wav'; reference.write_bytes(b'original reference fixture')
@@ -417,9 +418,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
         with patch('vwa.tuning.vocal_timbre._feature_code_signature',return_value='changed extractor'):
             assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
-        def changed_loader(path):
-            return 'changed analyzer loader' if Path(path).name=='expression_component.py' else hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        with patch('vwa.app.common.file_hash',side_effect=changed_loader):
+        with patch('vwa.analysis.expression_component.LOADER_VERSION', 999):
             assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         assert not analyze(reference,note_data,.6,PARAMETERS,cache=cache)['cache_hit']
         reference.write_bytes(b'changed reference fixture')

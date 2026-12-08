@@ -534,6 +534,23 @@ def inference_model_path(backend, value):
     return adjacent if adjacent.exists() else resolve_component_path(Path('dependencies/vocal2midi') / path)
 
 
+MIDI_SIGNATURE_SCHEMA_VERSION = 9  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
+MIDI_WORKER_VERSION = 1  # Bump when midi_bridge / v2m_runtime / music_timing worker behavior changes.
+MIDI_PITCH_ADAPTER_VERSION = 4  # Keep aligned with pitch_accuracy.ALGORITHM_VERSION / vocal_analyzer.FORMAT_VERSION.
+MIDI_TRANSCRIPTION_ADAPTER_VERSION = 13  # Keep aligned with transcription_quality.ALGORITHM_VERSION.
+MIDI_PARTITION_ADAPTER_VERSION = 3  # Keep aligned with vocal_partition.ALGORITHM_VERSION.
+
+
+def _backend_version_token(backend):
+    version_path = backend / 'backend-version.json'
+    if not version_path.is_file():
+        return None
+    try:
+        return json.loads(version_path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return file_hash(version_path)
+
+
 def inference_inputs(job, request, voice):
     import configparser
     tools = resolve_tools(request['tools'])
@@ -574,8 +591,7 @@ def inference_inputs(job, request, voice):
     for key, default in models.items():
         identities[key] = model_identity(inference_model_path(backend, settings.get(key, default)))
     identities.update({key: model_identity(path) for key, path in alignment_models.items()})
-    code = [(str(p.relative_to(backend)), file_hash(p))
-            for directory in ('application', 'inference') for p in sorted((backend / directory).rglob('*.py'))]
+    code = _backend_version_token(backend)
     cross_voice = {}
     if voice == 'backing' and analyze_pitch and (backend / 'backend-version.json').is_file():
         peer = Path(job) / 'midi/lead/lead.pitch.npz'
@@ -583,12 +599,12 @@ def inference_inputs(job, request, voice):
         cross_voice = {'lead_signature': fingerprint(inference_inputs(job, request, 'lead')),
                        'lead_pitch': file_hash(peer) if peer.is_file() else None,
                        'partition_report': file_hash(partition) if partition.is_file() else None,
-                       'adapter': file_hash(ROOT / 'src/vwa/tuning/vocal_partition.py')}
-    return {'schema': 8, 'audio': file_hash(Path(job) / 'audio' / (voice + '.wav')),
+                       'adapter': MIDI_PARTITION_ADAPTER_VERSION}
+    return {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'audio': file_hash(Path(job) / 'audio' / (voice + '.wav')),
             **({'cross_voice': cross_voice} if cross_voice else {}),
-            'worker_code': {Path(name).name: file_hash(ROOT / name) for name in ('src/vwa/formats/midi_bridge.py', 'src/vwa/app/v2m_runtime.py', 'src/vwa/formats/music_timing.py')},
-            **({'pitch_adapter': [file_hash(ROOT / 'src/vwa/analysis' / name) for name in ('pitch_accuracy.py', 'vocal_analyzer.py')]} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
-            **({'transcription_adapter': file_hash(ROOT / 'src/vwa/analysis/transcription_quality.py')}
+            'worker_code': {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'worker_version': MIDI_WORKER_VERSION},
+            **({'pitch_adapter': MIDI_PITCH_ADAPTER_VERSION} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
+            **({'transcription_adapter': MIDI_TRANSCRIPTION_ADAPTER_VERSION}
                if (backend / 'backend-version.json').is_file() else {}),
             'voice': voice, 'language': language, 'recognize_lyrics': recognize,
             'lyrics': request.get('backing_lyrics', '') if voice == 'backing' else request.get('lyrics', ''),

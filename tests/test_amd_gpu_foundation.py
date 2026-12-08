@@ -31,6 +31,8 @@ from vwa.app import vwa_io
 
 
 def _has_qt6() -> bool:
+    if os.environ.get('BVWA_TEST_CI_L0') == '1':
+        return False
     for qt_root in (
         os.environ.get('VWA_TEST_QT6_ROOT', ''),
         str(APP / 'runtime/qt6'),

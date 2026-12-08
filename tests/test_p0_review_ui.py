@@ -316,7 +316,8 @@ class ReviewWorkspaceTests(unittest.TestCase):
             self.wait_for(lambda: not tuning.worker.kind)
             self.assertFalse(tuning.reviewPanelOpen)
 
-            protected = fixture(job / 'protected.svp', 'svp', protected=True)
+            # Interactive mode (allow_curve_edits=True) unlocks SVP phonemes; use VPR isProtected to verify protection.
+            protected = fixture(job / 'protected.vpr', 'vpr', protected=True)
             write_json(job / 'midi/report.json', {'review_items': [finding(
                 'protected', 'ghost_note', 0, .5, 72, {'type': 'delete_note', 'high_confidence': True})]})
             tuning.load_song_project(protected, job)

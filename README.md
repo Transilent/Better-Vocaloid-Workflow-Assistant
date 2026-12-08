@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/app.svg" width="84" alt="VWA icon">
+  <img src="assets/app.png" width="84" alt="VWA icon">
 </p>
 
 <h1 align="center">VWA · Vocaloid Workflow Assistant</h1>

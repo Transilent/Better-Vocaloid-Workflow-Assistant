@@ -40,7 +40,7 @@ jobs:
 
       - name: Install lint and L0 test dependencies
         shell: pwsh
-        run: python -m pip install --upgrade ruff numpy mido pyyaml
+        run: python -m pip install --upgrade ruff numpy mido pyyaml scipy soundfile soxr
 
       - name: Prepare generated source tree
         shell: pwsh
@@ -70,42 +70,18 @@ jobs:
         shell: pwsh
         run: python tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0
 
-      - name: Run pure-Python L0 tests and architecture guards
+      - name: Verify packaging manifests, safety, and release preflight gate
+        shell: pwsh
+        run: |
+          python -B tools/sync_package_manifests.py --check
+          python -B tools/verify_packaging_safety.py
+          python -B tools/release_gate.py --mode preflight --strict-mirrors
+
+      - name: Run auto-discovered pure-Python L0 tests and architecture guards
         shell: pwsh
         run: |
           $env:PYTHONPATH = "$((Resolve-Path src).Path);$((Resolve-Path .).Path)"
-          $tests = @(
-            'tests/test_source_layout.py',
-            'tests/test_packaging_safety.py',
-            'tests/test_architecture_guards.py',
-            'tests/test_governance_guards.py',
-            'tests/test_i18n.py',
-            'tests/test_download_sources.py',
-            'tests/test_operation_diagnostics.py',
-            'tests/test_project_convert.py',
-            'tests/test_musicxml_fidelity.py',
-            'tests/test_ustx_fidelity.py',
-            'tests/test_ccs_fidelity.py',
-            'tests/test_xstudio_fidelity.py',
-            'tests/test_project_state.py',
-            'tests/test_style_patch_state.py',
-            'tests/test_format_matrix_and_pitch.py',
-            'tests/test_updater_and_infra_upgrade.py',
-            'tests/test_update_channels.py',
-            'tests/test_tier1_infra.py',
-            'tests/test_tier2_infra.py',
-            'tests/test_tier3_ux.py',
-            'tests/test_amd_gpu_foundation.py',
-            'tests/test_hotfix_v211_regressions.py',
-            'tests/test_roformer_onnx_experimental.py'
-          )
-          foreach ($t in $tests) {
-            Write-Host "=== Running $t ==="
-            python -B -u $t
-            if ($LASTEXITCODE -ne 0) {
-              throw "L0 test failed: $t (exit $LASTEXITCODE)"
-            }
-          }
+          python -B -u tests/run_tests.py --ci-l0 --jobs 4
 
   native-cmake-smoke:
     name: Native C/C++ CMake Build & CTest

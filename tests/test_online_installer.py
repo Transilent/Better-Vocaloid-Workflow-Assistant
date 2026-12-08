@@ -106,6 +106,7 @@ public static class RouteHarness
         internal static readonly string Pinned = Mirror + new string('a', 40) + "/beta/";
         internal const string Cdn = "https://public_cdn.oss.aliyuncs.com/path/a%2525b/?signature=fixture";
         internal string Redirect = Cdn;
+        internal string BetaVersion = "4.0.0-beta.4";
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -115,7 +116,7 @@ public static class RouteHarness
             if (url.EndsWith("/resolve/master/channels/channels.json"))
             {
                 response.Content = new StringContent("{\"schema\":1,\"channels\":{\"stable\":{\"version\":\"9.0.0\"}," +
-                    "\"beta\":{\"version\":\"4.0.0-beta.3\",\"mirror_bases\":[{\"id\":\"modelscope\",\"base_url\":\"" +
+                    "\"beta\":{\"version\":\"" + BetaVersion + "\",\"mirror_bases\":[{\"id\":\"modelscope\",\"base_url\":\"" +
                     Pinned + "\"}]}}}");
             }
             else if (url == Pinned + "release-assets.json")
@@ -125,7 +126,7 @@ public static class RouteHarness
             }
             else if (url == Cdn)
             {
-                response.Content = new StringContent("{\"version\":\"4.0.0-beta.3\",\"portable_variants\":{\"core\":{" +
+                response.Content = new StringContent("{\"version\":\"" + BetaVersion + "\",\"portable_variants\":{\"core\":{" +
                     "\"archive\":{\"name\":\"VWA-Windows-x64-Core.zip\",\"bytes\":1,\"sha256\":\"" +
                     new string('f', 64) + "\"}}}}");
             }
@@ -150,11 +151,15 @@ public static class RouteHarness
         {
             if (args[1] == "discover")
             {
-                var handler = new DiscoveryFixture();
+                var rulesType = asm.GetType("VwaMigration.MigrationRules");
+                var targetField = rulesType.GetField("TargetVersion", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                string targetVer = targetField == null ? "4.0.0-beta.4" : (string)targetField.GetValue(null);
+                string expectedBeta = targetVer.Contains("-") ? targetVer : "4.0.0-beta.4";
+                var handler = new DiscoveryFixture { BetaVersion = expectedBeta };
                 using (var client = new HttpClient(handler))
                 {
                     var task = (Task)Method(catalog, "FetchReleaseAsync").Invoke(null,
-                        new object[] { client, "", "modelscope", null, CancellationToken.None });
+                        new object[] { client, targetVer.Contains("-") ? "" : expectedBeta, "modelscope", null, CancellationToken.None });
                     task.GetAwaiter().GetResult();
                     object result = task.GetType().GetProperty("Result").GetValue(task);
                     object plan = result.GetType().GetField("CorePlan").GetValue(result);
@@ -162,7 +167,8 @@ public static class RouteHarness
                     var method = catalog.GetMethod("CandidateUrls", new[] { partType, typeof(string), typeof(bool) });
                     Console.WriteLine(json.Serialize(new { requests = handler.Requests,
                         urls = method.Invoke(null, new object[] { part, "modelscope", false }),
-                        version = result.GetType().GetField("Version").GetValue(result) }));
+                        version = result.GetType().GetField("Version").GetValue(result),
+                        expected_beta = expectedBeta }));
                 }
                 return 0;
             }
@@ -554,7 +560,7 @@ class OnlineInstallerTests(unittest.TestCase):
         result = self.run_harness('discover')
         self.assertEqual(result.returncode, 0, result.stderr)
         outcome = json.loads(result.stdout)
-        self.assertEqual(outcome['version'], '4.0.0-beta.3')
+        self.assertEqual(outcome['version'], outcome['expected_beta'])
         discovery, manifest, cdn = outcome['requests']
         self.assertIn('/resolve/master/channels/channels.json', discovery)
         self.assertIn('/resolve/' + 'a' * 40 + '/beta/release-assets.json', manifest)

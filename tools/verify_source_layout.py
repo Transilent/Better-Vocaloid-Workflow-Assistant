@@ -1,6 +1,7 @@
-"""Verify the canonical application source tree and its portable mapping."""
+"""Verify the canonical application source tree, its portable mapping, and i18n completeness."""
 import json
 from pathlib import Path
+import sys
 
 
 _LEGACY_ROOT_METADATA = (
@@ -58,5 +59,27 @@ def verify(root):
     return len(discovered)
 
 
+def verify_i18n(root):
+    root = Path(root).resolve()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from tools import extract_i18n
+
+    report = extract_i18n.audit_i18n(root)
+    if report['catalog_errors']:
+        raise ValueError('i18n catalog errors: ' + '; '.join(report['catalog_errors'][:5]))
+    missing_en = report['missing_counts']['en']
+    missing_ja = report['missing_counts']['ja']
+    if missing_en > 0 or missing_ja > 0:
+        raise ValueError(f'Missing i18n keys: en={missing_en}, ja={missing_ja}')
+    return report
+
+
 if __name__ == '__main__':
-    print('Verified canonical source layout:', verify(Path(__file__).resolve().parents[1]))
+    repo_root = Path(__file__).resolve().parents[1]
+    count = verify(repo_root)
+    i18n_report = verify_i18n(repo_root)
+    print(
+        f"Verified canonical source layout: {count} | "
+        f"i18n(en={i18n_report['catalog_counts']['en']}, ja={i18n_report['catalog_counts']['ja']}, missing=0)"
+    )

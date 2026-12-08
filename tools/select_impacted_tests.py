@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import ast
 from collections import defaultdict, deque
+import importlib.util
 import json
 from pathlib import Path
-import re
 import sys
 
 
@@ -17,8 +17,11 @@ def _imports_of(path: Path) -> set[str]:
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            found.update(alias.name.rsplit('.', 1)[-1] for alias in node.names
-                         if alias.name.startswith('vwa.'))
+            for alias in node.names:
+                if alias.name.startswith('vwa.'):
+                    found.add(alias.name.rsplit('.', 1)[-1])
+                elif alias.name.startswith('tools.'):
+                    found.add('tools.' + alias.name.split('.', 2)[1])
         elif isinstance(node, ast.ImportFrom) and node.module:
             parts = node.module.split('.')
             if parts[0] == 'vwa':
@@ -26,17 +29,48 @@ def _imports_of(path: Path) -> set[str]:
                     found.update(alias.name for alias in node.names)
                 else:
                     found.add(parts[-1])
+            elif parts[0] == 'tools':
+                if len(parts) == 1:
+                    found.update('tools.' + alias.name for alias in node.names)
+                else:
+                    found.add('tools.' + parts[1])
         elif isinstance(node, ast.Call) and node.args:
             name = getattr(node.func, 'attr', getattr(node.func, 'id', ''))
             target = node.args[0]
-            if name in ('import_module', '__import__') and isinstance(target, ast.Constant) and isinstance(target.value, str) and target.value.startswith('vwa.'):
-                found.add(target.value.rsplit('.', 1)[-1])
+            if name in ('import_module', '__import__') and isinstance(target, ast.Constant) and isinstance(target.value, str):
+                if target.value.startswith('vwa.'):
+                    found.add(target.value.rsplit('.', 1)[-1])
+                elif target.value.startswith('tools.'):
+                    found.add('tools.' + target.value.split('.', 2)[1])
     return found
 
 
 def registered_tests(repo: Path) -> list[str]:
-    text = (repo / 'tests/run_tests.py').read_text(encoding='utf-8')
-    return sorted(set(re.findall(r"'(test_[A-Za-z0-9_]+\.py)'", text)))
+    """Source candidate tests directly from tests/run_tests.py auto-discovery."""
+    repo = Path(repo).resolve()
+    runner_path = repo / 'tests/run_tests.py'
+    if runner_path.is_file():
+        spec = importlib.util.spec_from_file_location('_vwa_run_tests_discovery', runner_path)
+        if spec is not None and spec.loader is not None:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            discover = getattr(mod, 'discover_tests', None)
+            if callable(discover):
+                return list(discover(repo / 'tests'))
+    return sorted(p.name for p in (repo / 'tests').glob('test_*.py') if p.is_file())
+
+
+_TOOL_TEST_MAP: dict[str, tuple[str, ...]] = {
+    'tools/release_gate.py': ('test_stage3_catalog_and_release_gate.py', 'test_tier2_infra.py'),
+    'tools/sync_package_manifests.py': ('test_source_layout.py', 'test_stage3_catalog_and_release_gate.py', 'test_packaging_safety.py'),
+    'tools/verify_source_layout.py': ('test_source_layout.py', 'test_stage3_catalog_and_release_gate.py'),
+    'tools/verify_qml_bindings.py': ('test_governance_guards.py', 'test_stage3_catalog_and_release_gate.py'),
+    'tools/verify_invariants.py': ('test_governance_guards.py',),
+    'tools/verify_packaging_safety.py': ('test_packaging_safety.py', 'test_portable_variants.py'),
+    'tools/extract_i18n.py': ('test_i18n.py', 'test_tier1_infra.py'),
+    'tools/ci_hygiene_check.py': ('test_architecture_guards.py',),
+    'tools/select_impacted_tests.py': ('test_source_layout.py',),
+}
 
 
 def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
@@ -45,19 +79,27 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
     files = [repo / 'src/launch.py', *(repo / 'src/vwa').rglob('*.py')]
     files = [path for path in files if path.is_file() and path.stem != '__init__']
     src_modules = {path.stem for path in files}
+    tool_files = [path for path in (repo / 'tools').glob('*.py') if path.is_file() and path.stem != '__init__']
+    tool_modules = {'tools.' + path.stem for path in tool_files}
+    all_modules = src_modules | tool_modules
 
     rev_graph: dict[str, set[str]] = defaultdict(set)
     for py in files:
         for imp in _imports_of(py):
             if imp in src_modules and imp != py.stem:
                 rev_graph[imp].add(py.stem)
+    for py in tool_files:
+        mod_id = 'tools.' + py.stem
+        for imp in _imports_of(py):
+            if imp in all_modules and imp != mod_id:
+                rev_graph[imp].add(mod_id)
 
-    # Test -> imported src modules
+    # Test -> imported src/tool modules
     test_imports: dict[str, set[str]] = {}
     for name in known:
         p = repo / 'tests' / name
         if p.is_file():
-            test_imports[name] = _imports_of(p) & src_modules
+            test_imports[name] = _imports_of(p) & all_modules
 
     seed_modules: set[str] = set()
     direct_tests: set[str] = set()
@@ -67,6 +109,8 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
             continue
         if rel.startswith('tests/') and Path(rel).name in known:
             direct_tests.add(Path(rel).name)
+        elif rel in ('tests/run_tests.py', 'tests/isolation.py', 'tests/runner_contract.py', 'tests/conftest.py'):
+            direct_tests.update(('test_runner_contract.py', 'test_test_isolation.py'))
         elif rel.startswith('src/') and rel.endswith('.py'):
             seed_modules.add(Path(rel).stem)
         elif rel.startswith('src/quick_ui/') and rel.endswith('.qml'):
@@ -83,12 +127,36 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
                 direct_tests.add('test_workspace_routes.py')
         elif rel.startswith('assets/i18n/'):
             direct_tests.add('test_i18n.py')
-        elif rel.startswith('packaging/') or rel.startswith('tools/Prepare-Source'):
-            direct_tests.add('test_source_layout.py')
+        elif rel.startswith('packaging/'):
+            direct_tests.update((
+                'test_source_layout.py',
+                'test_packaging_safety.py',
+                'test_portable_variants.py',
+                'test_stage3_catalog_and_release_gate.py',
+            ))
+            if rel.endswith('migration-rules.json'):
+                direct_tests.add('test_migration_rules.py')
+        elif rel.startswith('tools/'):
+            if rel in _TOOL_TEST_MAP:
+                direct_tests.update(_TOOL_TEST_MAP[rel])
+            if rel.endswith('.py'):
+                tool_mod = 'tools.' + Path(rel).stem
+                if tool_mod in tool_modules:
+                    seed_modules.add(tool_mod)
+                else:
+                    direct_tests.add('test_source_layout.py')
+                if Path(rel).name.startswith(('build_', 'update_', 'generate_')):
+                    direct_tests.update(('test_packaging_safety.py', 'test_portable_variants.py', 'test_updates.py'))
+                elif 'modelscope' in rel:
+                    direct_tests.update(('test_modelscope_components.py', 'test_modelscope_maintainer.py'))
+            elif rel.startswith('tools/Prepare-Source'):
+                direct_tests.add('test_source_layout.py')
+        elif rel.startswith('.github/workflows/'):
+            direct_tests.add('test_architecture_guards.py')
         elif rel.startswith('src/native/vwa_chorus_pitch'):
             seed_modules.add('chorus_pitch_dsp')
 
-    # Transitive closure over src modules (bounded depth=2, stopping fan-out
+    # Transitive closure over src/tool modules (bounded depth=2, stopping fan-out
     # through app-wide hub modules unless the hub itself was directly edited).
     hub_modules = {'common', 'quick_bridge', 'quick_app', 'workspace_controller', 'i18n', 'storage'}
     affected = set(seed_modules)

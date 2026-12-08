@@ -74,6 +74,7 @@ def check_json_and_yaml() -> list[str]:
         'packaging/*.json',
         'components/*.json',
         'assets/i18n/*.json',
+        'assets/i18n/*/*.json',
         'dependencies/manifest.json',
     ):
         json_targets.extend(sorted(ROOT.glob(pattern)))

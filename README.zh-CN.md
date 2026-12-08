@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/app.svg" width="84" alt="VWA 图标">
+  <img src="assets/app.png" width="84" alt="VWA 图标">
 </p>
 
 <h1 align="center">VWA · 术力口工作流助手</h1>

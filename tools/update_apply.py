@@ -93,7 +93,7 @@ _PACKAGED_PY_RE = re.compile(
     r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'
     r'(?:__init__|[a-z][a-z0-9_]*)\.py))$')
 _ASSET_TOP_RE = re.compile(r'^assets/[A-Za-z0-9_.-]+\.(?:svg|ico|png)$')
-_ASSET_I18N_RE = re.compile(r'^assets/i18n/[A-Za-z0-9_.-]+\.json$')
+_ASSET_I18N_RE = re.compile(r'^assets/i18n/(?:[a-z]{2}(?:-[A-Z]{2})?/)?[A-Za-z0-9_.-]+\.json$')
 _REPLACE_RETRY_WINERRORS = frozenset({5, 32, 33})
 QUICK_PROGRAM_REQUIRED = frozenset({
     'src/launch.py', 'src/vwa/__init__.py', 'src/vwa/app/launch.py',

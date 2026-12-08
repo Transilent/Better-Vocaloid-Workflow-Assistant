@@ -28,8 +28,6 @@ import tempfile
 import threading
 import uuid
 
-from vwa import APP_ROOT as ROOT
-
 from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
 from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch,selected_indices
 from vwa.tuning.tuning_clock import ProjectClock
@@ -59,13 +57,8 @@ from vwa.tuning.tuning_execution import (EDITOR_OPTION_KEYS, check_targets, norm
 
 SCHEMA=1
 COMMIT_SCHEMA=1
+TUNING_CACHE_SCHEMA_VERSION = 2  # Bump when tuning runtime cache/receipt semantics change.
 _LOCKS={};_LOCK_GUARD=threading.Lock()
-CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
- 'src/vwa/analysis/vocal_analyzer.py','src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
- 'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
- 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/style_patch.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
- 'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
- 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_adapter.py','src/vwa/formats/vocaloid_pitch.py')
 
 
 def _read(path):
@@ -555,25 +548,41 @@ def _check_source(root,spec):
 
 
 def _dependencies(options,format):
-    contributors=CONTRIBUTORS+('src/vwa/formats/acep_adapter.py',) if format in ('acep','ufdata') else CONTRIBUTORS
-    if format=='vsqx':
-        contributors+=('src/vwa/formats/vsqx_adapter.py',)
-    if format=='vprx':
-        contributors+=('src/vwa/formats/vprx_adapter.py',)
+    from vwa.analysis.expression_component import LOADER_VERSION, SPEC
+    from vwa.analysis.pitch_accuracy import ALGORITHM_VERSION as pitch_algorithm_version
+    from vwa.analysis.vocal_analyzer import FORMAT_VERSION as analyzer_format_version
+    from vwa.tuning.style_pitch import VERSION as style_pitch_version
+    from vwa.tuning.style_presets import VERSION as style_presets_version
+    from vwa.tuning.tuning_expression_helpers import RETAINED_CACHE_SCHEMA_VERSION
+    from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+    from vwa.tuning.vocal_expression import ALGORITHM_VERSION as expression_algorithm_version
+    from vwa.tuning.vocal_timbre import ALGORITHM_VERSION as timbre_algorithm_version, FEATURE_EXTRACTION_VERSION
+
+    versions = [
+        ('schema', TUNING_CACHE_SCHEMA_VERSION),
+        ('format', format),
+        ('tuning_plan', tuning_plan_version),
+        ('style_presets', style_presets_version),
+        ('style_pitch', style_pitch_version),
+        ('vocal_expression', expression_algorithm_version),
+        ('vocal_timbre', timbre_algorithm_version),
+        ('vocal_timbre_extractor', FEATURE_EXTRACTION_VERSION),
+        ('vocal_analyzer', analyzer_format_version),
+        ('expression_loader', LOADER_VERSION),
+        ('expression_wheel', SPEC['sha256']),
+        ('retained_schema', RETAINED_CACHE_SCHEMA_VERSION),
+    ]
     if EDITOR_OPTION_KEYS.intersection(options):
-        contributors+=('src/vwa/tuning/tuning_score_edits.py','src/vwa/formats/project_io.py','src/vwa/app/vwa_io.py')
-        if format in ('vpr','vprx','vsqx'):
+        versions.append(('score_edits', TUNING_CACHE_SCHEMA_VERSION))
+        if format in ('vpr', 'vprx', 'vsqx'):
             from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
-            contributors+=('src/vwa/formats/vocaloid_english.py', 'src/vwa/preparation/preparation_languages.py')
             if (dict_path := resolve_dictionary_path()) is not None:
-                contributors+=((DICTIONARY_PATH.as_posix(), dict_path),)
+                versions.append((DICTIONARY_PATH.as_posix(), dict_path))
     if options.get('pitch_strokes') or (format in STYLE_ADAPTERS and options['expression_mode'] == 'reference'):
-        contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
+        versions.append(('pitch_layer', TUNING_CACHE_SCHEMA_VERSION))
     if options.get('note_edits'):
-        contributors+=('src/vwa/analysis/pitch_accuracy.py',)
-        if format == 'svp':
-            contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
-    return _execution_dependencies(options,contributors,ROOT)
+        versions.append(('pitch_accuracy', pitch_algorithm_version))
+    return _execution_dependencies(options, versions)
 
 
 def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha256=None,
@@ -584,8 +593,10 @@ def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha25
         result['prepared_reference_base'] = {'sha256': base[1], 'controls': [
             [index, list(names)] for index, names in sorted(applied.items())]}
     if pitch := _prepared_pitch_inputs(handoff, options):
+        from vwa.analysis.pitch_accuracy import ALGORITHM_VERSION as pitch_algorithm_version
         result['prepared_reference_pitch'] = {'base': handoff['base'][1], 'scores': {}, 'code': {
-            name: file_hash(ROOT / name) for name in ('src/vwa/analysis/pitch_accuracy.py', 'src/vwa/formats/project_io.py')
+            'schema': TUNING_CACHE_SCHEMA_VERSION,
+            'pitch_accuracy': pitch_algorithm_version,
         }}
         for voice, _ in pitch.values():
             folder = handoff['job'] / 'midi' / ('' if voice == 'vocals' else voice)

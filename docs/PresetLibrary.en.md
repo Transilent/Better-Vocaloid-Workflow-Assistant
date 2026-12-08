@@ -54,17 +54,4 @@ Versions retain original bytes and SHA-256. The same ID, version and raw digest 
 
 Writes share a cross-process sidecar lock and expected revision. Stale operations fail; refresh and confirm again. Content is stored before the index is atomically replaced. Broken indexes/documents produce explicit errors. **Recover previous index** preserves damaged evidence and restores the most recent valid predecessor; it does not repair damaged content or recover arbitrary history. Library/import/export paths cannot traverse symbolic links or Windows reparse points. Use an ordinary local directory.
 
-## CLI
-
-Run the existing Python from a prepared application directory:
-
-```powershell
-python -B preset_cli.py list
-python -B preset_cli.py example mixdown
-python -B preset_cli.py validate .\my.vwa-preset.json
-python -B preset_cli.py import .\my.vwa-preset.json
-python -B preset_cli.py export user.example.clear_vocal 0.1.0 .\shared.vwa-preset.json
-python -B preset_cli.py --root C:\VWA-Presets list
-```
-
-Also available: `schema`, `show`, `copy --name`, `rename --alias`, `favorite on|off`, `delete`, `recover`. Results are JSON; errors return exit code 2. GUI and CLI use the same format and transaction rules.
+The built-in preset library UI uses the shared format and transaction rules (`preset_documents.py` and `preset_library.py`).

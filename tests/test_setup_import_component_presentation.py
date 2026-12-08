@@ -133,10 +133,12 @@ class ReviewAndDiagnosticsTests(unittest.TestCase):
                 patch('vwa.ui.quick_bridge._component_result', side_effect=failed) as request:
             self.route('components')
             for _ in range(60):
-                if not bridge.loading:
+                if not bridge._route_refresh_timer.isActive() and not bridge.loading and bridge.state.rows:
                     break
                 QTest.qWait(50)
+            self.assertFalse(bridge._route_refresh_timer.isActive())
             self.assertFalse(bridge.loading)
+            self.assertTrue(bridge.state.rows)
             bridge.selectComponent('roformer')
             bridge.retryComponentFrom('direct')
             for _ in range(60):

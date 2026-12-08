@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as fold
         return release, download
 
     files = {'src/vwa/app/launch.py': b'NEW APP', 'version.json': json.dumps({'version': '9.9.9', **IDENTITY}).encode(),
-             'assets/check.svg': b'<svg/>'}
+             'assets/app.png': b'<png/>'}
     release, download = package(files)
     plan = updater.prepare_update(release, root=root, downloader=download)
     assert (root / 'src/vwa/app/launch.py').read_bytes() == b'OLD APP', 'Downloading must not install or overwrite the running app'

@@ -50,32 +50,72 @@
       "source": "assets/app.png"
     },
     {
-      "file": "assets/app.svg",
-      "source": "assets/app.svg"
+      "file": "assets/i18n/dynamic-allowlist.json",
+      "source": "assets/i18n/dynamic-allowlist.json"
     },
     {
-      "file": "assets/check.svg",
-      "source": "assets/check.svg"
+      "file": "assets/i18n/en/chorus.json",
+      "source": "assets/i18n/en/chorus.json"
     },
     {
-      "file": "assets/chevron-down.svg",
-      "source": "assets/chevron-down.svg"
+      "file": "assets/i18n/en/common.json",
+      "source": "assets/i18n/en/common.json"
     },
     {
-      "file": "assets/headphone-character.png",
-      "source": "assets/headphone-character.png"
+      "file": "assets/i18n/en/delivery.json",
+      "source": "assets/i18n/en/delivery.json"
     },
     {
-      "file": "assets/i18n/additions.json",
-      "source": "assets/i18n/additions.json"
+      "file": "assets/i18n/en/mixdown.json",
+      "source": "assets/i18n/en/mixdown.json"
     },
     {
-      "file": "assets/i18n/en.json",
-      "source": "assets/i18n/en.json"
+      "file": "assets/i18n/en/preparation.json",
+      "source": "assets/i18n/en/preparation.json"
     },
     {
-      "file": "assets/i18n/ja.json",
-      "source": "assets/i18n/ja.json"
+      "file": "assets/i18n/en/settings.json",
+      "source": "assets/i18n/en/settings.json"
+    },
+    {
+      "file": "assets/i18n/en/tuning.json",
+      "source": "assets/i18n/en/tuning.json"
+    },
+    {
+      "file": "assets/i18n/en/updater.json",
+      "source": "assets/i18n/en/updater.json"
+    },
+    {
+      "file": "assets/i18n/ja/chorus.json",
+      "source": "assets/i18n/ja/chorus.json"
+    },
+    {
+      "file": "assets/i18n/ja/common.json",
+      "source": "assets/i18n/ja/common.json"
+    },
+    {
+      "file": "assets/i18n/ja/delivery.json",
+      "source": "assets/i18n/ja/delivery.json"
+    },
+    {
+      "file": "assets/i18n/ja/mixdown.json",
+      "source": "assets/i18n/ja/mixdown.json"
+    },
+    {
+      "file": "assets/i18n/ja/preparation.json",
+      "source": "assets/i18n/ja/preparation.json"
+    },
+    {
+      "file": "assets/i18n/ja/settings.json",
+      "source": "assets/i18n/ja/settings.json"
+    },
+    {
+      "file": "assets/i18n/ja/tuning.json",
+      "source": "assets/i18n/ja/tuning.json"
+    },
+    {
+      "file": "assets/i18n/ja/updater.json",
+      "source": "assets/i18n/ja/updater.json"
     },
     {
       "file": "assets/moonlight-background.png",
@@ -1090,10 +1130,6 @@
       "source": "src/vwa/preparation/roformer_onnx_component.py"
     },
     {
-      "file": "src/vwa/preparation/separate_audio.py",
-      "source": "src/vwa/preparation/separate_audio.py"
-    },
-    {
       "file": "src/vwa/preparation/source_contract.py",
       "source": "src/vwa/preparation/source_contract.py"
     },
@@ -1176,14 +1212,6 @@
     {
       "file": "src/vwa/tuning/curve_follow.py",
       "source": "src/vwa/tuning/curve_follow.py"
-    },
-    {
-      "file": "src/vwa/tuning/gesture_catalog.py",
-      "source": "src/vwa/tuning/gesture_catalog.py"
-    },
-    {
-      "file": "src/vwa/tuning/preset_cli.py",
-      "source": "src/vwa/tuning/preset_cli.py"
     },
     {
       "file": "src/vwa/tuning/preset_documents.py",

@@ -117,9 +117,12 @@ def receipt_binding_matches(receipt,dependencies):
     except (ValueError,TypeError,KeyError):return False
 
 
-def dependencies(options,contributors,root):
+def dependencies(options, contributors, root=None):
+    from collections.abc import Mapping
+    import os
     from vwa.analysis.transcription_quality import load_job_phonemes
 
+    del root
     paths=[Path(row['path']) for row in options['reference_sources']]
     if options['retained_project']:paths.append(Path(options['retained_project']))
     paths.extend(Path(row['project']) for row in options['retained_sources'])
@@ -132,10 +135,19 @@ def dependencies(options,contributors,root):
         for row in spec['tracks'].values():paths.extend((Path(row['baseline']),*(Path(p['audio']) for p in row['probes'])))
     actual={str(p.resolve()):file_hash(p) for p in sorted(set(paths))}
     for path,expected_digest in expected.items():check_render_digest(path,actual[path],expected_digest)
-    code = {
-        (item[0] if isinstance(item, tuple) else Path(item).name): file_hash(item[1] if isinstance(item, tuple) else root / item)
-        for item in contributors
-    }
+    items = contributors.items() if isinstance(contributors, Mapping) else contributors
+    code = {}
+    for item in items:
+        if isinstance(item, tuple) and len(item) == 2:
+            key, value = item
+            if isinstance(value, os.PathLike):
+                if str(value).casefold().endswith('.py'):
+                    raise ValueError(f'Source .py path is not permitted in runtime cache key: {value}')
+                code[key] = file_hash(value)
+            else:
+                code[key] = value
+        else:
+            raise ValueError(f'Source .py path is not permitted in runtime cache key: {item}')
     result = {'files': actual, 'code': code}
     if options['reference_sources']:
         result['reference_phonemes'] = {str(row['track_index']): digest(load_job_phonemes(

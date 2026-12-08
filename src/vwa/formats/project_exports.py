@@ -51,15 +51,25 @@ from vwa.formats.project_io import (
 )
 
 
+STYLE_CANDIDATE_CACHE_VERSION = 4  # Bump when style candidate generation or style/pitch recipe semantics change.
+
+
 def _style_target(job, request, baseline):
-    from vwa.tuning.style_presets import settings,detail_settings
-    from vwa.tuning.style_pitch import enabled
-    preset,strength,scope=settings(request)
-    signature=fingerprint(['style-candidate-v3',baseline['sha256'],preset,strength,scope,enabled(request),detail_settings(request.get('style_detail')),
-        request.get('expression_density','dense'),
-        [file_hash(ROOT / name) for name in
-         ('src/vwa/tuning/tuning_engine.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_pitch.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/vocal_expression.py')]])
-    return job/'exports'/f'voices-style-{preset}-{signature[:10]}.svp',signature
+    from vwa.tuning.style_presets import VERSION as style_presets_version, detail_settings, settings
+    from vwa.tuning.style_pitch import VERSION as style_pitch_version, enabled
+    from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+    from vwa.tuning.vocal_expression import ALGORITHM_VERSION as expression_algorithm_version
+
+    preset, strength, scope = settings(request)
+    signature = fingerprint([
+        f'style-candidate-v{STYLE_CANDIDATE_CACHE_VERSION}',
+        baseline['sha256'], preset, strength, scope, enabled(request),
+        detail_settings(request.get('style_detail')),
+        request.get('expression_density', 'dense'),
+        (STYLE_CANDIDATE_CACHE_VERSION, style_presets_version, style_pitch_version,
+         tuning_plan_version, expression_algorithm_version),
+    ])
+    return job / 'exports' / f'voices-style-{preset}-{signature[:10]}.svp', signature
 
 
 def _style_active(request):

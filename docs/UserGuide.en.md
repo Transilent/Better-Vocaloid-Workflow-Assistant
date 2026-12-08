@@ -133,15 +133,13 @@ Regenerate publication files after changing a finished video, cover, draft or di
 Run from the extracted folder:
 
 ```powershell
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --source 'BV_IDENTIFIER' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --audio-file 'D:\Music\song.mp3' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --job 'JOB_FOLDER'
-& '.\dependencies\vocal2midi\python\python.exe' -B .\separate_audio.py --input 'INPUT_AUDIO' --output 'EMPTY_OUTPUT_FOLDER'
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --source 'BV_IDENTIFIER' --voice-mode dual
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --audio-file 'D:\Music\song.mp3' --voice-mode dual
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --job 'JOB_FOLDER'
 ```
 
-`--notes-only` skips lyrics; `--midi-steps 8|16|32` selects inference steps; `--until separation` stops before MIDI. `--source`, `--audio-file` and `--job` are mutually exclusive. Local separation needs an empty output directory.
+`--notes-only` skips lyrics; `--midi-steps 8|16|32` selects inference steps; `--until separation` stops before MIDI. `--source`, `--audio-file` and `--job` are mutually exclusive.
 
-The standalone `separate_audio.py` helper is available in the source repository.
 For portable CLI separation, use `pipeline.py --until separation`.
 
 Startup errors appear in `launcher.log`. Use Settings to choose hardware acceleration and Models and Components to check installed components.
