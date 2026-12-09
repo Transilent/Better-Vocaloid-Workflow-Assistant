@@ -1423,14 +1423,13 @@ class QuickSupport(QObject):
         self._apply_restart_plan()
 
     def _import_legacy_folder(self, folder):
-        from vwa.app.full_package_migrator import MIGRATED_DIRS, migrate_user_data
+        from vwa.app.data_migration import is_legacy_flat_root, migrate_legacy_data
+        from vwa import DATA_ROOT
         if self.storage_lane.kind or self._active_operation_names() or not folder.isLocalFile():
             return
-        source, target = Path(folder.toLocalFile()).resolve(), ROOT.resolve()
+        source, target = Path(folder.toLocalFile()).resolve(), Path(DATA_ROOT).resolve()
         if (source.is_relative_to(target) or target.is_relative_to(source)
-                or not source.is_dir() or not any((source / name).is_dir() for name in MIGRATED_DIRS
-                                                 if name != 'dependencies/optional')
-                and not (source / 'config.json').is_file()):
+                or not is_legacy_flat_root(source)):
             self._storage_view['migrationMessage'] = tr('请选择另一份含歌曲或设置的 VWA 目录。')
             self.storageChanged.emit()
             return
@@ -1447,13 +1446,13 @@ class QuickSupport(QObject):
                 if self.owner.route == 'results':
                     self.owner.refreshTasks()
 
-        self.storage_lane.start('user-data-import', lambda stop, _send: migrate_user_data(
-            source, target, check_cancel=stop.is_set, preserve_target=True, include_models=False), finish)
+        self.storage_lane.start('user-data-import', lambda _stop, _send: migrate_legacy_data(
+            source, target, copy_jobs=True), finish)
 
     @Slot()
     @Slot(QUrl)
     def startFullMigration(self, folder=None):
-        """Restore local data or start the existing guided migration flow."""
+        """Import legacy user data via data_migration or open the Velopack installer release page."""
         if folder is not None:
             self._import_legacy_folder(folder)
             return
@@ -1462,23 +1461,13 @@ class QuickSupport(QObject):
             self.state.block_manual_restart(blockers)
             self.state.update.update(message='请等待' + '、'.join(blockers) + '结束后再启动全量升级。')
             self.startupChanged.emit(); return
-        version = str(self.state.release.get('version') or '').strip()
-        if not version or not self.state.release.get('available') or not self.state.installed_quick_frontend():
-            self.openRelease(); return
-        source = str(self.state.values.get('download_source') or 'auto')
-        try:
-            from vwa.app import full_package_migrator
-            save_flush = getattr(self.owner, '_save_all_and_flush', None)
-            if callable(save_flush):
-                save_flush(notify=False)
-            full_package_migrator.write_handoff(ROOT, version, source)
-            if environment_value('VWA_TESTING') == '1':
-                self.state.update.update(update_open=False, update_state='available', message='测试模式已写入全量迁移交接，未自动重启。')
-                self.startupChanged.emit(); return
-            full_package_migrator.spawn_migrator_process(ROOT, version, source)
-        except OSError as exc:
-            self._error(exc); return
-        self.owner.closeReady.emit()
+        save_flush = getattr(self.owner, '_save_all_and_flush', None)
+        if callable(save_flush):
+            save_flush(notify=False)
+        if environment_value('VWA_TESTING') == '1':
+            self.state.update.update(update_open=False, update_state='available', message='测试模式已跳过外部打开下载页。')
+            self.startupChanged.emit(); return
+        self.openRelease()
 
     @Slot()
     def acknowledgeJustUpdated(self):

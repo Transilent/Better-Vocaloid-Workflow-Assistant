@@ -4,7 +4,7 @@ Eliminates duplicated if/elif dispatch across component managers by modeling all
 components declaratively with 3 install/verify strategies:
   - ``repair_archive``: core models/runtimes verified against ``dependencies/manifest.json``
   - ``raw_files``: multi-file SHA-256 feature/ONNX downloads (``chinese``, ``expression``, ``roformer_onnx``)
-  - ``wheel_venv``: isolated wheel-based optional runtimes (``roformer``, legacy ``pedalboard``)
+  - ``wheel_venv``: isolated wheel-based optional runtimes (``roformer``)
 """
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ _STRATEGY_BY_ID: dict[str, str] = {
     "expression": "raw_files",
     "roformer_onnx": "raw_files",
     "roformer": "wheel_venv",
-    "pedalboard": "wheel_venv",
 }
 
 
@@ -88,8 +87,6 @@ def load_component_catalog(root: str | Path | None = None) -> Any:
         item = dict(row)
         item["id"] = str(cid)
         item.setdefault("strategy", strategy_for_component(str(cid), str(item.get("managed_kind") or "")))
-        if cid == "pedalboard":
-            item.setdefault("deprecated", True)
         enriched[str(cid)] = item
     payload = {**raw, "components": enriched}
     return models["ComponentCatalogSpec"].model_validate(payload)

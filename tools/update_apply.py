@@ -33,10 +33,6 @@ ROOT_FILES = {
     'components/native-audio/vwa_chorus_pitch.dll',
     'components/native-audio/vwa_mixdown_core.dll',
     'components/native-audio/vwa_native_output.dll',
-    'components/pedalboard-LICENSE.txt',
-    'components/pedalboard-NOTICE.txt',
-    'components/pedalboard-THIRD_PARTY_NOTICES.md',
-    'components/pedalboard.json',
     'components/roformer-onnx.json',
     'components/roformer.json',
     'components/runtime-features.json',
@@ -62,13 +58,11 @@ ROOT_FILES = {
     'packaging/agent-mcp.example.json',
     'packaging/migration-rules.json',
     'packaging/preset.schema.json',
-    'packaging/requirements-pedalboard.lock.txt',
     'version.json',
 }
 TOOL_FILES = {
     'tools/Setup-AgentMCP.ps1',
     'tools/Start-Diagnostics.bat',
-    'tools/install_pedalboard_component.py',
     'tools/set_device.py',
     'tools/update_apply.py',
 }

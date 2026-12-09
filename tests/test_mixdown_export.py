@@ -162,20 +162,14 @@ with tempfile.TemporaryDirectory(
     assert plan.destination.read_bytes() == b'created-by-someone-else'
     assert not plan.temporary.exists()
 
-    # Runtime package caching happens only after a successful import check.
-    package = root / 'pedalboard-packages'
+    # Runtime worker environment includes optional package path only when explicitly cached.
+    package = root / 'optional-packages'
     package.mkdir()
-    fake = types.ModuleType('pedalboard')
-    fake.__version__ = '0.9.26'
-    with patch.dict(sys.modules, {'pedalboard': fake}):
-        runtime.set_cached_optional_packages(None)
-        assert runtime.activate_pedalboard(package)[0]
-        assert runtime.cached_optional_packages() == str(package.resolve())
-        paths = runtime.worker_environment()['VWA_MIXDOWN_EXTRA_PATHS'].split(os.pathsep)
-        assert str(package.resolve()) in paths
-        fake.__version__ = '0.9.25'
-        runtime.set_cached_optional_packages(None)
-        assert not runtime.activate_pedalboard(package)[0]
-        assert runtime.cached_optional_packages() is None
+    runtime.set_cached_optional_packages(package)
+    assert runtime.cached_optional_packages() == str(package.resolve())
+    paths = runtime.worker_environment()['VWA_MIXDOWN_EXTRA_PATHS'].split(os.pathsep)
+    assert str(package.resolve()) in paths
+    runtime.set_cached_optional_packages(None)
+    assert runtime.cached_optional_packages() is None
 
 print('PASS: frozen export, injected backend, cleanup/cancellation/no-overwrite, and runtime cache verified')

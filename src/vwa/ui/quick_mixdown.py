@@ -29,14 +29,12 @@ from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_preview_controller import MixdownPreviewController
 from vwa.mixdown.mixdown_runtime import (
     MixdownCancelled,
-    activate_pedalboard,
     cached_optional_packages,
     child_python,
     component_manifest,
     file_sha256,
     normal_path_key,
     optional_packages,
-    run_component_installer,
     worker_environment,
 )
 from vwa.mixdown.mixdown_workspace_state import (
@@ -650,47 +648,22 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             return
         if self._support_lane.kind:
             return
-        import os
-        if (os.environ.get('VWA_MIXDOWN_ENGINE', 'auto').strip().lower() != 'pedalboard'):
-            from vwa.mixdown.mixdown_native_core import mixdown_core_available
-            if mixdown_core_available():
-                self._support_ready = True
-                self._support.update(
-                    ready=True, busy=False, visible=False, canInstall=False,
-                    state='ready', message='混音组件已就绪。', detail='',
-                )
-                with self._lock:
-                    if not self._state.message:
-                        self._state.message = self._support['message']
-                if (self._state.has_media() and self._player is not None
-                        and not self._player.ready and not self._player.loading):
-                    self._schedule_preview(0)
-                self._recompute_and_emit()
-                return
-        root, spec, installer, packages = self._refresh_component_paths()
-        self._support.update(visible=True, ready=False, busy=True, canInstall=False,
-                             state='checking', message='正在本地检查 Pedalboard…',
-                             detail='')
+        from vwa.mixdown.mixdown_native_core import mixdown_core_available
+        native_ready = mixdown_core_available()
+        self._support_ready = True
+        self._support.update(
+            ready=True, busy=False, visible=False, canInstall=False,
+            state='ready',
+            message='混音组件已就绪。',
+            detail='' if native_ready else 'native-fallback-scipy',
+        )
+        with self._lock:
+            if not self._state.message:
+                self._state.message = self._support['message']
+        if (self._state.has_media() and self._player is not None
+                and not self._player.ready and not self._player.loading):
+            self._schedule_preview(0)
         self._recompute_and_emit()
-        if root is None or spec is None or packages is None:
-            self._apply_support_result(False, '当前版本未包含 Pedalboard 组件清单或离线安装器。',
-                                       packages, installed=False)
-            return
-
-        def work(stop, _send):
-            ready, detail = activate_pedalboard(packages, check=stop.is_set)
-            return {'ready': bool(ready), 'detail': str(detail or ''),
-                    'packages': str(packages or ''), 'installed': False}
-
-        def finish(value, error):
-            try:
-                if not self._closed:
-                    self._support_finish(value, error, False)
-            finally:
-                self._recompute_and_emit()
-
-        if not self._support_lane.start('mixdown-support-probe', work, finish):
-            self._support_retry.start()
 
     def _support_finish(self, value, error, installed):
         if isinstance(error, (InterruptedError, MixdownCancelled)):

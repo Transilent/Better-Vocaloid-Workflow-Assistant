@@ -1,7 +1,4 @@
-"""Derive deterministic source-files.json and portable-files.json from declarative rules.
-
-Eliminates manual editing of 3,500+ line JSON inventories whenever Python/QML
-source files are added, renamed, or retired.
+"""Derive deterministic portable-files.json from declarative rules (source-files.json retired in Wave 4).
 
 Usage:
     python tools/sync_package_manifests.py --write
@@ -108,21 +105,14 @@ def sync(root: Path, *, write: bool = False) -> dict:
     root = Path(root).resolve()
     rules = load_rules(root)
     portable_path = root / "packaging" / "portable-files.json"
-    source_path = root / "packaging" / "source-files.json"
-    prune_missing = bool(write and (root / ".git").exists())
     portable_text = _dump(build_portable_manifest(root, rules))
-    source_text = _dump(build_source_manifest(root, rules, prune_missing=prune_missing))
 
     drifted: list[str] = []
-    for rel, path, expected in (
-        ("packaging/portable-files.json", portable_path, portable_text),
-        ("packaging/source-files.json", source_path, source_text),
-    ):
-        current = path.read_text(encoding="utf-8") if path.is_file() else ""
-        if current != expected:
-            drifted.append(rel)
-            if write:
-                path.write_text(expected, encoding="utf-8")
+    current = portable_path.read_text(encoding="utf-8") if portable_path.is_file() else ""
+    if current != portable_text:
+        drifted.append("packaging/portable-files.json")
+        if write:
+            portable_path.write_text(portable_text, encoding="utf-8")
     return {
         "ok": write or not drifted,
         "drifted": drifted,
@@ -133,8 +123,8 @@ def sync(root: Path, *, write: bool = False) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--write", action="store_true", help="Regenerate source-files.json and portable-files.json.")
-    mode.add_argument("--check", action="store_true", help="Fail if manifests drift from package-rules.json.")
+    mode.add_argument("--write", action="store_true", help="Regenerate portable-files.json.")
+    mode.add_argument("--check", action="store_true", help="Fail if portable-files.json drifts from package-rules.json.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args(argv)
     result = sync(args.root, write=args.write)

@@ -941,6 +941,25 @@ class PresetStore:
         return self._filtered_snapshots.read(payload_type, (self.index_path,),
                                              lambda: self._snapshot_payloads(payload_type))
 
+    def query_indexed(self, *, kind: str | None = None, query: str = "") -> list[dict[str, Any]]:
+        """Query local presets via the SQLite WAL index (auto-migrating library.json on first read)."""
+        from vwa.state.preset_sqlite_store import PresetSqliteStore
+
+        sql = PresetSqliteStore(self.root)
+        if not sql.db_path.is_file() and self.index_path.is_file():
+            sql.ensure_migrated_from_legacy_json()
+        if sql.db_path.is_file():
+            return sql.list_entries(kind=kind, query=query)
+        rows = self.snapshot(payload_type=kind).get("entries", [])
+        if not query.strip():
+            return [dict(r) for r in rows if not r.get("builtin")]
+        needle = query.strip().casefold()
+        return [
+            dict(r) for r in rows
+            if not r.get("builtin")
+            and (needle in str(r.get("name", "")).casefold() or needle in str(r.get("alias", "")).casefold())
+        ]
+
     def _snapshot_payloads(self, payload_type):
         state = self._read_current(payload_type=payload_type)
         records = (*self._builtin_records(payload_type), *state.records)

@@ -1,7 +1,6 @@
 {
   "10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。": "Ten-second blocks use less video memory. Twenty-second blocks preserve more of each phrase and can give smoother transitions in long passages.",
   "BS-RoFormer 组件正在安装或使用，请稍后重试。": "BS-RoFormer is being installed or used. Try again in a moment.",
-  "GitHub 直连": "GitHub (direct)",
   "Qwen3-ASR 模型尚未安装；下载后可离线使用，完整校验会逐文件核对 SHA-256。": "Download Qwen3-ASR for offline use. Full verification checks SHA-256 for each file.",
   "Qwen3-ASR 模型已准备 {0} / {1} 个文件；下载缓存可断点续传。": "{0} / {1} Qwen3-ASR files are ready. The download can resume.",
   "Qwen3-ASR 模型文件已就绪；完整校验会逐文件核对固定 SHA-256。": "Qwen3-ASR is ready. Full verification checks SHA-256 for each file.",
@@ -109,7 +108,6 @@
   "检查失败": "Check failed",
   "模型与组件管理": "Manage models and components",
   "歌词与语言": "Lyrics and language",
-  "正在取消下载…": "Canceling download…",
   "正在检查组件…": "Checking components…",
   "正在检查组件文件…": "Checking component files…",
   "此安装目录缺少组件文件。": "Component files are missing from this installation.",

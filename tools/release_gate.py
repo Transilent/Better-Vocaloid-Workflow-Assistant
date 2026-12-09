@@ -83,7 +83,25 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
             cs_path.write_text(new_cs, encoding="utf-8")
             updated.append("packaging/MigrationRules.cs")
 
-    # 4. packaging/velopack-launcher/VwaLauncher.csproj
+    # 4. packaging/Directory.Build.props (MSBuild single source of truth)
+    props_path = root / "packaging" / "Directory.Build.props"
+    if props_path.is_file():
+        props_text = props_path.read_text(encoding="utf-8")
+        new_props = re.sub(
+            r'(<VwaVersion[^>]*>)[^<]+(</VwaVersion>)',
+            rf"\g<1>{ver}\g<2>",
+            props_text,
+        )
+        new_props = re.sub(
+            r'(<VwaAssemblyVersion[^>]*>)[^<]+(</VwaAssemblyVersion>)',
+            rf"\g<1>{asm_ver}\g<2>",
+            new_props,
+        )
+        if new_props != props_text:
+            props_path.write_text(new_props, encoding="utf-8")
+            updated.append("packaging/Directory.Build.props")
+
+    # 5. packaging/velopack-launcher/VwaLauncher.csproj
     csproj_path = root / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
     if csproj_path.is_file():
         proj_text = csproj_path.read_text(encoding="utf-8")

@@ -12,14 +12,12 @@ from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_runtime import (
     MixdownCancelled,
-    activate_pedalboard,
     cached_optional_packages,
     child_python,
     component_manifest,
     file_sha256,
     normal_path_key,
     optional_packages,
-    run_component_installer,
     worker_environment,
 )
 from vwa.mixdown.mixdown_workspace_state import (
@@ -470,34 +468,7 @@ class QuickMixdownPresetsMixin:
     def installMixdown(self):
         if not self._ensure_entered():
             return False
-        if self._active_kind:
-            self._notice('已有后台操作正在运行。')
-            return False
-        root, spec, installer, packages = self._refresh_component_paths()
-        if root is None or spec is None or not installer or not Path(installer).is_file():
-            self._apply_support_result(False, '当前版本未包含 Pedalboard 离线安装器。',
-                                       packages, installed=False)
-            return False
-        self._support.update(visible=True, busy=True, canInstall=False, state='installing',
-                             message='正在使用随包离线 wheel 安装混音组件…')
-        with self._lock:
-            self._state.message = self._support['message']
-        self._recompute_and_emit()
-
-        def work(stop, _send):
-            report = run_component_installer(
-                'install', root, installer, check=stop.is_set, force=False)
-            current = optional_packages(root, spec)
-            ready, detail = activate_pedalboard(current, check=stop.is_set)
-            return {'ready': bool(ready), 'detail': str(detail or ''),
-                    'packages': str(current or ''), 'installer': report}
-
-        def finish(value, error):
-            self._support_finish(value, error, True)
-
-        if not self._start_owned('mixdown-install', work, finish):
-            self._notice('工作通道正被其他后台操作占用，未开始安装。')
-            return False
+        self._apply_support_result(True, '', None, installed=False)
         return True
 
     @Slot()

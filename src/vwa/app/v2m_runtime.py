@@ -1,10 +1,28 @@
 """Keep native runtime working directories and caches inside Vocaloid Workflow Assistant."""
+from __future__ import annotations
+
+from dataclasses import dataclass
 import os
+from pathlib import Path
 import sys
 import tempfile
-from pathlib import Path
 
 from vwa.app.common import DATA_ROOT, ROOT, load_config, native_path, resolve_component_path
+
+_DLL_HANDLES: list[object] = []
+
+
+@dataclass(frozen=True)
+class StageContext:
+    """Explicit runtime environment context injected into Vocal2Midi execution stages."""
+
+    root: Path
+    data_root: Path
+    ffmpeg_dir: Path
+    numba_cache_dir: Path
+    temp_dir: Path
+    qwen_bin_dir: Path | None = None
+    pitch_only: bool = False
 
 
 def configure_llama_layout(llama, source):
@@ -18,6 +36,12 @@ def configure_llama_layout(llama, source):
     loader = getattr(llama, 'load_model', None)
     if not callable(loader) or not callable(getattr(llama, 'init_llama_lib', None)):
         raise RuntimeError('Qwen ASR 加载接口不兼容，请使用助手配套的运行库。')
+    # Prefer native Windows DLL directory registration alongside contract-checked layout.
+    if os.name == 'nt' and hasattr(os, 'add_dll_directory'):
+        try:
+            _DLL_HANDLES.append(os.add_dll_directory(str(source)))
+        except OSError:
+            pass
     # This portable runtime does not read a DLL-directory environment variable.
     # Check its contract before applying the process-local compatibility shim.
     names = getattr(getattr(loader, '__code__', None), 'co_names', ())
@@ -48,39 +72,52 @@ def validate_backend_contract():
     return {'schema': 1, 'checked_hooks': len(required)+1}
 
 
-def configure(root, *, pitch_only=False):
+def configure_stage_context(root, *, pitch_only=False) -> StageContext:
+    """Configure runtime isolation and return an explicit StageContext."""
     root = Path(root).resolve()
-    sys.path.insert(0, str(root))
-    # Both backends use the assistant's one FFmpeg installation.
-    ffmpeg=Path(load_config()['ffmpeg']).parent
-    os.environ['PATH']=str(ffmpeg)+os.pathsep+os.environ.get('PATH','')
-    cache = DATA_ROOT / "cache/numba"
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    ffmpeg = Path(load_config()['ffmpeg']).parent
+    os.environ['PATH'] = str(ffmpeg) + os.pathsep + os.environ.get('PATH', '')
+    cache = DATA_ROOT / 'cache/numba'
     cache.mkdir(parents=True, exist_ok=True)
-    os.environ["NUMBA_CACHE_DIR"] = native_path(cache)
-    os.environ["V2M_PORTABLE_ROOT"] = str(root)
-    os.environ["VOCALFLOW_V2M_ROOT"] = str(root)
-    temp = Path(os.environ.get("TMP", str(DATA_ROOT / "cache/v2m-temp"))).resolve()
+    os.environ['NUMBA_CACHE_DIR'] = native_path(cache)
+    os.environ['V2M_PORTABLE_ROOT'] = str(root)
+    os.environ['VOCALFLOW_V2M_ROOT'] = str(root)
+    temp = Path(os.environ.get('TMP', str(DATA_ROOT / 'cache/v2m-temp'))).resolve()
     if not (temp.is_relative_to(DATA_ROOT) or temp.is_relative_to(ROOT)):
-        temp = DATA_ROOT / "cache/v2m-temp"
+        temp = DATA_ROOT / 'cache/v2m-temp'
     temp.mkdir(parents=True, exist_ok=True)
-    os.environ["TMP"] = os.environ["TEMP"] = str(temp)
-    # Libraries may have queried tempfile before the runtime was configured.
+    os.environ['TMP'] = os.environ['TEMP'] = str(temp)
     tempfile.tempdir = str(temp)
     if pitch_only:
-        # RMVPE has no ASR or Qwen DLL dependency.
-        return
-    # Native libraries are loaded read-only. Share the existing DLL directory
-    # instead of creating another 100 MiB copy for every installation.
-    source = root / "inference/qwen3asr_dml/bin"
+        return StageContext(
+            root=root,
+            data_root=DATA_ROOT,
+            ffmpeg_dir=ffmpeg,
+            numba_cache_dir=cache,
+            temp_dir=temp,
+            qwen_bin_dir=None,
+            pitch_only=True,
+        )
+    source = root / 'inference/qwen3asr_dml/bin'
     if not source.is_dir():
         fallback = Path('vocal2midi/inference/qwen3asr_dml/bin')
         shared = root.parent / fallback
         source = shared if shared.is_dir() else resolve_component_path(Path('dependencies') / fallback)
-    binary = source
-    os.environ["PATH"] = str(binary) + os.pathsep + os.environ.get("PATH", "")
-    # No installed source is changed. The runtime locates DLLs using its
-    # module file location, and its model loader accepts absolute paths.
-    # An absolute model path also works when the cache and model are on
-    # different drives (os.path.relpath cannot handle that case).
+    os.environ['PATH'] = str(source) + os.pathsep + os.environ.get('PATH', '')
     from inference.qwen3asr_dml import llama
     configure_llama_layout(llama, source)
+    return StageContext(
+        root=root,
+        data_root=DATA_ROOT,
+        ffmpeg_dir=ffmpeg,
+        numba_cache_dir=cache,
+        temp_dir=temp,
+        qwen_bin_dir=source,
+        pitch_only=False,
+    )
+
+
+def configure(root, *, pitch_only=False):
+    return configure_stage_context(root, pitch_only=pitch_only)

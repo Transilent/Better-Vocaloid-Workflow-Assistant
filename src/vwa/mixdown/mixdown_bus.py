@@ -20,7 +20,6 @@ from vwa.app.vwa_io import atomic_json
 from vwa.mixdown import mixdown_nodes as nodes, mixdown_request as request_contract
 from vwa.mixdown.mixdown_ffmpeg import MixdownError, _ffmpeg_executable
 from vwa.mixdown.mixdown_native_core import resolve_mixdown_backend
-from vwa.mixdown.mixdown_runtime import load_pedalboard
 from vwa.mixdown import mixdown_sources as audition
 
 

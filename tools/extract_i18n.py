@@ -198,12 +198,10 @@ def file_to_domain(rel: str) -> str:
         "src/vwa/app/feature_components.py",
         "src/vwa/app/updater.py",
         "src/vwa/app/velopack_bridge.py",
-        "src/vwa/app/full_package_migrator.py",
         "src/vwa/app/data_migration.py",
         "src/vwa/app/mirror_probe.py",
         "src/vwa/app/http_transfer.py",
         "src/vwa/app/parallel_download.py",
-        "src/vwa/ui/full_package_migrator_ui.py",
         "src/vwa/state/workspace_settings.py",
     ):
         return "updater"

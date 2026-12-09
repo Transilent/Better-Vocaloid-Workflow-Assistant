@@ -624,14 +624,14 @@ class NativeEffects:
 
 
 def effects_backend_name(backend: Any) -> str:
-    """Return canonical backend identifier ('native', 'scipy', or 'pedalboard')."""
+    """Return canonical backend identifier ('native' or 'scipy')."""
     if isinstance(backend, NativeEffects) or getattr(backend, "backend_name", None) == "native":
         return "native"
     from vwa.mixdown import mixdown_nodes as nodes
 
     if isinstance(backend, nodes.ScientificEffects):
         return "scipy"
-    return "pedalboard"
+    return str(getattr(backend, "backend_name", "custom"))
 
 
 def resolve_mixdown_backend(
@@ -640,20 +640,18 @@ def resolve_mixdown_backend(
     environment: Mapping[str, str] | None = None,
     root: str | Path | None = None,
 ) -> tuple[Any, str]:
-    """Resolve the active mixdown DSP backend.
+    """Resolve the active pure-MIT mixdown DSP backend.
 
     Controlled by ``VWA_MIXDOWN_ENGINE``:
       - unset / ``auto``: pure MIT C++17 ``vwa_mixdown_core.dll`` by default when
         available, falling back cleanly to ``ScientificEffects`` (NumPy/SciPy).
       - ``native``: force pure MIT C++17 ``vwa_mixdown_core.dll`` (raises ``MixdownError`` if missing).
       - ``scipy``: force ``ScientificEffects`` (NumPy/SciPy reference fallback).
-      - ``pedalboard``: legacy optional ``pedalboard`` component (raises ``MixdownError`` if missing).
     """
     if explicit is not None:
         return explicit, effects_backend_name(explicit)
 
     from vwa.mixdown import mixdown_nodes as nodes
-    from vwa.mixdown.mixdown_runtime import load_pedalboard
 
     env = os.environ if environment is None else environment
     mode = str(env.get("VWA_MIXDOWN_ENGINE", "auto")).strip().lower()
@@ -663,14 +661,8 @@ def resolve_mixdown_backend(
     if mode == "scipy":
         return nodes.ScientificEffects(), "scipy"
     if mode == "pedalboard":
-        pb = load_pedalboard()
-        if pb is None:
-            raise MixdownError("已指定 VWA_MIXDOWN_ENGINE=pedalboard，但未安装 Pedalboard 组件。")
-        return pb, "pedalboard"
+        raise MixdownError("GPL Pedalboard 后端已退役，请使用内置纯 MIT 原生引擎 (native) 或 scipy。")
     # Default ('auto' or empty): prefer pure MIT C++17 native mixdown core.
     if mixdown_core_available(root=root, environment=env):
         return NativeEffects(root=root), "native"
-    pb = load_pedalboard()
-    if pb is not None:
-        return pb, "pedalboard"
     return nodes.ScientificEffects(), "scipy"

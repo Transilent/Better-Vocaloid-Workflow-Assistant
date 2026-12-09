@@ -144,6 +144,47 @@ def score_project_from_notes(
     })
 
 
+def score_project_from_ir(ir_project: Any) -> Any:
+    """Convert a read-only ``score_ir.ScoreProject`` into a writable Pydantic v2 ``ScoreProject``."""
+    tempos = [
+        {"tick": max(0, int(pos)), "bpm": float(bpm)}
+        for pos, bpm in (getattr(ir_project, "tempo_map", ()) or ())
+    ] or [{"tick": 0, "bpm": 120.0}]
+    tracks = []
+    for trk in getattr(ir_project, "tracks", ()) or ():
+        notes = []
+        for n in getattr(trk, "notes", ()) or ():
+            if n.pitch is None:
+                continue
+            start = max(0, int(n.start_tick))
+            dur = max(1, int(n.end_tick) - start)
+            notes.append({
+                "start_tick": start,
+                "duration_tick": dur,
+                "pitch": max(0, min(127, int(round(float(n.pitch))))),
+                "lyric": str(n.lyric or ""),
+                "pronunciation": " ".join(str(p) for p in (n.phonemes or ())),
+            })
+        pitch_curve = [
+            {"tick": max(0, int(t)), "value": float(v)}
+            for t, v in (getattr(trk, "pitch_points", ()) or ())
+        ]
+        tracks.append({
+            "id": str(getattr(trk, "id", "track-1")),
+            "name": str(getattr(trk, "name", "") or ""),
+            "kind": "instrumental" if getattr(trk, "role", "") == "instrumental" else "singing",
+            "notes": notes,
+            "pitch_curve": pitch_curve,
+        })
+    source_path = getattr(ir_project, "source_path", None)
+    return score_project_from_dict({
+        "title": source_path.stem if source_path is not None else "",
+        "source_format": str(getattr(ir_project, "format_id", "") or ""),
+        "tempos": tempos,
+        "tracks": tracks,
+    })
+
+
 def score_project_schema() -> dict[str, Any]:
     """Export JSON Schema for ``ScoreProject`` from Pydantic v2."""
     return _build_score_models()["ScoreProject"].model_json_schema()
@@ -163,6 +204,7 @@ __all__ = [
     "FORMAT_SPECS",
     "FormatSpec",
     "score_project_from_dict",
+    "score_project_from_ir",
     "score_project_from_json",
     "score_project_from_notes",
     "score_project_schema",

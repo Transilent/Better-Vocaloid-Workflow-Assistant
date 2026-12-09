@@ -154,22 +154,6 @@
       "source": "components/native-audio/vwa_native_output.dll"
     },
     {
-      "file": "components/pedalboard-LICENSE.txt",
-      "source": "components/pedalboard-LICENSE.txt"
-    },
-    {
-      "file": "components/pedalboard-NOTICE.txt",
-      "source": "components/pedalboard-NOTICE.txt"
-    },
-    {
-      "file": "components/pedalboard-THIRD_PARTY_NOTICES.md",
-      "source": "components/pedalboard-THIRD_PARTY_NOTICES.md"
-    },
-    {
-      "file": "components/pedalboard.json",
-      "source": "components/pedalboard.json"
-    },
-    {
       "file": "components/roformer-onnx.json",
       "source": "components/roformer-onnx.json"
     },
@@ -278,16 +262,8 @@
       "source": "packaging/preset.schema.json"
     },
     {
-      "file": "packaging/requirements-pedalboard.lock.txt",
-      "source": "packaging/requirements-pedalboard.lock.txt"
-    },
-    {
       "file": "tools/Setup-AgentMCP.ps1",
       "source": "tools/Setup-AgentMCP.ps1"
-    },
-    {
-      "file": "tools/install_pedalboard_component.py",
-      "source": "tools/install_pedalboard_component.py"
     },
     {
       "file": "tools/set_device.py",
@@ -722,10 +698,6 @@
       "source": "src/vwa/app/feature_components.py"
     },
     {
-      "file": "src/vwa/app/full_package_migrator.py",
-      "source": "src/vwa/app/full_package_migrator.py"
-    },
-    {
       "file": "src/vwa/app/gpu_backend.py",
       "source": "src/vwa/app/gpu_backend.py"
     },
@@ -914,6 +886,10 @@
       "source": "src/vwa/formats/export_receipts.py"
     },
     {
+      "file": "src/vwa/formats/libresvip_compat.py",
+      "source": "src/vwa/formats/libresvip_compat.py"
+    },
+    {
       "file": "src/vwa/formats/lyrics_io.py",
       "source": "src/vwa/formats/lyrics_io.py"
     },
@@ -996,6 +972,10 @@
     {
       "file": "src/vwa/formats/vsqx_adapter.py",
       "source": "src/vwa/formats/vsqx_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/xml_engine.py",
+      "source": "src/vwa/formats/xml_engine.py"
     },
     {
       "file": "src/vwa/mcp/__init__.py",
@@ -1372,10 +1352,6 @@
     {
       "file": "src/vwa/ui/__init__.py",
       "source": "src/vwa/ui/__init__.py"
-    },
-    {
-      "file": "src/vwa/ui/full_package_migrator_ui.py",
-      "source": "src/vwa/ui/full_package_migrator_ui.py"
     },
     {
       "file": "src/vwa/ui/quick_app.py",

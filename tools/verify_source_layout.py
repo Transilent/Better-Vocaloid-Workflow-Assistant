@@ -16,11 +16,8 @@ _LEGACY_ROOT_METADATA = (
 
 def verify(root):
     root = Path(root).resolve()
-    manifest = json.loads((root / 'packaging/source-files.json').read_text(encoding='utf-8'))
     portable = json.loads((root / 'packaging/portable-files.json').read_text(encoding='utf-8'))
-    catalog = manifest['files']
-    retired = manifest.get('retired_generated', ())
-    stale = {name for name in retired if (root / name).exists()}
+    stale = set()
     stale.update(path.name for path in root.glob('*.py') if path.is_file())
     stale.update(name for name in _LEGACY_ROOT_METADATA if (root / name).is_file())
     legacy_quick = root / 'quick_ui'
@@ -32,8 +29,6 @@ def verify(root):
         )
     if stale:
         raise ValueError('Generated files remain. Run tools/Prepare-Source.ps1: ' + ', '.join(sorted(stale)))
-    if len(catalog) != len(set(catalog)):
-        raise ValueError('packaging/source-files.json contains duplicate paths')
 
     source = root / 'src'
     discovered = {'src/launch.py'} if (source / 'launch.py').is_file() else set()
@@ -49,11 +44,10 @@ def verify(root):
     def application_path(name):
         return name == 'src/launch.py' or name.startswith(('src/vwa/', 'src/quick_ui/'))
 
-    catalogued = {name for name in catalog if application_path(name)}
     packaged = {name for name, path in entries.items() if name == path and application_path(name)}
     wrong_targets = {name for name, path in entries.items() if application_path(path) and name != path}
     stray = {path.name for path in source.glob('*.py') if path.name != 'launch.py'}
-    differences = (discovered ^ catalogued) | (discovered ^ packaged) | wrong_targets | stray
+    differences = (discovered ^ packaged) | wrong_targets | stray
     if differences:
         raise ValueError('Canonical source and release inventories differ: ' + ', '.join(sorted(differences)))
     return len(discovered)

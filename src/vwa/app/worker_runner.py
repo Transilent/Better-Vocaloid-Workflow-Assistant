@@ -136,3 +136,12 @@ def run_worker_process(
         stderr="".join(stderr_chunks),
         elapsed_seconds=round(time.monotonic() - started, 3),
     )
+
+
+def emit_rpc_event(event_type: str, **payload: Any) -> None:
+    """Emit one structured JSON-line RPC event on stdout for ``run_worker_process``."""
+    import sys
+
+    record = {"type": str(event_type), **payload}
+    sys.stdout.write(json.dumps(record, ensure_ascii=False) + "\n")
+    sys.stdout.flush()

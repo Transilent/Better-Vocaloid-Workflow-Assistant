@@ -14,7 +14,7 @@ from urllib.request import Request
 import zipfile
 
 from tools import build_runtime_patch, build_update_catalog, update_apply
-from vwa.app import full_package_migrator as migrator, mirror_probe, operation_diagnostics as diag
+from vwa.app import mirror_probe, operation_diagnostics as diag
 from vwa.app import optional_components, parallel_download, updater, vwa_config, vwa_net
 from vwa.preparation import download_sources
 
@@ -124,37 +124,6 @@ class ReleaseNetworkRegressionTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], [updater.CHANNELS_URL, updater.MODELSCOPE_CHANNELS_URL, ORIGIN])
         self.assertEqual(calls[-1][2]['mirror_bases'], pinned)
         self.assertEqual(compatible.call_args.args[0]['mirror_bases'], pinned)
-
-    def test_migrator_merges_mirror_tiers_and_checks_content_range(self):
-        (self.root / 'config.json').write_text(json.dumps({'download_source': 'direct', 'network_storage': {
-            'preferred_mirror': 'modelscope', 'proxy_mode': 'custom', 'proxy_url': 'http://proxy.example.org:8080',
-            'max_parallel_downloads': 7}}))
-        self.assertEqual(migrator.load_network_preferences(self.root), {'source': 'modelscope', 'proxy_mode': 'custom',
-                         'proxy_url': 'http://proxy.example.org:8080', 'workers': 7})
-        name = 'VWA-Windows-x64-Core.zip'
-        payload = b'archive'
-        asset = {'name': name, 'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()}
-        meta = {'version': VERSION, 'variant': 'core', 'runtime_sha256': 'a' * 64,
-                'portable_metadata': {'mirror_bases': [R2]},
-                'archive': {**asset, 'mirrors': [{'id': 'modelscope', 'url': MODEL_BASE + '/' + name, 'priority': 1}]},
-                'parts': [{**asset, 'name': name + '.001'}]}
-        reader = Mock(return_value={'version': VERSION, 'mirror_bases': [R2], 'portable_variants': {'core': meta}})
-        plan = migrator.fetch_portable_plan(VERSION, 'core', source='modelscope', reader=reader, mirror_bases=[BASE])
-        reader.assert_called_once_with(ORIGIN, 'modelscope', mirror_bases=[BASE])
-        part = plan['parts'][0]
-        self.assertEqual([row['url'] for row in part['mirrors']],
-                         [MODEL_BASE + '/' + part['name'], R2['base_url'] + '/' + part['name']])
-
-        def opening(request, timeout):
-            self.assertEqual(request.get_header('Accept-encoding'), 'identity')
-            return Response(payload[1:], status=206, **{'Content-Range': 'bytes 0-5/7'})
-
-        partial_file = self.root / 'archive.part'
-        partial_file.write_bytes(payload[:1])
-        with self.assertRaisesRegex(OSError, 'Content-Range'):
-            migrator._download_stream([ORIGIN], partial_file, len(payload), opener=Mock(open=opening),
-                                      progress_cb=lambda *_: None, check_cancel=None)
-        self.assertEqual(partial_file.read_bytes(), payload[:1])
 
     def test_mirror_cooldown_recovery_and_403(self):
         url = MODEL_BASE + '/asset.zip'

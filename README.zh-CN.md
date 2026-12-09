@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载 v3.0.0</strong></a> ·
+  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载 v4.0.0</strong></a> ·
   <a href="docs/UserGuide.zh-CN.md">使用指南</a> ·
   <a href="docs/ChorusWorkspace.zh-CN.md">合唱修音工作台</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -44,7 +44,7 @@
 
 ## 目录
 
-- [v3.0.0 核心更新](#v300-核心更新)
+- [v4.0 核心更新](#v40-核心更新)
 - [功能与工作区一览](#功能与工作区一览)
 - [下载与安装](#下载与安装)
 - [旧版本升级](#旧版本升级)
@@ -56,14 +56,13 @@
 
 ---
 
-## v3.0.0 核心更新
+## v4.0 核心更新
 
-- **全新修音与合唱工作台（Chorus Workbench）**：多轨人声干声与 MIDI 对照修音、逐句复核、精准手绘音高与音节力度调节、Signalsmith Stretch 原生高保真连续变调（8 kHz tonality / 共振峰保留）、CAS 缓存与分轨干声交付。
-- **独立工程格式安全互转页（Project Converter）**：支持 **12 种**歌声合成工程（SVP / SV2、USTX、VPR、VSQX、ACEP、UFData、MIDI 等）互转、轨拆分、回读体检与时间轴 LRC/SRT 歌词导出，绝不覆盖源文件。
-- **16 轨原生实时混音引擎**：新增 WASAPI 音频设备枚举与热插拔自动重连、原生压限/输出引擎、60fps FBO 波形与草稿崩溃恢复。
-- **BS-RoFormer 双运行库共存 + 实验性 AMD WebGPU ONNX**：原版 PyTorch BS-RoFormer 支持 CUDA 与 CPU 独立共存及权重复用；新增默认关闭的独立实验组件 **BS-RoFormer ONNX（10s FP16 / 20s FP16）**（致谢 `@AU-ki`），隔离运行 `onnxruntime-webgpu 1.27.0`，权重已镜像托管至主仓库。
-- **零依赖在线引导安装器 + 全版本二跳自动迁移**：新增 139 KB 单文件 `VWA-Online-Installer-3.0.0-x64.exe`（三语、深浅主题、Full/JPN 卡片自选、镜像竞速与多线程续传）；旧版用户可在应用内通过二跳本地 Web UI 迁移器无损升级至 3.0.0。
-- **效率与体验升级**：4 场景新手引导、全局快捷命令（`Ctrl+K`）、快捷键速查（`Ctrl+/`）、窗口级拖拽路由、批量准备队列、组件状态清晰标识，以及 10 条安全告警全部清零。
+- **纯 MIT C++17 原生 5 槽混音核（彻底告别 GPL Pedalboard）**：全新 `vwa_mixdown_core.dll`（245 KB，纯 MIT 许可）原生实现去齿音、4 段 EQ、门限、压缩、混响与真峰值限幅，实时处理性能 **25x+** 领先参考实现，100% 脱离 GPL 外部依赖与子进程 JSONL 瓶颈。
+- **Velopack Delta 增量更新 + 独立 `DATA_ROOT` 数据分离**：安装版与便携版全面接入 Velopack 安全增量更新（魔搭不可变提交哈希校验 + SSRF/重定向防护），程序目录与用户数据（`jobs`、`config.json`、`user-presets`）彻底分离；首次启动通过 `data_migration` 自动无损导入旧版目录数据。
+- **Studio A + Glass B 原生桌面体验（Qt 6.10.3）**：原生 `Win32FramelessHost`（Aero Snap / DPI 精确适配 / DWM 动效）、全编辑器 `QUndoStack` 撤销重做、页面 `pageActive` 休眠保活、8 领域模块化多语言（中/英/日 0 漏翻）与粤语准备识别工作流。
+- **后端稳定性与工程架构全面现代化**：全链路 `Win32JobObject` 托管退出（告别僵尸进程）、双代 `.bak` 原子持久化恢复、SQLite WAL 预设索引、无源码哈希污染缓存键，以及安全 XML 解析引擎（优先 `lxml` + 有界 `expat` 兜底）。
+- **多轨修音与 12 格式安全互转**：持续保留 Signalsmith Stretch 高保真连续变调、CAS 缓存与 12 种歌声合成工程（SVP/SV2、USTX、VPR/VPRX、VSQX、ACEP、UFData、MIDI 等）无损原地编辑护城河。
 
 ---
 
@@ -71,7 +70,7 @@
 
 | 工作区 | 核心能力 |
 | --- | --- |
-| **准备工作流** | 导入本地音频或 B站 BV 号／链接（支持批量队列），分离主唱、和声与伴奏，识别中／日／英歌词与音符，导出 MIDI、USTX、VSQX 或 SVP，支持手动指定 BPM 与连续音高线。 |
+| **准备工作流** | 导入本地音频或 B站 BV 号／链接（支持批量队列），分离主唱、和声与伴奏，识别中／粤／日／英歌词与音符，导出 MIDI、USTX、VSQX 或 SVP，支持手动指定 BPM 与连续音高线。 |
 | **调音工作流** | 打开任务工程或导入 SVP／SV2（支持 `version: 203+` 独立音符组）、USTX、VPR、VSQX、ACEP、UFData；支持按歌词定位、音符与词编修、手绘音高、参考人声映射、实测声库校准与戏腔实验层，另存独立工程不覆写源文件。 |
 | **修音与合唱工作台** | 面向多轨人声干声的修音与合唱对齐：对照参考 MIDI 逐句复核、手绘音高、音节力度调节、原生高保真连续变调试听与分轨干声交付。详见[合唱工作台说明](docs/ChorusWorkspace.zh-CN.md)。 |
 | **工程格式互转** | 独立安全转换 12 种歌声合成工程格式，提供轨拆分、转换后回读体检与时间轴 LRC／SRT 歌词导出。 |
@@ -79,7 +78,7 @@
 | **合成视频** | 将原视频与导出 Mixdown 合成，支持自动对齐、手动偏移与可选响度处理。 |
 | **发布** | 整理封面、标题、简介、STAFF 署名与平台文案；B站支持辅助上传，小红书提供本地发布包、一键复制与 AI 内容声明核对，由用户在官方端手动确认发布。 |
 | **任务与结果** | SQLite 任务索引支持搜索、筛选、断点续跑、参数重做、文件血缘校验、日志与本机诊断摘要导出。 |
-| **模型与组件** | 统一管理中文／英文 Qwen3-ASR、BS-RoFormer（PyTorch CUDA／CPU 双共存 + 实验性 ONNX WebGPU）与 Pedalboard，支持多镜像源竞速、SHA-256 完整校验与实时进度。 |
+| **模型与组件** | 统一管理中文／粤语／英文 Qwen3-ASR、BS-RoFormer（PyTorch CUDA／CPU 双共存 + 实验性 ONNX WebGPU）等组件，支持多镜像源竞速、SHA-256 完整校验与实时进度（混音核心已内置纯 MIT 原生引擎，无需额外安装）。 |
 | **设置与支持** | 浅色／深色主题、月光玻璃／纯色材质、中／英／日界面语言、界面缩放、[本机预设库](docs/PresetLibrary.zh-CN.md)、缓存扫描清理与在线更新管理。 |
 | **Agent／MCP（可选）** | 独立可选安装的技术预览，向兼容宿主暴露 8 个创作与诊断工具，不提供任意命令执行器。详见[MCP 配置脚本](tools/Setup-AgentMCP.ps1)。 |
 

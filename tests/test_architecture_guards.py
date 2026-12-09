@@ -354,7 +354,7 @@ def side_str(node):
 
 def test_no_raw_os_replace_outside_vwa_io():
     """Forbid bare os.replace() outside vwa_io.py (use vwa_io.replace_file for Windows retry semantics)."""
-    allowed = {'vwa_io.py', 'full_package_migrator.py'}  # full_package_migrator.py is frozen for Wave 4 retirement
+    allowed = {'vwa_io.py'}
     offenders = []
     for path in sorted((SRC / 'vwa').rglob('*.py')):
         if path.name in allowed:
@@ -368,6 +368,25 @@ def test_no_raw_os_replace_outside_vwa_io():
                     and node.func.value.id == 'os'):
                 offenders.append(f'{path.name}:{node.lineno}')
     assert not offenders, f'Use vwa.app.vwa_io.replace_file instead of bare os.replace(): {offenders}'
+
+
+def test_no_pedalboard_import_in_src():
+    """Forbid importing GPL pedalboard anywhere in src/vwa/ (retired in Wave 4)."""
+    offenders = []
+    for path in _iter_source_py():
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split('.')[0] == 'pedalboard':
+                        offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.split('.')[0] == 'pedalboard':
+                    offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('import_module', 'find_spec'):
+                if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'pedalboard':
+                    offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'GPL pedalboard is retired and forbidden in src/: {offenders}'
 
 
 def main():
@@ -384,6 +403,7 @@ def main():
     test_no_nested_native_file_dialog_chains()
     test_no_raw_reparse_bitmask_outside_vwa_paths()
     test_no_raw_os_replace_outside_vwa_io()
+    test_no_pedalboard_import_in_src()
     print('PASS test_architecture_guards')
 
 

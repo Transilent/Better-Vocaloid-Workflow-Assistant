@@ -40,7 +40,7 @@ jobs:
 
       - name: Install lint and L0 test dependencies
         shell: pwsh
-        run: python -m pip install --upgrade ruff numpy mido pyyaml scipy soundfile soxr
+        run: python -m pip install --upgrade ruff numpy mido pyyaml scipy soundfile soxr lxml
 
       - name: Prepare generated source tree
         shell: pwsh

@@ -40,57 +40,9 @@ _TICK_FACTOR = _SV_QUARTER // 480
 
 
 def _bootstrap_libresvip(*, protect_svp=False):
-    runtime = export_runtime(ROOT)
-    if runtime is None:
-        raise FileNotFoundError('工程互转运行库缺失（dependencies/export/libresvip）。')
-    settings = DATA_ROOT / 'cache/export-app'
-    settings.mkdir(parents=True, exist_ok=True)
-    os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
-    if str(runtime) not in sys.path:
-        sys.path.insert(0, str(runtime))
-    if protect_svp:
-        from vwa.formats.project_exports import protect_svp_continuations
+    from vwa.formats.libresvip_compat import bootstrap_libresvip
 
-        protect_svp_continuations()
-    # Work around LibreSVIP 2.9.2 upstream bugs in vsqx/vocaloid_controllers.py:
-    # 1) `param_def.vsqx_name` typo (actual field is `vsq_name`, mapped via `self.param_names[...].value`)
-    # 2) `mctrl_class.__dataclass_fields__["attr"]` fails on Pydantic `Vsq3MCtrl`/`Vsq4MCtrl`.
-    try:
-        from libresvip.model.vocaloid.controller_registry import VocaloidParameterDef, get_param_def
-        from libresvip.plugins.vsqx.model import Vsq3MCtrl, Vsq3TypeParamAttr, Vsq4MCtrl, Vsq4TypeParamAttr
-        from libresvip.plugins.vsqx.vocaloid_controllers import VsqxControllerAdapter
-
-        if not hasattr(VocaloidParameterDef, 'vsqx_name'):
-            VocaloidParameterDef.vsqx_name = property(lambda self: self.vsq_name)
-
-        if not getattr(VsqxControllerAdapter, '_vwa_patched', False):
-            def _patched_create_mctrl_list(self, curve, mctrl_class):
-                if curve.is_empty():
-                    return []
-                param_def = get_param_def(curve.name)
-                if param_def is not None and param_def.vsq_name and hasattr(self.param_names, param_def.vsq_name):
-                    vsqx_param_id = self.param_names[param_def.vsq_name].value
-                elif param_def is not None and param_def.vsq_name:
-                    vsqx_param_id = param_def.vsq_name
-                else:
-                    vsqx_param_id = curve.name
-                attr_cls = Vsq4TypeParamAttr if mctrl_class is Vsq4MCtrl else (
-                    Vsq3TypeParamAttr if mctrl_class is Vsq3MCtrl else None
-                )
-                mctrl_list = []
-                for event in curve.events:
-                    attr_val = (
-                        attr_cls(type_param_attr_id=vsqx_param_id, value=event.value)
-                        if attr_cls is not None
-                        else {'type_param_attr_id': vsqx_param_id, 'value': event.value}
-                    )
-                    mctrl_list.append(mctrl_class(pos_tick=event.pos, attr=attr_val))
-                return mctrl_list
-
-            VsqxControllerAdapter.create_mctrl_list = _patched_create_mctrl_list
-            VsqxControllerAdapter._vwa_patched = True
-    except ImportError:
-        pass
+    return bootstrap_libresvip(root=ROOT, data_root=DATA_ROOT, protect_svp=protect_svp)
 
 
 class _MidiConverter:

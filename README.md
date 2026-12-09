@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>Download v3.0.0</strong></a> ·
+  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>Download v4.0.0</strong></a> ·
   <a href="docs/UserGuide.en.md">User Guide</a> ·
   <a href="docs/Portable.en.md">Portable Guide</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -44,7 +44,7 @@
 
 ## Contents
 
-- [What's New in v3.0.0](#whats-new-in-v300)
+- [What's New in v4.0](#whats-new-in-v40)
 - [Workspaces & Capabilities](#workspaces--capabilities)
 - [Download & Installation](#download--installation)
 - [Upgrading from Older Versions](#upgrading-from-older-versions)
@@ -56,14 +56,13 @@
 
 ---
 
-## What's New in v3.0.0
+## What's New in v4.0
 
-- **Multi-Track Chorus & Pitch Workbench**: Compare dry vocal stems against reference MIDI, review phrase by phrase, draw precise pitch curves, tweak per-syllable dynamics, audition with native high-fidelity Signalsmith Stretch pitch shifting (8 kHz tonality & formant preservation), and export corrected stems.
-- **Safe 12-Format Project Converter**: Convert between 12 singing-synthesis formats (SVP/SV2, USTX, VPR, VSQX, ACEP, UFData, MIDI, etc.) with track splitting, readback health checks, and timed LRC/SRT lyric export—source files are never overwritten.
-- **16-Track Native Real-Time Mixdown Engine**: Upgraded from 3 vocal tracks to a full 16-track native WASAPI engine with device enumeration, hot-plug auto-reconnect, native limiter/output processing, 60 fps FBO waveforms, and draft crash recovery.
-- **Dual-Runtime BS-RoFormer + Experimental AMD WebGPU ONNX**: Coexisting PyTorch CUDA and CPU runtimes sharing one weight set, plus an opt-in isolated **BS-RoFormer ONNX (`10s FP16` / `20s FP16`)** component (`onnxruntime-webgpu 1.27.0`, credited to `@AU-ki`) mirrored directly on this repository.
-- **Zero-Dependency Online Installer & 2-Hop Auto-Migrator**: New 139 KB single-file `VWA-Online-Installer-3.0.0-x64.exe` (ZH/EN/JA, Dark/Light themes, Full/JPN cards, mirror racing, multi-threaded Range resume, non-destructive upgrade), plus seamless in-app 2-hop migration from v0.4.0, v1.x, and v2.x.
-- **UX & Security Hardening**: 4-scenario onboarding, Command Palette (`Ctrl+K`), Shortcut Cheat Sheet (`Ctrl+/`), drag-and-drop workspace routing, batch preparation queue, clearer component status badges, upgraded portable Python dependencies, and zero open security alerts.
+- **Pure MIT C++17 Native 5-Slot Mixdown Core (Zero GPL Dependencies)**: Built-in `vwa_mixdown_core.dll` (245 KB, MIT) delivers native de-esser, 4-band EQ, gate, compressor, reverb, and true-peak limiting (**25x+** faster than reference), fully retiring GPL Pedalboard.
+- **Velopack Delta Updates + Split `DATA_ROOT` Architecture**: Both installed and portable layouts use Velopack delta patching with immutable ModelScope commit verification and SSRF/redirect hardening, keeping program files separated from user data (`jobs`, `config.json`, `user-presets`) with automatic non-destructive first-run migration (`data_migration`).
+- **Studio A + Glass B Native Desktop UI (Qt 6.10.3)**: Native `Win32FramelessHost` (Aero Snap, accurate DPI framing, DWM animations), unified `QUndoStack` undo/redo across all editors, `pageActive` hibernation, modular 8-domain ZH/EN/JA i18n, and Cantonese preparation workflow.
+- **Backend Reliability & Modernization**: Global `Win32JobObject` child supervision (fast clean shutdown), atomic `.bak-1`/`.bak-2` persistence recovery, SQLite WAL preset indexing, source-hash-free cache keys, and unified secure XML engine (`lxml` primary + bounded `expat` fallback).
+- **Multi-Track Chorus & 12-Format Safe Converter**: Retains high-fidelity Signalsmith Stretch pitch correction, CAS caching, and lossless in-place editing across 12 singing-synthesis formats (SVP/SV2, USTX, VPR/VPRX, VSQX, ACEP, UFData, MIDI, etc.).
 
 ---
 
@@ -71,7 +70,7 @@
 
 | Workspace | Capabilities |
 | --- | --- |
-| **Preparation** | Import local audio or Bilibili BV/links (with batch queue), separate lead vocals, backing vocals, and accompaniment, transcribe Chinese, Japanese, or English lyrics and notes, and export MIDI, USTX, VSQX, or SVP with optional manual BPM and continuous pitch curves. |
+| **Preparation** | Import local audio or Bilibili BV/links (with batch queue), separate lead vocals, backing vocals, and accompaniment, transcribe Chinese, Cantonese, Japanese, or English lyrics and notes, and export MIDI, USTX, VSQX, or SVP with optional manual BPM and continuous pitch curves. |
 | **Tuning** | Open task projects or local SVP/SV2 (`version: 203+` independent groups supported), USTX, VPR, VSQX, ACEP, or UFData. Navigate by lyric, edit notes/lyrics, draw pitch, apply reference-vocal mapping, measured voicebank calibration, or Chinese-opera styling, and save non-destructively. |
 | **Chorus Workbench** | Multi-track vocal stem pitch/timing correction against reference MIDI with phrase review, hand-drawn pitch, syllable gain, native Signalsmith Stretch auditioning, and stem delivery. |
 | **Project Converter** | Standalone safe converter across 12 singing-synthesis project formats with track splitting, post-convert readback verification, and timed LRC/SRT lyric export. |
@@ -79,7 +78,7 @@
 | **Video Assembly** | Combine original video with your Mixdown with automatic alignment, manual offset, and optional loudness processing. |
 | **Publishing** | Prepare covers, titles, descriptions, credits, and platform drafts (Bilibili assisted upload; Xiaohongshu local handoff package with copy helpers and AI-content disclosure checklist). |
 | **Tasks & Results** | SQLite-backed task index with search, filtering, resume/retry, artifact lineage checks, raw logs, and one-click local diagnostic summaries. |
-| **Models & Components** | Manage Qwen3-ASR (Chinese/English), BS-RoFormer (PyTorch CUDA/CPU coexistence + opt-in ONNX WebGPU), and Pedalboard with mirror racing, SHA-256 verification, and clear active-tier badges. |
+| **Models & Components** | Manage Qwen3-ASR (Chinese/Cantonese/English) and BS-RoFormer (PyTorch CUDA/CPU coexistence + opt-in ONNX WebGPU) with mirror racing, SHA-256 verification, and clear active-tier badges (native MIT mixdown DSP is built in). |
 | **Settings & Support** | Light/Dark themes, Moonlight glass/solid surfaces, ZH/EN/JA UI languages, scaling, [local preset library](docs/PresetLibrary.en.md), safe cache cleanup, and in-app update checks. |
 | **Agent / MCP (Optional)** | Separate optional technical preview exposing eight tools for compatible hosts without adding an arbitrary command executor. See [MCP setup](tools/Setup-AgentMCP.ps1). |
 

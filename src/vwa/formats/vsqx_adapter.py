@@ -51,28 +51,10 @@ _CONTROL_RUNS = re.compile(
 
 
 def _decode_vsqx(raw: bytes) -> tuple[str, bool]:
-    if b"\x00" in raw:
-        raise ValueError("VSQX 只接收不含 NUL 的 UTF-8/UTF-8 BOM XML。")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")):
-        raise ValueError("VSQX 不接受 UTF-16/UTF-32；请先保存为 UTF-8。")
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeError as exc:
-        raise ValueError("VSQX 只接收 UTF-8/UTF-8 BOM XML。") from exc
-    if "\x00" in text:
-        raise ValueError("VSQX 文本包含 NUL。")
-    declaration = re.match(r"^<\?xml\b[^?]*\?>", text, flags=re.IGNORECASE | re.DOTALL)
-    if declaration:
-        encoding = re.search(
-            r"\bencoding\s*=\s*['\"]([^'\"]+)['\"]",
-            declaration.group(0),
-            flags=re.IGNORECASE,
-        )
-        if encoding and encoding.group(1).lower().replace("_", "-") not in {"utf-8", "utf8"}:
-            raise ValueError("VSQX XML 声明必须使用 UTF-8 编码。")
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, flags=re.IGNORECASE):
-        raise ValueError("VSQX 包含 DTD/ENTITY，拒绝解析。")
+    from vwa.formats.xml_engine import reject_dtd_entity, validate_utf8_xml
+
+    text, bom = validate_utf8_xml(raw, label="VSQX")
+    reject_dtd_entity(text, label="VSQX")
     return text, bom
 
 

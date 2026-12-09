@@ -180,11 +180,11 @@ class Wave3BComponentEngineAndScoreIRTest(unittest.TestCase):
         if not runtime_deps.runtime_dependency_report(root=ROOT)["pydantic_v2_available"]:
             self.skipTest("Pydantic v2 export runtime unavailable in minimal CI")
         cat = component_engine.load_component_catalog(root=ROOT)
-        self.assertEqual(len(cat.components), 14)
+        self.assertEqual(len(cat.components), 13)
         self.assertEqual(cat.components["builtin"].strategy, "repair_archive")
         self.assertEqual(cat.components["chinese"].strategy, "raw_files")
         self.assertEqual(cat.components["roformer"].strategy, "wheel_venv")
-        self.assertTrue(cat.components["pedalboard"].deprecated)
+        self.assertNotIn("pedalboard", cat.components)
 
     def test_score_ir_pydantic_roundtrip_and_conversion_service(self):
         if not runtime_deps.runtime_dependency_report(root=ROOT)["pydantic_v2_available"]:

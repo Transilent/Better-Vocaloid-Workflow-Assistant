@@ -271,21 +271,21 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
     try:
         if runtime is not None:
             runtime = real_root(runtime)
-        for path in ('dependencies/manifest.json', 'packaging/source-files.json', 'packaging/portable-files.json',
+        for path in ('dependencies/manifest.json', 'packaging/portable-files.json',
                      'components/runtime-features.json', 'packaging/migration-rules.json'):
             safe_path(root, path)
         deps = indexed(read_json(safe_path(root, 'dependencies/manifest.json'))['entries'], 'file')
-        source_names = read_json(safe_path(root, 'packaging/source-files.json'))['files']
-        source = indexed([{'file': name} for name in source_names], 'file')
         mappings = indexed(read_json(safe_path(root, 'packaging/portable-files.json'))['entries'], 'file')
-        for name in set(deps) | set(source) | set(mappings) | {row['source'] for row in mappings.values()}:
+        source_paths = {row['source'] for row in mappings.values()}
+        source = indexed([{'file': name} for name in source_paths], 'file')
+        for name in set(deps) | set(mappings) | source_paths:
             forbidden(name)
         # Source files are present in the checkout. Large dependency files are
         # deliberately left unopened in a source-only CI or developer audit.
-        for name in set(source) | {row['source'] for row in mappings.values()}:
+        for name in source_paths:
             if name not in deps or physical:
                 safe_path(root, name)
-        passed(current_gate, checked_declared_paths=len(set(deps) | set(source) | set(mappings)))
+        passed(current_gate, checked_declared_paths=len(set(deps) | set(mappings) | source_paths))
 
         current_gate = GATES[0]
         declared_models = {group: {prefix + leaf for prefix, leaves in

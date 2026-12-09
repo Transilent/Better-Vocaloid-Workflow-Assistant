@@ -84,7 +84,6 @@ class PackagingSafetyTests(unittest.TestCase):
             names.update((dll, receipt))
         sources = {name: name for name in names | set(gate.ROOT_NOTICES) | {MANIFEST, QWEN}}
         sources.update({'config.json': 'packaging/config.example.json', 'version.json': 'packaging/version.json'})
-        self.write_json('packaging/source-files.json', {'files': sorted(set(sources.values()))})
         self.write_json('packaging/portable-files.json', {
             'entries': [{'file': name, 'source': source} for name, source in sources.items()],
         })

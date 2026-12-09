@@ -63,7 +63,7 @@
       "id": "ui.icon_and_i18n_parity",
       "area": ["ui", "qml", "i18n"],
       "severity": "must",
-      "rule": "All QML UiIcon glyphs MUST exist in src/quick_ui/core/IconPaths.js, and every user-facing Chinese string MUST have matching en/ja entries in assets/i18n/additions.json with 0 missing keys.",
+      "rule": "All QML UiIcon glyphs MUST exist in src/quick_ui/core/IconPaths.js, and every user-facing Chinese string MUST have matching en/ja entries in assets/i18n/{en,ja}/*.json with 0 missing keys.",
       "anchor": "src/quick_ui/core/IconPaths.js"
     },
     {
@@ -77,8 +77,8 @@
       "id": "release.source_layout_canonical_src",
       "area": ["workspace", "release", "packaging"],
       "severity": "must",
-      "rule": "All application Python and QML sources live exclusively under src/ and load directly from src/ (no root mirror copies); keep packaging/source-files.json, packaging/portable-files.json, and dependencies/manifest.json synced.",
-      "anchor": "packaging/source-files.json"
+      "rule": "All application Python and QML sources live exclusively under src/ and load directly from src/ (no root mirror copies); keep packaging/package-rules.json, packaging/portable-files.json, and dependencies/manifest.json synced.",
+      "anchor": "packaging/package-rules.json"
     },
     {
       "id": "release.updater_qwen_canonical_names",

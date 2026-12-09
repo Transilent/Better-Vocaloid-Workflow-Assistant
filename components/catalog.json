@@ -117,13 +117,6 @@
       "managed_kind": "optional",
       "manifest_ref": "components/roformer-onnx.json",
       "mirror_policy": "dual_source_required"
-    },
-    "pedalboard": {
-      "category": "runtime",
-      "title": "Pedalboard Audio DSP",
-      "managed_kind": "optional",
-      "manifest_ref": "components/pedalboard.json",
-      "mirror_policy": "pypi_mirrors"
     }
   },
   "component_mirrors": [
