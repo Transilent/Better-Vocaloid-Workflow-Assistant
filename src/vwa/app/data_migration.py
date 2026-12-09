@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import shutil
 from typing import Iterable
+import uuid
 
-from vwa import DATA_ROOT, DEFAULT_JOBS_ROOT
+from vwa import APP_ROOT, DATA_ROOT, DEFAULT_JOBS_ROOT
 from vwa.app.vwa_io import atomic_json
+from vwa.app.vwa_paths import resolve_layout_roots
 
 RECEIPT_REL = Path('cache') / 'migration-receipt.json'
 _LEGACY_MARKERS = ('config.json', 'user-presets', 'jobs', 'cache/accounts')
@@ -126,13 +128,23 @@ def migrate_legacy_data(legacy_root: Path | str,
     if presets_copied:
         migrated['user_presets_files'] = presets_copied
 
-    # 3. cache/accounts/ & cache/tuning-sessions/
+    # 3. cache/accounts/, cache/tuning-sessions/, & UI state JSONs
     accounts_copied = _copy_tree_missing(src / 'cache' / 'accounts', dst / 'cache' / 'accounts')
     if accounts_copied:
         migrated['account_files'] = accounts_copied
     sessions_copied = _copy_tree_missing(src / 'cache' / 'tuning-sessions', dst / 'cache' / 'tuning-sessions')
     if sessions_copied:
         migrated['tuning_session_files'] = sessions_copied
+    state_copied = 0
+    for rel_state in ('cache/workspace.json', 'cache/appearance.json', 'cache/ui-state.json', 'cache/recent-items.json'):
+        src_state = src / rel_state
+        dst_state = dst / rel_state
+        if src_state.is_file() and not dst_state.exists():
+            dst_state.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_state, dst_state)
+            state_copied += 1
+    if state_copied:
+        migrated['state_json_files'] = state_copied
 
     # 4. Optional full jobs copy (default: keep legacy jobs in place and register as job root)
     if copy_jobs and (src / 'jobs').is_dir():
@@ -141,12 +153,65 @@ def migrate_legacy_data(legacy_root: Path | str,
         if jobs_copied:
             migrated['jobs_files'] = jobs_copied
 
+    try:
+        rel_src = os.path.relpath(src, dst)
+    except ValueError:
+        rel_src = ''
     receipt = {
-        'schema_version': 1,
+        'schema_version': 2,
+        'install_id': uuid.uuid4().hex,
         'migrated_at': datetime.now(timezone.utc).isoformat(),
         'source_root': str(src),
+        'source_root_rel': rel_src,
         'data_root': str(dst),
         'items': migrated,
     }
-    atomic_json(receipt_path, receipt)
+    atomic_json(receipt_path, receipt, backups=2)
     return {**receipt, 'skipped': False}
+
+
+def default_legacy_candidates(app_root: Path | str = APP_ROOT) -> list[Path]:
+    """Return safe, non-destructive candidate folders for first-run legacy migration."""
+    root = Path(app_root).expanduser().resolve()
+    candidates: list[Path] = []
+    if root.parent != root:
+        candidates.append(root.parent)
+    local_app = os.environ.get('LOCALAPPDATA') or ''
+    if local_app.strip():
+        base = Path(local_app.strip())
+        candidates.extend([
+            base / 'Programs' / 'Better-Vocaloid-Workflow-Assistant',
+            base / 'Better-Vocaloid-Workflow-Assistant',
+        ])
+    return candidates
+
+
+def auto_migrate_on_first_run(
+    app_root: Path | str = APP_ROOT,
+    data_root: Path | str | None = None,
+    *,
+    layout_mode: str | None = None,
+    candidates: Iterable[Path | str] | None = None,
+) -> dict | None:
+    """Wire first-run non-destructive migration for split Velopack layouts.
+
+    Returns the migration receipt dict when migration runs, or None when running
+    in flat/dev mode, testing mode, or when DATA_ROOT is already initialized.
+    """
+    if os.environ.get('VWA_TESTING') == '1':
+        return None
+    roots = resolve_layout_roots(app_root)
+    mode = layout_mode or roots.mode
+    if mode not in ('velopack_installed', 'velopack_portable'):
+        return None
+    target = Path(roots.data_root if data_root is None else data_root).expanduser().resolve()
+    if (target / 'config.json').is_file() or (target / RECEIPT_REL).is_file():
+        return None
+    search = list(default_legacy_candidates(app_root) if candidates is None else candidates)
+    legacy = detect_legacy_install(search, data_root=target)
+    if legacy is None:
+        return None
+    try:
+        return migrate_legacy_data(legacy, target, copy_jobs=False)
+    except (OSError, ValueError):
+        return None

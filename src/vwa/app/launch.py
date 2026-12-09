@@ -32,6 +32,13 @@ def _maybe_run_full_migrator():
 
 
 def main(argv=None):
+    if os.environ.get('VWA_TESTING') != '1':
+        try:
+            from vwa.app.data_migration import auto_migrate_on_first_run
+            auto_migrate_on_first_run(ROOT, DATA_ROOT)
+        except (OSError, ValueError, ImportError) as exc:
+            import logging
+            logging.getLogger(__name__).debug('First-run data migration skipped: %s', exc)
     migrator_rc = _maybe_run_full_migrator()
     if migrator_rc is not None:
         return migrator_rc

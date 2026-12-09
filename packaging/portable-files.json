@@ -134,12 +134,20 @@
       "source": "components/native-audio/chorus-pitch.json"
     },
     {
+      "file": "components/native-audio/mixdown-core.json",
+      "source": "components/native-audio/mixdown-core.json"
+    },
+    {
       "file": "components/native-audio/native-audio.json",
       "source": "components/native-audio/native-audio.json"
     },
     {
       "file": "components/native-audio/vwa_chorus_pitch.dll",
       "source": "components/native-audio/vwa_chorus_pitch.dll"
+    },
+    {
+      "file": "components/native-audio/vwa_mixdown_core.dll",
+      "source": "components/native-audio/vwa_mixdown_core.dll"
     },
     {
       "file": "components/native-audio/vwa_native_output.dll",
@@ -754,6 +762,10 @@
       "source": "src/vwa/app/process_control.py"
     },
     {
+      "file": "src/vwa/app/runtime_deps.py",
+      "source": "src/vwa/app/runtime_deps.py"
+    },
+    {
       "file": "src/vwa/app/runtime_devices.py",
       "source": "src/vwa/app/runtime_devices.py"
     },
@@ -1012,6 +1024,10 @@
     {
       "file": "src/vwa/mixdown/mixdown_metering.py",
       "source": "src/vwa/mixdown/mixdown_metering.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_native_core.py",
+      "source": "src/vwa/mixdown/mixdown_native_core.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_native_output.py",

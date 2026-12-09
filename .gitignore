@@ -27,6 +27,7 @@ dependencies/vocal2midi/experiments/
 *.dll
 /components/native-audio/native-audio.json
 /components/native-audio/chorus-pitch.json
+/components/native-audio/mixdown-core.json
 *.pyd
 *.onnx
 *.gguf

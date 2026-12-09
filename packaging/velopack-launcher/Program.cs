@@ -116,6 +116,7 @@ internal static class Program
         string proxyMode = cfgProxyMode;
         string proxyUrl = cfgProxyUrl;
         bool noRestart = false;
+        bool requireImmutableModelScope = false;
         var feedBases = new List<string>();
 
         for (int i = 1; i < args.Length; i++)
@@ -127,6 +128,7 @@ internal static class Program
             else if (a == "--proxy-url" && i + 1 < args.Length) proxyUrl = args[++i].Trim();
             else if (a == "--feed-base" && i + 1 < args.Length) feedBases.Add(args[++i].Trim());
             else if (a == "--no-restart") noRestart = true;
+            else if (a == "--require-immutable-modelscope") requireImmutableModelScope = true;
         }
         channel = channel is "beta" or "prerelease" ? "beta" : "stable";
 
@@ -158,7 +160,12 @@ internal static class Program
                 ? feedBases
                 : ModelScopeMirrorUpdateSource.DefaultFeedBases(channel, source).ToList();
 
-            using var mirror = new ModelScopeMirrorUpdateSource(bases, proxyMode, proxyUrl);
+            using var mirror = new ModelScopeMirrorUpdateSource(
+                bases,
+                proxyMode,
+                proxyUrl,
+                allowLoopbackFeeds: feedBases.Count > 0,
+                requireImmutableModelScopeAssets: requireImmutableModelScope);
             var mgr = new UpdateManager(mirror, new UpdateOptions
             {
                 ExplicitChannel = channel,

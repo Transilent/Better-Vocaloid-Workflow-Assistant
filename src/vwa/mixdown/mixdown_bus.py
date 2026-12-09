@@ -19,6 +19,7 @@ import uuid
 from vwa.app.vwa_io import atomic_json
 from vwa.mixdown import mixdown_nodes as nodes, mixdown_request as request_contract
 from vwa.mixdown.mixdown_ffmpeg import MixdownError, _ffmpeg_executable
+from vwa.mixdown.mixdown_native_core import resolve_mixdown_backend
 from vwa.mixdown.mixdown_runtime import load_pedalboard
 from vwa.mixdown import mixdown_sources as audition
 
@@ -523,13 +524,12 @@ def measure_track_reverb(room, decay, delay, low, high, sample_rate, cache_root)
     from types import SimpleNamespace
     import numpy
 
-    pedalboard = load_pedalboard() or nodes.ScientificEffects()
+    pedalboard, backend_name = resolve_mixdown_backend()
     kernel = lambda: _track_room_plugin(pedalboard, sample_rate, room, decay, low, high)
     measured = _measure_reverb_edc_chunked(
         pedalboard, SimpleNamespace(reverb_profile=room), sample_rate, cache_root, numpy, delay,
         kernel=kernel, extra_signature={'scope': 'track', 'decay': decay, 'low': low, 'high': high,
-                                        'backend': 'scipy' if isinstance(pedalboard, nodes.ScientificEffects)
-                                        else 'pedalboard'},
+                                        'backend': backend_name},
     )
     return {**measured, 'available': True}
 
@@ -665,15 +665,12 @@ class VocalBus:
                     "实时 PRE-LIMITER 渲染缺少 SoundFile。"
                 ) from error
             soundfile = soundfile_module
-        if pedalboard is None:
-            pedalboard = load_pedalboard()
-        if pedalboard is None:
-            pedalboard = nodes.ScientificEffects()
+        pedalboard, backend_name = resolve_mixdown_backend(pedalboard)
 
         self._numpy = numpy
         self._soundfile = soundfile
         self._pedalboard = pedalboard
-        self.effects_backend = "scipy" if isinstance(pedalboard, nodes.ScientificEffects) else "pedalboard"
+        self.effects_backend = backend_name
         settings = request_contract._settings(request)
         options = audition._v3_options(request, settings)
         self._reduction_track = _reduction_track(request, settings)
@@ -873,9 +870,11 @@ class VocalBus:
             if cached is not None:
                 return dict(cached)
         try:
+            extra_sig = {"backend": self.effects_backend} if self.effects_backend == "native" else None
             measured = _measure_reverb_edc_chunked(
                 self._pedalboard, settings, self.sample_rate,
                 self._cache_root, self._numpy, options.reverb_predelay_ms,
+                extra_signature=extra_sig,
             )
             result = dict(measured)
             result.update({
@@ -919,10 +918,12 @@ class VocalBus:
         if signature == self._reverb_kernel_signature:
             return
         try:
+            extra_sig = {"backend": self.effects_backend} if self.effects_backend == "native" else None
             measured = _measure_reverb_edc_chunked(
                 self._pedalboard, self._request_settings, self.sample_rate,
                 self._cache_root, self._numpy,
                 self._options.reverb_predelay_ms,
+                extra_signature=extra_sig,
             )
             result = dict(measured)
             result.update({
@@ -999,7 +1000,11 @@ class VocalBus:
                         self.channels, self._numpy,
                     )
                 elif name == "deesser":
-                    plugin = nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
+                    make_deesser = getattr(self._pedalboard, "make_deesser", None)
+                    if callable(make_deesser):
+                        plugin = make_deesser(self.sample_rate, self.channels)
+                    else:
+                        plugin = nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
                 slots[key] = _EffectSlot(plugin, tuple(warnings))
         except Exception as error:
             raise MixdownError("无法创建 PRE-LIMITER 人声处理链。") from error

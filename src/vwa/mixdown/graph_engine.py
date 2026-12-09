@@ -54,7 +54,12 @@ class MixGraph:
         self.sample_rate = int(self._pre.sample_rate)
         self.channels = int(self._pre.channels)
         try:
-            self._limiter = PeakGuard(self.sample_rate)
+            backend = getattr(self._pre, "_pedalboard", None)
+            make_limiter = getattr(backend, "make_limiter", None)
+            if callable(make_limiter):
+                self._limiter = make_limiter(self.sample_rate, self.channels)
+            else:
+                self._limiter = PeakGuard(self.sample_rate)
         except Exception:
             self._pre.close()
             raise

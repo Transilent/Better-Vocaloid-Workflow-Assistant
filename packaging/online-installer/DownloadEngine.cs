@@ -267,6 +267,11 @@ namespace VwaOnlineInstaller
                         targetDir, plan.Version, opts.CreateStartMenu, opts.CreateDesktop);
                 }
 
+                // Best-effort silent bytecode prewarm into cache\pycache (keeps src\ free of .pyc
+                // and trims cold-start latency without bloating Core ZIP archives).
+                emit(4, 88, 100, I18n.T("status_shortcuts"));
+                PrewarmBytecodeBestEffort(targetDir, ct);
+
                 // Clean up temporary cache on target drive after successful install
                 MigrationEngine.SafeDeleteTree(cacheRoot);
                 try
@@ -282,6 +287,58 @@ namespace VwaOnlineInstaller
             {
                 MigrationEngine.SafeDeleteTree(stagingDir);
                 throw;
+            }
+        }
+
+        private static void PrewarmBytecodeBestEffort(string targetDir, CancellationToken ct)
+        {
+            try
+            {
+                if (ct.IsCancellationRequested) return;
+                string pythonExe = Path.Combine(targetDir, "dependencies", "vocal2midi", "python", "python.exe");
+                string srcDir = Path.Combine(targetDir, "src");
+                if (!File.Exists(pythonExe) || !Directory.Exists(srcDir)) return;
+
+                string pycacheDir = Path.Combine(targetDir, "cache", "pycache");
+                Directory.CreateDirectory(pycacheDir);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = pythonExe,
+                    Arguments = "-m compileall -q -j 0 \"" + srcDir + "\"",
+                    WorkingDirectory = targetDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                psi.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";
+                psi.EnvironmentVariables["PYTHONPYCACHEPREFIX"] = pycacheDir;
+
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc == null) return;
+                    const int budgetMs = 25000;
+                    int elapsed = 0;
+                    while (!proc.HasExited && elapsed < budgetMs)
+                    {
+                        if (ct.IsCancellationRequested)
+                        {
+                            try { proc.Kill(); } catch (Exception) { }
+                            return;
+                        }
+                        if (proc.WaitForExit(200)) break;
+                        elapsed += 200;
+                    }
+                    if (!proc.HasExited)
+                    {
+                        try { proc.Kill(); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Prewarm is strictly best-effort and must never fail installation.
             }
         }
 

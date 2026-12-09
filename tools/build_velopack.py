@@ -34,15 +34,39 @@ def assembly_version(version: str) -> str:
     return f"{m.group(1)}.{m.group(2)}.{m.group(3)}.0"
 
 
+def _maintenance_tool_candidates(tool_name: str) -> list[Path]:
+    """Discover optional local .NET/vpk tooling via paths.json or sibling work caches without hardcoded dates."""
+    found: list[Path] = []
+    maint_root = ROOT.parent.parent
+    paths_json = maint_root / "workspace" / "paths.json"
+    if paths_json.is_file():
+        try:
+            cfg = json.loads(paths_json.read_text(encoding="utf-8-sig"))
+            for key in (tool_name, f"{tool_name}_exe"):
+                raw = cfg.get(key)
+                if isinstance(raw, str) and raw.strip():
+                    found.append(Path(raw.strip()))
+        except (OSError, ValueError):
+            pass
+    work_dir = maint_root / "work"
+    if work_dir.is_dir():
+        patterns = ("*/.dotnet/dotnet.exe", "*/dotnet8/dotnet.exe") if tool_name == "dotnet" else ("*/.tools/vpk.exe",)
+        for pattern in patterns:
+            for hit in sorted(work_dir.glob(pattern)):
+                found.append(hit)
+    return found
+
+
 def find_dotnet() -> Path:
     for env_key in ("VWA_DOTNET_EXE", "DOTNET_EXE"):
         val = (os.environ.get(env_key) or "").strip()
         if val and Path(val).is_file():
             return Path(val).resolve()
     candidates = [
-        ROOT.parent.parent / "work" / "velopack-poc-20261206" / ".dotnet" / "dotnet.exe",
+        *_maintenance_tool_candidates("dotnet"),
         shutil.which("dotnet"),
         Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "dotnet" / "dotnet.exe",
+        Path.home() / ".dotnet" / "dotnet.exe",
     ]
     for cand in candidates:
         if not cand:
@@ -59,13 +83,42 @@ def find_vpk() -> Path:
         return Path(val).resolve()
     candidates = [
         shutil.which("vpk"),
-        ROOT.parent.parent / "work" / "velopack-poc-20261206" / ".tools" / "vpk.exe",
+        *_maintenance_tool_candidates("vpk"),
         Path.home() / ".dotnet" / "tools" / "vpk.exe",
     ]
     for cand in candidates:
         if cand and Path(cand).is_file():
             return Path(cand).resolve()
     raise FileNotFoundError("未找到 Velopack CLI (vpk.exe)，请设置 VWA_VPK_EXE 或运行 dotnet tool install -g vpk。")
+
+
+def build_immutable_feed_metadata(feed_file: Path, *, commit_sha: str, channel: str) -> dict:
+    """Build immutable ModelScope Velopack feed metadata pinned to a 40-char commit hash."""
+    sha = str(commit_sha or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        raise ValueError(f"ModelScope commit SHA must be 40 hex chars, got: {commit_sha!r}")
+    ch = "beta" if str(channel or "").strip().lower() in ("beta", "prerelease") else "stable"
+    feed = json.loads(Path(feed_file).read_text(encoding="utf-8-sig"))
+    return {
+        "schema_version": 1,
+        "channel": ch,
+        "modelscope_commit": sha,
+        "feed_bases": [
+            f"https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/{sha}/velopack/{ch}",
+            f"https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/velopack-{ch}",
+        ],
+        "assets": [
+            {
+                "file_name": row.get("FileName", ""),
+                "sha256": row.get("SHA256", ""),
+                "size": row.get("Size", 0),
+                "type": row.get("Type", ""),
+                "version": row.get("Version", ""),
+            }
+            for row in feed.get("Assets", [])
+            if isinstance(row, dict)
+        ],
+    }
 
 
 def publish_launcher(
