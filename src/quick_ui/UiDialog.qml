@@ -6,6 +6,24 @@ import QtQuick.Layouts
 Dialog {
     id: dialog
     property QtObject theme: VwaTheme
+    property var _afterClosedAction: null
+
+    function openAfterClosed(callback) {
+        if (visible) {
+            _afterClosedAction = callback
+            close()
+        } else if (callback) {
+            Qt.callLater(callback)
+        }
+    }
+
+    onClosed: {
+        if (_afterClosedAction) {
+            const action = _afterClosedAction
+            _afterClosedAction = null
+            Qt.callLater(action)
+        }
+    }
 
     parent: Overlay.overlay
     x: parent ? Math.round((parent.width - width) / 2) : 0

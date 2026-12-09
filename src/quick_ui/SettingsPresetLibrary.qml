@@ -128,18 +128,18 @@ UiDialog {
                 theme: library.theme
                 text: library.t("导入预设文件…")
                 enabled: !library.view.busy
-                onClicked: importPicker.open()
+                onClicked: importPicker.openDeferred()
             }
             UiButton { theme: library.theme; primary: true; text: library.t("完成"); onClicked: library.close() }
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: importPicker
         title: library.t("选择预设文件")
         nameFilters: [library.t("预设文件") + " (*.vwapreset *.vwastyle *.json)"]
-        onAccepted: {
-            if (library.controller.previewPresetImport(selectedFile)) importPrompt.open()
+        onChosen: f => {
+            if (library.controller.previewPresetImport(f)) importPrompt.open()
         }
     }
     VwaFileDialog {

@@ -54,13 +54,14 @@ Rectangle {
     property var protectionIssues: ({rows: [], truncated: false})
     readonly property var draftReview: editStatus.draftReview || ({})
     function showDraftReview() {
-        if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.opened)
+        if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.visible)
             draftDialog.open()
     }
     onDraftReviewChanged: Qt.callLater(showDraftReview)
     onVisibleChanged: {
         if (!visible) {
             if (lyrics) lyrics.close()
+            if (draftDialog && draftDialog.visible) draftDialog.close()
             if (controller) controller.stopReviewAudio()
         }
         Qt.callLater(showDraftReview)
@@ -68,6 +69,7 @@ Rectangle {
     onTabChanged: {
         if (tab !== 0) {
             if (lyrics) lyrics.close()
+            if (draftDialog && draftDialog.visible) draftDialog.close()
             if (controller) controller.stopReviewAudio()
         }
         Qt.callLater(showDraftReview)

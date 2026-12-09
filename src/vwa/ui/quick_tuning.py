@@ -238,6 +238,9 @@ class QuickTuning(QObject):
 
         self._curve_worker = WorkerLane(self, 'tuning-curves', needs_scipy=True)
         self._review_audio_worker = WorkerLane(self, 'tuning-review-audio', needs_scipy=True)
+        self._preset_worker = WorkerLane(self, 'tuning-presets')
+        self._presets_pending = False
+        self._closed = False
         self._review_audio_timer = QTimer(self)
         self._review_audio_timer.setInterval(45)
         self._review_audio_timer.timeout.connect(self._poll_review_audio)
@@ -1864,12 +1867,29 @@ class QuickTuning(QObject):
         self.preparedStyleProfileChanged.emit()
 
     def refresh_presets(self):
-        if self.worker.kind:
+        if self._closed:
             return
-        try:
-            self._set_catalog(self._library.snapshot())
-        except (ValueError, OSError) as error:
-            self._error(error)
+        if self._preset_worker.kind:
+            self._presets_pending = True
+            return
+
+        def work(_stop, _send):
+            return self._library.snapshot()
+
+        def finish(snapshot, error):
+            if self._closed:
+                return
+            if self._presets_pending:
+                self._presets_pending = False
+                self.refresh_presets()
+                return
+            if error is not None:
+                self._error(error)
+                return
+            if isinstance(snapshot, dict):
+                self._set_catalog(snapshot)
+
+        self._preset_worker.start('tuning-presets', work, finish)
 
     def _update_notes(self, *, schedule_curves=True, notify_pitch=True):
         if self.project:
@@ -4778,7 +4798,7 @@ class QuickTuning(QObject):
         watched = self._editor_watch.files() + self._editor_watch.directories()
         if watched:
             self._editor_watch.removePaths(watched)
-        lanes = [self._review_audio_worker, self._curve_worker]
+        lanes = [self._review_audio_worker, self._curve_worker, self._preset_worker]
         if getattr(self, '_reference_worker', None):
             lanes.append(self._reference_worker)
         if '_style_board' in self.__dict__:

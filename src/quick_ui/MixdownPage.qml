@@ -160,10 +160,11 @@ Rectangle {
                     leadingGlyph: "layers"
                     text: page.t("混音预设"); trailingGlyph: "chevron_down"
                     enabled: !page.view.busy
-                    onClicked: presets.open()
+                    onClicked: presets.visible ? presets.close() : presets.open()
                     UiMenu {
                         id: presets
                         theme: page.theme; y: parent.height + 4
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                         Repeater {
                             model: page.controller.presets.filter(row => row.key !== "custom")
                             delegate: UiMenuItem {
@@ -872,12 +873,12 @@ Rectangle {
                 }
                 Button {
                     text: page.t("仍按当前试听导出")
-                    onClicked: { page.keepAudition = true; guardDialog.close(); exportSettings.open() }
+                    onClicked: { page.keepAudition = true; guardDialog.openAfterClosed(() => exportSettings.open()) }
                 }
                 Button {
                     primary: true
                     text: page.t("恢复完整效果并导出")
-                    onClicked: { page.keepAudition = false; guardDialog.close(); exportSettings.open() }
+                    onClicked: { page.keepAudition = false; guardDialog.openAfterClosed(() => exportSettings.open()) }
                 }
             }
         }
@@ -894,10 +895,10 @@ Rectangle {
             currentIndex: page.bits === 24 ? 0 : 1
             onActivated: index => page.bits = index === 0 ? 24 : 16
         }
-        onAccepted: {
+        onAccepted: exportSettings.openAfterClosed(() => {
             outputPicker.selectedFile = page.controller.suggestedStudioOutput()
             outputPicker.open()
-        }
+        })
     }
     UiDialog {
         id: resetTrack

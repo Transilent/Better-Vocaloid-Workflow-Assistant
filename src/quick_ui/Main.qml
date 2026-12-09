@@ -83,6 +83,8 @@ ApplicationWindow {
     property bool drawerRequested: false
     property bool closingAfterTask: false
     property bool discardChorusOnExit: false
+    property bool allowClose: false
+    property bool closingAnimRunning: false
     property int pageVisit: 0
     property int backgroundPageLimit: 4
     readonly property QtObject keyboard: controller.ux
@@ -804,6 +806,8 @@ ApplicationWindow {
         width: 356
         padding: 10
         focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        property double _closedAtMs: 0
         function reposition() {
             const host = Overlay.overlay || window.contentItem
             if (!host || !songButton) return
@@ -829,7 +833,10 @@ ApplicationWindow {
             reposition()
             songSearch.forceActiveFocus()
         }
-        onClosed: songSearch.clear()
+        onClosed: {
+            _closedAtMs = Date.now()
+            songSearch.clear()
+        }
         Connections {
             target: window
             function onWidthChanged() { if (songPopover.visible) songPopover.reposition() }
@@ -1215,7 +1222,10 @@ ApplicationWindow {
                 bottomPadding: 4
                 text: window.controller.songs.current.title || window.t("选择或新建歌曲")
                 helpText: text + "\n" + window.withKey(window.t("搜索歌曲与操作"), "spotlight")
-                onClicked: songPopover.visible ? songPopover.close() : songPopover.open()
+                onClicked: {
+                    if (songPopover.visible) songPopover.close()
+                    else if ((Date.now() - songPopover._closedAtMs) > 120) songPopover.open()
+                }
             }
 
             NavGroup { group: window.navGroups[0]; Layout.topMargin: window.compact ? 2 : 10 }
@@ -2052,7 +2062,7 @@ ApplicationWindow {
         sourceComponent: StartupCards { theme: window.tokens; controller: window.controller }
         onLoaded: {
             if (showingGuide) item.openGuide()
-            else if (showingUpdate) item.openUpdate()
+            if (showingUpdate) item.openUpdate()
         }
     }
     Connections {
@@ -2073,19 +2083,63 @@ ApplicationWindow {
     UiToastStack { theme: window.tokens; controller: window.controller }
 
     Loader {
-        active: window.controller.shellDiagnosticsOpen
-        sourceComponent: DiagnosticsDialog { theme: window.tokens; controller: window.controller.support }
+        id: diagnosticsLoader
+        property bool keepLoaded: false
+        active: window.controller.shellDiagnosticsOpen || keepLoaded
+        sourceComponent: DiagnosticsDialog {
+            theme: window.tokens
+            controller: window.controller.support
+            onAboutToShow: diagnosticsLoader.keepLoaded = true
+            onClosed: diagnosticsLoader.keepLoaded = false
+        }
+    }
+
+    ParallelAnimation {
+        id: shellEnterAnim
+        NumberAnimation { target: window.contentItem; property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
+        NumberAnimation { target: window.contentItem; property: "scale"; from: 0.985; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+    }
+
+    ParallelAnimation {
+        id: shellExitAnim
+        NumberAnimation { target: window.contentItem; property: "opacity"; to: 0; duration: 120; easing.type: Easing.InCubic }
+        NumberAnimation { target: window.contentItem; property: "scale"; to: 0.985; duration: 120; easing.type: Easing.InCubic }
+        onFinished: {
+            window.closingAnimRunning = false
+            window.allowClose = true
+            window.close()
+        }
+    }
+
+    Component.onCompleted: {
+        if (window.showWindow && !VwaTheme.reduceMotion) {
+            window.contentItem.transformOrigin = Item.Center
+            window.contentItem.opacity = 0
+            window.contentItem.scale = 0.985
+            shellEnterAnim.start()
+        }
     }
 
     onClosing: function(event) {
+        if (window.closingAnimRunning) {
+            event.accepted = false
+            return
+        }
         if ((controller.hasActiveOperations || controller.mixPreviewLoading) && !closingAfterTask) {
             event.accepted = false
-            exitDialog.open()
+            if (!exitDialog.visible) exitDialog.open()
         } else if (controller.chorusHasUnsavedChanges && !discardChorusOnExit) {
             event.accepted = false
-            chorusExitDialog.open()
-        } else {
+            if (!chorusExitDialog.visible) chorusExitDialog.open()
+        } else if (!window.allowClose && window.showWindow && !VwaTheme.reduceMotion) {
+            event.accepted = false
+            window.closingAnimRunning = true
             controller.flushDraftsForClose()
+            window.contentItem.transformOrigin = Item.Center
+            shellExitAnim.start()
+        } else {
+            if (!window.allowClose)
+                controller.flushDraftsForClose()
         }
     }
 
@@ -2173,6 +2227,7 @@ ApplicationWindow {
                     text: window.controller.text("取消")
                     onClicked: {
                         window.closingAfterTask = false
+                        window.controller.cancelPendingExit()
                         chorusExitDialog.close()
                     }
                 }
@@ -2189,7 +2244,10 @@ ApplicationWindow {
                 }
             }
         }
-        onRejected: window.closingAfterTask = false
+        onRejected: {
+            window.closingAfterTask = false
+            window.controller.cancelPendingExit()
+        }
     }
 
     Popup {
@@ -2256,7 +2314,11 @@ ApplicationWindow {
                     theme: window.tokens
                     primary: true
                     text: window.controller.text("继续等待")
-                    onClicked: exitDialog.close()
+                    onClicked: {
+                        window.closingAfterTask = false
+                        window.controller.cancelPendingExit()
+                        exitDialog.close()
+                    }
                 }
             }
         }
@@ -2265,14 +2327,18 @@ ApplicationWindow {
 
     Connections {
         target: window.controller
-        function onCloseReady() { window.closingAfterTask = true; window.close() }
+        function onCloseReady() {
+            if (window.closingAnimRunning) return
+            window.closingAfterTask = true
+            window.close()
+        }
     }
 
-    // Native 8-edge resize zones for frameless windowed mode
+    // Native 8-edge resize zones for frameless windowed mode (Windows uses native WM_NCHITTEST)
     Item {
         id: framelessResizeGrips
         anchors.fill: parent
-        visible: !window.isMaximized
+        visible: !window.isMaximized && Qt.platform.os !== "windows"
         z: 100
         readonly property int edge: 5
         readonly property int corner: 10

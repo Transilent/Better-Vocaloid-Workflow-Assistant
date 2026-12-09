@@ -21,9 +21,9 @@ Dialog {
 
     function tr(message) { return controller.text(message) }
     function sync() {
-        if (diagnostic.open && !opened)
+        if (diagnostic.open && !visible)
             open()
-        else if (!diagnostic.open && opened)
+        else if (!diagnostic.open && visible)
             close()
     }
 
@@ -163,7 +163,7 @@ Dialog {
                 theme: dialog.theme
                 quiet: true
                 text: dialog.tr("关闭")
-                onClicked: dialog.controller.closeDiagnostics()
+                onClicked: dialog.close()
             }
         }
     }
@@ -299,18 +299,18 @@ Dialog {
                     primary: true
                     visible: issueDialog.reviewing
                     text: dialog.tr("保存本地 JSON…")
-                    onClicked: saveIssueDialog.open()
+                    onClicked: saveIssueDialog.openDeferred()
                 }
             }
         }
-        FileDialog {
+        VwaFileDialog {
             id: saveIssueDialog
             objectName: "issueSaveFileDialog"
             title: dialog.tr("保存本地 Issue 包")
             fileMode: FileDialog.SaveFile
             defaultSuffix: "json"
             nameFilters: ["JSON (*.json)"]
-            onAccepted: dialog.controller.exportIssue(selectedFile)
+            onChosen: f => dialog.controller.exportIssue(f)
         }
     }
 

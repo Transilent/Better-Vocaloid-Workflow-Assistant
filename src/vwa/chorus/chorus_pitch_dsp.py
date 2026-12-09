@@ -7,7 +7,11 @@ import os
 from pathlib import Path
 
 import numpy as np
-import soxr
+
+
+def _soxr():
+    import soxr
+    return soxr
 
 
 _FLOAT_PTR = POINTER(c_float)
@@ -147,7 +151,7 @@ def render_continuous_time_warp(clip, rate, pad_frames, source_map, check):
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
         scale = work_rate / rate
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         work_out = max(1, round(out_frames * scale))
         work_pad = min(len(down) - 1, max(0, round(pad_frames * scale)))
         work_map = np.interp(
@@ -157,7 +161,7 @@ def render_continuous_time_warp(clip, rate, pad_frames, source_map, check):
         ) * scale
         work_map = np.maximum.accumulate(np.clip(work_map, 0., max(0., len(down) - work_pad - 1.)))
         warped = render_continuous_time_warp(down.T, work_rate, work_pad, work_map, check)
-        restored = soxr.resample(warped.T, work_rate, rate).T
+        restored = _soxr().resample(warped.T, work_rate, rate).T
         if restored.shape[1] < out_frames:
             tail = np.repeat(restored[:, -1:], out_frames - restored.shape[1], axis=1)
             return np.ascontiguousarray(np.concatenate((restored, tail), axis=1), dtype=np.float32)
@@ -294,7 +298,7 @@ def render_continuous_pitch_time_warp(
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
         scale = work_rate / rate
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         work_out = max(1, round(out_frames * scale))
         work_pad = min(len(down) - 1, max(0, round(pad_frames * scale)))
         work_map = np.interp(
@@ -310,7 +314,7 @@ def render_continuous_pitch_time_warp(
             down.T, work_rate, work_pad, work_map, work_shift, check,
             tonality_hz=tonality_hz, formants=formants, f0_hz=work_f0, window_ms=window_ms,
         )
-        restored = soxr.resample(warped.T, work_rate, rate).T
+        restored = _soxr().resample(warped.T, work_rate, rate).T
         if restored.shape[1] < out_frames:
             tail = np.repeat(restored[:, -1:], out_frames - restored.shape[1], axis=1)
             return np.ascontiguousarray(np.concatenate((restored, tail), axis=1), dtype=np.float32)
@@ -385,7 +389,7 @@ def render_signalsmith_pitch(
     work_rate = rate
     while work_rate > 96000:
         work_rate = round(work_rate / 2)
-    down = soxr.resample(clip.T, rate, work_rate)
+    down = _soxr().resample(clip.T, rate, work_rate)
     control = np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(shift)), shift)
     work_f0 = (np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(f0_hz)), f0_hz)
                if f0_hz is not None else None)
@@ -393,7 +397,7 @@ def render_signalsmith_pitch(
         down.T, work_rate, control, check,
         tonality_hz=tonality_hz, formants=formants, f0_hz=work_f0, window_ms=window_ms,
     )
-    restored = soxr.resample(changed.T, work_rate, rate).T
+    restored = _soxr().resample(changed.T, work_rate, rate).T
     if restored.shape[1] < len(shift):
         return np.concatenate((restored, clip[:, restored.shape[1]:]), axis=1)
     return restored[:, :len(shift)]
@@ -549,10 +553,10 @@ def render_vocal_pitch(clip, rate, shift, check):
         work_rate = rate
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         control = np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(shift)), shift)
         changed = render_vocal_pitch(down.T, work_rate, control, check)
-        restored = soxr.resample(changed.T, work_rate, rate).T
+        restored = _soxr().resample(changed.T, work_rate, rate).T
         if restored.shape[1] < len(shift):
             return np.concatenate((restored, clip[:, restored.shape[1]:]), axis=1)
         return restored[:, :len(shift)]
@@ -562,7 +566,7 @@ def render_vocal_pitch(clip, rate, shift, check):
     clock = np.r_[0., np.cumsum(np.exp2(-np.asarray(shift, dtype=np.float64) / 12.))]
     target_len = max(1, round(clock[-1]))
     src_frames = np.interp(np.arange(target_len), clock, np.arange(len(clock)))
-    expanded = soxr.resample(clip.T, rate, rate * 2, quality='HQ')
+    expanded = _soxr().resample(clip.T, rate, rate * 2, quality='HQ')
     positions = np.minimum(src_frames * 2., len(expanded) - 1.)
     left = positions.astype(np.int64)
     right = np.minimum(left + 1, len(expanded) - 1)

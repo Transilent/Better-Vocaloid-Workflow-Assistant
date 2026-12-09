@@ -43,6 +43,7 @@ QT6_TESTS: frozenset[str] = frozenset({
     'test_v400_beta1_ux_regressions.py',
     'test_wave2_persistence_and_paths.py',
     'test_wave2_shutdown_and_jobs.py',
+    'test_wave2_window_and_modals.py',
     'test_wave4_1_fluency_isolation.py',
     'test_wave4_2_gpu_and_worker.py',
     'test_wave4_3_piano_roll_ux.py',

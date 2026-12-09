@@ -272,10 +272,10 @@ Rectangle {
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: attachDialog
         title: drawer.t("关联外部文件")
         fileMode: FileDialog.OpenFiles
-        onAccepted: drawer.song.linkFiles(selectedFiles)
+        onChosenFiles: files => drawer.song.linkFiles(files)
     }
 }

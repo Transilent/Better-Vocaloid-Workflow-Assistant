@@ -267,12 +267,12 @@ Rectangle {
                     Tool {
                         glyph: "chevron_down"; text: page.t("选择处理项目和范围")
                         enabled: page.canProcess
-                        onClicked: scope.open()
+                        onClicked: scope.visible ? scope.close() : scope.open()
                         Popup {
                             id: scope
                             y: parent.height + 4; width: 264; padding: 12
                             focus: true
-                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                             background: UiCard { theme: page.theme }
                             contentItem: ColumnLayout {
                                 spacing: 6
@@ -452,10 +452,11 @@ Rectangle {
                             leadingGlyph: "target"
                             text: page.t("吸附"); trailingGlyph: "chevron_down"
                             selected: page.snapDivision > 0
-                            onClicked: snap.open()
+                            onClicked: snap.visible ? snap.close() : snap.open()
                             UiMenu {
                                 id: snap
                                 theme: page.theme; y: parent.height + 3
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                                 Repeater {
                                     model: [4, 8, 16, 0]
                                     delegate: UiMenuItem {
@@ -474,10 +475,11 @@ Rectangle {
                             leadingGlyph: "music_note"
                             text: page.t("参考 MIDI"); trailingGlyph: "chevron_down"
                             selected: page.view.showScoreBackground && !!page.view.score
-                            onClicked: scoreMenu.open()
+                            onClicked: scoreMenu.visible ? scoreMenu.close() : scoreMenu.open()
                             UiMenu {
                                 id: scoreMenu
                                 theme: page.theme; y: parent.height + 3
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                                 UiMenuItem {
                                     text: page.t("显示参考谱")
                                     enabled: !!page.view.score
@@ -1270,7 +1272,7 @@ Rectangle {
             currentIndex: page.exportAll ? 1 : 0
             onActivated: index => page.exportAll = index === 1
         }
-        onAccepted: exportFolder.open()
+        onAccepted: exportOptions.openAfterClosed(() => exportFolder.open())
     }
     UiDialog {
         id: lyricDialog

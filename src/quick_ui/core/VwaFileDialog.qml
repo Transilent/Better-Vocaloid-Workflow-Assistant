@@ -11,6 +11,10 @@ FileDialog {
     signal chosen(url fileUrl)
     signal chosenFiles(var fileUrls)
 
+    function openDeferred() {
+        Qt.callLater(() => dialog.open())
+    }
+
     onAccepted: {
         const file = selectedFile
         const files = Array.from(selectedFiles)

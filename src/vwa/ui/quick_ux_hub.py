@@ -14,6 +14,7 @@ from vwa.preparation.preparation_queue import PrepQueueStore
 from vwa.state import ui_state as recent_items
 from vwa.app import vwa_config
 from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.ui.quick_work import WorkerLane
 
 _LOG = logging.getLogger(__name__)
 
@@ -136,6 +137,12 @@ class QuickUxHub(QObject):
         self._queue_running = False
         self._selected_audio_device = str(config.get('audio_output_device') or '')
         self._audio_devices_cache: list[dict] | None = None
+        self._audio_devices_requested = False
+        self._audio_devices_pending = False
+        self._recent_cache: list[dict] | None = None
+        self._recent_prune_requested = False
+        self._device_lane = WorkerLane(self, 'ux-audio-devices')
+        self._recent_lane = WorkerLane(self, 'ux-recent-items')
         if hasattr(self._bridge, 'activityChanged'):
             self._bridge.activityChanged.connect(self._watch_preparation_queue)
         for name in ('chorus', 'tuning', 'converter', 'mixdown'):
@@ -280,15 +287,35 @@ class QuickUxHub(QObject):
                 self._auto_record('mixdown', str(row['path']), 'mixdown', title=Path(str(row['path'])).stem)
                 break
 
+    def _schedule_recent_prune(self):
+        if self._recent_lane.is_closed or self._recent_lane.kind:
+            return
+        self._recent_prune_requested = True
+
+        def work(_stop, _send):
+            return recent_items.list_recent(root=self._root, prune_missing=True)
+
+        def finish(rows, error):
+            if error is None and isinstance(rows, list):
+                changed = rows != self._recent_cache
+                self._recent_cache = rows
+                if changed:
+                    self.recentChanged.emit()
+
+        self._recent_lane.start('ux-recent-prune', work, finish)
+
     @Property('QVariantList', notify=recentChanged)
     def recentItems(self):
-        rows = recent_items.list_recent(root=self._root, prune_missing=True)
+        if self._recent_cache is None:
+            self._recent_cache = recent_items.list_recent(root=self._root, prune_missing=False)
+        if not self._recent_prune_requested:
+            self._schedule_recent_prune()
         return [
             {
                 **row,
                 'kindLabel': tr(row['kindLabel']),
             }
-            for row in rows
+            for row in (self._recent_cache or ())
         ]
 
     @Slot(str, str)
@@ -298,7 +325,9 @@ class QuickUxHub(QObject):
         if not local or not Path(local).is_file():
             return
         try:
-            recent_items.record_recent(local, str(kind), title=str(title), fmt=str(fmt), root=self._root)
+            self._recent_cache = recent_items.record_recent(
+                local, str(kind), title=str(title), fmt=str(fmt), root=self._root,
+            )
             self.recentChanged.emit()
         except (OSError, ValueError) as exc:
             _LOG.debug('recordRecent skipped: %s', exc)
@@ -306,6 +335,7 @@ class QuickUxHub(QObject):
     @Slot()
     def clearRecentItems(self):
         recent_items.clear_recent(self._root)
+        self._recent_cache = []
         self._last_recorded.clear()
         self.recentChanged.emit()
         self._bridge.pushToast('已清空最近使用记录', 'info')
@@ -315,7 +345,8 @@ class QuickUxHub(QObject):
         local = _to_local_path(path)
         if not local or not Path(local).is_file():
             self._bridge.pushToast('文件已不存在，已从最近列表中移除', 'warning')
-            self.recentChanged.emit()
+            self._recent_prune_requested = False
+            self._schedule_recent_prune()
             return
         url = QUrl.fromLocalFile(local)
         k = str(kind or '').strip()
@@ -501,11 +532,12 @@ class QuickUxHub(QObject):
 
     @Property('QVariantList', notify=audioDevicesChanged)
     def audioOutputDevices(self):
-        if self._audio_devices_cache is None:
-            if os.environ.get('VWA_TESTING') == '1':
+        if not self._audio_devices_requested:
+            self._audio_devices_requested = True
+            if self._audio_devices_cache is None:
                 self._audio_devices_cache = []
-            else:
-                self._audio_devices_cache = _audio_rec.list_wasapi_devices(root=self._root)
+            if os.environ.get('VWA_TESTING') != '1':
+                self.refreshAudioDevices()
         return [
             {'index': -1, 'name': '', 'label': tr('跟随系统默认'), 'is_default': True},
             *[
@@ -515,7 +547,7 @@ class QuickUxHub(QObject):
                     'label': str(row.get('name') or ''),
                     'is_default': bool(row.get('is_default', False)),
                 }
-                for idx, row in enumerate(self._audio_devices_cache)
+                for idx, row in enumerate(self._audio_devices_cache or ())
                 if row.get('name')
             ],
         ]
@@ -526,10 +558,33 @@ class QuickUxHub(QObject):
 
     @Slot()
     def refreshAudioDevices(self):
-        self._audio_devices_cache = _audio_rec.list_wasapi_devices(root=self._root)
-        cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
-        self._selected_audio_device = str(cfg.get('audio_output_device') or '')
-        self.audioDevicesChanged.emit()
+        if self._device_lane.is_closed:
+            return
+        self._audio_devices_requested = True
+        if self._device_lane.kind:
+            self._audio_devices_pending = True
+            return
+
+        def work(_stop, _send):
+            devices = _audio_rec.list_wasapi_devices(root=self._root)
+            cfg, _ = vwa_config.load_validated_config(root=self._root, persist_migration=False)
+            selected = str(cfg.get('audio_output_device') or '')
+            return devices, selected
+
+        def finish(result, error):
+            if self._device_lane.is_closed:
+                return
+            if self._audio_devices_pending:
+                self._audio_devices_pending = False
+                self.refreshAudioDevices()
+                return
+            if error is None and result is not None:
+                devices, selected = result
+                self._audio_devices_cache = list(devices)
+                self._selected_audio_device = selected
+                self.audioDevicesChanged.emit()
+
+        self._device_lane.start('ux-audio-devices', work, finish)
 
     @Slot(str)
     def selectAudioOutputDevice(self, device_name: str):

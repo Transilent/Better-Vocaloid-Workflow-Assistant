@@ -326,6 +326,9 @@ class WorkerLane(QObject):
     def start(self, kind, work, finish, progress=None, *, label='', route='', facts=None, outcome=None, supports_pause=False):
         if self._closed or self._job is not None:
             return False
+        # Load SciPy on the main thread strictly on-demand when a DSP lane first
+        # starts: importing scipy.linalg._fblas on a background thread on Windows
+        # can deadlock the OS DLL loader lock against Qt/OpenBLAS threads.
         if self._needs_scipy or kind == 'preparation':
             ensure_scipy_loaded()
         observed_kind = self._namespace + kind

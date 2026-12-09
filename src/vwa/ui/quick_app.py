@@ -16,6 +16,7 @@ from vwa import APP_ROOT as ROOT, DATA_ROOT
 from vwa.app.vwa_paths import effective_data_root
 
 _LAST_CLOSE_HAD_STRAGGLERS = False
+_STARTUP_APPEARANCE = None
 
 def _ipc_server_name(root=None) -> str:
     target = effective_data_root(ROOT) if root is None else Path(root)
@@ -65,7 +66,14 @@ def _start_instance_server(window, root=None):
             client.deleteLater()
             if 'activate' in payload and window is not None:
                 try:
-                    window.showNormal()
+                    from PySide6.QtCore import Qt
+                    from PySide6.QtGui import QWindow
+
+                    vis = window.visibility()
+                    if vis == QWindow.Visibility.Minimized:
+                        window.setWindowStates(window.windowStates() & ~Qt.WindowState.WindowMinimized)
+                    elif vis == QWindow.Visibility.Hidden:
+                        window.show()
                     window.raise_()
                     window.requestActivate()
                 except RuntimeError:
@@ -80,10 +88,11 @@ def _startup_probe_path(root=None) -> Path:
     return target.resolve() / 'cache/startup-probe.json'
 
 
-def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_mode: bool = False):
+def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_mode: bool = False, appearance=None):
     """Detect prior pre-first-frame crashes and auto-fallback to software Qt Quick rendering."""
-    from vwa.app.vwa_config import load_appearance
-    appearance = load_appearance()
+    if appearance is None:
+        from vwa.app.vwa_config import load_appearance
+        appearance = load_appearance()
     if requested_software or appearance.get('render_backend') == 'software':
         os.environ.pop('VWA_RENDER_FALLBACK', None)
         return True, False
@@ -169,7 +178,7 @@ def _install_catalog_translator(app):
     app._vwa_catalog_translator = translator
 
 
-def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, defer_song_apply=False):
+def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, defer_song_apply=False, appearance=None):
     """Construct the same window for interactive launch, smoke and native QA."""
     from PySide6.QtCore import QSize, Qt, QUrl
     from PySide6.QtGui import QIcon
@@ -184,7 +193,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     from vwa.ui.quick_icon_provider import VwaIconProvider
     from vwa.ui.quick_window_modes import WindowModes
 
-    appearance = load_appearance()
+    if appearance is None:
+        appearance = load_appearance()
     set_language(appearance['ui_language'])
     _install_catalog_translator(app)
     if QQuickStyle.name() != 'VwaControls':
@@ -202,9 +212,12 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     engine.addImportPath(str(root / 'src/quick_ui'))
     controller = QuickBridge(appearance)
     try:
+        ui_state = None
         if os.environ.get('VWA_TESTING') != '1':
-            from vwa.state.ui_state import load_last_route
-            route = load_last_route(root)
+            from vwa.state.ui_state import VALID_RESTORE_ROUTES, load_ui_state
+            ui_state = load_ui_state(root)
+            raw_route = ui_state.get('last_page')
+            route = raw_route if isinstance(raw_route, str) and raw_route in VALID_RESTORE_ROUTES else 'processing'
             controller.restore_shell('processing' if controller.isStageTool(route) else route,
                                      defer_song_apply=defer_song_apply)
         engine.rootContext().setContextProperty('quickTranslation', controller)
@@ -212,9 +225,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
         initial = viewport or (max(1, min(1440, display.width() - 42)),
                                max(1, min(900, display.height() - 54)))
         restored_geo = None
-        if show and viewport is None and os.environ.get('VWA_TESTING') != '1':
-            from vwa.state.ui_state import clamp_window_geometry, load_ui_state
-            ui_state = load_ui_state(root)
+        if show and viewport is None and ui_state is not None:
+            from vwa.state.ui_state import clamp_window_geometry
             screens = [
                 (s.availableGeometry().x(), s.availableGeometry().y(),
                  s.availableGeometry().width(), s.availableGeometry().height())
@@ -268,8 +280,9 @@ def main(argv=None):
     check_mode = options.check or options.smoke_test
     guard, exit_code = None, None
     owns_probe = False
-    global _LAST_CLOSE_HAD_STRAGGLERS
+    global _LAST_CLOSE_HAD_STRAGGLERS, _STARTUP_APPEARANCE
     _LAST_CLOSE_HAD_STRAGGLERS = False
+    _STARTUP_APPEARANCE = None
     try:
         data_root = effective_data_root(ROOT)
         runtime = configure_quick_runtime(ROOT, options.quick_runtime, software=options.software)
@@ -285,12 +298,19 @@ def main(argv=None):
                 print('助手已在运行，已唤醒已有窗口。' if activated else '助手已在运行，请使用已打开的窗口。', flush=True)
                 return 2
         owns_probe = not check_mode and os.environ.get('VWA_TESTING') != '1'
+        from vwa.app.vwa_config import load_appearance
+        appearance = load_appearance()
         use_software, auto_fallback = _begin_graphics_probe(
             data_root, requested_software=options.software, check_mode=check_mode,
+            appearance=appearance,
         )
         if use_software:
             os.environ['QT_QUICK_BACKEND'] = 'software'
-        exit_code = _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe)
+        _STARTUP_APPEARANCE = appearance
+        try:
+            exit_code = _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe)
+        finally:
+            _STARTUP_APPEARANCE = None
         return exit_code
     finally:
         try:
@@ -319,7 +339,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
     from PySide6.QtGui import QGuiApplication
 
     from vwa.app.operation_diagnostics import journal_for
-    from vwa.ui.quick_work import ensure_scipy_loaded
+
+    appearance = _STARTUP_APPEARANCE
 
     data_root = effective_data_root(ROOT)
     journal = journal_for(data_root)
@@ -354,7 +375,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
         journal.event('session_start', kind='startup')
     try:
         engine, window, controller, modes = create_workspace(app, show=not options.check,
-                                                             defer_song_apply=not check_mode)
+                                                             defer_song_apply=not check_mode,
+                                                             appearance=appearance)
         if not check_mode:
             ipc_server = _start_instance_server(window, data_root)
             first_frame = False
@@ -367,7 +389,6 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                 window.frameSwapped.disconnect(started)
                 if owns_probe:
                     _clear_graphics_probe(data_root)
-                QTimer.singleShot(800, ensure_scipy_loaded)
                 QTimer.singleShot(0, controller.apply_restored_song)
 
             from PySide6.QtCore import Qt
@@ -381,6 +402,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                     from vwa.ui.win_taskbar import TaskbarProgress
                     taskbar = TaskbarProgress(int(window.winId()))
                     taskbar.bind(controller)
+                    if modes is not None:
+                        modes.attach_taskbar(taskbar)
                 except (RuntimeError, ValueError, TypeError):
                     taskbar = None
         print(f'VWA Quick · Qt {qVersion()} · {runtime}', flush=True)
@@ -439,14 +462,16 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
         if not check_mode and window is not None and os.environ.get('VWA_TESTING') != '1':
             try:
                 from PySide6.QtGui import QWindow
+                from vwa.ui.quick_window_modes import normal_window_geometry
                 maximized = window.visibility() == QWindow.Visibility.Maximized
+                geo = normal_window_geometry(window)
                 controller.save_window_state(
                     {
                         'window': {
-                            'x': int(window.x()),
-                            'y': int(window.y()),
-                            'width': int(window.width()),
-                            'height': int(window.height()),
+                            'x': int(geo['x']),
+                            'y': int(geo['y']),
+                            'width': int(geo['width']),
+                            'height': int(geo['height']),
                             'maximized': bool(maximized),
                         },
                         'last_page': str(window.property('workPage') or 'processing'),

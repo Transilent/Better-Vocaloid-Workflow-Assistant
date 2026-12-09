@@ -225,8 +225,12 @@ class QuickMixdown(QObject):
 
         self._worker.changed.connect(self._worker_changed)
         self._support_lane.changed.connect(self._worker_changed)
+        self._preset_lane = WorkerLane(self, 'mixdown-presets')
+        self._presets_pending = False
         self._refresh_component_paths()
-        self._load_presets()
+        self._presets = [{'key': 'custom', 'label': '自定义', 'value': 'custom'}]
+        self._preset_meta = {}
+        QTimer.singleShot(0, self.refresh_presets)
         self._emit_eq_curve()
         with self._lock:
             self._view = self._recompute_view_locked()
@@ -2011,8 +2015,32 @@ class QuickMixdown(QObject):
 
     @Slot()
     def refresh_presets(self):
-        self._load_presets()
-        self.presetsChanged.emit()
+        if self._closed:
+            return False
+        if self._preset_lane.kind:
+            self._presets_pending = True
+            return True
+
+        def work(_stop, _send):
+            return _handoff_svc.load_preset_catalog(self._library)
+
+        def finish(result, error):
+            if self._closed:
+                return
+            if self._presets_pending:
+                self._presets_pending = False
+                self.refresh_presets()
+                return
+            custom = {'key': 'custom', 'label': '自定义', 'value': 'custom'}
+            if error is not None:
+                self._presets = [custom]
+                self._preset_meta = {}
+                self._notice('预设库读取失败：' + str(error))
+            elif result is not None:
+                self._presets, self._preset_meta = result
+            self.presetsChanged.emit()
+
+        self._preset_lane.start('mixdown-presets', work, finish)
         return True
 
     def _load_presets(self):

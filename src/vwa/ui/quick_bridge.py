@@ -176,6 +176,7 @@ class QuickBridge(QObject):
     operationActivityChanged = Signal()
     preparationTaskChanged = Signal()
     preparationPresetsChanged = Signal()
+    dmlAdapterChoicesChanged = Signal()
     taskChanged = Signal()
     taskListChanged = Signal()
     taskSafetyChanged = Signal()
@@ -227,12 +228,15 @@ class QuickBridge(QObject):
         self._log_read = WorkerLane(self, 'vwa-preparation-log', journal=self.journal)
         self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal, needs_scipy=True)
         self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal, needs_scipy=True)
-        self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal, needs_scipy=True)
+        self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal)
         self._catalog = WorkerLane(self, 'vwa-components', journal=self.journal)
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
         self._details = WorkerLane(self, 'vwa-task-detail', journal=self.journal)
         self._task_work = WorkerLane(self, 'vwa-task-mutations', journal=self.journal)
         self._preset_read = WorkerLane(self, 'vwa-preparation-presets')
+        self._dml_adapters_read = WorkerLane(self, 'vwa-dml-adapters')
+        self._dml_adapter_choices = [{'label': tr('自动选择'), 'value': 'auto'}]
+        self._dml_adapters_requested = False
         self._job_roots_work = WorkerLane(self, 'vwa-task-roots', journal=self.journal)
         self._startup_cleanup = WorkerLane(self, 'vwa-startup-cleanup')
         self._work.changed.connect(self.preparationWorkChanged)
@@ -1161,8 +1165,26 @@ class QuickBridge(QObject):
     @Property('QVariantList', constant=True)
     def preparationLanguages(self):
         return [{'label': tr(profile.label), 'value': code} for code, profile in PROFILES.items()]
-    @Property('QVariantList', constant=True)
-    def dmlAdapterChoices(self): return _task_actions.dml_adapter_choices()
+    @Property('QVariantList', notify=dmlAdapterChoicesChanged)
+    def dmlAdapterChoices(self):
+        if not self._dml_adapters_requested and not self._closed:
+            self._dml_adapters_requested = True
+            self._refresh_dml_adapter_choices()
+        return [dict(row) for row in self._dml_adapter_choices]
+
+    def _refresh_dml_adapter_choices(self):
+        if self._closed or self._dml_adapters_read.kind:
+            return
+
+        def work(_stop, _send):
+            return _task_actions.dml_adapter_choices()
+
+        def finish(rows, error):
+            if not self._closed and error is None and isinstance(rows, list) and rows:
+                self._dml_adapter_choices = rows
+                self.dmlAdapterChoicesChanged.emit()
+
+        self._dml_adapters_read.start('dml-adapters', work, finish)
 
     @Property('QVariantList', notify=preparationPresetsChanged)
     def preparationPresets(self):
@@ -2887,6 +2909,11 @@ class QuickBridge(QObject):
                 lane.cancel()
         if not self.hasActiveOperations and not self.mixPreviewLoading:
             self.closeReady.emit()
+
+    @Slot()
+    def cancelPendingExit(self):
+        """Clear sticky exit-when-idle intent after user cancels an exit confirmation."""
+        self._exit_when_idle = False
 
     @Slot()
     def cancelAndClose(self):

@@ -13,8 +13,6 @@ import os
 import struct
 import sys
 
-import numpy as np
-
 SAMPLE_RATE = 44100
 
 
@@ -26,6 +24,8 @@ def midi_frequency_hz(midi: int, *, a4_hz: float = 440.0) -> float:
 @lru_cache(maxsize=256)
 def synthesize_piano_wav(midi: int, *, soft: bool = False) -> bytes:
     """Synthesize a clean, warm equal-temperament reference tone as in-memory PCM WAV bytes."""
+    import numpy as np
+
     note = max(0, min(127, int(midi)))
     freq = midi_frequency_hz(note)
     duration = 0.22 if soft else 0.50
