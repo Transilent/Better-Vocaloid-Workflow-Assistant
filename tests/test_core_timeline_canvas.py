@@ -13,6 +13,7 @@ from vwa.ui.quick_app import apply_ui_font
 SOURCE = Path(__file__).resolve().parents[1] / 'src' / 'quick_ui'
 FIXTURE = b'''
 import QtQuick
+import VwaTheme
 import "core"
 
 Window {
@@ -21,7 +22,10 @@ Window {
     height: 1080
     visible: true
     color: theme.bgBase
-    property alias dark: theme.dark
+    readonly property QtObject theme: VwaTheme
+    property bool dark: true
+    onDarkChanged: VwaTheme.dark = dark
+    Component.onCompleted: VwaTheme.dark = dark
     property alias leftTime: timeline.timeStart
     property alias span: timeline.timeSpan
     property alias transport: timeline.enableAudioTransport
@@ -29,7 +33,6 @@ Window {
     property real snapped: -1
     property int undoCount: 0
     property int transportCount: 0
-    WorkspaceTheme { id: theme }
     CoreTimelineCanvas {
         id: timeline
         anchors.fill: parent
@@ -87,6 +90,7 @@ def main():
     app = QGuiApplication.instance() or QGuiApplication([])
     apply_ui_font(app)
     engine = QQmlEngine()
+    engine.addImportPath(str(SOURCE))
     component = QQmlComponent(engine)
     component.setData(FIXTURE, QUrl.fromLocalFile(str(SOURCE / 'TimelineSmoke.qml')))
     window = component.create()

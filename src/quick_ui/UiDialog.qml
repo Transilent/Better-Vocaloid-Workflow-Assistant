@@ -34,7 +34,7 @@ Dialog {
     topPadding: title.length > 0 ? Math.round(12 * theme.scale) : padding
 
     Overlay.modal: Rectangle {
-        color: dialog.theme.dark ? "#9606080e" : "#44121626"
+        color: dialog.theme.modalScrim !== undefined ? dialog.theme.modalScrim : VwaTheme.modalScrim
     }
 
     enter: Transition {
@@ -60,7 +60,7 @@ Dialog {
             anchors.topMargin: 2
             anchors.bottomMargin: -6
             radius: parent.radius + 2
-            color: dialog.theme.glassShadow !== undefined ? dialog.theme.glassShadow : "#33000000"
+            color: dialog.theme.glassShadow !== undefined ? dialog.theme.glassShadow : VwaTheme.glassShadow
         }
         Rectangle {
             visible: dialog.theme.glassEnabled === true
@@ -82,7 +82,7 @@ Dialog {
             anchors.topMargin: 1
             height: 1
             color: dialog.theme.glassSpecular !== undefined ? dialog.theme.glassSpecular
-                : (dialog.theme.highlightTop !== undefined ? dialog.theme.highlightTop : (dialog.theme.dark ? "#14ffffff" : "#99ffffff"))
+                : (dialog.theme.highlightTop !== undefined ? dialog.theme.highlightTop : VwaTheme.highlightTop)
         }
     }
 

@@ -358,13 +358,13 @@ class TuningPianoRollEditingTests(unittest.TestCase):
                 component = QQmlComponent(engine)
                 component.setData(b'''
 import QtQuick
+import VwaTheme
 import "core"
 Window {
     width: 1000; height: 500; visible: true
-    WorkspaceTheme { id: palette }
     TuningTimeline {
         anchors.fill: parent
-        theme: palette; controller: testTuning; view: testTuning.view
+        theme: VwaTheme; controller: testTuning; view: testTuning.view
         tracks: testTuning.tracks; notes: []; regions: testTuning.regions
     }
 }

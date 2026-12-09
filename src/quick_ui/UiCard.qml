@@ -52,6 +52,6 @@ Rectangle {
         anchors.topMargin: 1
         height: 1
         color: card.theme.glassSpecular !== undefined ? card.theme.glassSpecular
-            : (card.theme.highlightTop !== undefined ? card.theme.highlightTop : (card.theme.dark ? "#14ffffff" : "#99ffffff"))
+            : (card.theme.highlightTop !== undefined ? card.theme.highlightTop : card.theme.lineSubtle)
     }
 }

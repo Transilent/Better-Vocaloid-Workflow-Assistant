@@ -46,7 +46,7 @@ CheckBox {
             height: width
             visible: control.checked
             glyph: "check"
-            tint: control.theme.accentInk !== undefined ? control.theme.accentInk : (control.theme.dark ? "#141022" : "#ffffff")
+            tint: control.theme.accentInk !== undefined ? control.theme.accentInk : VwaTheme.accentInk
         }
     }
 

@@ -1,0 +1,1004 @@
+"""Quick tuning piano-roll pitch drawing, note geometry/structural edits, regions, and QUndoStack history."""
+
+from copy import deepcopy
+import math
+from uuid import uuid4
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
+from vwa.app.i18n import tr
+from vwa.tuning import style_catalog
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning.style_patch import recipe_has_pitch
+from vwa.tuning.style_presets import DETAIL_DEFAULTS, region_settings, time_range_settings
+from vwa.tuning import tuning_engine as engine
+from vwa.tuning.tuning_note_detail import DETAILS
+from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, FORMATS as DRAW_FORMATS, MAX_CENTS, MIN_STROKE_SECONDS,
+                                UNSUPPORTED as DRAW_UNSUPPORTED)
+from vwa.tuning.tuning_score_edits import FORMATS as SCORE_EDIT_FORMATS, UNSUPPORTED as SCORE_EDIT_UNSUPPORTED
+from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
+from vwa.tuning import tuning_workflow as workflow
+_REGION_BRUSH_FIELDS = {
+    'preset': 'performance_style', 'strength': 'style_strength', 'pitch': 'style_pitch',
+    'detail': 'style_detail', 'technique': 'style_technique', 'technique_strength': 'technique_strength',
+    'technique_pitch': 'technique_pitch', 'style_recipe': 'style_recipe',
+}
+
+
+class QuickTuningEditsMixin:
+    """Vertical controller slice extracted from quick_tuning.py."""
+
+    def _brush(self, recipe=None):
+        if recipe is None:
+            return {key: deepcopy(self._options.get(value, engine.DEFAULTS[value]))
+                    for key, value in _REGION_BRUSH_FIELDS.items()}
+        return {key: deepcopy(recipe.get(key, engine.DEFAULTS[option]))
+                for key, option in _REGION_BRUSH_FIELDS.items()}
+
+    def _region(self, identity):
+        return next((row for row in self._regions if row['id'] == identity), None) if identity else None
+
+    @Slot(str, str, 'QVariant')
+    def setBrushValue(self, identity, field, value):
+        if not self._can_edit_regions() or identity != self._selected_region:
+            return
+        current = self._region(identity)
+        if identity and not current:
+            return
+        recipe = current['recipe'] if current else None
+        brush = self._brush(recipe)
+        if field in DETAIL_DEFAULTS:
+            field, value = 'detail', {**brush['detail'], field: value}
+        if field not in _REGION_BRUSH_FIELDS or field == 'style_recipe':
+            return
+        if brush[field] == value and not (field == 'preset' and brush['style_recipe']):
+            return
+        changes = {field: value}
+        if field == 'preset':
+            changes.update(detail=None, style_recipe=None)
+        elif field == 'technique':
+            if not style_catalog.is_technique(value):
+                return
+            changes['technique_pitch'] = style_catalog.technique_pitch_default(value)
+        if not current:
+            self._set_options({_REGION_BRUSH_FIELDS[key]: item for key, item in changes.items()},
+                              invalidate_brush=True)
+            return
+        brush.update(changes)
+        if (brush['preset'] == style_catalog.DEFAULT_STYLE_ID
+                and brush['technique'] == style_catalog.DEFAULT_TECHNIQUE_ID and not brush['style_recipe']):
+            self.removeRegion(identity)
+            return
+        try:
+            replacement = {**current, 'recipe': region_settings([{**recipe, **brush}])[0]}
+            rows = [replacement if row['id'] == identity else row for row in self._regions]
+            self._commit_regions(rows, '已保存片段参数，可撤销。')
+        except (ValueError, OSError) as error:
+            self._error(error)
+
+    def _can_edit_regions(self):
+        return bool(self.project and not self._editing_blocked and not self._legacy)
+
+    def _editor_block(self):
+        if not self.project:
+            return '请先载入调音工程。'
+        if self._mode != 'single':
+            return '切到单轨后可以改谱或手绘。'
+        if self._legacy or self._draft_conflict or (self._origin and not self._confirmed):
+            return '请先处理草稿或确认候选基线。'
+        if self._preset:
+            return '请先解除当前工程的预设绑定。'
+        return ''
+
+    def _score_block(self):
+        if reason := self._editor_block():
+            return reason
+        if self.project.project.get('format') not in SCORE_EDIT_FORMATS:
+            return SCORE_EDIT_UNSUPPORTED
+        active = self.project.tracks.get(self._active, {})
+        if active.get('index') not in self.project.score_editor.editable_tracks:
+            return active.get('reason') or '这条轨道没有可编辑的原生音符。'
+        return ''
+
+    def _pitch_block(self):
+        if reason := self._editor_block():
+            return reason
+        if self.project.project.get('format') not in DRAW_FORMATS:
+            return DRAW_UNSUPPORTED
+        active = self.project.tracks.get(self._active, {})
+        if active.get('index') not in self.project.pitch_layer.tracks:
+            return '这条轨道没有可手绘的音高。'
+        return ''
+
+    @Slot(bool)
+    def setNoteTool(self, enabled):
+        if not self._editing_blocked:
+            if enabled:
+                self._ensure_preserve_for_edit()
+            if not enabled or not self._score_block():
+                self._set_score_tool('note' if enabled else 'style')
+
+    @Slot(str)
+    def setPitchTool(self, kind):
+        if not self._editing_blocked:
+            if kind in ('draw', 'erase'):
+                self._ensure_preserve_for_edit()
+            if kind == 'style' or (kind in ('draw', 'erase') and not self._pitch_block()):
+                self._set_score_tool(kind)
+
+    def _set_score_tool(self, kind):
+        if kind != self._score_tool:
+            self._score_tool = kind
+            self.changed.emit()
+
+    @Slot(str, str, 'QVariantList', result=bool)
+    def paintExpression(self, channel, tool, points):
+        if not self._can_edit_regions() or self._active not in self.project.tracks:
+            return False
+        try:
+            track = self.project.tracks[self._active]['index']
+            snapshot = workflow.read_source(self.project.project['path'])
+            if snapshot.sha256 != self.project.sha256:
+                raise ValueError('原工程已更改，请刷新同步。')
+            gestures = workflow.normalize_expression_gestures([
+                *self._expression_gestures, {'track': track, 'channel': channel, 'tool': tool, 'points': points},
+            ])
+            before = workflow.paint_studio_expression(snapshot.data, snapshot.format, self._expression_gestures)
+            after = workflow.paint_studio_expression(snapshot.data, snapshot.format, gestures)
+            if before == after:
+                raise ValueError('这段没有可编辑的曲线，或没有可擦除的手绘。')
+            self._record_edit()
+            self._expression_gestures = gestures
+            self._dirty_draft(keep_style=True)
+            return True
+        except (OSError, ValueError) as error:
+            self._studio_notice = tr(str(error))
+            self.changed.emit()
+            return False
+
+    @Slot(str, str, 'QVariantList', result=bool)
+    def editPitchStroke(self, identity, kind, samples):
+        return self._apply_pitch(identity, lambda project, _note: project.pitch_layer.gesture(
+            project.pitch_strokes, project.note_patches, identity, kind, samples, normalize=None),
+            '已保存手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。')
+
+    @Slot(str, str, 'QVariantList', result=bool)
+    def brushPitchAbsolute(self, track, kind, samples):
+        """Apply a continuous piano-roll pitch stroke across one or more notes in one undo step."""
+        if self._editing_blocked or not track or track != self._active or not samples:
+            return False
+        self.deferInteractiveWork()
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._pitch_block():
+                raise ValueError(reason)
+            project = self.project
+            visible = sorted((n for n in self._notes if n['trackId'] == track), key=lambda r: r['start'])
+            if not visible:
+                return False
+            pts = sorted(((float(p[0]), float(p[1])) for p in samples if p and len(p) >= 2), key=lambda p: p[0])
+            if not pts:
+                return False
+            lo_t, hi_t = pts[0][0], pts[-1][0]
+            strokes = project.pitch_strokes
+            changed = False
+            for note in visible:
+                if note.get('drawReason') or note['end'] <= lo_t or note['start'] >= hi_t:
+                    continue
+                edge = EDGE_SECONDS
+                n_lo, n_hi = note['start'] + edge, note['end'] - edge
+                if n_hi <= n_lo:
+                    continue
+                if kind == 'erase':
+                    seg = [[max(n_lo, min(n_hi, lo_t)), 0.0], [max(n_lo, min(n_hi, hi_t)), 0.0]]
+                else:
+                    seg = []
+                    for t_val, midi_val in pts:
+                        if note['start'] <= t_val <= note['end']:
+                            ct = max(n_lo, min(n_hi, t_val))
+                            cents = max(-MAX_CENTS, min(MAX_CENTS, (midi_val - float(note['pitch'])) * 100.0))
+                            seg.append([ct, cents])
+                    if len(seg) < 2 or seg[-1][0] - seg[0][0] < MIN_STROKE_SECONDS:
+                        continue
+                strokes = project.pitch_layer.gesture(
+                    strokes, project.note_patches, note['id'], kind, seg, normalize=None)
+                changed = True
+            if not changed:
+                return False
+            notice = '已保存跨音符手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。'
+            self._commit_pitch(strokes, notice)
+            return True
+        except (ValueError, ArithmeticError) as error:
+            self._error(error)
+            return False
+
+    @Slot(str, str, 'QVariantList', result=bool)
+    def brushPitch(self, track, kind, samples):
+        if self._editing_blocked or not track or track != self._active:
+            return False
+        self.deferInteractiveWork()
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._pitch_block():
+                raise ValueError(reason)
+            project = self.project
+            visible = [note for note in self._notes if note['trackId'] == track]
+            strokes = project.pitch_layer.brush(project.pitch_strokes, project.note_patches,
+                                                visible, kind, samples, normalize=None)
+            notice = '已保存音高曲线，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。'
+            self._commit_pitch(strokes, notice)
+            return True
+        except (ValueError, ArithmeticError) as error:
+            self._error(error)
+            return False
+
+    def _apply_pitch(self, identity, operation, notice):
+        if self._editing_blocked:
+            return False
+        self.deferInteractiveWork()
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._pitch_block():
+                raise ValueError(reason)
+            note = self.project.notes.get(identity)
+            if not note or note['trackId'] != self._active:
+                raise ValueError('请在当前轨道选择要修改的音符。')
+            self._commit_pitch(operation(self.project, note), notice)
+            return True
+        except (ValueError, ArithmeticError) as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    def _commit_pitch(self, strokes, notice):
+        project = self.project.with_edits(self.project.note_edits, strokes)
+        if project is not self.project:
+            had_issue = self._edit_issue is not None
+            self._edit_issue = None
+            if had_issue:
+                self.editingIssuesChanged.emit()
+            self._record_edit()
+            self._replace_edits(project, self._regions, notice)
+
+    @Slot(str, float, float, float, float, result=bool)
+    def drawPitchLine(self, identity, first, first_cents, last, last_cents):
+        def apply(project, note):
+            if not all(math.isfinite(t) and note['start'] <= t <= note['end'] for t in (first, last)):
+                raise ValueError('手绘直线需要留在同一个音符内。')
+            return project.pitch_layer.gesture(project.pitch_strokes, project.note_patches, identity,
+                                                'draw', [[first, first_cents], [last, last_cents]], normalize=None)
+
+        return self._apply_pitch(identity, apply, '已保存音高直线，可撤销。')
+
+    @Slot(str, float, int, float, float, result=bool)
+    def editPitchNode(self, identity, span_start, index, seconds, cents):
+        def apply(project, note):
+            if not math.isfinite(seconds) or not note['start'] <= seconds <= note['end']:
+                raise ValueError('音高节点需要留在原音符内。')
+            return project.pitch_layer.edit_node(project.pitch_strokes, project.note_patches, identity,
+                                                  span_start, index, seconds, cents, normalize=None)
+
+        return self._apply_pitch(identity, apply, '已保存音高节点，可撤销。')
+
+    @Slot(str, float, int, result=bool)
+    def removePitchNode(self, identity, span_start, index):
+        return self._apply_pitch(identity, lambda project, _note: project.pitch_layer.remove_node(
+            project.pitch_strokes, identity, span_start, index, normalize=None), '已删除音高节点，可撤销。')
+
+    def _editable_note(self, identity):
+        if self._editing_blocked:
+            return None
+        self._ensure_preserve_for_edit()
+        if reason := self._score_block():
+            raise ValueError(reason)
+        note = self.project.notes.get(identity)
+        if not note or note['trackId'] != self._active:
+            raise ValueError('请在当前轨道选择要修改的音符。')
+        return note
+
+    @Slot(str, str, float, result=bool)
+    def editNoteDetail(self, identity, field, value):
+        try:
+            if not self._editable_note(identity) or self._selected_notes != (identity,):
+                return False
+            if field not in DETAILS:
+                raise ValueError('所选音符没有此原生参数，或该参数受保护。')
+            return self._commit_note(identity, {field: value}, '音符参数已更新，可撤销。')
+        except ValueError as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    @Slot(str, str, result=bool)
+    def editNotePronunciation(self, identity, value):
+        try:
+            if not self._editable_note(identity):
+                return False
+            target = self.project.score_editor.targets.get(identity)
+            if not target or 'pronunciation' not in target.fields:
+                raise ValueError('这个音符的发音只能查看。')
+            return self._commit_note(identity, {'pronunciation': value}, '发音已更新，可撤销。')
+        except ValueError as error:
+            self._error(error)
+            return False
+
+    @Slot(str, str, result=bool)
+    def editNoteLyric(self, identity, lyric):
+        try:
+            note = self._editable_note(identity)
+            if not note:
+                return False
+            if note['lyricReason']:
+                raise ValueError(note['lyricReason'])
+            return self._commit_note(identity, {'lyric': lyric}, '歌词已更新，可撤销。')
+        except ValueError as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    @Slot(result='QVariantMap')
+    def editingIssues(self):
+        if not self.project:
+            return {'rows': [], 'truncated': False}
+        rows, truncated = self.project.editing_issues(self._active)
+        if self._edit_issue and self._edit_issue[0] is self.project:
+            _, identity, reason = self._edit_issue
+            note = self.project.notes.get(identity)
+            if note and note['trackId'] == self._active:
+                rows.insert(0, {**note, 'reason': reason})
+        return {'rows': [{**row, 'reason': tr(row['reason'])} for row in rows], 'truncated': truncated}
+
+    def _note_gesture(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
+        if self._score_tool != 'note':
+            return None
+        note = self._editable_note(identity)
+        if not note:
+            return None
+        if (horizontal or action in ('resize', 'resize_left')) and note['timingReason']:
+            raise ValueError(note['timingReason'])
+        if action == 'move' and pitch != note['pitch'] and note['pitchReason']:
+            raise ValueError(note['pitchReason'])
+        selected = self._selected_notes if identity in self._selected_notes else (identity,)
+        return self.project.score_editor.gesture_selection(self.project.note_patches, selected, identity,
+                                                           action, seconds, pitch, horizontal,
+                                                           push_neighbors, edits=self.project.note_edits)
+
+    @Slot(str, str, float, int, bool, result='QVariantMap')
+    @Slot(str, str, float, int, bool, bool, result='QVariantMap')
+    def previewNoteGeometry(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
+        try:
+            self.deferInteractiveWork()
+            changes = self._note_gesture(identity, action, seconds, pitch, horizontal, push_neighbors)
+            if changes is not None:
+                notes = [{'id': note, **self.project.score_editor.geometry(note, self.project.note_patches.get(note, {}), change)}
+                         for note, change in changes.items()]
+                from vwa.tuning.curve_follow import follow_expression, follow_plot, note_transforms
+                self._ghost_transforms = note_transforms(self.project.notes,
+                                                        {**self.project.notes, **{n['id']: n for n in notes}})
+                self._ghost_plot = follow_plot(self._studio_plot, self._ghost_transforms)
+                active = {i: m for i, m in self._ghost_transforms.items()
+                          if self.project.notes[i]['trackId'] == self._active}
+                self._ghost_expression = follow_expression(self._studio_expression, active)
+                self._bump_gpu_curves()
+                return {'notes': notes}
+        except (ValueError, ArithmeticError) as error:
+            return {'reason': tr(str(error))}
+        return {}
+
+    @Slot()
+    def clearNoteGhost(self):
+        if self._ghost_transforms:
+            self._ghost_transforms = {}
+            self._ghost_plot = self._ghost_expression = None
+            self._bump_gpu_curves()
+
+    @Slot(str, str, float, int, bool, result=bool)
+    @Slot(str, str, float, int, bool, bool, result=bool)
+    def editNoteGeometry(self, identity, action, seconds, pitch, horizontal, push_neighbors=False):
+        try:
+            self._curve_interaction_end = 0.0
+            changes = self._note_gesture(identity, action, seconds, pitch, horizontal, push_neighbors)
+            return changes is not None and self._commit_notes(changes, '音符已更新，可撤销。')
+        except (ValueError, ArithmeticError) as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+        finally:
+            self.clearNoteGhost()
+
+    @Slot(str, int, result='QVariantMap')
+    def nextEditableLyric(self, identity, direction):
+        if not self._editing_blocked and not self._score_block():
+            next_note = self.project.next_note(identity, direction)
+            if next_note and next_note['trackId'] == self._active:
+                return next_note
+        return {}
+
+    def _default_insert_lyric(self):
+        if self.project:
+            for note in self.project.notes.values():
+                if note.get('trackId') == self._active:
+                    lyric = str(note.get('lyric') or '').strip()
+                    if any('\u4e00' <= ch <= '\u9fff' for ch in lyric):
+                        return '啦'
+        return 'a'
+
+    def _rebase_pitch_strokes(self, previous, edits):
+        """Clip or drop manual pitch strokes when their parent notes resize, split, or delete."""
+        strokes = previous.pitch_strokes
+        if not strokes:
+            return strokes
+        from vwa.tuning.tuning_pitch_layer import _clip_points
+        projected = previous.with_edits(edits, ())
+        layer = projected.pitch_layer
+        rebased = []
+        changed = False
+        for row in strokes:
+            identity = row['note_id']
+            old_note = previous.notes.get(identity)
+            new_note = projected.notes.get(identity)
+            if old_note == new_note:
+                rebased.append(row)
+                continue
+            changed = True
+            candidates = ([new_note] if new_note else []) + [
+                note for key, note in projected.notes.items() if key not in previous.notes
+                and note['trackId'] == old_note['trackId'] and old_note['start'] < note['start'] < old_note['end']]
+            old_basis = previous.pitch_layer._basis(identity, previous.note_patches.get(identity, {}))
+            for note in candidates:
+                key = note['id']
+                try:
+                    basis = layer._basis(key, projected.note_patches.get(key, {}))
+                except (ValueError, KeyError, TypeError):
+                    continue
+                same_length = abs((note['end'] - note['start']) - (old_note['end'] - old_note['start'])) < 1e-9
+                shift = 0 if key == identity and same_length else round((old_basis[2] - basis[2]) / basis[0].step)
+                points = [[x + shift, y] for x, y in row['points']]
+                left, right = max(points[0][0], basis[-2]), min(points[-1][0], basis[-1])
+                clipped = _clip_points(points, left, right)
+                if clipped and len(clipped) >= 2:
+                    rebased.append({'note_id': key, 'points': clipped})
+        return tuple(rebased) if changed else strokes
+
+    def _commit_structural_edits(self, edits, notice, *, selected=None):
+        previous = self.project
+        normalized = normalize_edits(edits)
+        strokes = self._rebase_pitch_strokes(previous, normalized)
+        project = previous.with_edits(normalized, strokes)
+        rows = project.rebase_regions(previous, self._regions)
+        self._record_edit()
+        if selected is None:
+            self._selected_notes = tuple(i for i in self._selected_notes if i in project.notes)
+        else:
+            self._selected_notes = tuple(i for i in selected if i in project.notes)
+        self._selected_region = ''
+        if self._selected_notes:
+            self._start, self._end = self._note_bounds(project, self._selected_notes)
+        else:
+            self._start = self._end = 0.0
+        self._replace_edits(project, rows, notice)
+        return True
+
+    @Slot(result=bool)
+    def deleteSelectedNotes(self):
+        if not self.project or self._editing_blocked or not self._selected_notes:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            targets = {i for i in self._selected_notes if i in self.project.notes}
+            if not targets:
+                return False
+            # Newly inserted notes are removed directly; native notes get a deleted tombstone.
+            remaining_edits = [
+                row for row in self.project.note_edits
+                if row.get('note_id') not in targets and row.get('insert_id') not in targets
+            ]
+            inserted = {row['insert_id'] for row in self.project.note_edits if row.get('op') == 'insert'}
+            if self.project.score_editor.allow_curve_edits:
+                flattened = self.project.score_editor._flatten_splits(self.project.note_edits)
+                inserted.update(row['insert_id'] for row in flattened if row.get('op') == 'insert')
+                remaining_edits = [row for row in flattened
+                                   if row.get('note_id', row.get('insert_id')) not in targets]
+            native_targets = targets - inserted
+            edits = remaining_edits + [{'note_id': i, 'deleted': True} for i in sorted(native_targets)]
+            return self._commit_structural_edits(edits, '已删除所选音符，可撤销。', selected=())
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(self._selected_notes[0], error)
+            self._error(error)
+            return False
+
+    @Slot(str, float, result=bool)
+    def splitNoteAt(self, identity, seconds=-1.0):
+        if not self.project or self._editing_blocked or identity not in self.project.notes:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            note = self.project.notes[identity]
+            target = editor.targets.get(identity)
+            if target is None:
+                raise ValueError('所选音符不能拆分。')
+            if not editor.allow_curve_edits and self.project.note_patches.get(identity, {}).get('split'):
+                raise ValueError('请先撤销此音符已有的拆分。')
+            split_sec = float(seconds) if (math.isfinite(seconds) and note['start'] < seconds < note['end']) else (
+                (note['start'] + note['end']) * 0.5
+            )
+            onset = round((editor.clock.to_position(split_sec) - target.offset) / target.step)
+            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': note['pitch']}})
+            return self._commit_structural_edits(edits, '已拆分音符，可撤销。', selected=(identity,))
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(identity, error)
+            self._error(error)
+            return False
+
+    @Slot(result=bool)
+    def mergeSelectedNotes(self):
+        if not self.project or self._editing_blocked or len(self._selected_notes) < 2:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            ordered = sorted(
+                (self.project.notes[i] for i in self._selected_notes if i in self.project.notes),
+                key=lambda row: (row['start'], row['end']),
+            )
+            if len(ordered) < 2:
+                return False
+            head = ordered[0]['id']
+            edits = list(self.project.note_edits)
+            editor = self.project.score_editor
+            for partner in ordered[1:]:
+                edits = plan_merge_notes(editor, head, partner['id'], edits)
+            return self._commit_structural_edits(edits, '已合并所选音符，可撤销。', selected=(head,))
+        except (ValueError, KeyError, TypeError) as error:
+            self._remember_edit_issue(self._selected_notes[0], error)
+            self._error(error)
+            return False
+
+    @Slot(float, float, int, result=bool)
+    def insertNoteAt(self, start_sec, end_sec, pitch):
+        if not self.project or self._editing_blocked or not self._active:
+            return False
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            track_index = self.project.tracks[self._active]['index']
+            parts = [(part_key, part) for (trk, part_key), part in editor.parts.items() if trk == track_index]
+            if not parts:
+                raise ValueError('当前轨道没有可写入的片段。')
+            start_pos = editor.clock.to_position(float(start_sec))
+            end_pos = editor.clock.to_position(max(float(end_sec), float(start_sec) + 0.05))
+            # Pick the part containing start_pos, or fallback to the first part.
+            chosen_key, chosen_part = parts[0]
+            for pk, part in parts:
+                place, _, step, minimum, _, _ = part
+                if start_pos >= place.offset + minimum * step:
+                    chosen_key, chosen_part = pk, part
+            place, _, step, minimum, maximum, _ = chosen_part
+            min_global = (place.offset + minimum * step + step - 1) // step
+            onset = max(min_global, round(start_pos / step))
+            duration = max(1, round((end_pos - start_pos) / step))
+            # Fit a double-click's default length into the actual free gap.
+            next_start = min((round(editor.clock.to_position(n['start']) / step)
+                              for n in self.project.notes.values()
+                              if n['trackId'] == self._active and n['start'] >= float(start_sec)),
+                             default=(place.offset + maximum * step) // step)
+            duration = min(duration, next_start - onset)
+            insert_id = 'ins_' + uuid4().hex[:16]
+            row = {
+                'op': 'insert',
+                'insert_id': insert_id,
+                'track_index': track_index,
+                'onset': onset,
+                'duration': duration,
+                'pitch': max(0, min(127, int(pitch))),
+                'lyric': self._default_insert_lyric(),
+            }
+            if chosen_key != 'main':
+                row['part_key'] = str(chosen_key)
+            edits = [*self.project.note_edits, row]
+            ok = self._commit_structural_edits(edits, '已新建音符，可撤销。', selected=(insert_id,))
+            if ok:
+                self.playPianoNote(row['pitch'], True)
+            return ok
+        except (ValueError, KeyError, TypeError, StopIteration) as error:
+            self._error(error)
+            return False
+
+    @Slot(result=bool)
+    def selectAllNotes(self):
+        if not self.project or self.worker.kind or not self._active:
+            return False
+        ids = [n['id'] for n in self.project.notes.values() if n.get('trackId') == self._active]
+        if not ids:
+            return False
+        self.selectNotes(ids)
+        return True
+
+    @Slot(int, result=bool)
+    def transposeSelectedNotes(self, semitones):
+        if not self.project or self._editing_blocked or not self._selected_notes or not semitones:
+            return False
+        primary = self._selected_notes[-1]
+        note = self.project.notes.get(primary)
+        if not note:
+            return False
+        target_pitch = max(0, min(127, int(note['pitch']) + int(semitones)))
+        if target_pitch == note['pitch']:
+            return False
+        ok = self.editNoteGeometry(primary, 'move', note['start'], target_pitch, False)
+        if ok:
+            self.playPianoNote(target_pitch, True)
+        return ok
+
+    @Slot(int, result=bool)
+    def nudgeSelectedNotes(self, direction):
+        if not self.project or self._editing_blocked or not self._selected_notes or not direction:
+            return False
+        primary = self._selected_notes[-1]
+        note = self.project.notes.get(primary)
+        if not note:
+            return False
+        clock = self.project.score_editor.clock
+        division = self._view_preferences.get('beat_division') or 16
+        step_sec = 0.05
+        if self._view_preferences.get('snap') and division > 0 and clock is not None:
+            pos = clock.to_position(note['start'])
+            grid = max(1, round(clock.quarter * 4 / division)) if hasattr(clock, 'quarter') else None
+            if grid:
+                step_sec = max(0.01, abs(clock.to_seconds(pos + grid) - note['start']))
+            else:
+                step_sec = 0.0625
+        next_start = max(self.project.minimum, note['start'] + int(direction) * step_sec)
+        return self.editNoteGeometry(primary, 'move', next_start, note['pitch'], True)
+
+    @Slot(result='QVariantMap')
+    def selectedNoteSummary(self):
+        if not self.project or not self._selected_notes:
+            return {'count': 0}
+        notes = [self.project.notes[i] for i in self._selected_notes if i in self.project.notes]
+        if not notes:
+            return {'count': 0}
+        pitches = [int(n['pitch']) for n in notes]
+        selected_set = {n['id'] for n in notes}
+        has_curve = any(row['note_id'] in selected_set for row in self.project.pitch_strokes)
+        return {
+            'count': len(notes),
+            'minPitch': min(pitches),
+            'maxPitch': max(pitches),
+            'canMerge': len(notes) >= 2 and not self._score_block(),
+            'canDelete': not self._score_block(),
+            'hasCurve': has_curve,
+        }
+
+    def _commit_note(self, identity, changes, notice):
+        return self._commit_notes({identity: changes}, notice)
+
+    def _commit_notes(self, changes, notice):
+        previous = self.project
+        edits = previous.score_editor.update_many(previous.note_edits, changes)
+        if tuple(edits) == previous.note_edits:
+            return True
+        strokes = self._rebase_pitch_strokes(previous, edits)
+        project = previous.with_edits(edits, strokes)
+        timing = any((previous.notes[key]['start'], previous.notes[key]['end'])
+                     != (project.notes[key]['start'], project.notes[key]['end']) for key in changes)
+        rows = project.rebase_regions(previous, self._regions) if timing else self._regions
+        self._record_edit()
+        selected = tuple(i for i in self._selected_notes if i in changes) or tuple(changes)
+        self._selected_region, self._selected_notes = '', selected
+        self._start, self._end = self._note_bounds(project, self._selected_notes)
+        self._replace_edits(project, rows, notice)
+        return True
+
+    def _edit_state(self):
+        return (self.project.note_edits, self.project.pitch_strokes, self._regions,
+                frozenset(self._muted_regions), self._expression_gestures, self._review_resolved)
+
+    def _record_edit(self):
+        self._history.record(self._edit_state())
+
+    def _replace_edits(self, project, rows, notice, *, muted=None, notify=True):
+        changed_score = self.project.note_edits != project.note_edits
+        changed_pitch = self.project.pitch_strokes != project.pitch_strokes
+        changed_regions = rows != self._regions or (muted is not None and muted != self._muted_regions)
+        keep_style = changed_pitch and not changed_score and not changed_regions
+        if changed_score:
+            from vwa.app.vwa_io import fingerprint
+            from vwa.tuning.curve_follow import follow_expression, follow_plot, note_transforms
+            transforms = note_transforms(self.project.notes, project.notes)
+            def visual_key(projection, regions):
+                return fingerprint((projection.sha256, projection.note_edits, regions, self._options,
+                                    self._studio_amounts, self._expression_gestures, self._active))
+            self._visual_note_cache[visual_key(self.project, self._regions)] = self._studio_plot, self._studio_expression
+            cached = self._visual_note_cache.get(visual_key(project, rows))
+            if cached is not None:
+                self._studio_plot, self._studio_expression = cached
+            else:
+                self._studio_plot = follow_plot(self._studio_plot, transforms)
+                active = {i: m for i, m in transforms.items() if self.project.notes[i]['trackId'] == self._active}
+                self._studio_expression = follow_expression(self._studio_expression, active)
+            if len(self._visual_note_cache) > 32:
+                self._visual_note_cache.pop(next(iter(self._visual_note_cache)))
+            self._ghost_transforms = {}
+            self._ghost_plot = self._ghost_expression = None
+            self._bump_gpu_curves()
+            self.studioCurvesChanged.emit()
+            pitch_only = (not changed_regions and not self._regions and not self._prepared_reference
+                          and self._options.get('expression_mode', 'preserve') == 'preserve'
+                          and bool(transforms) and all(not m.deleted and m.old_start == m.new_start
+                                                      and m.old_end == m.new_end for m in transforms.values()))
+            if pitch_only:
+                keep_style = True
+                self._studio_prepared = None
+                self._studio_stamp += 1
+                self._studio_content_stamp += 1
+        if muted is not None:
+            self._muted_regions = set(muted)
+        self.project = project
+        self._regions = rows
+        if self._selected_region and self._region(self._selected_region) is None:
+            self._selected_region = ''
+        self._preset = None
+        self._preset_review = None
+        if changed_score:
+            self._edit_issue = None
+            viewport = self._left, self._span
+            maximum = max(project.maximum, self._review_end)
+            span = min(self._span, max(1., maximum - project.minimum))
+            self._left, self._span = max(project.minimum, min(self._left, maximum - span)), span
+            self._matches = self.project.matches(self._query)
+            self._lyric_match_index = -1
+            self._update_notes(schedule_curves=False)
+            self.matchesChanged.emit()
+            self.editingIssuesChanged.emit()
+            self.reviewChanged.emit()
+            if viewport != (self._left, self._span):
+                self.viewportChanged.emit()
+                self.beatMarksChanged.emit()
+        elif changed_pitch:
+            self.pitchCurvesChanged.emit()
+        self.state, self.message = 'ready', tr(notice)
+        if changed_regions:
+            self.regionsChanged.emit()
+        self._dirty_draft(keep_style=keep_style, schedule_curves=not keep_style, notify=False)
+        if changed_score and self._studio_active and not keep_style:
+            self._curve_timer.stop()
+            QTimer.singleShot(0, self._render_studio_curves)
+        if changed_score:
+            self.parameterPlotChanged.emit()
+        if notify:
+            self._notify_edit(keep_style)
+        return keep_style
+
+    def _notify_edit(self, pitch_only):
+        if pitch_only:
+            self.editStatusChanged.emit()
+            if self._lyric_batch is not None:
+                self.lyricBatchChanged.emit()
+        else:
+            self.changed.emit()
+
+    def _commit_regions(self, rows, notice):
+        if rows == self._regions:
+            return False
+        self.project.verify_regions(rows)
+        self._record_edit()
+        self._replace_edits(self.project, rows, notice)
+        return True
+
+    @Slot(str, str, result=bool)
+    def applyStyleToRegion(self, identity, style_id):
+        """Change a selected region's style to either a built-in style or a user Style Workshop recipe."""
+        if not self._can_edit_regions():
+            return False
+        current = self._region(identity)
+        if current is None:
+            return False
+        recipe = dict(current['recipe'])
+        if style_id in style_catalog.VISIBLE_STYLES:
+            if style_id == style_catalog.DEFAULT_STYLE_ID and recipe['technique'] == style_catalog.DEFAULT_TECHNIQUE_ID:
+                self.removeRegion(identity)
+                return True
+            recipe.update(preset=style_id, detail=None, style_recipe=None,
+                          pitch=style_catalog.style_pitch_default(style_id))
+        else:
+            try:
+                row = self._presets[style_id]
+                saved = self._library.get_snapshot(row['id'], row['version'])
+                frozen = freeze_recipe(saved['raw'])
+            except (KeyError, OSError, ValueError) as exc:
+                self._error(exc)
+                return False
+            recipe.update(preset=style_catalog.DEFAULT_STYLE_ID, detail=None, style_recipe=frozen,
+                          pitch=recipe_has_pitch(frozen))
+        try:
+            replacement = {**current, 'recipe': region_settings([recipe])[0]}
+            rows = [replacement if r['id'] == identity else r for r in self._regions]
+            self._commit_regions(rows, '已更新片段唱腔风格，可撤销。')
+            return True
+        except (ValueError, OSError) as error:
+            self._error(error)
+            return False
+
+    @Slot(result=bool)
+    def applyStyleToSong(self):
+        """Apply the currently selected style brush across the entire song as an editable region."""
+        if not self._can_edit_regions():
+            return False
+        brush = self._brush()
+        targets = self._targets or ([self._active] if self._active in self.project.editable else [])
+        if (brush['preset'] == style_catalog.DEFAULT_STYLE_ID
+                and brush['technique'] == style_catalog.DEFAULT_TECHNIQUE_ID
+                and not brush['style_recipe']):
+            rows = [row for row in self._regions if row['track_id'] not in targets]
+            if self._commit_regions(rows, '已清除所选演唱轨的风格片段，可撤销。'):
+                self._selected_region, self._selected_notes = '', ()
+                self._studio_notice = self.message
+                self.changed.emit()
+                return True
+            self._studio_notice = tr('请先选择风格或唱腔。')
+            self.changed.emit()
+            return False
+        try:
+            rows = [self.project.region(track, self.project.minimum, self.project.maximum, brush) for track in targets]
+            applied = [row for row in rows if row is not None]
+            if not applied:
+                raise ValueError('当前演唱轨没有可应用风格的音符。')
+            updated = self.project.overlay_regions(self._regions, applied)
+            if self._commit_regions(updated, '已将当前唱腔风格应用到全曲；随时可框选局部片段覆盖或撤销。'):
+                self._selected_region, self._selected_notes = '', ()
+                self._studio_notice = tr('已将当前唱腔风格应用到全曲（共 {0} 条演唱轨）；可继续框选局部片段覆盖。').format(len(applied))
+                self.state = 'ready'
+                self.changed.emit()
+                return True
+        except (ValueError, OSError) as error:
+            self._error(error)
+        return False
+
+    @Slot()
+    def addRegion(self):
+        if not self._can_edit_regions():
+            return
+        try:
+            time_range_settings((self._start, self._end))
+            rows = [self.project.region(track, self._start, self._end, self._brush()) for track in self._targets]
+            applied = [row for row in rows if row is not None]
+            if not applied:
+                raise ValueError('选区内没有所选演唱轨的音符。')
+            updated = self.project.overlay_regions(self._regions, applied)
+            if self._commit_regions(updated, '已添加逐轨片段；同轨重叠部分以新风格为准。'):
+                self._selected_region, self._selected_notes = applied[-1]['id'], ()
+                self._start = min(float(row['recipe']['start']) for row in applied)
+                self._end = max(float(row['recipe']['end']) for row in applied)
+                self.message = tr('已添加 {count} 个逐轨片段；同轨重叠部分已按新风格整理。').format(count=len(applied))
+                self.state = 'ready'
+                self.changed.emit()
+        except (ValueError, OSError) as error:
+            self._error(error)
+
+    @Slot(str)
+    def updateRegion(self, identity):
+        self._edit_region(identity, self._start, self._end, use_current_brush=True)
+
+    @Slot(str, float, float)
+    def moveRegion(self, identity, start, end):
+        self._edit_region(identity, start, end, use_current_brush=False)
+
+    def _edit_region(self, identity, start, end, *, use_current_brush):
+        if not self._can_edit_regions():
+            return
+        try:
+            current = self._region(identity)
+            if current is None:
+                raise ValueError('该片段已不存在。')
+            track = current['track_id']
+            time_range_settings((start, end))
+            brush = self._brush() if use_current_brush else self._brush(current['recipe'])
+            replacement = self.project.region(track, start, end, brush, identity=identity)
+            if replacement is None:
+                raise ValueError('当前选区内没有此片段轨道可应用的音符。')
+            base = [row for row in self._regions if row['id'] != identity]
+            updated = self.project.overlay_regions(base, [replacement])
+            if self._commit_regions(updated, '已更新片段；同轨重叠部分以当前整组风格为准。'
+                                    if use_current_brush else '已将片段移动到完整音符范围；重叠部分以此片段为准。'):
+                self._set_selection(replacement['recipe']['start'], replacement['recipe']['end'], region=identity)
+        except (ValueError, OSError) as error:
+            self._error(error)
+
+    @Slot(str)
+    def removeRegion(self, identity):
+        if self._can_edit_regions():
+            if self._selected_region == identity:
+                self._selected_region = ''
+            self._commit_regions([row for row in self._regions if row['id'] != identity], '已移除片段。')
+
+    @Slot()
+    def removeSelectedRegion(self):
+        if self._selected_region:
+            self.removeRegion(self._selected_region)
+
+    @Slot()
+    def clearRegions(self):
+        if self._can_edit_regions():
+            self._commit_regions([], '已清空片段；可用撤销恢复。')
+
+    @Slot()
+    def undoRegions(self):
+        self._step_edit(self._history.undo, '已撤销编辑。')
+
+    @Slot()
+    def redoRegions(self):
+        self._step_edit(self._history.redo, '已重做编辑。')
+
+    def _step_edit(self, operation, notice):
+        if not self._can_edit_regions():
+            return
+
+        self.deferInteractiveWork()
+        restored = []
+        pitch_only = False
+
+        def restore(state):
+            nonlocal pitch_only
+            edits, strokes, rows, muted, gestures, resolved = state
+            if (edits or strokes) and self._preset:
+                raise ValueError('请先解除预设绑定，再恢复改谱或手绘。')
+            project = self.project.with_edits(edits, strokes)
+            restored_review = self._review_resolved - resolved
+            review_changed = self._review_resolved != resolved
+            self._review_resolved = resolved
+            if project is self.project and rows == self._regions and muted == self._muted_regions and gestures == self._expression_gestures:
+                if review_changed:
+                    self._restore_review_focus(restored_review)
+                return
+            if self.project.note_edits != project.note_edits and self._selected_notes:
+                self._start, self._end = self._note_bounds(project, self._selected_notes)
+            previous = {row['id']: row for row in self._regions}
+            restored.extend(row for row in rows if previous.get(row['id']) != row
+                            or (row['id'] in muted) != (row['id'] in self._muted_regions))
+            self._expression_gestures = gestures
+            pitch_only = self._replace_edits(project, rows, notice, muted=muted, notify=False)
+            if review_changed:
+                self._restore_review_focus(restored_review)
+
+        try:
+            if operation(self._edit_state(), restore):
+                self._notify_edit(pitch_only)
+            if restored:
+                region = next((row for row in restored if row['track_id'] == self._active), restored[0])
+                self.focusTrack(region['track_id'])
+                first = region['recipe']['start']
+                if not self._left <= first <= self._left + self._span:
+                    self.setViewport(first - self._span * .15, self._span)
+        except ValueError as error:
+            self._error(error)
+
+    @Slot(str)
+    def editRegion(self, identity):
+        if not self._can_edit_regions():
+            return
+        row = self._region(identity)
+        if row is None:
+            return
+        recipe = row['recipe']
+        self.focusTrack(row['track_id'])
+        self._set_selection(recipe['start'], recipe['end'], region=identity)
+        self.setViewport(recipe['start'] - self._span * .15, self._span)
+
+    @Slot()
+    def migrateLegacy(self):
+        if self._legacy and not self._editing_blocked:
+            try:
+                if self._drafts.legacy(self.project.sha256)['revision'] != self._legacy_revision:
+                    raise ValueError('旧草稿已被更新，请重新载入工程查看最新版。')
+                rows = self.project.expand_legacy(self._legacy, self._targets)
+                self._options.update(deepcopy(self._legacy['tool']))
+                self._regions, self._legacy, self._preset = rows, None, None
+                self.regionsChanged.emit()
+                self._dirty_draft()
+                self.message = tr('已将旧片段按原轨道展开；旧草稿未改动。')
+                self.changed.emit()
+            except (ValueError, OSError) as error:
+                self._error(error)

@@ -85,8 +85,6 @@ ApplicationWindow {
     property bool discardChorusOnExit: false
     property bool allowClose: false
     property bool closingAnimRunning: false
-    property int pageVisit: 0
-    property int backgroundPageLimit: 4
     readonly property QtObject keyboard: controller.ux
     readonly property var standardShortcutKeys: keyboard.shortcutKeys
     readonly property var mixNavigationKeys: keyboard.mixNavigationKeys
@@ -162,6 +160,7 @@ ApplicationWindow {
     Binding { target: VwaTheme; property: "showArtwork"; value: window.useArtwork }
     Binding { target: VwaTheme; property: "materialMode"; value: String(window.preferences.material || "auto") }
     Binding { target: VwaTheme; property: "hardwareEffects"; value: window.hardwareEffects }
+    Binding { target: VwaTheme; property: "translator"; value: window.controller }
     Binding {
         target: VwaTheme; property: "dark"
         value: window.preferences.theme === "dark"
@@ -221,13 +220,6 @@ ApplicationWindow {
     function pipelineFiles(stage) {
         const group = controller.songs.files.find(row => row.stage === stage)
         return group ? group.files.slice(0, 3).map(file => file.name).join("\n") : ""
-    }
-    function prunePages() {
-        const hidden = Array.from(pages.children).filter(loader => loader.visited && !loader.selected
-            && !sameSection(workPage, loader.route) && !loader.inUse)
-        hidden.sort((a,b) => a.lastVisit - b.lastVisit)
-        while (hidden.length > backgroundPageLimit)
-            hidden.shift().visited = false
     }
     function openProgress(operation) {
         if (operation.route === "components") {
@@ -1590,11 +1582,6 @@ ApplicationWindow {
                     function onStageToolChanged() { pagePreloader.lastActivityMs = Date.now() }
                     function onActiveFocusItemChanged() { pagePreloader.lastActivityMs = Date.now() }
                 }
-                Timer {
-                    id: pagePruner
-                    interval: 45000
-                    onTriggered: window.prunePages()
-                }
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
                 PageLoader { id: chorusLoader; route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
@@ -1696,10 +1683,7 @@ ApplicationWindow {
         property bool completed: false
         property bool visited: false
         property bool prefetched: false
-        property int lastVisit: 0
-        readonly property bool inUse: window.activities.some(row => window.sameSection(row.route, route))
-            || (route === "audio_mixdown" && (window.status.mixPlaying || window.status.mixLoading))
-            || (route === "chorus" && (window.status.chorusPlaying || window.status.chorusDirty))
+        // Pages hibernate via pageActive=false instead of being unloaded, preserving user state across tabs.
         active: visited
         visible: selected && status === Loader.Ready
         NumberAnimation {
@@ -1730,11 +1714,8 @@ ApplicationWindow {
         }
         function loadWhenVisible() {
             if (!completed || !selected) return
-            lastVisit = ++window.pageVisit
-            pagePruner.restart()
             preload()
         }
-        onInUseChanged: if (!inUse && !selected) pagePruner.restart()
         onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
         onSelectedChanged: loadWhenVisible()
         Component.onCompleted: {

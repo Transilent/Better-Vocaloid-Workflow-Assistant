@@ -1092,18 +1092,7 @@ Rectangle {
         onChosen: f => page.sources.importDownloadCookies(f)
     }
     FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
-    WorkspaceTheme { id: dialogTheme }
-    Binding {
-        when: sourceDialog.visible || recommendationDialog.visible || presets.visible
-            || savePreset.visible || missingComponentDialog.visible
-        restoreMode: Binding.RestoreNone
-        dialogTheme.dark: page.theme.dark
-        dialogTheme.scale: page.theme.scale
-        dialogTheme.reduceMotion: page.theme.reduceMotion
-        dialogTheme.materialMode: page.theme.materialMode
-        dialogTheme.hardwareEffects: page.theme.hardwareEffects
-        dialogTheme.showArtwork: page.theme.showArtwork
-    }
+    readonly property QtObject dialogTheme: page.theme
     PreparationSourcesDialog { id: sourceDialog; theme: dialogTheme; controller: page.sources }
     UiDialog {
         id: recommendationDialog

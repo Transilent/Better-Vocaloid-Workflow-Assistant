@@ -1,0 +1,647 @@
+"""Quick tuning lyric batch assistant, review panel, review audio preview, and reference transport."""
+
+import math
+from pathlib import Path
+from time import monotonic
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
+from vwa.app.i18n import tr
+from vwa.tuning import tuning_engine as engine
+from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
+from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
+                             normalize_timeline_draft)
+_REVIEW_CATEGORIES = {
+    'octave_or_pitch': ('pitch', '音高偏差'), 'mild_pitch_offset': ('pitch', '轻微音高偏差'),
+    'falsetto_flip': ('pitch', '真假声转换'), 'ghost_note': ('split_ghost', '幽灵碎音'),
+    'over_segmented': ('split_ghost', '可能多切'), 'under_segmented': ('split_ghost', '可能少切'),
+    'short_ornament': ('split_ghost', '短装饰音'), 'missed_syllable': ('lyric_gap', '可能漏音'),
+    'lyric_suspect': ('lyric_gap', '歌词待核对'),
+}
+_REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
+
+
+class QuickTuningReviewMixin:
+    """Vertical controller slice extracted from quick_tuning.py."""
+
+    def _batch_scope(self):
+        return self.project, self._active, self._start, self._end, self._selected_notes
+
+    def _invalidate_lyric_batch(self):
+        if self._lyric_batch is not None:
+            self._lyric_batch['scope'] = None
+
+    def _lyric_batch_request(self):
+        scope = self._batch_scope()
+        track = self.project.tracks.get(self._active, {}).get('name', '') if self.project else ''
+        return {'scope': scope, 'track': track, 'rows': [], 'extra': [], 'reason': self._score_block()}
+
+    @staticmethod
+    def _lyric_batch_rows(scope, text, mode, job=None):
+        project, track, start, end, selected = scope
+        language = ''
+        if job and text and mode == 'auto':
+            from vwa.preparation.preparation_languages import load_preparation_request
+            try:
+                language = load_preparation_request(job).get('language', '')
+            except (OSError, ValueError, TypeError):
+                pass
+        try:
+            rows, extra = project.lyric_batch(track, start, end, text, selected=selected, mode=mode, language=language)
+            return {'rows': rows, 'extra': extra, 'reason': ''}
+        except ValueError as error:
+            return {'reason': str(error)}
+
+    @Slot(str, result='QVariantMap')
+    def previewLyricBatch(self, text, mode='auto'):
+        review = self._lyric_batch_request()
+        if not review['reason'] and not self._editing_blocked:
+            review.update(self._lyric_batch_rows(review['scope'], text, mode, self.job))
+        self._lyric_batch = review
+        self.changed.emit()
+        return self.lyricBatch
+
+    @Slot(str, str, result=bool)
+    def requestLyricBatch(self, text, mode):
+        if self._editing_blocked:
+            return False
+        review = self._lyric_batch_request()
+        self._lyric_batch = review
+        if review['reason']:
+            self.changed.emit()
+            return True
+
+        scope, job = review['scope'], self.job
+
+        def work(stop, _send):
+            if stop.is_set():
+                raise InterruptedError()
+            result = self._lyric_batch_rows(scope, text, mode, job)
+            if stop.is_set():
+                raise InterruptedError()
+            return result
+
+        def finish(value, error):
+            if self._lyric_batch is not review:
+                return
+            review['pending'] = False
+            if error is None:
+                review.update(value)
+            elif isinstance(error, InterruptedError):
+                review['reason'] = '已取消歌词配对。'
+            else:
+                review['reason'] = '歌词配对失败，请重试。'
+            self.changed.emit()
+
+        review['pending'] = True
+        started = self.worker.start('tuning-lyrics', work, finish, label=tr('正在配对歌词…'))
+        if not started:
+            review['pending'] = False
+        self.changed.emit()
+        return started
+
+    @Slot(str, str)
+    def reviseLyricBatch(self, identity, text):
+        review = self._lyric_batch
+        if review and review['scope'] == self._batch_scope() and not self._editing_blocked:
+            for index, row in enumerate(review['rows']):
+                if row['id'] == identity and not row['preserved']:
+                    note = self.project.notes[identity]
+                    review['rows'][index] = {**batch_lyric_row(self.project, note, text[:300]),
+                                             'overlap': row['overlap']}
+                    self.changed.emit()
+                    break
+
+    @Slot(result=bool)
+    def applyLyricBatch(self):
+        if not self.lyricBatch.get('canApply'):
+            return False
+        try:
+            edits = self.project.score_editor.update_many(self.project.note_edits, {
+                row['id']: {'lyric': row['after'].strip()} for row in self._lyric_batch['rows'] if row['changed']})
+            project = self.project.with_note_edits(edits)
+        except ValueError as error:
+            self._lyric_batch['reason'] = str(error)
+            self.changed.emit()
+            return False
+        self._record_edit()
+        self._lyric_batch = None
+        self._edit_issue = None
+        self._replace_edits(project, self._regions, '整句歌词已更新，可一次撤销。')
+        return True
+
+    @Slot()
+    def dismissLyricBatch(self):
+        if self._lyric_batch is not None:
+            self._lyric_batch = None
+            self.changed.emit()
+
+    def _remember_edit_issue(self, identity, error):
+        if self.project and identity in self.project.notes:
+            self._edit_issue = self.project, identity, str(error)
+            self.editingIssuesChanged.emit()
+
+    def _review_tracks(self):
+        tracks = sorted(self.project.tracks.values(), key=lambda row: row['index'])
+        voices = {}
+        for track in tracks:
+            binding = self._prepared_reference.get('sources', {}).get(track['index'], {})
+            name = track['name'].casefold()
+            voice = next((key for key, labels in (
+                ('backing', ('backing', 'harmony', '和声', 'コーラス')),
+                ('lead', ('lead', '主唱', 'メイン')),
+                ('vocals', ('vocals', '人声')),
+            ) if any(label in name for label in labels)), '') or binding.get('voice')
+            if voice:
+                voices.setdefault(voice, track['id'])
+        unassigned = [track['id'] for track in tracks if track['id'] not in voices.values()]
+        for voice in ('lead', 'backing'):
+            if voice not in voices and unassigned:
+                voices[voice] = unassigned.pop(0)
+        if len(tracks) == 1:
+            voices.setdefault('vocals', tracks[0]['id'])
+            if 'vocals' in voices and 'backing' not in voices:
+                voices.setdefault('lead', tracks[0]['id'])
+        return voices
+
+    @staticmethod
+    def _match_review_note(notes, start, pitch=None, *, exclude=''):
+        eligible = (note for note in notes if note['id'] != exclude and abs(note['start'] - start) <= .08
+                    and (pitch is None or abs(note['pitch'] - pitch) <= 1))
+        return min(eligible, key=lambda note: (abs(note['start'] - start),
+                   abs(note['pitch'] - pitch) if pitch is not None else 0, note['id']), default={}).get('id', '')
+
+    def _install_review(self, report, sources):
+        self.stopReviewAudio()
+        self._review_sources, self._review_items = sources, {}
+        self._review_panel_open = False
+        self._review_filter, self._review_active, self._review_notice = 'all', '', ''
+        self._review_audio_mode = 'dry'
+        summary = report.get('review_summary')
+        self._review_summary = summary if isinstance(summary, dict) else {}
+        raw = report.get('review_items')
+        if self.project and isinstance(raw, list) and raw:
+            voices = self._review_tracks()
+            editor = self.project.score_editor
+            originals, live = {}, {}
+            for note in self.project.notes.values():
+                live.setdefault(note['trackId'], []).append(note)
+            if editor is not None:
+                for identity, row in editor.rows.items():
+                    originals.setdefault(row['track_id'], []).append(
+                        {'id': identity, 'start': row['start_seconds'], 'pitch': row['pitch']})
+            ordered = sorted((row for row in raw if isinstance(row, dict)),
+                             key=lambda row: row.get('tier') == 'secondary')
+            for index, row in enumerate(ordered):
+                try:
+                    start, end, pitch = float(row['start']), float(row['end']), int(row['pitch'])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+                if not (0 <= start < end < math.inf and 0 <= pitch <= 127):
+                    continue
+                voice = row.get('voice')
+                voice = voice if voice in ('lead', 'backing', 'vocals') else 'lead'
+                track_id = voices.get(voice, '')
+                category = str(row.get('category') or 'legacy')
+                action = row.get('suggested_action')
+                action = action if isinstance(action, dict) else {}
+                gap = category == 'missed_syllable'
+                candidates = originals.get(track_id) or live.get(track_id, ())
+                note_id = '' if gap else (self._match_review_note(candidates, start, pitch)
+                                           or self._match_review_note(live.get(track_id, ()), start, pitch))
+                partner_start = action.get('partner_start')
+                partner = (self._match_review_note(candidates, partner_start, exclude=note_id)
+                           if type(partner_start) in (int, float) else '')
+                item_id = str(row.get('id') or f'{voice}:review:{index}')
+                if item_id in self._review_items:
+                    item_id = f'{item_id}:{index}'
+                insert_id = 'ins_' + engine.digest([item_id])[:20]
+                tags = row.get('secondary_tags')
+                group, label = _REVIEW_CATEGORIES.get(category, ('all', '音符待核对'))
+                self._review_items[item_id] = {
+                    'id': item_id, 'start': start, 'end': end, 'pitch': pitch, 'voice': voice,
+                    'trackId': track_id, 'category': category, 'group': group, 'label': label,
+                    'tier': 'secondary' if row.get('tier') == 'secondary' else 'high',
+                    'severity': str(row.get('severity') or 'medium'), 'note_id': note_id, 'partner': partner,
+                    'lyric': str(row.get('lyric') or ''), 'reason': str(row.get('reason') or ''),
+                    'tags': [label for key, (_, label) in _REVIEW_CATEGORIES.items() if isinstance(tags, list) and key in tags],
+                    'action': action, 'insert_id': insert_id,
+                }
+        self._review_end = max((row['end'] + .15 for row in self._review_items.values()
+                                if row['category'] == 'missed_syllable' and row['trackId']), default=0.)
+        self._review_resolved = self._review_draft_resolutions()
+        self.reviewChanged.emit()
+        self.reviewFocusChanged.emit()
+        self.reviewAudioChanged.emit()
+
+    def _review_draft_resolutions(self):
+        resolved = set()
+        for row in self._review_items.values():
+            action = row['action']
+            kind = action.get('type')
+            note = self.project.notes.get(row['note_id'], {})
+            patch = self.project.note_patches.get(row['note_id'], {})
+            if ((kind == 'insert_note' and row['insert_id'] in self.project.notes)
+                    or (kind == 'set_pitch' and note and note['pitch'] == action.get('pitch') != row['pitch'])
+                    or (kind == 'delete_note' and patch.get('deleted'))
+                    or (kind == 'merge_next' and 'duration' in patch
+                        and self.project.note_patches.get(row['partner'], {}).get('deleted'))
+                    or (kind == 'split_note' and patch.get('split'))
+                    or (kind == 'edit_lyric' and 'lyric' in patch)):
+                resolved.add(row['id'])
+        return frozenset(resolved)
+
+    def _refresh_review_from_draft(self):
+        self.stopReviewAudio()
+        self._review_resolved = self._review_draft_resolutions()
+        self._restore_review_focus(())
+
+    def _pending_reviews(self, *, filtered=False):
+        return [row for key, row in self._review_items.items() if key not in self._review_resolved
+                and (not filtered or self._review_filter in ('all', row['group']))]
+
+    @staticmethod
+    def _review_fix_label(action, note_pitch):
+        kind = action.get('type')
+        if kind == 'set_pitch':
+            target = action.get('pitch')
+            if type(target) is int and 0 <= target <= 127:
+                delta = target - note_pitch if type(note_pitch) is int else action.get('delta')
+                if delta == -12:
+                    return tr('降八度') + ' (-12)'
+                if delta == 12:
+                    return tr('升八度') + ' (+12)'
+                names = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
+                note_name = f'{names[target % 12]}{target // 12 - 1}'
+                return tr('改为 {0}').format(note_name)
+        return tr({
+            'delete_note': '删除碎音',
+            'merge_next': '合并为单音符',
+            'split_note': '在变音处拆分',
+            'insert_note': '补回音符',
+        }.get(kind, '一键修正'))
+
+    @Slot()
+    def toggleReviewPanel(self):
+        self.setReviewPanelOpen(not self._review_panel_open)
+
+    @Slot(bool)
+    def setReviewPanelOpen(self, opened):
+        if opened == self._review_panel_open or (opened and not self.project):
+            return
+        self._review_panel_open = opened
+        self.reviewChanged.emit()
+        if opened:
+            if not self._review_active:
+                self.stepReviewItem(1)
+        else:
+            self.stopReviewAudio()
+            self._review_active = ''
+            self.reviewFocusChanged.emit()
+
+    @Slot(str)
+    def setReviewCategoryFilter(self, category):
+        if category in ('all', 'pitch', 'split_ghost', 'lyric_gap') and category != self._review_filter:
+            self._review_filter = category
+            self.reviewChanged.emit()
+            if not any(row['id'] == self._review_active for row in self._pending_reviews(filtered=True)):
+                self._review_active = ''
+                self.stepReviewItem(1)
+
+    @Slot(str)
+    def focusReviewItem(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or self.worker.kind:
+            return
+        if self._review_active != item_id:
+            self.stopReviewAudio()
+            self._review_notice = ''
+        self._review_active = item_id
+        if row['trackId']:
+            self.focusTrack(row['trackId'])
+            note = self.project.notes.get(row['note_id'])
+            if note:
+                self.selectNote(note['id'])
+            else:
+                self.selectSpan(row['start'], row['end'])
+            track = note or row
+            self.setViewport(track['start'] - self._span * .20, self._span)
+            self.noteLocated.emit(track['pitch'], row['trackId'], note['id'] if note else '')
+        self.reviewFocusChanged.emit()
+
+    @Slot(int)
+    def stepReviewItem(self, delta):
+        keys = [row['id'] for row in self._pending_reviews(filtered=True)]
+        if not keys:
+            self.stopReviewAudio()
+            self._review_active = ''
+            self.reviewFocusChanged.emit()
+        else:
+            index = keys.index(self._review_active) if self._review_active in keys else (-1 if delta >= 0 else 0)
+            self.focusReviewItem(keys[(index + (1 if delta >= 0 else -1)) % len(keys)])
+
+    @Slot(str)
+    def setReviewAudioMode(self, mode):
+        if mode != self._review_audio_mode and (mode == 'dry' or mode == 'mix' and self.reviewMixAvailable):
+            self.stopReviewAudio()
+            self._review_audio_mode = mode
+            self.reviewAudioChanged.emit()
+
+    @Slot(str)
+    def toggleReviewAudio(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved:
+            return
+        previous = self._review_audio_request
+        self.stopReviewAudio()
+        if previous is not None and previous[0] == item_id:
+            return
+        path = self._review_sources.get(row['voice'], {}).get(self._review_audio_mode)
+        if path is None:
+            self._review_notice = tr('该声部没有可试听的音频。')
+            self.reviewFocusChanged.emit()
+            return
+        self._review_audio_request = (item_id, path)
+        if self._review_notice:
+            self._review_notice = ''
+            self.reviewFocusChanged.emit()
+        self._start_review_audio()
+
+    def _start_review_audio(self):
+        request = self._review_audio_request
+        if request is None or self._review_audio_worker.kind:
+            return
+        identity, path = request
+        row = self._review_items[identity]
+        preview = self._review_preview
+
+        def finish(played, error):
+            if self._review_audio_request is not request:
+                self._start_review_audio()
+            elif error is not None:
+                self._review_audio_request = None
+                self._review_notice = tr('无法试听该音频片段。')
+                self.reviewFocusChanged.emit()
+            elif played and preview.playing:
+                self._review_audio_timer.start()
+            else:
+                self._review_audio_request = None
+            if self._review_audio_request is None and self._audio_focus is not None:
+                self._audio_focus.release('tuning_review')
+            self.reviewAudioChanged.emit()
+
+        def start():
+            if self._review_audio_request is request:
+                self._review_audio_worker.start('audition', lambda stop, _send: preview.play(
+                    path, row['start'], row['end'], key=identity, cancelled=stop.is_set), finish)
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('tuning_review', start)
+
+    def _poll_review_audio(self):
+        if not self._review_preview.playing:
+            was_transport = self._transport_active
+            self._transport_active = False
+            if self._audio_focus is not None:
+                self._audio_focus.release('tuning_review')
+            self._review_audio_timer.stop()
+            self._review_audio_request = None
+            self.reviewAudioChanged.emit()
+            if was_transport:
+                self.referenceTransportChanged.emit()
+        elif self._transport_active:
+            self.referenceTransportChanged.emit()
+
+    @Slot()
+    def stopReviewAudio(self):
+        had_request = bool(self._review_audio_request)
+        was_transport = self._transport_active
+        self._review_audio_request = None
+        self._transport_active = False
+        self._review_audio_worker.cancel()
+        self._review_audio_timer.stop()
+        self._review_preview.stop()
+        if self._audio_focus is not None:
+            self._audio_focus.cancel_request('tuning_review')
+            if self._audio_focus.owns('tuning_review'):
+                self._audio_focus.release('tuning_review')
+        if had_request:
+            self.reviewAudioChanged.emit()
+        if was_transport:
+            self.referenceTransportChanged.emit()
+
+    def _reference_transport_audio(self):
+        if self._studio_reference and Path(self._studio_reference).is_file():
+            return Path(self._studio_reference)
+        ref_sources = (self._prepared_reference or {}).get('sources') or {}
+        for voice in ('lead', 'vocals', 'backing'):
+            cand = ref_sources.get(voice)
+            if cand and Path(cand).is_file():
+                return Path(cand)
+        for voice in ('lead', 'vocals', 'backing'):
+            entry = self._review_sources.get(voice, {})
+            for mode in (self._review_audio_mode, 'dry', 'mix'):
+                cand = entry.get(mode)
+                if cand and Path(cand).is_file():
+                    return Path(cand)
+        return None
+
+    @Slot(float, result=bool)
+    def toggleReferenceTransport(self, start_sec=-1.0):
+        if self._transport_active or self._review_audio_request is not None:
+            self.stopReviewAudio()
+            return False
+        if not self.project:
+            return False
+        path = self._reference_transport_audio()
+        if path is None:
+            self._studio_notice = tr('当前工程尚未绑定参考干声，无法试听。')
+            self.changed.emit()
+            return False
+        if start_sec is not None and math.isfinite(start_sec) and start_sec >= 0.0:
+            origin = float(start_sec)
+        elif self._selected_notes:
+            starts = [self.project.notes[i]['start'] for i in self._selected_notes if i in self.project.notes]
+            origin = min(starts) if starts else max(0.0, self._left)
+        else:
+            origin = max(0.0, self._left)
+        end = min(max(self.project.maximum, origin + 1.0), origin + 20.0)
+        if end <= origin + 0.05:
+            end = origin + 5.0
+        request = ('__transport__', path)
+        self._review_audio_request = request
+        preview = self._review_preview
+
+        def finish(played, error):
+            if self._review_audio_request is not request:
+                return
+            if error is not None or not played or not preview.playing:
+                self._review_audio_request = None
+                self._transport_active = False
+                if self._audio_focus is not None:
+                    self._audio_focus.release('tuning_review')
+                if error is not None:
+                    self._studio_notice = tr('无法试听参考音频。')
+                    self.changed.emit()
+            else:
+                self._transport_start = origin
+                self._transport_end = end
+                self._transport_wall = monotonic()
+                self._transport_active = True
+                self._review_audio_timer.start()
+            self.reviewAudioChanged.emit()
+            self.referenceTransportChanged.emit()
+
+        def start():
+            if self._review_audio_request is request:
+                self._review_audio_worker.start(
+                    'audition',
+                    lambda stop, _send: preview.play(
+                        path, origin, end, key='__transport__', pad_sec=0.0, cancelled=stop.is_set),
+                    finish,
+                )
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('tuning_review', start)
+        return True
+
+    def _resolve_review(self, identities, current):
+        before = [row['id'] for row in self._pending_reviews(filtered=True)]
+        self._review_resolved = self._review_resolved.union(identities)
+        self.stopReviewAudio()
+        self._review_notice = ''
+        self._review_active = ''
+        self.reviewChanged.emit()
+        index = before.index(current) + 1 if current in before else 0
+        next_id = next((key for key in before[index:] + before[:index] if key not in self._review_resolved), '')
+        if self._review_panel_open and next_id:
+            self.focusReviewItem(next_id)
+        else:
+            self.reviewFocusChanged.emit()
+
+    def _restore_review_focus(self, restored):
+        self.reviewChanged.emit()
+        if self._review_panel_open:
+            pending = [row['id'] for row in self._pending_reviews(filtered=True)]
+            restored_item = next((key for key in pending if key in restored), '')
+            if restored_item:
+                self.focusReviewItem(restored_item)
+            elif self._review_active not in pending:
+                self.stepReviewItem(1)
+
+    def _review_error(self, identity, error):
+        self._review_notice = tr(str(error))
+        self._remember_edit_issue(identity, error)
+        self.reviewFocusChanged.emit()
+
+    @staticmethod
+    def _deleted_review_notes(edits, notes):
+        return [row for row in edits if row.get('note_id') not in notes] + [
+            {'note_id': identity, 'deleted': True} for identity in sorted(notes)]
+
+    def _review_fix_edits(self, row):
+        project = self.project
+        editor, edits = project.score_editor, project.note_edits
+        action, identity = row['action'], row['note_id']
+        kind = action['type']
+        if kind == 'insert_note':
+            index = project.tracks[row['trackId']]['index']
+            step = next(part[2] for (track, _), part in editor.parts.items() if track == index)
+            start = round(editor.clock.to_position(row['start']) / step)
+            end = round(editor.clock.to_position(row['end']) / step)
+            return [*edits, {'op': 'insert', 'insert_id': row['insert_id'], 'track_index': index,
+                             'onset': start, 'duration': end - start, 'pitch': row['pitch'], 'lyric': row['lyric']}]
+        if identity not in project.notes:
+            raise ValueError('找不到对应的工程音符。')
+        if kind == 'set_pitch':
+            return editor.update(edits, identity, {'pitch': action['pitch']})
+        if kind == 'delete_note':
+            return self._deleted_review_notes(edits, {identity})
+        if kind == 'merge_next':
+            return plan_merge_notes(editor, identity, row['partner'], edits)
+        if project.note_patches.get(identity, {}).get('split'):
+            raise ValueError('请先撤销已有的音符拆分。')
+        target = editor.targets[identity]
+        onset = round((editor.clock.to_position(float(action['split_time'])) - target.offset) / target.step)
+        return editor.update(edits, identity, {'split': {'onset': onset, 'pitch': action['second_pitch']}})
+
+    @Slot(str, result=bool)
+    def applyReviewFix(self, item_id):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or self._editing_blocked or row['action'].get('type') not in _REVIEW_FIXES:
+            return False
+        self.setMode('single')
+        self.focusReviewItem(item_id)
+        try:
+            if not row['trackId']:
+                raise ValueError('找不到对应的工程声部。')
+            if reason := self._score_block():
+                raise ValueError(reason)
+            project = self.project.with_note_edits(normalize_edits(self._review_fix_edits(row)))
+            self._commit_review_score(project, [item_id], item_id)
+            return True
+        except (ValueError, KeyError, TypeError, OverflowError, StopIteration) as error:
+            notice = error if isinstance(error, ValueError) else '核对建议缺少有效的修正数据。'
+            self._review_error(row['note_id'], notice)
+            return False
+
+    def _commit_review_score(self, project, identities, current):
+        previous = self.project
+        same_geometry = previous.notes.keys() == project.notes.keys() and all(
+            (note['start'], note['end']) == (project.notes[key]['start'], project.notes[key]['end'])
+            for key, note in previous.notes.items())
+        rows = self._regions if same_geometry else project.rebase_regions(previous, self._regions)
+        self._record_edit()
+        self._selected_notes = tuple(identity for identity in self._selected_notes if identity in project.notes)
+        self._replace_edits(project, rows, '已修正核对项，可撤销。')
+        self._resolve_review(identities, current)
+
+    @Slot(str, str, result=bool)
+    def applyReviewLyric(self, item_id, text):
+        row = self._review_items.get(item_id)
+        if not row or item_id in self._review_resolved or row['category'] != 'lyric_suspect' or self._editing_blocked:
+            return False
+        self.setMode('single')
+        self.focusReviewItem(item_id)
+        before = self.project
+        if not self.editNoteLyric(row['note_id'], text):
+            self._review_notice = self.message
+            self.reviewFocusChanged.emit()
+            return False
+        if self.project is before:
+            self._record_edit()
+        self._resolve_review([item_id], item_id)
+        self.editStatusChanged.emit()
+        return True
+
+    @Slot(str)
+    def dismissReviewItem(self, item_id):
+        if item_id in self._review_items and item_id not in self._review_resolved and self._can_edit_regions():
+            self._record_edit()
+            self._resolve_review([item_id], item_id)
+            self.editStatusChanged.emit()
+
+    def _auto_review_ghosts(self):
+        return [row for row in self._pending_reviews() if row['tier'] == 'high' and row['category'] == 'ghost_note'
+                and row['action'].get('high_confidence') is True and row['note_id'] in self.project.notes]
+
+    @Slot(result=bool)
+    def cleanAllHighConfidenceGhosts(self):
+        ghosts = self._auto_review_ghosts()
+        if not ghosts or self._editing_blocked:
+            return False
+        self.setMode('single')
+        self.focusTrack(ghosts[0]['trackId'])
+        notes = {row['note_id'] for row in ghosts}
+        try:
+            if reason := self._score_block():
+                raise ValueError(reason)
+            edits = normalize_edits(self._deleted_review_notes(self.project.note_edits, notes))
+            project = self.project.with_note_edits(edits)
+            self._commit_review_score(project, [row['id'] for row in ghosts], self._review_active)
+            return True
+        except ValueError as error:
+            self._review_error('', error)
+            return False

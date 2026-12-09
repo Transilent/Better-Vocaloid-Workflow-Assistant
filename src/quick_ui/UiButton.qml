@@ -76,7 +76,7 @@ Button {
             : (control.selected && control.borderlessSelected && isGlassSurface ? 1 : 0)
         border.color: control.visualFocus ? control.theme.accent
             : control.warning && control.enabled ? (control.selected
-                ? (control.theme.dark ? "#fff3c4" : "#8a5a00")
+                ? (control.theme.warningSelectedBorder !== undefined ? control.theme.warningSelectedBorder : VwaTheme.warningSelectedBorder)
                 : (control.theme.dark ? Qt.rgba(1, 0.96, 0.80, 0.34) : Qt.rgba(0.48, 0.30, 0.0, 0.32)))
             : control.primary ? (control.theme.dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.28))
             : control.destructive ? Qt.rgba(1, 1, 1, 0.16)

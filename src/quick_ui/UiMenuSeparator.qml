@@ -21,7 +21,7 @@ MenuSeparator {
         visible: sep.visible
         implicitWidth: Math.round(164 * sep.s)
         implicitHeight: 1
-        color: sep.t ? sep.t.line : (sep.isDark ? "#2f3548" : "#d9dde8")
+        color: sep.t ? sep.t.line : VwaTheme.menuSeparator
         opacity: sep.isDark ? 0.85 : 0.9
     }
     background: Item {}

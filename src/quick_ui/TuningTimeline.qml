@@ -64,9 +64,9 @@ CoreTimelineCanvas {
         ? timeForPlotX(scoreMouse.mouseX) : Number.NaN
     readonly property real cursorTime: isFinite(inspectionTime) ? inspectionTime : pointerSeconds
     readonly property string activeTrack: String(view.activeTrack || "")
-    readonly property string selectedTrackKey: JSON.stringify(view.selectedTracks || [])
+    readonly property string selectedTrackKey: (view.selectedTracks || []).map(id => String(id)).join("\u001f")
     readonly property var targetTracks: resolveTracks()
-    readonly property string targetKey: JSON.stringify(Object.keys(targetTracks))
+    readonly property string targetKey: Object.keys(targetTracks).join("\u001f")
     readonly property var laneTracks: displayLanes()
     readonly property int hiddenLaneCount: Math.max(0, tracks.length - laneTracks.length)
 
@@ -183,12 +183,12 @@ CoreTimelineCanvas {
     }
 
     function trackColor(index) {
-        const colors = ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
+        const colors = theme && theme.trackPalette ? theme.trackPalette : ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
         return index <= 0 ? theme.accent : colors[index % colors.length]
     }
 
     function resolveTracks() {
-        const ids = multi ? JSON.parse(selectedTrackKey) : [activeTrack]
+        const ids = multi ? (view.selectedTracks || []).map(id => String(id)) : [activeTrack]
         const result = Object.create(null)
         let order = 0
         for (let i = 0; i < tracks.length; ++i) {

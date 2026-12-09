@@ -50,11 +50,24 @@ _VISIBLE_CHILD_REF_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\.visible\b')
 _QOBJECT_BUILTIN = frozenset({'objectName', 'parent', 'destroy'})
 
 
-def _extract_python_qt_members(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding='utf-8-sig'), filename=str(path))
+def _extract_python_qt_members(path: Path, _seen: set[Path] | None = None) -> set[str]:
+    seen = _seen if _seen is not None else set()
+    resolved = path.resolve()
+    if resolved in seen or not resolved.is_file():
+        return set()
+    seen.add(resolved)
+    tree = ast.parse(resolved.read_text(encoding='utf-8-sig'), filename=str(resolved))
     members: set[str] = set()
+    ui_dir = resolved.parent
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('vwa.ui.'):
+            mod_name = node.module.rsplit('.', 1)[-1]
+            candidate = ui_dir / f'{mod_name}.py'
+            if candidate.is_file():
+                # Follow decomposed controller mixin modules (vwa.ui.quick_*).
+                if any('Mixin' in alias.name for alias in node.names):
+                    members.update(_extract_python_qt_members(candidate, seen))
+        elif isinstance(node, ast.FunctionDef):
             for dec in node.decorator_list:
                 text = ast.unparse(dec)
                 if 'Slot' in text or 'Property' in text:
@@ -113,6 +126,7 @@ def check_theme_tokens(root: Path) -> tuple[int, list[str]]:
     theme = qml_root / 'VwaTheme/VwaTheme.qml'
     code = _qml_code(theme.read_text(encoding='utf-8-sig'))
     tokens = set(re.findall(r'\bproperty\s+[\w<>]+\s+(\w+)\s*:', code))
+    tokens.update(re.findall(r'\bfunction\s+(\w+)\s*\(', code))
     errors: list[str] = []
     checked = 0
     for qml in sorted(qml_root.rglob('*.qml')):

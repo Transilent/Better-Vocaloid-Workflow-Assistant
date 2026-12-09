@@ -634,10 +634,6 @@
       "source": "src/quick_ui/core/VwaFileDialog.qml"
     },
     {
-      "file": "src/quick_ui/core/WorkspaceTheme.qml",
-      "source": "src/quick_ui/core/WorkspaceTheme.qml"
-    },
-    {
       "file": "src/vwa/__init__.py",
       "source": "src/vwa/__init__.py"
     },
@@ -1398,8 +1394,24 @@
       "source": "src/vwa/ui/quick_bridge.py"
     },
     {
+      "file": "src/vwa/ui/quick_bridge_preparation.py",
+      "source": "src/vwa/ui/quick_bridge_preparation.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_bridge_tasks.py",
+      "source": "src/vwa/ui/quick_bridge_tasks.py"
+    },
+    {
       "file": "src/vwa/ui/quick_chorus.py",
       "source": "src/vwa/ui/quick_chorus.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_chorus_edits.py",
+      "source": "src/vwa/ui/quick_chorus_edits.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_chorus_playback.py",
+      "source": "src/vwa/ui/quick_chorus_playback.py"
     },
     {
       "file": "src/vwa/ui/quick_convert.py",
@@ -1434,8 +1446,20 @@
       "source": "src/vwa/ui/quick_mixdown.py"
     },
     {
+      "file": "src/vwa/ui/quick_mixdown_controls.py",
+      "source": "src/vwa/ui/quick_mixdown_controls.py"
+    },
+    {
       "file": "src/vwa/ui/quick_mixdown_player.py",
       "source": "src/vwa/ui/quick_mixdown_player.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_mixdown_presets.py",
+      "source": "src/vwa/ui/quick_mixdown_presets.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_models.py",
+      "source": "src/vwa/ui/quick_models.py"
     },
     {
       "file": "src/vwa/ui/quick_piano_tone.py",
@@ -1476,6 +1500,26 @@
     {
       "file": "src/vwa/ui/quick_tuning_canvas.py",
       "source": "src/vwa/ui/quick_tuning_canvas.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_edits.py",
+      "source": "src/vwa/ui/quick_tuning_edits.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_presets.py",
+      "source": "src/vwa/ui/quick_tuning_presets.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_review.py",
+      "source": "src/vwa/ui/quick_tuning_review.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_studio.py",
+      "source": "src/vwa/ui/quick_tuning_studio.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_undo.py",
+      "source": "src/vwa/ui/quick_undo.py"
     },
     {
       "file": "src/vwa/ui/quick_ux_hub.py",

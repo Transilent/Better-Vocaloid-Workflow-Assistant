@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from vwa.state.workspace_routes import PAGE_SPECS
+from vwa.state.workspace_routes import PAGE_SPECS, resolve_route
 from vwa.app.i18n import current_language, tr
 from vwa.preparation.preparation_commands import PreparationDraft
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
@@ -67,8 +67,8 @@ class WorkspaceController:
                       key=lambda spec: spec.sidebar_order)
 
     def navigate(self, destination):
-        spec = next((spec for spec in PAGE_SPECS if spec.page_id == destination), None)
-        target = (spec.target or spec.page_id) if spec else None
+        resolved = resolve_route(destination)
+        target = resolved.canonical_id if resolved is not None else None
         if target not in self.available_routes or target == self.route:
             return False
         if target == 'components':

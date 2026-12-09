@@ -1,0 +1,841 @@
+"""Quick tuning studio panel, reference voice bindings, external editor sync, and GPU curve rendering."""
+
+import logging
+import math
+from pathlib import Path
+from time import monotonic
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from vwa.app.i18n import tr
+from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.tuning import style_catalog
+from vwa.state.project_state import song_directory, song_writes
+from vwa.tuning.preset_documents import freeze_recipe
+from vwa.tuning import tuning_engine as engine
+from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, PRESERVE_FOR_EDIT, editor_options
+from vwa.tuning.tuning_timeline import (
+    SourceChanged,
+    draft_projection as _draft_projection,
+    load_project as _load_project,
+    preview_project as _preview,
+    read_json_file as _read_json_file,
+    session_candidate as _session_candidate,
+    stop_check as _stop_check,
+    verify_input as _verify_input,
+)
+from vwa.tuning import tuning_workflow as workflow
+_REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)
+_LOG = logging.getLogger(__name__)
+
+
+class QuickTuningStudioMixin:
+    """Vertical controller slice extracted from quick_tuning.py."""
+
+    def has_prepared_style(self, identity):
+        return bool(identity and any(row['id'] == identity for row in self._presets.values()))
+
+    def open_prepared_workshop(self, job, profile):
+        source = str(Path(job) / profile['project_path'])
+        if self.project and self.job == job and not self.worker.kind:
+            self._show_prepared_workshop(job, profile)
+            return True
+        return self._load(source, job, None, profile)
+
+    def _show_prepared_workshop(self, job, profile):
+        from vwa.ui.quick_results import prepared_style_view
+
+        self.styleBoard.add_prepared_source(job, profile, prepared_style_view(job, profile)['suggestedTags'])
+        self.parent().setTuningTab(1)
+
+    @Slot()
+    def activateStudio(self):
+        self._studio_active = True
+        self._mode = 'single'
+        if self._studio_reference:
+            self._measure_reference(self._studio_reference)
+        self._schedule_studio_curves()
+
+    @Slot(str)
+    def setStudioPanelMode(self, mode):
+        if mode in ('reference', 'style') and mode != self._studio_panel_mode:
+            self._studio_panel_mode = mode
+            self.studioPanelModeChanged.emit()
+
+    def _prepared_lead(self):
+        return next((row for row in self._prepared_reference.get('sources', {}).values()
+                     if row['voice'] in ('lead', 'vocals')), None)
+
+    @Slot()
+    def useStudioPreparedLead(self):
+        if row := self._prepared_lead():
+            self.setStudioReference(QUrl.fromLocalFile(row['path']))
+
+    @Slot('QVariantList', result=bool)
+    def canDropStudioReference(self, urls):
+        return (len(urls) == 1 and (url := QUrl(urls[0])).isLocalFile()
+                and Path(url.toLocalFile()).suffix.casefold() in ('.wav', '.mp3', '.flac'))
+
+    @Slot()
+    def openLastExportFolder(self):
+        if not self._saved_copy:
+            return
+        from vwa.ui.quick_song_workspace import file_action
+        target = Path(self._saved_copy)
+        if target.exists():
+            file_action('reveal', str(target))
+        elif target.parent.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(target.parent))))
+
+    def _studio_amount_defaults(self):
+        return {'loudness': self._prepared_reference.get('strength', .6),
+                'tension': 1., 'breathiness': 1., 'voicing': 1.}
+
+    @Slot(str, result=bool)
+    def applyStudioStyle(self, identity):
+        if not self.project or self._editing_blocked:
+            return False
+        if identity in style_catalog.VISIBLE_STYLES:
+            self.setExpressionMode('preserve')
+            self._set_options({'expression_mode': 'preserve', 'performance_style': identity,
+                               'style_pitch': style_catalog.style_pitch_default(identity),
+                               'style_detail': None, 'style_recipe': None})
+            self.setStudioPanelMode('style')
+            return True
+        try:
+            row = self._presets[identity]
+            saved = self._library.get_snapshot(row['id'], row['version'])
+            recipe = freeze_recipe(saved['raw'])
+            self.setExpressionMode('preserve')
+            self._set_options({'expression_mode': 'preserve', 'reference_sources': [],
+                               'reference_calibration': None, 'retained_sources': [], 'retained_project': None})
+            self.use_workshop_style(recipe)
+            self.setStudioPanelMode('style')
+        except (KeyError, OSError, ValueError):
+            self._studio_notice = tr('没有找到这套唱腔风格，请从风格库重新选择。')
+            self.changed.emit()
+            return False
+        return True
+
+    @Slot(str, float)
+    def setStudioReferenceAmount(self, channel, amount):
+        control = 'dynamics' if channel == 'loudness' else channel
+        if (self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1
+                or control not in self.studioReferenceControls or not self._studio_reference):
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        if not self._options['reference_' + control]:
+            self._set_options({'reference_' + control: True})
+        self.setStudioAmount(channel, amount)
+
+    @Slot()
+    def resetStudioReferenceAmounts(self):
+        if self._editing_blocked or not self._studio_reference or self._studio_reference_reason():
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options(self._reference_defaults(studio=True))
+        self._studio_amounts.update(self._studio_amount_defaults())
+        self._dirty_draft()
+
+    @Slot()
+    def clearStudioReferenceEffect(self):
+        self.setExpressionMode('preserve')
+
+    @Slot(str, float)
+    def setStudioAmount(self, channel, amount):
+        if self._editing_blocked or not math.isfinite(amount) or not 0 <= amount <= 1:
+            return
+        if channel == 'strength':
+            self._set_style_strength(amount, invalidate_brush=True)
+        elif channel in self._studio_amounts and self._studio_amounts[channel] != amount:
+            self._studio_amounts[channel] = amount
+            self._dirty_draft()
+
+    @Slot(bool)
+    def setStudioMode(self, reference):
+        self.setStudioModeKey('reference' if reference else 'style')
+
+    def _studio_indices(self):
+        edits = self.project.edit_track_indices() if self.project else set()
+        return sorted(set(self._indices()) | edits)
+
+    def _studio_reference_reason(self, indices=None):
+        indices = self._studio_indices() if indices is None else indices
+        if not indices:
+            return '请选择至少一条可编辑的演唱轨。'
+        return self._source_mode_reason('reference', indices)
+
+    @Slot(str, bool)
+    def setStudioReferenceDetail(self, key, enabled):
+        if key not in self.studioReferenceDetails or self._editing_blocked or not self._studio_reference:
+            return
+        if self.studioModeKey != 'reference':
+            self._bind_studio_reference()
+        self._set_options({key: enabled})
+
+    @Slot(str)
+    def setStudioModeKey(self, mode):
+        if self._editing_blocked or mode not in ('preserve', 'style', 'reference'):
+            return
+        self._studio_notice = ''
+        self.setStudioPanelMode(mode)
+        if mode == 'reference':
+            if reason := self._studio_reference_reason():
+                self._studio_notice = tr(reason)
+            else:
+                self._bind_studio_reference()
+        elif mode == 'preserve':
+            self.setExpressionMode('preserve')
+            self._set_options({'performance_style': style_catalog.DEFAULT_STYLE_ID,
+                               'style_pitch': False, 'style_detail': None, 'style_recipe': None,
+                               'style_technique': style_catalog.DEFAULT_TECHNIQUE_ID, 'technique_pitch': False},
+                              invalidate_brush=True)
+        else:
+            self.setExpressionMode('preserve')
+            if self.studioModeKey == 'preserve':
+                self._set_options({'performance_style': style_catalog.DEFAULT_NEW_STYLE_ID, 'style_pitch': True},
+                                  invalidate_brush=True)
+        self.changed.emit()
+
+    def _ensure_preserve_for_edit(self):
+        """Editing is always available in every mode (preserve, style, and reference)."""
+        return False
+
+    @Slot(QUrl)
+    def setStudioReference(self, url):
+        if self._editing_blocked or not (url.isLocalFile() or url.isEmpty()):
+            return
+        path = url.toLocalFile()
+        if path and (reason := self._studio_reference_reason()):
+            self._studio_notice = tr(reason)
+            self.changed.emit()
+            return
+        if path:
+            self.setStudioPanelMode('reference')
+            self._bind_studio_reference(str(Path(path)))
+        else:
+            self.setExpressionMode('preserve')
+            if self.project and self._active in self.project.tracks:
+                index = self.project.tracks[self._active]['index']
+                self._unbound_prepared_references.add(index)
+                if self._prepared_reference:
+                    self._parked_studio_references.pop(index, None)
+            if not self._prepared_reference:
+                self._parked_studio_references.clear()
+            self._studio_notice = ''
+        self._refresh_studio_reference()
+        self.changed.emit()
+
+    def _reference_defaults(self, *, studio=False):
+        prepared = self._prepared_reference.get('tier') == 'full_reference'
+        controls = set(self.project.reference_controls(self._studio_indices())) if self.project else set()
+        return {key: key.removeprefix('reference_') in controls
+                and (prepared or studio or key == 'reference_dynamics')
+                for key in _REFERENCE_FLAGS}
+
+    def _reference_bindings(self):
+        bindings = {index: row for index, row in self._prepared_reference.get('sources', {}).items()
+                    if index not in self._unbound_prepared_references}
+        bindings.update(self._parked_studio_references)
+        bindings.update({row['track_index']: row for row in self._options['reference_sources']})
+        return bindings
+
+    def _refresh_studio_reference(self):
+        bindings = self._reference_bindings()
+        index = self.project.tracks.get(self._active, {}).get('index') if self.project else None
+        row = bindings.get(index)
+        # Standalone studio selection uses a single manually selected recording.
+        if not self._prepared_reference and not row:
+            row = next(iter(bindings.values()), None)
+        path = row['path'] if row else ''
+        if path != self._studio_reference:
+            self._studio_reference, self._reference_points = path, []
+            self.studioReferencePitchChanged.emit()
+            if path and self._studio_active:
+                self._measure_reference(path)
+
+    def _bind_studio_reference(self, path=None):
+        bindings = self._reference_bindings()
+        if path:
+            if self._prepared_reference:
+                index = self.project.tracks[self._active]['index']
+                voice = bindings.get(index, {}).get('voice', 'vocals')
+                bindings[index] = {'track_index': index, 'path': path, 'voice': voice}
+            else:
+                bindings = {index: {'track_index': index, 'path': path, 'voice': 'vocals'}
+                            for index in self._studio_indices()}
+        rows = list(bindings.values())
+        if self._options['expression_mode'] == 'reference':
+            self._set_options({'reference_sources': rows}, detach=False)
+        else:
+            self._set_options({'expression_mode': 'reference', 'reference_sources': rows,
+                               'retained_sources': [], 'reference_calibration': None, 'retained_project': None,
+                               **self._reference_defaults(studio=True)})
+        self._refresh_studio_reference()
+
+    def _measure_reference(self, path):
+        from vwa.ui.quick_work import WorkerLane
+
+        if not getattr(self, '_reference_worker', None):
+            self._reference_worker = WorkerLane(self, 'tuning-reference', needs_scipy=True)
+        if self._reference_worker.kind:
+            self._reference_worker.cancel()
+            return
+        self._studio_notice = tr('正在读取参考原唱的音高…')
+
+        prepared = self._prepared_reference
+        binding = next((row for row in prepared.get('sources', {}).values() if row['path'] == path), None)
+        job = self.job
+
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch, infer_pitch
+
+            cancel = lambda: _stop_check(stop)
+            result = cached_rmvpe_pitch(path, cancel) if binding else None
+            if result is None and binding:
+                from vwa.analysis.pitch_accuracy import load_pitch
+                voice = binding['voice']
+                folder = Path(job) / 'midi' / ('' if voice == 'vocals' else voice)
+                try:
+                    metadata = _read_json_file(folder / 'report.json')
+                    pitch = load_pitch(folder / (voice + '.pitch.npz'))
+                    if pitch.source_sha256 == metadata.get('output_sha256', {}).get('pitch.npz'):
+                        result = pitch
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            if result is None:
+                if binding and prepared.get('tier') == 'full_reference':
+                    return None, []
+                result = infer_pitch(path, cancel, send)
+            return result.time_step_seconds, [(i * result.time_step_seconds, float(pitch)) if valid and math.isfinite(pitch) else None
+                    for i, (pitch, valid) in enumerate(zip(result.midi_pitch, result.voiced_mask))]
+
+        def finish(value, error):
+            if self._studio_reference != path:
+                if self._studio_reference:
+                    self._measure_reference(self._studio_reference)
+                return
+            self._reference_step, self._reference_points = value if error is None else (None, [])
+            self._studio_notice = '' if error is None else tr('未能读取参考音高。请选择清晰的人声文件并重试。')
+            self.studioReferencePitchChanged.emit()
+            self.changed.emit()
+
+        self._reference_worker.start('reference', work, finish)
+
+    @Slot(str, bool)
+    def enableRegion(self, identity, enabled):
+        if self._region(identity) is None or self._editing_blocked or enabled == (identity not in self._muted_regions):
+            return
+        self._record_edit()
+        if enabled:
+            self._muted_regions.discard(identity)
+        else:
+            self._muted_regions.add(identity)
+        self.regionsChanged.emit()
+        self._dirty_draft()
+
+    @Slot(int, bool)
+    def playPianoNote(self, midi, soft=False):
+        if self._review_preview.playing or self._transport_active:
+            self.stopReviewAudio()
+        self._piano_tone.play(midi, soft=bool(soft))
+
+    @Slot()
+    def stopPianoNote(self):
+        self._piano_tone.stop()
+
+    @Slot(str)
+    def restoreNoteCurve(self, identity):
+        if self.project and not self._editing_blocked:
+            strokes = [row for row in self.project.pitch_strokes if row['note_id'] != identity]
+            self._commit_pitch(strokes, '已恢复此音符的原始曲线。')
+
+    @Slot(result=bool)
+    def restoreSelectedNotesCurve(self):
+        if not self.project or self._editing_blocked or not self._selected_notes:
+            return False
+        selected = set(self._selected_notes)
+        strokes = [row for row in self.project.pitch_strokes if row['note_id'] not in selected]
+        if len(strokes) == len(self.project.pitch_strokes):
+            return False
+        self._commit_pitch(strokes, '已恢复所选音符的原始曲线。')
+        return True
+
+    def _watch_editor(self):
+        self._editor_retry.stop()
+        for path in self._editor_watch.files() + self._editor_watch.directories():
+            self._editor_watch.removePath(path)
+        if not self._display_source or not Path(self._display_source).is_file():
+            self._editor_stamp = None
+            return
+        source = Path(self._display_source)
+        self._editor_stamp = song_writes.stamp(source)
+        self._editor_watch.addPaths([str(source), str(source.parent)])
+
+    def _editor_saved(self, path):
+        if not self._display_source:
+            return
+        source = Path(self._display_source)
+        stamp = song_writes.stamp(source)
+        if stamp is not None and str(source) not in self._editor_watch.files():
+            self._editor_watch.addPath(str(source))
+        if stamp == self._editor_stamp:
+            return
+        internal = song_writes.internal_change(source, stamp)
+        if internal is None or (stamp is None and path):
+            self._editor_retry.start()
+        elif internal:
+            self._editor_stamp = stamp
+        elif not self._external_changed:
+            self._external_changed = True
+            self.externalChangeChanged.emit()
+
+    @Slot()
+    def openInEditor(self):
+        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(self._display_source))):
+            self._studio_notice = tr('系统未能打开工程。请先安装对应的虚拟歌手软件。')
+            self.changed.emit()
+
+    @Slot()
+    def syncExternal(self):
+        if self.project and not self.worker.kind and self._flush_draft():
+            self._load(self._display_source, self.job)
+
+    @Slot(result=QUrl)
+    def suggestedProjectExport(self):
+        if not self.project:
+            return QUrl()
+        source = Path(self._display_source)
+        return QUrl.fromLocalFile(str(source.with_stem(source.stem + '_已调音')))
+
+    def _studio_options(self, *, preview=False):
+        has_edits = self.project.note_edits if preview else self.project.has_score_changes
+        if not self._targets and not has_edits:
+            return None
+        indices = self._studio_indices()
+        options = self._draft_options()
+        if preview:
+            # Manual pitch has its own overlay and does not affect expression channels.
+            options.pop('pitch_strokes', None)
+        options['track_indices'] = indices
+        active_regions = [row for row in self._regions if row['id'] not in self._muted_regions
+                          and row['track_id'] in self._targets]
+        preserve = options['expression_mode'] == 'preserve'
+        self._apply_review_reference_options(options, indices)
+        if options['expression_mode'] == 'reference':
+            bindings = {**self._reference_bindings(), **{row['track_index']: row for row in options['reference_sources']}}
+            if not bindings:
+                options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
+            else:
+                if reason := self._studio_reference_reason(indices):
+                    raise ValueError(reason)
+                controls = set(self.project.reference_controls(indices))
+                for name in engine.REFERENCE:
+                    key = 'reference_' + name
+                    options[key] = name in controls and options[key]
+            options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
+        brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
+        if (preserve and (
+                brush['preset'] != style_catalog.DEFAULT_STYLE_ID
+                or brush['technique'] != style_catalog.DEFAULT_TECHNIQUE_ID
+                or brush['style_recipe'])):
+            base_rows = [row for key in self._targets
+                         if (row := self.project.region(key, self.project.minimum, self.project.maximum, brush))]
+            active_regions = self.project.overlay_regions(base_rows, active_regions) if base_rows else active_regions
+        options['style_regions'] = self.project.verify_regions(active_regions)
+        options['dynamics_strength'] = self._studio_amounts['loudness']
+        return editor_options(options)
+
+    def _apply_review_reference_options(self, options, indices):
+        if not options.get('note_edits') or options['expression_mode'] != 'preserve':
+            return
+        tracks = self.project.project.get('review_reference_tracks', ())
+        if not self.project.edit_track_indices().intersection(tracks):
+            return
+        # Edits validated against the verified notes baseline require Round 2 to
+        # rebuild preparation-owned curves against the new note boundaries.
+        handoff = self._prepared_reference
+        bindings = {**handoff.get('sources', {}), **self._reference_bindings()}
+        applied = {control for index in indices for control in handoff.get('applied', {}).get(index, ())}
+        controls = set(self.project.reference_controls(indices))
+        native_names = {'dynamics': 'loudness', 'mouth_opening': 'mouthOpening'}
+        flags = {'reference_' + name: native_names.get(name, name) in applied for name in controls}
+        if any(flags.values()):
+            options.update(expression_mode='reference', **flags,
+                           reference_sources=[bindings[index] for index in indices if index in bindings])
+
+    @Slot(QUrl)
+    def exportStudioProject(self, url):
+        if not (self.project and url.isLocalFile() and not self.worker.kind and self._flush_draft()):
+            return
+        try:
+            project, source = self.project, self._display_source
+            options = self._studio_options()
+            destination = url.toLocalFile()
+            if Path(source).resolve() == Path(destination).resolve():
+                raise ValueError('请选择新文件名，原来的工程会保留。')
+        except (OSError, ValueError) as error:
+            self._studio_notice = tr(str(error))
+            self.changed.emit()
+            return
+
+        self._studio_notice = tr('正在导出虚拟歌手工程…')
+        amounts = dict(self._studio_amounts)
+        gestures, job = self._expression_gestures, self.job
+
+        def work(stop, send):
+            return workflow.export_current_project(source, project.sha256, options, destination, amounts,
+                                                   expression_gestures=gestures, job=job,
+                                                   cancel=lambda: _stop_check(stop), progress=send)
+
+        def finish(value, error):
+            if error:
+                _LOG.warning('Project export failed: %s', error)
+                self._studio_notice = tr('未能导出虚拟歌手工程。请确认文件名和保存目录，或重新打开工程。')
+            else:
+                exported = str(Path(value).resolve())
+                self._saved_copy = exported
+                self._studio_notice = tr('已导出虚拟歌手工程') + ' · ' + Path(exported).name
+                songs = getattr(self.parent(), 'songs', None)
+                if songs is not None and hasattr(songs, 'record_stage_output'):
+                    songs.record_stage_output(
+                        'tuning',
+                        {'last_export_path': exported, 'active_project_path': source},
+                        job=self.job or None,
+                        source=source,
+                    )
+            self.changed.emit()
+
+        self.worker.start('tuning-exporting', work, finish)
+
+    def _bump_gpu_curves(self):
+        self._gpu_curve_revision += 1
+        if len(self._gpu_segment_cache) > 24:
+            self._gpu_segment_cache.clear()
+        self.gpuCurveRevisionChanged.emit()
+
+    def _cached_gpu_segments(self, cache_key, builder):
+        hit = self._gpu_segment_cache.get(cache_key)
+        if hit is not None:
+            return hit
+        value = builder()
+        if len(self._gpu_segment_cache) >= 24:
+            self._gpu_segment_cache.pop(next(iter(self._gpu_segment_cache)))
+        self._gpu_segment_cache[cache_key] = value
+        return value
+
+    def gpu_curve_layers(self, channel: str, style: dict) -> list[dict]:
+        """Return pre-split NumPy GPU curve layers directly in Python (zero QJSValue round-trip)."""
+        from vwa.ui.quick_gpu_geom import split_curve_points
+
+        scale = float(style.get('scale', 1.0) or 1.0)
+        if channel == 'roll_base':
+            plot = (self._ghost_plot if self._ghost_plot is not None else self._studio_plot) or {}
+            note_pitches = {n['id']: n['pitch'] for n in self._notes if n.get('trackId') == self._active}
+            for identity, transform in self._ghost_transforms.items():
+                if identity in note_pitches:
+                    note_pitches[identity] += transform.pitch_delta
+            ref_pts = self._reference_points
+            ref_segs = self._cached_gpu_segments(
+                ('ref', id(ref_pts), len(ref_pts)),
+                lambda: split_curve_points(ref_pts) if ref_pts else [],
+            )
+
+            def _offset_segs(kind_tag, rows):
+                if not rows:
+                    return []
+                key = ('roll', kind_tag, id(rows), id(self._notes), self._active, self._gpu_curve_revision)
+                def _build():
+                    segs = []
+                    for row in rows:
+                        pitch = note_pitches.get(row.get('noteId'))
+                        if pitch is not None:
+                            segs.extend(split_curve_points(row.get('points'), factor=0.01, offset=float(pitch)))
+                    return segs
+                return self._cached_gpu_segments(key, _build)
+
+            layers = []
+            if ref_segs:
+                layers.append({
+                    'rows': [{'_segments': ref_segs}],
+                    'color': style.get('referenceColor', '#999999'),
+                    'width': 1.5 * scale,
+                    'dash': style.get('referenceDash') or [6, 4],
+                })
+            orig_segs = _offset_segs('orig', plot.get('original'))
+            if orig_segs:
+                layers.append({
+                    'rows': [{'_segments': orig_segs}],
+                    'color': style.get('originalColor', '#888888'),
+                    'width': 1.5 * scale,
+                })
+            sty_segs = _offset_segs('style', plot.get('style'))
+            if sty_segs:
+                layers.append({
+                    'rows': [{'_segments': sty_segs}],
+                    'color': style.get('currentColor', '#58b4ff'),
+                    'width': 1.5 * scale,
+                })
+            return layers
+
+        if channel == 'roll_manual':
+            curves = self.pitchCurves
+            if self._ghost_transforms:
+                from vwa.tuning.curve_follow import follow_plot
+                curves = follow_plot({'manual': curves}, self._ghost_transforms, absolute=True)['manual']
+            if not curves:
+                return []
+            segs = []
+            for row in curves:
+                segs.extend(split_curve_points(row.get('points')))
+            if not segs:
+                return []
+            return [{
+                'rows': [{'_segments': segs}],
+                'color': style.get('handColor', '#2dd4bf'),
+                'width': 2.2 * scale,
+                'halo': style.get('haloColor'),
+                'haloWidth': 4.6 * scale,
+            }]
+
+        if channel == 'param_base':
+            studio_mode = bool(style.get('studioMode', True))
+            plot = ((self._ghost_plot if self._ghost_plot is not None else self._studio_plot)
+                    if studio_mode else self.parameterPlot) or {}
+            show_nodes = bool(style.get('showNodes', False))
+            layers = []
+            if style.get('showOriginal', True) and plot.get('original'):
+                rows = plot['original']
+                segs = self._cached_gpu_segments(
+                    ('param_orig', id(rows)),
+                    lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs, 'nodes': show_nodes and any(r.get('anchors') for r in rows)}],
+                        'color': style.get('originalColor', '#888888'),
+                        'width': 1.5 * scale,
+                        'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+                    })
+            if style.get('showStyle', True) and plot.get('style'):
+                rows = plot['style']
+                segs = self._cached_gpu_segments(
+                    ('param_style', id(rows)),
+                    lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs, 'nodes': show_nodes and any(r.get('anchors') for r in rows)}],
+                        'color': style.get('styleColor', '#58b4ff'),
+                        'width': 1.5 * scale,
+                        'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+                    })
+            return layers
+
+        if channel == 'param_manual':
+            if not style.get('showManual', True):
+                return []
+            curves = self.pitchCurves
+            if not curves:
+                return []
+            exclude_id = style.get('excludeNoteId')
+            show_nodes = bool(style.get('showNodes', False))
+            rows_out = []
+            for row in curves:
+                if exclude_id and row.get('noteId') == exclude_id:
+                    continue
+                points = row.get('offsets')
+                if (transform := self._ghost_transforms.get(row.get('noteId'))) and points:
+                    from vwa.tuning.curve_follow import follow_points
+                    points = [[x, y] for x, y in follow_points(points, [transform], quantum=1e-7)
+                              if transform.new_start <= x <= transform.new_end]
+                segs = split_curve_points(points)
+                if segs:
+                    rows_out.append({'_segments': segs, 'nodes': show_nodes})
+            if not rows_out:
+                return []
+            return [{
+                'rows': rows_out,
+                'color': style.get('manualColor', '#2dd4bf'),
+                'width': 1.5 * scale,
+                'nodeWidth': 5.4 * scale if show_nodes else 0.0,
+            }]
+
+        if channel.startswith('expr_'):
+            expr_key = channel[5:]
+            expression = self._ghost_expression if self._ghost_expression is not None else self._studio_expression
+            curves = (expression or {}).get(expr_key) or ()
+            layers = [{
+                'baseline': 0.0,
+                'color': style.get('lineColor', '#444444'),
+                'opacity': 1.0,
+            }]
+            if curves:
+                segs = self._cached_gpu_segments(
+                    ('expr', expr_key, id(curves)),
+                    lambda: [s for c in curves for s in split_curve_points(c)],
+                )
+                if segs:
+                    layers.append({
+                        'rows': [{'_segments': segs}],
+                        'color': style.get('accentColor', '#58b4ff'),
+                        'width': 1.7 * scale,
+                        'fillOpacity': 0.14,
+                        'fillBaseline': 0.0,
+                    })
+            return layers
+
+        if channel == 'beats':
+            marks = self.beatMarks
+            if not marks:
+                return []
+            return [{
+                'beats': marks,
+                'color': style.get('lineColor', '#666666'),
+            }]
+
+        return []
+
+    def _schedule_studio_curves(self):
+        if self._studio_active and self.project:
+            self._studio_content_stamp += 1
+            self._studio_prepared = None
+            self._studio_plot_window = None
+            self._studio_stamp += 1
+            self._curve_timer.start()
+
+    def _render_studio_curves(self):
+        if self._curve_worker.kind or not self.project:
+            return
+        if monotonic() < self._curve_interaction_end:
+            self._curve_timer.start()
+            return
+        stamp, content_stamp = self._studio_stamp, self._studio_content_stamp
+        project, key = self.project, self._active
+        first, last = self._notes_window or (self._left, self._left + self._span)
+        focused = [row for row in self._notes if row['trackId'] == key]
+        if len(focused) > 300:
+            # Reserve the preview's note budget for the visible notes first.
+            first, last = self._left, self._left + self._span
+            focused.sort(key=lambda row: max(first - row['end'], row['start'] - last, 0))
+            focused = sorted(focused[:300], key=lambda row: row['start'])
+        self._studio_plot_window = first, last
+        prepared = self._studio_prepared
+        amounts = dict(self._studio_amounts)
+        gestures, handoff = self._expression_gestures, self._prepared_reference
+        try:
+            options = self._studio_options(preview=True)
+        except (ValueError, OSError):
+            options = None
+
+        def work(stop, send):
+            def cancel():
+                # Let interactive renders use the GUI thread without contending
+                # with a Python preview build. Resume at the next idle window.
+                while (remaining := self._curve_interaction_end - monotonic()) > 0:
+                    _stop_check(stop)
+                    stop.wait(remaining)
+                _stop_check(stop)
+
+            cancel()
+            import os
+            from vwa.app.compute_worker import compute_worker_enabled, get_compute_worker
+            from vwa.app.vwa_io import fingerprint
+
+            use_worker = (
+                compute_worker_enabled()
+                and (os.environ.get('VWA_TESTING') != '1' or os.environ.get('VWA_FORCE_COMPUTE_WORKER') == '1')
+                and (prepared is None or (isinstance(prepared, tuple) and len(prepared) == 2 and prepared[0] == '__worker__'))
+            )
+            if use_worker:
+                try:
+                    track_index = project.tracks[key]['index'] if key in project.tracks else None
+                    payload = {
+                        'path': str(project.project['path']),
+                        'sha256': project.sha256,
+                        'options': options,
+                        'options_key': fingerprint(options) if options else '',
+                        'amounts': amounts,
+                        'amounts_key': fingerprint(amounts),
+                        'gestures': gestures,
+                        'gestures_key': fingerprint(gestures),
+                        'handoff': {k: v for k, v in (handoff or {}).items() if k != 'cache'},
+                        'handoff_key': fingerprint({k: v for k, v in (handoff or {}).items() if k != 'cache'}),
+                        'track_index': track_index,
+                        'focused': focused,
+                        'first': first,
+                        'last': last,
+                        'note_patches': project.note_patches,
+                    }
+                    worker_out = get_compute_worker().call('studio_curves', payload, stop_event=stop)
+                    if worker_out.get('stale'):
+                        return None, {}, {}, {}
+                    return (
+                        ('__worker__', payload['options_key']),
+                        worker_out['plot'],
+                        worker_out['style'],
+                        worker_out['expression'],
+                    )
+                except InterruptedError:
+                    raise
+                except Exception:
+                    _LOG.debug('Compute worker fallback to in-process studio curves', exc_info=True)
+                    local_prepared = None
+            else:
+                local_prepared = prepared if not (isinstance(prepared, tuple) and len(prepared) == 2 and prepared[0] == '__worker__') else None
+
+            if local_prepared is None:
+                snapshot = project.snapshot
+                if snapshot.sha256 != project.sha256:
+                    return None, {}, {}, {}
+                sty = {}
+                baseline = snapshot
+                output = snapshot.data
+                score_base = [snapshot.data]
+                if options and (options['expression_mode'] == 'preserve'
+                                or (options['expression_mode'] == 'reference' and options.get('reference_sources'))):
+                    try:
+                        baseline = workflow.reference_snapshot(snapshot, options, handoff)
+                        score_base[0] = baseline.data
+                        output, _report = workflow.apply_snapshot(
+                            baseline, options, cancel=cancel, progress=send, cache=handoff.get('cache'),
+                            handoff=handoff, identity_snapshot=snapshot,
+                            score_editor=project.score_editor if baseline is snapshot else None,
+                            observe_score=lambda data: score_base.__setitem__(0, data),
+                            observe_style=lambda data: sty.update(project.pitch_layer.curve_sources(data, cancel=cancel)),
+                        )
+                    except ValueError as error:
+                        baseline = snapshot
+                        _LOG.debug('Curve preview: %s', error)
+                cancel()
+                output = workflow.blend_studio_expression(
+                    score_base[0], output, snapshot.format, workflow.studio_blend_amounts(options, amounts))
+                cancel()
+                output = workflow.paint_studio_expression(output, snapshot.format, gestures)
+                material = snapshot.format, output, sty
+            else:
+                material = local_prepared
+            source_format, output, sty = material
+            track_index = project.tracks[key]['index'] if key in project.tracks else None
+            cancel()
+            expression = workflow.studio_expression(output, source_format, track_index)
+            cancel()
+            plot = project.pitch_layer.plot(focused, first, last, sty, project.note_patches, project.note_edits)
+            return material, plot, sty, expression
+
+        def finish(result, error):
+            if error is None and content_stamp == self._studio_content_stamp:
+                self._studio_prepared = result[0]
+            if stamp != self._studio_stamp:
+                self._curve_timer.start()
+            elif error is None:
+                self._studio_plot, self._parameter_style, self._studio_expression = result[1:]
+                self.studioCurvesChanged.emit()
+                self.parameterPlotChanged.emit()
+            else:
+                self._studio_plot_window = None
+                if not isinstance(error, InterruptedError):
+                    _LOG.debug('Studio preview failed: %s', error)
+
+        self._curve_worker.start('curves', work, finish)

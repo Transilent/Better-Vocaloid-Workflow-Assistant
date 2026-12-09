@@ -60,8 +60,21 @@ Control {
     font.family: theme.uiFont || "Microsoft YaHei UI"
     Accessible.name: fieldLabel
 
+    property bool _applyingEdit: false
+    property real _pendingEditValue: 0
+
+    Binding {
+        target: slider
+        property: "value"
+        value: control._pendingEditValue
+        when: control._applyingEdit
+        restoreMode: Binding.RestoreBinding
+    }
+
     function uiText(message) {
-        return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
+        if (typeof quickTranslation !== "undefined" && quickTranslation)
+            return quickTranslation.text(message)
+        return VwaTheme.t(message)
     }
 
     function editValue(next, snap) {
@@ -69,12 +82,11 @@ Control {
         if (snap && stepSize > 0)
             target = from + Math.round((target - from) / stepSize) * stepSize
         if (Math.abs(target - value) > 1e-10) {
-            // Native increase/decrease write through C++ and retain the caller's value binding.
-            slider.adjustmentStep = Math.abs(target - value)
-            if (target > value) slider.increase()
-            else slider.decrease()
-            slider.adjustmentStep = -1
+            // Declarative Qt 6 Binding with RestoreBinding writes through without breaking external bindings.
+            _pendingEditValue = target
+            _applyingEdit = true
             moved()
+            _applyingEdit = false
         }
     }
 
@@ -164,15 +176,20 @@ Control {
     WheelHandler {
         enabled: control.enabled && control.wheelStepEnabled && !control.editingValue
         acceptedModifiers: Qt.KeyboardModifierMask
-        onWheel: event => control.handleModifierWheel(event, !!(event.modifiers & Qt.AltModifier))
+        onWheel: event => {
+            if (!(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                event.accepted = false
+                return
+            }
+            control.handleModifierWheel(event, !!(event.modifiers & Qt.AltModifier))
+        }
     }
     Keys.forwardTo: [slider]
     contentItem: Item {
         Styled.Slider {
             id: slider
             anchors.fill: parent
-            property real adjustmentStep: -1
-            stepSize: adjustmentStep >= 0 ? adjustmentStep : control.stepSize
+            stepSize: control.stepSize
             font: control.font
             wheelEnabled: false
             onMoved: control.moved()
@@ -258,7 +275,8 @@ Control {
         height: Math.round((control.compact ? 20 : 22) * control.theme.scale)
         radius: 4
         color: readoutHover.hovered && control.enabled && control.editableReadout
-            ? (control.theme.dark ? "#1fffffff" : "#12000000") : "transparent"
+            ? (control.theme.readoutHoverBg !== undefined ? control.theme.readoutHoverBg : VwaTheme.readoutHoverBg)
+            : "transparent"
         border.width: readoutHover.hovered && control.enabled && control.editableReadout ? 1 : 0
         border.color: control.theme.line
         HoverHandler {
@@ -313,7 +331,7 @@ Control {
             clip: true
             color: control.theme.text
             selectionColor: control.theme.accent
-            selectedTextColor: control.theme.accentInk !== undefined ? control.theme.accentInk : "#ffffff"
+            selectedTextColor: control.theme.accentInk !== undefined ? control.theme.accentInk : VwaTheme.accentInk
             font.family: control.theme.monoFont || "Consolas"
             font.pixelSize: 12
             onAccepted: control.commitEdit(true)

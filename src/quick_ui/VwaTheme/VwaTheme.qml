@@ -9,6 +9,15 @@ QtObject {
     property bool showArtwork: false
     property string materialMode: "auto"
     property bool hardwareEffects: true
+    property var translator: null
+
+    // Canonical QML i18n helper (falls back cleanly in standalone component tests).
+    function t(message) {
+        if (!message) return ""
+        if (translator && typeof translator.text === "function")
+            return translator.text(message)
+        return String(message)
+    }
 
     // A+B Fusion: Studio Slate architecture (70% A) + restrained frosted glass controls/overlays (30% B)
     readonly property bool glassEnabled: materialMode !== "solid"
@@ -133,6 +142,33 @@ QtObject {
     readonly property color gridBar: dark ? "#454c63" : "#aeb6cb"
     readonly property color gridBeat: dark ? "#2b3040" : "#cdd2e0"
     readonly property color gridSub: dark ? "#202431" : "#e1e5ef"
+
+    // Menu, Popup, Overlay & Control Tokens
+    readonly property color menuBg: dark ? "#1a1e2a" : "#ffffff"
+    readonly property color menuButtonBg: dark ? "#232838" : "#f5f6fa"
+    readonly property color menuSurface: dark ? Qt.rgba(0.105, 0.122, 0.169, 0.98) : Qt.rgba(1.0, 1.0, 1.0, 0.99)
+    readonly property color menuBorder: dark ? "#38405a" : "#cfd5e4"
+    readonly property color menuHighlight: dark ? "#2d3348" : selected
+    readonly property color menuHighlightText: dark ? "#ffffff" : accentDeep
+    readonly property color menuHighlightBorder: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.35) : Qt.rgba(0.39, 0.27, 0.83, 0.28)
+    readonly property color menuShadow: dark ? Qt.rgba(0, 0, 0, 0.56) : Qt.rgba(0.10, 0.13, 0.24, 0.14)
+    readonly property color menuSeparator: dark ? "#2f3548" : "#d9dde8"
+    readonly property color modalScrim: dark ? "#9606080e" : "#44121626"
+    readonly property color dropScrim: dark ? "#990e1016" : "#99e4e7ef"
+    readonly property color chooserScrim: dark ? "#8007090f" : "#4418162a"
+    readonly property color readoutHoverBg: dark ? "#1fffffff" : "#12000000"
+    readonly property color warningSelectedBorder: dark ? "#fff3c4" : "#8a5a00"
+
+    // Timeline Pitch Curve & EQ Spectrum Tokens
+    readonly property color curveReference: dark ? "#ead59d" : "#896424"
+    readonly property color curveOriginal: dark ? "#b9bfd1" : "#666d80"
+    readonly property color curveCurrent: accent
+    readonly property color curveDrawn: dark ? "#5cebdd" : "#007c75"
+    readonly property color curveMidi: dark ? "#57dca1" : "#167a53"
+    readonly property color eqPreSpectrum: dark ? "#e7b671" : "#925318"
+    readonly property color eqPostSpectrum: dark ? "#63d5d9" : "#00747d"
+    readonly property color eqCanvasBg: dark ? "#1b1d27" : bgBase
+    readonly property var trackPalette: ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
 
     // Typography & Radii
     readonly property string uiFont: "Microsoft YaHei UI"

@@ -48,11 +48,11 @@ Item {
     signal escapeRequested()
     signal transportRequested()
 
-    readonly property color referenceCurveColor: timelineTheme.dark ? "#ead59d" : "#896424"
-    readonly property color originalCurveColor: timelineTheme.dark ? "#b9bfd1" : "#666d80"
-    readonly property color currentCurveColor: timelineTheme.accent
-    readonly property color drawnCurveColor: timelineTheme.dark ? "#5cebdd" : "#007c75"
-    readonly property color midiCurveColor: timelineTheme.dark ? "#57dca1" : "#167a53"
+    readonly property color referenceCurveColor: timelineTheme.curveReference !== undefined ? timelineTheme.curveReference : (timelineTheme.dark ? "#ead59d" : "#896424")
+    readonly property color originalCurveColor: timelineTheme.curveOriginal !== undefined ? timelineTheme.curveOriginal : (timelineTheme.dark ? "#b9bfd1" : "#666d80")
+    readonly property color currentCurveColor: timelineTheme.curveCurrent !== undefined ? timelineTheme.curveCurrent : timelineTheme.accent
+    readonly property color drawnCurveColor: timelineTheme.curveDrawn !== undefined ? timelineTheme.curveDrawn : (timelineTheme.dark ? "#5cebdd" : "#007c75")
+    readonly property color midiCurveColor: timelineTheme.curveMidi !== undefined ? timelineTheme.curveMidi : (timelineTheme.dark ? "#57dca1" : "#167a53")
     readonly property var referenceCurveDash: [5, 4]
     readonly property var midiCurveDash: [4, 3]
     readonly property real timeWidth: Math.max(1, timeRight - timeInset)
