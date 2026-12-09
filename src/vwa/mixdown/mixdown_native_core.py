@@ -640,14 +640,14 @@ def resolve_mixdown_backend(
     environment: Mapping[str, str] | None = None,
     root: str | Path | None = None,
 ) -> tuple[Any, str]:
-    """Resolve the active mixdown DSP backend with shadow dual-run support.
+    """Resolve the active mixdown DSP backend.
 
     Controlled by ``VWA_MIXDOWN_ENGINE``:
-      - ``native``: pure MIT C++17 ``vwa_mixdown_core.dll`` (raises ``MixdownError`` if missing).
-      - ``scipy``: ``ScientificEffects`` (NumPy/SciPy reference fallback).
-      - ``pedalboard``: optional ``pedalboard`` component (raises ``MixdownError`` if missing).
-      - unset / ``auto``: preserves existing default (``pedalboard`` if installed, else ``scipy``)
-        until human listening sign-off promotes ``native`` to default.
+      - unset / ``auto``: pure MIT C++17 ``vwa_mixdown_core.dll`` by default when
+        available, falling back cleanly to ``ScientificEffects`` (NumPy/SciPy).
+      - ``native``: force pure MIT C++17 ``vwa_mixdown_core.dll`` (raises ``MixdownError`` if missing).
+      - ``scipy``: force ``ScientificEffects`` (NumPy/SciPy reference fallback).
+      - ``pedalboard``: legacy optional ``pedalboard`` component (raises ``MixdownError`` if missing).
     """
     if explicit is not None:
         return explicit, effects_backend_name(explicit)
@@ -667,7 +667,9 @@ def resolve_mixdown_backend(
         if pb is None:
             raise MixdownError("已指定 VWA_MIXDOWN_ENGINE=pedalboard，但未安装 Pedalboard 组件。")
         return pb, "pedalboard"
-    # Default ('auto' or empty): keep legacy precedence unchanged during shadow AB verification.
+    # Default ('auto' or empty): prefer pure MIT C++17 native mixdown core.
+    if mixdown_core_available(root=root, environment=env):
+        return NativeEffects(root=root), "native"
     pb = load_pedalboard()
     if pb is not None:
         return pb, "pedalboard"

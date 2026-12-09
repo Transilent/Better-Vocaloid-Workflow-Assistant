@@ -647,6 +647,23 @@ class QuickMixdown(QObject):
             return
         if self._support_lane.kind:
             return
+        import os
+        if (os.environ.get('VWA_MIXDOWN_ENGINE', 'auto').strip().lower() != 'pedalboard'):
+            from vwa.mixdown.mixdown_native_core import mixdown_core_available
+            if mixdown_core_available():
+                self._support_ready = True
+                self._support.update(
+                    ready=True, busy=False, visible=False, canInstall=False,
+                    state='ready', message='混音组件已就绪。', detail='',
+                )
+                with self._lock:
+                    if not self._state.message:
+                        self._state.message = self._support['message']
+                if (self._state.has_media() and self._player is not None
+                        and not self._player.ready and not self._player.loading):
+                    self._schedule_preview(0)
+                self._recompute_and_emit()
+                return
         root, spec, installer, packages = self._refresh_component_paths()
         self._support.update(visible=True, ready=False, busy=True, canInstall=False,
                              state='checking', message='正在本地检查 Pedalboard…',

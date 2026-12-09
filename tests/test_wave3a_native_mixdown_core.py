@@ -66,7 +66,7 @@ class Wave3ANativeMixdownCoreTest(unittest.TestCase):
         self.assertEqual(manifest["abi"], 1)
         self.assertEqual(manifest["license"], "MIT")
 
-    def test_backend_resolution_preserves_default_and_supports_native_shadow(self):
+    def test_backend_resolution_defaults_to_native_and_supports_overrides(self):
         backend_native, name_native = resolve_mixdown_backend(environment={"VWA_MIXDOWN_ENGINE": "native"}, root=ROOT)
         self.assertEqual(name_native, "native")
         self.assertIsInstance(backend_native, NativeEffects)
@@ -75,9 +75,10 @@ class Wave3ANativeMixdownCoreTest(unittest.TestCase):
         self.assertEqual(name_scipy, "scipy")
         self.assertIsInstance(backend_scipy, nodes.ScientificEffects)
 
-        # Unset/auto must not silently promote native before human listening sign-off
-        _, name_auto = resolve_mixdown_backend(environment={})
-        self.assertIn(name_auto, ("pedalboard", "scipy"))
+        # After human listening sign-off, default (auto/unset) resolves directly to pure MIT C++17 native core
+        backend_auto, name_auto = resolve_mixdown_backend(environment={}, root=ROOT)
+        self.assertEqual(name_auto, "native")
+        self.assertIsInstance(backend_auto, NativeEffects)
 
     def test_biquad_4band_eq_parity_against_scipy_reference(self):
         sr = 48000
@@ -290,14 +291,19 @@ class Wave3ANativeMixdownCoreTest(unittest.TestCase):
                 try:
                     self.assertEqual(graph.effects_backend, "native")
                     blocks = [graph.render_block(512) for _ in range(16)]
-                    graph.seek(0)
+                    # Seek to a non-512-aligned mid-song frame (e.g. 12000) and verify telemetry stays alive!
+                    graph.seek(12000)
+                    post_seek_start = graph.position_frame
                     post_seek = graph.render_block(512)
+                    post_seek_telem = graph.telemetry_for_range(post_seek_start, post_seek_start + 512)
                 finally:
                     graph.close()
             audio = np.concatenate(blocks, axis=0)
             self.assertEqual(audio.shape, (16 * 512, 2))
             self.assertTrue(np.isfinite(audio).all())
             self.assertTrue(np.isfinite(post_seek).all())
+            self.assertIsNotNone(post_seek_telem, "Telemetry must remain available after seeking to non-512-aligned frame")
+            self.assertIn("post_limiter", post_seek_telem.get("bus", {}))
             self.assertLessEqual(float(np.max(np.abs(audio))), nodes.PEAK_CEILING + 1e-3)
             self.assertGreater(float(np.max(np.abs(audio))), 0.05)
 

@@ -55,6 +55,13 @@ Item {
     readonly property bool hasSpectrum: !!(spectrum && spectrum.freqs && spectrum.before && spectrum.freqs.length > 0 && spectrum.before.length > 0)
     readonly property string spectrumSource: spectrum && spectrum.source ? String(spectrum.source) : ""
     readonly property string currentType: activeBand >= 0 ? String(bandValue(activeBand, "type", "bell")) : "bell"
+    readonly property bool currentTypeLocked: currentType === "highpass"
+    readonly property var cachedTypeOptions: [
+        { label: root.vwaTr("高通"), value: "highpass" },
+        { label: root.vwaTr("低架"), value: "lowshelf" },
+        { label: root.vwaTr("峰值"), value: "bell" },
+        { label: root.vwaTr("高架"), value: "highshelf" }
+    ]
 
     onMaxHzChanged: {
         schedulePaint(gridCanvas)
@@ -713,7 +720,7 @@ Item {
                 id: detailGrid
                 anchors.fill: parent
                 anchors.margins: Math.round(9 * root.theme.scale)
-                columns: root.width >= Math.round(680 * root.theme.scale) ? 7 : 3
+                columns: root.width >= Math.round(680 * root.theme.scale) ? 6 : 3
                 columnSpacing: Math.round(7 * root.theme.scale)
                 rowSpacing: Math.round(7 * root.theme.scale)
 
@@ -727,16 +734,20 @@ Item {
 
                 UiComboBox {
                     id: typeCombo
+                    objectName: "mixdownEqType"
                     Layout.fillWidth: true
                     Layout.minimumWidth: Math.round(96 * root.theme.scale)
                     theme: root.theme
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段类型")
-                    model: root.typeOptions()
+                    model: root.cachedTypeOptions
                     currentIndex: root.typeIndex(root.currentType)
-                    onActivated: {
-                        if (root.activeBand >= 0 && currentValue)
+                    onActivated: function(index) {
+                        const opt = root.cachedTypeOptions[index];
+                        const val = opt ? opt.value : currentValue;
+                        if (root.activeBand >= 0 && val) {
                             root.ensureEqEnabled();
-                        root.setBand(root.activeBand, "type", currentValue);
+                            root.setBand(root.activeBand, "type", val);
+                        }
                     }
                 }
 
@@ -764,6 +775,8 @@ Item {
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段增益")
                     unit: "dB"
                     scopeKey: root.activeBand
+                    enabled: root.activeBand >= 0 && !root.currentTypeLocked
+                    opacity: enabled ? 1.0 : 0.45
                     currentValue: root.safeNumber(root.bandValue(root.activeBand, "gain_db", 0), 0)
                     minimum: -18
                     maximum: 18
@@ -780,6 +793,8 @@ Item {
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段 Q")
                     unit: "Q"
                     scopeKey: root.activeBand
+                    enabled: root.activeBand >= 0 && !root.currentTypeLocked
+                    opacity: enabled ? 1.0 : 0.45
                     currentValue: root.qValue(root.activeBand)
                     minimum: 0.1
                     maximum: 24

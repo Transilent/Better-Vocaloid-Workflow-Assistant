@@ -86,7 +86,7 @@ RowLayout {
                     }
                 }
                 Text {
-                    Layout.preferredWidth: 34
+                    Layout.preferredWidth: 30
                     text: meter.display(channel.peak)
                     horizontalAlignment: Text.AlignRight
                     color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 10
@@ -94,9 +94,11 @@ RowLayout {
             }
         }
         Text {
-            Layout.alignment: Qt.AlignRight
-            text: "−60   −30    0 dB"
-            color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 9
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignRight
+            text: "−60  −30  0 dB"
+            color: meter.theme.muted; font.family: meter.theme.monoFont; font.pixelSize: 8
+            elide: Text.ElideRight
         }
     }
     HoverHandler { id: hover }

@@ -9,7 +9,15 @@ MenuItem {
     readonly property real s: t ? (t.scale || 1) : 1
     readonly property bool isDark: t ? !!t.dark : true
 
-    implicitWidth: visible ? Math.max(Math.round(188 * s), label.implicitWidth + leftPadding + rightPadding + (checkable ? Math.round(22 * s) : 0)) : 0
+    TextMetrics {
+        id: labelMetrics
+        font.family: item.t && item.t.uiFont ? item.t.uiFont : ""
+        font.pixelSize: Math.round(13 * item.s)
+        font.weight: Font.Medium
+        text: item.text
+    }
+
+    implicitWidth: visible ? Math.max(Math.round(188 * s), Math.ceil(labelMetrics.advanceWidth) + leftPadding + rightPadding + (checkable ? Math.round(22 * s) : 0)) : 0
     implicitHeight: visible ? Math.round(32 * s) : 0
     height: visible ? implicitHeight : 0
     leftPadding: Math.round(12 * s)

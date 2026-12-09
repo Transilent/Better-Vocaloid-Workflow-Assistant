@@ -342,7 +342,7 @@ Rectangle {
                                     Layout.fillWidth: true; spacing: 6
                                     Small { text: page.t("电平") }
                                     MixdownMeter {
-                                        theme: page.theme; Layout.preferredWidth: 102
+                                        theme: page.theme; Layout.preferredWidth: 132; Layout.minimumWidth: 120; clip: true
                                         peakLeft: strip.levels.left ?? NaN
                                         peakRight: strip.levels.right ?? NaN
                                         accentColor: strip.ink
@@ -352,7 +352,7 @@ Rectangle {
                                     }
                                     UiSlider {
                                         objectName: "mixdownPan_" + strip.trackId
-                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 118; compact: true
+                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 102; compact: true
                                         fieldLabel: page.t("声像")
                                         readoutMinWidth: 38
                                         from: -1; to: 1; stepSize: .01; resetValue: 0
@@ -473,6 +473,7 @@ Rectangle {
                                 pageActive: page.pageActive
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
+                                selectedBand: page.view.activeEqBand !== undefined ? page.view.activeEqBand : 0
                                 bands: page.controller.studioEq.bands
                                 eqCurve: page.drawingActive ? page.controller.studioEq.curve : []
                                 spectrum: page.drawingActive ? page.controller.spectrum : ({})
@@ -482,7 +483,7 @@ Rectangle {
                                     : page.view.loading || (page.view.canPlay && !page.view.canSeek) ? page.t("正在准备实时试听…")
                                     : page.view.playing ? page.t("正在等待音频信号…")
                                     : page.t("播放后显示实测频谱。")
-                                maxHz: page.view.eqMaxHz || 20000
+                                maxHz: page.view.maxHz || 20000
                                 minimumPlotHeight: 120
                                 showPlotHeader: true
                                 showSpectrumStatus: true
@@ -491,9 +492,10 @@ Rectangle {
                         }
                         ScrollView {
                             id: dynamics
+                            Layout.fillWidth: true; Layout.fillHeight: true
                             clip: true; contentWidth: availableWidth
                             RowLayout {
-                                width: dynamics.availableWidth
+                                width: Math.max(dynamics.availableWidth, dynamics.width)
                                 objectName: "mixDynamicsSplit"
                                 spacing: 12
                                 UiGroupedSection {
@@ -596,9 +598,10 @@ Rectangle {
 
                         ScrollView {
                             id: ambience
+                            Layout.fillWidth: true; Layout.fillHeight: true
                             contentWidth: availableWidth; clip: true
                             ColumnLayout {
-                                width: ambience.availableWidth
+                                width: Math.max(ambience.availableWidth, ambience.width)
                                 spacing: 10
                                 UiGroupedSection {
                                     theme: page.theme; Layout.fillWidth: true
@@ -663,42 +666,40 @@ Rectangle {
                                 }
                             }
                         }
-                        ScrollView {
+                        ColumnLayout {
                             id: align
-                            contentWidth: availableWidth; clip: true
-                            ColumnLayout {
-                                width: align.availableWidth
-                                spacing: 8
-                                RowLayout {
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    leadingGlyph: "align_tracks"
+                                    text: page.t("自动对齐")
+                                    enabled: page.selectedId !== "instrumental" && !!page.selected.path
+                                    onClicked: page.controller.alignStudioTrack(page.selectedId)
+                                }
+                                Small {
                                     Layout.fillWidth: true
-                                    Button {
-                                        leadingGlyph: "align_tracks"
-                                        text: page.t("自动对齐")
-                                        enabled: page.selectedId !== "instrumental" && !!page.selected.path
-                                        onClicked: page.controller.alignStudioTrack(page.selectedId)
-                                    }
-                                    Small {
-                                        Layout.fillWidth: true
-                                        text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
-                                            : page.t("正值向后移，负值向前移。")
-                                    }
+                                    text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
+                                        : page.t("正值向后移，负值向前移。")
                                 }
-                                UiSlider {
-                                    theme: page.theme; Layout.fillWidth: true
-                                    fieldLabel: page.t("位置微调")
-                                    enabled: page.selectedId !== "instrumental"
-                                    from: -500; to: 500; stepSize: 1; resetValue: 0
-                                    value: 1000 * (page.selected.offset || 0)
-                                    valueText: Math.round(value) + " ms"
-                                    onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
-                                }
-                                MixdownAlignment {
-                                    theme: page.theme; controller: page.controller
-                                    tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
-                                    selectedId: page.selectedId
-                                    positionMs: page.controller.position; canSeek: page.view.canPlay
-                                    canEdit: !page.view.busy
-                                }
+                            }
+                            UiSlider {
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("位置微调")
+                                enabled: page.selectedId !== "instrumental"
+                                from: -500; to: 500; stepSize: 1; resetValue: 0
+                                value: 1000 * (page.selected.offset || 0)
+                                valueText: Math.round(value) + " ms"
+                                onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
+                            }
+                            MixdownAlignment {
+                                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 260
+                                theme: page.theme; controller: page.controller
+                                tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
+                                selectedId: page.selectedId
+                                positionMs: page.controller.position; canSeek: page.view.canPlay
+                                canEdit: !page.view.busy
                             }
                         }
                     }
