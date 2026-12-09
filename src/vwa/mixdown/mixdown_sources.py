@@ -281,11 +281,12 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             generation / ("v%d.wav" % (index + 1))
             for index in range(len(vocal_paths))
         )
+        from vwa.app.vwa_io import replace_file
         final_backing = generation / "b.wav" if backing_stage is not None else None
         for source, destination in zip(vocal_paths, final_vocals, strict=True):
-            os.replace(source, destination)
+            replace_file(source, destination)
         if final_backing is not None:
-            os.replace(backing_stage, final_backing)
+            replace_file(backing_stage, final_backing)
         manifest = {
             "schema": AUDITION_CACHE_SCHEMA,
             "sources": rows,
@@ -602,6 +603,12 @@ def _valid_audio_info(info: _AudioInfo) -> _AudioInfo:
 
 def _probe_with_ffmpeg(path: Path, ffmpeg: Path, log_path: Path,
                        cancel: Callable[[], Any] | None) -> _AudioInfo:
+    from vwa.analysis.audio_primitives import probe_media_json
+
+    probed = probe_media_json(path, ffmpeg=ffmpeg, timeout=30.0)
+    if probed is not None and probed.has_audio and probed.sample_rate and probed.channels:
+        frames = round(probed.duration * probed.sample_rate) if probed.duration is not None else 0
+        return _valid_audio_info(_AudioInfo(path, probed.sample_rate, probed.channels, frames))
     _, text = _run_ffmpeg(
         [str(ffmpeg), "-nostdin", "-hide_banner", "-i", str(path)],
         log_path,

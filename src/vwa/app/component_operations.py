@@ -417,8 +417,9 @@ def _repair_core(component_id, source, progress, check):
                     cache = folder / item['sha256']
                     checked_tree(cache, data_root)
                     cache.mkdir(exist_ok=True)
+                    from vwa.app.vwa_paths import is_link_reparse
                     got = cache / f'verified-content-{index}'
-                    if got.is_symlink() or (got.exists() and getattr(got.lstat(), 'st_file_attributes', 0) & 1024):
+                    if got.exists() and is_link_reparse(got.lstat(), got):
                         raise ValueError('修复缓存不能是链接。')
                     digest = hashlib.sha256()
                     with zf.open(member) as inp, got.open('wb') as out:
@@ -944,31 +945,102 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
     return [{key: row[key] for key in ROW_KEYS} for row in rows]
 
 
+def _build_strategy_registry():
+    from vwa.app.component_engine import ComponentStrategyRegistry
+
+    registry = ComponentStrategyRegistry()
+    registry.register(
+        'repair_archive',
+        install=lambda cid, *, source, callback, check, **_: _repair_core(cid, source, callback, check),
+        verify=lambda cid, *, callback, check, **_: (
+            lambda report: {
+                'component': cid,
+                'verified': not report['errors'],
+                'state': 'verified' if not report['errors'] else 'corrupt',
+                'errors': report['errors'],
+                'progress': report['progress'],
+            }
+        )(_core_report(cid, check, callback)),
+    )
+    registry.register(
+        'roformer',
+        install=lambda cid, *, runtime, callback, check, force, source, **_: optional_components.install(
+            _runtime(runtime), callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, runtime, progress, check, **_: (
+            optional_components.full_verify(progress=progress, check=check)
+            if runtime is None
+            else optional_components.full_verify(progress=progress, check=check, runtime=_runtime(runtime))
+        ),
+    )
+    registry.register(
+        'roformer_onnx',
+        install=lambda cid, *, precision, callback, check, force, source, **_: roformer_onnx_component.install(
+            roformer_onnx_component.normalize_precision(precision), callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, precision, progress, check, **_: (
+            roformer_onnx_component.full_verify(progress=progress, check=check)
+            if precision is None
+            else roformer_onnx_component.full_verify(
+                progress=progress, check=check, precision=roformer_onnx_component.normalize_precision(precision),
+            )
+        ),
+    )
+    registry.register(
+        'chinese',
+        install=lambda cid, *, callback, check, source, **_: feature_components.install(
+            'chinese', callback, check, source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: feature_components.verify(
+            'chinese', progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'expression',
+        install=lambda cid, *, callback, check, source, **_: expression_component.install(
+            callback, check, source=source,
+        ),
+        verify=lambda cid, *, callback, **_: _verify_expression(callback),
+    )
+    return registry
+
+
+def _verify_expression(callback):
+    result = expression_component.verify()
+    if isinstance(result, dict):
+        callback(1, 1, 'WORLD 组件校验结束')
+        return result
+    verified = bool(result)
+    bundled = verified and expression_component.status().get('source') == 'bundled'
+    callback(1, 1, 'WORLD 组件校验结束')
+    return {
+        'component': 'expression',
+        'level': 'runtime-import' if bundled else 'receipt-files',
+        'scope': 'WORLD 已由 Python 运行库提供。' if bundled else 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
+        'verified': verified,
+        'state': 'verified' if verified else 'corrupt',
+    }
+
+
 def install(component_id, *, runtime=None, precision=None, source='auto', progress=None,
             check=None, force=False):
-    """Dispatch installation to the existing service without reimplementing it."""
+    """Dispatch installation via the unified ComponentStrategyRegistry."""
+    from vwa.app.component_engine import strategy_for_component
+
     callback = _progress(progress)
-    if component_id == 'roformer':
-        runtime = _runtime(runtime)
-        return optional_components.install(
-            runtime, callback, check, force=bool(force), source=source,
-        )
-    if component_id == 'roformer_onnx':
-        prec = roformer_onnx_component.normalize_precision(precision)
-        return roformer_onnx_component.install(
-            prec, callback, check, force=bool(force), source=source,
-        )
-    if component_id == 'chinese':
-        return feature_components.install(
-            'chinese', callback, check, source=source,
-        )
-    if component_id == 'expression':
-        return expression_component.install(
-            callback, check, source=source,
-        )
-    if component_id in _CORE_FILES:
-        return _repair_core(component_id, source, callback, check)
-    raise ValueError('未知的组件标识。')
+    if component_id not in _COMPONENTS:
+        raise ValueError('未知的组件标识。')
+    strategy = 'repair_archive' if component_id in _CORE_FILES else strategy_for_component(component_id)
+    return _build_strategy_registry().install(
+        component_id,
+        strategy=strategy,
+        runtime=runtime,
+        precision=precision,
+        source=source,
+        force=force,
+        callback=callback,
+        check=check,
+    )
 
 
 def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
@@ -997,42 +1069,22 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
 
 
 def verify(component_id, *, runtime=None, precision=None, progress=None, check=None):
-    """Reuse the service-owned verification report or wrap its boolean result."""
+    """Dispatch verification via the unified ComponentStrategyRegistry."""
+    from vwa.app.component_engine import strategy_for_component
+
     callback = _progress(progress)
-    if component_id in _CORE_FILES:
-        report = _core_report(component_id, check, callback)
-        verified = not report['errors']
-        return {'component': component_id, 'verified': verified,
-                'state': 'verified' if verified else 'corrupt',
-                'errors': report['errors'], 'progress': report['progress']}
-    if component_id == 'roformer':
-        if runtime is None:
-            return optional_components.full_verify(progress=progress, check=check)
-        return optional_components.full_verify(progress=progress, check=check, runtime=_runtime(runtime))
-    if component_id == 'roformer_onnx':
-        if precision is None:
-            return roformer_onnx_component.full_verify(progress=progress, check=check)
-        return roformer_onnx_component.full_verify(
-            progress=progress, check=check, precision=roformer_onnx_component.normalize_precision(precision),
-        )
-    if component_id == 'chinese':
-        return feature_components.verify('chinese', progress=progress, check=check)
-    if component_id == 'expression':
-        result = expression_component.verify()
-        if isinstance(result, dict):
-            callback(1, 1, 'WORLD 组件校验结束')
-            return result
-        verified = bool(result)
-        bundled = verified and expression_component.status().get('source') == 'bundled'
-        callback(1, 1, 'WORLD 组件校验结束')
-        return {
-            'component': 'expression',
-            'level': 'runtime-import' if bundled else 'receipt-files',
-            'scope': 'WORLD 已由 Python 运行库提供。' if bundled else 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
-            'verified': verified,
-            'state': 'verified' if verified else 'corrupt',
-        }
-    raise ValueError('未知的组件标识。')
+    if component_id not in _COMPONENTS:
+        raise ValueError('未知的组件标识。')
+    strategy = 'repair_archive' if component_id in _CORE_FILES else strategy_for_component(component_id)
+    return _build_strategy_registry().verify(
+        component_id,
+        strategy=strategy,
+        runtime=runtime,
+        precision=precision,
+        progress=progress,
+        callback=callback,
+        check=check,
+    )
 
 
 def component_directory(component_id, rows):

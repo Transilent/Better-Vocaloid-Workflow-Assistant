@@ -695,7 +695,8 @@ def finalize_svp(path, *, step=.005, mode='dense', cancel=lambda:None):
             temporary=stream.name;stream.write(payload);stream.flush();os.fsync(stream.fileno())
         cancel()
         if path.read_bytes()!=raw:raise ValueError('保存曲线前工程发生了变化，请重新打开后再试。')
-        os.replace(temporary,native_path(path));temporary=None
+        from vwa.app.vwa_io import replace_file
+        replace_file(temporary, path); temporary=None
     finally:
         if temporary:Path(temporary).unlink(missing_ok=True)
     return report

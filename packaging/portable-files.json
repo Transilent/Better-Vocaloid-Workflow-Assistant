@@ -646,6 +646,10 @@
       "source": "src/vwa/analysis/__init__.py"
     },
     {
+      "file": "src/vwa/analysis/audio_primitives.py",
+      "source": "src/vwa/analysis/audio_primitives.py"
+    },
+    {
       "file": "src/vwa/analysis/expression_component.py",
       "source": "src/vwa/analysis/expression_component.py"
     },
@@ -670,12 +674,20 @@
       "source": "src/vwa/app/__init__.py"
     },
     {
+      "file": "src/vwa/app/cache_manager.py",
+      "source": "src/vwa/app/cache_manager.py"
+    },
+    {
       "file": "src/vwa/app/common.py",
       "source": "src/vwa/app/common.py"
     },
     {
       "file": "src/vwa/app/component_catalog.py",
       "source": "src/vwa/app/component_catalog.py"
+    },
+    {
+      "file": "src/vwa/app/component_engine.py",
+      "source": "src/vwa/app/component_engine.py"
     },
     {
       "file": "src/vwa/app/component_health.py",
@@ -790,6 +802,10 @@
       "source": "src/vwa/app/vwa_config.py"
     },
     {
+      "file": "src/vwa/app/vwa_errors.py",
+      "source": "src/vwa/app/vwa_errors.py"
+    },
+    {
       "file": "src/vwa/app/vwa_io.py",
       "source": "src/vwa/app/vwa_io.py"
     },
@@ -800,6 +816,10 @@
     {
       "file": "src/vwa/app/vwa_paths.py",
       "source": "src/vwa/app/vwa_paths.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_schemas.py",
+      "source": "src/vwa/app/vwa_schemas.py"
     },
     {
       "file": "src/vwa/app/worker_runner.py",
@@ -944,6 +964,10 @@
     {
       "file": "src/vwa/formats/score_ir.py",
       "source": "src/vwa/formats/score_ir.py"
+    },
+    {
+      "file": "src/vwa/formats/score_model.py",
+      "source": "src/vwa/formats/score_model.py"
     },
     {
       "file": "src/vwa/formats/svp_adapter.py",
@@ -1168,6 +1192,10 @@
     {
       "file": "src/vwa/state/legacy_reader.py",
       "source": "src/vwa/state/legacy_reader.py"
+    },
+    {
+      "file": "src/vwa/state/preset_sqlite_store.py",
+      "source": "src/vwa/state/preset_sqlite_store.py"
     },
     {
       "file": "src/vwa/state/preset_store.py",

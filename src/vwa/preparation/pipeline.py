@@ -52,6 +52,16 @@ def singer_candidate(description, title=""):
             (f"（和声：{harmony.group(1).strip()}）" if harmony else ""))
 
 
+def create_job_from_spec(spec):
+    """Create a preparation job from a validated Pydantic v2 ``CreateJobSpec`` (or mapping)."""
+    if hasattr(spec, 'model_dump'):
+        params = spec.model_dump()
+    else:
+        from vwa.app.vwa_schemas import build_create_job_spec
+        params = build_create_job_spec(**dict(spec)).model_dump()
+    return create_job(**params)
+
+
 def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, parent=None,
                voice_mode="dual", imported_stems=None, midi_steps=16, backing_lyrics="", remember=True,
                local_music=None, roformer_device='auto', zh_lyric_mode='hanzi', yue_lyric_mode='hanzi',

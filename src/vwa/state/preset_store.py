@@ -53,7 +53,6 @@ MAX_ALIAS_CHARACTERS = 80
 MAX_VERSION_BLOBS = 512
 
 PRESET_TYPES = frozenset(TYPES)
-_REPARSE_ATTRIBUTE = 0x400
 _ID_PATTERN = re.compile(ID_PATTERN)
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _BLOB_NAME_PATTERN = re.compile(r"^[0-9a-f]{64}\.(?:json|vwastyle)$")
@@ -109,9 +108,9 @@ def _is_reparse(path: Path, info: os.stat_result | None = None) -> bool:
     info = _lstat(path) if info is None else info
     if info is None:
         return False
-    if stat.S_ISLNK(info.st_mode):
-        return True
-    if getattr(info, "st_file_attributes", 0) & _REPARSE_ATTRIBUTE:
+    from vwa.app.vwa_paths import is_link_reparse
+
+    if is_link_reparse(info, path):
         return True
     try:
         return path.is_symlink() or path.is_junction()
@@ -1104,6 +1103,11 @@ class PresetStore:
         if old_raw is not None:
             _atomic_replace(self.previous_index_path, old_raw)
         _atomic_replace(self.index_path, raw, expected=old_raw)
+        try:
+            from vwa.state.preset_sqlite_store import PresetSqliteStore
+            PresetSqliteStore(self.root).sync_entries(normalized)
+        except OSError:
+            pass
         return _sha256(raw)
     def _put_raw(
         self,

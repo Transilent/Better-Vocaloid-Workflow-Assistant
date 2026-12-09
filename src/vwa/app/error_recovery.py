@@ -7,6 +7,11 @@ from vwa.state.project_state import read_preparation_status
 
 
 def explain(error, stage='', cancelled=False, paused=False):
+    from vwa.app.vwa_errors import VwaError
+
+    if isinstance(error, VwaError) and not cancelled and not paused:
+        info = error.explain()
+        return {'title': info['title'], 'message': info['message'], 'action': info['action'], 'code': info['code']}
     raw = str(error)
     text = raw.casefold()
     if paused:

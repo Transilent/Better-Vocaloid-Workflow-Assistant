@@ -28,7 +28,7 @@ def follow_points(points, mappings, *, default=0, held=False, absolute_scale=0, 
     """Move/clip owned slices and add neutral guards, preserving outside data."""
     mappings = tuple(m for m in mappings if m.deleted or m.old_start != m.new_start
                      or m.old_end != m.new_end or m.time_shift or absolute_scale and m.pitch_delta)
-    points = sorted(points)
+    points = sorted((tuple(p) for p in points), key=lambda p: p[0])
     if not points or not mappings:
         return points
     def sample(x):

@@ -67,28 +67,25 @@ def _decode_qsettings_value(raw):
 
 
 def _read_qsettings_ini(path):
-    """Read the top-level [General] scalar keys consumed by this bridge."""
+    """Read the top-level [General] scalar keys using stdlib configparser (zero-interpolation)."""
+    import configparser
+
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return {}
-    values = {}
-    section = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith((";", "#")):
-            continue
-        if stripped.startswith("[") and stripped.endswith("]"):
-            section = stripped[1:-1]
-            continue
-        if section not in (None, "General") or "=" not in line:
-            continue
-        key, raw = line.split("=", 1)
-        key = key.strip()
-        if key:
-            values[key] = raw.strip()
-    return values
+    # QSettings IniFormat may omit a leading [General] header when keys appear at file top.
+    lines = text.splitlines()
+    first_nonempty = next((ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith((";", "#"))), "")
+    if first_nonempty and not first_nonempty.startswith("["):
+        text = "[General]\n" + text
+    parser = configparser.RawConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str  # preserve exact QSettings key case
+    parser.read_string(text)
+    if not parser.has_section("General"):
+        return {}
+    return {key.strip(): raw.strip() for key, raw in parser.items("General") if key.strip()}
 
 
 def _qsettings_typed_value(values, key, default):

@@ -330,6 +330,9 @@ def _replace_with_retry(source, target) -> None:
             time.sleep(min(0.35, 0.02 * 2**attempt))
 
 
+replace_file = _replace_with_retry
+
+
 def _write_temp_and_replace(path: Path, payload: bytes, *, before_replace=None) -> None:
     name = None
     replaced = False

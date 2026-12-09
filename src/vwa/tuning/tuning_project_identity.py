@@ -10,12 +10,13 @@ import stat
 from collections.abc import Mapping
 from typing import Any
 
+from vwa.app.vwa_paths import is_link_reparse
+
 
 MAX_RECEIPT_BYTES = 4 * 1024 * 1024
 MAX_PROJECT_BYTES = 128 * 1024 * 1024
 MAX_VPR_PROJECT_BYTES = 512 * 1024 * 1024
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}\Z")
-_REPARSE_POINT = 0x400
 _CHUNK = 1024 * 1024
 _SIDECARS = (
     ("tuning", ".tuning.json", "vwa.tuning-result"),
@@ -54,7 +55,7 @@ def _path_issue(path: str) -> str | None:
         else:
             if stat.S_ISLNK(attributes.st_mode):
                 return "路径包含符号链接"
-            if getattr(attributes, "st_file_attributes", 0) & _REPARSE_POINT:
+            if is_link_reparse(attributes, value):
                 return "路径包含重解析点"
         parent = os.path.dirname(value)
         if parent == value:
@@ -75,7 +76,7 @@ def _open_regular(path: str, limit: int) -> tuple[int | None, int, str | None]:
         return None, 0, "文件无法检查"
     if not stat.S_ISREG(before.st_mode):
         return None, 0, "不是普通文件"
-    if getattr(before, "st_file_attributes", 0) & _REPARSE_POINT:
+    if is_link_reparse(before, path):
         return None, 0, "不是可读取的普通文件"
     if before.st_size > limit:
         return None, 0, "超过读取上限"
@@ -87,7 +88,7 @@ def _open_regular(path: str, limit: int) -> tuple[int | None, int, str | None]:
     try:
         opened = os.fstat(descriptor)
         if (not stat.S_ISREG(opened.st_mode)
-                or getattr(opened, "st_file_attributes", 0) & _REPARSE_POINT):
+                or is_link_reparse(opened)):
             os.close(descriptor)
             return None, 0, "不是可读取的普通文件"
         if opened.st_size > limit:

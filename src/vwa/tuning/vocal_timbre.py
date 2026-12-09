@@ -404,7 +404,8 @@ def _write_feature_cache(cache, signature, frames, metadata, cancel):
             np.savez_compressed(stream, signature=signature, frames=frames,
                                 metadata=json.dumps(metadata, ensure_ascii=False, allow_nan=False))
         cancel()
-        os.replace(pending, native_path(cache))
+        from vwa.app.vwa_io import replace_file
+        replace_file(pending, cache)
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)

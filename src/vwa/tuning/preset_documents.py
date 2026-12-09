@@ -593,13 +593,15 @@ def _stable_identities(before, opened, after_read, after):
 
 
 def _physical_path(path):
+    from vwa.app.vwa_paths import is_link_reparse
+
     path = Path(os.path.abspath(os.fspath(path)))
     for part in (path, *path.parents):
         try:
             info = Path(native_path(part)).lstat()
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        if is_link_reparse(info, part):
             raise PresetError('unsafe_path', '预设路径不能经过链接或重解析点。', path=str(part))
     return path
 

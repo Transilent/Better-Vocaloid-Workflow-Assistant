@@ -67,8 +67,10 @@ def specification(feature, root=None):
 
 
 def _is_link(path):
+    from vwa.app.vwa_paths import is_link_reparse
+
     try:
-        return path.is_symlink() or bool(getattr(path.lstat(), 'st_file_attributes', 0) & 0x400)
+        return is_link_reparse(path.lstat(), path)
     except OSError:
         return False
 

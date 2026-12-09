@@ -6,7 +6,7 @@ from copy import deepcopy
 from datetime import datetime
 import hashlib
 from pathlib import Path, PureWindowsPath
-from threading import Lock
+from threading import Lock, local as _thread_local
 from time import monotonic
 import logging
 
@@ -254,10 +254,39 @@ def read_project(job, *, allow_future_readonly: bool = False):
     return _paths(_merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data), job)
 
 
+_JOB_STATE_LOCAL = _thread_local()
+
+
+@contextmanager
+def job_state_lock(job, *, timeout: float | None = 20.0):
+    """Single canonical re-entrant file lock for one task directory (unifies project.vwa.json and artifacts.json)."""
+    job_path = Path(job).resolve()
+    job_path.mkdir(parents=True, exist_ok=True)
+    key = str(job_path).casefold()
+    held = getattr(_JOB_STATE_LOCAL, 'held', None)
+    if held is None:
+        held = {}
+        _JOB_STATE_LOCAL.held = held
+    depth = held.get(key, 0)
+    if depth > 0:
+        held[key] = depth + 1
+        try:
+            yield
+        finally:
+            held[key] = depth
+        return
+    with exclusive_sidecar(job_path / (PROJECT_FILE + '.lock'), create=True, blocking=True, timeout=timeout):
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
+
+
 def update_project(job, changes, *, replace=()):
     job = Path(job).resolve()
     job.mkdir(parents=True, exist_ok=True)
-    with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
+    with job_state_lock(job):
         data = _merge(read_project(job, allow_future_readonly=False), changes)
         for key in replace:
             parts = (key,) if isinstance(key, str) else key
@@ -284,7 +313,7 @@ def read_preparation_status(job):
 def save_preparation_status(job, status):
     # Each processor snapshot replaces the last one, including cleared errors.
     job = Path(job).resolve()
-    with exclusive_sidecar(job / (PROJECT_FILE + '.lock'), blocking=True):
+    with job_state_lock(job):
         data = read_project(job, allow_future_readonly=False)
         current = data['preparation']
         current.update(_preparation(status, current['mode']))

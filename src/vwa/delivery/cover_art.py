@@ -26,9 +26,11 @@ def cached_cover(info, folder):
     if not isinstance(info, dict):
         return None
     folder = Path(folder).resolve()
+    from vwa.app.vwa_paths import is_link_reparse
+
     record = folder / 'original-cover.json'
     try:
-        if (record.is_symlink() or getattr(record.stat(), 'st_file_attributes', 0) & 1024
+        if (is_link_reparse(record.lstat(), record)
                 or record.stat().st_size > 65536):
             return None
         saved = json.loads(record.read_text(encoding='utf-8'))
@@ -38,8 +40,7 @@ def cached_cover(info, folder):
                 or saved.get('kind') != 'original'):
             return None
         image = folder / saved['file']
-        if (image.is_symlink() or image.resolve().parent != folder
-                or getattr(image.stat(), 'st_file_attributes', 0) & 1024
+        if (is_link_reparse(image.lstat(), image) or image.resolve().parent != folder
                 or not 0 < image.stat().st_size <= MAX_COVER_BYTES
                 or file_hash(image) != saved.get('sha256')):
             return None

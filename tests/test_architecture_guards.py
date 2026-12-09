@@ -329,6 +329,47 @@ def test_no_nested_native_file_dialog_chains():
     assert not offenders, f'Nested native FileDialog/FolderDialog chains freeze Qt6 on Windows: {offenders}'
 
 
+def test_no_raw_reparse_bitmask_outside_vwa_paths():
+    """Forbid raw 0x400 / FILE_ATTRIBUTE_REPARSE_POINT checks outside vwa_paths.py (breaks OneDrive cloud files)."""
+    offenders = []
+    for path in sorted((SRC / 'vwa').rglob('*.py')):
+        if path.name == 'vwa_paths.py':
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitAnd):
+                for side in (node.left, node.right):
+                    if isinstance(side, ast.Constant) and side.value == 0x400:
+                        offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Attribute) and node.attr == 'FILE_ATTRIBUTE_REPARSE_POINT':
+                offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Constant) and side_str(node) == 'FILE_ATTRIBUTE_REPARSE_POINT':
+                offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'Use vwa.app.vwa_paths.is_link_reparse instead of raw 0x400 bitmask: {offenders}'
+
+
+def side_str(node):
+    return node.value if isinstance(node.value, str) else None
+
+
+def test_no_raw_os_replace_outside_vwa_io():
+    """Forbid bare os.replace() outside vwa_io.py (use vwa_io.replace_file for Windows retry semantics)."""
+    allowed = {'vwa_io.py', 'full_package_migrator.py'}  # full_package_migrator.py is frozen for Wave 4 retirement
+    offenders = []
+    for path in sorted((SRC / 'vwa').rglob('*.py')):
+        if path.name in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == 'replace'
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == 'os'):
+                offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'Use vwa.app.vwa_io.replace_file instead of bare os.replace(): {offenders}'
+
+
 def main():
     test_no_qt_in_domain_modules()
     test_no_silent_except_exception()
@@ -341,6 +382,8 @@ def main():
     test_no_unsafe_yaml_load()
     test_ci_workflow_guardrails_intact()
     test_no_nested_native_file_dialog_chains()
+    test_no_raw_reparse_bitmask_outside_vwa_paths()
+    test_no_raw_os_replace_outside_vwa_io()
     print('PASS test_architecture_guards')
 
 

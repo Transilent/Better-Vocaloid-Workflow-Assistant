@@ -271,12 +271,14 @@ def _metadata(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None)
 
 @contextmanager
 def _locked(job):
-    """Independent of run.lock: inference children also commit their own outputs."""
+    """Unified single job-state lock shared with project_state.py (independent of run.lock)."""
+    from vwa.state.project_state import PROJECT_FILE, job_state_lock
+
     job = Path(job).resolve()
     with _LOCK:
-        lock_path = _safe(job / 'contract.lock', job)
+        _safe(job / (PROJECT_FILE + '.lock'), job)
         try:
-            with exclusive_sidecar(lock_path, create=True, blocking=True, timeout=20.0):
+            with job_state_lock(job, timeout=20.0):
                 yield
         except SidecarBusy as error:
             raise ContractError('任务文件记录正在使用，请稍后重试。') from error

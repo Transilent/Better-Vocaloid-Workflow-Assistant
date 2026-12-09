@@ -318,8 +318,9 @@ def _safe_row(row):
 
 
 def _reparse(path):
-    info = path.lstat()
-    return path.is_symlink() or bool(getattr(info, 'st_file_attributes', 0) & 1024)
+    from vwa.app.vwa_paths import is_link_reparse
+
+    return is_link_reparse(path.lstat(), path)
 
 
 class Journal:

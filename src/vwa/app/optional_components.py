@@ -433,11 +433,13 @@ def remove_owned_tree(path, root):
         raise ValueError('Cleanup target escaped component directory')
     if not path.exists():
         return
+    from vwa.app.vwa_paths import is_link_reparse
+
     walk_root = '\\\\?\\' + str(resolved) if os.name == 'nt' else str(resolved)
     for folder, dirs, files in os.walk(walk_root, followlinks=False):
         for candidate in [Path(folder), *(Path(folder) / name for name in dirs + files)]:
             attributes = candidate.lstat()
-            if candidate.is_symlink() or getattr(attributes, 'st_file_attributes', 0) & 1024:
+            if is_link_reparse(attributes, candidate):
                 raise ValueError('Cleanup target contains a reparse point')
     shutil.rmtree(walk_root)
 

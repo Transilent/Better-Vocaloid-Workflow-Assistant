@@ -103,7 +103,8 @@ def _publish(target, identity, features):
             name = stream.name
             np.savez_compressed(stream, format_version=FORMAT_VERSION, sha256=identity[2],
                                 **{k: v for k, v in features.items() if k not in ('format_version', 'sha256')})
-        os.replace(name, native_path(target))
+        from vwa.app.vwa_io import replace_file
+        replace_file(name, target)
     finally:
         if name:
             Path(name).unlink(missing_ok=True)

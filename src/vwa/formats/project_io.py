@@ -96,11 +96,27 @@ def ustx_playback(project):
 
 
 def inspect_video(path, ffmpeg=None, *, require_audio=True):
+    from vwa.analysis.audio_primitives import probe_media_json
+
     path = app_path(path)
     if not path.is_file():
         raise ValueError('找不到成品视频，请选择完整文件路径。')
+    ff = ffmpeg or load_config()['ffmpeg']
+    probed = probe_media_json(path, ffmpeg=ff, timeout=30.0)
+    if probed is not None:
+        if probed.duration is None or not probed.has_video or (require_audio and not probed.has_audio):
+            raise ValueError(
+                '成品需要同时包含视频和音频，且能读取完整时长。' if require_audio
+                else '原视频需要包含可读取的画面和时长。'
+            )
+        return {
+            'path': str(path), 'bytes': path.stat().st_size,
+            'duration': probed.duration,
+            'width': probed.width, 'height': probed.height,
+            'fps': probed.fps,
+        }
     result = subprocess.run(
-        [ffmpeg or load_config()['ffmpeg'], '-hide_banner', '-i', str(path)],
+        [ff, '-hide_banner', '-i', str(path)],
         capture_output=True, encoding='utf-8', errors='replace',
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=30,
     )
