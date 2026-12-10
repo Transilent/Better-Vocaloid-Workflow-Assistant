@@ -212,46 +212,66 @@ Control {
                 }
             }
         }
-        component PrecisionInput: Item {
-            id: precision
-            required property int modifiers
+        MouseArea {
+            id: precisionArea
+            objectName: "sliderPrecisionArea"
+            anchors.fill: parent
+            z: 5
+            enabled: control.enabled && !control.editingValue
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            property real startX: 0
+            property real startY: 0
             property real startValue: 0
             property real pendingValue: control.value
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                acceptedModifiers: precision.modifiers
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                onPressedChanged: {
-                    if (pressed) {
-                        precision.startValue = control.value
-                        precision.pendingValue = control.value
-                        slider.previewPosition = NaN
-                        slider.pressed = true
-                    } else {
-                        if (!control.live || control.snapMode === Slider.SnapOnRelease)
-                            control.editValue(precision.pendingValue, control.snapMode !== Slider.NoSnap)
-                        slider.previewPosition = NaN
-                        slider.pressed = false
-                    }
+            property bool fineActive: false
+
+            onPressed: function(mouse) {
+                if (!(mouse.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                    fineActive = false
+                    mouse.accepted = false
+                    return
                 }
-                onPointChanged: {
-                    if (!pressed) return
-                    const distance = control.horizontal ? point.position.x - point.pressPosition.x
-                        : point.pressPosition.y - point.position.y
-                    const length = control.horizontal ? slider.availableWidth - slider.handle.width
-                        : slider.availableHeight - slider.handle.height
-                    const direction = control.horizontal && control.mirrored ? -1 : 1
-                    precision.pendingValue = precision.startValue
-                        + direction * distance / Math.max(1, length) * (control.to - control.from) * 0.15
-                    if (control.live)
-                        control.editValue(precision.pendingValue, control.snapMode === Slider.SnapAlways)
-                    else
-                        slider.previewPosition = (precision.pendingValue - control.from) / (control.to - control.from)
-                }
+                fineActive = true
+                startX = mouse.x
+                startY = mouse.y
+                startValue = control.value
+                pendingValue = control.value
+                slider.previewPosition = NaN
+                slider.pressed = true
+                mouse.accepted = true
+            }
+            onPositionChanged: function(mouse) {
+                if (!fineActive || !pressed)
+                    return
+                const distance = control.horizontal ? (mouse.x - startX) : (startY - mouse.y)
+                const length = control.horizontal ? (slider.availableWidth - slider.handle.width)
+                    : (slider.availableHeight - slider.handle.height)
+                const direction = control.horizontal && control.mirrored ? -1 : 1
+                pendingValue = startValue
+                    + direction * distance / Math.max(1, length) * (control.to - control.from) * 0.15
+                if (control.live)
+                    control.editValue(pendingValue, control.snapMode === Slider.SnapAlways)
+                else
+                    slider.previewPosition = (pendingValue - control.from) / (control.to - control.from)
+            }
+            onReleased: {
+                if (!fineActive)
+                    return
+                fineActive = false
+                if (!control.live || control.snapMode === Slider.SnapOnRelease)
+                    control.editValue(pendingValue, control.snapMode !== Slider.NoSnap)
+                slider.previewPosition = NaN
+                slider.pressed = false
+            }
+            onCanceled: {
+                if (!fineActive)
+                    return
+                fineActive = false
+                slider.previewPosition = NaN
+                slider.pressed = false
             }
         }
-        PrecisionInput { anchors.fill: parent; modifiers: Qt.ShiftModifier }
-        PrecisionInput { anchors.fill: parent; modifiers: Qt.AltModifier }
     }
 
     Text {

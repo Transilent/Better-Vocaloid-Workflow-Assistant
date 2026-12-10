@@ -73,13 +73,18 @@ Rectangle {
     readonly property bool fullReference: draft.expression_tier === "full_reference"
     readonly property bool missingChineseAsr: (componentPlan.missingIds || []).includes("chinese")
     readonly property var lyricsComponentIds: ["chinese", "tifa", "romaji_asr", "kashi_g2p"]
+    readonly property var separatorComponentIds: ["duality_kara2", "roformer_onnx", "roformer"]
     readonly property bool skipLyrics: missingItems.some(row => lyricsComponentIds.includes(row.id))
     readonly property bool missingSeparator: !importing && engine.id !== "builtin"
-        && (componentPlan.missingIds || []).includes(engine.id)
+        && (componentPlan.missingIds || []).some(id => separatorComponentIds.includes(id))
     readonly property bool canUseCoreOptions: missingItems.length > 0
         && (!missingSeparator || componentPlan.builtinReady)
-        && missingItems.every(row => (missingSeparator && row.id === engine.id) || lyricsComponentIds.includes(row.id))
-    readonly property bool canOfferQuickInstall: missingItems.every(row => row.id === engine.id || row.id === "chinese")
+        && missingItems.every(row =>
+            (missingSeparator && separatorComponentIds.includes(row.id))
+            || lyricsComponentIds.includes(row.id)
+            || (fullReference && row.id === "expression"))
+    readonly property bool canOfferQuickInstall: missingItems.every(row =>
+        separatorComponentIds.includes(row.id) || row.id === "chinese" || row.id === "expression")
     readonly property bool needsComponents: !done && !task.can_retry && (hasInput || queue.length > 0)
         && missingItems.length > 0
     readonly property string componentSummary: missingItems.map(row => row.title).join(" · ")
@@ -91,11 +96,16 @@ Rectangle {
     function useCoreOptions() {
         if (missingSeparator) set("separator_model", "dual")
         if (skipLyrics) set("recognize_lyrics", false)
+        if (missingWorld && fullReference) set("expression_tier", "pitch_only")
     }
     function begin() {
-        if (projectMode && !(draft.project_formats || []).length)
+        if (projectMode && !(draft.project_formats || []).length) {
             controller.pushToast(t("请选择至少一种虚拟歌手工程格式。"), "warning")
-        else if (missingItems.length) {
+            return
+        }
+        if (!componentPlan.ready && typeof controller.refreshPreparationPlan === "function")
+            controller.refreshPreparationPlan()
+        if (missingItems.length) {
             if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
             else reviewComponents()
         }
@@ -533,7 +543,7 @@ Rectangle {
                         detail: page.t("SV1 通用版兼容 SV1/SV2 且支持调音页手绘音高；SV2 原生版输出绝对音高控制点，适合 SynthV 2 直接打开。")
                         action: UiSegmentedControl {
                             objectName: "preparationSvpVersion"
-                            theme: page.theme; implicitWidth: 385
+                            theme: page.theme; implicitWidth: 424
                             enabled: !page.locked
                             labels: [page.t("SV1 通用版（推荐）"), page.t("SV2 原生版（pitchControls）")]
                             tooltips: [
@@ -1604,9 +1614,14 @@ Rectangle {
                 Action {
                     text: page.t("安装所需组件")
                     onClicked: {
-                        const targetId = page.missingSeparator ? page.engine.id : "chinese"
+                        const bundleId = page.missingSeparator ? (page.engine.bundle_id || "") : ""
+                        const targetId = page.missingSeparator ? page.engine.id
+                            : (page.missingItems.length ? page.missingItems[0].id : "chinese")
                         missingComponentDialog.close()
-                        page.controller.installPreparationComponent(targetId)
+                        if (bundleId && typeof page.controller.installComponentBundle === "function")
+                            page.controller.installComponentBundle(bundleId)
+                        else
+                            page.controller.installPreparationComponent(targetId)
                     }
                 }
                 Action {

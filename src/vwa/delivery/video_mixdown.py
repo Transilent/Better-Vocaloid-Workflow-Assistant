@@ -305,6 +305,32 @@ def _is_still_image(path: Path) -> bool:
     return path.suffix.lower() in _STILL_IMAGE_SUFFIXES
 
 
+def _probe_audio_duration(ffmpeg: str, path: Path) -> float | None:
+    """Measure exact audio duration in seconds so still-image MP4 muxing never overshoots."""
+    try:
+        import soundfile as sf
+        dur = float(sf.info(str(path)).duration)
+        if math.isfinite(dur) and dur > 0:
+            return dur
+    except Exception:
+        pass
+    try:
+        import subprocess
+        probe = subprocess.run(
+            [ffmpeg, '-nostdin', '-hide_banner', '-i', str(path)],
+            capture_output=True, encoding='utf-8', errors='replace', timeout=30,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', probe.stderr or '')
+        if m:
+            dur = int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
+            if math.isfinite(dur) and dur > 0:
+                return dur
+    except Exception:
+        pass
+    return None
+
+
 def _offset_filters(offset):
     filters = [f'atrim=start={-offset:.6f}'] if offset < 0 else []
     filters.append('asetpts=PTS-STARTPTS')
@@ -448,6 +474,9 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
             raise FileExistsError('发现同名合成临时文件，请选择其他输出文件名。')
         try:
             if still_image:
+                still_duration = _probe_audio_duration(ffmpeg, mixdown)
+                if still_duration is not None:
+                    still_duration = max(0.05, still_duration + float(offset))
                 mux_cmd = [
                     ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
                     '-loop', '1', '-framerate', '2', '-i', str(video),
@@ -455,7 +484,9 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
                     '-vf', "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
                     '-r', '24', '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
                     '-af', ','.join(filters), '-c:a', 'aac', '-b:a', '320k',
-                    '-ar', '44100', '-shortest', '-movflags', '+faststart', str(pending),
+                    '-ar', '44100',
+                    *(('-t', f'{still_duration:.6f}') if still_duration is not None else ()),
+                    '-shortest', '-movflags', '+faststart', str(pending),
                 ]
             else:
                 mux_cmd = [

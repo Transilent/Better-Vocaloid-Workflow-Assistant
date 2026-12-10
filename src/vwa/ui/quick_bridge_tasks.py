@@ -248,6 +248,23 @@ class QuickBridgeTasksMixin:
             finish,
         )
 
+    @Slot(result='QVariantMap')
+    def refreshPreparationPlan(self):
+        """Ensure component readiness is populated synchronously before starting preparation."""
+        if not self.state.rows and not self._closed:
+            try:
+                rows = components.catalog(
+                    self.state.runtime,
+                    onnx_precision=self.state.onnx_precision,
+                    include_disk_usage=False,
+                )
+                self.state.set_catalog(self.state.runtime, rows, onnx_precision=self.state.onnx_precision)
+                self._catalog_has_disk_usage = False
+                self._update_rows()
+            except Exception:
+                pass
+        return self.componentTaskPlan
+
     @Slot(str)
     def installComponentBundle(self, bundle_id):
         if self.componentBusy or self.loading or self._closed:
