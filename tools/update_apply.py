@@ -37,6 +37,9 @@ ROOT_FILES = {
     'components/roformer.json',
     'components/runtime-features.json',
     'components/signalsmith-stretch-LICENSE.txt',
+    'components/swift-f0/LICENSE',
+    'components/swift-f0/model.onnx',
+    'components/swift-f0/swift-f0.json',
     'components/world-LICENSE.txt',
     'docs/AgentMCP.zh-CN.md',
     'docs/DownloadSources.en.md',
@@ -75,7 +78,7 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'dependencies/ffmpeg/',
     'components/native-audio/',
 )
-_QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
+_QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*(?:\.(?:frag|vert))?\.(?:qml|js|qsb)$')
 _QUICK_STYLE_FILES = frozenset({
     'src/quick_ui/VwaTheme/qmldir', 'src/quick_ui/VwaTheme/VwaTheme.qml',
     'src/quick_ui/VwaControls/qmldir',

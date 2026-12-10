@@ -56,62 +56,74 @@ QtObject {
     readonly property color hover: dark ? "#242938" : "#e8ebf4"
     readonly property color pressed: dark ? "#2c3144" : "#dce0ed"
 
-    // Glass Optical Tokens (B: Frosted translucent layers, specular rim, sheen & soft shadows)
+    // Glass Optical Tokens (Luminous translucent glass that lets ambient light breathe through)
     readonly property color glassSurface: glassEnabled
-        ? (dark ? Qt.rgba(0.11, 0.13, 0.18, richGlass ? 0.64 : 0.78)
-                : Qt.rgba(1, 1, 1, richGlass ? 0.72 : 0.86))
+        ? (dark ? Qt.rgba(0.19, 0.22, 0.30, richGlass ? 0.36 : 0.50)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.62 : 0.78))
         : bgSurface
     readonly property color glassElevated: glassEnabled
-        ? (dark ? Qt.rgba(0.11, 0.13, 0.18, richGlass ? 0.80 : 0.88)
-                : Qt.rgba(1, 1, 1, richGlass ? 0.86 : 0.94))
-        : bgRaised
-    readonly property color glassChrome: glassEnabled
-        ? (dark ? Qt.rgba(0.09, 0.11, 0.15, richGlass ? 0.70 : 0.82)
-                : Qt.rgba(0.97, 0.98, 1.0, richGlass ? 0.74 : 0.86))
-        : bgSurface
-    readonly property color glassSidebar: glassEnabled
-        ? (dark ? Qt.rgba(0.08, 0.09, 0.13, richGlass ? 0.72 : 0.84)
-                : Qt.rgba(0.94, 0.95, 0.98, richGlass ? 0.74 : 0.86))
-        : sidebar
-    readonly property color glassControl: glassEnabled
-        ? (dark ? Qt.rgba(0.17, 0.20, 0.28, richGlass ? 0.62 : 0.74)
+        ? (dark ? Qt.rgba(0.15, 0.18, 0.26, richGlass ? 0.68 : 0.80)
                 : Qt.rgba(1, 1, 1, richGlass ? 0.78 : 0.90))
         : bgRaised
+    readonly property color glassChrome: glassEnabled
+        ? (dark ? Qt.rgba(0.13, 0.16, 0.22, richGlass ? 0.52 : 0.68)
+                : Qt.rgba(0.98, 0.985, 1.0, richGlass ? 0.66 : 0.82))
+        : bgSurface
+    readonly property color glassSidebar: glassEnabled
+        ? (dark ? Qt.rgba(0.11, 0.13, 0.19, richGlass ? 0.54 : 0.70)
+                : Qt.rgba(0.96, 0.97, 0.99, richGlass ? 0.66 : 0.82))
+        : sidebar
+    readonly property color glassControl: glassEnabled
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.35, richGlass ? 0.48 : 0.62)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.74 : 0.88))
+        : bgRaised
     readonly property color glassControlHover: glassEnabled
-        ? (dark ? Qt.rgba(0.23, 0.26, 0.36, richGlass ? 0.78 : 0.88)
-                : Qt.rgba(1, 1, 1, 0.98))
+        ? (dark ? Qt.rgba(0.28, 0.31, 0.43, richGlass ? 0.66 : 0.78)
+                : Qt.rgba(1, 1, 1, 0.96))
         : hover
     readonly property color glassControlPressed: glassEnabled
-        ? (dark ? Qt.rgba(0.13, 0.15, 0.22, 0.88)
-                : Qt.rgba(0.92, 0.94, 0.98, 0.96))
+        ? (dark ? Qt.rgba(0.16, 0.19, 0.27, 0.82)
+                : Qt.rgba(0.92, 0.94, 0.98, 0.94))
         : pressed
     readonly property color glassPill: glassEnabled
-        ? (dark ? Qt.rgba(0.13, 0.15, 0.21, richGlass ? 0.58 : 0.72)
-                : Qt.rgba(1, 1, 1, richGlass ? 0.66 : 0.80))
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.35, richGlass ? 0.38 : 0.48)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.64 : 0.78))
         : bgRaised
     readonly property color glassSelected: glassEnabled
         ? (dark ? Qt.rgba(0.58, 0.46, 0.96, richGlass ? 0.24 : 0.19)
                 : Qt.rgba(0.39, 0.27, 0.83, richGlass ? 0.14 : 0.11))
         : selected
     readonly property color glassBorder: glassEnabled
-        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.13 : 0.10)
-                : Qt.rgba(0.12, 0.15, 0.28, 0.10))
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.11 : 0.085)
+                : Qt.rgba(0.12, 0.15, 0.28, 0.085))
         : line
     readonly property color glassBorderSubtle: glassEnabled
-        ? (dark ? Qt.rgba(1, 1, 1, 0.075) : Qt.rgba(0.12, 0.15, 0.28, 0.075))
+        ? (dark ? Qt.rgba(1, 1, 1, 0.055) : Qt.rgba(0.12, 0.15, 0.28, 0.055))
+        : lineSubtle
+    readonly property color glassDivider: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, 0.052) : Qt.rgba(0.12, 0.15, 0.28, 0.065))
         : lineSubtle
     readonly property color glassSpecular: dark
         ? Qt.rgba(1, 1, 1, glassEnabled ? (richGlass ? 0.22 : 0.16) : 0.10)
         : Qt.rgba(1, 1, 1, glassEnabled ? 0.95 : 0.75)
     readonly property color glassSheenTop: glassEnabled
-        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.08 : 0.055) : Qt.rgba(1, 1, 1, 0.62))
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.042 : 0.028) : Qt.rgba(1, 1, 1, 0.42))
         : "transparent"
     readonly property color glassSheenBottom: glassEnabled
-        ? (dark ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(0.55, 0.58, 0.74, 0.035))
+        ? (dark ? "transparent" : Qt.rgba(0.55, 0.58, 0.74, 0.015))
         : "transparent"
     readonly property color glassShadow: dark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0.10, 0.13, 0.24, 0.085)
     readonly property color glassShadowSoft: dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0.10, 0.13, 0.24, 0.05)
     readonly property color glassAccentGlow: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.24) : Qt.rgba(0.39, 0.27, 0.83, 0.16)
+
+    // Unified Liquid Glass Optical Tokens (shared light direction & refraction profile)
+    readonly property point glassLightDir: Qt.point(-0.52, -0.85)
+    readonly property real glassLensHeight: richGlass ? 8.2 : 6.6
+    readonly property real glassLensAmplitude: richGlass ? 5.2 : 3.8
+    readonly property real glassChromaStrength: richGlass ? 0.56 : 0.40
+    readonly property real glassRimStrength: dark
+        ? (richGlass ? 0.54 : 0.42)
+        : (richGlass ? 0.90 : 0.78)
 
     // Semantic & DAW Track Palette
     readonly property color success: dark ? "#4fd195" : "#15804f"
@@ -170,12 +182,12 @@ QtObject {
     readonly property color eqCanvasBg: dark ? "#1b1d27" : bgBase
     readonly property var trackPalette: ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
 
-    // Typography & Radii
+    // Typography & Concentric Radii
     readonly property string uiFont: "Microsoft YaHei UI"
-    readonly property int radiusSm: Math.round(6 * scale)
-    readonly property int radiusMd: Math.round(9 * scale)
-    readonly property int radiusLg: Math.max(12, Math.round(13 * scale))
-    readonly property int radiusXl: Math.round(16 * scale)
+    readonly property int radiusSm: Math.round(7 * scale)
+    readonly property int radiusMd: Math.round(10 * scale)
+    readonly property int radiusLg: Math.max(13, Math.round(14 * scale))
+    readonly property int radiusXl: Math.round(18 * scale)
     readonly property int fontXs: Math.max(11, Math.round(11 * scale))
     readonly property int fontSm: Math.max(12, Math.round(12 * scale))
     readonly property int fontBody: Math.max(12, Math.round(13 * scale))

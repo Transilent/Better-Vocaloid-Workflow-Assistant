@@ -38,7 +38,18 @@ class QuickBridgeTasksMixin:
         category = self._component_category
         categories = _COMPONENT_CATEGORIES if category == 'all' else (category,)
         groups = {key: [] for key in categories}
+        searching = bool(self.state.query.strip())
+        selected_id = self.state.selected_id
         for row in self.componentCards:
+            cid = row.get('id')
+            if not searching and cid != selected_id:
+                # Hide retired uninstalled 5.8 GB PyTorch RoFormer and bundled-ready WORLD
+                # from default browsing while keeping existing installs / search fully accessible.
+                if cid == 'roformer' and row.get('status') == 'missing' and not row.get('can_remove'):
+                    continue
+                if (cid == 'expression' and row.get('status') == 'ready'
+                        and (row.get('health') or {}).get('source') == 'bundled'):
+                    continue
             if row.get('category') in groups:
                 groups[row['category']].append(row)
         ordered = []
@@ -152,8 +163,11 @@ class QuickBridgeTasksMixin:
 
     @Slot(str)
     def selectComponent(self, component_id):
-        if self.state.select(component_id):
+        changed = self.state.select(component_id)
+        if changed:
             self.selectionChanged.emit()
+        if component_id and self.state.selected_id == component_id:
+            self.componentInspectionRequested.emit()
 
     @Slot(str)
     def setRuntime(self, runtime):
@@ -234,6 +248,52 @@ class QuickBridgeTasksMixin:
             finish,
         )
 
+    @Slot(str)
+    def installComponentBundle(self, bundle_id):
+        if self.componentBusy or self.loading or self._closed:
+            return
+        bundle = next((row for row in self.componentBundles if row['id'] == bundle_id), None)
+        if not bundle or not bundle.get('can_install'):
+            return
+        if bundle.get('low_space'):
+            from vwa.app.i18n import tr
+            self.pushToast(tr('磁盘可用空间不足，无法一键安装「{0}」，请先清理空间。', tr(bundle['title'])), 'warning')
+            return
+        queue = list(bundle.get('installable_ids') or ())
+        if not queue:
+            return
+        self._bundle_state = {
+            'id': bundle['id'],
+            'title': bundle['title'],
+            'pending': queue,
+            'step': 0,
+            'total': len(queue),
+        }
+        self._advance_bundle_queue()
+
+    def _advance_bundle_queue(self):
+        state = self._bundle_state or {}
+        pending = list(state.get('pending') or ())
+        if not pending:
+            return False
+        next_id = pending.pop(0)
+        state['pending'] = pending
+        state['step'] = int(state.get('step') or 0) + 1
+        self._bundle_state = state
+        previous_query = self.state.query
+        if previous_query:
+            self.setQuery('')
+        self.selectComponent(next_id)
+        if previous_query:
+            self.setQuery(previous_query)
+        if self.state.selected_id != next_id:
+            self._bundle_state = {}
+            self.componentWorkChanged.emit()
+            return False
+        self.componentWorkChanged.emit()
+        self._start_component('install', force=False)
+        return True
+
     @Slot()
     def installSelected(self):
         self._start_component('install', force=self.state.selected.get('status') == 'ready')
@@ -260,7 +320,10 @@ class QuickBridgeTasksMixin:
         def progress(value):
             nonlocal latest_phase
             latest_phase = phase(value.get('phase')) or latest_phase
-            if self.state.progress(value['operation_id'], value['done'], value['total'], value['message']):
+            msg = str(value.get('message') or '')
+            if self._bundle_state.get('id') and self._bundle_state.get('total', 0) > 1:
+                msg = f"[{self._bundle_state['step']}/{self._bundle_state['total']}] {msg}"
+            if self.state.progress(value['operation_id'], value['done'], value['total'], msg):
                 self.componentWorkChanged.emit()
 
         def finish(value, error):
@@ -288,6 +351,17 @@ class QuickBridgeTasksMixin:
             self.state.complete(request.operation_id, status, message)
             self.componentCardsChanged.emit()
             self.selectionChanged.emit()
+            bundle = self._bundle_state or {}
+            if bundle.get('id') and request.action == 'install':
+                if status == 'succeeded' and bundle.get('pending') and not self._exit_when_idle:
+                    if self._advance_bundle_queue():
+                        return
+                bundle_title = bundle.get('title', '')
+                self._bundle_state = {}
+                self.componentWorkChanged.emit()
+                if status == 'succeeded' and bundle_title:
+                    from vwa.app.i18n import tr
+                    self.pushToast(tr('已下齐套件：{0}', tr(bundle_title)), 'success')
             if not self._exit_when_idle:
                 self.refresh()
 
@@ -303,6 +377,8 @@ class QuickBridgeTasksMixin:
 
     @Slot()
     def cancelOperation(self):
+        if self._bundle_state:
+            self._bundle_state['pending'] = []
         if self.state.cancel():
             self._component_work.cancel()
             self.componentWorkChanged.emit()

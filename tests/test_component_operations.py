@@ -69,7 +69,7 @@ assert [row['id'] for row in rows] == list(operations.COMPONENT_IDS)
 assert all(tuple(row) == operations.ROW_KEYS for row in rows)
 assert all(set(row) == set(operations.ROW_KEYS) for row in rows)
 assert all(row['status'] in operations.STATUSES for row in rows)
-assert Counter(row['category'] for row in rows) == {'separation': 4, 'lyrics': 3, 'analysis': 4, 'runtime': 2}
+assert Counter(row['category'] for row in rows) == {'separation': 5, 'lyrics': 3, 'analysis': 5, 'runtime': 2}
 assert all(row['category_label'] == operations._CATEGORIES[row['category']] for row in rows)
 assert {row['id'] for row in rows if row['managed_kind'] == 'builtin_core'} == operations.CORE_COMPONENT_IDS
 for row in rows:

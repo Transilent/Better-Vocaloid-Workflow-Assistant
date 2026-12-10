@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import VwaTheme
+import "core"
 
 ComboBox {
     id: combo
@@ -84,31 +85,11 @@ ComboBox {
             currentIndex: combo.highlightedIndex
             ScrollIndicator.vertical: ScrollIndicator {}
         }
-        background: Rectangle {
-            color: combo.theme.menuSurface !== undefined ? combo.theme.menuSurface : VwaTheme.menuSurface
-            border.width: 1
-            border.color: combo.theme.menuBorder !== undefined ? combo.theme.menuBorder : VwaTheme.menuBorder
-            radius: combo.theme.radiusLg !== undefined ? combo.theme.radiusLg : Math.round(11 * combo.theme.scale)
-            Rectangle {
-                z: -1
-                anchors.fill: parent
-                anchors.leftMargin: -1
-                anchors.rightMargin: -1
-                anchors.topMargin: 1
-                anchors.bottomMargin: -4
-                radius: parent.radius + 1
-                color: combo.theme.glassShadow !== undefined ? combo.theme.glassShadow : "transparent"
-            }
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: parent.radius
-                anchors.rightMargin: parent.radius
-                anchors.topMargin: 1
-                height: 1
-                color: combo.theme.glassSpecular !== undefined ? combo.theme.glassSpecular : (combo.theme.highlightTop || "transparent")
-            }
+        background: UiGlassSurface {
+            theme: combo.theme
+            elevated: true
+            radius: combo.theme.radiusLg !== undefined ? combo.theme.radiusLg : Math.round(14 * combo.theme.scale)
+            tintColor: combo.theme.menuSurface !== undefined ? combo.theme.menuSurface : VwaTheme.menuSurface
         }
     }
     delegate: ItemDelegate {

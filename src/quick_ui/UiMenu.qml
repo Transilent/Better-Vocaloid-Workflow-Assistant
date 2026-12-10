@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import VwaTheme
+import "core"
 
 Menu {
     id: menu
@@ -24,33 +25,13 @@ Menu {
     palette.highlightedText: theme ? theme.menuHighlightText : VwaTheme.menuHighlightText
     palette.mid: theme ? theme.menuSeparator : VwaTheme.menuSeparator
 
-    background: Rectangle {
+    background: UiGlassSurface {
         readonly property QtObject t: menu.theme || VwaTheme
+        theme: t
+        elevated: true
         implicitWidth: Math.round(212 * menu.s)
-        radius: t.radiusLg !== undefined ? t.radiusLg : Math.round(10 * menu.s)
-        color: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
-        border.width: 1
-        border.color: t.menuBorder !== undefined ? t.menuBorder : VwaTheme.menuBorder
-        Rectangle {
-            z: -1
-            anchors.fill: parent
-            anchors.leftMargin: -1
-            anchors.rightMargin: -1
-            anchors.topMargin: 2
-            anchors.bottomMargin: -5
-            radius: parent.radius + 1
-            color: t.menuShadow !== undefined ? t.menuShadow : VwaTheme.menuShadow
-        }
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: parent.radius
-            anchors.rightMargin: parent.radius
-            anchors.topMargin: 1
-            height: 1
-            color: menu.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.95)
-        }
+        radius: t.radiusLg !== undefined ? t.radiusLg : Math.round(14 * menu.s)
+        tintColor: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
     }
 
     delegate: UiMenuItem {

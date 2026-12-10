@@ -279,13 +279,16 @@ def primary_report(output,report):
 
 def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
     """Recreate only measured SVP pitch from verified Preparation inputs."""
-    from vwa.analysis.pitch_accuracy import absolute_curve, load_pitch
+    from vwa.analysis.pitch_accuracy import absolute_curve, load_pitch, soften_svp_pitch_delta
     from vwa.app.common import cancelled, file_hash
     from vwa.formats.project_io import library, ustx_playback
+    from vwa.formats.svp_adapter import SV2_MIN
 
     converters, _, SingingTrack, _ = library()
     from libresvip.plugins.svp.synthv_generator import SynthVGenerator
 
+    version = data.get('version')
+    sv2_native = isinstance(version, int) and version >= SV2_MIN
     for index, (voice, expected_sha) in inputs.items():
         cancelled(job)
         folder = job / 'midi' / ('' if voice == 'vocals' else voice)
@@ -296,6 +299,7 @@ def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
                 or file_hash(path) != metadata.get('native_sha256', {}).get('ustx')):
             raise ValueError('连续音高缓存缺失或已改变，请重新提取 MIDI。')
         original = data['tracks'][index]['mainGroup']
+        use_sv2 = sv2_native or bool(original.get('pitchControls'))
         language = data['tracks'][index]['mainRef'].get('database', {}).get('languageOverride', 'mandarin')
         options = {'import_pitch': False, 'import_instrumental_track': False,
                    'plus_handling_mode': 'monosyllabic' if language == 'mandarin' else 'polysyllabic'}
@@ -303,21 +307,41 @@ def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
             options.update(breath_lyrics='', silence_lyrics='')
         project = converters['ustx'].load(path, options)
         track, = [track for track in project.track_list if isinstance(track, SingingTrack)]
-        absolute_curve(track, ustx_playback(project), measure, stabilize_intonation=stabilize)
+        absolute_curve(
+            track,
+            ustx_playback(project),
+            measure,
+            stabilize_intonation=stabilize,
+            target_mode='absolute_controls' if use_sv2 else 'relative_delta',
+        )
         # Phoneme generation is incidental to the temporary pitch conversion.
         for note in track.note_list:
             note.lyric, note.pronunciation = 'a', None
-        generator = SynthVGenerator(options=converters['svp'].output_option_cls(down_sample=0))
+        gen_opts = (
+            converters['svp'].output_option_cls(down_sample=5, version_compatibility=182)
+            if use_sv2 else
+            converters['svp'].output_option_cls(down_sample=0, version_compatibility=135)
+        )
+        generator = SynthVGenerator(options=gen_opts)
         rebuilt = generator.generate_project(project).model_dump(mode='json', by_alias=True, exclude_none=True)
+        if not use_sv2:
+            soften_svp_pitch_delta(rebuilt)
         group = rebuilt['tracks'][0]['mainGroup']
         identity = ('onset', 'duration', 'pitch')
         if ([tuple(note[key] for key in identity) for note in group['notes']]
                 != [tuple(note[key] for key in identity) for note in original['notes']]
                 or rebuilt['time'] != data['time']):
             raise ValueError('连续音高缓存与声部无法一一对应，请重新提取 MIDI。')
-        for name in ('pitchDelta', 'vibratoEnv'):
-            if name in group['parameters']:
-                original['parameters'][name] = group['parameters'][name]
+        if use_sv2:
+            if 'pitchControls' in group:
+                original['pitchControls'] = group['pitchControls']
+            else:
+                original.pop('pitchControls', None)
+            original.setdefault('parameters', {}).pop('pitchDelta', None)
+        else:
+            for name in ('pitchDelta', 'vibratoEnv'):
+                if name in group['parameters']:
+                    original['parameters'][name] = group['parameters'][name]
 
 
 def legacy_export(data,job,request,tracks,*,cancel=lambda:None):

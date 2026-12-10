@@ -19,6 +19,7 @@ Rectangle {
     readonly property QtObject sources: controller.preparationSources
     readonly property var source: sources.view
     readonly property var engine: controller.preparationEngine
+    readonly property var dereverb: controller.preparationDereverb
     readonly property var queue: controller.ux.prepQueue
     readonly property bool importing: draft.voice_mode === "import"
     readonly property bool projectMode: draft.target !== "separation"
@@ -175,21 +176,13 @@ Rectangle {
                 Label { text: page.t("准备素材"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption { text: page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
                 Action {
-                    objectName: "openPreparationRecommendation"
-                    enabled: !page.locked
-                    leadingGlyph: "sparkles"
-                    text: page.t("推荐方案…")
-                    onClicked: recommendationDialog.open()
-                }
-                Action {
                     id: presetButton
                     objectName: "preparationPresetButton"
-                    leadingGlyph: "layers"
-                    trailingGlyph: "chevron_down"
+                    leadingGlyph: "sparkles"
                     enabled: !page.locked
                     text: page.t("准备方案")
-                    helpText: page.t("切换常用准备方案，或把当前设置保存下来。")
-                    onClicked: presets.open()
+                    helpText: page.t("按本机硬件一键选用智能场景方案，或保存与切换你的自定义方案。")
+                    onClicked: recommendationDialog.open()
                 }
             }
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom }
@@ -534,6 +527,24 @@ Rectangle {
                         }
                     }
                     Setting {
+                        objectName: "preparationSvpVersionRow"
+                        visible: page.projectMode && (page.draft.project_formats || []).includes("svp")
+                        title: page.t("SVP 版本格式")
+                        detail: page.t("SV1 通用版兼容 SV1/SV2 且支持调音页手绘音高；SV2 原生版输出绝对音高控制点，适合 SynthV 2 直接打开。")
+                        action: UiSegmentedControl {
+                            objectName: "preparationSvpVersion"
+                            theme: page.theme; implicitWidth: 385
+                            enabled: !page.locked
+                            labels: [page.t("SV1 通用版（推荐）"), page.t("SV2 原生版（pitchControls）")]
+                            tooltips: [
+                                page.t("兼容 Synthesizer V 1/2，保留 VWA 调音页手绘音高能力。"),
+                                page.t("使用 SynthV 2 原生 pitchControls 连续音高，无相对偏移失真；在 VWA 调音页中音高线保持只读。")
+                            ]
+                            currentIndex: (page.draft.svp_version || "sv1_compat") === "sv2_native" ? 1 : 0
+                            onActivated: index => page.set("svp_version", index === 1 ? "sv2_native" : "sv1_compat")
+                        }
+                    }
+                    Setting {
                         objectName: "preparationStyleHint"
                         visible: page.projectMode
                         title: page.t("原唱参考")
@@ -619,36 +630,74 @@ Rectangle {
                     Setting {
                         visible: !page.importing
                         title: page.t("人声拆分")
-                        action: Choice {
+                        action: UiSegmentedControl {
+                            theme: page.theme
+                            implicitWidth: 385
                             enabled: !page.locked
-                            model: page.options(["主唱 + 和声（双轨）", "合并人声（单轨）"], ["dual", "single"])
+                            labels: [page.t("主唱 + 和声（双轨）"), page.t("合并人声（单轨）")]
                             currentIndex: page.draft.voice_mode === "single" ? 1 : 0
-                            onActivated: page.set("voice_mode", currentValue)
+                            onActivated: index => page.set("voice_mode", index === 1 ? "single" : "dual")
                         }
                     }
                     Setting {
+                        objectName: "preparationSeparatorRow"
                         visible: !page.importing
-                        title: page.t("分离引擎")
-                        detail: page.draft.voice_mode === "single"
-                            ? page.t("分离后将主唱与和声合并为一轨。") : ""
-                        action: RowLayout {
-                            implicitWidth: 365
-                            Choice {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 240
+                        readonly property var tiers: ["dual", "duality", "duality_karaoke"]
+                        readonly property bool legacyMode: page.draft.separator_model === "roformer"
+                            || page.draft.separator_model === "roformer_onnx"
+                        title: page.t("分离质量")
+                        detail: {
+                            if (legacyMode)
+                                return page.t("当前使用旧版兼容引擎，建议切换为“高质三轨”获得更干净的效果。")
+                            if (page.draft.separator_model === "duality")
+                                return page.t("一次干净分出主唱、和声与伴奏，大幅减少串音，全显卡与 CPU 通用。")
+                            if (page.draft.separator_model === "duality_karaoke")
+                                return page.t("在高质三轨后再二次清洗重度叠唱和声，耗时稍长但主唱最纯净。")
+                            return page.t("免下载、速度最快，适合快速试听或轻配器歌曲。")
+                        }
+                        action: ColumnLayout {
+                            spacing: 6
+                            UiSegmentedControl {
+                                id: sepTierControl
+                                objectName: "preparationSeparatorModel"
+                                theme: page.theme
+                                implicitWidth: 385
                                 enabled: !page.locked
-                                model: page.options(["BS-RoFormer（推荐）", "Karaoke 2（轻量快速）", "BS-RoFormer ONNX（AMD WebGPU）"],
-                                                    ["roformer", "dual", "roformer_onnx"])
-                                currentIndex: page.indexOf(model, page.draft.separator_model)
-                                onActivated: page.set("separator_model", currentValue)
+                                labels: [page.t("内置轻量"), page.t("高质三轨（推荐）"), page.t("和声精修")]
+                                tooltips: [
+                                    page.t("内置 Karaoke 2：免下载，速度最快。"),
+                                    page.t("Mel-Band RoFormer 三轨（约 230 MB）：全显卡/CPU 通用，干净省时。"),
+                                    page.t("三轨 + BS-RoFormer 二次清洗：专治极重和声叠唱。")
+                                ]
+                                currentIndex: Math.max(0, ["dual", "duality", "duality_karaoke"].indexOf(page.draft.separator_model))
+                                onActivated: index => page.set("separator_model", ["dual", "duality", "duality_karaoke"][index])
                             }
-                            Action {
-                                enabled: !page.locked
+                            RowLayout {
                                 visible: page.engine.installable
-                                leadingGlyph: "plus"
-                                text: page.t("一键安装") + (page.engine.bytes
-                                    ? " (" + Math.ceil(page.engine.bytes / 1048576) + " MB)" : "")
-                                onClicked: page.controller.installPreparationComponent(page.engine.id)
+                                    || page.draft.separator_model === "roformer"
+                                    || page.draft.separator_model === "roformer_onnx"
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Item { Layout.fillWidth: true }
+                                Action {
+                                    visible: page.draft.separator_model === "roformer"
+                                        || page.draft.separator_model === "roformer_onnx"
+                                    enabled: !page.locked
+                                    quiet: true
+                                    text: page.t("切回高质三轨")
+                                    onClicked: page.set("separator_model", "duality")
+                                }
+                                Action {
+                                    objectName: "preparationInstallSeparator"
+                                    enabled: !page.locked
+                                    visible: page.engine.installable
+                                    leadingGlyph: "plus"
+                                    text: page.t("一键安装") + (page.engine.bytes
+                                        ? " (" + Math.ceil(page.engine.bytes / 1048576) + " MB)" : "")
+                                    onClicked: page.engine.bundle_id
+                                        ? page.controller.installPreparationBundle(page.engine.bundle_id)
+                                        : page.controller.installPreparationComponent(page.engine.id)
+                                }
                             }
                         }
                     }
@@ -847,12 +896,38 @@ Rectangle {
                             }
                         }
                         Setting {
-                            visible: !page.importing && page.draft.voice_mode !== "single" && page.draft.separator_model !== "dual"
+                            visible: !page.importing && page.draft.voice_mode !== "single"
+                                && ["roformer", "roformer_onnx", "duality_karaoke"].includes(page.draft.separator_model)
                             title: page.t("独立主唱精修")
                             action: UiCheckBox {
                                 theme: page.theme; implicitWidth: 35; enabled: !page.locked
                                 checked: page.draft.separation_flow === "independent"
                                 onToggled: page.set("separation_flow", checked ? "independent" : "cascade")
+                            }
+                        }
+                        Setting {
+                            objectName: "preparationAnalysisDereverbRow"
+                            visible: page.projectMode
+                            title: page.t("扒谱前自动去混响（仅分析）")
+                            detail: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
+                            action: RowLayout {
+                                spacing: 8
+                                Action {
+                                    objectName: "preparationInstallDereverb"
+                                    visible: (page.draft.analysis_dereverb ?? true) && page.dereverb.installable
+                                    enabled: !page.locked
+                                    quiet: true; leadingGlyph: "plus"
+                                    text: page.t("安装去混响模型") + (page.dereverb.bytes
+                                        ? " (" + Math.ceil(page.dereverb.bytes / 1048576) + " MB)" : "")
+                                    onClicked: page.controller.installPreparationComponent("dereverb_foxjoy")
+                                }
+                                UiCheckBox {
+                                    objectName: "preparationAnalysisDereverb"
+                                    theme: page.theme; implicitWidth: 35; enabled: !page.locked
+                                    Accessible.name: page.t("扒谱前自动去混响（仅分析）")
+                                    checked: page.draft.analysis_dereverb ?? true
+                                    onToggled: page.set("analysis_dereverb", checked)
+                                }
                             }
                         }
                         Setting {
@@ -1104,9 +1179,9 @@ Rectangle {
                 displayedCards = plan.cards || []
         }
         theme: dialogTheme
-        title: page.t("按本机配置与语言推荐方案")
-        width: Math.min(parent ? parent.width - 36 : 720, Math.round(720 * theme.scale))
-        height: Math.min(parent ? parent.height - 32 : 640, Math.round(640 * theme.scale))
+        title: page.t("准备方案")
+        width: Math.min(parent ? parent.width - 36 : 740, Math.round(740 * theme.scale))
+        height: Math.min(parent ? parent.height - 28 : 680, Math.round(680 * theme.scale))
         onOpened: page.sources.recommendCards(page.draft.language)
         onClosed: page.sources.clearRecommendation()
         contentItem: ColumnLayout {
@@ -1277,17 +1352,23 @@ Rectangle {
                                         TapHandler {
                                             enabled: !page.locked
                                             onTapped: {
+                                                const bundleId = recCard.modelData.bsBundleId
                                                 const targetId = recCard.modelData.bsInstallId
                                                 recommendationDialog.close()
-                                                page.controller.openStageTool("components", "processing")
-                                                page.controller.setQuery("")
-                                                page.controller.selectComponent(targetId)
+                                                if (bundleId && recCard.modelData.bsSpaceOk) {
+                                                    page.controller.openStageTool("components", "processing")
+                                                    page.controller.installPreparationBundle(bundleId)
+                                                } else {
+                                                    page.controller.openStageTool("components", "processing")
+                                                    page.controller.setQuery("")
+                                                    page.controller.selectComponent(targetId)
+                                                }
                                             }
                                         }
                                         ToolTip.visible: bsBannerHover.hovered
                                         ToolTip.delay: 400
                                         ToolTip.text: recCard.modelData.bsSpaceOk
-                                            ? page.t("BS-RoFormer 分离效果最好，点击前往安装；未安装前暂用 Karaoke 2。")
+                                            ? page.t("点击一键安装「高质分离与去混响套装」（魔搭镜像加速）；未安装前暂用内置轻量。")
                                             : page.t("安装盘可用空间不足或未确认，点击前往组件页查看空间要求。")
                                         RowLayout {
                                             id: bsBannerRow
@@ -1351,11 +1432,16 @@ Rectangle {
                                         text: recCard.modelData.installLabel || ""
                                         enabled: !page.locked && !recommendationDialog.plan.busy
                                         onClicked: {
+                                            const bundleId = recCard.modelData.installBundle
                                             const targetId = recCard.modelData.installId
                                             recommendationDialog.close()
                                             page.controller.openStageTool("components", "processing")
-                                            page.controller.setQuery("")
-                                            page.controller.selectComponent(targetId)
+                                            if (bundleId) {
+                                                page.controller.installPreparationBundle(bundleId)
+                                            } else {
+                                                page.controller.setQuery("")
+                                                page.controller.selectComponent(targetId)
+                                            }
                                         }
                                     }
                                     Action {
@@ -1392,11 +1478,66 @@ Rectangle {
                     }
                 }
             }
+            UiDivider { theme: dialogTheme; Layout.fillWidth: true }
+            ColumnLayout {
+                id: customPresetsSection
+                objectName: "preparationCustomPresetsSection"
+                Layout.fillWidth: true
+                spacing: 8
+                readonly property var customPresets: (page.controller.preparationPresets || []).filter(row => !row.builtin)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    UiIcon { width: 14; height: 14; glyph: "layers"; tint: dialogTheme.muted }
+                    Label {
+                        Layout.fillWidth: true
+                        text: page.t("我的自定义方案")
+                        color: dialogTheme.text
+                        font.pixelSize: 13; font.bold: true
+                    }
+                    Action {
+                        objectName: "saveCurrentPreparationPlan"
+                        quiet: true; leadingGlyph: "plus"
+                        enabled: !page.locked
+                        text: page.t("将当前设置存为方案…")
+                        onClicked: { recommendationDialog.close(); savePreset.open() }
+                    }
+                    Action {
+                        objectName: "resetPreparationPlansDefault"
+                        quiet: true; leadingGlyph: "refresh"
+                        enabled: !page.locked
+                        text: page.t("恢复默认设置")
+                        onClicked: { page.controller.resetPreparationOptions(); recommendationDialog.close() }
+                    }
+                }
+                Caption {
+                    visible: customPresetsSection.customPresets.length === 0
+                    text: page.t("暂无自定义方案；如需复用特定格式或参数，可点击右侧按钮保存当前页面设置。")
+                }
+                Flow {
+                    visible: customPresetsSection.customPresets.length > 0
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: customPresetsSection.customPresets
+                        delegate: Action {
+                            required property var modelData
+                            theme: dialogTheme
+                            enabled: !page.locked
+                            text: modelData.name
+                            onClicked: {
+                                page.controller.applyPreparationPreset(modelData.key)
+                                recommendationDialog.close()
+                            }
+                        }
+                    }
+                }
+            }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
                 Caption {
-                    text: page.t("切换演唱语言会同步更新准备页与下方方案的歌词组件检测。")
+                    text: page.t("切换演唱语言会同步更新准备页与上方方案的歌词组件检测。")
                 }
                 Action {
                     quiet: true
@@ -1411,24 +1552,6 @@ Rectangle {
                 }
             }
         }
-    }
-    UiMenu {
-        id: presets
-        objectName: "preparationPresetsMenu"
-        parent: presetButton
-        y: presetButton.height + 4
-        theme: dialogTheme
-        Repeater {
-            model: page.controller.preparationPresets
-            delegate: UiMenuItem {
-                required property var modelData
-                text: modelData.name
-                onTriggered: page.controller.applyPreparationPreset(modelData.key)
-            }
-        }
-        UiMenuSeparator {}
-        UiMenuItem { text: page.t("将当前设置存为准备方案…"); onTriggered: savePreset.open() }
-        UiMenuItem { text: page.t("恢复默认设置"); onTriggered: page.controller.resetPreparationOptions() }
     }
     UiDialog {
         id: savePreset

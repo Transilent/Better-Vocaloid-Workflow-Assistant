@@ -38,7 +38,11 @@ class CantonesePreparationTests(unittest.TestCase):
         self.assertEqual(SVP_LANGUAGES['yue'], 'cantonese')
         self.assertEqual(
             project_output_options('svp', 'yue'),
-            {'down_sample': 0, 'language_override': 'cantonese'},
+            {'down_sample': 0, 'language_override': 'cantonese', 'version_compatibility': 135},
+        )
+        self.assertEqual(
+            project_output_options('svp', 'yue', svp_version='sv2_native'),
+            {'down_sample': 5, 'language_override': 'cantonese', 'version_compatibility': 182},
         )
         self.assertEqual(project_output_options('vprx', 'yue'), {'default_lang_id': 4})
 

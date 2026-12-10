@@ -49,7 +49,24 @@ def _bundled(root):
 
 
 def status(root=None, *, verify=False):
+    explicit_root = root is not None
     root = Path(COMPONENT if root is None else root)
+    # Tier 0 built-in priority: prefer pyworld bundled in base Python when using default root.
+    if not explicit_root:
+        if verify:
+            module = _bundled(root)
+            origin = getattr(module, '__file__', None)
+        else:
+            try:
+                spec = importlib.util.find_spec('pyworld')
+                origin = spec.origin if spec is not None else None
+            except (ImportError, OSError, ValueError):
+                origin = None
+        if origin:
+            path = Path(origin).resolve()
+            if not path.is_relative_to(root.resolve()):
+                return {'ready': True, 'bytes': 0, 'version': '0.3.5',
+                        'source': 'bundled', 'path': str(path.parent)}
     try:
         result = _inspect(root / 'current', verify=verify)
         if verify:

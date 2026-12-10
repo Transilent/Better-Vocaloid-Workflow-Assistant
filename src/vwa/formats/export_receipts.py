@@ -13,7 +13,7 @@ from vwa.tuning.tuning_expression_helpers import density_settings, reference_det
 from vwa import APP_ROOT as ROOT
 
 PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vsqx'))
-EXPORT_RECEIPT_SCHEMA_VERSION = 5  # Bump when export receipt cache-key structure or exporter adapters change.
+EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structure or exporter adapters change.
 PROJECT_EXPORTS_VERSION = 1
 VPRX_ADAPTER_VERSION = 1
 VOCALOID_PITCH_VERSION = 1
@@ -111,8 +111,9 @@ def project_signatures(job, request):
         signatures['svp'] = fingerprint([signatures['svp'], retained_signature(job, request)])
     if 'svp' in signatures:
         from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+        svp_version = request.get('svp_version', 'sv1_compat')
         signatures['svp'] = fingerprint([
-            signatures['svp'], density_mode,
+            signatures['svp'], svp_version, density_mode,
             [EXPORT_RECEIPT_SCHEMA_VERSION, tuning_plan_version, expression_algorithm_version],
         ])
     return signatures

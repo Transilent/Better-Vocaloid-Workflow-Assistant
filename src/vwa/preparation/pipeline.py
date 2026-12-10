@@ -76,9 +76,11 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
-               reference_auto_breath=False):
-    if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx")):
+               reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True):
+    if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
+    if type(analysis_dereverb) is not bool:
+        raise ValueError("分析去混响开关必须为布尔值。")
     separator = single_separator or voice_mode
     if type(prepare_only) is not bool:raise ValueError('准备工作流开关必须为布尔值。')
     if prepare_only:
@@ -100,6 +102,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     projects=list(project_formats or [])
     audios=list(['wav'] if audio_formats is None else audio_formats)
     validate_options(projects,audios)
+    if svp_version not in ('sv1_compat', 'sv2_native'):
+        raise ValueError('SVP 导出版本无效。')
     for value in (project_export_enabled, audio_export_enabled):
         if value is not None and type(value) is not bool:
             raise ValueError('导出开关必须为开启或关闭。')
@@ -180,7 +184,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     if local is None:
         reject_unsupported_bilibili_subpage(source)
     bv = None if local is not None else extract_bv(source)
-    if voice_mode not in ("single", "dual", "import", "roformer", "roformer_onnx"):
+    if voice_mode not in ("single", "dual", "import", "roformer", "roformer_onnx", "duality", "duality_karaoke"):
         raise ValueError("未知的分轨模式。")
     if zh_lyric_mode not in ('hanzi', 'pinyin'):
         raise ValueError('中文歌词格式请选择汉字或拼音。')
@@ -195,6 +199,13 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         require_ready()
     elif separator == 'roformer_onnx':
         from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
+        require_onnx_ready()
+    elif separator == 'duality':
+        from vwa.preparation.roformer_onnx_component import duality_require_ready
+        duality_require_ready()
+    elif separator == 'duality_karaoke':
+        from vwa.preparation.roformer_onnx_component import duality_require_ready, require_ready as require_onnx_ready
+        duality_require_ready()
         require_onnx_ready()
     if voice_mode == "import":
         imported_stems = {key: saved_path(path) for key, path in (imported_stems or {}).items()
@@ -228,9 +239,10 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'workflow_graph': workflow_graph} if workflow_graph is not None else {}),
         "voice_mode": voice_mode, "imported_stems": imported_stems or {},
         'separation_flow': separation_flow,
+        'analysis_dereverb': bool(analysis_dereverb),
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
-        'project_formats':projects,'audio_formats':audios,'export_pitch':bool(export_pitch),
+        'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'export_pitch':bool(export_pitch),
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),
         **({'export_preferences':export_preferences} if export_preferences is not None else {}),
         'include_instrumental':bool(include_instrumental),'alignment_engine':alignment_engine,
@@ -244,7 +256,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         'reference_mode':reference_mode,'subtitles_mode':subtitles_mode,
         **({'midi_backend':midi_backend} if midi_backend else {}),
         **({'lyric_reference':lyric_reference} if lyric_reference else {}),
-        **({'roformer_device': roformer_device} if separator in ('roformer', 'roformer_onnx') else {}),
+        **({'roformer_device': roformer_device} if separator in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke') else {}),
         **({'single_separator': single_separator} if single_separator else {}),
     })
     update_project(job, {})
@@ -1014,62 +1026,93 @@ def separate(job, request):
     original = check_audio(job / "audio/source.wav")
     source_sha = file_hash(job / "audio/source.wav")
     checkpoints = _read_sep_checkpoints(job)
-    pass1_files = ("vocals.wav", "instrumental.wav")
-    pass1_sig = _sep_pass1_signature(source_sha, config)
-    cancelled(job)
-    if _valid_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, original.frames):
-        report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
-        print("已保留上一轮人声 / 伴奏分离结果，跳过重复计算。", flush=True)
+    separator_kind = request.get('single_separator') or mode
+    if separator_kind in ('duality', 'duality_karaoke'):
+        from vwa.preparation.roformer_onnx import separate_duality_3stem, run_pipeline_separation
+        merge_single = (mode == 'single')
+        duality_files = ("vocals.wav", "instrumental.wav") if merge_single else ("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav")
+        duality_sig = fingerprint({'source_sha': source_sha, 'engine': 'duality_kara2', 'merge': merge_single})
+        cancelled(job)
+        if _valid_sep_checkpoint(job, checkpoints, "pass1", duality_sig, duality_files, original.frames):
+            report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
+            print("已保留上一轮 Duality+KARA2 分离结果，跳过重复计算。", flush=True)
+        else:
+            report = _run_model(
+                job, separate_duality_3stem, job / "audio/source.wav", job / "audio", job,
+                request.get('roformer_device', 'auto'), merge=merge_single,
+            )
+            _save_sep_checkpoint(job, checkpoints, "pass1", duality_sig, duality_files, report)
+        cancelled(job)
+        if mode == 'duality_karaoke':
+            vocals_sha = file_hash(job / "audio/vocals.wav")
+            pass2_sig = _sep_pass2_signature(vocals_sha, 'roformer_onnx', request, config)
+            pass2_files = ("lead.wav", "backing.wav")
+            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+                print("已保留上一轮 BS-RoFormer 和声精修结果，跳过重复计算。", flush=True)
+            else:
+                _run_model(job, run_pipeline_separation, 'roformer_onnx', job, request, report)
+                report.update(method='duality_plus_bs_roformer_karaoke', maximum_model_depth=2, model_invocations=2)
+                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
     else:
-        report = _run_model(job, separate_mdx, job / "audio/source.wav", job / "audio", config, job)
-        _save_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, report)
+        pass1_files = ("vocals.wav", "instrumental.wav")
+        pass1_sig = _sep_pass1_signature(source_sha, config)
+        cancelled(job)
+        if _valid_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, original.frames):
+            report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
+            print("已保留上一轮人声 / 伴奏分离结果，跳过重复计算。", flush=True)
+        else:
+            report = _run_model(job, separate_mdx, job / "audio/source.wav", job / "audio", config, job)
+            _save_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, report)
+        cancelled(job)
+        vocals_sha = file_hash(job / "audio/vocals.wav")
+        pass2_sig = _sep_pass2_signature(vocals_sha, mode, request, config)
+        if mode == 'single' and request.get('single_separator'):
+            pass2_files = ("vocals.wav", "instrumental.wav")
+            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+                print("已保留上一轮人声精修结果，跳过重复计算。", flush=True)
+            else:
+                from vwa.preparation.roformer_onnx import run_pipeline_separation
+                _run_model(job, run_pipeline_separation, request['single_separator'], job, request, report, merge=True)
+                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
+        elif mode == "dual":
+            pass2_files = ("lead.wav", "backing.wav")
+            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+                saved_p2 = checkpoints["pass2"].get("report") or {}
+                if "chorus" in saved_p2:
+                    report["chorus"] = copy.deepcopy(saved_p2["chorus"])
+                print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
+            else:
+                config["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
+                config["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
+                print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
+                report["chorus"] = _run_model(job, separate_mdx, job / "audio/vocals.wav", job / "audio", config,
+                                              job, output_names=("lead.wav", "backing.wav"))
+                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, {"chorus": report["chorus"]})
+        elif mode in ('roformer', 'roformer_onnx'):
+            pass2_files = ("lead.wav", "backing.wav")
+            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
+                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+                print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
+            else:
+                from vwa.preparation.roformer_onnx import run_pipeline_separation
+                _run_model(job, run_pipeline_separation, mode, job, request, report)
+                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
     cancelled(job)
-    vocals_sha = file_hash(job / "audio/vocals.wav")
-    pass2_sig = _sep_pass2_signature(vocals_sha, mode, request, config)
-    if mode == 'single' and request.get('single_separator'):
-        pass2_files = ("vocals.wav", "instrumental.wav")
-        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-            report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
-            print("已保留上一轮人声精修结果，跳过重复计算。", flush=True)
-        else:
-            from vwa.preparation.roformer_onnx import run_pipeline_separation
-            _run_model(job, run_pipeline_separation, request['single_separator'], job, request, report, merge=True)
-            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
-    elif mode == "dual":
-        pass2_files = ("lead.wav", "backing.wav")
-        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-            saved_p2 = checkpoints["pass2"].get("report") or {}
-            if "chorus" in saved_p2:
-                report["chorus"] = copy.deepcopy(saved_p2["chorus"])
-            print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
-        else:
-            config["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
-            config["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
-            print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
-            report["chorus"] = _run_model(job, separate_mdx, job / "audio/vocals.wav", job / "audio", config,
-                                          job, output_names=("lead.wav", "backing.wav"))
-            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, {"chorus": report["chorus"]})
-    elif mode in ('roformer', 'roformer_onnx'):
-        pass2_files = ("lead.wav", "backing.wav")
-        if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-            report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
-            print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
-        else:
-            from vwa.preparation.roformer_onnx import run_pipeline_separation
-            _run_model(job, run_pipeline_separation, mode, job, request, report)
-            _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
-    cancelled(job)
-    if mode in ('dual', 'roformer', 'roformer_onnx'):
+    if mode in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
         from vwa.tuning.vocal_partition import repair
         from vwa.state.progress_state import publish
         print('检查主唱与和声中的重复成分……',flush=True)
         report['partition'] = repair(job/'audio',job,
             progress=lambda done,total:publish(job,'separation','检查声部串音',done,total))
         print('声部检查完成：已保留时间轴和总人声。',flush=True)
-    for name in (("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav") if mode in ("dual", "roformer", "roformer_onnx") else ("vocals.wav", "instrumental.wav")):
+    for name in (("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav") if mode in ("dual", "roformer", "roformer_onnx", "duality", "duality_karaoke") else ("vocals.wav", "instrumental.wav")):
         if check_audio(job / "audio" / name).frames != original.frames:
             raise RuntimeError("分离输出长度与原音频不一致。")
     _separation_diagnostics(job, request, report)
+    from vwa.preparation import dereverb_analysis
+    report['analysis_dereverb'] = _run_model(job, dereverb_analysis.maybe_prepare_analysis_vocal, job, request, report)
     atomic_json(job / "separation-report.json", report)
     (Path(job) / "separation-checkpoints.json").unlink(missing_ok=True)
     print("人声、伴奏验证通过，采样数与原音频一致。", flush=True)
@@ -1382,6 +1425,13 @@ def _run(job, until):
         elif 'separation' in enabled and separator == 'roformer_onnx':
             from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
             require_onnx_ready()
+        elif 'separation' in enabled and separator == 'duality':
+            from vwa.preparation.roformer_onnx_component import duality_require_ready
+            duality_require_ready()
+        elif 'separation' in enabled and separator == 'duality_karaoke':
+            from vwa.preparation.roformer_onnx_component import duality_require_ready, require_ready as require_onnx_ready
+            duality_require_ready()
+            require_onnx_ready()
         for key in keys:
             if not config.get(key) or not Path(config[key]).exists():
                 raise FileNotFoundError(f"工具路径不存在：{config.get(key, key)}（可编辑 config.json 后重做任务）")
@@ -1528,7 +1578,7 @@ def main():
     parser.add_argument('--output-dir', help='Parent directory for a new task; defaults to the application jobs folder')
     parser.add_argument('--zh-lyric-mode', choices=('hanzi', 'pinyin'), default='hanzi')
     parser.add_argument('--yue-lyric-mode', choices=('hanzi', 'jyutping'), default='hanzi')
-    parser.add_argument("--voice-mode", choices=("single", "dual", "import", "roformer", "roformer_onnx"), default="dual")
+    parser.add_argument("--voice-mode", choices=("single", "dual", "import", "roformer", "roformer_onnx", "duality", "duality_karaoke"), default="dual")
     parser.add_argument('--roformer-device', choices=('auto', 'cpu', 'cuda', 'webgpu'), default='auto')
     parser.add_argument('--separation-flow', choices=('cascade','independent'), default='cascade')
     parser.add_argument('--calibration-profile', type=Path, help='可选的声库试音校准配置')

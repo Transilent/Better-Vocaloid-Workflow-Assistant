@@ -530,13 +530,19 @@ def inference_model_path(backend, value):
     candidate = backend / path
     if candidate.exists() or not (backend / 'backend-version.json').is_file():
         return candidate
+    # Unified model directory lookup (Wave 4 layout) with seamless legacy fallback
+    leaf = path.name if path.suffix else path.parts[-1]
+    for role in ('analysis', 'lyrics', 'separation', 'dereverb'):
+        unified = resolve_component_path(Path('dependencies/models') / role / leaf)
+        if unified.exists():
+            return unified
     adjacent = backend.parent / 'vocal2midi' / path
     return adjacent if adjacent.exists() else resolve_component_path(Path('dependencies/vocal2midi') / path)
 
 
-MIDI_SIGNATURE_SCHEMA_VERSION = 9  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
+MIDI_SIGNATURE_SCHEMA_VERSION = 10  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
 MIDI_WORKER_VERSION = 1  # Bump when midi_bridge / v2m_runtime / music_timing worker behavior changes.
-MIDI_PITCH_ADAPTER_VERSION = 4  # Keep aligned with pitch_accuracy.ALGORITHM_VERSION / vocal_analyzer.FORMAT_VERSION.
+MIDI_PITCH_ADAPTER_VERSION = 5  # Keep aligned with pitch_accuracy.ALGORITHM_VERSION / vocal_analyzer.FORMAT_VERSION.
 MIDI_TRANSCRIPTION_ADAPTER_VERSION = 13  # Keep aligned with transcription_quality.ALGORITHM_VERSION.
 MIDI_PARTITION_ADAPTER_VERSION = 3  # Keep aligned with vocal_partition.ALGORITHM_VERSION.
 
@@ -600,7 +606,23 @@ def inference_inputs(job, request, voice):
                        'lead_pitch': file_hash(peer) if peer.is_file() else None,
                        'partition_report': file_hash(partition) if partition.is_file() else None,
                        'adapter': MIDI_PARTITION_ADAPTER_VERSION}
-    return {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'audio': file_hash(Path(job) / 'audio' / (voice + '.wav')),
+    audio_path = Path(job) / 'audio' / (voice + '.wav')
+    audio_hash = file_hash(audio_path)
+    analysis_audio_hash = None
+    try:
+        sep_report = json.loads((Path(job) / 'separation-report.json').read_text(encoding='utf-8'))
+        derev = sep_report.get('analysis_dereverb') if isinstance(sep_report, dict) else None
+        if (isinstance(derev, dict) and derev.get('status') == 'applied'
+                and derev.get('voice') == voice and derev.get('source_sha256') == audio_hash):
+            dry_file = Path(job) / str(derev.get('output') or '')
+            if dry_file.is_file():
+                dry_hash = file_hash(dry_file)
+                if dry_hash == derev.get('output_sha256'):
+                    analysis_audio_hash = dry_hash
+    except (OSError, ValueError, TypeError):
+        pass
+    return {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'audio': audio_hash,
+            **({'analysis_audio': analysis_audio_hash} if analysis_audio_hash else {}),
             **({'cross_voice': cross_voice} if cross_voice else {}),
             'worker_code': {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'worker_version': MIDI_WORKER_VERSION},
             **({'pitch_adapter': MIDI_PITCH_ADAPTER_VERSION} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),

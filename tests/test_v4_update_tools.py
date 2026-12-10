@@ -95,7 +95,7 @@ class V4UpdateTests(unittest.TestCase):
         _jpn_sources, jpn, jpn_omitted = build_portable.package_selection('jpn')
         _core_sources, core, core_omitted = build_portable.package_selection('core')
         self.assertEqual(full_omitted, [])
-        self.assertEqual(len(jpn_omitted), 3)
+        self.assertEqual(len(jpn_omitted), 33)
         self.assertTrue(set(core) < set(jpn) < set(full))
         self.assertEqual({entry['file'] for entry in core_omitted}, set(full) - set(core))
         self.assertEqual(build_portable.portable_archive_name('core'), 'VWA-Windows-x64-Core.zip')

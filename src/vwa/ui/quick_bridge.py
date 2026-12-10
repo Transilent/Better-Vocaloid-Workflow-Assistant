@@ -106,6 +106,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     componentTaskPlanChanged = Signal()
     componentCardsChanged = Signal()
     componentRailChanged = Signal()
+    componentInspectionRequested = Signal()
     queryChanged = Signal()
     optionsChanged = Signal()
     componentSourceChanged = Signal()
@@ -160,6 +161,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._runtime_user_selected = False
         self._precision_user_selected = False
         self._catalog_has_disk_usage = False
+        self._bundle_state = {}
         self.selectionChanged.connect(self.componentSourceChanged)
         self._work = WorkerLane(self, 'vwa-preparation', journal=self.journal)
         self._component_work = WorkerLane(self, 'vwa-component-work', journal=self.journal)
@@ -335,6 +337,24 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                          'volume_path': volume.get('path', ''), 'free_space': free, 'reserve_space': required,
                          'low_space': type(free) is int and type(required) is int and free < required})
         return rows
+
+    @Property('QVariantList', notify=componentCardsChanged)
+    def componentBundles(self):
+        from vwa.app.component_bundles import project_bundles
+        return project_bundles(self.componentCards)
+
+    @Property('QVariantMap', notify=componentWorkChanged)
+    def activeBundleOperation(self):
+        state = self._bundle_state or {}
+        if not state.get('id'):
+            return {'active': False, 'id': '', 'title': '', 'step': 0, 'total': 0}
+        return {
+            'active': True,
+            'id': state['id'],
+            'title': tr(state['title']),
+            'step': int(state.get('step') or 0),
+            'total': int(state.get('total') or 0),
+        }
 
     @Property(QObject, constant=True)
     def componentRailModel(self):
@@ -1113,12 +1133,19 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         draft = data.fields
         plan = self.state.component_plan
         required = plan['components']
-        separator = next((key for key in required if key in ('builtin', 'roformer', 'roformer_onnx')), '')
-        lines = [tr('使用导入的分轨') if not separator else
-                 'BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')
-                 if separator == 'roformer_onnx' else
-                 'BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'CUDA')
-                 if separator == 'roformer' else tr('内置分离')]
+        separator = next((key for key in required if key in ('builtin', 'duality_kara2', 'roformer', 'roformer_onnx')), '')
+        if not separator:
+            lines = [tr('使用导入的分轨')]
+        elif separator == 'duality_kara2':
+            dev = {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')
+            prefix = tr('双段精修和声') if 'roformer_onnx' in required else 'Mel-Band RoFormer'
+            lines = [f'{prefix} · {dev}']
+        elif separator == 'roformer_onnx':
+            lines = ['BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')]
+        elif separator == 'roformer':
+            lines = ['BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'CUDA')]
+        else:
+            lines = [tr('内置分离')]
         if draft['target'] != 'separation':
             lines.append('Vocal2Midi 2.0')
             if draft['recognize_lyrics']:
@@ -1317,10 +1344,47 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     @Property('QVariantMap', notify=componentTaskPlanChanged)
     def preparationEngine(self):
         engine = self.state.draft.separator_model
-        key = 'builtin' if engine == 'dual' else engine
-        row = next((row for row in self.state.rows if row['id'] == key), {})
-        return {'id': key, 'installable': bool(row.get('can_install') and row.get('status') != 'ready'),
-                'bytes': int(row.get('download_bytes') or 0)}
+        by_id = {row['id']: row for row in self.state.rows}
+        bundle_id = ''
+        if engine == 'dual':
+            key = 'builtin'
+        elif engine == 'duality':
+            key = 'duality_kara2'
+            duality_ready = by_id.get('duality_kara2', {}).get('status') == 'ready'
+            foxjoy_ready = by_id.get('dereverb_foxjoy', {}).get('status') == 'ready'
+            if not duality_ready and not foxjoy_ready and self.state.draft.fields.get('analysis_dereverb', True):
+                bundle_id = 'hq_separation'
+        elif engine == 'duality_karaoke':
+            duality_ready = by_id.get('duality_kara2', {}).get('status') == 'ready'
+            onnx_ready = by_id.get('roformer_onnx', {}).get('status') == 'ready'
+            if not duality_ready and not onnx_ready:
+                bundle_id = 'harmony_refine'
+                key = 'duality_kara2'
+            else:
+                key = 'roformer_onnx' if duality_ready else 'duality_kara2'
+        else:
+            key = engine
+        row = by_id.get(key, {})
+        installable = bool(row.get('can_install') and row.get('status') != 'ready')
+        dl_bytes = int(row.get('download_bytes') or 0)
+        if bundle_id:
+            from vwa.app.component_bundles import project_bundles
+            b = next((x for x in project_bundles(self.state.rows) if x['id'] == bundle_id), None)
+            if b and b['can_install']:
+                installable = True
+                dl_bytes = int(b['download_bytes'] or 0)
+        return {'id': key, 'bundle_id': bundle_id, 'installable': installable, 'bytes': dl_bytes}
+
+    @Property('QVariantMap', notify=componentTaskPlanChanged)
+    def preparationDereverb(self):
+        row = next((row for row in self.state.rows if row['id'] == 'dereverb_foxjoy'), {})
+        status = row.get('status') or ''
+        return {
+            'known': bool(row),
+            'installed': status == 'ready',
+            'installable': bool(row.get('can_install') and status != 'ready'),
+            'bytes': int(row.get('download_bytes') or 0),
+        }
 
 
     @Slot(result=bool)

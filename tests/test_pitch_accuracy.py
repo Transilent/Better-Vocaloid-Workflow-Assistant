@@ -426,7 +426,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as fo
         track_list=[SingingTrack(title='Lead',note_list=[Note(start_pos=960,length=960,key_number=60,lyric='你'),
                                                      Note(start_pos=2880,length=960,key_number=72,lyric='好')])])
     report=absolute_curve(score.track_list[0],score,restored)
-    assert report['algorithm']=='absolute-f0-v2'
+    assert report['algorithm']=='absolute-f0-v3'
     assert report['points']==175 and report['runs']==3
     assert report['intonation_stabilization']['enabled']
     assert np.array_equal(f0,raw_f0,equal_nan=True)
@@ -492,4 +492,83 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as fo
     cache.write_bytes(b'broken')
     try:load_pitch(cache);raise AssertionError('Broken pitch cache accepted')
     except (OSError,ValueError):pass
+
+    # Wave 1: SwiftF0 runner + schema v2 rich pitch.npz + dual-model gating + phrase bridging
+    from vwa.analysis import swift_f0_runner
+    from vwa.analysis.pitch_accuracy import soften_svp_pitch_delta
+    assert swift_f0_runner.available(), 'Bundled SwiftF0 ONNX weights missing'
+    t_sw = np.arange(16000, dtype=np.float32) / 16000.0
+    vocal_440 = (
+        0.25 * np.sin(2.0 * np.pi * 440.0 * t_sw)
+        + 0.18 * np.sin(2.0 * np.pi * 880.0 * t_sw)
+        + 0.10 * np.sin(2.0 * np.pi * 1320.0 * t_sw)
+    ).astype(np.float32)
+    grid_sw = np.arange(100, dtype=np.float64) * 0.01
+    sw_midi, sw_conf = swift_f0_runner.detect_on_grid(vocal_440, 16000, grid_sw)
+    assert sw_midi.shape == (100,) and sw_conf.shape == (100,)
+    assert float(np.median(sw_conf[15:85])) > 0.85
+    assert abs(float(np.median(sw_midi[15:85])) - 69.0) < 0.15
+    # Digital silence must get 0.0 confidence (SILENCE_PEAK guard)
+    _, sw_sil_conf = swift_f0_runner.detect_on_grid(np.zeros(16000, dtype=np.float32), 16000, grid_sw)
+    assert float(np.max(sw_sil_conf)) == 0.0
+
+    # Schema v2 rich pitch.npz round-trip + dual-model consonant overhang cut + phrase cosine bridge
+    rich_n = 300
+    rich_f0 = np.full(rich_n, 60.0, dtype=np.float32)
+    rich_f0[80:95] = 52.0   # RMVPE GRU overhang into unvoiced fricative
+    rich_f0[105:190] = 64.0
+    rich_mask = np.zeros(rich_n, dtype=bool)
+    rich_mask[10:95] = True
+    rich_mask[105:190] = True
+    rich_ref = RmvpeResult(.01, rich_f0, rich_mask)
+    rich_ref.rmvpe_salience = np.where(rich_mask, 0.85, 0.01).astype(np.float32)
+    rich_ref.rmvpe_salience[80:95] = 0.25
+    rich_ref.rmvpe_second_midi = np.full(rich_n, np.nan, dtype=np.float32)
+    rich_ref.rmvpe_second_salience = np.zeros(rich_n, dtype=np.float32)
+    rich_ref.swift_midi = np.where(rich_mask, rich_f0, 60.0).astype(np.float32)
+    rich_ref.swift_confidence = np.where(rich_mask, 0.95, 0.05).astype(np.float32)
+    rich_ref.swift_confidence[80:95] = 0.10  # SwiftF0 drops on fricative overhang!
+    rich_ref.rms_db = np.where(rich_mask, -18.0, -70.0).astype(np.float32)
+    rich_ref.rms_db[80:95] = -32.0
+    rich_path = folder / 'rich.pitch.npz'
+    save_pitch(rich_path, rich_ref)
+    loaded_rich = load_pitch(rich_path)
+    assert loaded_rich.schema == 2
+    assert np.allclose(loaded_rich.swift_confidence, rich_ref.swift_confidence)
+    phrase_score = Project(
+        song_tempo_list=[SongTempo(position=0, bpm=120)],
+        time_signature_list=[TimeSignature(bar_index=0, numerator=4, denominator=4)],
+        track_list=[SingingTrack(title='Lead', note_list=[
+            Note(start_pos=96, length=912, key_number=60, lyric='可'),
+            Note(start_pos=1008, length=912, key_number=64, lyric='怜'),
+        ])],
+    )
+    sv2_rep = absolute_curve(phrase_score.track_list[0], phrase_score, loaded_rich,
+                             stabilize_intonation=False, target_mode='absolute_controls')
+    assert sv2_rep['target_mode'] == 'absolute_controls'
+    assert sv2_rep['rich_f0_cleaning']['dual_model_gate'] is True
+    # Consonant overhang 0.80..0.95s was cut and bridged cleanly into a single phrase segment!
+    assert sv2_rep['segments'] == 1 and sv2_rep['bridged_gaps'] == 1
+    sv2_pts = [p.y for p in phrase_score.track_list[0].edited_params.pitch.points.root if p.y != -100]
+    assert min(sv2_pts) >= 5950 and max(sv2_pts) <= 6450, (min(sv2_pts), max(sv2_pts))
+
+    # v135 pitchDelta cliff softener
+    Q = 705600000
+    cliff_doc = {
+        'time': {'tempo': [{'position': 0, 'bpm': 120}]},
+        'tracks': [{
+            'mainRef': {'isInstrumental': False},
+            'mainGroup': {
+                'notes': [{'onset': Q, 'duration': Q, 'pitch': 60, 'lyrics': 'a'}],
+                'parameters': {'pitchDelta': {'mode': 'linear', 'points': [
+                    0, 0.0, Q - 1000, 0.0, Q, 150.0, Q + Q // 2, 150.0, Q + Q // 2 + 1000, 0.0, 3 * Q, 0.0,
+                ]}},
+            },
+        }],
+    }
+    soft_stats = soften_svp_pitch_delta(cliff_doc)
+    assert soft_stats['fades_added'] >= 2
+    soft_pts = np.asarray(cliff_doc['tracks'][0]['mainGroup']['parameters']['pitchDelta']['points']).reshape(-1, 2)
+    assert np.all(np.diff(soft_pts[:, 0]) > 0)
+    assert len(soft_pts) > 6
 print('PASS: absolute-f0 cache, rest/voicing breaks and real SVP conversion without simulated-pitch artifacts')

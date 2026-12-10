@@ -1,8 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
+import QtQuick.Window
 import VwaTheme
 import "core"
+import "core/liquidGlassSpring.js" as LiquidSpring
 
 ApplicationWindow {
     id: window
@@ -315,46 +318,93 @@ ApplicationWindow {
         onActivated: window.showShortcutSheet(true)
     }
 
-    // Restrained top-edge atmospheric light field behind frosted glass chrome (Studio A + Glass B)
+    // Restrained dual-glow radial atmospheric light field behind frosted & liquid glass chrome
     Item {
         id: ambientBackdrop
         anchors.fill: parent
         visible: theme.glassEnabled
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: Math.min(parent.height, 360)
-            gradient: Gradient {
-                GradientStop {
-                    position: 0.0
-                    color: theme.dark
-                        ? Qt.rgba(0.42, 0.32, 0.88, theme.richGlass ? 0.14 : 0.085)
-                        : Qt.rgba(0.42, 0.34, 0.88, theme.richGlass ? 0.095 : 0.055)
+        Shape {
+            anchors.fill: parent
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.22
+                    centerY: ambientBackdrop.height * 0.04
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(480, ambientBackdrop.width * 0.58)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.47, 0.34, 0.94, theme.richGlass ? 0.30 : 0.19)
+                            : Qt.rgba(0.46, 0.36, 0.94, theme.richGlass ? 0.21 : 0.125)
+                    }
+                    GradientStop {
+                        position: 0.50
+                        color: theme.dark
+                            ? Qt.rgba(0.33, 0.26, 0.76, theme.richGlass ? 0.11 : 0.06)
+                            : Qt.rgba(0.38, 0.32, 0.86, theme.richGlass ? 0.075 : 0.04)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
                 }
-                GradientStop {
-                    position: 0.45
-                    color: theme.dark
-                        ? Qt.rgba(0.24, 0.40, 0.78, theme.richGlass ? 0.045 : 0.025)
-                        : Qt.rgba(0.28, 0.48, 0.88, theme.richGlass ? 0.035 : 0.018)
-                }
-                GradientStop { position: 1.0; color: "transparent" }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
             }
-        }
-        Rectangle {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            width: Math.round(parent.width * 0.55)
-            height: 44
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop {
-                    position: 1.0
-                    color: theme.dark
-                        ? Qt.rgba(0.24, 0.52, 0.90, theme.richGlass ? 0.14 : 0.08)
-                        : Qt.rgba(0.26, 0.56, 0.92, theme.richGlass ? 0.09 : 0.05)
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.84
+                    centerY: ambientBackdrop.height * 0.08
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(420, ambientBackdrop.width * 0.50)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.20, 0.58, 0.94, theme.richGlass ? 0.26 : 0.16)
+                            : Qt.rgba(0.22, 0.60, 0.96, theme.richGlass ? 0.175 : 0.105)
+                    }
+                    GradientStop {
+                        position: 0.54
+                        color: theme.dark
+                            ? Qt.rgba(0.18, 0.44, 0.82, theme.richGlass ? 0.085 : 0.045)
+                            : Qt.rgba(0.22, 0.52, 0.90, theme.richGlass ? 0.06 : 0.032)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
                 }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
+            }
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.62
+                    centerY: ambientBackdrop.height * 0.96
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(380, ambientBackdrop.width * 0.44)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.42, 0.30, 0.88, theme.richGlass ? 0.17 : 0.085)
+                            : Qt.rgba(0.46, 0.36, 0.92, theme.richGlass ? 0.115 : 0.055)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
             }
         }
     }
@@ -365,7 +415,7 @@ ApplicationWindow {
         source: theme.richGlass ? String(window.assets) + "moonlight-background.png" : ""
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        opacity: theme.dark ? .04 : .02
+        opacity: theme.dark ? .10 : .055
     }
 
     Rectangle {
@@ -410,21 +460,31 @@ ApplicationWindow {
                 id: pipelineCapsule
                 objectName: "shellPipelineCapsule"
                 Layout.alignment: Qt.AlignVCenter
-                implicitWidth: pipelineRow.implicitWidth + 10
+                implicitWidth: pipelineRow.implicitWidth + 14
                 implicitHeight: 32
-                radius: 10
+                radius: Math.round(implicitHeight / 2)
                 color: theme.glassPill
                 border.width: 1
-                border.color: theme.glassBorderSubtle
+                border.color: theme.glassBorder
+                Rectangle {
+                    visible: theme.glassEnabled
+                    z: -1
+                    anchors.fill: parent
+                    anchors.topMargin: 1
+                    anchors.bottomMargin: -2
+                    radius: parent.radius + 1
+                    color: theme.glassShadowSoft
+                }
                 Rectangle {
                     visible: theme.glassEnabled
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
                     anchors.topMargin: 1
                     height: 1
+                    opacity: 0.85
                     color: theme.glassSpecular
                 }
                 RowLayout {
@@ -607,7 +667,7 @@ ApplicationWindow {
                 }
             }
         }
-        UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens }
+        UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens; opacity: theme.glassEnabled ? 0.55 : 1.0 }
     }
 
     // Frosted glass Stage Quick Peek Popover anchored under pipeline nodes
@@ -1162,15 +1222,117 @@ ApplicationWindow {
             }
         }
 
-        UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true }
+        UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true; opacity: theme.glassEnabled ? 0.65 : 1.0 }
 
-        ColumnLayout {
+        // Vertical Liquid Glass sliding navigation capsule state (declarative rest lock, zero idle GPU)
+        property Item activeNavItem: null
+        property real navTargetX: 0
+        property real navTargetY: 0
+        property real navTargetW: 0
+        property real navTargetH: 38
+        property var _navMotion: LiquidSpring.createPillMotion(0)
+        property bool _navInitialized: false
+        property bool navMotionActive: false
+        property real _animNavY: 0
+        readonly property real navPillY: navMotionActive ? _animNavY : navTargetY
+        property real navPillPress: 0.0
+        property real navPillScaleX: 1.0
+        property real navPillScaleY: 1.0
+        readonly property bool navLiquidActive: Boolean(
+            theme.backdropBlurEnabled
+            && activeNavItem !== null
+            && navTargetW > 12
+            && navTargetH > 12
+            && sidebar.width > 20
+            && sidebar.height > 100
+        )
+
+        function syncNavTarget(animate) {
+            if (!activeNavItem || !sidebarNavContent)
+                return
+            const pt = activeNavItem.mapToItem(sidebarNavContent, 0, 0)
+            if (!isFinite(pt.x) || !isFinite(pt.y) || activeNavItem.width <= 0 || activeNavItem.height <= 0)
+                return
+            const prevY = navTargetY
+            navTargetX = pt.x
+            navTargetY = pt.y
+            navTargetW = activeNavItem.width
+            navTargetH = activeNavItem.height
+            if (!animate || !navLiquidActive || !_navInitialized || Math.abs(prevY - pt.y) < 0.5) {
+                LiquidSpring.snapPillMotion(_navMotion, pt.y)
+                _animNavY = pt.y
+                navPillPress = 0.0
+                navPillScaleX = 1.0
+                navPillScaleY = 1.0
+                navMotionActive = false
+                _navInitialized = true
+                scheduleNavGlassSnapshot()
+            } else {
+                if (!navMotionActive) {
+                    _navMotion.x.value = prevY
+                    _navMotion.lastX = prevY
+                    _animNavY = prevY
+                }
+                navMotionActive = true
+            }
+        }
+
+        function scheduleNavGlassSnapshot() {
+            if (sidebarNavGlassLoader.item && typeof sidebarNavGlassLoader.item.refreshSnapshot === "function") {
+                sidebarNavGlassLoader.item.refreshSnapshot()
+            }
+        }
+
+        onWidthChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+        onHeightChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+        onNavLiquidActiveChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+
+        Connections {
+            target: theme
+            ignoreUnknownSignals: true
+            function onDarkChanged() { sidebar.scheduleNavGlassSnapshot() }
+            function onMaterialModeChanged() { sidebar.scheduleNavGlassSnapshot() }
+            function onScaleChanged() { Qt.callLater(function() { sidebar.syncNavTarget(false) }) }
+        }
+
+        FrameAnimation {
+            id: sidebarNavSpring
+            running: sidebar.navLiquidActive && sidebar.navMotionActive
+            onTriggered: {
+                const pressed = Boolean(sidebar.activeNavItem && sidebar.activeNavItem.down)
+                const step = LiquidSpring.stepPillMotion(
+                    sidebar._navMotion,
+                    frameTime,
+                    sidebar.navTargetY,
+                    pressed,
+                    sidebar.navTargetY,
+                    false,
+                    1.06,
+                    1.04
+                )
+                sidebar._animNavY = step.x
+                sidebar.navPillPress = step.press
+                // Swap axes: vertical slide stretches Y and subtly narrows X.
+                sidebar.navPillScaleX = step.scaleY
+                sidebar.navPillScaleY = step.scaleX
+                if (step.settled) {
+                    sidebar.navMotionActive = false
+                    sidebar.scheduleNavGlassSnapshot()
+                }
+            }
+        }
+
+        Item {
+            id: sidebarNavContent
             anchors.fill: parent
-            anchors.leftMargin: window.compact ? 6 : 12
-            anchors.rightMargin: window.compact ? 6 : 12
-            anchors.topMargin: 15
-            anchors.bottomMargin: 12
-            spacing: window.compact ? 5 : 8
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: window.compact ? 6 : 12
+                anchors.rightMargin: window.compact ? 6 : 12
+                anchors.topMargin: 15
+                anchors.bottomMargin: 12
+                spacing: window.compact ? 5 : 8
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1234,14 +1396,14 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 implicitHeight: window.compact ? 68 : 34
-                radius: 10
+                radius: window.compact ? 12 : 17
                 color: theme.glassPill
                 border.width: 1
                 border.color: theme.glassBorderSubtle
                 Rectangle {
                     visible: theme.glassEnabled
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    anchors.leftMargin: 8; anchors.rightMargin: 8; anchors.topMargin: 1
+                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
                     height: 1; color: theme.glassSpecular
                 }
                 RowLayout {
@@ -1321,6 +1483,83 @@ ApplicationWindow {
                     }
                 }
             }
+            }
+        }
+
+        // Real-time Liquid Glass lens overlay for active sidebar navigation item (sibling of sidebarNavContent)
+        Loader {
+            id: sidebarNavGlassLoader
+            objectName: "sidebarNavLiquidGlassLoader"
+            active: sidebar.navLiquidActive
+            anchors.fill: parent
+            z: 5
+            sourceComponent: Item {
+                id: navGlassOverlay
+                anchors.fill: parent
+                readonly property real dpr: (Screen.devicePixelRatio > 0 && isFinite(Screen.devicePixelRatio))
+                    ? Math.max(1.0, Screen.devicePixelRatio) : 1.0
+
+                function refreshSnapshot() {
+                    if (navGlassSource.visible) {
+                        Qt.callLater(function() {
+                            if (navGlassSource)
+                                navGlassSource.scheduleUpdate()
+                        })
+                    }
+                }
+
+                Component.onCompleted: refreshSnapshot()
+
+                ShaderEffectSource {
+                    id: navGlassSource
+                    objectName: "sidebarNavLiquidGlassSource"
+                    sourceItem: sidebarNavContent
+                    textureSize: Qt.size(
+                        Math.max(1, Math.ceil(sidebar.width * navGlassOverlay.dpr)),
+                        Math.max(1, Math.ceil(sidebar.height * navGlassOverlay.dpr))
+                    )
+                    hideSource: false
+                    smooth: true
+                    mipmap: false
+                    live: sidebar.navLiquidActive && sidebar.navMotionActive
+                }
+
+                ShaderEffect {
+                    id: navGlassPill
+                    objectName: "sidebarNavLiquidGlassShader"
+                    anchors.fill: parent
+                    blending: true
+                    fragmentShader: Qt.resolvedUrl("core/liquid_glass_pill.frag.qsb")
+
+                    readonly property var source: navGlassSource
+                    readonly property size uSize: Qt.size(width, height)
+                    readonly property point uPillCenter: Qt.point(
+                        sidebar.navTargetX + sidebar.navTargetW * 0.5,
+                        sidebar.navPillY + sidebar.navTargetH * 0.5
+                    )
+                    readonly property size uPillHalf: Qt.size(
+                        Math.max(8.0, sidebar.navTargetW * 0.5),
+                        Math.max(8.0, sidebar.navTargetH * 0.5)
+                    )
+                    readonly property point uPillScale: Qt.point(sidebar.navPillScaleX, sidebar.navPillScaleY)
+                    readonly property real uRadius: window.compact ? 11.0 : 12.0
+                    readonly property real uPress: Math.max(sidebar.navPillPress, sidebar.navMotionActive ? 0.35 : 0.0)
+                    readonly property real uLensH: theme.glassLensHeight * 0.9
+                    readonly property real uLensA: theme.glassLensAmplitude * 0.85
+                    readonly property real uChroma: theme.glassChromaStrength * 0.8
+                    readonly property real uHighlightAlpha: theme.glassRimStrength * (theme.dark ? 0.92 : 0.88)
+                    readonly property real uDark: theme.dark ? 1.0 : 0.0
+                    readonly property point uLight: theme.glassLightDir
+                    readonly property color uTint: theme.dark
+                        ? Qt.rgba(0.46, 0.40, 0.82, theme.richGlass ? 0.30 : 0.24)
+                        : Qt.rgba(1.0, 1.0, 1.0, theme.richGlass ? 0.72 : 0.80)
+                    readonly property color uAccentTint: Qt.rgba(
+                        theme.accent.r, theme.accent.g, theme.accent.b,
+                        theme.dark ? 0.28 : 0.22
+                    )
+                    readonly property color uBackdrop: theme.sidebar
+                }
+            }
         }
     }
 
@@ -1354,6 +1593,7 @@ ApplicationWindow {
                 theme: window.tokens
                 quiet: true
                 borderlessSelected: true
+                liquidSelected: theme.backdropBlurEnabled
                 leftAligned: !window.compact
                 navIndicator: true
                 stackedIcon: window.compact
@@ -1365,6 +1605,24 @@ ApplicationWindow {
                 helpText: window.withKey(Accessible.name, ({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[modelData.route]
                                         || "nav_" + modelData.route)
                 selected: window.sameSection(window.workPage, modelData.route)
+                onSelectedChanged: {
+                    if (selected) {
+                        sidebar.activeNavItem = nav
+                        Qt.callLater(function() { sidebar.syncNavTarget(true) })
+                    }
+                }
+                onYChanged: {
+                    if (selected) Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                }
+                onDownChanged: {
+                    if (selected && sidebar.navLiquidActive) sidebar.navMotionActive = true
+                }
+                Component.onCompleted: {
+                    if (selected) {
+                        sidebar.activeNavItem = nav
+                        Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                    }
+                }
                 Layout.fillWidth: true
                 Layout.preferredHeight: 38
                 font.pixelSize: 14
@@ -2061,7 +2319,7 @@ ApplicationWindow {
         theme: window.tokens; controller: window.controller
         z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
-    UiToastStack { theme: window.tokens; controller: window.controller }
+    UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBody }
 
     Loader {
         id: diagnosticsLoader

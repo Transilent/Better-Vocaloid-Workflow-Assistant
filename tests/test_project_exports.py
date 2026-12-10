@@ -530,4 +530,29 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
                 assert 'points' not in ch_row
     assert (job / 'exports/receipts.json').stat().st_size < 256 * 1024
 
+    # Wave 2: Target-aware SVP export — sv1_compat (v135 default) vs sv2_native (v182 pitchControls)
+    sv1_doc = project_data(job / 'exports/voices.svp')
+    assert sv1_doc['version'] == 135
+    assert sv1_doc['tracks'][0]['mainGroup']['parameters']['pitchDelta']['points']
+    assert not sv1_doc['tracks'][0]['mainGroup'].get('pitchControls')
+    sv2_request = {**request, 'project_formats': ['svp', 'ustx'], 'svp_version': 'sv2_native', 'include_instrumental': False}
+    assert not outputs_intact(job, sv2_request)
+    sv2_result = export_job(job, sv2_request)
+    assert outputs_intact(job, sv2_request)
+    sv2_doc = project_data(job / 'exports/voices.svp')
+    assert sv2_doc['version'] == 182
+    assert sv2_doc['tracks'][0]['mainGroup'].get('pitchControls'), 'SV2 native export missing pitchControls'
+    # Full reference channels (loudness/tension/breathiness/voicing) still apply cleanly alongside pitchControls!
+    sv2_params = sv2_doc['tracks'][0]['mainGroup']['parameters']
+    assert all(sv2_params.get(ch, {}).get('points') for ch in ('loudness', 'tension', 'breathiness', 'voicing'))
+    # Rebuilding pitch on SV2 native SVP preserves pitchControls instead of overwriting pitchDelta
+    sv2_source = read_source(job / 'exports/voices.svp')
+    sv2_handoff = tuning_workflow.prepared_reference_handoff(job, job / 'exports/voices.svp', [0])
+    sv2_rebuilt = tuning_workflow.reference_snapshot(
+        sv2_source,
+        {**options, 'reference_sources': list(sv2_handoff['sources'].values()), 'stabilize_pitch_intonation': False},
+        sv2_handoff,
+    )
+    assert sv2_rebuilt.data['tracks'][0]['mainGroup'].get('pitchControls')
+
 print('PASS: native formats, audio, parameter retention, clean scores, prepared reference and tuning cache reuse')

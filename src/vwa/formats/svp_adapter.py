@@ -162,7 +162,7 @@ class Layout:
         if groups and not self.sv2:
             issue('track.linked_groups', 'SV1 的素材库音符组可以浏览，暂不写回。')
         row.native_refs = bool(groups)
-        if main_id and main_id != inline_id and (self.sv2 or main_id in self._definitions):
+        if main_id and main_id != inline_id and (main_id in self._definitions or (self.sv2 and not _obj(inline).get('notes'))):
             if not _obj(inline).get('notes'):
                 if not self.sv2:
                     issue('track.linked_groups', 'SV1 的素材库音符组可以浏览，暂不写回。')

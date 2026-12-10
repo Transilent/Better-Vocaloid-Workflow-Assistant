@@ -13,7 +13,8 @@
     ],
     "qml_extensions": [
       ".qml",
-      ".js"
+      ".js",
+      ".qsb"
     ],
     "qml_exact_names": [
       "qmldir"
@@ -82,6 +83,9 @@
     "components/roformer.json",
     "components/runtime-features.json",
     "components/signalsmith-stretch-LICENSE.txt",
+    "components/swift-f0/LICENSE",
+    "components/swift-f0/model.onnx",
+    "components/swift-f0/swift-f0.json",
     "components/world-LICENSE.txt",
     "dependencies/manifest.json",
     "docs/AgentMCP.zh-CN.md",

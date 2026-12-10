@@ -226,10 +226,18 @@ def test_recommendation_cards_language_matching():
     kashi_ready = {'id': 'kashi_g2p', 'title': '日语读音', 'status': 'ready'}
 
     draft_zh = PreparationDraft().edit('language', 'zh')
-    # 1. When BS-RoFormer is NOT installed: all 3 tiers temporarily default to Karaoke 2 + recommend install banner
+    missing_duality = {'id': 'duality_kara2', 'title': 'Mel-Band RoFormer 三轨', 'status': 'missing',
+                       'can_install': True, 'download_bytes': 268_000_000, 'required_bytes': 600_000_000}
+    missing_foxjoy = {'id': 'dereverb_foxjoy', 'title': '去混响分析（FoxJoy）', 'status': 'missing',
+                      'can_install': True, 'download_bytes': 67_000_000, 'required_bytes': 180_000_000}
+    installed_duality = {'id': 'duality_kara2', 'title': 'Mel-Band RoFormer 三轨', 'status': 'ready', 'health': {}}
+    installed_onnx = {'id': 'roformer_onnx', 'title': 'BS-RoFormer ONNX', 'status': 'ready',
+                      'health': {'installed_precisions': ['fp16_10s']}}
+
+    # 1. When high-quality separators are NOT installed: all 3 tiers default to built-in Karaoke 2 + recommend hq_separation bundle
     with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
          mock.patch.object(rec.component_operations, 'preparation_catalog',
-                           return_value=base_ready + [zh_missing, missing_cuda]):
+                           return_value=base_ready + [zh_missing, missing_duality, missing_foxjoy]):
         _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh, 'zh', 'auto', lambda: False)
         assert active_lang == 'zh'
         assert set(cards.keys()) == {'speed', 'balanced', 'quality'}
@@ -237,28 +245,39 @@ def test_recommendation_cards_language_matching():
             assert cards[key]['separator'] == 'builtin'
             assert cards[key]['changes']['separator_model'] == 'dual'
             assert cards[key]['changes']['midi_steps'] == expected_steps
+            assert cards[key]['changes']['analysis_dereverb'] is (key != 'speed')
             assert cards[key]['can_apply'] is True
             assert cards[key]['bs_installed'] is False
-            assert cards[key]['bs_banner']['component'] == 'roformer'
+            assert cards[key]['bs_banner']['component'] == 'duality_kara2'
+            assert cards[key]['bs_banner']['bundle_id'] == 'hq_separation'
         assert cards['speed']['missing_lyric_ids'] == ['chinese']
         assert cards['balanced']['missing_install_id'] == 'chinese'
 
-    # 2. When BS-RoFormer IS installed (even with only 4 GiB free RAM!): ALL 3 tiers default to BS-RoFormer
+    # 2. When Duality + RoFormer ONNX ARE installed: speed/balanced use duality, quality upgrades to duality_karaoke
     with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
          mock.patch.object(rec.component_operations, 'preparation_catalog',
-                           return_value=base_ready + [zh_ready, ja_missing, kashi_ready, installed_cuda]):
+                           return_value=base_ready + [zh_ready, ja_missing, kashi_ready, installed_duality, installed_onnx]):
         _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh.edit('language', 'ja'), '', 'auto', lambda: False)
         assert active_lang == 'ja'
-        for key, expected_steps in (('speed', 8), ('balanced', 16), ('quality', 32)):
-            assert cards[key]['separator'] == 'roformer'
-            assert cards[key]['changes']['separator_model'] == 'roformer'
-            assert cards[key]['changes']['roformer_device'] == 'cuda'
+        for key, expected_steps, expected_sep in (('speed', 8, 'duality'), ('balanced', 16, 'duality'), ('quality', 32, 'duality_karaoke')):
+            assert cards[key]['separator'] == expected_sep
+            assert cards[key]['changes']['separator_model'] == expected_sep
             assert cards[key]['changes']['midi_steps'] == expected_steps
             assert cards[key]['bs_installed'] is True
             assert cards[key]['bs_banner'] == {}
         assert cards['balanced']['missing_lyric_ids'] == ['romaji_asr']
         assert cards['balanced']['missing_install_id'] == 'romaji_asr'
         assert cards['speed']['changes']['language'] == 'ja'
+
+    # 3. Legacy PyTorch BS-RoFormer already installed still works seamlessly without forcing re-download
+    with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
+         mock.patch.object(rec.component_operations, 'preparation_catalog',
+                           return_value=base_ready + [zh_ready, installed_cuda]):
+        _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh, 'zh', 'auto', lambda: False)
+        for key in ('speed', 'balanced', 'quality'):
+            assert cards[key]['separator'] == 'roformer'
+            assert cards[key]['changes']['roformer_device'] == 'cuda'
+            assert cards[key]['bs_installed'] is True
 
 
 if __name__ == '__main__':

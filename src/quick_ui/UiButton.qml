@@ -12,6 +12,7 @@ Button {
     property bool destructive: false
     property bool quiet: false
     property bool borderlessSelected: false
+    property bool liquidSelected: false
     property bool leftAligned: false
     property int disclosure: -1   // -1: ordinary action; 0/1: collapsed/expanded.
     // Only familiar operations use a standalone pictogram. text still names
@@ -62,6 +63,7 @@ Button {
                 : control.hovered ? (control.theme.warningHover || Qt.lighter(control.theme.warning, 1.08))
                 : (control.theme.warningFill || control.theme.warning))
             : control.primary ? (control.down ? control.theme.accentPressed : control.hovered ? (control.theme.accentHover || control.theme.accent) : control.theme.accent)
+            : control.selected && control.liquidSelected ? "transparent"
             : control.selected && control.selectedTint.a > 0 ? Qt.rgba(control.selectedTint.r, control.selectedTint.g, control.selectedTint.b, .22)
             : control.selected ? (isGlassSurface && control.theme.glassSelected !== undefined ? control.theme.glassSelected : control.theme.selected)
             : control.down ? (isGlassSurface && control.theme.glassControlPressed !== undefined ? control.theme.glassControlPressed : control.theme.pressed)
@@ -72,6 +74,7 @@ Button {
         border.width: control.visualFocus ? 2
             : control.warning && control.enabled ? (control.selected ? 2 : 1)
             : control.primary || control.destructive ? (isGlassSurface ? 1 : 0)
+            : (control.selected && control.liquidSelected) ? 0
             : (control.selected && !control.borderlessSelected) || (!control.quiet && !control.selected) ? 1
             : (control.selected && control.borderlessSelected && isGlassSurface ? 1 : 0)
         border.color: control.visualFocus ? control.theme.accent
@@ -107,7 +110,7 @@ Button {
         }
         // Subtle vertical optical glass sheen
         Rectangle {
-            visible: control.enabled && !control.down && btnBg.isGlassSurface && (control.primary || control.warning || !control.quiet || control.selected || control.hovered)
+            visible: control.enabled && !control.down && btnBg.isGlassSurface && !(control.selected && control.liquidSelected) && (control.primary || control.warning || !control.quiet || control.selected || control.hovered)
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
@@ -136,7 +139,7 @@ Button {
         }
         // Crisp 1px top specular highlight
         Rectangle {
-            visible: control.enabled && !control.down && (control.primary || control.warning || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
+            visible: control.enabled && !control.down && !(control.selected && control.liquidSelected) && (control.primary || control.warning || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top

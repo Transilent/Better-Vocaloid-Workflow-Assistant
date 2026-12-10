@@ -170,6 +170,18 @@
       "source": "components/signalsmith-stretch-LICENSE.txt"
     },
     {
+      "file": "components/swift-f0/LICENSE",
+      "source": "components/swift-f0/LICENSE"
+    },
+    {
+      "file": "components/swift-f0/model.onnx",
+      "source": "components/swift-f0/model.onnx"
+    },
+    {
+      "file": "components/swift-f0/swift-f0.json",
+      "source": "components/swift-f0/swift-f0.json"
+    },
+    {
       "file": "components/world-LICENSE.txt",
       "source": "components/world-LICENSE.txt"
     },
@@ -610,6 +622,18 @@
       "source": "src/quick_ui/core/VwaFileDialog.qml"
     },
     {
+      "file": "src/quick_ui/core/liquidGlassSpring.js",
+      "source": "src/quick_ui/core/liquidGlassSpring.js"
+    },
+    {
+      "file": "src/quick_ui/core/liquid_glass_bevel.frag.qsb",
+      "source": "src/quick_ui/core/liquid_glass_bevel.frag.qsb"
+    },
+    {
+      "file": "src/quick_ui/core/liquid_glass_pill.frag.qsb",
+      "source": "src/quick_ui/core/liquid_glass_pill.frag.qsb"
+    },
+    {
       "file": "src/vwa/__init__.py",
       "source": "src/vwa/__init__.py"
     },
@@ -628,6 +652,10 @@
     {
       "file": "src/vwa/analysis/pitch_accuracy.py",
       "source": "src/vwa/analysis/pitch_accuracy.py"
+    },
+    {
+      "file": "src/vwa/analysis/swift_f0_runner.py",
+      "source": "src/vwa/analysis/swift_f0_runner.py"
     },
     {
       "file": "src/vwa/analysis/tempo_estimator.py",
@@ -652,6 +680,10 @@
     {
       "file": "src/vwa/app/common.py",
       "source": "src/vwa/app/common.py"
+    },
+    {
+      "file": "src/vwa/app/component_bundles.py",
+      "source": "src/vwa/app/component_bundles.py"
     },
     {
       "file": "src/vwa/app/component_catalog.py",
@@ -1102,6 +1134,10 @@
       "source": "src/vwa/preparation/check_dependencies.py"
     },
     {
+      "file": "src/vwa/preparation/dereverb_analysis.py",
+      "source": "src/vwa/preparation/dereverb_analysis.py"
+    },
+    {
       "file": "src/vwa/preparation/download_sources.py",
       "source": "src/vwa/preparation/download_sources.py"
     },
@@ -1112,6 +1148,10 @@
     {
       "file": "src/vwa/preparation/mdx.py",
       "source": "src/vwa/preparation/mdx.py"
+    },
+    {
+      "file": "src/vwa/preparation/ort_webgpu_runtime.py",
+      "source": "src/vwa/preparation/ort_webgpu_runtime.py"
     },
     {
       "file": "src/vwa/preparation/pipeline.py",

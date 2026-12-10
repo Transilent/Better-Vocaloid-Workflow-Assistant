@@ -49,7 +49,14 @@ class PackagingSafetyTests(unittest.TestCase):
         self.manifest()
         qwen = [{key: row[key] for key in ('file', 'bytes', 'sha256')} for name in rules['qwen_weight_files']
                 for row in self.entries if row['file'] == name]
-        self.write_json(QWEN, {'features': {'chinese': {'files': qwen, 'bytes': sum(row['bytes'] for row in qwen)}}})
+        qwen_rt = [{key: row[key] for key in ('file', 'bytes', 'sha256')} for name in rules.get('qwen_runtime_files', ())
+                   for row in self.entries if row['file'] == name]
+        self.write_json(QWEN, {'features': {'chinese': {
+            'files': qwen,
+            'bytes': sum(row['bytes'] for row in qwen),
+            'runtime_files': qwen_rt,
+            'runtime_bytes': sum(row['bytes'] for row in qwen_rt),
+        }}})
         self.write_json('packaging/migration-rules.json', rules)
         self.write_json('packaging/config.example.json', json.loads((APP / 'packaging/config.example.json').read_text()))
         self.write_json('packaging/version.json', {'version': '4.0.0', 'desktop_frontend': 'quick', 'qt_version': '6.10.3'})

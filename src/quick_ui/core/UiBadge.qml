@@ -6,9 +6,9 @@ Rectangle {
     property string text: ""
     property color ink: theme.muted
     property color fill: theme.glassEnabled ? theme.glassPill : theme.bgRaised
-    implicitHeight: 19
-    implicitWidth: Math.max(19, label.implicitWidth + 11)
-    radius: 6
+    implicitHeight: 20
+    implicitWidth: Math.max(20, label.implicitWidth + 14)
+    radius: Math.round(implicitHeight / 2)
     color: fill
     border.width: theme.glassEnabled ? 1 : 0
     border.color: theme.glassBorderSubtle

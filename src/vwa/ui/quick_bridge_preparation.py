@@ -442,7 +442,7 @@ class QuickBridgePreparationMixin:
 
     @Slot(str)
     def installPreparationComponent(self, component):
-        if component not in ('roformer', 'roformer_onnx', 'chinese', 'expression'):
+        if component not in ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression'):
             return
         previous = self.state.query
         if previous:
@@ -452,6 +452,10 @@ class QuickBridgePreparationMixin:
             self.installSelected()
         if previous:
             self.setQuery(previous)
+
+    @Slot(str)
+    def installPreparationBundle(self, bundle_id):
+        self.installComponentBundle(bundle_id)
 
     @Slot()
     def openPreparationFolder(self):

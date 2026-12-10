@@ -228,6 +228,107 @@ class RoformerOnnxExperimentalTest(unittest.TestCase):
         self.assertTrue(ctrl.set_onnx_precision('fp16'))
         self.assertEqual(ctrl.onnx_precision, 'fp16')
 
+    def test_wave3_duality_stft_workflow_and_controller_wiring(self):
+        import numpy as np
+        from vwa.preparation import dereverb_analysis, ort_webgpu_runtime
+        from vwa.app import component_operations
+
+        # 1. DualitySpectrogram STFT/iSTFT round-trip accuracy
+        spec = roformer_onnx.DualitySpectrogram(n_fft=2048, hop_length=441, frames=1100)
+        rng = np.random.default_rng(42)
+        wave = rng.standard_normal((2, spec.chunk_samples)).astype(np.float32) * 0.25
+        arr, packed = spec.pack(wave)
+        self.assertEqual(arr.shape, (1, 2050, 1100, 2))
+        recon = spec.unpack(packed, target_length=wave.shape[1])
+        self.assertEqual(recon.shape, wave.shape)
+        # Interior samples (excluding edge padding window) must match tightly
+        err = float(np.max(np.abs(recon[:, 2048:-2048] - wave[:, 2048:-2048])))
+        self.assertLess(err, 1e-4)
+
+        # 2. PreparationDraft & workflow support duality, duality_karaoke, analysis_dereverb
+        draft = preparation_commands.PreparationDraft()
+        self.assertTrue(draft.fields['analysis_dereverb'])
+        draft_d = draft.edit('separator_model', 'duality').edit('analysis_dereverb', False)
+        prefs_d = draft_d.preferences()
+        self.assertEqual(prefs_d['voice_mode'], 'duality')
+        self.assertFalse(prefs_d['analysis_dereverb'])
+        draft_dk = draft.edit('separator_model', 'duality_karaoke').edit('roformer_device', 'cuda')
+        prefs_dk = draft_dk.preferences()
+        self.assertEqual(prefs_dk['voice_mode'], 'duality_karaoke')
+        self.assertEqual(prefs_dk['roformer_device'], 'auto')
+
+        # 3. Retry with CPU handles duality & duality_karaoke
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            for mode in ('duality', 'duality_karaoke'):
+                req = Path(tmp) / 'request.json'
+                req.write_text(json.dumps({'voice_mode': mode, 'roformer_device': 'webgpu', 'tools': {}}), encoding='utf-8')
+                error_recovery.retry_with_cpu(tmp)
+                updated = json.loads(req.read_text(encoding='utf-8'))
+                self.assertEqual(updated['roformer_device'], 'cpu')
+
+        # 4. WorkspaceController component_plan maps duality -> duality_kara2 and duality_karaoke -> both
+        ctrl = WorkspaceController()
+        rows = [
+            {'id': 'builtin', 'title': 'Karaoke 2', 'summary': '', 'status_text': '已就绪',
+             'status': 'ready', 'model': 'dual', 'can_use': True, 'can_install': False, 'can_verify': False},
+            {'id': 'duality_kara2', 'title': 'Mel-Band RoFormer 三轨', 'summary': '', 'status_text': '未安装',
+             'status': 'missing', 'health': {}, 'model': 'duality', 'can_use': False, 'can_install': True, 'can_verify': False},
+            {'id': 'roformer_onnx', 'title': 'BS-RoFormer ONNX', 'summary': '', 'status_text': '未安装',
+             'status': 'missing', 'health': {'installed_precisions': []},
+             'model': 'roformer_onnx', 'can_use': False, 'can_install': True, 'can_verify': False},
+        ]
+        ctrl.set_catalog('cpu', rows)
+        ctrl.draft = ctrl.draft.edit('separator_model', 'duality').edit('recognize_lyrics', False)
+        self.assertEqual(ctrl.component_plan['missingIds'], ['duality_kara2'])
+        ctrl.draft = ctrl.draft.edit('separator_model', 'duality_karaoke').edit('recognize_lyrics', False)
+        self.assertEqual(ctrl.component_plan['missingIds'], ['duality_kara2', 'roformer_onnx'])
+
+        # 5. Component catalog includes duality_kara2 & dereverb_foxjoy
+        self.assertIn('duality_kara2', component_operations.COMPONENT_IDS)
+        self.assertIn('dereverb_foxjoy', component_operations.COMPONENT_IDS)
+
+        # 6. Dereverb gating and non-destructive skip when uninstalled
+        self.assertFalse(dereverb_analysis.should_dereverb({'side_mid_db': -18.5, 'leak_ratio': 0.01})[0])
+        self.assertTrue(dereverb_analysis.should_dereverb({'side_mid_db': -8.5, 'leak_ratio': 0.01})[0])
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            lead = job / 'audio/lead.wav'
+            lead.parent.mkdir(parents=True)
+            lead.write_bytes(b'original-lead-untouched')
+            with patch.object(dereverb_analysis, 'available', return_value=False):
+                res = dereverb_analysis.maybe_prepare_analysis_vocal(
+                    job, {'voice_mode': 'duality', 'analysis_dereverb': True},
+                    {'dry_vocal_health': {'side_mid_db': -6.0}},
+                )
+            self.assertEqual(res['status'], 'skipped')
+            self.assertEqual(res['reason'], 'model_not_installed')
+            self.assertEqual(lead.read_bytes(), b'original-lead-untouched')
+
+        # 7. Shared ort_webgpu_runtime detects packages cleanly
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            rt_root = Path(tmp) / 'ort-webgpu'
+            pkg = rt_root / 'current/packages/onnxruntime/capi'
+            pkg.mkdir(parents=True)
+            f1 = rt_root / 'current/packages/onnxruntime/__init__.py'
+            f2 = pkg / 'onnxruntime_pybind11_state.pyd'
+            f1.write_bytes(b'# stub\n')
+            f2.write_bytes(b'pyd-stub')
+            wspec = ort_webgpu_runtime.wheel_spec()
+            (rt_root / 'current/installed.json').write_text(
+                json.dumps({
+                    'version': '1.27.0',
+                    'wheel_sha256': wspec['sha256'],
+                    'critical_files': [
+                        {'file': 'packages/onnxruntime/__init__.py', 'bytes': f1.stat().st_size},
+                        {'file': 'packages/onnxruntime/capi/onnxruntime_pybind11_state.pyd', 'bytes': f2.stat().st_size},
+                    ],
+                }),
+                encoding='utf-8',
+            )
+            st = ort_webgpu_runtime.status(root=rt_root)
+            self.assertTrue(st['ready'])
+            self.assertEqual(st['source'], 'shared')
+
 
 if __name__ == '__main__':
     unittest.main()

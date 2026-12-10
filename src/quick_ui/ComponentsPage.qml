@@ -10,8 +10,11 @@ Rectangle {
     required property QtObject controller
     readonly property string category: railView.category || "all"
     property string removeId: ""
+    property string viewMode: "bundles"
     readonly property bool idle: !controller.componentBusy && !controller.loading
     readonly property var hardware: controller.componentHardware
+    readonly property var bundles: controller.componentBundles || []
+    readonly property var activeBundle: controller.activeBundleOperation || ({})
     property var railView: ({})
     property var inUse: []
     Binding {
@@ -19,6 +22,13 @@ Rectangle {
         restoreMode: Binding.RestoreNone
         page.railView: controller.componentRail
         page.inUse: controller.componentTaskPlan.components || []
+    }
+    Connections {
+        target: page.controller
+        function onComponentInspectionRequested() {
+            if (!page.activeBundle.active)
+                page.viewMode = "atomic"
+        }
     }
     readonly property var operation: controller.activeOperations.find(row => row.kind === "component") || ({})
     readonly property var categories: [
@@ -34,15 +44,21 @@ Rectangle {
         builtin: [page.t("把主唱与伴唱分开，便于单独扒谱、修音或混音。"),
             page.t("在准备页选内置分离方案并需要分出主唱和伴唱时使用。"),
             page.t("无需专用显卡，也可随本机支持的显卡加速。")],
-        roformer: [page.t("从歌曲中分离主唱与和声，适合密集乐器或多层叠唱。"),
-            page.t("内置方案留下明显串音时，可用这一版分离后对听比较。"),
-            page.t("兼容的 NVIDIA 显卡可用 CUDA 加速。没有兼容显卡时可用 CPU，两个版本能同时保留。")],
-        roformer_onnx: [page.t("用 AMD 显卡加速分离，适合希望保留更多演唱细节的歌曲。"),
+        roformer: [page.t("旧版 PyTorch 分离方案（约 5.8 GB），已由更轻快的 Mel-Band RoFormer 三轨 ONNX 替代。"),
+            page.t("仅保留给已安装旧版 CUDA/CPU 运行库的用户继续使用或卸载清理。"),
+            page.t("新用户推荐安装 230 MB 的 Mel-Band RoFormer 三轨 ONNX，全品牌显卡与 CPU 均可使用。")],
+        roformer_onnx: [page.t("经典两段 BS-RoFormer ONNX（WebGPU 加速），可单独使用或与 Duality 组合成双段精修和声。"),
             page.t("10 秒分段更省显存，20 秒保留更多乐句上下文，长乐句的过渡可能更连贯。"),
-            page.t("无需 CUDA。显存紧张时先选 10 秒，仍吃紧时可改用内置分离。")],
-        chinese: [page.t("识别人声里的中英文歌词，供你校对并写入虚拟歌手工程。"),
-            page.t("在准备页开启中英文歌词识别时使用。已有歌词时可直接提供参考。"),
-            page.t("按设置中的本机算力运行。模型体积较大，安装前请确认磁盘空间。")],
+            page.t("与 Mel-Band RoFormer 三轨共用一份 WebGPU 运行库。显存紧张时先选 10 秒。")],
+        duality_kara2: [page.t("一步分离主唱、和声与伴奏三轨（230 MB FP16 ONNX，Apache-2.0），大幅减少伴奏残留与和声串音。"),
+            page.t("推荐作为默认高精度人声分离引擎；遇极重和声叠唱时还可在准备页选双段精修和声。"),
+            page.t("与 BS-RoFormer ONNX 共用一份 onnxruntime-webgpu 运行库，支持 NVIDIA / AMD / Intel 显卡与 CPU。")],
+        dereverb_foxjoy: [page.t("仅在扒谱与音高提取前生成分析专用去混响干声（64 MB ONNX），不改动导出的原干声音频。"),
+            page.t("准备页默认自动检测高混响人声；未安装该组件时会自动跳过，不影响正常出谱。"),
+            page.t("通过 DirectML 或 CPU 运行，无需 PyTorch，也无需额外 WebGPU 运行库。")],
+        chinese: [page.t("识别人声里的中文、英文与粤语歌词，供你校对并写入虚拟歌手工程。"),
+            page.t("在准备页开启中/英/粤歌词识别时使用。已有歌词时可直接提供参考。"),
+            page.t("按设置中的本机算力运行（含原生加速引擎）。模型体积较大，安装前请确认磁盘空间。")],
         expression: [page.t("分析参考人声的张力、气声与强弱，供调音时借用原演唱的唱腔细节。"),
             page.t("在虚拟歌手调音中借用参考唱法时使用。清晰干声更容易分析。"),
             page.t("可用 CPU 分析，安装后仍可按每首歌决定是否使用。")],
@@ -96,6 +112,18 @@ Rectangle {
     }
     function kindText(row) { return row.managed_kind === "builtin_core" ? t("内置核心") : t("可选组件") }
     function groupLabel(category) { return (categories.find(item => item.value === category) || {}).label || "" }
+    function bundleStateColor(bundle) {
+        if (activeBundle.active && activeBundle.id === bundle.id)
+            return theme.accent
+        if (bundle.status === "damaged")
+            return theme.error
+        return bundle.status === "ready" ? theme.success : theme.warning
+    }
+    function inspectAtomic(componentId) {
+        viewMode = "atomic"
+        if (componentId)
+            controller.selectComponent(componentId)
+    }
     function selectCurrent() { controller.selectComponent(current.id) }
 
     component Action: UiButton { theme: page.theme; explainTruncation: true }
@@ -175,10 +203,9 @@ Rectangle {
                         text: {
                             const gpu = page.hardware.gpu_name || (page.hardware.recommend_onnx ? "AMD" : "")
                             const vram = page.hardware.vram_gib ?? page.hardware.max_dedicated_vram_gib
-                            const rec = page.hardware.recommend_onnx
-                                ? page.t(page.hardware.recommended_precision === "fp16" ? "推荐 AMD WebGPU 20 秒版" : "推荐 AMD WebGPU 10 秒版")
-                                : page.hardware.has_nvidia_discrete ? page.t("推荐 BS-RoFormer CUDA 版")
-                                : page.t("推荐先用内置 Karaoke 2，需要高精度时可用 CPU 版")
+                            const rec = (page.hardware.recommend_onnx || page.hardware.has_nvidia_discrete || vram >= 4)
+                                ? page.t("推荐安装「高质分离与去混响套装」（WebGPU · 约 320 MB）")
+                                : page.t("推荐先用内置 Karaoke 2，需要高精度时可按需安装高质分离套装")
                             return [gpu, vram > 0 ? vram + " GB " + page.t("独立显存") : "", rec].filter(Boolean).join(" · ")
                         }
                     }
@@ -186,7 +213,7 @@ Rectangle {
                 Action {
                     objectName: "componentBuiltinFallback"
                     visible: page.controller.componentTaskPlan.builtinReady
-                        && (page.controller.componentTaskPlan.missingIds || []).some(id => ["roformer", "roformer_onnx"].includes(id))
+                        && (page.controller.componentTaskPlan.missingIds || []).some(id => ["roformer", "roformer_onnx", "duality_kara2"].includes(id))
                     enabled: page.idle; leadingGlyph: "refresh"
                     text: page.t("改用内置分离"); helpText: page.t("保留现有素材和设置，使用内置引擎继续。")
                     onClicked: page.controller.useBuiltinComponent()
@@ -200,6 +227,172 @@ Rectangle {
             }
         }
         RowLayout {
+            objectName: "componentViewTabs"
+            Layout.fillWidth: true
+            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 10
+            spacing: 8
+            Action {
+                objectName: "componentBundlesTab"
+                checkable: true
+                checked: page.viewMode === "bundles"
+                selected: checked
+                text: page.t("能力与语言套件（按需一键下齐）")
+                onClicked: page.viewMode = "bundles"
+            }
+            Action {
+                objectName: "componentAtomicTab"
+                checkable: true
+                checked: page.viewMode === "atomic"
+                selected: checked
+                text: page.t("底层组件与完整性校验")
+                onClicked: page.viewMode = "atomic"
+            }
+            Item { Layout.fillWidth: true }
+            Label {
+                visible: !!page.activeBundle.active
+                color: page.theme.accent
+                font.pixelSize: page.theme.fontSm; font.bold: true
+                text: page.activeBundle.active
+                    ? page.activeBundle.title + " (" + page.activeBundle.step + "/" + page.activeBundle.total + ") · " + page.t(page.operation.message || "正在安装…")
+                    : ""
+            }
+            Action {
+                visible: !!page.activeBundle.active && page.operation.cancellable
+                quiet: true
+                text: page.t("取消安装")
+                onClicked: page.controller.cancelOperation()
+            }
+        }
+        Flickable {
+            objectName: "componentBundlesSection"
+            visible: page.viewMode === "bundles"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 16
+            clip: true
+            contentWidth: width
+            contentHeight: bundleGrid.implicitHeight + 12
+            ScrollBar.vertical: UiScrollBar { theme: page.theme }
+            GridLayout {
+                id: bundleGrid
+                width: parent.width - 6
+                columns: page.width >= 960 ? 2 : 1
+                columnSpacing: 12; rowSpacing: 12
+                Repeater {
+                    model: page.bundles
+                    delegate: UiCard {
+                        id: bundleCard
+                        required property var modelData
+                        readonly property var bundle: modelData
+                        readonly property bool runningThis: !!page.activeBundle.active && page.activeBundle.id === bundle.id
+                        objectName: "componentBundleCard_" + bundle.id
+                        theme: page.theme
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        implicitHeight: bundleContent.implicitHeight + 28
+                        ColumnLayout {
+                            id: bundleContent
+                            anchors.fill: parent; anchors.margins: 14
+                            spacing: 10
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Rectangle {
+                                    radius: 5
+                                    color: bundleCard.bundle.group === "language"
+                                        ? Qt.alpha(page.theme.accent, 0.14) : Qt.alpha(page.theme.success, 0.14)
+                                    implicitWidth: groupTag.implicitWidth + 12
+                                    implicitHeight: groupTag.implicitHeight + 6
+                                    Label {
+                                        id: groupTag
+                                        anchors.centerIn: parent
+                                        text: page.t(bundleCard.bundle.group_label)
+                                        color: bundleCard.bundle.group === "language" ? page.theme.accent : page.theme.success
+                                        font.pixelSize: page.theme.fontXs; font.bold: true
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: page.t(bundleCard.bundle.title)
+                                    color: page.theme.text; font.pixelSize: page.theme.fontTitle; font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    radius: 999
+                                    color: Qt.alpha(page.bundleStateColor(bundleCard.bundle), 0.14)
+                                    implicitWidth: bundleStatusLbl.implicitWidth + 14
+                                    implicitHeight: bundleStatusLbl.implicitHeight + 6
+                                    Label {
+                                        id: bundleStatusLbl
+                                        anchors.centerIn: parent
+                                        text: bundleCard.runningThis
+                                            ? page.t("安装中") + " " + page.activeBundle.step + "/" + page.activeBundle.total
+                                            : page.t(bundleCard.bundle.status_text)
+                                        color: page.bundleStateColor(bundleCard.bundle)
+                                        font.pixelSize: page.theme.fontXs; font.bold: true
+                                    }
+                                }
+                            }
+                            Caption {
+                                text: page.t(bundleCard.bundle.summary)
+                                maximumLineCount: 3; elide: Text.ElideRight
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: bundleCard.bundle.items || []
+                                    delegate: Action {
+                                        required property var modelData
+                                        quiet: true
+                                        text: page.t(modelData.title) + " · " + page.t(modelData.status_text)
+                                        helpText: page.t("查看该底层组件的详细信息与校验状态。")
+                                        onClicked: page.inspectAtomic(modelData.id)
+                                    }
+                                }
+                            }
+                            UiDivider { theme: page.theme; Layout.fillWidth: true }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Caption {
+                                    Layout.fillWidth: true
+                                    color: bundleCard.bundle.low_space ? page.theme.warning : page.theme.muted
+                                    text: {
+                                        if (bundleCard.bundle.status === "ready")
+                                            return page.t("套件内全部组件均已就绪，可直接使用。")
+                                        if (bundleCard.bundle.low_space)
+                                            return page.t("安装空间不足，预计需预留 {0}。").replace("{0}", page.size(bundleCard.bundle.reserve_bytes))
+                                        if (bundleCard.bundle.can_install && bundleCard.bundle.download_bytes > 0)
+                                            return page.t("还需下载 {0}（已就绪 {1} / {2} 项）")
+                                                .replace("{0}", page.size(bundleCard.bundle.download_bytes))
+                                                .replace("{1}", bundleCard.bundle.installed_count)
+                                                .replace("{2}", bundleCard.bundle.total_count)
+                                        return page.t("已就绪 {0} / {1} 项")
+                                            .replace("{0}", bundleCard.bundle.installed_count)
+                                            .replace("{1}", bundleCard.bundle.total_count)
+                                    }
+                                }
+                                Action {
+                                    objectName: "installBundleButton_" + bundleCard.bundle.id
+                                    visible: !!bundleCard.bundle.can_install
+                                    primary: bundleCard.bundle.id === "hq_separation"
+                                    enabled: page.idle && !bundleCard.bundle.low_space
+                                    leadingGlyph: "plus"
+                                    text: bundleCard.bundle.status === "damaged" ? page.t("一键修复") : page.t("一键下齐")
+                                    onClicked: page.controller.installComponentBundle(bundleCard.bundle.id)
+                                }
+                                Action {
+                                    visible: !bundleCard.bundle.can_install
+                                    quiet: true
+                                    text: page.t("管理与校验")
+                                    onClicked: page.inspectAtomic((bundleCard.bundle.components || [])[0] || "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible: page.viewMode === "atomic"
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 16
             spacing: 16

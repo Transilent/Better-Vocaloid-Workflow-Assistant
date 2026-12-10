@@ -26,7 +26,7 @@ _STARTUP_SEGMENTS = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
 
 def group(name):
     if name.startswith('dependencies/export/'): return 'projects'
-    if f'/{QWEN_MODEL}/' in name: return QWEN_FEATURE
+    if f'/{QWEN_MODEL}/' in name or '/inference/qwen3asr_dml/bin/' in name: return QWEN_FEATURE
     if f'/{ROMAJI_MODEL}/' in name: return 'japanese'
     if f'/{TIFA_MODEL}/' in name: return 'tifa'
     if f'/{KASHI_G2P_MODEL}/' in name: return 'kashi-g2p'

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "swift-f0",
+  "name": "SwiftF0",
+  "version": "0.3.0",
+  "license": "MIT",
+  "upstream": "https://github.com/lars76/swift-f0",
+  "file": "model.onnx",
+  "bytes": 135090,
+  "sha256": "6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22"
+}

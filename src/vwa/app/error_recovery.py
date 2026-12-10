@@ -113,6 +113,6 @@ def retry_with_cpu(job):
     path = Path(job) / 'request.json'
     request = json.loads(path.read_text(encoding='utf-8'))
     request['tools'].update(separation_device='cpu', midi_device='cpu')
-    if (request.get('single_separator') or request.get('voice_mode')) in ('roformer', 'roformer_onnx'):
+    if (request.get('single_separator') or request.get('voice_mode')) in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
         request['roformer_device'] = 'cpu'
     atomic_json(path, request)

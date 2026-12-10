@@ -110,5 +110,37 @@
       ],
       "max_uncompressed_mib": 7680
     }
-  }
+  },
+  "qwen_runtime_files": [
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-base.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-alderlake.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-cannonlake.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-cascadelake.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-cooperlake.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-haswell.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-icelake.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-ivybridge.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-piledriver.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-sandybridge.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-sapphirerapids.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-skylakex.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-sse42.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-x64.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-zen4.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-rpc.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-vulkan.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/libomp140.x86_64.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-batched-bench-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-bench-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-cli-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-common.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-completion-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-fit-params-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-perplexity-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-quantize-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-server-impl.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll",
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/mtmd.dll"
+  ]
 }

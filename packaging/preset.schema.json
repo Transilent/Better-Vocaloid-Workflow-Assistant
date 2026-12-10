@@ -348,7 +348,10 @@
                     "single",
                     "dual",
                     "import",
-                    "roformer"
+                    "roformer",
+                    "roformer_onnx",
+                    "duality",
+                    "duality_karaoke"
                   ]
                 },
                 "midi_steps": {

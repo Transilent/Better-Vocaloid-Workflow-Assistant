@@ -706,18 +706,25 @@ Rectangle {
                 }
             }
         }
-        UiDivider { theme: page.theme; Layout.fillWidth: true }
-        Rectangle {
+        UiDivider { visible: !page.theme.glassEnabled; theme: page.theme; Layout.fillWidth: true }
+        Item {
             objectName: "mixdownFooter"
-            Layout.fillWidth: true; Layout.preferredHeight: 44
-            color: page.theme.glassChrome
-            Rectangle {
-                visible: page.theme.glassEnabled
-                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                height: 1; color: page.theme.glassSpecular
+            Layout.fillWidth: true
+            Layout.preferredHeight: page.theme.glassEnabled ? 48 : 44
+            Layout.leftMargin: page.theme.glassEnabled ? 10 : 0
+            Layout.rightMargin: page.theme.glassEnabled ? 10 : 0
+            Layout.bottomMargin: page.theme.glassEnabled ? 8 : 0
+            Layout.topMargin: page.theme.glassEnabled ? 4 : 0
+            UiGlassSurface {
+                anchors.fill: parent
+                theme: page.theme
+                elevated: page.theme.glassEnabled
+                showShadow: page.theme.glassEnabled
+                radius: page.theme.glassEnabled ? 18 : 0
+                tintColor: page.theme.glassChrome
             }
             RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
                 spacing: 6
                 Tool {
                     objectName: "mixdownPlayPause"

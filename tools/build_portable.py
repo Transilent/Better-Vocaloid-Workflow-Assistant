@@ -32,7 +32,10 @@ MODEL_GROUPS = {
     'alignment': ('dependencies/vocal2midi2/' + TIFA_MODEL + '/',),
     'transcription': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/',),
     'pitch': ('dependencies/vocal2midi/experiments/RMVPE/',),
-    'chinese': ('dependencies/vocal2midi/' + QWEN_MODEL + '/',),
+    'chinese': (
+        'dependencies/vocal2midi/' + QWEN_MODEL + '/',
+        'dependencies/vocal2midi/inference/qwen3asr_dml/bin/',
+    ),
 }
 
 FORBIDDEN = {'cache', 'jobs', 'publish-packages', 'user-presets', 'quality-test', 'work', '.git'}
@@ -160,6 +163,7 @@ def package_selection(variant='full'):
         sources = {name: source for name, source in sources.items() if not legacy_widget_runtime_file(name)}
     specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
     chinese = {}
+    weight_bytes = 0
     for entry in specification['files']:
         name = entry['file']
         pinned = expected.get(name)
@@ -167,8 +171,21 @@ def package_selection(variant='full'):
                 or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
             raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
         chinese[name] = pinned
-    if not chinese or specification['bytes'] != sum(item['bytes'] for item in chinese.values()):
+        weight_bytes += pinned['bytes']
+    if not chinese or specification['bytes'] != weight_bytes:
         raise ValueError('Incomplete Chinese feature inventory')
+    runtime_entries = specification.get('runtime_files') or ()
+    runtime_bytes = 0
+    for entry in runtime_entries:
+        name = entry['file']
+        pinned = expected.get(name)
+        if (model_group(name) != 'chinese' or name in chinese or not pinned
+                or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
+            raise ValueError('Chinese runtime feature and runtime inventories disagree: ' + name)
+        chinese[name] = pinned
+        runtime_bytes += pinned['bytes']
+    if runtime_entries and specification.get('runtime_bytes') != runtime_bytes:
+        raise ValueError('Incomplete Chinese runtime inventory')
     if any(model_group(name) == 'chinese' and name not in chinese for name in set(sources) | set(expected)):
         raise ValueError('Unreviewed Qwen files in portable inputs')
 

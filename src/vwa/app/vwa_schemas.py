@@ -96,6 +96,7 @@ def _build_models():
         midi_backend: str | None = None
         alignment_engine: str | None = None
         project_formats: Any = None
+        svp_version: str = "sv1_compat"
         audio_formats: Any = None
         export_pitch: Any = None
         include_instrumental: bool = True
@@ -110,6 +111,7 @@ def _build_models():
         reference_breathiness: bool = False
         reference_voicing: bool = False
         separation_flow: str = "cascade"
+        analysis_dereverb: bool = True
         reference_calibration: Any = None
         bpm: float | None = None
         expression_density: str = "dense"

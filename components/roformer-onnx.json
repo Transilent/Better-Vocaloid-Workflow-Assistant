@@ -41,5 +41,26 @@
   "install_bytes": {
     "fp16_10s": 320000000,
     "fp16": 320000000
+  },
+  "duality_kara2": {
+    "name": "Mel-Band RoFormer Duality+KARA2 (3-Stem FP16)",
+    "license": "Apache-2.0",
+    "revision": "90d3cfc4649fd5c31b6252162e6c71dfae71d7f4",
+    "upstream": "https://huggingface.co/Acapellas/mel-band-roformer-duality-kara2-student-onnx",
+    "install_bytes": 260000000,
+    "files": [
+      {
+        "name": "duality_kara2_student_core_t1100.onnx",
+        "url": "https://huggingface.co/Acapellas/mel-band-roformer-duality-kara2-student-onnx/resolve/90d3cfc4649fd5c31b6252162e6c71dfae71d7f4/duality_kara2_student_core_t1100.onnx",
+        "sha256": "86a884e0225233a7d77f88e60d9a7e2febdb0d386d19ddc9476fcf51ed858228",
+        "bytes": 6230015
+      },
+      {
+        "name": "duality_kara2_student_core_t1100.onnx.data",
+        "url": "https://huggingface.co/Acapellas/mel-band-roformer-duality-kara2-student-onnx/resolve/90d3cfc4649fd5c31b6252162e6c71dfae71d7f4/duality_kara2_student_core_t1100.onnx.data",
+        "sha256": "176673d2446d8578976dd1a17ebca5fa0651dd23446967ff44fad5bf22c45d5c",
+        "bytes": 235400588
+      }
+    ]
   }
 }

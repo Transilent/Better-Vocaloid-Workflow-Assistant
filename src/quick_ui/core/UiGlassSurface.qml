@@ -1,9 +1,9 @@
 import QtQuick
 import QtQuick.Effects
 
-// Reusable frosted glass surface layer with optional hardware-accelerated MultiEffect
-// backdrop blur, soft outer shadow, subtle optical sheen, hairline border, and crisp
-// top specular catch-light. Degrades cleanly in solid / software / reduced-motion modes.
+// Reusable L2 Liquid Glass panel surface: optional hardware-accelerated MultiEffect
+// backdrop blur + analytic 360-degree directional Fresnel bevel rim (zero FBO overhead)
+// + soft ambient shadow. Degrades cleanly in solid / software / reduced-motion modes.
 Item {
     id: surface
     required property QtObject theme
@@ -18,16 +18,19 @@ Item {
     readonly property bool useBackdropBlur: surface.visible && blurSource !== null
         && theme.backdropBlurEnabled === true
         && width > 4 && height > 4
+    readonly property bool useFresnelBevel: surface.visible
+        && theme.backdropBlurEnabled === true
+        && width > 8 && height > 8
 
     // Soft outer contact + ambient shadow (zero GPU shader overhead)
     Rectangle {
         visible: surface.showShadow
         anchors.fill: body
-        anchors.leftMargin: -1
-        anchors.rightMargin: -1
-        anchors.topMargin: 1
-        anchors.bottomMargin: surface.elevated ? -4 : -2
-        radius: surface.radius + 1
+        anchors.leftMargin: surface.elevated ? -2 : -1
+        anchors.rightMargin: surface.elevated ? -2 : -1
+        anchors.topMargin: surface.elevated ? 2 : 1
+        anchors.bottomMargin: surface.elevated ? -6 : -3
+        radius: surface.radius + (surface.elevated ? 2 : 1)
         color: surface.elevated ? surface.theme.glassShadow : surface.theme.glassShadowSoft
     }
 
@@ -62,12 +65,12 @@ Item {
                 anchors.fill: parent
                 source: backdropSample
                 blurEnabled: true
-                blurMax: 48
-                blur: surface.theme.richGlass ? 0.92 : 0.80
+                blurMax: 52
+                blur: surface.theme.richGlass ? 0.94 : 0.84
                 autoPaddingEnabled: false
                 maskEnabled: true
                 maskSource: roundedMask
-                opacity: surface.theme.dark ? 0.70 : 0.55
+                opacity: surface.theme.dark ? 0.74 : 0.60
             }
         }
     }
@@ -79,7 +82,7 @@ Item {
         color: surface.tintColor.a > 0
             ? surface.tintColor
             : (surface.elevated ? surface.theme.glassElevated : surface.theme.glassSurface)
-        border.width: 1
+        border.width: surface.useFresnelBevel ? 0 : 1
         border.color: surface.highlighted
             ? surface.theme.selectedLine
             : (surface.elevated ? surface.theme.glassBorder : surface.theme.glassBorderSubtle)
@@ -97,8 +100,9 @@ Item {
             }
         }
 
-        // Top 1px specular glass catch-light
+        // Fallback 1px top catch-light when Fresnel bevel shader is inactive
         Rectangle {
+            visible: !surface.useFresnelBevel
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -107,6 +111,33 @@ Item {
             anchors.topMargin: 1
             height: 1
             color: surface.theme.glassSpecular
+        }
+    }
+
+    // Analytic 360-degree directional Fresnel bevel rim (zero FBO / zero texture sampling)
+    Loader {
+        id: bevelLoader
+        objectName: "glassSurfaceFresnelBevel"
+        anchors.fill: body
+        active: surface.useFresnelBevel
+        sourceComponent: ShaderEffect {
+            anchors.fill: parent
+            blending: true
+            fragmentShader: Qt.resolvedUrl("liquid_glass_bevel.frag.qsb")
+
+            readonly property size uSize: Qt.size(width, height)
+            readonly property real uRadius: surface.radius
+            readonly property real uRimStrength: {
+                const base = surface.theme.glassRimStrength !== undefined
+                    ? surface.theme.glassRimStrength
+                    : (surface.theme.dark ? 0.44 : 0.80)
+                return base * (surface.elevated ? 1.0 : 0.78)
+            }
+            readonly property real uDark: surface.theme.dark ? 1.0 : 0.0
+            readonly property real uHighlighted: surface.highlighted ? 1.0 : 0.0
+            readonly property point uLight: surface.theme.glassLightDir !== undefined
+                ? surface.theme.glassLightDir : Qt.point(-0.52, -0.85)
+            readonly property color uAccent: surface.theme.accent
         }
     }
 }

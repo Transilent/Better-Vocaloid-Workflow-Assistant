@@ -25,6 +25,7 @@ protobuf==7.35.0
 pycparser==3.0
 pyopenjtalk==0.4.1
 pywin32==311
+pyworld==0.3.5
 PyYAML==6.0.3
 requests==2.34.2
 scikit-learn==1.8.0
@@ -32,6 +33,7 @@ scipy==1.17.1
 setuptools==84.1.0
 soundfile==0.13.1
 soxr==1.1.0
+swift-f0==0.3.0
 sympy==1.14.0
 TextGrid==1.6.1
 threadpoolctl==3.6.0

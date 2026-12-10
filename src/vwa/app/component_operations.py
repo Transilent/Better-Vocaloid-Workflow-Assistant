@@ -23,11 +23,13 @@ from vwa.app.vwa_paths import (
 )
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
+from vwa.preparation import dereverb_analysis
 from vwa.preparation import download_sources
 from vwa.analysis import expression_component
 from vwa.app import feature_components
 from vwa.app import gpu_backend
 from vwa.app import optional_components
+from vwa.preparation import ort_webgpu_runtime
 from vwa.preparation import roformer_onnx_component
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE, ROMAJI_MODEL, TIFA_MODEL,
@@ -40,10 +42,12 @@ _CATEGORIES = {
 }
 _COMPONENTS = {
     'builtin': ('separation', 'Karaoke 2', '快速拆分主唱与和声'),
-    'roformer': ('separation', 'BS-RoFormer', '高精度人声分离，支持 CUDA 和 CPU'),
-    'chinese': ('lyrics', QWEN_TITLE, '识别中英文歌词'),
+    'roformer': ('separation', 'BS-RoFormer（旧版 PyTorch）', '旧版 PyTorch 5.8 GB，已建议改用 Mel-Band RoFormer 三轨 ONNX'),
+    'chinese': ('lyrics', QWEN_TITLE, '识别中文、英文与粤语歌词（含原生加速引擎）'),
     'expression': ('analysis', '参考演唱音色', '提取张力、气声和发声强弱'),
-    'roformer_onnx': ('separation', 'BS-RoFormer ONNX', '在 AMD 显卡上加速人声分离'),
+    'roformer_onnx': ('separation', 'BS-RoFormer ONNX', '在 AMD / 核显上通过 WebGPU 加速人声与和声分离'),
+    'duality_kara2': ('separation', 'Mel-Band RoFormer 三轨', '推荐：230 MB FP16 一步三轨人声分离，支持 WebGPU / CPU'),
+    'dereverb_foxjoy': ('analysis', '去混响分析（FoxJoy）', '64 MB ONNX：仅在扒谱与音高提取前自动去混响，不改变导出干声'),
     'uvr_inst': ('separation', 'UVR-MDX-NET Inst HQ 3', '把歌曲拆成人声和伴奏'),
     'romaji_asr': ('lyrics', 'RomajiASR', '按音拍识别日语歌词'),
     'kashi_g2p': ('lyrics', 'kashi-g2p-onnx', '判断日语汉字在歌词里的读音'),
@@ -615,10 +619,11 @@ def _roformer_row(runtime):
               'installed_runtimes': installed_runtimes,
               'runtimes': runtime_states,
               'target_runtime': runtime,
+              'deprecated': True,
               'cache_bytes': cached,
               'installed_estimate': bool(target_ready),
               'scope': '安装收据、文件路径与大小；完整校验另行执行',
-              'source': '当前固定组件清单'}
+              'source': '当前固定组件清单（旧版 PyTorch）'}
     if target_ready:
         installed = expanded
         if verification.get('content_verified') or verification.get('sha256_checked'):
@@ -882,6 +887,134 @@ def _roformer_onnx_row(precision=None):
     )
 
 
+def _duality_kara2_row():
+    model = 'duality'
+    try:
+        state = roformer_onnx_component.duality_status()
+        spec = roformer_onnx_component.duality_spec()
+        items = list(spec.get('files') or spec.get('weights') or ())
+        rt_state = ort_webgpu_runtime.status()
+        if not rt_state.get('ready'):
+            rt_spec = ort_webgpu_runtime.wheel_spec()
+            if rt_spec:
+                items.append(rt_spec)
+        download = sum(_nonnegative_int(item.get('bytes')) for item in items)
+        expanded = _nonnegative_int(spec.get('install_bytes')) or download
+        required = download + expanded + 256 * 1024**2
+    except Exception as exc:
+        return _error_row('duality_kara2', exc, model=model)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    for item in items:
+        name = item.get('name')
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            continue
+        try:
+            cached += feature_components.resumable_cache_bytes(
+                roformer_onnx_component.DUALITY_COMPONENT / 'downloads', item,
+            )
+        except OSError:
+            cached = None
+            break
+    health = {
+        'recommended': True,
+        'runtime_ready': bool(state.get('runtime_ready')),
+        'weights_ready': bool(state.get('weights_ready')),
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': 'Duality+KARA2 FP16 ONNX 权重与共享 onnxruntime-webgpu 1.27.0 校验',
+        'source': 'Apache-2.0（致谢 Mel-Band RoFormer / Duality+KARA2）',
+    }
+    if ready:
+        return _row(
+            'duality_kara2', 'ready',
+            detail='一步三轨（主唱 / 和声 / 伴奏）与共享 WebGPU 运行库已就绪，支持全品牌显卡与 CPU。',
+            download=download, installed=expanded, required=required,
+            can_install=True, can_verify=True, can_use=True, model=model,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        roformer_onnx_component.DUALITY_COMPONENT,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if state.get('weights_ready') and not state.get('runtime_ready'):
+        status = 'partial'
+        detail = '模型权重已就绪，但共享 WebGPU 运行库缺失；点击安装将补全运行库。'
+        can_verify = True
+    elif status == 'damaged':
+        detail = 'Mel-Band RoFormer 三轨目录存在但校验未通过；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的 Mel-Band RoFormer 三轨下载或暂存；可继续断点续传。'
+        can_verify = False
+    else:
+        detail = '230 MB FP16 一步输出主唱/和声/伴奏三轨，与 BS-RoFormer ONNX 共用一份 WebGPU 运行库。'
+        can_verify = False
+    return _row(
+        'duality_kara2', status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False, model=model,
+        health=health, download_items=items,
+    )
+
+
+def _dereverb_foxjoy_row():
+    try:
+        state = dereverb_analysis.status()
+        items = [dereverb_analysis.MODEL_SPEC, dereverb_analysis.META_SPEC]
+        download = sum(_nonnegative_int(item.get('bytes')) for item in items)
+        required = download + 128 * 1024**2
+    except Exception as exc:
+        return _error_row('dereverb_foxjoy', exc)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    for item in items:
+        try:
+            cached += feature_components.resumable_cache_bytes(
+                dereverb_analysis.COMPONENT / 'downloads', item,
+            )
+        except OSError:
+            cached = None
+            break
+    health = {
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': 'FoxJoy Reverb_HQ ONNX 权重与参数文件 SHA-256 校验（仅分析前去混响，不改动导出人声）',
+        'source': 'ModelScope 固定提交镜像（UVR MDX-Net FoxJoy）',
+    }
+    if ready:
+        return _row(
+            'dereverb_foxjoy', 'ready',
+            detail='已就绪：开启“扒谱前自动去混响”后，检测到高混响人声将自动生成分析专用干声。',
+            download=download, installed=download, required=required,
+            can_install=True, can_verify=True, can_use=True,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        dereverb_analysis.COMPONENT,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if status == 'damaged':
+        detail = '去混响分析模型目录存在但校验未通过；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的去混响模型下载；可继续断点续传。'
+        can_verify = False
+    else:
+        detail = '64 MB DirectML/CPU 去混响模型；未安装时准备工作流会自动跳过，不影响正常出谱。'
+        can_verify = False
+    return _row(
+        'dereverb_foxjoy', status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False,
+        health=health, download_items=items,
+    )
+
+
 def preparation_catalog(core_ids, *, alternate=None, check=None):
     """Read only readiness and the relevant optional component's install estimates."""
     rows = []
@@ -894,11 +1027,18 @@ def preparation_catalog(core_ids, *, alternate=None, check=None):
             rows.append(_chinese_row())
         elif key == 'expression':
             rows.append(_expression_row())
+        elif key == 'dereverb_foxjoy':
+            rows.append(_dereverb_foxjoy_row())
         else:
             rows.append(_core_row(key, check, include_download=False))
     if alternate is not None:
         key, device, precision, _ = alternate
-        rows.append(_roformer_onnx_row(precision) if key == 'roformer_onnx' else _roformer_row(device))
+        if key == 'duality_kara2':
+            rows.append(_duality_kara2_row())
+        elif key == 'roformer_onnx':
+            rows.append(_roformer_onnx_row(precision))
+        else:
+            rows.append(_roformer_row(device))
     return rows
 
 
@@ -913,6 +1053,8 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
         _chinese_row,
         _expression_row,
         lambda: _roformer_onnx_row(onnx_precision),
+        _duality_kara2_row,
+        _dereverb_foxjoy_row,
         *(lambda key=key: _core_row(key, check) for key in _CORE_FILES if key != 'builtin'),
     )
     for read in readers:
@@ -922,6 +1064,8 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
         root = {
             'roformer': optional_components.COMPONENT,
             'roformer_onnx': roformer_onnx_component.COMPONENT,
+            'duality_kara2': roformer_onnx_component.DUALITY_COMPONENT,
+            'dereverb_foxjoy': dereverb_analysis.COMPONENT,
             'chinese': feature_components.ROOT,
             'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
@@ -984,6 +1128,24 @@ def _build_strategy_registry():
             else roformer_onnx_component.full_verify(
                 progress=progress, check=check, precision=roformer_onnx_component.normalize_precision(precision),
             )
+        ),
+    )
+    registry.register(
+        'duality_kara2',
+        install=lambda cid, *, callback, check, force, source, **_: roformer_onnx_component.duality_install(
+            callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: roformer_onnx_component.duality_full_verify(
+            progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'dereverb_foxjoy',
+        install=lambda cid, *, callback, check, force, source, **_: dereverb_analysis.install(
+            callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: dereverb_analysis.full_verify(
+            progress=progress, check=check,
         ),
     )
     registry.register(
@@ -1059,6 +1221,14 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         owner = roformer_onnx_component.COMPONENT
         target = roformer_onnx_component.precision_directory(precision, owner)
         lock = roformer_onnx_component._component_lock(owner, install=True)
+    elif component_id == 'duality_kara2':
+        owner = roformer_onnx_component.DUALITY_COMPONENT
+        target = owner / 'current'
+        lock = roformer_onnx_component._component_lock(owner, install=True)
+    elif component_id == 'dereverb_foxjoy':
+        owner = dereverb_analysis.COMPONENT
+        target = owner / 'current'
+        lock = dereverb_analysis._component_lock(owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
     checked_tree(owner, ROOT)

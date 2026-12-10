@@ -13,7 +13,7 @@ from vwa.app.vwa_paths import dependency_manifest
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT40 = re.compile(r"/resolve/[0-9a-f]{40}/")
 _ALLOWED_KINDS = frozenset({"core", "feature", "optional"})
-_ALLOWED_POLICIES = frozenset({"dual_source_required", "pypi_mirrors"})
+_ALLOWED_POLICIES = frozenset({"dual_source_required", "pypi_mirrors", "hf_mirror_pinned"})
 
 
 def catalog_path(root: Path | str | None = None) -> Path:
@@ -161,6 +161,24 @@ def audit_mirror_coverage(root: Path | str | None = None) -> dict[str, Any]:
             w_ok = bool(weights) and all(_has_modelscope(w["bytes"], w["sha256"]) for w in weights)
             status["modelscope_covered"] = rt_ok and w_ok
             status["details"] = f"runtime_wheel={'ok' if rt_ok else 'missing'}, onnx_weights={sum(1 for w in weights if _has_modelscope(w['bytes'], w['sha256']))}/{len(weights)}."
+        elif cid == "duality_kara2":
+            onnx_doc = json.loads((base / "components" / "roformer-onnx.json").read_text(encoding="utf-8-sig"))
+            rt = onnx_doc.get("runtime_wheel")
+            rt_ok = isinstance(rt, dict) and _has_modelscope(rt["bytes"], rt["sha256"])
+            d_files = (onnx_doc.get("duality_kara2") or {}).get("files") or []
+            pinned_ok = bool(d_files) and all(_COMMIT40.search(urlsplit(str(f.get("url") or "")).path) for f in d_files)
+            ms_ok = bool(d_files) and all(_has_modelscope(f["bytes"], f["sha256"]) for f in d_files)
+            status["modelscope_covered"] = bool(rt_ok and (ms_ok or (policy == "hf_mirror_pinned" and pinned_ok)))
+            status["details"] = (
+                f"runtime_wheel={'ok' if rt_ok else 'missing'}, duality_files={len(d_files)} "
+                f"({'modelscope+hf' if ms_ok else 'hf_mirror_pinned (pending ModelScope mirror before release)'})."
+            )
+        elif cid == "dereverb_foxjoy":
+            from vwa.preparation import dereverb_analysis
+            items = (dereverb_analysis.MODEL_SPEC, dereverb_analysis.META_SPEC)
+            ok = all(_has_modelscope(item["bytes"], item["sha256"]) for item in items)
+            status["modelscope_covered"] = ok
+            status["details"] = f"{sum(1 for i in items if _has_modelscope(i['bytes'], i['sha256']))}/{len(items)} FoxJoy de-reverb files mirrored on ModelScope."
 
         results[cid] = status
         if status["modelscope_covered"]:

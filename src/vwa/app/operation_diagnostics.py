@@ -77,7 +77,7 @@ _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'network_timeout
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
-_COMPONENTS = ('roformer', 'roformer_onnx', 'chinese', 'expression', 'builtin')
+_COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression', 'builtin')
 _SOURCES = ('auto', 'direct', 'mirror', 'modelscope', 'github-release', 'hf-mirror',
             'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'r2')
 _EVENT_TEXT = {

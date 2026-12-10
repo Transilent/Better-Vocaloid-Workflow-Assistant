@@ -53,3 +53,4 @@ LGPL-2.1-or-later。对应修改源码及头文件随包提供于
 | TiFA 1.0 and kashi-g2p | [openvpi/TIFA](https://github.com/openvpi/TIFA) and [Xiantaidu/kashi-g2p](https://github.com/Xiantaidu/kashi-g2p). 随附目录保留 TiFA 的来源和上游代码许可证，以及 kashi-g2p 的许可证和第三方声明。 |
 | Qwen3-ASR | [Qwen3-ASR-1.7B-DML](https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML/tree/ba77390c544ce36b6736d95a1c25adcf4651566c). 下载清单固定了三个模型文件。 |
 | Qt Quick | 保留列在以下路径中的 Qt 第三方声明 `runtime/qt6/WHEELS.json`. |
+| Liquid Glass 光学着色器与弹簧动力学（`UiSegmentedControl`） | 基于 [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)（Apache-2.0）适配为 Qt Quick 6 实现，上游光学与形状数学源自 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 与 [Kyant0/Shapes](https://github.com/Kyant0/Shapes)（Apache-2.0）。 |

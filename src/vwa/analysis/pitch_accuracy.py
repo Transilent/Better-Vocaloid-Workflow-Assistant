@@ -1,8 +1,14 @@
 """Assistant-side pitch guards; upstream code and model weights stay unchanged."""
 import math
-from vwa.analysis.vocal_analyzer import prepare_audio, prepared_pitch, supported_pitch
+from vwa.analysis.vocal_analyzer import (
+    RICH_PITCH_FIELDS,
+    copy_rich_pitch_attrs,
+    prepare_audio,
+    prepared_pitch,
+    supported_pitch,
+)
 
-ALGORITHM_VERSION = 4
+ALGORITHM_VERSION = 5
 _destination = None
 _last_result = None
 
@@ -37,10 +43,26 @@ def save_pitch(path, result):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.pending')
+    midi = np.asarray(result.midi_pitch, dtype=np.float32)
+    mask = np.asarray(result.voiced_mask, dtype=bool)
+    extras = {}
+    for field in RICH_PITCH_FIELDS:
+        value = getattr(result, field, None)
+        if value is not None:
+            arr = np.asarray(value, dtype=np.float32)
+            if arr.ndim == 1 and arr.shape == midi.shape:
+                extras[field] = arr
+    schema = 2 if extras else 1
     try:
         with temporary.open('wb') as stream:
-            np.savez_compressed(stream, midi_pitch=result.midi_pitch, voiced_mask=result.voiced_mask,
-                                time_step=result.time_step_seconds, schema=1)
+            np.savez_compressed(
+                stream,
+                midi_pitch=midi,
+                voiced_mask=mask,
+                time_step=result.time_step_seconds,
+                schema=schema,
+                **extras,
+            )
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -55,16 +77,46 @@ def load_pitch(path):
     source_path = Path(path)
     raw = source_path.read_bytes()
     source_sha256 = hashlib.sha256(raw).hexdigest()
+    extras = dict.fromkeys(RICH_PITCH_FIELDS, None)
     with np.load(io.BytesIO(raw), allow_pickle=False) as data:
         pitch = np.asarray(data['midi_pitch'], dtype=np.float32)
         mask = np.asarray(data['voiced_mask'], dtype=bool)
         step = float(data['time_step'])
+        schema = int(data['schema']) if 'schema' in data.files else 1
+        for field in RICH_PITCH_FIELDS:
+            if field in data.files:
+                arr = np.asarray(data[field], dtype=np.float32)
+                if arr.ndim == 1 and arr.shape == pitch.shape:
+                    extras[field] = arr.copy()
     if (pitch.ndim != 1 or mask.shape != pitch.shape or not .001 <= step <= .1
             or not np.isfinite(pitch[mask]).all() or ((pitch[mask] < 0) | (pitch[mask] > 127)).any()):
         raise ValueError('连续音高数据无效，请重新提取音高。')
     pitch = pitch.copy(); pitch[~mask] = np.nan
-    return SimpleNamespace(midi_pitch=pitch, voiced_mask=mask, time_step_seconds=step,
-                           source_sha256=source_sha256)
+    return SimpleNamespace(
+        midi_pitch=pitch,
+        voiced_mask=mask,
+        time_step_seconds=step,
+        source_sha256=source_sha256,
+        schema=schema,
+        **extras,
+    )
+
+
+def extract_rich_features(result):
+    """Collect optional schema-v2 dual-model pitch arrays from a pitch result."""
+    if result is None:
+        return None
+    expected = len(getattr(result, 'midi_pitch', ()))
+    found = {}
+    for field in RICH_PITCH_FIELDS:
+        value = getattr(result, field, None)
+        if value is not None:
+            try:
+                if len(value) == expected:
+                    found[field] = value
+            except TypeError:
+                pass
+    return found or None
 
 
 def exclude_unvoiced_pitch(result, notes, phonemes):
@@ -90,7 +142,7 @@ def exclude_unvoiced_pitch(result, notes, phonemes):
         indices = list(excluded)
         pitch[indices] = np.nan
         valid[indices] = False
-    return replace(result, midi_pitch=pitch, voiced_mask=valid), {
+    return copy_rich_pitch_attrs(result, replace(result, midi_pitch=pitch, voiced_mask=valid)), {
         'status':'applied' if excluded else 'unchanged', 'excluded_frames':len(excluded),
         'excluded_seconds':round(len(excluded)*result.time_step_seconds, 4),
         'aligned_unvoiced_phones':len(phonemes), 'excluded':[excluded[i] for i in sorted(excluded)]}
@@ -101,7 +153,12 @@ def cache_export_pitch(result):
         save_pitch(_destination, result)
 
 
-ABSOLUTE_F0_ALGORITHM = 'absolute-f0-v2'
+ABSOLUTE_F0_ALGORITHM = 'absolute-f0-v3'
+ABSOLUTE_F0_TARGET_MODES = ('relative_delta', 'absolute_controls')
+ABSOLUTE_F0_PHRASE_BRIDGE_MAX_SECONDS = .280
+ABSOLUTE_F0_RELATIVE_BRIDGE_MAX_SECONDS = .180
+ABSOLUTE_F0_RELATIVE_BRIDGE_MAX_JUMP_CENTS = 300.
+ABSOLUTE_F0_REAL_REST_SECONDS = .060
 ABSOLUTE_F0_PITCH_AXIS_OFFSET_TICKS = 1920
 ABSOLUTE_F0_MIN_VOICED_RUN_FRAMES = 3
 ABSOLUTE_F0_BRIDGE_GAP_SECONDS = .080
@@ -962,6 +1019,393 @@ def _stabilize_note_intonation(midi_pitch, voiced_mask, step, notes, enabled,
     return output, report
 
 
+def _cosine_bridge_points(previous, following, missing_frames: int):
+    """Monotone, zero-tangent cosine S-curve bridge (0% cubic overshoot)."""
+    import numpy as np
+
+    x0, y0 = previous[-1]
+    x1, y1 = following[0]
+    width = x1 - x0
+    if width <= 1:
+        return []
+    steps = max(2, min(int(width), int(missing_frames) + 1))
+    result = []
+    last_tick = int(x0)
+    for idx in range(1, steps):
+        u = idx / steps
+        tick = int(round(x0 + u * width))
+        if tick <= last_tick or tick >= int(x1):
+            continue
+        last_tick = tick
+        s_val = 0.5 - 0.5 * math.cos(math.pi * u)
+        value = y0 + s_val * (y1 - y0)
+        result.append((tick, int(round(float(np.clip(value, 0., 12700.))))))
+    return result
+
+
+def _dejitter_ordered(ordered):
+    """Light 3-point [0.2, 0.6, 0.2] smoothing preserving >98% vibrato amplitude."""
+    if len(ordered) < 5:
+        return ordered
+    out = [ordered[0]]
+    for idx in range(1, len(ordered) - 1):
+        val = 0.2 * ordered[idx - 1][1] + 0.6 * ordered[idx][1] + 0.2 * ordered[idx + 1][1]
+        out.append((ordered[idx][0], int(round(val))))
+    out.append(ordered[-1])
+    return out
+
+
+def _has_real_rest(intervals, t_a: float, t_b: float, threshold: float = ABSOLUTE_F0_REAL_REST_SECONDS) -> bool:
+    """Return True if a true rest (> threshold) exists between notes spanning [t_a, t_b]."""
+    for idx in range(len(intervals) - 1):
+        e0 = intervals[idx][1]
+        s1 = intervals[idx + 1][0]
+        if s1 - e0 > threshold and e0 >= t_a - 0.02 and s1 <= t_b + 0.02:
+            return True
+    return False
+
+
+def _clean_rich_f0(values, mask, step, origin, intervals, note_descriptors, rich_features, *, target_mode):
+    """Dual-model RMVPE + SwiftF0 gating, octave disambiguation, and consonant edge trim."""
+    import numpy as np
+
+    n = values.size
+    times = np.arange(n, dtype=np.float64) * step + origin
+    midi = values.copy()
+    voiced = mask.copy() & np.isfinite(midi) & (midi >= 0.) & (midi <= 127.)
+
+    rsal = rich_features.get('rmvpe_salience')
+    rm2 = rich_features.get('rmvpe_second_midi')
+    rsal2 = rich_features.get('rmvpe_second_salience')
+    sm = rich_features.get('swift_midi')
+    sconf = rich_features.get('swift_confidence')
+    db = rich_features.get('rms_db')
+
+    in_note = np.zeros(n, dtype=bool)
+    note_pitch = np.full(n, np.nan, dtype=np.float64)
+    note_rows = []
+    for idx, (s, e) in enumerate(intervals):
+        a = int(np.searchsorted(times, s, side='left'))
+        b = int(np.searchsorted(times, e, side='left'))
+        in_note[a:b] = True
+        center = float(note_descriptors[idx]['center_midi']) if idx < len(note_descriptors) else None
+        if center is not None:
+            note_pitch[a:b] = center
+        note_rows.append((s, e, center, a, b))
+
+    dual_gated = False
+    if rsal is not None and db is not None:
+        rsal_arr = np.asarray(rsal, dtype=np.float64)
+        db_arr = np.asarray(db, dtype=np.float64)
+        if sconf is not None:
+            sconf_arr = np.asarray(sconf, dtype=np.float64)
+            strong_voiced = (rsal_arr >= 0.25) & (sconf_arr >= 0.70) & in_note
+            med_db = float(np.median(db_arr[strong_voiced])) if strong_voiced.any() else -20.0
+            gate_db = max(-50.0, med_db - 28.0)
+            voiced = (
+                ((db_arr >= gate_db + 4.0) & (rsal_arr >= 0.15) & (sconf_arr >= 0.45))
+                | ((db_arr >= gate_db + 8.0) & (rsal_arr >= 0.80) & (sconf_arr >= 0.20))
+                | ((db_arr >= gate_db) & (rsal_arr >= 0.30) & (sconf_arr >= 0.65))
+            ) & np.isfinite(midi) & (midi >= 0.) & (midi <= 127.)
+            dual_gated = True
+        else:
+            strong_voiced = (rsal_arr >= 0.25) & in_note
+            med_db = float(np.median(db_arr[strong_voiced])) if strong_voiced.any() else -20.0
+            gate_db = max(-50.0, med_db - 28.0)
+            voiced &= (db_arr >= gate_db + 2.0) & (rsal_arr >= 0.15)
+    else:
+        rsal_arr = None
+        db_arr = None
+        sconf_arr = np.asarray(sconf, dtype=np.float64) if sconf is not None else None
+
+    fused_frames = 0
+    octave_fixed = 0
+    if sm is not None and sconf is not None:
+        sm_arr = np.asarray(sm, dtype=np.float64)
+        sconf_arr = np.asarray(sconf, dtype=np.float64)
+        valid_sm = np.isfinite(sm_arr) & (sm_arr >= 0.) & (sm_arr <= 127.)
+        agree = voiced & valid_sm & (sconf_arr >= 0.60) & (np.abs(midi - sm_arr) <= 0.80)
+        midi[agree] = 0.65 * midi[agree] + 0.35 * sm_arr[agree]
+        fused_frames = int(np.count_nonzero(agree))
+
+        rm2_arr = np.asarray(rm2, dtype=np.float64) if rm2 is not None else None
+        rsal2_arr = np.asarray(rsal2, dtype=np.float64) if rsal2 is not None else None
+        oct_diff = (
+            voiced & in_note & valid_sm & np.isfinite(note_pitch)
+            & (sconf_arr >= 0.75) & (np.abs(np.abs(midi - sm_arr) - 12.0) <= 1.8)
+        )
+        for i in np.flatnonzero(oct_diff):
+            err_r = abs(midi[i] - note_pitch[i])
+            err_s = abs(sm_arr[i] - note_pitch[i])
+            sec_match = (
+                rm2_arr is not None and rsal2_arr is not None
+                and np.isfinite(rm2_arr[i]) and rsal2_arr[i] >= 0.04
+                and abs(rm2_arr[i] - sm_arr[i]) <= 1.5
+            )
+            if err_s + 4.0 < err_r and (err_r > 5.0 or sec_match):
+                if sec_match and abs(rm2_arr[i] - note_pitch[i]) < err_s:
+                    midi[i] = rm2_arr[i]
+                else:
+                    midi[i] = sm_arr[i]
+                octave_fixed += 1
+
+    # Multi-frame octave/plunge rejection inside notes
+    plunge_dropped = 0
+    for _s, _e, center, l, r in note_rows:
+        if r <= l or center is None:
+            continue
+        lv = voiced[l:r]
+        if not lv.any():
+            continue
+        if db_arr is not None:
+            ldb = db_arr[l:r]
+            peak_db = float(np.max(ldb[lv]))
+            strong = lv & (ldb >= peak_db - 16.0)
+            core_ref = float(np.median(midi[l:r][strong])) if np.count_nonzero(strong) >= 3 else float(center)
+        else:
+            ldb = None
+            peak_db = 0.0
+            core_ref = float(np.median(midi[l:r][lv])) if np.count_nonzero(lv) >= 3 else float(center)
+        bad = lv & (np.abs(midi[l:r] - center) * 100.0 > 420.0) & (np.abs(midi[l:r] - core_ref) * 100.0 > 420.0)
+        for rl, rr in _pitch_runs(bad):
+            low_energy = ldb is not None and float(np.median(ldb[rl:rr])) < peak_db - 14.0
+            if (rr - rl) <= 8 or low_energy:
+                voiced[l + rl : l + rr] = False
+                plunge_dropped += int(rr - rl)
+
+    # Consonantal F0 perturbation tail/head trimming at unvoiced consonant edges
+    edge_trimmed = 0
+    for l, r in _pitch_runs(voiced & in_note):
+        if r - l < 4:
+            voiced[l:r] = False
+            edge_trimmed += int(r - l)
+            continue
+        if r - l >= 8:
+            tail_ref = float(np.median(midi[max(l, r - 10) : r - 4]))
+            new_r = r
+            while new_r > l + 4 and (r - new_r) < 5:
+                k = new_r - 1
+                step_drop = abs(midi[k] - midi[k - 1]) * 100.0
+                dev = abs(midi[k] - tail_ref) * 100.0
+                low_q = (
+                    (sconf_arr is not None and sconf_arr[k] < 0.92)
+                    or (rsal_arr is not None and rsal_arr[k] < 0.78)
+                    or (db_arr is not None and db_arr[k] < db_arr[max(l, r - 7)] - 2.0)
+                )
+                if (dev > 90.0 and low_q) or (step_drop > 55.0 and dev > 60.0):
+                    voiced[k] = False
+                    new_r -= 1
+                    edge_trimmed += 1
+                else:
+                    break
+            head_ref = float(np.median(midi[l + 3 : min(r, l + 9)]))
+            new_l = l
+            while new_l + 4 < r and (new_l - l) < 3:
+                k = new_l
+                step_j = abs(midi[k + 1] - midi[k]) * 100.0
+                dev = abs(midi[k] - head_ref) * 100.0
+                low_q = (
+                    (sconf_arr is not None and sconf_arr[k] < 0.90)
+                    or (rsal_arr is not None and rsal_arr[k] < 0.72)
+                )
+                if (dev > 110.0 and low_q) or (step_j > 75.0 and dev > 80.0):
+                    voiced[k] = False
+                    new_l += 1
+                    edge_trimmed += 1
+                else:
+                    break
+
+    # Cross-note boundary guard ONLY for relative_delta targets (v135/USTX/VSQX/VPR).
+    # absolute_controls (SV2 pitchControls) preserves smooth legato across note boundaries.
+    boundary_masked = 0
+    if target_mode == 'relative_delta':
+        for idx in range(len(note_rows) - 1):
+            _s0, e0, p0, a0, b0 = note_rows[idx]
+            s1, _e1, p1, a1, b1 = note_rows[idx + 1]
+            if p0 is None or p1 is None or abs(p1 - p0) < 1.5 or (s1 - e0) > 0.080:
+                continue
+            tail_a = max(a0, int(np.searchsorted(times, e0 - 0.080, side='left')))
+            if b0 > tail_a:
+                seg = midi[tail_a:b0]
+                wrong = voiced[tail_a:b0] & (np.abs(seg - p0) > 1.8) & (np.abs(seg - p1) < np.abs(seg - p0))
+                if wrong.any():
+                    voiced[tail_a:b0][wrong] = False
+                    boundary_masked += int(np.count_nonzero(wrong))
+            head_b = min(b1, int(np.searchsorted(times, s1 + 0.060, side='left')))
+            if head_b > a1:
+                seg = midi[a1:head_b]
+                wrong = voiced[a1:head_b] & (np.abs(seg - p1) > 1.8) & (np.abs(seg - p0) < np.abs(seg - p1))
+                if wrong.any():
+                    voiced[a1:head_b][wrong] = False
+                    boundary_masked += int(np.count_nonzero(wrong))
+
+    return midi, voiced, {
+        'enabled': True,
+        'dual_model_gate': dual_gated,
+        'fused_frames': fused_frames,
+        'octave_disambiguated_frames': octave_fixed,
+        'plunge_dropped_frames': plunge_dropped,
+        'consonant_edge_trimmed_frames': edge_trimmed,
+        'boundary_masked_frames': boundary_masked,
+    }
+
+
+def _make_blick_to_seconds(tempos):
+    """Build a lightweight blick->seconds converter without importing tuning modules."""
+    cleaned = sorted(
+        ((int(item.get('position', 0)), max(1.0, float(item.get('bpm', 120.0))))
+         for item in (tempos or ()) if isinstance(item, dict)),
+        key=lambda pair: pair[0],
+    )
+    if not cleaned or cleaned[0][0] > 0:
+        cleaned.insert(0, (0, cleaned[0][1] if cleaned else 120.0))
+    marks = []
+    acc = 0.0
+    prev_pos, prev_bpm = cleaned[0]
+    marks.append((prev_pos, acc, prev_bpm))
+    for pos, bpm in cleaned[1:]:
+        if pos > prev_pos:
+            acc += (pos - prev_pos) / 705600000.0 * (60.0 / prev_bpm)
+            marks.append((pos, acc, bpm))
+            prev_pos, prev_bpm = pos, bpm
+
+    def to_seconds(blick: int) -> float:
+        pos0, sec0, bpm0 = marks[0]
+        for pos, sec, bpm in marks:
+            if pos <= blick:
+                pos0, sec0, bpm0 = pos, sec, bpm
+            else:
+                break
+        return sec0 + (blick - pos0) / 705600000.0 * (60.0 / bpm0)
+
+    return to_seconds
+
+
+def soften_svp_pitch_delta(data, *, fade_seconds=0.028, spike_cents=600.0):
+    """Smooth LibreSVIP 1-tick pitchDelta cliffs and residual boundary overshoots on v135 SVPs."""
+    import numpy as np
+
+    if not isinstance(data, dict) or not isinstance(data.get('tracks'), list):
+        return {'tracks': 0, 'fades_added': 0, 'spikes_clamped': 0}
+    tempos = data.get('time', {}).get('tempo') or [{'position': 0, 'bpm': 120}]
+    to_seconds = _make_blick_to_seconds(tempos)
+    fades_added = 0
+    spikes_clamped = 0
+    processed_tracks = 0
+
+    for track in data['tracks']:
+        if track.get('mainRef', {}).get('isInstrumental'):
+            continue
+        group = track.get('mainGroup', {})
+        if group.get('pitchControls'):
+            continue
+        params = group.get('parameters') or {}
+        pd = params.get('pitchDelta')
+        if not isinstance(pd, dict) or not pd.get('points'):
+            continue
+        raw = pd['points']
+        if len(raw) < 6 or len(raw) % 2:
+            continue
+        pts = np.asarray(raw, dtype=np.float64).reshape(-1, 2)
+        if not np.isfinite(pts).all():
+            continue
+        xs = pts[:, 0].copy()
+        ys = pts[:, 1].copy()
+        secs = np.array([to_seconds(int(round(x))) for x in xs], dtype=np.float64)
+
+        # 1. Clamp isolated residual boundary-shoulder overshoots (<= 60ms, >= 600c)
+        notes = group.get('notes') or []
+        boundaries = []
+        for note in notes:
+            onset = int(note.get('onset', 0))
+            dur = int(note.get('duration', 0))
+            boundaries.append(to_seconds(onset))
+            boundaries.append(to_seconds(onset + dur))
+        b_arr = np.asarray(boundaries, dtype=np.float64) if boundaries else None
+        extreme = np.abs(ys) >= float(spike_cents)
+        if extreme.any() and b_arr is not None:
+            for l, r in _pitch_runs(extreme):
+                dur = float(secs[r - 1] - secs[l])
+                if dur > 0.065:
+                    continue
+                near_b = float(np.min(np.abs(b_arr - 0.5 * (secs[l] + secs[r - 1])))) <= 0.075
+                left_ok = l > 0 and abs(ys[l - 1]) < 350.0
+                right_ok = r < len(ys) and abs(ys[r]) < 350.0
+                if near_b and (left_ok or right_ok):
+                    y_l = float(ys[l - 1]) if left_ok else 0.0
+                    y_r = float(ys[r]) if right_ok else 0.0
+                    for k in range(l, r):
+                        u = (k - l + 1) / (r - l + 1)
+                        ys[k] = y_l + (0.5 - 0.5 * math.cos(math.pi * u)) * (y_r - y_l)
+                    spikes_clamped += int(r - l)
+
+        # 2. Replace abrupt <= 4ms drops/rises between voiced (|y|>30c) and 0c with smooth cosine fades
+        out_x = []
+        out_y = []
+        n = len(xs)
+        i = 0
+        while i < n:
+            if (i + 1 < n and abs(ys[i]) > 30.0 and ys[i + 1] == 0.0
+                    and 0.0 < (secs[i + 1] - secs[i]) <= 0.004):
+                # Outgoing cliff: extend smoothly into the zero span if space exists
+                next_x = xs[i + 2] if (i + 2 < n and ys[i + 2] == 0.0) else xs[i + 1]
+                next_s = secs[i + 2] if (i + 2 < n and ys[i + 2] == 0.0) else secs[i + 1]
+                avail_s = max(0.0, next_s - secs[i])
+                fade_s = min(float(fade_seconds), 0.42 * avail_s)
+                if fade_s >= 0.008 and next_x > xs[i] + 4:
+                    fade_dx = (fade_s / max(avail_s, 1e-9)) * (next_x - xs[i])
+                    out_x.append(int(round(xs[i])))
+                    out_y.append(float(ys[i]))
+                    for step_idx in range(1, 5):
+                        u = step_idx / 4.0
+                        tx = int(round(xs[i] + u * fade_dx))
+                        if tx <= out_x[-1] or tx >= int(round(next_x)):
+                            continue
+                        ty = float(ys[i]) * (0.5 + 0.5 * math.cos(math.pi * u))
+                        out_x.append(tx)
+                        out_y.append(0.0 if step_idx == 4 else round(ty, 3))
+                    fades_added += 1
+                    i += 2
+                    continue
+            if (i + 1 < n and ys[i] == 0.0 and abs(ys[i + 1]) > 30.0
+                    and 0.0 < (secs[i + 1] - secs[i]) <= 0.004):
+                # Incoming cliff: lead in smoothly from the preceding zero span
+                prev_x = out_x[-1] if (out_x and out_y[-1] == 0.0) else None
+                if prev_x is not None:
+                    prev_s = to_seconds(prev_x)
+                    avail_s = max(0.0, secs[i + 1] - prev_s)
+                    fade_s = min(float(fade_seconds), 0.42 * avail_s)
+                    if fade_s >= 0.008 and xs[i + 1] > prev_x + 4:
+                        fade_dx = (fade_s / max(avail_s, 1e-9)) * (xs[i + 1] - prev_x)
+                        start_x = int(round(xs[i + 1] - fade_dx))
+                        if start_x > prev_x:
+                            for step_idx in range(0, 4):
+                                u = step_idx / 4.0
+                                tx = int(round(start_x + u * (xs[i + 1] - start_x)))
+                                if tx <= out_x[-1] or tx >= int(round(xs[i + 1])):
+                                    continue
+                                ty = float(ys[i + 1]) * (0.5 - 0.5 * math.cos(math.pi * u))
+                                out_x.append(tx)
+                                out_y.append(0.0 if step_idx == 0 else round(ty, 3))
+                            fades_added += 1
+                            i += 1
+                            continue
+            tx = int(round(xs[i]))
+            if not out_x or tx > out_x[-1]:
+                out_x.append(tx)
+                out_y.append(round(float(ys[i]), 3))
+            i += 1
+
+        flat = []
+        for tx, ty in zip(out_x, out_y):
+            flat.append(int(tx))
+            flat.append(0.0 if ty == 0.0 else float(ty))
+        pd['points'] = flat
+        processed_tracks += 1
+
+    return {'tracks': processed_tracks, 'fades_added': fades_added, 'spikes_clamped': spikes_clamped}
+
+
 def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_intervals,
                             seconds_to_tick, tick_to_seconds, *, time_origin_seconds=0.,
                             axis_offset_ticks=ABSOLUTE_F0_PITCH_AXIS_OFFSET_TICKS,
@@ -971,18 +1415,20 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
                             guard_after_ticks=ABSOLUTE_F0_ENDPOINT_GUARD_AFTER_TICKS,
                             bridge_evidence_intervals=(), note_descriptors=(),
                             source_sha256=None, vocal_track_index=None,
-                            diagnostic_pagination=None, cancel=None, stabilize_intonation=False):
+                            diagnostic_pagination=None, cancel=None, stabilize_intonation=False,
+                            target_mode='relative_delta', rich_features=None):
     """Build one absolute-F0 curve representation for GUI and MCP export.
 
-    Source-active frames are emitted verbatim except for isolated same-note
-    spikes and explicitly enabled intonation stabilization. ``voiced_mask=false`` is treated as a real silence
-    or phoneme guard by default.  A short gap is bridged only when it belongs
-    to one note and the caller supplies explicit bridge evidence covering the
-    gap.  Long rests and all unsupported gaps keep an explicit ``-100`` break.
-    Endpoint guards follow the local trend rather than flattening a
-    Chinese-opera head or tail.
+    Supports two target modes:
+    - ``relative_delta`` (SV1 compat v135, USTX, VSQX, VPR): boundary-safe
+      curves with cross-note ownership guard and flat endpoint holds.
+    - ``absolute_controls`` (SV2 native v182 ``pitchControls``): legato-preserving
+      phrase-level continuous cosine bridging across consonant gaps (<= 280 ms)
+      with zero rest-bleeding and zero SynthV 2 white-gap AI spikes.
     """
     import numpy as np
+    if target_mode not in ABSOLUTE_F0_TARGET_MODES:
+        raise ValueError('不支持的音高曲线目标模式。')
     values = np.asarray(pitch, dtype=np.float64)
     mask = np.asarray(voiced_mask, dtype=bool)
     if values.ndim != 1 or mask.shape != values.shape:
@@ -1037,6 +1483,14 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
     # Overlapping notes are ambiguous for edits, but their measured F0 is
     # still valid evidence and must not disappear from the exported curve.
     inside = owner != -1
+    has_rich = bool(rich_features)
+    if has_rich:
+        values, mask, rich_audit = _clean_rich_f0(
+            values, mask, step, origin, intervals, note_descriptors, rich_features,
+            target_mode=target_mode,
+        )
+    else:
+        rich_audit = {'enabled': False, 'dual_model_gate': False}
     values, spike_audit = stabilize_isolated_pitch_spikes(
         values, mask, owner, step, origin, note_intervals=intervals)
     values, intonation = _stabilize_note_intonation(
@@ -1092,12 +1546,35 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         same_note_gap = (previous_owner >= 0 and previous_owner == next_owner
                          and gap_owners.size > 0
                          and np.all(gap_owners == previous_owner))
-        gap_start = float(times[int(previous['right'])] ) if int(previous['right']) < times.size else float('inf')
+        gap_start = float(times[int(previous['right'])]) if int(previous['right']) < times.size else float('inf')
         gap_end = float(times[int(run['left'])])
         explicitly_bridged = any(start <= gap_start + 1e-12 and gap_end <= end + 1e-12
                                  for start, end in evidence)
-        if fine_gap <= bridge_gap_seconds + 1e-12 and same_note_gap and explicitly_bridged:
-            bridge = _bridge_points(previous['last_source_ordered'], run['ordered'])
+
+        should_bridge = False
+        use_cosine = False
+        if target_mode == 'absolute_controls':
+            if 0.0 < fine_gap <= ABSOLUTE_F0_PHRASE_BRIDGE_MAX_SECONDS + 1e-12:
+                prev_end_t = float(times[int(previous['right']) - 1])
+                if not _has_real_rest(intervals, prev_end_t, gap_end):
+                    should_bridge = True
+                    use_cosine = True
+        elif has_rich:
+            if fine_gap <= bridge_gap_seconds + 1e-12 and same_note_gap:
+                should_bridge = True
+                use_cosine = True
+            elif (0.0 < fine_gap <= ABSOLUTE_F0_RELATIVE_BRIDGE_MAX_SECONDS + 1e-12
+                  and abs(run['first_value'] - previous['last_value']) <= ABSOLUTE_F0_RELATIVE_BRIDGE_MAX_JUMP_CENTS):
+                prev_end_t = float(times[int(previous['right']) - 1])
+                if not _has_real_rest(intervals, prev_end_t, gap_end):
+                    should_bridge = True
+                    use_cosine = True
+        elif fine_gap <= bridge_gap_seconds + 1e-12 and same_note_gap and explicitly_bridged:
+            should_bridge = True
+
+        if should_bridge:
+            bridge = (_cosine_bridge_points(previous['last_source_ordered'], run['ordered'], missing_frames)
+                      if use_cosine else _bridge_points(previous['last_source_ordered'], run['ordered']))
             previous['ordered'].extend(bridge)
             previous['ordered'].extend(run['ordered'])
             previous['last_tick'] = run['last_tick']
@@ -1126,6 +1603,15 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
                              'last_tick': run['last_tick'], 'first_value': run['first_value'],
                              'last_value': run['last_value'], 'last_source_ordered': run['ordered'],
                              'raw_run_count': 1, 'right': run['right']})
+
+    if target_mode == 'absolute_controls' or has_rich:
+        for segment in segments:
+            segment['ordered'] = _dejitter_ordered(segment['ordered'])
+            segment['first_value'] = segment['ordered'][0][1]
+            segment['last_value'] = segment['ordered'][-1][1]
+
+    eff_guard_before = 0 if target_mode == 'absolute_controls' else guard_before_ticks
+    eff_guard_after = 0 if target_mode == 'absolute_controls' else guard_after_ticks
     points = []
     guard_before = guard_after = 0
     max_guard_seconds = 0.
@@ -1134,28 +1620,27 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         previous_last = segments[index - 1]['last_tick'] if index else None
         next_first = segments[index + 1]['first_tick'] if index + 1 < len(segments) else None
         first_tick, last_tick = int(segment['first_tick']), int(segment['last_tick'])
-        start_guard = max(0, first_tick - guard_before_ticks)
+        start_guard = max(0, first_tick - eff_guard_before)
         if previous_last is not None:
             start_guard = max(start_guard, int(previous_last) + 2)
         if start_guard >= first_tick:
             start_guard = first_tick
-        end_guard = last_tick + guard_after_ticks
+        end_guard = last_tick + eff_guard_after
         if next_first is not None:
             end_guard = min(end_guard, int(next_first) - 2)
         if end_guard <= last_tick:
             end_guard = last_tick
         points.append((start_guard - 1, -100))
         if start_guard < first_tick:
-            head_slope = _endpoint_slope(segment['ordered'], False)
-            points.extend(_guard_points((first_tick, segment['first_value']), head_slope,
+            # Flat endpoint hold avoids harmful outward slope extrapolation cliffs.
+            points.extend(_guard_points((first_tick, segment['first_value']), 0.,
                                         range(start_guard, first_tick)))
             guard_before += first_tick - start_guard
             max_guard_seconds = max(max_guard_seconds, abs(float(tick_to_seconds(first_tick))
                                                             - float(tick_to_seconds(start_guard))))
         points.extend(segment['ordered'])
         if end_guard > last_tick:
-            tail_slope = _endpoint_slope(segment['ordered'], True)
-            points.extend(_guard_points((last_tick, segment['last_value']), tail_slope,
+            points.extend(_guard_points((last_tick, segment['last_value']), 0.,
                                         range(last_tick + 1, end_guard + 1)))
             guard_after += end_guard - last_tick
             max_guard_seconds = max(max_guard_seconds, abs(float(tick_to_seconds(end_guard))
@@ -1164,6 +1649,8 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
     non_break_values = [value for _tick, value in points if value != -100]
     return {
         'algorithm': ABSOLUTE_F0_ALGORITHM,
+        'target_mode': target_mode,
+        'rich_f0_cleaning': rich_audit,
         'intonation_stabilization': intonation,
         'points': points,
         'times': times,
@@ -1186,6 +1673,10 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         'retained_gap_samples': retained_gap_samples,
         'bridge_evidence_intervals': evidence,
         'bridge_policy': (
+            'phrase-level monotone cosine bridging across <=280ms consonant gaps (breaks on >60ms rests)'
+            if target_mode == 'absolute_controls' else
+            'dual-model consonant-safe monotone cosine bridging (breaks on >60ms rests or >300c jumps)'
+            if has_rich else
             'same-note short voiced_mask=false gaps only with explicit continuous-pitch evidence; '
             'otherwise retain an explicit -100 break'),
         'isolated_spike_policy': spike_audit,
@@ -1198,19 +1689,24 @@ def build_absolute_f0_curve(pitch, voiced_mask, time_step_seconds, note_interval
         'curve_pitch_span_cents': (max(non_break_values) - min(non_break_values)) if non_break_values else None,
     }
 
+
 def absolute_note_curve(notes, result, seconds_to_tick, tick_to_seconds, *, vocal_track_index=None,
-                        stabilize_intonation=True, **options):
+                        stabilize_intonation=True, target_mode='relative_delta', **options):
     """Build measured F0 against the supplied score and playback clock."""
     intervals, descriptors = pitch_note_descriptors(notes, tick_to_seconds, vocal_track_index=vocal_track_index)
+    rich = options.pop('rich_features', None)
+    if rich is None:
+        rich = extract_rich_features(result)
     return build_absolute_f0_curve(
         result.midi_pitch, result.voiced_mask, result.time_step_seconds, intervals,
         seconds_to_tick, tick_to_seconds, note_descriptors=descriptors,
         source_sha256=getattr(result, 'source_sha256', None), vocal_track_index=vocal_track_index,
-        stabilize_intonation=stabilize_intonation, **options,
+        stabilize_intonation=stabilize_intonation, target_mode=target_mode, rich_features=rich,
+        **options,
     )
 
 
-def absolute_curve(track, project, result, *, stabilize_intonation=True):
+def absolute_curve(track, project, result, *, stabilize_intonation=True, target_mode='relative_delta'):
     """Install measured absolute F0 through the shared GUI/MCP export core."""
     from libresvip.core.time_sync import TimeSynchronizer
     from libresvip.model.point import Point
@@ -1222,7 +1718,8 @@ def absolute_curve(track, project, result, *, stabilize_intonation=True):
         (index for index, candidate in enumerate(vocal_tracks) if candidate is track), None)
     curve = absolute_note_curve(
         track.note_list, result, clock.get_actual_ticks_from_secs, clock.get_actual_secs_from_ticks,
-        vocal_track_index=vocal_track_index, stabilize_intonation=stabilize_intonation)
+        vocal_track_index=vocal_track_index, stabilize_intonation=stabilize_intonation,
+        target_mode=target_mode)
     points = [Point.start_point()]
     points.extend(Point(tick, value) for tick, value in curve['points'])
     points.append(Point.end_point())
@@ -1230,6 +1727,8 @@ def absolute_curve(track, project, result, *, stabilize_intonation=True):
     return {
         'source': 'absolute_rmvpe',
         'algorithm': curve['algorithm'],
+        'target_mode': curve['target_mode'],
+        'rich_f0_cleaning': curve['rich_f0_cleaning'],
         'voiced_frames': curve['gated_frames'],
         'runs': len(curve['raw_runs']),
         'segments': len(curve['segments']),

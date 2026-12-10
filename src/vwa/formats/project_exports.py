@@ -235,11 +235,21 @@ def outputs_intact(job, request):
         return False
 
 
-def project_output_options(fmt, language):
+def project_output_options(fmt, language, *, svp_version='sv1_compat'):
     if fmt == 'vprx':
         return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4, 'yue': 4}[language]}
     if fmt == 'svp':
-        return {'down_sample': 0, 'language_override': SVP_LANGUAGES[language]}
+        if svp_version == 'sv2_native':
+            return {
+                'down_sample': 5,
+                'language_override': SVP_LANGUAGES[language],
+                'version_compatibility': 182,
+            }
+        return {
+            'down_sample': 0,
+            'language_override': SVP_LANGUAGES[language],
+            'version_compatibility': 135,
+        }
     if fmt == 'vsqx' and language == 'en':
         return ENGLISH_VSQX_VOICE.copy()
     if fmt == 'vsqx' and language == 'ja':
@@ -943,7 +953,10 @@ def export_projects(job, request):
         cancelled(job)
         pending_name = f'{path.stem}.{uuid4().hex}.pending.{fmt}' if clean else f'{path.stem}.pending.{fmt}'
         pending = path.with_name(pending_name)
-        options = project_output_options(fmt, request['language'])
+        svp_version = request.get('svp_version', 'sv1_compat')
+        if svp_version not in ('sv1_compat', 'sv2_native'):
+            raise ValueError('SVP 导出版本无效。')
+        options = project_output_options(fmt, request['language'], svp_version=svp_version)
         audio_source = vsqx_audio_path(job) if fmt in VOCALOID_PCM16_FORMATS and companion else instrumental
         for track in score.track_list:
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
@@ -954,7 +967,26 @@ def export_projects(job, request):
             protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
             playback = _ustx_playback(score) if protected_vsqx else None
             draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
+            if fmt == 'svp' and svp_version == 'sv2_native' and pitch_requested and not clean and generated_tracks:
+                # Re-synthesize absolute-F0 curves in phrase-continuous absolute_controls mode
+                # on a private copy so relative_delta formats (USTX/VSQX/VPR) stay untouched.
+                from vwa.analysis.pitch_accuracy import absolute_curve
+                draft = draft.model_copy(deep=True)
+                sv2_playback = _ustx_playback(draft)
+                singing_draft = [t for t in draft.track_list if isinstance(t, SingingTrack)]
+                for track_idx, measure in generated_tracks.items():
+                    if measure is not None and track_idx < len(singing_draft):
+                        absolute_curve(
+                            singing_draft[track_idx],
+                            sv2_playback,
+                            measure,
+                            stabilize_intonation=request['stabilize_pitch_intonation'],
+                            target_mode='absolute_controls',
+                        )
             details = {'kind': 'clean_base'} if clean else {}
+            if fmt == 'svp' and not clean:
+                details['svp_version'] = svp_version
+                details['pitch_target_mode'] = 'absolute_controls' if svp_version == 'sv2_native' else 'relative_delta'
             if not clean and request.get('expression_tier') == 'full_reference':
                 details['reference_channels'] = []
             if base_output:
@@ -991,6 +1023,16 @@ def export_projects(job, request):
                 from vwa.tuning.tuning_engine import legacy_export
                 original=pending.read_bytes()
                 data=json.loads(original.decode('utf-8-sig').rstrip('\x00'))
+                lib_ids = {g.get('uuid') for g in data.get('library', []) if isinstance(g, dict) and g.get('uuid')}
+                for tr in data.get('tracks', []):
+                    mg = tr.get('mainGroup')
+                    mr = tr.get('mainRef')
+                    if (isinstance(mg, dict) and isinstance(mr, dict) and not mr.get('isInstrumental')
+                            and mg.get('uuid') and mr.get('groupID') not in lib_ids):
+                        mr['groupID'] = mg['uuid']
+                if pitch_requested and svp_version == 'sv1_compat':
+                    from vwa.analysis.pitch_accuracy import soften_svp_pitch_delta
+                    details['pitch_delta_softening'] = soften_svp_pitch_delta(data)
                 details['reference_track_indices'] = [
                     i for i, track in enumerate(data['tracks']) if not track.get('mainRef', {}).get('isInstrumental')]
                 data, expression_details = legacy_export(data,job,request,tracks,cancel=lambda:cancelled(job))

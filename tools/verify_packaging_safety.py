@@ -48,16 +48,27 @@ PRIVATE = re.compile(
     r'(?:[\w-]+[-_])?(?:tokens?|cookies?|credentials?|secrets?|accounts|keyring|oauth|auth[_-]state)'
     r'(?:[-_][\w-]+)?(?:\.(?:json|txt|dat|db|sqlite3?|yml|yaml|ini|pkl|pickle))?)$', re.I)
 RUNTIME_MODEL_EXAMPLES = {
-    PYTHON + 'Lib/site-packages/' + name for name in (
+    'components/swift-f0/model.onnx',
+    *(PYTHON + 'Lib/site-packages/' + name for name in (
         'distutils-precedence.pth', 'pywin32.pth', 'onnxruntime/datasets/logreg_iris.onnx',
         'onnxruntime/datasets/mul_1.onnx', 'onnxruntime/datasets/sigmoid.onnx',
-    )
+    )),
 }
 WEIGHT = re.compile(r'\.(?:onnx(?:_data)?|gguf|safetensors|ckpt|pth|pt|pb|tflite|ort|h5|mlx|engine)$', re.I)
 SHA256 = re.compile(r'[a-f0-9]{64}', re.I)
 
 # The directories follow the runtime asset selectors. Entry points below pin
 # individual files so a partial tree cannot stand in for a complete model.
+QWEN_RUNTIME_DLLS = (
+    'ggml-base.dll', 'ggml-cpu-alderlake.dll', 'ggml-cpu-cannonlake.dll', 'ggml-cpu-cascadelake.dll',
+    'ggml-cpu-cooperlake.dll', 'ggml-cpu-haswell.dll', 'ggml-cpu-icelake.dll', 'ggml-cpu-ivybridge.dll',
+    'ggml-cpu-piledriver.dll', 'ggml-cpu-sandybridge.dll', 'ggml-cpu-sapphirerapids.dll',
+    'ggml-cpu-skylakex.dll', 'ggml-cpu-sse42.dll', 'ggml-cpu-x64.dll', 'ggml-cpu-zen4.dll',
+    'ggml-rpc.dll', 'ggml-vulkan.dll', 'ggml.dll', 'libomp140.x86_64.dll',
+    'llama-batched-bench-impl.dll', 'llama-bench-impl.dll', 'llama-cli-impl.dll', 'llama-common.dll',
+    'llama-completion-impl.dll', 'llama-fit-params-impl.dll', 'llama-perplexity-impl.dll',
+    'llama-quantize-impl.dll', 'llama-server-impl.dll', 'llama.dll', 'mtmd.dll',
+)
 MODEL_FILES = {
     'separation': (('UVR-MDX-NET-Inst_HQ_3.onnx', 'mdx-model-data.json'),
                    ('UVR_MDXNET_KARA_2.onnx', 'mdx-model-data.json')),
@@ -73,13 +84,13 @@ MODEL_FILES = {
     'transcription': (('config.json', 'bd2dur.onnx', 'dur2bd.onnx', 'encoder.onnx',
                        'estimator.onnx', 'segmenter.onnx'),),
     'pitch': (('rmvpe.onnx',),),
-    'chinese': (('qwen3_asr_encoder_backend.fp16.onnx', 'qwen3_asr_encoder_frontend.fp16.onnx',
-                 'qwen3_asr_llm.f16.gguf'),),
+    'chinese': (
+        ('qwen3_asr_encoder_backend.fp16.onnx', 'qwen3_asr_encoder_frontend.fp16.onnx',
+         'qwen3_asr_llm.f16.gguf'),
+        QWEN_RUNTIME_DLLS,
+    ),
 }
 BASE_FILES = set(portable.WORLD_RUNTIME_FILES) | {portable.SEPARATION_NOTICE} | {PYTHON + f for f in ('python.exe', 'python312.dll', 'LICENSE.txt')} | {
-    QWEN_BIN + f for f in ('ggml.dll', 'ggml-base.dll', 'ggml-cpu-x64.dll', 'llama.dll',
-                            'libomp140.x86_64.dll', 'ggml-vulkan.dll')
-} | {
     'dependencies/ffmpeg/ffmpeg.exe', 'dependencies/export/libresvip/__init__.py',
     V2 + 'application/pipeline.py', V2 + 'inference/API/game_api.py',
     V2 + 'inference/API/rmvpe_api.py', V2 + 'inference/ja_onnx_g2p.py',
@@ -328,8 +339,16 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
             for name, row in pins.items():
                 if name not in deps or pin(row) != pin(deps[name]):
                     raise ValueError(f'Feature and dependency pins differ: {name}')
+            if specification.get('runtime_files'):
+                rt_pins = indexed(specification['runtime_files'], 'file')
+                if sum(pin(row)[0] for row in rt_pins.values()) != specification.get('runtime_bytes'):
+                    raise ValueError(f'Feature runtime size mismatch: {feature}')
+                for name, row in rt_pins.items():
+                    if name not in deps or pin(row) != pin(deps[name]):
+                        raise ValueError(f'Feature runtime and dependency pins differ: {name}')
         if (rules != portable.RELEASE_POLICY or
                 rules['qwen_weight_files'] != [row['file'] for row in features['chinese']['files']] or
+                rules.get('qwen_runtime_files', []) != [row['file'] for row in features['chinese'].get('runtime_files', [])] or
                 set(rules['config']['protected_keys']) != set(TOOL_PATHS)):
             raise ValueError('Migration rules disagree with runtime feature or config contract')
         for name, row in mappings.items():
