@@ -248,36 +248,46 @@ def test_recommendation_cards_language_matching():
             assert cards[key]['changes']['analysis_dereverb'] is (key != 'speed')
             assert cards[key]['can_apply'] is True
             assert cards[key]['bs_installed'] is False
-            assert cards[key]['bs_banner']['component'] == 'duality_kara2'
-            assert cards[key]['bs_banner']['bundle_id'] == 'hq_separation'
+            if key == 'speed':
+                assert cards[key]['bs_banner'] == {}
+            else:
+                assert cards[key]['bs_banner']['component'] == 'duality_kara2'
+                assert cards[key]['bs_banner']['bundle_id'] == 'hq_separation'
         assert cards['speed']['missing_lyric_ids'] == ['chinese']
         assert cards['balanced']['missing_install_id'] == 'chinese'
 
-    # 2. When Duality + RoFormer ONNX ARE installed: speed/balanced use duality, quality upgrades to duality_karaoke
+    # 2. When Duality + RoFormer ONNX ARE installed: speed stays built-in, balanced uses duality, quality upgrades to duality_karaoke
     with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
          mock.patch.object(rec.component_operations, 'preparation_catalog',
                            return_value=base_ready + [zh_ready, ja_missing, kashi_ready, installed_duality, installed_onnx]):
         _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh.edit('language', 'ja'), '', 'auto', lambda: False)
         assert active_lang == 'ja'
-        for key, expected_steps, expected_sep in (('speed', 8, 'duality'), ('balanced', 16, 'duality'), ('quality', 32, 'duality_karaoke')):
+        for key, expected_steps, expected_sep, expected_model in (
+            ('speed', 8, 'builtin', 'dual'),
+            ('balanced', 16, 'duality', 'duality'),
+            ('quality', 32, 'duality_karaoke', 'duality_karaoke'),
+        ):
             assert cards[key]['separator'] == expected_sep
-            assert cards[key]['changes']['separator_model'] == expected_sep
+            assert cards[key]['changes']['separator_model'] == expected_model
             assert cards[key]['changes']['midi_steps'] == expected_steps
-            assert cards[key]['bs_installed'] is True
+            assert cards[key]['bs_installed'] is (key != 'speed')
             assert cards[key]['bs_banner'] == {}
         assert cards['balanced']['missing_lyric_ids'] == ['romaji_asr']
         assert cards['balanced']['missing_install_id'] == 'romaji_asr'
         assert cards['speed']['changes']['language'] == 'ja'
 
-    # 3. Legacy PyTorch BS-RoFormer already installed still works seamlessly without forcing re-download
+    # 3. Legacy PyTorch BS-RoFormer installed must NOT hijack speed/balanced, and must still surface modern Duality upgrade
     with mock.patch.object(rec, 'local_resources', return_value=nvidia_low_free_ram), \
          mock.patch.object(rec.component_operations, 'preparation_catalog',
-                           return_value=base_ready + [zh_ready, installed_cuda]):
+                           return_value=base_ready + [zh_ready, installed_cuda, missing_duality, missing_foxjoy]):
         _res, active_lang, cards = rec.probe_recommendation_cards(draft_zh, 'zh', 'auto', lambda: False)
-        for key in ('speed', 'balanced', 'quality'):
-            assert cards[key]['separator'] == 'roformer'
-            assert cards[key]['changes']['roformer_device'] == 'cuda'
-            assert cards[key]['bs_installed'] is True
+        assert cards['speed']['separator'] == 'builtin'
+        assert cards['speed']['changes']['separator_model'] == 'dual'
+        assert cards['balanced']['separator'] == 'builtin'
+        assert cards['balanced']['bs_banner']['bundle_id'] == 'hq_separation'
+        assert cards['quality']['separator'] == 'roformer'
+        assert cards['quality']['changes']['roformer_device'] == 'cuda'
+        assert cards['quality']['bs_banner']['bundle_id'] == 'hq_separation'
 
 
 if __name__ == '__main__':

@@ -696,7 +696,7 @@ def _build_output_options(fmt: str, *, language: str, lyric_mode: str, source_st
     if fmt == 'vprx':
         return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4}.get(language, 4)}
     if fmt == 'svp':
-        lang_map = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
+        lang_map = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english', 'yue': 'cantonese'}
         opts: dict[str, Any] = {'down_sample': 0}
         if lyric_mode == 'adapt':
             opts['language_override'] = lang_map.get(language, 'mandarin')

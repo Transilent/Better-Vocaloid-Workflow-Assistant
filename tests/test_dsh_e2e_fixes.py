@@ -105,5 +105,62 @@ class PreparationAndSliderQmlSourceTests(unittest.TestCase):
         self.assertIn("preventStealing: true", slider)
 
 
+class PreparationRecommendationAndYueSyncTests(unittest.TestCase):
+    def test_recommendation_cards_do_not_force_legacy_pytorch_on_speed_or_balanced(self):
+        from vwa.preparation import preparation_commands, preparation_recommendation
+
+        draft = preparation_commands.PreparationDraft()
+        res = preparation_recommendation.Resources(
+            ram=16 * 1024**3,
+            output_free=50 * 1024**3,
+            install_free=50 * 1024**3,
+            vendor="NVIDIA",
+            vram=8 * 1024**3,
+            shared=8 * 1024**3,
+            dml=True,
+            cuda=True,
+            preference="auto",
+        )
+        fake_rows = [
+            {"id": "ffmpeg", "status": "ready", "title": "FFmpeg"},
+            {"id": "rmvpe", "status": "ready", "title": "RMVPE"},
+            {"id": "builtin", "status": "ready", "can_use": True, "title": "内置分离"},
+            {"id": "duality_kara2", "status": "missing", "can_install": True, "download_bytes": 230 * 1024**2, "required_bytes": 300 * 1024**2, "title": "Mel-Band RoFormer 三轨"},
+            {"id": "dereverb_foxjoy", "status": "missing", "can_install": True, "download_bytes": 90 * 1024**2, "required_bytes": 120 * 1024**2, "title": "FoxJoy 去混响"},
+            {"id": "roformer", "status": "ready", "health": {"installed_runtimes": ["cuda"]}, "title": "BS-RoFormer（旧版 PyTorch）"},
+            {"id": "tifa", "status": "ready", "title": "TiFA"},
+            {"id": "chinese", "status": "ready", "title": "中文识别"},
+        ]
+        with (
+            mock.patch.object(preparation_recommendation, "local_resources", return_value=res),
+            mock.patch.object(
+                preparation_recommendation.component_operations,
+                "preparation_catalog",
+                side_effect=lambda ids, alternate=None, check=None: [
+                    row for row in fake_rows
+                    if row["id"] in ids or (alternate and row["id"] == alternate[0])
+                ],
+            ),
+        ):
+            _, _, cards = preparation_recommendation.probe_recommendation_cards(draft, "en", "auto", lambda: False)
+
+        # 极速出谱 must stay on fast built-in separation, never legacy PyTorch.
+        self.assertEqual(cards["speed"]["separator"], "builtin")
+        self.assertEqual(cards["speed"]["changes"]["separator_model"], "dual")
+        self.assertEqual(cards["speed"]["changes"]["midi_steps"], 8)
+        # 均衡翻调 must NOT silently push retired legacy PyTorch, and must show the modern Duality upgrade banner.
+        self.assertEqual(cards["balanced"]["separator"], "builtin")
+        self.assertEqual(cards["balanced"]["bs_banner"]["bundle_id"], "hq_separation")
+        # 精细精修 also exposes the modern Duality upgrade banner.
+        self.assertEqual(cards["quality"]["bs_banner"]["bundle_id"], "hq_separation")
+        self.assertEqual(cards["quality"]["changes"]["midi_steps"], 32)
+
+    def test_cantonese_supported_in_convert_svp_language_map(self):
+        from vwa.formats.project_convert_worker import _build_output_options
+
+        opts = _build_output_options("svp", language="yue", lyric_mode="adapt", source_stem="song")
+        self.assertEqual(opts.get("language_override"), "cantonese")
+
+
 if __name__ == "__main__":
     unittest.main()

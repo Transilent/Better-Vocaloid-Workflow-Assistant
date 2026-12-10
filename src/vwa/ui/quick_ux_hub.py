@@ -691,7 +691,7 @@ class QuickUxHub(QObject):
                     self._bridge.setPreparationField('input_mode', 'local')
                     self._bridge.setPreparationField('lyrics', str(opts.get('lyrics') or ''))
                     self._bridge.setPreparationField('backing_lyrics', str(opts.get('backing_lyrics') or ''))
-                    if opts.get('language') in ('zh', 'ja', 'en'):
+                    if opts.get('language') in ('zh', 'ja', 'en', 'yue'):
                         self._bridge.setPreparationField('language', opts['language'])
                 self._bridge.chooseMusic(QUrl.fromLocalFile(music_path))
                 if hasattr(self._bridge, 'startPreparation'):

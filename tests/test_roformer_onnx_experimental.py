@@ -82,7 +82,7 @@ class RoformerOnnxExperimentalTest(unittest.TestCase):
         ])
         self.assertFalse(r_hybrid['recommend_onnx'])
         self.assertTrue(r_hybrid['has_nvidia_discrete'])
-        self.assertIn('CUDA', r_hybrid['reason'])
+        self.assertIn('Mel-Band RoFormer', r_hybrid['reason'])
 
         # 5. Pure NVIDIA -> do NOT recommend ONNX
         r_nv = _run([SimpleNamespace(index=0, name='NVIDIA GeForce RTX 4060', vendor_id=0x10DE,

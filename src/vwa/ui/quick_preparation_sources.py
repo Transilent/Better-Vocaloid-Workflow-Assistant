@@ -209,10 +209,13 @@ class QuickPreparationSources(QObject):
     def _recommendation_cards_view(self, draft, resources, active_lang, raw_cards):
         labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离质量',
                   'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备',
-                  'midi_steps': '扒谱步数', 'analysis_dereverb': '自动去混响'}
+                  'midi_steps': '扒谱步数', 'analysis_dereverb': '自动去混响',
+                  'expression_tier': '原唱参考', 'svp_version': 'SVP 版本格式'}
         values = {'dual': '内置轻量', 'duality': '高质三轨',
                   'duality_karaoke': '和声精修', 'roformer': '旧版 PyTorch', 'roformer_onnx': '经典两段 ONNX',
                   'auto': '自动加速', 'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU',
+                  'notes_only': '纯音符底稿', 'pitch_only': '原唱音高', 'full_reference': '原唱唱腔参考',
+                  'sv1_compat': 'SV1 通用版', 'sv2_native': 'SV2 原生版',
                   True: '开启', False: '关闭',
                   8: '8 步（极速）', 16: '16 步（均衡）', 32: '32 步（高精）',
                   **{key: profile.label for key, profile in PROFILES.items()}}
@@ -235,9 +238,9 @@ class QuickPreparationSources(QObject):
             hw_parts.append(tr('磁盘可用 {0}', capacity(resources.output_free)))
 
         meta = {
-            'speed': ('极速出谱', '8 步快速扒谱，优先省时，适合快速试听与打底稿。', 'play'),
-            'balanced': ('均衡翻调', '16 步标准扒谱 + 高质三轨分离与自动去混响，大多数歌曲首选。', 'sparkles'),
-            'quality': ('精细精修', '32 步高精扒谱 + 优先启用和声精修与去混响，适合密集配器与多层和声。', 'waveform'),
+            'speed': ('极速出谱', '内置轻量分离 + 8 步快速扒谱，优先省时，适合快速试听与打底稿。', 'play'),
+            'balanced': ('均衡翻调', '16 步标准扒谱 + 优先高质三轨分离与自动去混响，大多数歌曲首选。', 'sparkles'),
+            'quality': ('精细精修', '32 步高精扒谱 + 优先和声精修、去混响与唱腔参考，适合密集配器与多层和声。', 'waveform'),
         }
         recommended_key = 'balanced'
 

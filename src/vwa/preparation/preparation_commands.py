@@ -352,7 +352,7 @@ def draft_settings_changes(draft):
 
 
 def default_separator_model():
-    """Prefer installed Duality+KARA2 -> BS-RoFormer (PyTorch or ONNX); otherwise built-in Karaoke 2."""
+    """Prefer installed Duality+KARA2 -> BS-RoFormer ONNX -> legacy PyTorch -> built-in Karaoke 2."""
     try:
         from vwa.preparation import roformer_onnx_component
         if roformer_onnx_component.duality_status().get('ready'):
@@ -360,15 +360,15 @@ def default_separator_model():
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         pass
     try:
-        from vwa.app import optional_components
-        if optional_components.status().get('ready'):
-            return 'roformer'
-    except (ImportError, OSError, ValueError, KeyError, TypeError):
-        pass
-    try:
         from vwa.preparation import roformer_onnx_component
         if roformer_onnx_component.status().get('ready'):
             return 'roformer_onnx'
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        from vwa.app import optional_components
+        if optional_components.status().get('ready'):
+            return 'roformer'
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         pass
     return 'dual'

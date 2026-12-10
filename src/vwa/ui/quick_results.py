@@ -556,7 +556,12 @@ def _request_summary(row):
         source = (source + ' · ' + bv) if source else bv
     mode = _text(request.get('voice_mode')) or 'single'
     lang_code = _text(request.get('language')).lower()
-    language = '日语' if lang_code.startswith('ja') else '英语' if lang_code.startswith('en') else '中文'
+    language = (
+        '日语' if lang_code.startswith('ja')
+        else '英语' if lang_code.startswith('en')
+        else '粤语' if lang_code.startswith('yue')
+        else '中文'
+    )
     steps = request.get('midi_steps', 16)
     if type(steps) is not int or steps <= 0:
         steps = 16
