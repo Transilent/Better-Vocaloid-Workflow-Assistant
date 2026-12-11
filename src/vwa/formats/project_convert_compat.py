@@ -6,6 +6,7 @@ stay below the 800-line architecture ratchet with zero circular imports.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -349,3 +350,790 @@ def vsqx_english_dict_available(root: Path) -> bool:
         exp_path = Path(explicit)
         candidates.append(exp_path.parent.parent / DICTIONARY_PATH)
     return any(p.is_file() for p in candidates)
+
+
+_UFDATA_PITCH_POINT_LIMIT = 500_000
+_OPENSVIP_MIN_SENTINEL_X = -192_000
+_OPENSVIP_MAX_SENTINEL_X = 1_073_741_823
+
+
+def _emit_ufdata_absolute_runs(runs: list[list[tuple[int, float]]]) -> dict[str, Any] | None:
+    """Serialize ordered absolute pitch runs into spec-compliant UFData v1 ticks/values.
+
+    UtaFormatix Data v1 requires strictly ascending ``ticks`` and JSON ``null``
+    (Python ``None``) as the break/default sentinel when ``isAbsolute`` is True.
+    """
+    ordered = [run for run in runs if run]
+    if not ordered:
+        return None
+    ordered.sort(key=lambda r: r[0][0])
+
+    ticks: list[int] = []
+    values: list[float | None] = []
+    for idx, run in enumerate(ordered):
+        emitted_any = False
+        for t, v in run:
+            if ticks:
+                last_t = ticks[-1]
+                if t < last_t:
+                    continue
+                if t == last_t:
+                    if values[-1] is None:
+                        values[-1] = v
+                        emitted_any = True
+                    else:
+                        values[-1] = v
+                    continue
+            ticks.append(t)
+            values.append(v)
+            emitted_any = True
+        if not emitted_any:
+            continue
+        end_tick = ticks[-1]
+        next_start = ordered[idx + 1][0][0] if idx + 1 < len(ordered) else None
+        if next_start is None or next_start > end_tick + 1:
+            ticks.append(end_tick + 1)
+            values.append(None)
+
+    if not any(v is not None for v in values):
+        return None
+    if len(ticks) > _UFDATA_PITCH_POINT_LIMIT:
+        stride = math.ceil(len(ticks) / _UFDATA_PITCH_POINT_LIMIT)
+        ticks = ticks[::stride]
+        values = values[::stride]
+        if values and values[-1] is not None:
+            ticks.append(ticks[-1] + 1)
+            values.append(None)
+    return {'ticks': ticks, 'values': values, 'isAbsolute': True}
+
+
+def extract_ufdata_pitch_from_curve(points: Any, *, first_bar_tick: int = 1920) -> dict[str, Any] | None:
+    """Convert an OpenSVIP pitch ParamCurve point list to clean UFData v1 pitch data.
+
+    Translates OpenSVIP ``y <= -100`` break sentinels into strict-monotonic ticks
+    with ``null`` breaks, avoiding LibreSVIP's non-standard ``0`` break markers
+    and duplicate boundary timestamps that cause ACE Studio / UtaFormatix to drop
+    the pitch curve.
+    """
+    if not points:
+        return None
+    runs: list[list[tuple[int, float]]] = []
+    current: list[tuple[int, float]] = []
+    for pt in points:
+        if hasattr(pt, 'x') and hasattr(pt, 'y'):
+            raw_x, raw_y = pt.x, pt.y
+        elif isinstance(pt, (tuple, list)) and len(pt) >= 2:
+            raw_x, raw_y = pt[0], pt[1]
+        else:
+            continue
+        if type(raw_x) not in (int, float) or type(raw_y) not in (int, float):
+            continue
+        if not (math.isfinite(raw_x) and math.isfinite(raw_y)):
+            continue
+        x = int(round(raw_x))
+        y = float(raw_y)
+        if x <= _OPENSVIP_MIN_SENTINEL_X or x >= _OPENSVIP_MAX_SENTINEL_X:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        if y <= -100.0 or y <= 0.0:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        if not (100.0 <= y <= 12700.0):
+            continue
+        tick = x - int(first_bar_tick)
+        if tick < 0:
+            continue
+        semitone = round(y / 100.0, 6)
+        if current and tick == current[-1][0]:
+            current[-1] = (tick, semitone)
+        elif current and tick < current[-1][0]:
+            runs.append(current)
+            current = [(tick, semitone)]
+        else:
+            current.append((tick, semitone))
+    if current:
+        runs.append(current)
+    return _emit_ufdata_absolute_runs(runs)
+
+
+def sanitize_ufdata_pitch_dict(pitch: Any) -> dict[str, Any] | None:
+    """Normalize an existing UFData pitch dict to strictly ascending ticks and null breaks."""
+    if not isinstance(pitch, dict):
+        return None
+    raw_ticks = pitch.get('ticks')
+    raw_values = pitch.get('values')
+    is_absolute = pitch.get('isAbsolute')
+    if (not isinstance(raw_ticks, list) or not isinstance(raw_values, list)
+            or len(raw_ticks) != len(raw_values) or type(is_absolute) is not bool):
+        return None
+    if not raw_ticks:
+        return None
+    if not is_absolute:
+        dedup: dict[int, float] = {}
+        for t, v in zip(raw_ticks, raw_values):
+            if type(t) is int and t >= 0 and type(v) in (int, float) and math.isfinite(v) and -128.0 <= v <= 128.0:
+                dedup[t] = round(float(v), 6)
+        if not dedup or all(v == 0.0 for v in dedup.values()):
+            return None
+        sorted_ticks = sorted(dedup)
+        return {'ticks': sorted_ticks, 'values': [dedup[t] for t in sorted_ticks], 'isAbsolute': False}
+
+    runs: list[list[tuple[int, float]]] = []
+    current: list[tuple[int, float]] = []
+    for t, v in zip(raw_ticks, raw_values):
+        if type(t) is not int or t < 0:
+            continue
+        if v is None or (type(v) in (int, float) and (not math.isfinite(v) or v <= 0.0)):
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        if type(v) not in (int, float) or v > 127.0:
+            continue
+        val = round(float(v), 6)
+        if current and t == current[-1][0]:
+            current[-1] = (t, val)
+        elif current and t < current[-1][0]:
+            runs.append(current)
+            current = [(t, val)]
+        else:
+            current.append((t, val))
+    if current:
+        runs.append(current)
+    return _emit_ufdata_absolute_runs(runs)
+
+
+def _first_bar_tick_from_project(project: Any) -> int:
+    meters = getattr(project, 'time_signature_list', None) or []
+    if meters:
+        first = meters[0]
+        if hasattr(first, 'bar_length'):
+            return int(round(first.bar_length()))
+        numer = int(getattr(first, 'numerator', 4) or 4)
+        denom = int(getattr(first, 'denominator', 4) or 4)
+        return int(round(1920.0 * numer / denom))
+    return 1920
+
+
+def normalize_ufdata_pitch(
+    ufdata_path: Path,
+    project: Any,
+    *,
+    strip_pitch: bool = False,
+) -> dict[str, int]:
+    """Rewrite UFData pitch curves from the OpenSVIP project into spec-compliant UFData v1."""
+    doc = json.loads(ufdata_path.read_text(encoding='utf-8-sig'))
+    proj_obj = doc.get('project') if isinstance(doc, dict) else None
+    uf_tracks = proj_obj.get('tracks') if isinstance(proj_obj, dict) else None
+    if not isinstance(uf_tracks, list):
+        raise ValueError('UFData 输出结构无效，缺少轨道列表。')
+
+    singing_tracks = [t for t in getattr(project, 'track_list', ()) if hasattr(t, 'note_list')]
+    if len(uf_tracks) != len(singing_tracks):
+        raise ValueError('UFData 输出轨数与源工程不一致，无法写入音高曲线。')
+
+    first_bar_tick = _first_bar_tick_from_project(project)
+    expected_tracks_with_pitch = 0
+    tracks_with_pitch = 0
+    total_pitch_points = 0
+
+    for uf_track, singing_track in zip(uf_tracks, singing_tracks):
+        if not isinstance(uf_track, dict):
+            continue
+        if strip_pitch:
+            uf_track['pitch'] = None
+            continue
+        pitch_curve = getattr(getattr(singing_track, 'edited_params', None), 'pitch', None)
+        points_obj = getattr(pitch_curve, 'points', None)
+        raw_points = list(getattr(points_obj, 'root', None) or ())
+        rebuilt = extract_ufdata_pitch_from_curve(raw_points, first_bar_tick=first_bar_tick)
+        if rebuilt is not None:
+            expected_tracks_with_pitch += 1
+            uf_track['pitch'] = rebuilt
+            tracks_with_pitch += 1
+            total_pitch_points += sum(1 for v in rebuilt['values'] if v is not None)
+        else:
+            sanitized = sanitize_ufdata_pitch_dict(uf_track.get('pitch'))
+            uf_track['pitch'] = sanitized
+            if sanitized is not None:
+                tracks_with_pitch += 1
+                total_pitch_points += sum(1 for v in sanitized['values'] if v is not None)
+
+    ufdata_path.write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+    return {
+        'expected_tracks_with_pitch': expected_tracks_with_pitch,
+        'tracks_with_pitch': tracks_with_pitch,
+        'total_pitch_points': total_pitch_points,
+    }
+
+
+def verify_ufdata_pitch_output(
+    doc: dict[str, Any],
+    *,
+    expected_tracks_with_pitch: int,
+    strip_pitch: bool,
+) -> None:
+    """Verify read-back UFData pitch conforms to utaformatix-data v1 without lost curves."""
+    proj_obj = doc.get('project') if isinstance(doc, dict) else None
+    tracks = proj_obj.get('tracks') if isinstance(proj_obj, dict) else None
+    if not isinstance(tracks, list):
+        raise ValueError('UFData 输出的音高曲线回读校验失败，未写出这个文件。')
+
+    actual_with_pitch = 0
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        pitch = track.get('pitch')
+        if pitch is None:
+            continue
+        if not isinstance(pitch, dict):
+            raise ValueError('UFData 输出的音高曲线回读校验失败，未写出这个文件。')
+        ts = pitch.get('ticks')
+        vs = pitch.get('values')
+        is_abs = pitch.get('isAbsolute')
+        if (not isinstance(ts, list) or not isinstance(vs, list)
+                or len(ts) != len(vs) or type(is_abs) is not bool):
+            raise ValueError('UFData 输出的音高曲线回读校验失败，未写出这个文件。')
+        if strip_pitch and any(v is not None for v in vs):
+            raise ValueError('UFData 剥离音高后仍残留音高曲线，未写出这个文件。')
+        if any(type(t) is not int or t < 0 for t in ts) or any(a >= b for a, b in zip(ts, ts[1:])):
+            raise ValueError('UFData 输出的音高曲线时间轴无效，未写出这个文件。')
+        if is_abs:
+            if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v) or not (0.0 < v <= 127.0))
+                   for v in vs):
+                raise ValueError('UFData 输出的音高曲线包含无效断点或越界音高，未写出这个文件。')
+        if any(v is not None for v in vs):
+            actual_with_pitch += 1
+
+    if not strip_pitch and actual_with_pitch < expected_tracks_with_pitch:
+        raise ValueError('UFData 输出的音高曲线回读校验失败，未写出这个文件。')
+
+
+def _coerce_acep_float(value: Any) -> float | None:
+    if value is None or type(value) is bool:
+        return None
+    if type(value) in (int, float):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            num = float(text)
+        except ValueError:
+            return None
+        return num if math.isfinite(num) else None
+    return None
+
+
+def _parse_acep_anchor_runs(raw_points: Any) -> list[list[tuple[float, float]]]:
+    """Parse ACE Studio anchor points (flat [t, v, ...] or nested [[t, v], ...]) into gap-split runs."""
+    if not isinstance(raw_points, list) or not raw_points:
+        return []
+    pairs: list[tuple[Any, Any]] = []
+    if isinstance(raw_points[0], (list, tuple)):
+        for item in raw_points:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                pairs.append((item[0], item[1]))
+    elif len(raw_points) >= 2:
+        for i in range(0, len(raw_points) - 1, 2):
+            pairs.append((raw_points[i], raw_points[i + 1]))
+
+    runs: list[list[tuple[float, float]]] = []
+    current: list[tuple[float, float]] = []
+    for raw_t, raw_v in pairs:
+        t = _coerce_acep_float(raw_t)
+        if t is None:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        v = _coerce_acep_float(raw_v)
+        if v is None or v <= 0.0 or v > 127.0:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        if current and t < current[-1][0]:
+            runs.append(current)
+            current = [(t, v)]
+        elif current and t == current[-1][0]:
+            current[-1] = (t, v)
+        else:
+            current.append((t, v))
+    if current:
+        runs.append(current)
+    return runs
+
+
+def _monotonic_hermite_eval(points: list[tuple[float, float]], query_ticks: list[int]) -> list[float]:
+    """Evaluate Fritsch-Carlson monotonic cubic Hermite spline (matching ACE Studio MonotonicHermite)."""
+    n = len(points)
+    if n == 1:
+        return [points[0][1] for _ in query_ticks]
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    if n == 2:
+        dx = xs[1] - xs[0]
+        if dx <= 0.0:
+            return [ys[0] for _ in query_ticks]
+        slope = (ys[1] - ys[0]) / dx
+        return [ys[0] + slope * (q - xs[0]) for q in query_ticks]
+
+    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    d = [(ys[i + 1] - ys[i]) / h[i] if h[i] > 0.0 else 0.0 for i in range(n - 1)]
+    m = [0.0] * n
+    m[0] = d[0]
+    m[-1] = d[-1]
+    for i in range(1, n - 1):
+        if d[i - 1] * d[i] > 0.0:
+            w1 = 2.0 * h[i] + h[i - 1]
+            w2 = h[i] + 2.0 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+        else:
+            m[i] = 0.0
+    # Clamp endpoint tangents for monotonicity
+    if d[0] == 0.0:
+        m[0] = 0.0
+    elif m[0] * d[0] < 0.0:
+        m[0] = 0.0
+    elif abs(m[0]) > 3.0 * abs(d[0]):
+        m[0] = 3.0 * d[0]
+    if d[-1] == 0.0:
+        m[-1] = 0.0
+    elif m[-1] * d[-1] < 0.0:
+        m[-1] = 0.0
+    elif abs(m[-1]) > 3.0 * abs(d[-1]):
+        m[-1] = 3.0 * d[-1]
+
+    out: list[float] = []
+    seg = 0
+    for q in query_ticks:
+        if q <= xs[0]:
+            out.append(ys[0])
+            continue
+        if q >= xs[-1]:
+            out.append(ys[-1])
+            continue
+        while seg + 1 < n - 1 and q > xs[seg + 1]:
+            seg += 1
+        dx = h[seg]
+        if dx <= 0.0:
+            out.append(ys[seg])
+            continue
+        s = (q - xs[seg]) / dx
+        s2 = s * s
+        s3 = s2 * s
+        h00 = 2.0 * s3 - 3.0 * s2 + 1.0
+        h10 = s3 - 2.0 * s2 + s
+        h01 = -2.0 * s3 + 3.0 * s2
+        h11 = s3 - s2
+        out.append(h00 * ys[seg] + h10 * dx * m[seg] + h01 * ys[seg + 1] + h11 * dx * m[seg + 1])
+    return out
+
+
+def _acep_tempo_ticks_to_secs(tempos: list[tuple[int, float]]) -> Any:
+    """Build a fast tick -> seconds converter from sorted (tick, bpm) tempo events."""
+    ordered = sorted(tempos, key=lambda item: item[0])
+    if not ordered or ordered[0][0] != 0:
+        ordered.insert(0, (0, ordered[0][1] if ordered else 120.0))
+    starts: list[int] = []
+    cum_secs: list[float] = []
+    bpms: list[float] = []
+    acc = 0.0
+    for idx, (pos, bpm) in enumerate(ordered):
+        if idx > 0:
+            acc += (pos - ordered[idx - 1][0]) * 60.0 / (480.0 * ordered[idx - 1][1])
+        starts.append(pos)
+        cum_secs.append(acc)
+        bpms.append(bpm)
+
+    def to_secs(tick: float) -> float:
+        lo, hi = 0, len(starts) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if starts[mid] <= tick:
+                lo = mid
+            else:
+                hi = mid - 1
+        return cum_secs[lo] + (tick - starts[lo]) * 60.0 / (480.0 * bpms[lo])
+
+    return to_secs
+
+
+def _acep_base_pitch_at_tick(
+    notes: list[tuple[int, int, int]],
+    to_secs: Any,
+    pat_pos: int,
+) -> Any:
+    """Compute smooth ACE Studio base pitch (119 ms cosine transition) for relative pitchDelta data."""
+    if not notes:
+        return lambda _t: 60.0
+    ordered = sorted(notes, key=lambda n: n[0])
+    # Precompute note boundaries in seconds (matching ACE Studio / BasePitchCurve)
+    sec_notes = [
+        (to_secs(max(0, start + pat_pos)), to_secs(max(0, end + pat_pos)), float(key))
+        for start, end, key in ordered
+    ]
+    midpoints = [0.5 * (sec_notes[i][1] + sec_notes[i + 1][0]) for i in range(len(sec_notes) - 1)]
+    half_win = 0.060  # 60 ms half-width -> 120 ms cosine transition
+
+    def base_at(local_tick: int) -> float:
+        ts = to_secs(max(0, local_tick + pat_pos))
+        # Binary search the owning note segment by midpoint boundaries
+        lo, hi = 0, len(midpoints)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if ts >= midpoints[mid]:
+                lo = mid + 1
+            else:
+                hi = mid
+        key = sec_notes[lo][2]
+        # Smooth cosine crossfade near adjacent midpoint boundary
+        if lo > 0:
+            dist = ts - midpoints[lo - 1]
+            if dist < half_win:
+                prev_key = sec_notes[lo - 1][2]
+                alpha = 0.5 * (1.0 + math.sin(math.pi * dist / (2.0 * half_win)))
+                return prev_key + (key - prev_key) * alpha
+        if lo < len(midpoints):
+            dist = midpoints[lo] - ts
+            if dist < half_win:
+                next_key = sec_notes[lo + 1][2]
+                alpha = 0.5 * (1.0 + math.sin(math.pi * dist / (2.0 * half_win)))
+                return next_key + (key - next_key) * alpha
+        return key
+
+    return base_at
+
+
+def _build_acep_vuv_mask(params: dict[str, Any]) -> list[tuple[int, int, list[float | None]]]:
+    """Extract clip-local VUV segments where 0.0 marks unvoiced ticks."""
+    vuv_segs: list[tuple[int, int, list[float | None]]] = []
+    raw_vuv = params.get('vuv')
+    if not isinstance(raw_vuv, list):
+        return vuv_segs
+    for row in raw_vuv:
+        if not isinstance(row, dict):
+            continue
+        offset = _coerce_acep_float(row.get('offset'))
+        values = row.get('values')
+        if offset is None or not isinstance(values, list) or not values:
+            continue
+        start = int(round(offset))
+        parsed = [_coerce_acep_float(x) for x in values]
+        vuv_segs.append((start, start + len(parsed), parsed))
+    return vuv_segs
+
+
+def _is_unvoiced(local_tick: int, vuv_segs: list[tuple[int, int, list[float | None]]],
+                 anchor_vuv: list[tuple[float, float]] | None = None) -> bool:
+    for start, end, vals in vuv_segs:
+        if start <= local_tick < end:
+            v = vals[local_tick - start]
+            if v is not None and v == 0.0:
+                return True
+    if anchor_vuv:
+        # Step-hold lookup on pointsVUV pairs (tick, voiced_flag)
+        last_flag = None
+        for vt, vf in anchor_vuv:
+            if vt <= local_tick:
+                last_flag = vf
+            else:
+                break
+        if last_flag is not None and last_flag == 0.0:
+            return True
+    return False
+
+
+def _extract_acep_track_pitch(
+    track: dict[str, Any],
+    to_secs: Any,
+    *,
+    sample_step: int = 5,
+) -> dict[str, Any] | None:
+    """Extract an ACEP Sing track's full user pitch curves directly into UFData v1 format.
+
+    Supports both ACE Studio 2.x (ACEP2) absolute ``type: 'anchor'`` curves
+    (with MonotonicHermite interpolation and ``pointsVUV``) and ACE Studio 1.x/2.x
+    relative ``type: 'data'`` curves (including numeric-string values, ``vuv``
+    masking, and smooth ``BasePitchCurve`` addition), respecting clip cropping
+    (``clipPos`` / ``clipDur``) and clip timeline placement (``pos``).
+    """
+    runs: list[list[tuple[int, float]]] = []
+    patterns = track.get('patterns')
+    if not isinstance(patterns, list):
+        return None
+
+    for pat in patterns:
+        if not isinstance(pat, dict) or pat.get('enabled') is False:
+            continue
+        pat_pos = int(round(_coerce_acep_float(pat.get('pos')) or 0.0))
+        clip_pos = int(round(_coerce_acep_float(pat.get('clipPos')) or 0.0))
+        clip_dur_val = _coerce_acep_float(pat.get('clipDur'))
+        if clip_dur_val is None or clip_dur_val <= 0.0:
+            clip_dur_val = _coerce_acep_float(pat.get('dur'))
+        clip_end = (clip_pos + int(round(clip_dur_val))) if (clip_dur_val is not None and clip_dur_val > 0.0) else None
+
+        params = pat.get('parameters')
+        if not isinstance(params, dict):
+            continue
+
+        # Collect pitch segments from pitchDelta (plus fallback keys if present in newer ACEP2 revisions).
+        # ACE Studio v24+ stores pitchDelta as a sparse curve (type: 'curve' / 'sparse' / 'anchor')
+        # either as a list of segment dicts, a single segment dict, or a flat/nested points list.
+        pitch_segments: list[dict[str, Any]] = []
+        for key in ('pitchDelta', 'pitch', 'userPitch'):
+            raw = params.get(key)
+            if isinstance(raw, dict):
+                pitch_segments.append(raw)
+            elif isinstance(raw, list) and raw:
+                if any(isinstance(seg, dict) for seg in raw):
+                    pitch_segments.extend(seg for seg in raw if isinstance(seg, dict))
+                else:
+                    # Direct flat [t0, v0, ...] or nested [[t0, v0], ...] points array
+                    pitch_segments.append({'type': 'curve', 'points': raw})
+        if not pitch_segments:
+            continue
+
+        # Build clip-local note list for BasePitchCurve (needed for relative 'data' curves)
+        clip_notes: list[tuple[int, int, int]] = []
+        for note in pat.get('notes', []) if isinstance(pat.get('notes'), list) else ():
+            if not isinstance(note, dict):
+                continue
+            npos = _coerce_acep_float(note.get('pos'))
+            ndur = _coerce_acep_float(note.get('dur'))
+            npitch = _coerce_acep_float(note.get('pitch'))
+            if npos is None or ndur is None or ndur <= 0.0 or npitch is None:
+                continue
+            clip_notes.append((int(round(npos)), int(round(npos + ndur)), int(round(npitch))))
+
+        vuv_segs = _build_acep_vuv_mask(params)
+        base_at = _acep_base_pitch_at_tick(clip_notes, to_secs, pat_pos)
+
+        for seg in pitch_segments:
+            seg_type = str(seg.get('type') or '').lower()
+            has_points = isinstance(seg.get('points'), list) and bool(seg.get('points'))
+            has_ticks_values = (
+                isinstance(seg.get('ticks'), list) and isinstance(seg.get('values'), list)
+                and len(seg['ticks']) == len(seg['values']) and bool(seg['ticks'])
+            )
+            if seg_type in ('anchor', 'curve', 'sparse') or (has_points and seg_type != 'data') or has_ticks_values:
+                if has_ticks_values and not has_points:
+                    raw_pts = [[t, v] for t, v in zip(seg['ticks'], seg['values'])]
+                else:
+                    raw_pts = seg.get('points')
+                anchor_runs = _parse_acep_anchor_runs(raw_pts)
+                anchor_vuv_runs = _parse_acep_anchor_runs(seg.get('pointsVUV'))
+                anchor_vuv: list[tuple[float, float]] = [pt for sub in anchor_vuv_runs for pt in sub]
+                for arun in anchor_runs:
+                    t_lo = math.floor(arun[0][0])
+                    t_hi = math.ceil(arun[-1][0])
+                    if clip_end is not None:
+                        t_lo = max(t_lo, clip_pos)
+                        t_hi = min(t_hi, clip_end - 1)
+                    else:
+                        t_lo = max(t_lo, clip_pos)
+                    if t_hi < t_lo:
+                        continue
+                    # Include every sample_step tick + exact anchor ticks + endpoints
+                    grid_set = set(range(t_lo, t_hi + 1, max(1, sample_step)))
+                    grid_set.add(t_lo)
+                    grid_set.add(t_hi)
+                    for ax, _ in arun:
+                        ai = int(round(ax))
+                        if t_lo <= ai <= t_hi:
+                            grid_set.add(ai)
+                    grid = sorted(grid_set)
+                    evals = _monotonic_hermite_eval(arun, grid)
+                    cur: list[tuple[int, float]] = []
+                    for lt, val in zip(grid, evals):
+                        gt = lt + pat_pos
+                        if gt < 0 or _is_unvoiced(lt, vuv_segs, anchor_vuv) or not (0.0 < val <= 127.0):
+                            if cur:
+                                runs.append(cur)
+                                cur = []
+                            continue
+                        cur.append((gt, round(val, 6)))
+                    if cur:
+                        runs.append(cur)
+            elif seg_type in ('data', ''):
+                offset_val = _coerce_acep_float(seg.get('offset'))
+                raw_vals = seg.get('values')
+                if offset_val is None or not isinstance(raw_vals, list) or not raw_vals:
+                    continue
+                seg_start = int(round(offset_val))
+                seg_end = seg_start + len(raw_vals)
+                vis_start = max(seg_start, clip_pos)
+                vis_end = min(seg_end, clip_end) if clip_end is not None else seg_end
+                if vis_end <= vis_start:
+                    continue
+                cur = []
+                last_emitted = None
+                for lt in range(vis_start, vis_end):
+                    delta = _coerce_acep_float(raw_vals[lt - seg_start])
+                    gt = lt + pat_pos
+                    if delta is None or gt < 0 or _is_unvoiced(lt, vuv_segs):
+                        if cur:
+                            runs.append(cur)
+                            cur = []
+                            last_emitted = None
+                        continue
+                    # Keep segment starts, ends, and every sample_step ticks for compact fidelity
+                    is_edge = (not cur) or (lt == vis_end - 1)
+                    if not is_edge and last_emitted is not None and (lt - last_emitted) < sample_step:
+                        # Also check if next tick is a break so we don't drop the last voiced sample
+                        nxt = lt + 1
+                        nxt_delta = _coerce_acep_float(raw_vals[nxt - seg_start]) if nxt < vis_end else None
+                        if nxt_delta is not None and not _is_unvoiced(nxt, vuv_segs):
+                            continue
+                    abs_semi = base_at(lt) + delta
+                    if not (0.0 < abs_semi <= 127.0):
+                        if cur:
+                            runs.append(cur)
+                            cur = []
+                            last_emitted = None
+                        continue
+                    cur.append((gt, round(abs_semi, 6)))
+                    last_emitted = lt
+                if cur:
+                    runs.append(cur)
+
+    return _emit_ufdata_absolute_runs(runs)
+
+
+def build_ufdata_from_acep(
+    acep_data: dict[str, Any],
+    *,
+    project_name: str,
+    selected_vocal_indices: set[int] | list[int] | None = None,
+    include_pitch: bool = True,
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Build a complete spec-compliant UFData v1 document directly from decoded ACEP data."""
+    proj = acep_data.get('project') if isinstance(acep_data, dict) else None
+    if not isinstance(proj, dict):
+        raise ValueError('ACEP 工程缺少可用的项目数据。')
+
+    # Tempos
+    tempos_out: list[dict[str, Any]] = []
+    tempo_pairs: list[tuple[int, float]] = []
+    for row in proj.get('tempos', []) if isinstance(proj.get('tempos'), list) else ():
+        if not isinstance(row, dict):
+            continue
+        pos = _coerce_acep_float(row.get('position'))
+        bpm = _coerce_acep_float(row.get('bpm'))
+        if pos is None or bpm is None or not (0.0 < bpm <= 1000.0):
+            continue
+        tick = max(0, int(round(pos)))
+        tempos_out.append({'tickPosition': tick, 'bpm': float(bpm)})
+        tempo_pairs.append((tick, float(bpm)))
+    tempos_out.sort(key=lambda item: item['tickPosition'])
+    if not tempos_out or tempos_out[0]['tickPosition'] != 0:
+        first_bpm = tempos_out[0]['bpm'] if tempos_out else 120.0
+        tempos_out.insert(0, {'tickPosition': 0, 'bpm': first_bpm})
+        tempo_pairs.insert(0, (0, first_bpm))
+    to_secs = _acep_tempo_ticks_to_secs(tempo_pairs)
+
+    # Time signatures
+    meters_out: list[dict[str, Any]] = []
+    for row in proj.get('timeSignatures', []) if isinstance(proj.get('timeSignatures'), list) else ():
+        if not isinstance(row, dict):
+            continue
+        bar_pos = max(0, int(round(_coerce_acep_float(row.get('barPos')) or 0.0)))
+        numer = int(round(_coerce_acep_float(row.get('numerator')) or 4.0))
+        denom = int(round(_coerce_acep_float(row.get('denominator')) or 4.0))
+        if numer > 0 and denom > 0:
+            meters_out.append({'measurePosition': bar_pos, 'numerator': numer, 'denominator': denom})
+    meters_out.sort(key=lambda item: item['measurePosition'])
+    if not meters_out:
+        bpb = int(round(_coerce_acep_float(proj.get('beatsPerBar')) or 4.0))
+        meters_out = [{'measurePosition': 0, 'numerator': max(1, bpb), 'denominator': 4}]
+    elif meters_out[0]['measurePosition'] != 0:
+        meters_out.insert(0, {'measurePosition': 0, 'numerator': 4, 'denominator': 4})
+
+    # Sing tracks
+    raw_tracks = proj.get('tracks', [])
+    if not isinstance(raw_tracks, list):
+        raise ValueError('ACEP 工程缺少轨道列表。')
+    sing_tracks = [tr for tr in raw_tracks if isinstance(tr, dict) and tr.get('type') == 'sing']
+    selected_set = set(selected_vocal_indices) if selected_vocal_indices is not None else None
+
+    uf_tracks: list[dict[str, Any]] = []
+    tracks_with_pitch = 0
+    total_notes = 0
+    total_pitch_points = 0
+
+    for vocal_idx, tr in enumerate(sing_tracks):
+        if selected_set is not None and vocal_idx not in selected_set:
+            continue
+        notes_out: list[dict[str, Any]] = []
+        for pat in tr.get('patterns', []) if isinstance(tr.get('patterns'), list) else ():
+            if not isinstance(pat, dict) or pat.get('enabled') is False:
+                continue
+            pat_pos = int(round(_coerce_acep_float(pat.get('pos')) or 0.0))
+            clip_pos = int(round(_coerce_acep_float(pat.get('clipPos')) or 0.0))
+            clip_dur_val = _coerce_acep_float(pat.get('clipDur'))
+            if clip_dur_val is None or clip_dur_val <= 0.0:
+                clip_dur_val = _coerce_acep_float(pat.get('dur'))
+            clip_end = (clip_pos + int(round(clip_dur_val))) if (clip_dur_val is not None and clip_dur_val > 0.0) else None
+            for note in pat.get('notes', []) if isinstance(pat.get('notes'), list) else ():
+                if not isinstance(note, dict):
+                    continue
+                npos = _coerce_acep_float(note.get('pos'))
+                ndur = _coerce_acep_float(note.get('dur'))
+                npitch = _coerce_acep_float(note.get('pitch'))
+                if npos is None or ndur is None or ndur <= 0.0 or npitch is None:
+                    continue
+                a = max(int(round(npos)), clip_pos, -pat_pos)
+                b = int(round(npos + ndur))
+                if clip_end is not None:
+                    b = min(b, clip_end)
+                if a >= b:
+                    continue
+                tick_on = pat_pos + a
+                tick_off = pat_pos + b
+                key = max(0, min(127, int(round(npitch))))
+                lyric = str(note.get('lyric') or '')
+                entry: dict[str, Any] = {'key': key, 'tickOn': tick_on, 'tickOff': tick_off, 'lyric': lyric}
+                phoneme = note.get('syllable') or note.get('pronunciation')
+                if isinstance(phoneme, str) and phoneme.strip():
+                    entry['phoneme'] = phoneme.strip()
+                notes_out.append(entry)
+        notes_out.sort(key=lambda item: (item['tickOn'], item['key'], item['tickOff']))
+        total_notes += len(notes_out)
+
+        pitch_obj = _extract_acep_track_pitch(tr, to_secs) if include_pitch else None
+        if pitch_obj is not None:
+            tracks_with_pitch += 1
+            total_pitch_points += sum(1 for v in pitch_obj['values'] if v is not None)
+
+        track_name = str(tr.get('name') or f'轨道 {vocal_idx + 1}')
+        uf_tracks.append({
+            'name': track_name,
+            'notes': notes_out,
+            'pitch': pitch_obj,
+        })
+
+    if not uf_tracks:
+        raise ValueError('源工程中未找到选中的人声轨。')
+
+    doc = {
+        'formatVersion': 1,
+        'project': {
+            'name': project_name or 'converted',
+            'tracks': uf_tracks,
+            'timeSignatures': meters_out,
+            'tempos': tempos_out,
+            'measurePrefix': 0,
+        },
+    }
+    stats = {
+        'tracks_with_pitch': tracks_with_pitch,
+        'total_notes': total_notes,
+        'total_pitch_points': total_pitch_points,
+    }
+    return doc, stats
