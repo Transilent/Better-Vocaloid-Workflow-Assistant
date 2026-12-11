@@ -352,7 +352,7 @@ def vsqx_english_dict_available(root: Path) -> bool:
     return any(p.is_file() for p in candidates)
 
 
-_UFDATA_PITCH_POINT_LIMIT = 500_000
+_UFDATA_PITCH_POINT_LIMIT = 350_000
 _OPENSVIP_MIN_SENTINEL_X = -192_000
 _OPENSVIP_MAX_SENTINEL_X = 1_073_741_823
 
@@ -370,35 +370,32 @@ def _emit_ufdata_absolute_runs(runs: list[list[tuple[int, float]]]) -> dict[str,
 
     ticks: list[int] = []
     values: list[float | None] = []
-    for idx, run in enumerate(ordered):
-        emitted_any = False
+    for run in ordered:
+        started_run = False
         for t, v in run:
             if ticks:
                 last_t = ticks[-1]
                 if t < last_t:
                     continue
                 if t == last_t:
-                    if values[-1] is None:
-                        values[-1] = v
-                        emitted_any = True
-                    else:
-                        values[-1] = v
+                    values[-1] = v
+                    started_run = True
                     continue
+                if not started_run and t > last_t + 1 and values[-1] is not None:
+                    ticks.append(last_t + 1)
+                    values.append(None)
             ticks.append(t)
             values.append(v)
-            emitted_any = True
-        if not emitted_any:
-            continue
-        end_tick = ticks[-1]
-        next_start = ordered[idx + 1][0][0] if idx + 1 < len(ordered) else None
-        if next_start is None or next_start > end_tick + 1:
-            ticks.append(end_tick + 1)
-            values.append(None)
+            started_run = True
+
+    if ticks and values[-1] is not None:
+        ticks.append(ticks[-1] + 1)
+        values.append(None)
 
     if not any(v is not None for v in values):
         return None
     if len(ticks) > _UFDATA_PITCH_POINT_LIMIT:
-        stride = math.ceil(len(ticks) / _UFDATA_PITCH_POINT_LIMIT)
+        stride = math.ceil(len(ticks) / (_UFDATA_PITCH_POINT_LIMIT - 1))
         ticks = ticks[::stride]
         values = values[::stride]
         if values and values[-1] is not None:
@@ -811,6 +808,28 @@ def _acep_base_pitch_at_tick(
     return base_at
 
 
+def _parse_acep_vuv_pairs(raw_points: Any) -> list[tuple[float, float]]:
+    """Parse ACEP pointsVUV pairs (preserving 0.0 unvoiced flags alongside 1.0 voiced flags)."""
+    if not isinstance(raw_points, list) or not raw_points:
+        return []
+    pairs: list[tuple[Any, Any]] = []
+    if isinstance(raw_points[0], (list, tuple)):
+        for item in raw_points:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                pairs.append((item[0], item[1]))
+    elif len(raw_points) >= 2:
+        for i in range(0, len(raw_points) - 1, 2):
+            pairs.append((raw_points[i], raw_points[i + 1]))
+    out: list[tuple[float, float]] = []
+    for raw_t, raw_v in pairs:
+        t = _coerce_acep_float(raw_t)
+        v = _coerce_acep_float(raw_v)
+        if t is not None and v is not None:
+            out.append((t, v))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
 def _build_acep_vuv_mask(params: dict[str, Any]) -> list[tuple[int, int, list[float | None]]]:
     """Extract clip-local VUV segments where 0.0 marks unvoiced ticks."""
     vuv_segs: list[tuple[int, int, list[float | None]]] = []
@@ -928,8 +947,7 @@ def _extract_acep_track_pitch(
                 else:
                     raw_pts = seg.get('points')
                 anchor_runs = _parse_acep_anchor_runs(raw_pts)
-                anchor_vuv_runs = _parse_acep_anchor_runs(seg.get('pointsVUV'))
-                anchor_vuv: list[tuple[float, float]] = [pt for sub in anchor_vuv_runs for pt in sub]
+                anchor_vuv = _parse_acep_vuv_pairs(seg.get('pointsVUV'))
                 for arun in anchor_runs:
                     t_lo = math.floor(arun[0][0])
                     t_hi = math.ceil(arun[-1][0])
@@ -1018,9 +1036,8 @@ def build_ufdata_from_acep(
     if not isinstance(proj, dict):
         raise ValueError('ACEP 工程缺少可用的项目数据。')
 
-    # Tempos
-    tempos_out: list[dict[str, Any]] = []
-    tempo_pairs: list[tuple[int, float]] = []
+    # Tempos (deduplicated by tickPosition so read-back strictly-increasing check always holds)
+    tempos_by_tick: dict[int, float] = {}
     for row in proj.get('tempos', []) if isinstance(proj.get('tempos'), list) else ():
         if not isinstance(row, dict):
             continue
@@ -1028,18 +1045,16 @@ def build_ufdata_from_acep(
         bpm = _coerce_acep_float(row.get('bpm'))
         if pos is None or bpm is None or not (0.0 < bpm <= 1000.0):
             continue
-        tick = max(0, int(round(pos)))
-        tempos_out.append({'tickPosition': tick, 'bpm': float(bpm)})
-        tempo_pairs.append((tick, float(bpm)))
-    tempos_out.sort(key=lambda item: item['tickPosition'])
-    if not tempos_out or tempos_out[0]['tickPosition'] != 0:
-        first_bpm = tempos_out[0]['bpm'] if tempos_out else 120.0
-        tempos_out.insert(0, {'tickPosition': 0, 'bpm': first_bpm})
+        tempos_by_tick[max(0, int(round(pos)))] = float(bpm)
+    tempo_pairs = sorted(tempos_by_tick.items())
+    if not tempo_pairs or tempo_pairs[0][0] != 0:
+        first_bpm = tempo_pairs[0][1] if tempo_pairs else 120.0
         tempo_pairs.insert(0, (0, first_bpm))
+    tempos_out = [{'tickPosition': tick, 'bpm': bpm} for tick, bpm in tempo_pairs]
     to_secs = _acep_tempo_ticks_to_secs(tempo_pairs)
 
-    # Time signatures
-    meters_out: list[dict[str, Any]] = []
+    # Time signatures (deduplicated by measurePosition)
+    meters_by_bar: dict[int, tuple[int, int]] = {}
     for row in proj.get('timeSignatures', []) if isinstance(proj.get('timeSignatures'), list) else ():
         if not isinstance(row, dict):
             continue
@@ -1047,13 +1062,16 @@ def build_ufdata_from_acep(
         numer = int(round(_coerce_acep_float(row.get('numerator')) or 4.0))
         denom = int(round(_coerce_acep_float(row.get('denominator')) or 4.0))
         if numer > 0 and denom > 0:
-            meters_out.append({'measurePosition': bar_pos, 'numerator': numer, 'denominator': denom})
-    meters_out.sort(key=lambda item: item['measurePosition'])
-    if not meters_out:
+            meters_by_bar[bar_pos] = (numer, denom)
+    if not meters_by_bar:
         bpb = int(round(_coerce_acep_float(proj.get('beatsPerBar')) or 4.0))
-        meters_out = [{'measurePosition': 0, 'numerator': max(1, bpb), 'denominator': 4}]
-    elif meters_out[0]['measurePosition'] != 0:
-        meters_out.insert(0, {'measurePosition': 0, 'numerator': 4, 'denominator': 4})
+        meters_by_bar[0] = (max(1, bpb), 4)
+    elif 0 not in meters_by_bar:
+        meters_by_bar[0] = (4, 4)
+    meters_out = [
+        {'measurePosition': bar_pos, 'numerator': numer, 'denominator': denom}
+        for bar_pos, (numer, denom) in sorted(meters_by_bar.items())
+    ]
 
     # Sing tracks
     raw_tracks = proj.get('tracks', [])
