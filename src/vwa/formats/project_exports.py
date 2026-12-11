@@ -1019,6 +1019,9 @@ def export_projects(job, request):
                     if any(row['status']=='partial' for row in details['pitch_protection']['tracks']): print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
             if not pitch_requested:
                 remove_pitch_data(pending,fmt)
+            if fmt == 'ufdata':
+                from vwa.formats.project_convert_compat import normalize_ufdata_pitch
+                normalize_ufdata_pitch(pending, draft, strip_pitch=(not pitch_requested))
             if fmt=='svp' and not clean:
                 from vwa.tuning.tuning_engine import legacy_export
                 original=pending.read_bytes()

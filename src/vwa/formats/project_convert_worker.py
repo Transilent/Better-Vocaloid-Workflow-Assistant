@@ -25,12 +25,15 @@ from typing import Any
 from vwa.app.common import DATA_ROOT, ROOT, file_hash
 from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class, export_runtime
 from vwa.formats.project_convert_compat import (
+    build_ufdata_from_acep,
     detect_tracks_language as _detect_language,
     detect_ust_encoding,
     friendly_project_error,
+    normalize_ufdata_pitch,
     patch_ustx_masked_curve,
     prepare_diffsinger_project,
     strip_extended_prefix,
+    verify_ufdata_pitch_output,
     vsqx_english_dict_available,
 )
 
@@ -1178,6 +1181,7 @@ def _dump_and_verify_one(
             raise
 
         # Apply VWA's proven post-dump fixes
+        ufdata_pitch_stats = None
         if options['lyric_mode'] == 'adapt' and language == 'en' and target_format == 'ustx':
             restore_english_ustx_lyrics(pending, sub_project)
         elif target_format == 'vsqx':
@@ -1190,6 +1194,12 @@ def _dump_and_verify_one(
                 )
             vsqx_options = dict(adapt_continuations=adapt, english_phones=english_phones)
             restore_vsqx_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
+        elif target_format == 'ufdata':
+            ufdata_pitch_stats = normalize_ufdata_pitch(
+                pending,
+                writer_input,
+                strip_pitch=(options['pitch_mode'] == 'strip'),
+            )
         if options['pitch_mode'] == 'strip' and target_format in ('ustx', 'svp', 'vsqx'):
             remove_pitch_data(pending, target_format)
 
@@ -1224,6 +1234,12 @@ def _dump_and_verify_one(
             elif target_format == 'ustx' and source_format in ('ccs', 'musicxml', 'svip3'):
                 _verify_checked_output_timing(draft, _ustx_written_timing(lay_out), source_format)
                 validation = 'note_count_and_timing'
+            elif target_format == 'ufdata' and ufdata_pitch_stats is not None:
+                verify_ufdata_pitch_output(
+                    snap_out.data,
+                    expected_tracks_with_pitch=ufdata_pitch_stats['expected_tracks_with_pitch'],
+                    strip_pitch=(options['pitch_mode'] == 'strip'),
+                )
         elif spec.can_read:
             reloaded = _load_with_converter(converter, pending, target_format)
             output_notes = sum(
@@ -1360,7 +1376,116 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
     return _run_conversion(payload)
 
 
+def _convert_acep_to_ufdata_native(payload: dict[str, Any]) -> dict[str, Any]:
+    """Direct ACE Studio-aligned ACEP -> UFData v1 export preserving anchor/data pitch curves."""
+    from types import SimpleNamespace
+    from vwa.formats.acep_adapter import ACEP
+    from vwa.formats.project_io import read_source
+
+    source_path = Path(payload['source_path']).resolve()
+    options = payload['options']
+    selected_vocal_indices = sorted(set(int(i) for i in payload['selected_vocal_indices']))
+    planned_outputs = payload['planned_outputs']
+    source_spec = SPECS_BY_ID['acep']
+    target_spec = SPECS_BY_ID['ufdata']
+    include_pitch = (options['pitch_mode'] == 'keep')
+
+    acep_data = ACEP.read(source_path.read_bytes())
+    raw_tracks = acep_data.get('project', {}).get('tracks', [])
+    has_inst = any(isinstance(t, dict) and t.get('type') != 'sing' for t in raw_tracks)
+
+    groups = (
+        [[idx] for idx in selected_vocal_indices]
+        if options['split_tracks'] and len(selected_vocal_indices) > 1
+        else [selected_vocal_indices]
+    )
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    all_lyric_tracks: list[Any] = []
+
+    for group, plan in zip(groups, planned_outputs, strict=True):
+        target_path = Path(plan['path'])
+        pending = Path(plan['staged_path'])
+        try:
+            doc, stats = build_ufdata_from_acep(
+                acep_data,
+                project_name=source_path.stem,
+                selected_vocal_indices=group,
+                include_pitch=include_pitch,
+            )
+            pending.write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+
+            snap_out = read_source(pending)
+            _, lay_out = snap_out.score.geometry
+            output_notes = sum(t.note_count for t in lay_out.tracks if not t.instrumental)
+            source_notes = stats['total_notes']
+            if output_notes != source_notes:
+                raise ValueError(
+                    f'{target_spec.short_label} 回读音符数不符（应有 {source_notes}，实得 {output_notes}），未写出这个文件。'
+                )
+            verify_ufdata_pitch_output(
+                snap_out.data,
+                expected_tracks_with_pitch=stats['tracks_with_pitch'],
+                strip_pitch=(not include_pitch),
+            )
+            size = pending.stat().st_size
+            digest = file_hash(pending)
+        except Exception:
+            pending.unlink(missing_ok=True)
+            raise
+
+        track_names = [str(t.get('name') or f'轨道 {i + 1}') for i, t in enumerate(doc['project']['tracks'])]
+        for uf_tr in doc['project']['tracks']:
+            all_lyric_tracks.append(
+                SimpleNamespace(note_list=[SimpleNamespace(lyric=n.get('lyric', '')) for n in uf_tr.get('notes', ())])
+            )
+        results.append({
+            'path': strip_extended_prefix(target_path),
+            'fileName': target_path.name,
+            'trackNames': track_names,
+            'sourceNotes': source_notes,
+            'outputNotes': output_notes,
+            'lineCount': 0,
+            'verified': True,
+            'validationLevel': 'note_count_and_pitch',
+            'sizeBytes': size,
+            'sha256': digest,
+        })
+
+    language = _detect_language(all_lyric_tracks)
+    preserved = ['原工程音符、歌词与时间轴']
+    if include_pitch:
+        preserved.append('回读核对的 ACEP 原生音高曲线（含锚点与偏移曲线）')
+    omitted: list[str] = ['原编辑器专有声库音色、AI 参数与混音插件']
+    if not include_pitch:
+        omitted.append('音高曲线与颤音（按所选「剥离音高」策略主动清除）')
+    if has_inst:
+        omitted.append(f'伴奏轨（{target_spec.short_label} 格式不含伴奏轨）')
+
+    return {
+        'operation': 'rebuild',
+        'sourcePath': strip_extended_prefix(source_path),
+        'sourceFormat': 'acep',
+        'sourceLabel': source_spec.label,
+        'targetFormat': 'ufdata',
+        'targetLabel': target_spec.label,
+        'targetGroup': target_spec.group,
+        'readerEngine': 'vwa_acep_native_ufdata',
+        'detectedLanguage': language,
+        'outputDir': strip_extended_prefix(payload['output_dir']),
+        'outputs': results,
+        'preserved': preserved,
+        'omitted': omitted,
+        'warnings': warnings,
+        'canSendToTuning': True,
+        'canSendToChorus': True,
+    }
+
+
 def _run_conversion(payload, *, draft_media_dir=None):
+    if payload['source_format'] == 'acep' and payload['target_format'] == 'ufdata':
+        return _convert_acep_to_ufdata_native(payload)
     _bootstrap_libresvip(protect_svp=payload['target_format'] == 'svp')
     from libresvip.model.base import InstrumentalTrack, SingingTrack
 

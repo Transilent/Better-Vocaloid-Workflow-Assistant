@@ -114,6 +114,8 @@ def _check_cbor_json(value, codec=None):
             return values
         if type(item) is list:
             return [visit(content, depth + 1) for content in item]
+        if type(item) is float and math.isnan(item):
+            return None
         if not (type(item) in (bool, str, int)
                 or type(item) is float and math.isfinite(item)):
             raise ValueError(ACE_BAD)
@@ -150,7 +152,8 @@ def _read_ace(raw):
             return {'container': 'acep-plain', 'project': envelope}
         if (not isinstance(envelope, dict) or type(envelope.get('version')) is not int
                 or envelope['version'] != 1000 or envelope.get('compressMethod') != 'zstd'
-                or envelope.get('salt') not in (None, '') or not isinstance(envelope.get('content'), str)):
+                or (envelope.get('salt') is not None and not isinstance(envelope.get('salt'), str))
+                or not isinstance(envelope.get('content'), str)):
             raise ValueError(ACE_BAD)
         payload = b64decode(envelope['content'], validate=True)
     except (UnicodeError, RecursionError, ValueError) as error:
