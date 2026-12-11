@@ -34,12 +34,12 @@ def _number(value):
     return type(value) in (int, float) and -2**62 < value < 2**62
 
 
-def _anchors(pairs, scale=1.):
+def _anchors(pairs, scale=1., *, mode='anchors'):
     points = sorted((x, y * scale) for x, y in pairs if _number(x) and _number(y))
     if not points:
         return None
     xs, ys = zip(*points)
-    return _curve('anchors', xs, ys)
+    return _curve(mode, xs, ys)
 
 
 def has_authored_pitch(data, format, part):
@@ -140,20 +140,55 @@ def _collect(data, format, part):
         params = part.get('parameters')
         if not isinstance(params, dict):
             return ()
-        segments = params.get(PITCH_CHANNEL, [])
-        voiced = _ace_curve({'parameters': {PITCH_CHANNEL: params.get('vuv', [])}}) or []
-        voiced = [(row['offset'], np.asarray(row['values']) == 0) for row in voiced]
+        raw_segments = params.get(PITCH_CHANNEL, [])
+        if isinstance(raw_segments, dict):
+            segments = [raw_segments]
+        elif isinstance(raw_segments, list) and raw_segments and not any(isinstance(x, dict) for x in raw_segments):
+            segments = [{'type': 'curve', 'points': raw_segments}]
+        else:
+            segments = raw_segments if isinstance(raw_segments, list) else []
+
+        def _coerce_float(val):
+            if val is None or type(val) is bool:
+                return np.nan
+            if type(val) in (int, float):
+                return float(val) if math.isfinite(val) else np.nan
+            if isinstance(val, str):
+                try:
+                    num = float(val.strip())
+                except ValueError:
+                    return np.nan
+                return num if math.isfinite(num) else np.nan
+            return np.nan
+
+        voiced = []
+        for vrow in params.get('vuv', []) if isinstance(params.get('vuv'), list) else []:
+            if (isinstance(vrow, dict) and type(vrow.get('offset')) is int
+                    and isinstance(vrow.get('values'), list) and vrow['values']):
+                vvals = np.asarray([_coerce_float(x) for x in vrow['values']], dtype=float)
+                voiced.append((vrow['offset'], vvals == 0.))
+
         result = []
-        for row in segments if isinstance(segments, list) else []:
+        for row in segments:
             if not isinstance(row, dict):
                 continue
-            if row.get('type') == 'anchor':
-                if curve := _anchors(_pairs(row.get('points')), 100.):
+            row_type = str(row.get('type') or '').lower()
+            has_points = isinstance(row.get('points'), list) and bool(row.get('points'))
+            if row_type in ('anchor', 'curve', 'sparse') or (has_points and row_type != 'data'):
+                raw_pts = row.get('points')
+                if isinstance(raw_pts, list) and raw_pts and isinstance(raw_pts[0], (list, tuple)):
+                    pairs = [(p[0], p[1]) for p in raw_pts if isinstance(p, (list, tuple)) and len(p) >= 2]
+                else:
+                    pairs = _pairs(raw_pts)
+                if curve := _anchors(pairs, 100., mode='absolute_anchors'):
                     result.append(curve)
-            elif _ace_curve({'parameters': {PITCH_CHANNEL: [row]}}):
-                start, values = row['offset'], row['values']
+            elif (row_type in ('data', '') and type(row.get('offset')) is int
+                  and isinstance(row.get('values'), list) and row['values']):
+                start = row['offset']
+                values = np.asarray([_coerce_float(x) for x in row['values']], dtype=float) * 100.
+                if not np.any(np.isfinite(values)):
+                    continue
                 end = start + len(values)
-                values = np.asarray(values, dtype=float) * 100.
                 for origin, silent in voiced:
                     a, b = max(start, origin), min(end, origin + len(silent))
                     if a < b:
