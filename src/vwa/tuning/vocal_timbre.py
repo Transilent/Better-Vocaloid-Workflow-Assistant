@@ -5,6 +5,7 @@ from vwa.analysis.transcription_quality import phoneme_purification
 from vwa.tuning.tuning_expression_helpers import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
 
 ALGORITHM_VERSION = 8
+FEATURE_EXTRACTION_VERSION = 1  # Bump when acoustic feature extraction behavior changes.
 _FRAME_PERIOD_MS = 10.
 _SPECTRAL_CUE_SCHEMA = 1
 PARAMETERS = TIMBRE_CONTROL_NAMES
@@ -311,20 +312,10 @@ def feature_frames(path, notes, cancel=lambda: None, *, channel_mode='standard',
 
 
 def _feature_code_signature(source=None):
-    """Fingerprint extraction independently of control mapping and formatting."""
-    import ast
-    import hashlib
-    from pathlib import Path
-    if source is None:
-        source = Path(__file__).read_text(encoding='utf-8-sig')
-    names = {'feature_frames', 'select_channels', '_score_pitch', '_pitch_gate', '_dio_pitch',
-             '_rmvpe_hz', '_formant_gain', '_glottal_cues', '_wet_breath_confidence'}
-    shared = Path(__file__).resolve().parents[1] / 'analysis/vocal_analyzer.py'
-    shared_names = {'expression_signal', '_wetness', 'expression_note_spans'}
-    extractors = [node for code, functions in ((source, names), (shared.read_text(encoding='utf-8-sig'), shared_names))
-                  for node in ast.parse(code).body if isinstance(node, ast.FunctionDef) and node.name in functions]
-    payload = [str(_FRAME_PERIOD_MS), *(ast.dump(node, include_attributes=False) for node in extractors)]
-    return hashlib.sha256(''.join(payload).encode()).hexdigest()
+    """Return an explicit extraction version token independent of control mapping and source layout."""
+    del source
+    from vwa.analysis.vocal_analyzer import FORMAT_VERSION as analyzer_format_version
+    return f'feature-v{FEATURE_EXTRACTION_VERSION}-analyzer-v{analyzer_format_version}-period-{_FRAME_PERIOD_MS}'
 
 
 def _spectral_cues(path, frames, cancel, channel_mode, *, falsetto, mouth):
@@ -413,7 +404,8 @@ def _write_feature_cache(cache, signature, frames, metadata, cancel):
             np.savez_compressed(stream, signature=signature, frames=frames,
                                 metadata=json.dumps(metadata, ensure_ascii=False, allow_nan=False))
         cancel()
-        os.replace(pending, native_path(cache))
+        from vwa.app.vwa_io import replace_file
+        replace_file(pending, cache)
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)
@@ -437,13 +429,13 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
     import zipfile
     import numpy as np
     from vwa.app.common import file_hash, native_path
-    from vwa.analysis.expression_component import SPEC, __file__ as loader_file
+    from vwa.analysis.expression_component import LOADER_VERSION, SPEC
     from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch
     cancel()
     notes = list(notes)
     source_hash = file_hash(path)
     identity = {'schema': 3, 'audio': source_hash, 'analyzer': SPEC['sha256'],
-                'extractor': _feature_code_signature(), 'loader': file_hash(Path(loader_file)),
+                'extractor': _feature_code_signature(), 'loader': LOADER_VERSION,
                 'notes': [[float(a), float(b), float(p)] for a, b, p in notes]}
     pitch = pitch_override
     if pitch is None and channel_mode == 'standard':

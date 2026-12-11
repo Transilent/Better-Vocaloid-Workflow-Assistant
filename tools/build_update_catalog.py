@@ -1,10 +1,13 @@
 """Verify and assemble release metadata for canonical VWA 4.x installations."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
+from tempfile import NamedTemporaryFile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,8 +271,8 @@ def verify_channels_manifest(manifest):
     return manifest
 
 
-def update_channels_manifest(path, *, version, channel=None, notes='', mirror_bases=None):
-    """Create or update the static dual-channel manifest (channels.json)."""
+def _channels_document(path, *, version, channel=None, notes='', mirror_bases=None):
+    """Prepare a validated static dual-channel manifest."""
     from vwa.app.updater import asset_url
     target_path = Path(path).resolve()
     resolved_channel = _infer_channel(version, channel)
@@ -290,18 +293,117 @@ def update_channels_manifest(path, *, version, channel=None, notes='', mirror_ba
         entry['mirror_bases'] = mirror_records(mirror_bases, base=True)
     manifest['channels'][resolved_channel] = entry
     verify_channels_manifest(manifest)
-    atomic_json(target_path, manifest)
     return manifest
+
+
+def update_channels_manifest(path, **options):
+    manifest = _channels_document(path, **options)
+    atomic_json(Path(path).resolve(), manifest)
+    return manifest
+
+
+def stamp_mirrors(folder, version, mirror_bases, *, output='release-assets.json', channels_manifest=None,
+                  channel=None, target_manifest=None):
+    """Stamp already-built metadata without rebuilding the release or changing payload pins."""
+    folder = Path(folder).resolve()
+    bases = mirror_records(mirror_bases, base=True, immutable=True)
+    if not bases or len(bases) != len(mirror_bases):
+        raise ValueError('Mirror stamping requires public routes with pinned ModelScope revisions')
+
+    def load(path):
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+
+    def stamp(document):
+        document['mirror_bases'] = bases
+        for key in ('portable_variants', 'portable_downloads', 'variants'):
+            for record in document.get(key, {}).values():
+                stamp(record)
+        return document
+
+    catalog_path = validate_destination(folder, output)
+    catalog = stamp(load(catalog_path))
+    if catalog.get('version') != version:
+        raise ValueError('Existing release catalog version does not match --version')
+    verify_catalog_assets(catalog, folder, target_manifest=target_manifest)
+    downloads = catalog.setdefault('portable_downloads', {})
+    for variant, metadata in catalog.get('portable_variants', {}).items():
+        record = metadata.get('portable_downloads', {}).get(variant, metadata)
+        downloads.setdefault(variant, record)
+    docs = {catalog_path: catalog}
+    for variant in sorted(PORTABLE_VARIANTS):
+        path = validate_destination(folder, f'portable-metadata-{variant}.json')
+        if path.is_file():
+            doc = stamp(load(path))
+            if doc.get('version') != version:
+                raise ValueError('Existing portable metadata version does not match --version: ' + variant)
+            _portable_variant_record(folder, variant, doc, catalog.get('target_runtime_sha256'))
+            docs[path] = doc
+    channels_path = (Path(channels_manifest).resolve() if channels_manifest is not None
+                     else validate_destination(folder, 'channels.json'))
+    if channels_path in docs:
+        raise ValueError('Channels manifest must be separate from release metadata')
+    docs[channels_path] = _channels_document(channels_path, version=version,
+                                            channel=channel or catalog.get('channel'),
+                                            notes=catalog.get('release_notes', ''), mirror_bases=bases)
+    contents = {path: (json.dumps(doc, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+                for path, doc in docs.items()}
+    sums = validate_destination(folder, 'SHA256SUMS.txt')
+    if sums.is_file():
+        rows = []
+        for path in sorted(set(folder.iterdir()) | {p for p in contents if p.parent == folder},
+                           key=lambda p: p.name.casefold()):
+            if path == sums or path.is_symlink() or path.suffix.casefold() == '.sha256':
+                continue
+            if path in contents:
+                checksum = hashlib.sha256(contents[path]).hexdigest()
+            elif path.is_file():
+                checksum = digest(path)
+            else:
+                continue
+            rows.append(f'{checksum}  {path.name}\n')
+        contents[sums] = ''.join(rows).encode('utf-8')
+
+    # Stage all replacements before touching the release metadata. Each file is
+    # replaced atomically, with the previous bytes available if a rename fails.
+    with ExitStack() as cleanup:
+        def stage(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=path.parent, prefix='.' + path.name + '-', delete=False) as stream:
+                temp = Path(stream.name)
+                cleanup.callback(temp.unlink, missing_ok=True)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return temp
+
+        before = {path: stage(path, path.read_bytes()) if path.exists() else None for path in contents}
+        pending = {path: stage(path, data) for path, data in contents.items()}
+        replaced = []
+        try:
+            for path, temp in pending.items():
+                os.replace(temp, path)
+                replaced.append(path)
+        except OSError as error:
+            for path in reversed(replaced):
+                try:
+                    if before[path] is None:
+                        path.unlink()
+                    else:
+                        os.replace(before[path], path)
+                except OSError as rollback_error:
+                    error.add_note(f'Could not restore {path.name}: {rollback_error}')
+            raise
+    return catalog
 
 
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
           notes='', output='release-assets.json', target_manifest=None, mirror_bases=None,
-          channel=None, channels_manifest=None):
+          channel=None, channels_manifest=None, min_inplace_version='4.0.0'):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
     resolved_channel = _infer_channel(version, channel)
     result = {'version': version, 'channel': resolved_channel, 'release_notes': notes, **desktop_identity(metadata),
-              'min_inplace_version': '4.0.0',
+              'min_inplace_version': str(min_inplace_version or '4.0.0'),
               'target_runtime_sha256': digest(Path(target_manifest or ROOT / 'dependencies/manifest.json'))}
     if mirror_bases is not None:
         result['mirror_bases'] = mirror_records(mirror_bases, base=True)
@@ -334,11 +436,22 @@ def main(argv=None):
     cli.add_argument('--runtime-patch', type=Path, action='append', default=[])
     cli.add_argument('--portable', nargs=2, metavar=('VARIANT', 'METADATA'), action='append', default=[])
     cli.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
+    cli.add_argument('--stamp-mirrors', action='store_true', help='Stamp existing release metadata using --mirror-bases')
     cli.add_argument('--target-manifest', type=Path)
+    cli.add_argument('--min-inplace-version', default='4.0.0')
+    cli.add_argument('--notes', default='')
     cli.add_argument('--output', default='release-assets.json')
     args = cli.parse_args(argv)
     def load(path):
         return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    if args.stamp_mirrors:
+        if not args.mirror_bases or args.program or args.runtime_patch or args.portable:
+            cli.error('--stamp-mirrors requires --mirror-bases and existing release metadata')
+        result = stamp_mirrors(args.folder, args.version, load(args.mirror_bases), output=args.output,
+                               channels_manifest=args.channels_manifest, channel=args.channel,
+                               target_manifest=args.target_manifest)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
     variants = dict((name, load(path)) for name, path in args.portable)
     if len(variants) != len(args.portable):
         cli.error('Each portable variant may be specified once.')
@@ -346,7 +459,8 @@ def main(argv=None):
                    runtime_patches=[load(path) for path in args.runtime_patch],
                    portable_variants=variants, target_manifest=args.target_manifest, output=args.output,
                    mirror_bases=load(args.mirror_bases) if args.mirror_bases else None,
-                   channel=args.channel, channels_manifest=args.channels_manifest)
+                   channel=args.channel, channels_manifest=args.channels_manifest,
+                   notes=args.notes, min_inplace_version=args.min_inplace_version)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

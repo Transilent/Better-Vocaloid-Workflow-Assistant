@@ -5,10 +5,10 @@ from functools import cached_property
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from vwa import installation_file
+from vwa.app.vwa_io import installation_version_data
 
 from vwa.app import vwa_config as appearance_state
-from vwa.app.common import ROOT, atomic_json, load_config, output_directory
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
 from vwa.app.support_info import QQ_GROUP
 from vwa.state.task_store import format_size
@@ -25,7 +25,6 @@ _CHOICES = {
     'network_proxy_mode': ('direct', 'system', 'custom'),
     'gpu_backend': ('auto', 'cuda', 'webgpu', 'dml', 'cpu'),
     'cpu_threads': (0, 2, 4, 8, 12, 16),
-    'chorus_pitch_engine': ('signalsmith_8khz',),
     'alignment_engine': ('tifa',),
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
@@ -33,7 +32,7 @@ _CHOICES = {
 _BOOL = {'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
 _CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
            'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
-           'chorus_pitch_engine', 'alignment_engine', 'update_channel'}
+           'alignment_engine', 'update_channel'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
 _UPDATE_NOTICE_LIMIT = 256 * 1024
 _TEXT_LIMIT = 60000
@@ -50,7 +49,7 @@ def component_source_preferences(config):
 
 
 def save_component_source_preferences(preferences):
-    appearance_state.save_config_changes({_COMPONENT_DOWNLOAD_KEY: preferences}, ROOT)
+    appearance_state.save_config_changes({_COMPONENT_DOWNLOAD_KEY: preferences}, DATA_ROOT)
 
 
 def _bounded_json(path, *, limit):
@@ -73,7 +72,7 @@ def _bounded_text(value, limit=_TEXT_LIMIT):
     return str(value)[:limit] if isinstance(value, str) else ''
 
 
-def load_update_recovery(root=ROOT):
+def load_update_recovery(root=DATA_ROOT):
     """Return only validated executable pending state and a bounded failure receipt."""
     root = Path(root).resolve()
     receipt = updater.pending_update(root)
@@ -100,7 +99,8 @@ def load_update_recovery(root=ROOT):
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
         try:
-            installed_ver = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig')).get('version')
+            ver_root = root if (root / 'version.json').is_file() else ROOT
+            installed_ver = installation_version_data(ver_root).get('version')
         except (OSError, ValueError, TypeError):
             installed_ver = None
         if ver and ver == installed_ver:
@@ -123,9 +123,9 @@ def load_update_recovery(root=ROOT):
 class SettingsState:
     def __init__(self, sources):
         from vwa.app.vwa_config import load_validated_config
-        config, _cfg_warnings = load_validated_config(ROOT, persist_migration=False)
+        config, _cfg_warnings = load_validated_config(DATA_ROOT, persist_migration=False)
         self.sources = tuple(value for _, value in sources)
-        self.values = appearance_state.load_appearance()
+        self.values = appearance_state.normalize_appearance(config)
         theme = config.get('theme')
         self.values['theme'] = theme if theme in _CHOICES['theme'] else 'dark'
         workers = config.get('download_workers', 4)
@@ -134,13 +134,35 @@ class SettingsState:
         self.values['download_source'] = source if source in self.sources else self.sources[0]
         proxy_mode = config.get('network_proxy_mode', 'direct')
         self.values['network_proxy_mode'] = proxy_mode if proxy_mode in _CHOICES['network_proxy_mode'] else 'direct'
-        for key in ('gpu_backend', 'cpu_threads', 'chorus_pitch_engine', 'alignment_engine', 'update_channel'):
+        for key in ('gpu_backend', 'cpu_threads', 'alignment_engine'):
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else _CHOICES[key][0]
+        raw_cfg_path = DATA_ROOT / 'config.json'
+        explicit_channel = None
+        if raw_cfg_path.is_file():
+            try:
+                raw_cfg = json.loads(raw_cfg_path.read_text(encoding='utf-8-sig'))
+                if isinstance(raw_cfg, dict):
+                    upd_sec = raw_cfg.get('updates')
+                    if isinstance(upd_sec, dict) and upd_sec.get('channel') in _CHOICES['update_channel']:
+                        explicit_channel = upd_sec['channel']
+                    elif raw_cfg.get('update_channel') in _CHOICES['update_channel']:
+                        explicit_channel = raw_cfg['update_channel']
+            except (OSError, ValueError, TypeError):
+                explicit_channel = None
+        if explicit_channel is not None:
+            self.values['update_channel'] = explicit_channel
+        else:
+            default_ch = updater.current_channel()
+            self.values['update_channel'] = default_ch if default_ch in _CHOICES['update_channel'] else 'stable'
         self.values['proxy_url'] = str(config.get('proxy_url') or '')
         for key in ('check_for_updates', 'auto_download_updates', 'auto_restart_updates'):
             self.values[key] = config.get(key, True) is True
-        self.values['output_directory'] = str(output_directory())
-        self.preferences = appearance_state.load_preferences(ROOT)
+        raw_output = config.get('output_directory') or ''
+        try:
+            self.values['output_directory'] = str(output_directory(raw_output))
+        except ValueError:
+            self.values['output_directory'] = raw_output
+        self.preferences = appearance_state.load_preferences(DATA_ROOT)
         self.release = {}
         self.update_plan = None
         self.pending_version = ''
@@ -265,7 +287,7 @@ class SettingsState:
             self.update.update(update_state='current', message=f'已成功更新至 v{ver}。')
         return False
 
-    def acknowledge_just_updated(self, root=ROOT):
+    def acknowledge_just_updated(self, root=DATA_ROOT):
         if not getattr(self, 'just_updated', None):
             return False
         self.just_updated = {}
@@ -319,7 +341,7 @@ class SettingsState:
         if persist is not None:
             persist({name: value})
         elif name in _CONFIG:
-            appearance_state.save_config_changes({name: value}, ROOT)
+            appearance_state.save_config_changes({name: value}, DATA_ROOT)
         else:
             appearance_state.save_appearance({name: value})
         self.values[name] = value
@@ -337,14 +359,14 @@ class SettingsState:
         self.tour_open = True
 
     def finish_tour(self, result):
-        self.preferences = appearance_state.finish_tour(ROOT, result)
+        self.preferences = appearance_state.finish_tour(DATA_ROOT, result)
         self.tour_open = False
 
     def show_whats_new(self):
         self.whats_new_open = True
 
     def dismiss_whats_new(self, version):
-        self.preferences = appearance_state.dismiss_whats_new(ROOT, version)
+        self.preferences = appearance_state.dismiss_whats_new(DATA_ROOT, version)
         self.whats_new_open = False
 
     def set_release(self, release, *, startup):
@@ -407,7 +429,12 @@ class SettingsState:
             else:
                 heading = f'发现新版本 {version}'
             if self.release.get('update'):
-                kind_label = '（含运行库增量补丁）' if self.release['update'].get('kind') == 'runtime_patch' else ''
+                upd = self.release['update']
+                kind_label = (
+                    '（增量更新）' if upd.get('is_delta')
+                    else '（含运行库增量补丁）' if upd.get('kind') == 'runtime_patch'
+                    else ''
+                )
                 msg = f'{heading}{kind_label}。'
             elif self.release.get('full_package_required') and full_notice:
                 msg = f'{heading}（需要全量更新）：{full_notice}'
@@ -510,10 +537,13 @@ class SettingsState:
 
     @staticmethod
     def installed_quick_frontend():
+        from vwa.app import velopack_bridge
+        if velopack_bridge.is_velopack_install(ROOT):
+            return True
         from vwa.ui.quick_runtime import installed_for_program_update
         return installed_for_program_update(ROOT)
 
     def defer(self, seconds):
-        if self.release.get('version'):
-            self.preferences = appearance_state.defer_reminder(ROOT, self.release['version'], seconds)
         self.update['update_open'] = False
+        if self.release.get('version'):
+            self.preferences = appearance_state.defer_reminder(DATA_ROOT, self.release['version'], seconds)

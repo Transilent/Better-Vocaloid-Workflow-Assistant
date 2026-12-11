@@ -23,7 +23,7 @@ Qt Quick 使用共享主题、语义配色和缓存背景。窗口保留系统�
 | 文件 | 职责 |
 | --- | --- |
 | `quick_mixdown.py`、`mixdown_workspace_state.py`、`mixdown_request.py`、`mixdown_preview_controller.py`、`mixdown_export.py`、`mixdown_runtime.py` | 简易混音的界面、纯参数投影、试听控制、冻结导出和运行库职责分开；详见[混音架构](MixdownArchitecture.zh-CN.md)。 |
-| [preset_documents.py](../src/preset_documents.py)、`preset_builtin_documents.py`、`preset_library.py`、`quick_support.py`、`preset_cli.py` | 统一格式、本机库附加导入和 CLI；`mixdown_preset_documents.py` / `quick_mixdown.py` 接入混音参数捕获、范围预览、应用和撤销。 |
+| [preset_documents.py](../src/preset_documents.py)、`preset_builtin_documents.py`、`preset_library.py`、`quick_support.py` | 统一格式与本机库附加导入；`mixdown_preset_documents.py` / `quick_mixdown.py` 接入混音参数捕获、范围预览、应用和撤销。 |
 | `launch.py`、`quick_app.py` | 启动、界面、后台任务 |
 | `appearance_state.py`、`quick_bridge.py`、`quick_ui/PublicationPage.qml` | 主题、使用稳定页面 ID 并兼容旧跳转的侧栏工作区、发布表单 |
 | `component_operations.py`、`optional_components.py`、`components/roformer.json` | 下载界面、冻结清单、续传安装与验证 |
@@ -39,7 +39,7 @@ Qt Quick 使用共享主题、语义配色和缓存背景。窗口保留系统�
 | `task_store.py`、`quick_results.py` | 任务资料、筛选界面、中断判断与受限删除 |
 | `storage.py`、`quick_support.py` | 可清理目录、异步扫描与确认清理 |
 | `subtitles.py`、`quick_subtitles.py` | 歌词时间、MIDI 变速换算、编辑和 SRT / WebVTT |
-| `mdx.py`、`separate_audio.py` | ONNX 分离与命令行入口 |
+| `mdx.py` | ONNX 分离 |
 | `v2m_runtime.py`、`midi_bridge.py` | 集成转 MIDI 推理 |
 | `midi_checks.py`、`midi_merge.py` | 核对提示、MIDI 校验与合轨 |
 | `cover_art.py`、`publication.py` | 原始封面、补边、发布包 |

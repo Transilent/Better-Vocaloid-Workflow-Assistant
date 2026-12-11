@@ -295,13 +295,12 @@ def test_ci_workflow_guardrails_intact():
         'contents: read',
         'tools/verify_source_layout.py',
         'tools/ci_hygiene_check.py',
+        'tools/sync_package_manifests.py --check',
+        'tools/verify_packaging_safety.py',
+        'tools/release_gate.py --mode preflight --strict-mirrors',
         'ruff check src tools tests',
         'tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0',
-        'tests/test_source_layout.py',
-        'tests/test_architecture_guards.py',
-        'tests/test_amd_gpu_foundation.py',
-        'tests/test_hotfix_v211_regressions.py',
-        'tests/test_roformer_onnx_experimental.py',
+        'tests/run_tests.py --ci-l0',
     )
     missing = [item for item in required_snippets if item not in text]
     assert not missing, f'Required CI guardrails removed from .github/workflows/ci.yml: {missing}'
@@ -330,6 +329,66 @@ def test_no_nested_native_file_dialog_chains():
     assert not offenders, f'Nested native FileDialog/FolderDialog chains freeze Qt6 on Windows: {offenders}'
 
 
+def test_no_raw_reparse_bitmask_outside_vwa_paths():
+    """Forbid raw 0x400 / FILE_ATTRIBUTE_REPARSE_POINT checks outside vwa_paths.py (breaks OneDrive cloud files)."""
+    offenders = []
+    for path in sorted((SRC / 'vwa').rglob('*.py')):
+        if path.name == 'vwa_paths.py':
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitAnd):
+                for side in (node.left, node.right):
+                    if isinstance(side, ast.Constant) and side.value == 0x400:
+                        offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Attribute) and node.attr == 'FILE_ATTRIBUTE_REPARSE_POINT':
+                offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Constant) and side_str(node) == 'FILE_ATTRIBUTE_REPARSE_POINT':
+                offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'Use vwa.app.vwa_paths.is_link_reparse instead of raw 0x400 bitmask: {offenders}'
+
+
+def side_str(node):
+    return node.value if isinstance(node.value, str) else None
+
+
+def test_no_raw_os_replace_outside_vwa_io():
+    """Forbid bare os.replace() outside vwa_io.py (use vwa_io.replace_file for Windows retry semantics)."""
+    allowed = {'vwa_io.py'}
+    offenders = []
+    for path in sorted((SRC / 'vwa').rglob('*.py')):
+        if path.name in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == 'replace'
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == 'os'):
+                offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'Use vwa.app.vwa_io.replace_file instead of bare os.replace(): {offenders}'
+
+
+def test_no_pedalboard_import_in_src():
+    """Forbid importing GPL pedalboard anywhere in src/vwa/ (retired in Wave 4)."""
+    offenders = []
+    for path in _iter_source_py():
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split('.')[0] == 'pedalboard':
+                        offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.split('.')[0] == 'pedalboard':
+                    offenders.append(f'{path.name}:{node.lineno}')
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('import_module', 'find_spec'):
+                if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'pedalboard':
+                    offenders.append(f'{path.name}:{node.lineno}')
+    assert not offenders, f'GPL pedalboard is retired and forbidden in src/: {offenders}'
+
+
 def main():
     test_no_qt_in_domain_modules()
     test_no_silent_except_exception()
@@ -342,6 +401,9 @@ def main():
     test_no_unsafe_yaml_load()
     test_ci_workflow_guardrails_intact()
     test_no_nested_native_file_dialog_chains()
+    test_no_raw_reparse_bitmask_outside_vwa_paths()
+    test_no_raw_os_replace_outside_vwa_io()
+    test_no_pedalboard_import_in_src()
     print('PASS test_architecture_guards')
 
 

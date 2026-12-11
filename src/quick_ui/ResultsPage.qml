@@ -27,7 +27,7 @@ Item {
         ? controller.activeOperations.find(item => item.job === selected
             || (item.kind === "preparation" && preparation.job === selected)) || ({})
         : ({})
-    readonly property bool busy: controller && (controller.workBusy || controller.taskMutationBusy)
+    readonly property bool busy: controller && (controller.handoffBusy || controller.taskMutationBusy)
     readonly property bool isRunning: !!active.id || detail.state === "running"
     readonly property bool isFailed: ["failed", "interrupted"].indexOf(detail.state) >= 0
     readonly property bool isResumableStopped: ["paused", "cancelled", "partial"].indexOf(detail.state) >= 0
@@ -550,16 +550,16 @@ Item {
                                             UiMenu {
                                                 id: fileOptions
                                                 theme: page.theme
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: qsTr("定位文件")
                                                     onTriggered: page.history.fileAction("reveal", fileLine.modelData.path)
                                                 }
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: file.playExternally ? qsTr("用外部播放器播放") : qsTr("打开文件")
                                                     onTriggered: page.history.fileAction(file.playExternally ? "play" : "open",
                                                                                          fileLine.modelData.path)
                                                 }
-                                                MenuItem {
+                                                UiMenuItem {
                                                     text: qsTr("移除关联（不删原文件）")
                                                     visible: !!fileLine.modelData.removable
                                                     height: visible ? implicitHeight : 0
@@ -615,11 +615,12 @@ Item {
 
     PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
 
-    FileDialog {
+    VwaFileDialog {
         id: linkFile
         property string job: ""
         title: qsTr("关联外部文件")
-        onAccepted: { const f = selectedFile, j = job; Qt.callLater(() => page.history.link(f, j)) }
+        captureContext: () => job
+        onChosen: f => page.history.link(f, chosenContext)
     }
 
     UiDialog {
@@ -761,6 +762,7 @@ Item {
     }
     FolderDialog {
         id: registerFolderDialog
+        currentFolder: page.controller.jobFolderUrl
         title: qsTr("登记已有工程目录")
         onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) }
     }

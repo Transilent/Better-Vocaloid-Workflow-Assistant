@@ -3,18 +3,20 @@
 import os
 from functools import cached_property
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QUrl, Signal, Slot, QTimer
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import component_operations as components
 from vwa.app.common import (
+    DATA_ROOT,
+    DEFAULT_JOBS_ROOT,
     ROOT,
     load_config,
     output_directory,
     register_job_folder,
-    registered_job_roots,
     remember_job,
     reset_output_directory,
     save_output_directory,
@@ -29,12 +31,14 @@ from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
-from vwa.ui.quick_work import DeferredPreferenceWrites, WorkerLane
+from vwa.ui.quick_audio_focus import AudioFocusCoordinator
+from vwa.ui.quick_piano_tone import PianoTonePreview
+from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
 from vwa.state.ui_state import save_ui_state
-from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
 from vwa.preparation import workflow
 
 
@@ -42,7 +46,7 @@ _CANCELLABLE_TUNING = _task_actions._CANCELLABLE_TUNING
 
 
 def _can_cancel(kind):
-    return _task_actions.can_cancel(kind)
+    return kind in ('lyrics', 'artifact-check', 'mixdown-handoff', 'preparation-log') or _task_actions.can_cancel(kind)
 
 
 _PREPARATION_STEP_LABELS = {
@@ -63,70 +67,7 @@ _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'in
 _COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'runtime')
 
 
-class RowsModel(QAbstractListModel):
-    _first = int(Qt.ItemDataRole.UserRole) + 1
-
-    def __init__(self, parent, roles, *, key_field=None):
-        super().__init__(parent)
-        self.roles = tuple(roles)
-        self.rows = ()
-        self._key_field = key_field or (roles[0][1] if roles else None)
-
-    def _row_key(self, row):
-        if isinstance(row, dict):
-            for candidate in (self._key_field, 'jobId', 'id', 'path', 'key', 'title'):
-                if candidate and candidate in row and row[candidate] not in (None, ''):
-                    return row[candidate]
-        return None
-
-    def replace_rows(self, rows):
-        from vwa.app.list_diff import compute_list_diff
-
-        incoming = tuple(rows)
-        if incoming == self.rows:
-            return
-        ops = compute_list_diff(self.rows, incoming, self._row_key)
-        if not ops:
-            return
-        if len(ops) == 1 and ops[0].kind == 'reset':
-            self.beginResetModel()
-            self.rows = incoming
-            self.endResetModel()
-            return
-        working = list(self.rows)
-        for op in ops:
-            if op.kind == 'remove':
-                self.beginRemoveRows(QModelIndex(), op.first, op.last)
-                del working[op.first : op.last + 1]
-                self.rows = tuple(working)
-                self.endRemoveRows()
-            elif op.kind == 'insert':
-                self.beginInsertRows(QModelIndex(), op.first, op.last)
-                for idx in range(op.first, op.last + 1):
-                    working.insert(idx, incoming[idx])
-                self.rows = tuple(working)
-                self.endInsertRows()
-            elif op.kind == 'update':
-                for idx in range(op.first, op.last + 1):
-                    working[idx] = incoming[idx]
-                self.rows = tuple(working)
-                self.dataChanged.emit(self.index(op.first, 0), self.index(op.last, 0))
-
-    def roleNames(self):
-        return {self._first + index: name.encode() for index, (name, _) in enumerate(self.roles)}
-
-    def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
-
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or not 0 <= index.row() < len(self.rows):
-            return None
-        row = self.rows[index.row()]
-        if role == Qt.ItemDataRole.DisplayRole:
-            return row['title']
-        if self._first <= role < self._first + len(self.roles):
-            return row.get(self.roles[role - self._first][1])
-        return None
+from vwa.ui.quick_models import RowsModel
 
 
 def _qurl_to_local(value):
@@ -153,7 +94,10 @@ def _reference_paths(values): return _task_actions.reference_paths(values, url_t
 def _task_reference_groups(**kwargs): return _task_actions.task_reference_groups(**kwargs, url_to_local_fn=_qurl_to_local)
 
 
-class QuickBridge(QObject):
+from vwa.ui.quick_bridge_preparation import QuickBridgePreparationMixin
+from vwa.ui.quick_bridge_tasks import QuickBridgeTasksMixin
+
+class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     verify_task_artifact = staticmethod(verify_task_artifact)
 
     navigationChanged = Signal()
@@ -162,13 +106,18 @@ class QuickBridge(QObject):
     componentTaskPlanChanged = Signal()
     componentCardsChanged = Signal()
     componentRailChanged = Signal()
+    componentInspectionRequested = Signal()
     queryChanged = Signal()
     optionsChanged = Signal()
     componentSourceChanged = Signal()
     activityChanged = Signal()
+    preparationWorkChanged = Signal()
+    componentWorkChanged = Signal()
+    handoffWorkChanged = Signal()
     operationActivityChanged = Signal()
     preparationTaskChanged = Signal()
     preparationPresetsChanged = Signal()
+    dmlAdapterChoicesChanged = Signal()
     taskChanged = Signal()
     taskListChanged = Signal()
     taskSafetyChanged = Signal()
@@ -182,6 +131,8 @@ class QuickBridge(QObject):
     closeReady = Signal()
     shellAppearanceChanged = Signal()
     shellStatusChanged = Signal()
+    shellUpdateBannerChanged = Signal()
+    jobFolderChanged = Signal()
     shellDiagnosticsChanged = Signal()
     settingsTabChanged = Signal()
     tuningTabChanged = Signal()
@@ -202,36 +153,49 @@ class QuickBridge(QObject):
         self.preparationTaskChanged.connect(self.preparationDiagnosticsChanged)
         self._convert_return = 'processing'
         self.journal = journal_for()
+        self.audio_focus = AudioFocusCoordinator(self)
+        self.piano_tone = PianoTonePreview()
         config = load_config(False)
         self.state = WorkspaceController(component_source_preferences(config),
-                                         initial_runtime=_task_actions.initial_roformer_runtime(),
-                                         initial_onnx_precision=_task_actions.initial_roformer_onnx_precision(),
                                          default_source=config.get('download_source', 'auto'))
         self._runtime_user_selected = False
+        self._precision_user_selected = False
+        self._catalog_has_disk_usage = False
+        self._bundle_state = {}
         self.selectionChanged.connect(self.componentSourceChanged)
-        self._work = WorkerLane(self, 'vwa-workspace', journal=self.journal)
-        self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal)
-        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal)
+        self._work = WorkerLane(self, 'vwa-preparation', journal=self.journal)
+        self._component_work = WorkerLane(self, 'vwa-component-work', journal=self.journal)
+        self._update_work = WorkerLane(self, 'vwa-update-download', journal=self.journal)
+        self._handoff_work = WorkerLane(self, 'vwa-handoffs', journal=self.journal)
+        self._log_read = WorkerLane(self, 'vwa-preparation-log', journal=self.journal)
+        self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal, needs_scipy=True)
+        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal, needs_scipy=True)
         self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal)
         self._catalog = WorkerLane(self, 'vwa-components', journal=self.journal)
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
         self._details = WorkerLane(self, 'vwa-task-detail', journal=self.journal)
         self._task_work = WorkerLane(self, 'vwa-task-mutations', journal=self.journal)
-        self._work.changed.connect(self._work_changed)
-        self._tuning_work.changed.connect(self._work_changed)
-        self._mixdown_work.changed.connect(self._work_changed)
-        self._delivery_work.changed.connect(self._work_changed)
-        self._task_work.changed.connect(self._work_changed)
-        self._catalog.changed.connect(self.activityChanged)
+        self._preset_read = WorkerLane(self, 'vwa-preparation-presets')
+        self._dml_adapters_read = WorkerLane(self, 'vwa-dml-adapters')
+        self._dml_adapter_choices = [{'label': tr('自动选择'), 'value': 'auto'}]
+        self._dml_adapters_requested = False
+        self._job_roots_work = WorkerLane(self, 'vwa-task-roots', journal=self.journal)
+        self._startup_cleanup = WorkerLane(self, 'vwa-startup-cleanup')
+        self._work.changed.connect(self.preparationWorkChanged)
+        self._component_work.changed.connect(self.componentWorkChanged)
+        self._handoff_work.changed.connect(self.handoffWorkChanged)
+        self._catalog.changed.connect(self.componentWorkChanged)
         self._catalog.changed.connect(self.componentTaskPlanChanged)
         self.draftChanged.connect(self._component_draft_changed)
         self._read.changed.connect(self.taskChanged)
         self._details.changed.connect(self.taskChanged)
         self._task_work.changed.connect(self.taskChanged)
+        self._task_work.changed.connect(self.preparationWorkChanged)
+        self._task_work.changed.connect(self.handoffWorkChanged)
         self.taskChanged.connect(self._task_changed_safety)
         self.taskSafetyChanged.connect(self.taskArtifactChanged)
         self.taskSafetyChanged.connect(self.taskPrimaryActionChanged)
-        self.activityChanged.connect(self.taskPrimaryActionChanged)
+        self.handoffWorkChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.taskPrimaryActionChanged)
         self.preparationTaskChanged.connect(self.operationActivityChanged)
         from vwa.ui.quick_recovery import QuickRecoveryBridge
@@ -249,6 +213,7 @@ class QuickBridge(QObject):
         self._preparation_preset_payloads = {}
         self._preparation_preset_failure = ''
         self._preparation_presets_requested = False
+        self._preparation_presets_pending = False
         self._component_catalog_error = False
         draft = self.state.draft.with_options(saved_workflow['options'], saved_workflow['graph'])
         draft = preparation.restore_draft_settings(draft)
@@ -274,6 +239,7 @@ class QuickBridge(QObject):
         self._notice = ''
         self._failure_detail = ''
         self._work_task_lock = None
+        self._handoff_task_lock = None
         self._task_mutation_job = ''
         self._detail_job_id = ''
         self._next_detail = None
@@ -293,8 +259,9 @@ class QuickBridge(QObject):
         self._activities = [
             self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
             self._task_work, self._catalog, self._read, self._details,
+            self._component_work, self._update_work, self._handoff_work, self._log_read,
         ]
-        self._quiet_lanes = [self._catalog, self._read, self._details]
+        self._quiet_lanes = [self._catalog, self._read, self._details, self._log_read]
         self._operation_timer = QTimer(self)
         self._operation_timer.setInterval(1000)
         self._operation_timer.timeout.connect(self.operationActivityChanged)
@@ -319,16 +286,24 @@ class QuickBridge(QObject):
     @cached_property
     def _support(self):
         from vwa.ui.quick_support import QuickSupport
-        panel = QuickSupport(self, self._work, update_source_options())
+        panel = QuickSupport(self, self._update_work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
         panel.startupChanged.connect(self.shellStatusChanged)
+        panel.startupChanged.connect(self.shellUpdateBannerChanged)
+        panel.workChanged.connect(self.shellUpdateBannerChanged)
+        QTimer.singleShot(0, self.shellUpdateBannerChanged.emit)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
-        for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery):
+        for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery, panel.audio_probe_lane):
             self._observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
         return panel
+
+    @Property('QVariantMap', notify=shellUpdateBannerChanged)
+    def shellUpdateBanner(self):
+        support = self.loaded_panel('support')
+        return {**support.startup, 'work_busy': support.workBusy} if support is not None else {}
 
     def _sync_component_mirror(self):
         source = self._support.settings.get('download_source', 'auto')
@@ -363,6 +338,24 @@ class QuickBridge(QObject):
                          'low_space': type(free) is int and type(required) is int and free < required})
         return rows
 
+    @Property('QVariantList', notify=componentCardsChanged)
+    def componentBundles(self):
+        from vwa.app.component_bundles import project_bundles
+        return project_bundles(self.componentCards)
+
+    @Property('QVariantMap', notify=componentWorkChanged)
+    def activeBundleOperation(self):
+        state = self._bundle_state or {}
+        if not state.get('id'):
+            return {'active': False, 'id': '', 'title': '', 'step': 0, 'total': 0}
+        return {
+            'active': True,
+            'id': state['id'],
+            'title': tr(state['title']),
+            'step': int(state.get('step') or 0),
+            'total': int(state.get('total') or 0),
+        }
+
     @Property(QObject, constant=True)
     def componentRailModel(self):
         return self._component_rail
@@ -372,61 +365,6 @@ class QuickBridge(QObject):
         return {'category': self._component_category, 'counts': self._rail_counts,
                 'current': self._rail_rows.get(self.state.selected_id) or next(iter(self._rail_rows.values()), {})}
 
-    @Slot(str)
-    def setComponentCategory(self, category):
-        if category != self._component_category and category in ('all', *_COMPONENT_CATEGORIES):
-            self._component_category = category
-            self._update_component_rail()
-
-    def _update_component_rail(self):
-        category = self._component_category
-        categories = _COMPONENT_CATEGORIES if category == 'all' else (category,)
-        groups = {key: [] for key in categories}
-        for row in self.componentCards:
-            if row.get('category') in groups:
-                groups[row['category']].append(row)
-        ordered = []
-        for group in groups.values():
-            group.sort(key=lambda row: row.get('managed_kind') != 'builtin_core')
-            ordered.extend({**row, 'startsGroup': category == 'all' and index == 0}
-                           for index, row in enumerate(group))
-        self._rail_rows = {row['id']: row for row in ordered}
-        self._rail_counts = {key: len(group) for key, group in groups.items()}
-        self._component_rail.sync_rows(ordered, replace_dense_projection=True)
-        self.componentRailChanged.emit()
-
-    @Slot(str)
-    def copyComponentFailure(self, component_id):
-        row = next((row for row in self.state.rows if row['id'] == component_id), None)
-        if not row or component_id not in components.COMPONENT_IDS:
-            return
-        key = self._component_check_key(component_id, self.state.runtime, self.state.onnx_precision)
-        failure = self._component_failures.get(key)
-        if not failure and row.get('status') == 'error':
-            failure = {'action': 'health', 'phase': 'check',
-                       'code': failure_fields(raw=row.get('detail') or '', code='dependency')['code']}
-        if not failure:
-            return
-        # Only structured enums and numeric codes. Never copy messages, paths, URLs,
-        # traces, credentials, or any of the component's local manifest contents.
-        text = '\n'.join(['VWA component diagnostic', f'component: {component_id}',
-                          *(f'{key}: {value}' for key, value in failure.items())])
-        clipboard = QGuiApplication.clipboard()
-        clipboard.setText(text)
-        ok = clipboard.text() == text
-        self.pushToast('已复制诊断摘要。' if ok else '未能复制诊断摘要。', 'success' if ok else 'warning')
-
-    @Slot(str)
-    def retryComponentFrom(self, source):
-        if not self.workBusy and not self.loading and any(value == source for _, value in self.state.source_options):
-            self._start_component('install', force=self.state.selected.get('status') == 'ready', source=source)
-
-    @Slot()
-    def setSelectedDefault(self):
-        if not self.workBusy and self.state.use_component(navigate=False):
-            self._update_draft(lambda: True, persist=True)
-            self._notice = f'已选用 {self.state.selected.get("title", "")}'
-            self.activityChanged.emit()
 
     @Property('QVariantMap', notify=selectionChanged)
     def componentInstalledBytes(self):
@@ -438,39 +376,6 @@ class QuickBridge(QObject):
             totals['all'] += size
         return totals
 
-    @Slot(str)
-    def openComponentDirectory(self, component_id):
-        try:
-            path = components.component_directory(component_id, self.state.rows)
-            if path is not None:
-                self._open_local(path)
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot(str)
-    def uninstallComponent(self, component_id):
-        if self.workBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
-                                                   for row in self.state.rows):
-            return
-        runtime, precision = self.state.runtime, self.state.onnx_precision
-        def work(stop, _send):
-            if not stop.is_set():
-                components.uninstall(component_id, runtime=runtime, precision=precision)
-        def finish(_value, error):
-            key = self._component_check_key(component_id, runtime, precision)
-            self._component_checks.pop(key, None)
-            if error is None:
-                self._component_failures.pop(key, None)
-            else:
-                self._component_failures[key] = {'action': 'remove', 'phase': 'finalize',
-                                                 'code': failure_fields(error)['code']}
-            self.componentCardsChanged.emit()
-            self.selectionChanged.emit()
-            self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
-                           'success' if error is None else 'warning')
-            self._sources.invalidate_component_check()
-            self.refresh()
-        self._work.start('component-remove', work, finish, route='components')
 
     @Slot()
     def returnFromConversion(self):
@@ -486,10 +391,18 @@ class QuickBridge(QObject):
         if self._closed:
             return
         from vwa.app.vwa_config import load_preferences, tour_due
+        from vwa.app.vwa_io import cleanup_stale_temp_files
+
+        data_root = effective_data_root(ROOT)
+        self._startup_cleanup.start(
+            'startup-cleanup',
+            lambda stop, _send: cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set),
+            lambda _value, _error: None,
+        )
         from vwa.state.workspace_settings import load_update_recovery
-        if tour_due(load_preferences(ROOT)):
+        if tour_due(load_preferences(data_root)):
             self.quickGuideRequested.emit()
-        if load_config(False).get('check_for_updates', True) or load_update_recovery(ROOT):
+        if load_config(False).get('check_for_updates', True) or load_update_recovery(data_root):
             self.support.begin_startup()
 
     def _offer_update_reminder(self):
@@ -512,8 +425,9 @@ class QuickBridge(QObject):
     def finishQuickGuide(self, chosen):
         from vwa.app.vwa_config import finish_tour, load_preferences, tour_due
         try:
-            if tour_due(load_preferences(ROOT)):
-                finish_tour(ROOT, 'completed' if chosen else 'skipped')
+            data_root = effective_data_root(ROOT)
+            if tour_due(load_preferences(data_root)):
+                finish_tour(data_root, 'completed' if chosen else 'skipped')
         except (OSError, ValueError):
             self.pushToast(tr('无法保存引导状态，请检查设置目录。'), 'warning')
 
@@ -528,7 +442,7 @@ class QuickBridge(QObject):
     @cached_property
     def _preparation_preset_library(self):
         from vwa.state.preset_store import PresetStore
-        return PresetStore(ROOT / 'user-presets')
+        return PresetStore(effective_data_root(ROOT) / 'user-presets')
 
     @cached_property
     def _tuning(self):
@@ -550,6 +464,8 @@ class QuickBridge(QObject):
     def _mixdown(self):
         from vwa.ui.quick_mixdown import QuickMixdown
         panel = QuickMixdown(self, self._mixdown_work)
+        self._observe_lane(panel.audio_release_lane)
+        self._quiet_lanes.append(panel.audio_release_lane)
         self._observe_panel(panel.viewChanged, panel.tracksChanged)
         panel.viewChanged.connect(self.shellStatusChanged)
         self._observe_lane(panel.support_lane)
@@ -561,7 +477,6 @@ class QuickBridge(QObject):
     def _chorus(self):
         from vwa.ui.quick_chorus import QuickChorus
         panel = QuickChorus(self)
-        panel.worker.changed.connect(self._work_changed)
         panel.mixdownHandoffReady.connect(self._open_chorus_mixdown)
         self._observe_panel(panel.tracksChanged, panel.worker.changed)
         panel.changed.connect(self.shellStatusChanged)
@@ -574,7 +489,6 @@ class QuickBridge(QObject):
     def _converter(self):
         from vwa.ui.quick_convert import QuickConvert
         panel = QuickConvert(self)
-        panel.worker.changed.connect(self._work_changed)
         panel.tuningHandoffRequested.connect(self._open_converted_in_tuning)
         panel.chorusScoreHandoffRequested.connect(self._open_converted_in_chorus)
         self._observe_panel(panel.worker.changed)
@@ -655,7 +569,7 @@ class QuickBridge(QObject):
             elif kind == 'update-download':
                 self._support.cancelUpdate()
             elif kind.startswith(('delivery-', 'style-board-')):
-                self._work.cancel()
+                lane.cancel()
             elif kind.startswith('chorus-'):
                 self._chorus.cancel()
             elif kind.startswith(('convert-', 'project-convert-')):
@@ -664,6 +578,8 @@ class QuickBridge(QObject):
                 self._tuning.cancel()
             elif kind in ('mixdown-export', 'mixdown-install', 'mixdown-support-probe'):
                 self._mixdown.cancel()
+            else:
+                lane.cancel()
             return
 
     @Property('QVariantList', notify=operationActivityChanged)
@@ -744,17 +660,13 @@ class QuickBridge(QObject):
             self.report_problem('workspace', error, route=self.state.route)
         self.activityChanged.emit()
 
-    def _work_changed(self):
-        self.activityChanged.emit()
-
     def _task_reference_groups(self):
         mixdown, tuning, delivery, chorus = (
             self.loaded_panel(name) for name in ('mixdown', 'tuning', 'delivery', 'chorus'))
         tracks = mixdown.tracks if mixdown is not None else []
         preparation = self.state.preparation_task if self.preparationBusy else {}
         operations = []
-        if self._work_task_lock:
-            operations.append(self._work_task_lock)
+        operations.extend(lock for lock in (self._work_task_lock, self._handoff_task_lock) if lock)
         if self._detail_job_id:
             operations.append({'label': '任务文件 · 正在核验', 'paths': (self._detail_job_id,)})
         if self._task_mutation_job:
@@ -827,6 +739,22 @@ class QuickBridge(QObject):
         values = tuple(str(path) for path in paths if path)
         self._work_task_lock = {'label': label, 'paths': values} if values else None
         self._invalidate_task_safety()
+
+    def _job_is_mutating(self, job):
+        target = Path(job).resolve()
+        preparing = self.state.preparation_task.get('job') if self.preparationBusy else None
+        return any(active and Path(active).resolve() == target for active in (preparing, self._task_mutation_job))
+
+    def _set_handoff_task_lock(self, label, *paths):
+        self._handoff_task_lock = {'label': label, 'paths': paths}
+        self.handoffWorkChanged.emit()
+        self._invalidate_task_safety()
+
+    def _clear_handoff_task_lock(self):
+        if self._handoff_task_lock is not None:
+            self._handoff_task_lock = None
+            self.handoffWorkChanged.emit()
+            self._invalidate_task_safety()
 
     def _clear_work_task_lock(self):
         if self._work_task_lock is not None:
@@ -904,9 +832,10 @@ class QuickBridge(QObject):
         if text:
             self.toastRequested.emit(tr(text), str(kind or 'info'))
 
-    @Property(str, notify=activityChanged)
+    @Property(str, notify=operationActivityChanged)
     def operationKind(self):
-        return self._task_work.kind or self._work.kind
+        return next((lane.kind for lane in (self._task_work, self._work, self._component_work,
+                                            self._handoff_work, self._update_work) if lane.kind), '')
 
     @Property(str, notify=settingsTabChanged)
     def settingsTab(self):
@@ -1036,10 +965,12 @@ class QuickBridge(QObject):
             if dur_s > 0 and hasattr(chorus, 'seek'):
                 chorus.seek(frac * dur_s)
 
-    def restore_song_preparation(self, project):
+    def restore_song_preparation(self, project, *, base_draft=None):
         from vwa.preparation.preparation_commands import PreparationDraft
         saved = self._legacy_workflow
-        draft = preparation.restore_draft_settings(PreparationDraft().with_options(saved['options'], saved['graph']))
+        draft = base_draft
+        if draft is None:
+            draft = preparation.restore_draft_settings(PreparationDraft().with_options(saved['options'], saved['graph']))
         source = project.get('source', {})
         media = source.get('media_path', '')
         origin = source.get('origin_ref', '')
@@ -1056,13 +987,21 @@ class QuickBridge(QObject):
             self.taskChanged.emit()
             self._request_detail(job)
 
-    def restore_shell(self, route):
+    def restore_shell(self, route, *, defer_song_apply=False):
         if route == 'tuning_workshop':
             self.setTuningTab(1)
             route = 'tuning'
         if route != self.route:
             self.state.navigate(route)
-        self.songs.apply_to_page(self.route)
+        if not defer_song_apply:
+            self.apply_restored_song()
+
+    def apply_restored_song(self):
+        if not self._closed:
+            self.songs.apply_to_page(self.route, preparation_draft=self.state.draft)
+
+    def save_window_state(self, changes):
+        self._preparation_writes.schedule(changes)
 
     @Property(str, notify=navigationChanged)
     def route(self):
@@ -1098,8 +1037,26 @@ class QuickBridge(QObject):
     @Property('QVariantList', constant=True)
     def preparationLanguages(self):
         return [{'label': tr(profile.label), 'value': code} for code, profile in PROFILES.items()]
-    @Property('QVariantList', constant=True)
-    def dmlAdapterChoices(self): return _task_actions.dml_adapter_choices()
+    @Property('QVariantList', notify=dmlAdapterChoicesChanged)
+    def dmlAdapterChoices(self):
+        if not self._dml_adapters_requested and not self._closed:
+            self._dml_adapters_requested = True
+            self._refresh_dml_adapter_choices()
+        return [dict(row) for row in self._dml_adapter_choices]
+
+    def _refresh_dml_adapter_choices(self):
+        if self._closed or self._dml_adapters_read.kind:
+            return
+
+        def work(_stop, _send):
+            return _task_actions.dml_adapter_choices()
+
+        def finish(rows, error):
+            if not self._closed and error is None and isinstance(rows, list) and rows:
+                self._dml_adapter_choices = rows
+                self.dmlAdapterChoicesChanged.emit()
+
+        self._dml_adapters_read.start('dml-adapters', work, finish)
 
     @Property('QVariantList', notify=preparationPresetsChanged)
     def preparationPresets(self):
@@ -1108,25 +1065,6 @@ class QuickBridge(QObject):
             QTimer.singleShot(160, self._refresh_preparation_presets)
         return [dict(row) for row in self._preparation_presets]
 
-    def _refresh_preparation_presets(self):
-        if self._closed:
-            return
-        try:
-            snapshot = self._preparation_preset_library.snapshot(payload_type='preparation')
-            entries = preparation.preset_catalog(snapshot, self._legacy_workflow_presets)
-            self._preparation_preset_payloads = snapshot['payloads']
-            self._preparation_preset_failure = ''
-            loaded = True
-        except Exception as exc:
-            self._preparation_preset_payloads = {}
-            entries = preparation.fallback_preset_catalog(self._legacy_workflow_presets)
-            self._preparation_preset_failure = str(exc)[:1600] or exc.__class__.__name__
-            loaded = False
-        if entries != self._preparation_presets:
-            self._preparation_presets = entries
-            self._preparation_preset_rows = {row['key']: dict(row) for row in entries}
-            self.preparationPresetsChanged.emit()
-        return loaded
 
     @Property('QVariantMap', notify=preparationTaskChanged)
     def preparationTask(self):
@@ -1153,13 +1091,21 @@ class QuickBridge(QObject):
             return diag
         return {}
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=preparationWorkChanged)
     def preparationBusy(self):
         return self._work.kind == 'preparation'
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=preparationWorkChanged)
     def workBusy(self):
         return bool(self._work.kind or self._task_work.kind)
+
+    @Property(bool, notify=componentWorkChanged)
+    def componentBusy(self):
+        return bool(self._component_work.kind)
+
+    @Property(bool, notify=handoffWorkChanged)
+    def handoffBusy(self):
+        return bool(self._handoff_work.kind or self._handoff_task_lock)
 
     @Property(bool, notify=taskChanged)
     def taskMutationBusy(self):
@@ -1187,12 +1133,19 @@ class QuickBridge(QObject):
         draft = data.fields
         plan = self.state.component_plan
         required = plan['components']
-        separator = next((key for key in required if key in ('builtin', 'roformer', 'roformer_onnx')), '')
-        lines = [tr('使用导入的分轨') if not separator else
-                 'BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')
-                 if separator == 'roformer_onnx' else
-                 'BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'CUDA')
-                 if separator == 'roformer' else tr('内置分离')]
+        separator = next((key for key in required if key in ('builtin', 'duality_kara2', 'roformer', 'roformer_onnx')), '')
+        if not separator:
+            lines = [tr('使用导入的分轨')]
+        elif separator == 'duality_kara2':
+            dev = {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')
+            prefix = tr('双段精修和声') if 'roformer_onnx' in required else 'Mel-Band RoFormer'
+            lines = [f'{prefix} · {dev}']
+        elif separator == 'roformer_onnx':
+            lines = ['BS-RoFormer ONNX · ' + {'cpu': 'CPU', 'webgpu': 'WebGPU', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'WebGPU')]
+        elif separator == 'roformer':
+            lines = ['BS-RoFormer · ' + {'cpu': 'CPU', 'cuda': 'CUDA', 'auto': tr('自动选择运行库')}.get(data.roformer_device, 'CUDA')]
+        else:
+            lines = [tr('内置分离')]
         if draft['target'] != 'separation':
             lines.append('Vocal2Midi 2.0')
             if draft['recognize_lyrics']:
@@ -1235,15 +1188,15 @@ class QuickBridge(QObject):
     @Property(str, notify=optionsChanged)
     def onnxPrecision(self): return self.state.onnx_precision
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=componentWorkChanged)
     def busy(self):
         return self.state.active is not None
 
-    @Property(bool, notify=activityChanged)
+    @Property(bool, notify=componentWorkChanged)
     def loading(self):
         return bool(self._catalog.kind)
 
-    @Property('QVariantMap', notify=activityChanged)
+    @Property('QVariantMap', notify=componentWorkChanged)
     def operation(self):
         return dict(self.state.operation)
 
@@ -1290,73 +1243,6 @@ class QuickBridge(QObject):
     def preparedStyleAction(self):
         return self._prepared_style_action
 
-    @Slot(str, str, str, result='QVariantMap')
-    def savePreparedStyle(self, job_id, name, tags):
-        name = name.strip()
-        if not 1 <= len(name) <= 80:
-            return {'ok': False, 'error': tr('风格名称应为 1 到 80 个字符。')}
-        return self._start_prepared_style_action(job_id, name, tags)
-
-    @Slot(str, result='QVariantMap')
-    def openPreparedStyleInWorkshop(self, job_id):
-        return self._start_prepared_style_action(job_id)
-
-    def _start_prepared_style_action(self, job_id, name=None, tags=''):
-        from copy import deepcopy
-        from vwa.state.task_store import known_job
-        from vwa.tuning.tuning_timeline import stop_check
-
-        tuning = self._tuning
-        board = tuning.styleBoard
-        if board.worker.kind or (name is None and tuning.worker.kind not in ('', 'tuning-loading', 'tuning-load', None)):
-            return {'ok': False, 'error': tr('请等待当前操作完成后再试。')}
-        route = self.route
-        action = 'save' if name is not None else 'workshop'
-        self._prepared_style_action = {'jobId': job_id, 'action': action, 'busy': True}
-
-        def work(stop, _send):
-            job = known_job(job_id)
-            profile = quick_results.load_prepared_style(job)
-            if not profile:
-                raise ValueError('原唱风格已不可用，请重新导出准备结果。')
-            stop_check(stop)
-            if name is None:
-                return str(job), profile
-            document = deepcopy(profile['recipe'])
-            document['metadata']['name'] = name
-            document['metadata']['tags'] = list(dict.fromkeys(
-                value.strip()[:40] for value in tags.replace('，', ',').split(',') if value.strip()
-            ))[:16]
-            snapshot = board.library.snapshot()
-            if not any(row['id'] == document['id'] for row in snapshot['entries']):
-                board.library.put_document(document, expected_revision=snapshot['revision'],
-                                           style_sources=[quick_results.prepared_style_measurement(profile)])
-                snapshot = board.library.snapshot()
-            return snapshot
-
-        def finish(value, error):
-            if self._exit_when_idle:
-                return
-            if error is None and name is not None:
-                board.refreshBoardLibrary(value)
-                self.pushToast('已保存唱腔风格。', 'success')
-            elif error is None and self.route == route:
-                job, profile = value
-                self.navigate('tuning', skip_song_apply=True)
-                if not tuning.open_prepared_workshop(job, profile):
-                    error = ValueError('请等待当前操作完成后再试。')
-            self._prepared_style_action = {
-                'jobId': job_id, 'action': action, 'busy': False, 'ok': error is None,
-                'error': tr(str(error)) if error else '',
-            }
-            self.preparedStyleActionChanged.emit()
-
-        started = board.worker.start('style-board-prepared-' + action, work, finish, route='tuning', facts={'job': job_id})
-        if not started:
-            self._prepared_style_action = {}
-            return {'ok': False, 'error': tr('请等待当前操作完成后再试。')}
-        self.preparedStyleActionChanged.emit()
-        return {'ok': True}
 
     @Property(str, notify=taskArtifactChanged)
     def selectedTaskArtifactId(self):
@@ -1371,7 +1257,7 @@ class QuickBridge(QObject):
         job = self.state.selected_task_id
         running_here = bool(job and self.preparationBusy and self.state.preparation_task.get('job') == job)
         return quick_results.task_primary_action(self.state.task_detail, running_here=running_here,
-                                                 work_busy=self.workBusy or self.taskLoading)
+                                                 work_busy=self.handoffBusy or self.taskLoading or running_here)
 
     @Property(bool, notify=taskChanged)
     def taskLoading(self):
@@ -1420,7 +1306,7 @@ class QuickBridge(QObject):
         if route == 'results':
             if not self._read.kind:
                 self.refreshTasks()
-        elif route == 'components' and self.state.rows_runtime != self.state.runtime:
+        elif route == 'components' and not self._catalog_has_disk_usage:
             self.refresh()
         elif route == 'tuning':
             self._tuning.refresh_presets()
@@ -1445,1201 +1331,61 @@ class QuickBridge(QObject):
             self._tuning_tab = index
             self.tuningTabChanged.emit()
 
-    def _update_draft(self, call, *, persist=False):
+
+    @Property(QUrl, notify=jobFolderChanged)
+    def jobFolderUrl(self):
         try:
-            changed = call()
-            if self._notice:
-                self._notice = ''
-                self.activityChanged.emit()
-            if changed:
-                if persist:
-                    changes = preparation.draft_settings_changes(self.state.draft)
-                    if changes and changes != self._saved_preparation_choices:
-                        self._saved_preparation_choices = changes
-                        self._preparation_writes.schedule(changes)
-                self.draftChanged.emit()
-        except (OSError, ValueError, TypeError) as exc:
-            self._error(exc)
+            directory = output_directory()
+        except (OSError, ValueError):
+            directory = effective_jobs_root(ROOT)
+        return QUrl.fromLocalFile(str(directory))
 
-    @Slot(QUrl)
-    def chooseMusic(self, url):
-        if url.isEmpty() or url.isLocalFile():
-            path = url.toLocalFile()
-            if path != self.state.draft.music_path:
-                self.resetPreparationResult()
-            self._update_draft(lambda: self.state.set_music(path))
-
-    @Slot()
-    def clearMusic(self):
-        self.chooseMusic(QUrl())
-
-    @Slot(str, QUrl)
-    def chooseStem(self, key, url):
-        if url.isEmpty() or url.isLocalFile():
-            self._update_draft(lambda: self.state.set_draft(self.state.draft.set_stem(key, url.toLocalFile())))
-
-    @Slot(QUrl)
-    def chooseOutput(self, url):
-        if not url.isLocalFile():
-            return
-        try:
-            directory = validate_job_root(url.toLocalFile())
-            default_dir = output_directory().resolve()
-            override = '' if directory.resolve() == default_dir else str(directory)
-            self.setPreparationField('output_directory', override)
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot()
-    def resetPreparationOutput(self):
-        if self.state.draft.view.get('output_directory'):
-            self.setPreparationField('output_directory', '')
-
-    def set_default_output_directory(self, url):
-        if not url.isLocalFile():
-            return
-        try:
-            path = validate_job_root(url.toLocalFile())
-            if not path.is_dir():
-                raise ValueError('请选择存在的任务目录。')
-            save_output_directory(path)
-            self._support.set_output(str(path))
-            self.resetPreparationOutput()
-            if not self._exit_when_idle:
-                self.refreshTasks()
-            self.pushToast(tr('默认工程目录已更新，历史目录仍保留在登记列表中。'), 'success')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot()
-    def resetDefaultOutputDirectory(self):
-        try:
-            path = reset_output_directory()
-            self._support.set_output(str(path))
-            self.resetPreparationOutput()
-            if not self._exit_when_idle:
-                self.refreshTasks()
-            self.pushToast(tr('已恢复默认工程目录；此前自定义目录中的任务仍保留可见。'), 'info')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot(QUrl)
-    def registerJobFolder(self, url):
-        if not url.isLocalFile():
-            return
-        try:
-            info = register_job_folder(url.toLocalFile())
-            if (support := self.loaded_panel('support')) is not None:
-                support.job_roots_changed()
-            if not self._exit_when_idle:
-                self.refreshTasks()
-            if info['kind'] == 'job':
-                self.pushToast(tr('已登记任务目录，已加入任务列表。'), 'success')
-            else:
-                self.pushToast(tr('已登记工程目录，发现 {0} 个任务。', info['found']), 'success')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot(str)
-    def unregisterJobRoot(self, path):
-        try:
-            removed = unregister_job_root(path)
-            if (support := self.loaded_panel('support')) is not None:
-                support.job_roots_changed()
-            if removed and not self._exit_when_idle:
-                self.refreshTasks()
-            if removed:
-                self.pushToast(tr('已从登记列表移除（未删除磁盘上的任何文件）。'), 'info')
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot(str, 'QVariant')
-    def setPreparationField(self, name, value):
-        self._update_draft(lambda: self.state.set_preparation_field(name, value), persist=True)
-
-    @Slot(str, str, bool)
-    def setPreparationExportFormat(self, field, format_id, selected):
-        self._update_draft(lambda: self.state.set_draft(
-            self.state.draft.with_export_format(field, format_id, selected)), persist=True)
-
-    @Slot(str)
-    def setPreparationMusicPath(self, path):
-        value = str(path).strip().strip('"')
-        self._update_draft(lambda: self.state.set_music(value))
-
-    @Slot(str)
-    def applyPreparationPreset(self, key):
-        row = self._preparation_preset_rows.get(str(key))
-        if not row:
-            return
-        try:
-            if row['source'] == 'library':
-                payload = self._preparation_preset_payloads[row['id'], row['version']]
-            elif row['source'] == 'legacy':
-                payload = self._legacy_workflow_presets[row['preset_name']]
-            else:
-                payload = workflow.builtins()[row['preset_name']]
-            draft = preparation.apply_preset(self.state.draft, payload)
-        except Exception as exc:
-            self._error(exc)
-            return
-        self._update_draft(lambda: self.state.set_draft(draft), persist=True)
-        self.pushToast(tr('已应用准备方案：{0}', row['name']), 'success')
-
-    @Slot(str, result=bool)
-    def savePreparationPreset(self, name):
-        if self.workBusy:
-            return False
-        try:
-            preparation.append_preset(self._preparation_preset_library, self.state.draft, name)
-            QTimer.singleShot(0, self._refresh_preparation_presets) if os.environ.get('VWA_TESTING') != '1' else self._refresh_preparation_presets()
-        except Exception as exc:
-            self._error(exc)
-            return False
-        self.pushToast(tr('已保存准备方案：{0}', name), 'success')
-        return True
-
-    @Slot(str, result=bool)
-    def removePreparationPreset(self, key):
-        row = self._preparation_preset_rows.get(str(key))
-        if not row:
-            return False
-        if not row.get('removable'):
-            self._error(ValueError('内置预设不可删除；可以另存为自定义预设。'))
-            return False
-        try:
-            if row['source'] == 'library':
-                preparation.remove_preset(
-                    self._preparation_preset_library, row['id'], row['version'])
-            elif row['source'] == 'legacy':
-                presets = dict(self._legacy_workflow_presets)
-                presets.pop(row['preset_name'], None)
-                selected = self._legacy_workflow.get('preset', '自定义')
-                if selected == row['preset_name']:
-                    selected = '自定义'
-                workflow.save_state(
-                    self._legacy_workflow['graph'], self._legacy_workflow['options'],
-                    presets, selected)
-                self._legacy_workflow_presets = presets
-                self._legacy_workflow = {
-                    **self._legacy_workflow, 'presets': presets, 'preset': selected}
-            else:
-                raise ValueError('该预设不可删除。')
-            QTimer.singleShot(0, self._refresh_preparation_presets) if os.environ.get('VWA_TESTING') != '1' else self._refresh_preparation_presets()
-        except Exception as exc:
-            self._error(exc)
-            return False
-        self._notice = '自定义准备预设已移除；本机历史文件仍保留。'
-        self.activityChanged.emit()
-        return True
-
-    @Slot(str, QUrl)
-    def importLyrics(self, voice, url):
-        if voice not in ('lead', 'backing') or not url.isLocalFile():
-            return
-        from vwa.preparation.lyrics_sources import from_file
-        self._fetch_lyrics(voice, lambda: from_file(url.toLocalFile()), 'local' if voice == 'lead' else None)
-
-    def _fetch_lyrics(self, voice, lookup, mode):
-        if self.workBusy:
-            return
-        revision = self.state.draft.revision
-
-        def finish(reference, error):
-            if error is not None:
-                self._error(error)
-                return
-            if revision != self.state.draft.revision:
-                self._error(ValueError('草稿已修改，请重新获取歌词。'))
-                return
-            def update():
-                draft = self.state.draft.apply_lyrics(voice, reference)
-                return self.state.set_draft(draft.edit('reference_mode', mode) if mode else draft)
-            self._update_draft(update)
-
-        self._work.start('lyrics', lambda _stop, _send: lookup(), finish)
-
-    @Slot('QVariantList')
-    def acceptPreparationFiles(self, urls):
-        from vwa.ui.quick_ux_hub import _to_local_path
-        allowed = {'.wav', '.mp3', '.flac', '.m4a', '.mp4', '.mkv', '.mov', '.aac', '.ogg', '.webm'}
-        paths = list(dict.fromkeys(path for value in urls if (path := _to_local_path(value))
-                                  and Path(path).suffix.casefold() in allowed and Path(path).is_file()))
-        if not paths or self.workBusy:
-            return
-        self.setPreparationField('input_mode', 'local')
-        if self.state.draft.voice_mode == 'import':
-            self.setPreparationField('voice_mode', 'dual')
-        self.chooseMusic(QUrl.fromLocalFile(paths[0]))
-        if len(paths) > 1:
-            queued = {str(Path(row.get('music_path') or '').resolve()).casefold()
-                      for row in self.ux.prepQueue if row.get('music_path')}
-            first_key = str(Path(paths[0]).resolve()).casefold()
-            for path in paths[1:]:
-                key = str(Path(path).resolve()).casefold()
-                if key != first_key and key not in queued:
-                    self.ux.enqueuePreparation(path)
-                    queued.add(key)
-
-    @Slot()
-    def resetPreparationResult(self):
-        if not self.preparationBusy and self.state.preparation_task.get('state') == 'done':
-            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
-                                               styleProfile={}, diagnostics={})
-            self.preparationTaskChanged.emit()
-
-    @Slot()
-    def resetPreparationOptions(self):
-        from vwa.preparation.preparation_commands import PreparationDraft, default_separator_model
-        defaults = PreparationDraft().with_options(workflow.DEFAULT_OPTIONS, workflow.default_graph())
-        self._update_draft(lambda: self.state.set_draft(
-            self.state.draft.with_options(defaults.preferences(), workflow.default_graph())
-            .edit('separator_model', default_separator_model()).edit('project_formats', ['svp', 'ustx'])), persist=True)
 
     @Property('QVariantMap', notify=componentTaskPlanChanged)
     def preparationEngine(self):
         engine = self.state.draft.separator_model
-        key = 'builtin' if engine == 'dual' else engine
-        row = next((row for row in self.state.rows if row['id'] == key), {})
-        return {'id': key, 'installable': bool(row.get('can_install') and row.get('status') != 'ready'),
-                'bytes': int(row.get('download_bytes') or 0)}
-
-    @Slot(str)
-    def installPreparationComponent(self, component):
-        if component not in ('roformer', 'roformer_onnx', 'chinese', 'expression'):
-            return
-        previous = self.state.query
-        if previous:
-            self.setQuery('')
-        self.selectComponent(component)
-        if self.state.selected_id == component:
-            self.installSelected()
-        if previous:
-            self.setQuery(previous)
-
-    @Slot()
-    def openPreparationFolder(self):
-        job = self.state.preparation_task.get('job', '')
-        if job and Path(job).is_dir():
-            self._open_local(Path(job))
-
-    @Slot(str)
-    def openPreparedIn(self, route):
-        self._open_prepared(route)
-
-    @Slot()
-    def openPreparedReview(self):
-        self._open_prepared('tuning', open_review=True)
-
-    def _open_prepared(self, route, *, open_review=False):
-        job = self.state.preparation_task.get('job', '')
-        if (route not in ('tuning', 'chorus', 'audio_mixdown') or not job
-                or self.workBusy or self.state.preparation_task.get('state') != 'done'):
-            return
-        if route == 'chorus' and self.chorusHasUnsavedChanges:
-            self.pushToast('请先保存人声修音，再打开新素材。', 'warning')
-            return
-        def work(stop, _send):
-            detail = quick_results.detail(job, stop.is_set)
-            available = {row['id']: row for row in detail['artifacts'] if row['available']}
-            if route == 'chorus':
-                vocal = [row for row in available.values() if row.get('role') == 'audio'
-                         and Path(row['path']).stem.casefold() in ('lead', 'backing', 'vocals')]
-                split = [row for row in vocal if Path(row['path']).stem.casefold() in ('lead', 'backing')]
-                rows = split or vocal
-            elif route == 'tuning' and open_review:
-                review_id = detail['preparationDiagnostics'].get('reviewArtifactId')
-                rows = [available[review_id]] if review_id in available else [
-                    available[key] for key in detail['studioTargets'].get(route, ()) if key in available
-                ]
+        by_id = {row['id']: row for row in self.state.rows}
+        bundle_id = ''
+        if engine == 'dual':
+            key = 'builtin'
+        elif engine == 'duality':
+            key = 'duality_kara2'
+            duality_ready = by_id.get('duality_kara2', {}).get('status') == 'ready'
+            foxjoy_ready = by_id.get('dereverb_foxjoy', {}).get('status') == 'ready'
+            if not duality_ready and not foxjoy_ready and self.state.draft.fields.get('analysis_dereverb', True):
+                bundle_id = 'hq_separation'
+        elif engine == 'duality_karaoke':
+            duality_ready = by_id.get('duality_kara2', {}).get('status') == 'ready'
+            onnx_ready = by_id.get('roformer_onnx', {}).get('status') == 'ready'
+            if not duality_ready and not onnx_ready:
+                bundle_id = 'harmony_refine'
+                key = 'duality_kara2'
             else:
-                rows = [available[key] for key in detail['studioTargets'].get(route, ()) if key in available]
-            if not rows:
-                raise ValueError('找不到可打开的文件。')
-            return rows
-        def finish(rows, error):
-            if self._closed or isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
-                return
-            if route == 'tuning' and open_review:
-                self.setTuningTab(0)
-            self.navigate(route, skip_song_apply=True)
-            if route == 'tuning':
-                if open_review:
-                    self._tuning.accept_task(job, rows[0], openReview=True)
-                else:
-                    self._tuning.accept_task(job, rows[0])
-            elif route == 'chorus':
-                self._chorus.openPreparedJob(job)
-            else:
-                self._mixdown.accept_task(job, rows)
-        self._work.start('artifact-check', work, finish, route='processing')
-
-    @Slot()
-    def startPreparation(self):
-        self._start_preparation()
-
-    @Slot(bool)
-    def retryPreparation(self, use_cpu):
-        job = self.state.preparation_task['job']
-        if job and self.state.preparation_task.get('can_retry'):
-            self._start_preparation(job, use_cpu)
-
-    def _start_preparation(self, existing=None, retry_cpu=False, *, reprocess=''):
-        if self.workBusy or self._closed:
-            return
-        self._preparation_writes.flush()
-        draft = self.state.draft
-        reuse_job = '' if existing or reprocess else self._sources.reusable_job()
-        out_dir = draft.view['output_directory'].strip()
-        if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
-            draft = draft.edit('output_directory', str(output_directory()))
-        draft = preparation.configured_hardware(draft, load_config(False))
-        key = uuid4().hex
-        task = self.state.preparation_task
-        task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
-                    completed=0, total=0, current='', elapsed=0, can_retry=False,
-                    stages=[], stage_progress={}, styleProfile={}, diagnostics={}, log_tail='', recovery_title='', recovery_action='',
-                    recovery_message='')
-        self.state.handoff = {}
-        self._notice = ''
-        if existing or reprocess:
-            self._set_work_task_lock('准备任务 · 正在运行', existing or reprocess)
-        self.preparationTaskChanged.emit()
-        self.navigate('processing')
-        registered = False
-
-        def register_job():
-            nonlocal registered
-            if registered or not task['job']:
-                return
-            registered = True
-            try:
-                remember_job(task['job'])
-            except (OSError, ValueError) as exc:
-                self._error(exc)
-
-        def progress(value):
-            if task['id'] != key:
-                return
-            if task['state'] in ('cancelling', 'pausing'):
-                value = {name: value[name] for name in ('job', 'completed', 'total', 'elapsed') if name in value}
-            else:
-                value = {**value, 'state': 'running'}
-            task.update(value)
-            if value.get('job'):
-                self._set_work_task_lock('准备任务 · 正在运行', value['job'])
-            was_registered = registered
-            register_job()
-            self.preparationTaskChanged.emit()
-            if registered and not was_registered and self.state.route == 'results' and not self._exit_when_idle:
-                self.refreshTasks()
-
-        def finish(value, error):
-            self._clear_work_task_lock()
-            if task['id'] != key:
-                return
-            if error is not None:
-                from vwa.app.vwa_io import PausedError
-                state = 'paused' if isinstance(error, PausedError) else ('cancelled' if isinstance(error, InterruptedError) else 'failed')
-                value = {'state': state, 'message': str(error)[:1600]}
-            task.update(value)
-            task['can_retry'] = bool(task['job'] and task['state'] in ('failed', 'cancelled', 'paused', 'partial', 'interrupted'))
-            register_job()
-            self.preparationTaskChanged.emit()
-            if not self._exit_when_idle and self.state.route == 'results':
-                self.refreshTasks()
-
-        def outcome(value):
-            state = value.get('state')
-            return ('succeeded' if state == 'done' else state or 'failed', value.get('message', ''))
-
-        started = self._work.start('preparation', lambda stop, send, pause: _run_preparation(
-            draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess), finish, progress,
-            label='正在准备任务…', outcome=outcome, supports_pause=True)
-        if not started:
-            self._clear_work_task_lock()
-
-    @Slot()
-    def pausePreparation(self):
-        if self.preparationBusy and self.state.preparation_task['state'] == 'running':
-            self.state.preparation_task.update(state='pausing', message='正在等待安全断点并暂停，已完成的中间步骤会保留。')
-            self._work.pause()
-            self.preparationTaskChanged.emit()
-
-    @Slot()
-    def cancelPreparation(self):
-        if self.preparationBusy and self.state.preparation_task['state'] in ('running', 'pausing'):
-            self.state.preparation_task.update(state='cancelling', message='正在取消，已完成的阶段会保留。')
-            self._work.cancel()
-            self.preparationTaskChanged.emit()
-
-    @Slot()
-    def viewPreparationResult(self):
-        job = self.state.preparation_task['job']
-        if not job:
-            return
-        self.state.focus_task(job)
-        self.setTaskQuery('')
-        if self.state.route == 'results':
-            self._invalidate_task_safety(emit=False)
-            self._schedule_task_safety()
-            self.refreshTasks()
+                key = 'roformer_onnx' if duality_ready else 'duality_kara2'
         else:
-            self.navigate('results')
+            key = engine
+        row = by_id.get(key, {})
+        installable = bool(row.get('can_install') and row.get('status') != 'ready')
+        dl_bytes = int(row.get('download_bytes') or 0)
+        if bundle_id:
+            from vwa.app.component_bundles import project_bundles
+            b = next((x for x in project_bundles(self.state.rows) if x['id'] == bundle_id), None)
+            if b and b['can_install']:
+                installable = True
+                dl_bytes = int(b['download_bytes'] or 0)
+        return {'id': key, 'bundle_id': bundle_id, 'installable': installable, 'bytes': dl_bytes}
+
+    @Property('QVariantMap', notify=componentTaskPlanChanged)
+    def preparationDereverb(self):
+        row = next((row for row in self.state.rows if row['id'] == 'dereverb_foxjoy'), {})
+        status = row.get('status') or ''
+        return {
+            'known': bool(row),
+            'installed': status == 'ready',
+            'installable': bool(row.get('can_install') and status != 'ready'),
+            'bytes': int(row.get('download_bytes') or 0),
+        }
 
-    def _update_rows(self):
-        self._rows.replace_rows(self.state.component_browser_rows)
-        self.componentCardsChanged.emit()
-        self.selectionChanged.emit()
-        self.componentTaskPlanChanged.emit()
-
-    def _component_draft_key(self):
-        draft = self.state.draft
-        fields = draft.fields
-        return (draft.voice_mode, draft.separator_model, draft.roformer_device, fields['target'],
-                fields['recognize_lyrics'], fields['language'], bool(fields['project_formats']))
-
-    def _component_draft_changed(self):
-        key = self._component_draft_key()
-        if key == self._component_draft:
-            return
-        self._component_draft = key
-        if self.state.rows:
-            self._rows.replace_rows(self.state.component_browser_rows)
-            self.componentCardsChanged.emit()
-        self.componentTaskPlanChanged.emit()
-
-    @Slot(str)
-    def setQuery(self, query):
-        selected = self.state.selected
-        if self.state.set_query(query):
-            self._rows.replace_rows(self.state.component_browser_rows)
-            self.componentCardsChanged.emit()
-            if self.state.selected is not selected:
-                self.selectionChanged.emit()
-            self.queryChanged.emit()
-
-    @Slot(str)
-    def selectComponent(self, component_id):
-        if self.state.select(component_id):
-            self.selectionChanged.emit()
-
-    @Slot(str)
-    def setRuntime(self, runtime):
-        if not self.workBusy and not self.loading and self.state.set_runtime(runtime):
-            self._runtime_user_selected = True; self.optionsChanged.emit(); self.refresh()
-    @Slot(str)
-    def setOnnxPrecision(self, precision):
-        if not self.workBusy and not self.loading and self.state.set_onnx_precision(precision):
-            self.optionsChanged.emit(); self.refresh()
-
-    @Slot(str)
-    def setDownloadSource(self, source):
-        if self.workBusy or self.loading:
-            return
-        try:
-            if self.state.set_download_source(source, save=save_component_source_preferences):
-                self.componentSourceChanged.emit()
-        except OSError as exc:
-            self._error(exc)
-            self.componentSourceChanged.emit()
-
-    @Slot()
-    def useComponent(self):
-        if not self.workBusy and not self.loading and self.state.use_component():
-            self.draftChanged.emit()
-            self.navigationChanged.emit()
-
-    @Slot()
-    def useBuiltinComponent(self):
-        if not self.workBusy and not self.loading and self.state.use_builtin_component():
-            self._update_draft(lambda: True, persist=True)
-            self.navigationChanged.emit()
-
-    @Slot()
-    def refresh(self):
-        if self.loading or self.state.active or self._closed:
-            return
-        runtime, precision = self.state.runtime, self.state.onnx_precision
-        self._notice = ''
-
-        def finish(rows, error):
-            if isinstance(error, InterruptedError):
-                return
-            self._component_catalog_error = error is not None
-            if error is None:
-                first_catalog = not self.state.rows
-                self.state.set_catalog(runtime, rows, onnx_precision=precision)
-                preferred = _task_actions.preferred_roformer_runtime(rows, runtime) if first_catalog and not self._runtime_user_selected else None
-                if preferred and self.state.set_runtime(preferred):
-                    self.optionsChanged.emit(); self.refresh(); return
-                missing = self.state.component_plan['missingIds']
-                if first_catalog and missing:
-                    self.state.select(missing[0])
-            else:
-                self.state.set_catalog(runtime, (), onnx_precision=precision)
-                self.state.rows_runtime = None
-                self._error(error)
-            self._update_rows()
-
-        self._catalog.start('component-scan', lambda stop, _send: components.catalog(runtime, check=stop.is_set, onnx_precision=precision), finish)
-
-    @Slot()
-    def installSelected(self):
-        self._start_component('install', force=self.state.selected.get('status') == 'ready')
-
-    @Slot()
-    def verifySelected(self):
-        self._start_component('verify')
-
-    def _start_component(self, action, *, force=False, source=None):
-        if self.workBusy or self.loading or self._closed:
-            return
-        request = self.state.begin(action, force=force)
-        if request is None:
-            return
-        if source is not None:
-            from dataclasses import replace
-            request = replace(request, source=source)
-            self.state.active = request
-        self._notice = ''
-
-        latest_phase = 'verify' if action == 'verify' else 'download'
-        known_sources = {'auto', *(value for _, value in self.state.source_options)}
-
-        def progress(value):
-            nonlocal latest_phase
-            latest_phase = phase(value.get('phase')) or latest_phase
-            if self.state.progress(value['operation_id'], value['done'], value['total'], value['message']):
-                self.activityChanged.emit()
-
-        def finish(value, error):
-            if error is not None:
-                status = 'cancelled' if isinstance(error, InterruptedError) else 'failed'
-                message = str(error)[:1600]
-                value = status, message, {'state': status, 'errors': [{'message': message}]} if status == 'failed' else None
-            status, message, report = value
-            key = self._component_check_key(request.component_id, request.runtime, request.precision)
-            if status == 'failed':
-                explicit = 'checksum' if report and report.get('state') == 'corrupt' else ''
-                fields = failure_fields(error, raw=message, code=explicit)
-                diagnostic = {'action': action, 'phase': latest_phase, 'code': fields['code']}
-                if action == 'install' and request.source in known_sources:
-                    diagnostic['requested_source'] = request.source
-                diagnostic.update((name, fields[name]) for name in ('http', 'winerror', 'errno') if name in fields)
-                self._component_failures[key] = diagnostic
-            elif status == 'succeeded':
-                self._component_failures.pop(key, None)
-            if request.action == 'verify' and report is not None:
-                self._component_checks[key] = {**components.verification_summary(report), 'message': message}
-            elif request.action == 'install':
-                self._component_checks.pop(key, None)
-                self._sources.invalidate_component_check()
-            self.state.complete(request.operation_id, status, message)
-            self.componentCardsChanged.emit()
-            self.selectionChanged.emit()
-            if not self._exit_when_idle:
-                self.refresh()
-
-        started = self._work.start('component', lambda stop, send: _component_result(request, stop, send), finish, progress,
-                         label='正在准备组件…', facts={'component': request.component_id, 'runtime': request.runtime
-                             if request.component_id == 'roformer' else '', 'action': request.action,
-                             'source': request.source if request.action == 'install' else ''},
-                         outcome=lambda value: value[:2])
-        if not started:
-            self.state.complete(request.operation_id, 'failed', '已有正在执行的组件操作，请稍候。')
-            self.activityChanged.emit()
-
-    @Slot()
-    def cancelOperation(self):
-        if self.state.cancel():
-            self._work.cancel()
-            self.activityChanged.emit()
-
-    def _task_rows(self):
-        selected_filter = self._task_state_filter
-        states = {'done': ('done', 'completed'), 'pending': _PENDING_TASK_STATES,
-                  'failed': ('failed',), 'running': ('running',)}.get(selected_filter)
-        return self.state.find_tasks(self._task_sort, states)
-
-    def _update_task_list(self):
-        self._tasks.replace_rows(self._task_rows())
-        self.taskListChanged.emit()
-
-    @Slot()
-    def refreshTasks(self):
-        if self._closed:
-            return
-        if self._read.kind:
-            self._rescan = True
-            return
-
-        def finish(rows, error):
-            rescan, self._rescan = self._rescan, False
-            if error is not None:
-                if not isinstance(error, InterruptedError):
-                    self._error(error)
-                return
-            self.state.set_task_rows(rows)
-            visible_ids = {row['jobId'] for row in rows}
-            if self.state.handoff and self.state.handoff['jobId'] not in visible_ids:
-                self.state.handoff = {}
-            if self.state.selected_task_id not in visible_ids:
-                self.state.focus_task(rows[0]['jobId'] if rows else '')
-            self._update_task_list()
-            self.taskChanged.emit()
-            if self.state.selected_task_id:
-                self._request_detail(self.state.selected_task_id)
-            if rescan:
-                self.refreshTasks()
-
-        self._read.start('scan', lambda stop, _send: quick_results.scan(stop.is_set), finish)
-
-    @Slot(str)
-    def setTaskQuery(self, query):
-        if query != self.state.task_query:
-            self.state.task_query = query
-            self._update_task_list()
-
-    @Slot(str)
-    def setTaskStateFilter(self, value):
-        value = str(value or 'all')
-        if value not in _TASK_STATE_FILTERS:
-            return
-        if value != self._task_state_filter:
-            self._task_state_filter = value
-            self._update_task_list()
-
-    @Slot(str)
-    def setTaskSort(self, value):
-        value = str(value or 'recent')
-        if value not in _TASK_SORTS:
-            return
-        if value != self._task_sort:
-            self._task_sort = value
-            self._update_task_list()
-
-    @Slot(str)
-    def selectTask(self, job_id):
-        if self.state.selected_task_id == job_id or not self.state.select_task(job_id):
-            return
-        self.taskChanged.emit()
-        self._request_detail(job_id)
-
-    def _request_detail(self, job_id):
-        if self._details.kind:
-            self._next_detail = job_id
-            self._details.cancel()
-            return
-
-        def finish(value, error):
-            self._detail_job_id = ''
-            if error is None:
-                self.state.set_task_detail(job_id, value)
-            elif not isinstance(error, InterruptedError) and self.state.selected_task_id == job_id:
-                self.state.set_task_detail(job_id, {})
-                self._error(error)
-            next_job, self._next_detail = self._next_detail, None
-            if next_job is not None:
-                self._request_detail(next_job)
-
-        self._detail_job_id = job_id
-        def work(stop, _send):
-            return quick_results.detail(job_id, stop.is_set, include_history=True)
-
-        if not self._details.start('detail', work, finish):
-            self._detail_job_id = ''
-
-    @Slot(str)
-    def selectTaskArtifact(self, artifact_id):
-        if self.route == 'results' and self.state.select_task_artifact(artifact_id):
-            self.taskArtifactChanged.emit()
-
-    @Slot()
-    def runTaskPrimaryAction(self):
-        if self._closed or self.route != 'results':
-            return
-        action = self.taskPrimaryAction
-        if not action['enabled']:
-            return
-        kind = action['kind']
-        if kind == 'progress':
-            self.inspectTaskProgress(self.state.selected_task_id)
-        elif kind == 'retry':
-            self.resumeSelectedTask()
-        elif kind == 'tuning':
-            self._checked_artifact(action['artifactId'], route=kind, expected_action=action)
-        elif kind in ('audio_mixdown', 'video_mixdown', 'publishing'):
-            self._checked_artifact(None, route=kind, expected_action=action)
-        elif kind == 'delivery':
-            self._checked_artifact(None, expected_action=action)
-
-    @Slot()
-    def resumeSelectedTask(self):
-        if self.state.task_detail.get('canResume'):
-            self._start_preparation(self.state.selected_task_id)
-
-    @Slot(str)
-    def reprocessSelectedTask(self, expected_job):
-        if (expected_job and expected_job == self.state.selected_task_id == self.state.task_detail.get('jobId')
-                and self.state.task_detail.get('canReprocess')):
-            self._start_preparation(reprocess=expected_job)
-
-    @Slot(str)
-    def inspectTaskProgress(self, expected_job):
-        if not expected_job or expected_job != self.state.selected_task_id:
-            return
-        if self.preparationBusy and self.state.preparation_task['job'] == expected_job:
-            self.navigate('processing')
-            return
-        if self.workBusy:
-            return
-
-        def work(stop, _send):
-            return _preparation_style_result(_task_actions.inspect_task_progress_work(expected_job, stop))
-
-        def finish(view, error):
-            self._clear_work_task_lock()
-            if self.state.selected_task_id != expected_job:
-                return
-            if error is not None:
-                self._error(error)
-                return
-            self.state.preparation_task.update(id='', recovery_action='', recovery_title='', recovery_message='', log_tail='')
-            self.state.preparation_task.update(view)
-            self.state.preparation_task['can_retry'] = view['state'] in ('failed', 'cancelled', 'interrupted', 'partial')
-            self.preparationTaskChanged.emit()
-            self.navigate('processing')
-
-        self._set_work_task_lock('任务进度 · 正在读取', expected_job)
-        if not self._work.start('preparation-inspect', work, finish):
-            self._clear_work_task_lock()
-
-    @Slot()
-    def refreshPreparationLog(self):
-        task = self.state.preparation_task
-        job, revision = task.get('job'), task.get('id')
-        if not job or self._read.kind:
-            return
-
-        def finish(text, error):
-            if (task.get('id'), task.get('job')) != (revision, job):
-                return
-            task['log_tail'] = str(error) if error else text
-            self.preparationTaskChanged.emit()
-
-        self._read.start('preparation-log', lambda _stop, _send: preparation.read_log_tail(quick_results.task_log(job)),
-                         finish)
-
-    @Slot()
-    def openSelectedTaskFolder(self):
-        job = self.state.selected_task_id
-        if job and self.state.task_detail.get('jobId') == job and Path(job).is_dir():
-            self._open_local(Path(job))
-
-    @Slot()
-    def openSelectedTaskLog(self):
-        job = self.state.selected_task_id
-        if not job or self.state.task_detail.get('jobId') != job:
-            return
-        try:
-            self._open_local(quick_results.task_log(job))
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot(str, QUrl)
-    def registerSelectedTaskVideo(self, expected_job, url):
-        job = self._mutation_job(expected_job, 'canRegisterVideo', '登记已有成品视频')
-        if job is None:
-            return
-        if not url.isLocalFile():
-            self._error(ValueError('只能登记本机视频文件。'))
-            return
-        source = url.toLocalFile()
-        self._notice = '正在检查视频并关联到当前歌曲…'
-        self.activityChanged.emit()
-
-        def work(stop, _send):
-            return quick_results.register_existing_video(job, source, check=stop.is_set)
-
-        def finish(artifact_id, error):
-            if isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self._error(error)
-                return
-            self._notice = (
-                f'已登记独立成品视频 {str(artifact_id)[:8]}…；未推断 Mixdown 或其他上游依赖。'
-            )
-            self.state.handoff = {}
-            self.activityChanged.emit()
-            self.refreshTasks()
-
-        self._start_task_mutation('task-video-register', job, '正在检查视频并关联到当前歌曲…', work, finish)
-
-    @Slot(str, str, QUrl)
-    def registerSelectedTaskFile(self, expected_job, kind, url):
-        capability = {'project': 'canRegisterProject', 'mixdown': 'canRegisterMixdown'}.get(kind)
-        if not capability:
-            self._error(ValueError('未知的工程登记类型。'))
-            return
-        job = self._mutation_job(expected_job, capability, '登记工程' if kind == 'project' else '登记 Mixdown')
-        if job is None:
-            return
-        if url.isEmpty() or not url.isLocalFile():
-            self._error(ValueError('只能登记本机工程或 Mixdown 文件。'))
-            return
-        detail = self.state.task_detail
-        bindings = detail.get('bindings') if isinstance(detail.get('bindings'), dict) else {}
-        binding = bindings.get(kind) if isinstance(bindings.get(kind), dict) else {}
-        expected_id = str(binding.get('id') or '')
-        expected_revision = str(binding.get('revision') or '')
-        source = url.toLocalFile()
-        label = '工程' if kind == 'project' else 'Mixdown'
-        self._notice = f'正在检查 {label} 并关联到当前歌曲…'
-        self.activityChanged.emit()
-
-        def work(stop, _send):
-            return quick_results.register_external(
-                job, kind, source, expected_binding_id=expected_id,
-                expected_binding_revision=expected_revision, check=stop.is_set)
-
-        def finish(artifact_id, error):
-            if isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self._error(error)
-                return
-            self._notice = (
-                f'已登记并核验 {label} {str(artifact_id)[:8]}…；原文件仍保留在原位置，'
-                '并已记录当前上游修订。'
-            )
-            self.state.handoff = {}
-            self.activityChanged.emit()
-            self.refreshTasks()
-
-        self._start_task_mutation('task-artifact-register', job, f'正在检查 {label} 并关联到当前歌曲…', work, finish)
-
-    @Slot(str, str, str, str)
-    def unlinkSelectedTaskBinding(self, expected_job, kind, expected_binding_id,
-                                  expected_binding_revision):
-        capability = {
-            'project': 'canUnbindProject', 'mixdown': 'canUnbindMixdown',
-            'video': 'canUnbindVideo',
-        }.get(kind)
-        if not capability:
-            self._error(ValueError('未知的人工登记类型。'))
-            return
-        job = self._mutation_job(expected_job, capability, '取消人工登记')
-        if job is None:
-            return
-        detail = self.state.task_detail
-        bindings = detail.get('bindings') if isinstance(detail.get('bindings'), dict) else {}
-        binding = bindings.get(kind) if isinstance(bindings.get(kind), dict) else {}
-        if (not expected_binding_id or str(binding.get('id') or '') != expected_binding_id
-                or str(binding.get('revision') or '') != expected_binding_revision):
-            self._error(ValueError('任务的人工登记已变化，请重新核对后再取消。'))
-            return
-        had_publication = bool(detail.get('hasPublication'))
-        self._notice = '正在移除文件关联…'
-        self.activityChanged.emit()
-
-        def work(stop, _send):
-            return quick_results.unlink_external(
-                job, kind, expected_binding_id=expected_binding_id,
-                expected_binding_revision=expected_binding_revision, check=stop.is_set)
-
-        def finish(artifact_id, error):
-            if isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self._error(error)
-                return
-            self._notice = (
-                f'已取消人工登记 {str(artifact_id)[:8]}…；外部文件未被删除或修改。'
-                + (' 成品视频对应的发布关联也已取消。' if kind == 'video' and had_publication else '')
-            )
-            self.state.handoff = {}
-            self.activityChanged.emit()
-            self.refreshTasks()
-
-        self._start_task_mutation('task-artifact-unlink', job, '正在移除文件关联…', work, finish)
-
-    @Slot(str, str)
-    def rebuildSelectedTaskArtifacts(self, expected_job, expected_index_revision):
-        job = self._mutation_job(expected_job, 'canRebuildArtifacts', '重建文件清单')
-        if job is None:
-            return
-        detail = self.state.task_detail
-        if str(detail.get('artifactIndexRevision') or '') != expected_index_revision:
-            self._error(ValueError('任务文件清单已变化，请重新打开确认后再重建。'))
-            return
-        self._notice = '正在重新检查工程文件…'
-        self.activityChanged.emit()
-
-        def work(stop, _send):
-            return quick_results.rebuild_artifacts(
-                job, expected_index_revision=expected_index_revision, check=stop.is_set)
-
-        def finish(backup, error):
-            if isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self._error(error)
-                return
-            suffix = ('；旧清单已备份为 ' + Path(backup).name) if backup else ''
-            self._notice = '已重新检查工程文件' + suffix + '。外部文件未被修改。'
-            self.state.handoff = {}
-            self.activityChanged.emit()
-            self.refreshTasks()
-
-        self._start_task_mutation('task-artifact-rebuild', job, '正在重新检查工程文件…', work, finish)
-
-    @Slot(str)
-    def openArtifact(self, artifact_id):
-        self._checked_artifact(artifact_id)
-
-    @Slot(str)
-    def tuneArtifact(self, artifact_id):
-        self._checked_artifact(artifact_id, route='tuning')
-
-    @Slot(str)
-    def reviewTaskNotes(self, expected_job):
-        if expected_job == self.state.selected_task_id:
-            target = self.state.task_detail.get('preparationDiagnostics', {}).get('reviewArtifactId')
-            if target:
-                self._checked_artifact(target, route='tuning', open_review=True)
-
-    @Slot()
-    def mixTaskStems(self):
-        self._checked_artifact(None, route='audio_mixdown')
-
-    @Slot()
-    def composeTaskVideo(self):
-        self._checked_artifact(None, route='video_mixdown')
-
-    @Slot()
-    def prepareTaskPublication(self):
-        self._checked_artifact(None, route='publishing')
-
-    @Slot()
-    def dispatchTaskHandoff(self):
-        detail = self.state.task_detail
-        if detail.get('canDispatch'):
-            route = {'mixdown_ready': 'video_mixdown', 'video_ready': 'publishing',
-                     'awaiting_upload': 'publishing', 'awaiting_publish': 'publishing'}.get(detail.get('handoff'))
-            self._checked_artifact(None, route=route if route in detail.get('studioTargets', {}) else None)
-
-    def _accept_media(self, route, job, rows):
-        if not rows or not self._delivery.accept_handoff(route, job, rows):
-            return False
-        self.navigate(route, skip_song_apply=True)
-        return True
-
-    def open_registered_mix(self, job, artifact_id, path, sha256):
-        if self.workBusy or not job or not artifact_id:
-            return
-
-        def work(stop, _send):
-            detail = quick_results.detail(job, stop.is_set)
-            by_id = {row['id']: row for row in detail['artifacts'] if row['available']}
-            rows = [by_id[key] for key in detail['studioTargets'].get('video_mixdown', ()) if key in by_id]
-            if not rows or (rows[0]['id'], rows[0]['path'], rows[0]['sha256']) != (artifact_id, path, sha256):
-                raise ValueError('登记的混音已变更，请在任务与结果中重新核对。')
-            return rows
-
-        def finish(rows, error):
-            self._clear_work_task_lock()
-            if self._exit_when_idle or isinstance(error, InterruptedError):
-                return
-            if error:
-                self._error(error)
-            else:
-                self._accept_media('video_mixdown', job, rows)
-
-        self._set_work_task_lock('任务产物 · 正在核验', job)
-        if not self._work.start('artifact-check', work, finish):
-            self._clear_work_task_lock()
-
-    def _hold_tuning_handoff_lock(self, job):
-        """Keep a handoff lock until Tuning exposes the same loaded task."""
-        if not self._work_task_lock or self._closed:
-            self._clear_work_task_lock()
-            return
-        try:
-            loaded = str(getattr(self._tuning, 'job', '') or '') == str(job)
-        except (RuntimeError, TypeError, ValueError):
-            loaded = False
-        if loaded or self._tuning_work.kind not in ('tuning-loading', 'tuning-load'):
-            self._clear_work_task_lock()
-            return
-        QTimer.singleShot(100, lambda: self._hold_tuning_handoff_lock(job))
-    def _open_chorus_mixdown(self, payload):
-        """Receive same-origin stems from the Pitch & Timing workbench and open Simple Mixdown."""
-        chorus = self._chorus
-        vocal = next((track.path for track in chorus.project.tracks if track.role == 'vocal'), None)
-        job = self.songs.existing_song_for(chorus._path or vocal)
-        self.navigate('audio_mixdown', skip_song_apply=True)
-        self._mixdown.accept_chorus_handoff(payload, job=job)
-
-    @Slot(str, str)
-    def open_independent_mix(self, path, sha256):
-        """Send one verified standalone WAV to Video without claiming a task."""
-        if self.workBusy:
-            return
-        try:
-            candidate, expected = _task_actions.validate_independent_mix_candidate(
-                path, sha256, self._delivery.view,
-            )
-        except (OSError, TypeError, ValueError) as error:
-            self._error(error)
-            return
-
-        def work(stop, _send):
-            return _task_actions.verify_independent_mix_work(candidate, expected, stop)
-
-        def finish(verified, error):
-            if self._exit_when_idle or isinstance(error, InterruptedError):
-                return
-            if error is not None:
-                self._error(error)
-                return
-            try:
-                target = _task_actions.validate_independent_mix_commit(verified, self._delivery.view)
-                self._delivery.pick('mix_audio_path', QUrl.fromLocalFile(str(target)))
-                selected = str(self._delivery.view.get('mix_audio_path') or '')
-                if not selected or Path(selected).expanduser().resolve() != target:
-                    raise ValueError('未能把混音文件带入交付页。')
-            except (OSError, TypeError, ValueError) as failure:
-                self._error(failure)
-                return
-            self.navigate('video_mixdown', skip_song_apply=True)
-
-        self._work.start('mixdown-handoff', work, finish)
-
-    def _checked_artifact(self, artifact_id, *, route=None, expected_action=None, open_review=False):
-        job = self.state.selected_task_id
-        if self.workBusy or not job or self.route != 'results':
-            return
-        shown = self.state.task_detail
-        shown_rows = {row['id']: row for row in shown.get('artifacts', ())}
-        wanted = _task_actions.wanted_artifact_ids(shown, artifact_id, route)
-        expected = [artifact_identity(shown_rows[key]) for key in wanted
-                    if key in shown_rows and shown_rows[key]['available']]
-        if not expected or len(expected) != len(wanted):
-            return
-
-        def finish(detail, error):
-            if route != 'tuning':
-                self._clear_work_task_lock()
-            if self._exit_when_idle or isinstance(error, InterruptedError):
-                self._clear_work_task_lock()
-                return
-            if error is not None:
-                self._clear_work_task_lock()
-                self._error(error)
-                return
-            if self.state.selected_task_id != job or self.route != 'results':
-                self._clear_work_task_lock()
-                return
-            self.state.set_task_detail(job, detail)
-            self.taskChanged.emit()
-            try:
-                plan = _task_actions.resolve_checked_artifact_plan(
-                    shown, detail, job, artifact_id, route, expected, expected_action,
-                )
-                if open_review and detail['preparationDiagnostics']['reviewArtifactId'] != artifact_id:
-                    raise ValueError('当前交付已变化，请核对后再继续。')
-            except (OSError, ValueError) as failure:
-                self._clear_work_task_lock()
-                self._error(failure)
-                return
-            kind = plan['action']
-            if kind == 'tuning':
-                row = plan['row']
-                if not quick_results.is_tuning_project(row):
-                    self._clear_work_task_lock()
-                    self._error(ValueError('请选择调音工作台支持且已核验的工程。'))
-                    return
-                if open_review:
-                    self.setTuningTab(0)
-                self.navigate('tuning', skip_song_apply=True)
-                if open_review:
-                    self._tuning.accept_task(job, row, openReview=True)
-                else:
-                    self._tuning.accept_task(job, row)
-                self._hold_tuning_handoff_lock(job)
-            elif kind == 'open_local':
-                self._open_local(plan['path'])
-            elif kind == 'accept_media':
-                self._accept_media(plan['route'], job, plan['rows'])
-            elif kind == 'audio_mixdown':
-                self.navigate('audio_mixdown', skip_song_apply=True)
-                self._mixdown.accept_task(job, plan['rows'])
-            elif kind == 'dispatch':
-                row = plan['row']
-                self.state.handoff = plan['handoff']
-                self.taskChanged.emit()
-                if plan['handoff_kind'] == 'awaiting_tuning' and quick_results.is_tuning_project(row):
-                    self._set_work_task_lock('调音工程 · 正在载入', job)
-                    self.navigate('tuning', skip_song_apply=True)
-                    self._tuning.accept_task(job, row)
-                    self._hold_tuning_handoff_lock(job)
-                elif plan['handoff_kind'] == 'audio_ready':
-                    self.navigate('audio_mixdown', skip_song_apply=True)
-                    self._mixdown.accept_task(job, plan['rows'])
-                else:
-                    self._open_local(plan['destination'])
-
-        label = '调音工程 · 正在核验' if route == 'tuning' else '任务产物 · 正在核验'
-        self._set_work_task_lock(label, job)
-        def work(stop, _send):
-            return quick_results.detail(job, stop.is_set, include_history=True)
-
-        if not self._work.start('artifact-check', work, finish):
-            self._clear_work_task_lock()
-
-    def _open_local(self, path):
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path))):
-            self._error(ValueError('系统无法打开此文件或目录。'))
-
-    @Slot(str)
-    @Slot(str, str)
-    def renameSelectedTask(self, name, expected_id=''):
-        self._mutate_task('canRename', expected_id, lambda job: quick_results.rename(job, name), '重命名任务')
-
-    @Slot(str)
-    def deleteSelectedTask(self, expected_id):
-        if expected_id:
-            self._mutate_task('canDelete', expected_id, quick_results.delete, '删除任务')
-
-    def _mutate_task(self, capability, expected_id, command, action):
-        job = self._mutation_job(expected_id, capability, action)
-        if job is None:
-            return
-
-        def finish(_value, error):
-            if error is not None:
-                self._error(error)
-            if not self._exit_when_idle:
-                self.refreshTasks()
-
-        self._start_task_mutation('task-edit', job, action + '…', lambda _stop, _send: command(job), finish)
-
-    def _open_converted_in_tuning(self, path_str):
-        if self._closed or not path_str:
-            return
-        self.navigate('tuning', skip_song_apply=True)
-        self._tuning.chooseProject(QUrl.fromLocalFile(str(path_str)))
-
-    def _open_converted_in_chorus(self, path_str):
-        if self._closed or not path_str:
-            return
-        self.navigate('chorus', skip_song_apply=True)
-        self._chorus.importScore(QUrl.fromLocalFile(str(path_str)))
 
     @Slot(result=bool)
     def saveAllAndFlush(self):
@@ -2650,8 +1396,9 @@ class QuickBridge(QObject):
         return self._save_all_and_flush(notify=False)
 
     def _save_all_and_flush(self, *, notify=False):
-        ok = self._preparation_writes.flush()
-        if (support := self.loaded_panel('support')) is not None and not support.flushSettings():
+        deadline = monotonic() + SHUTDOWN_TIMEOUT
+        ok = self._preparation_writes.flush(SHUTDOWN_TIMEOUT)
+        if (support := self.loaded_panel('support')) is not None and not support.flushSettings(max(0, deadline - monotonic())):
             ok = False
         if (tn := self.loaded_panel('tuning')) is not None:
             try:
@@ -2702,6 +1449,11 @@ class QuickBridge(QObject):
             self.closeReady.emit()
 
     @Slot()
+    def cancelPendingExit(self):
+        """Clear sticky exit-when-idle intent after user cancels an exit confirmation."""
+        self._exit_when_idle = False
+
+    @Slot()
     def cancelAndClose(self):
         self._exit_when_idle = True
         self.cancelOperation()
@@ -2716,30 +1468,47 @@ class QuickBridge(QObject):
         if not self.hasActiveOperations and not self.mixPreviewLoading:
             self.closeReady.emit()
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
         if self._closed:
-            return
+            return False
         self._closed = True
-        self._preparation_writes.close()
-        if (sources := self.loaded_panel('sources')) is not None:
-            sources.close()
+        from vwa.app.process_control import set_app_closing
+        set_app_closing(True)
+        self.audio_focus.close()
+        self.piano_tone.stop()
+        deadline = monotonic() + max(0.0, float(timeout))
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()
         self._operation_timer.stop()
-        if (delivery := self.loaded_panel('delivery')) is not None:
-            delivery.close()
-        if (history := self.loaded_panel('history')) is not None:
-            history.close()
-        self._songs.close()
-        if (support := self.loaded_panel('support')) is not None:
-            support.close()
-        for name in ('video', 'publication'):
+        lanes = self.findChildren(WorkerLane)
+        for lane in lanes:
+            lane.begin_close()
+        self._preparation_writes.begin_close()
+        support = self.loaded_panel('support')
+        if support is not None:
+            support.begin_close()
+        if (mixdown := self.loaded_panel('mixdown')) is not None:
+            with QSignalBlocker(mixdown):
+                mixdown.begin_close()
+        for name in ('tuning', 'chorus', 'converter', 'delivery', 'history', 'sources'):
             if (panel := self.loaded_panel(name)) is not None:
-                panel.cancel()
-        for lane in (self._work, self._tuning_work, self._mixdown_work, self._delivery_work,
-                     self._task_work, self._catalog, self._read, self._details):
-            lane.close()
+                with QSignalBlocker(panel):
+                    panel.close(timeout=max(0.0, deadline - monotonic()))
+        self._songs.close(timeout=max(0.0, deadline - monotonic()))
         self._recovery.close()
-        for name in ('tuning', 'mixdown', 'chorus', 'converter', 'video', 'publication'):
-            if (panel := self.loaded_panel(name)) is not None:
-                panel.close()
+        wait_for_lanes(lanes, max(0.0, deadline - monotonic()))
+        if mixdown is not None:
+            mixdown.wait_closed(max(0.0, deadline - monotonic()))
+        self._preparation_writes.wait_closed(max(0.0, deadline - monotonic()))
+        if support is not None:
+            support.wait_closed(max(0.0, deadline - monotonic()))
+        from vwa.app.compute_worker import shutdown_compute_worker
+        shutdown_compute_worker()
+        had_stragglers = any(lane.has_straggler for lane in lanes) or self._preparation_writes.has_straggler
+        if (chorus := self.loaded_panel('chorus')) is not None and getattr(chorus, 'has_stragglers', False):
+            had_stragglers = True
+        if mixdown is not None and getattr(mixdown, 'has_stragglers', False):
+            had_stragglers = True
+        if support is not None and getattr(support._appearance_writes, 'has_straggler', False):
+            had_stragglers = True
+        return had_stragglers

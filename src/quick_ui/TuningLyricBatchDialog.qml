@@ -199,7 +199,7 @@ Pane {
             spacing: Math.round(4 * panel.uiScale)
             enabled: panel.current
             opacity: enabled ? 1 : 0.55
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: UiScrollBar { theme: panel.theme }
             delegate: Rectangle {
                 id: slot
                 required property var modelData

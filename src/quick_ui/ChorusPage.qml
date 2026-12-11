@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls as Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
-import "ChorusWaveform.js" as Wave
+import Vwa.AudioGraphs 1.0
 
 Rectangle {
     id: page
@@ -11,6 +12,7 @@ Rectangle {
     required property QtObject theme
     required property QtObject controller
     property QtObject keyboard: null
+    property bool pageActive: true
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var studio: controller.studio
@@ -113,6 +115,50 @@ Rectangle {
         onMoved: page.controller.setStudioAmount(key, value)
     }
 
+    // Keep multi-sequence bindings in Shortcut and share commands with the lanes.
+    Controls.Action {
+        id: undoAction
+        text: page.t("撤销")
+        enabled: !!page.view.undo && !page.view.busy
+        onTriggered: page.controller.undo()
+    }
+    Controls.Action {
+        id: redoAction
+        text: page.t("重做")
+        enabled: !!page.view.redo && !page.view.busy
+        onTriggered: page.controller.redo()
+    }
+    Controls.Action {
+        id: playAction
+        text: page.t("播放 / 暂停")
+        enabled: page.ready
+        onTriggered: page.controller.togglePlay()
+    }
+    Controls.Action {
+        id: deleteAction
+        text: page.t("还原所选音符 (Del)")
+        enabled: page.view.selectedNoteCount > 0 && page.view.take.role === "vocal" && !page.view.busy
+        onTriggered: page.controller.resetPitchNotes([], false)
+    }
+    Controls.Action {
+        id: splitAction
+        text: page.t("播放头拆分")
+        enabled: page.canProcess && page.controller.canSplitAtPlayhead
+        onTriggered: page.controller.splitSelectedNoteAtPlayhead()
+    }
+    Controls.Action {
+        id: splitContextAction
+        text: page.t("在此处拆分音符")
+        enabled: !!pitch.contextNote && page.view.take.role === "vocal" && !page.view.busy
+        onTriggered: page.controller.splitPitchNote(pitch.contextNote.takeStart, pitch.contextNote.takeEnd, pitch.contextTime)
+    }
+    Controls.Action {
+        id: mergeAction
+        text: page.t("合并所选音符 (M)")
+        enabled: !!page.view.canMergeNotes && page.view.take.role === "vocal" && !page.view.busy
+        onTriggered: page.controller.mergePitchNotes([])
+    }
+
     Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: page.shortcutReady; onActivated: page.setLayer(0) }
     Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: page.shortcutReady; onActivated: page.setLayer(1) }
     Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: page.shortcutReady; onActivated: page.setLayer(2) }
@@ -124,14 +170,49 @@ Rectangle {
     Shortcut { sequences: page.shortcut("chorus_review", ["N"]); enabled: page.shortcutReady && page.ready; onActivated: page.nextIssue() }
     Shortcut { sequences: page.shortcut("chorus_loop", ["L"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
     Shortcut { sequences: page.shortcut("chorus_follow", ["F"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
-    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: page.shortcutReady && page.ready && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: page.controller.togglePlay() }
+    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: page.shortcutReady && playAction.enabled && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: playAction.trigger() }
     Shortcut {
         sequence: "Home"
         enabled: page.shortcutReady && page.ready && !viewportStrip.activeFocus
         onActivated: page.controller.seek(page.view.first)
     }
-    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && page.view.undo && !pitch.activeFocus; onActivated: page.controller.undo() }
-    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && page.view.redo && !pitch.activeFocus; onActivated: page.controller.redo() }
+    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled && !pitch.activeFocus; onActivated: undoAction.trigger() }
+    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled && !pitch.activeFocus; onActivated: redoAction.trigger() }
+    Shortcut {
+        sequence: "Ctrl+A"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.take.role === "vocal"
+        onActivated: pitch.selectAllVocalNotes()
+    }
+    Shortcut {
+        sequence: "Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(100)
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-100)
+    }
+    Shortcut {
+        sequence: "Ctrl+Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(1200)
+    }
+    Shortcut {
+        sequence: "Ctrl+Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-1200)
+    }
+    Shortcut {
+        sequence: "Alt+Up"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(10)
+    }
+    Shortcut {
+        sequence: "Alt+Down"
+        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        onActivated: pitch.nudgeSelectedPitch(-10)
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -165,14 +246,14 @@ Rectangle {
                     UiMenu {
                         id: imports
                         theme: page.theme; y: parent.height + 4
-                        MenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
-                        MenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
-                        MenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
-                        MenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
-                        MenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
-                        MenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
+                        UiMenuItem { text: page.t("导入人声干声 WAV…"); onTriggered: page.pick("vocal") }
+                        UiMenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
+                        UiMenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
+                        UiMenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
+                        UiMenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
+                        UiMenuSeparator {}
+                        UiMenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
+                        UiMenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
                     }
                 }
                 RowLayout {
@@ -186,12 +267,12 @@ Rectangle {
                     Tool {
                         glyph: "chevron_down"; text: page.t("选择处理项目和范围")
                         enabled: page.canProcess
-                        onClicked: scope.open()
+                        onClicked: scope.visible ? scope.close() : scope.open()
                         Popup {
                             id: scope
                             y: parent.height + 4; width: 264; padding: 12
                             focus: true
-                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                             background: UiCard { theme: page.theme }
                             contentItem: ColumnLayout {
                                 spacing: 6
@@ -338,16 +419,12 @@ Rectangle {
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 3
                         Tool {
-                            glyph: "undo"; text: page.t("撤销")
-                            enabled: page.view.undo && !page.view.busy
+                            glyph: "undo"; action: undoAction
                             helpText: page.withKey("撤销", "chorus_undo", ["Ctrl+Z"])
-                            onClicked: page.controller.undo()
                         }
                         Tool {
-                            glyph: "redo"; text: page.t("重做")
-                            enabled: page.view.redo && !page.view.busy
+                            glyph: "redo"; action: redoAction
                             helpText: page.withKey("重做", "chorus_redo", ["Ctrl+Y"])
-                            onClicked: page.controller.redo()
                         }
                         Repeater {
                             model: page.currentLayer === 0 ? ["音符", "拆分", "画线"]
@@ -367,23 +444,22 @@ Rectangle {
                         Tool {
                             objectName: "chorusSplitAtPlayhead"
                             visible: page.currentLayer === 0
-                            text: page.t("播放头拆分")
-                            enabled: page.canProcess && page.controller.canSplitAtPlayhead
+                            action: splitAction
                             helpText: page.t("在当前播放头位置将所选人声音符一分为二。")
-                            onClicked: page.controller.splitSelectedNoteAtPlayhead()
                         }
                         UiDivider { theme: page.theme; vertical: true; Layout.preferredHeight: 18; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                         Tool {
                             leadingGlyph: "target"
                             text: page.t("吸附"); trailingGlyph: "chevron_down"
                             selected: page.snapDivision > 0
-                            onClicked: snap.open()
+                            onClicked: snap.visible ? snap.close() : snap.open()
                             UiMenu {
                                 id: snap
                                 theme: page.theme; y: parent.height + 3
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                                 Repeater {
                                     model: [4, 8, 16, 0]
-                                    delegate: MenuItem {
+                                    delegate: UiMenuItem {
                                         required property int modelData
                                         text: modelData ? "1/" + modelData : page.t("关闭吸附")
                                         checked: modelData === page.snapDivision; checkable: true
@@ -399,11 +475,12 @@ Rectangle {
                             leadingGlyph: "music_note"
                             text: page.t("参考 MIDI"); trailingGlyph: "chevron_down"
                             selected: page.view.showScoreBackground && !!page.view.score
-                            onClicked: scoreMenu.open()
+                            onClicked: scoreMenu.visible ? scoreMenu.close() : scoreMenu.open()
                             UiMenu {
                                 id: scoreMenu
                                 theme: page.theme; y: parent.height + 3
-                                MenuItem {
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                UiMenuItem {
                                     text: page.t("显示参考谱")
                                     enabled: !!page.view.score
                                     checkable: true; checked: page.view.showScoreBackground
@@ -411,7 +488,7 @@ Rectangle {
                                 }
                                 Repeater {
                                     model: page.scoreOptions()
-                                    delegate: MenuItem {
+                                    delegate: UiMenuItem {
                                         required property var modelData
                                         text: modelData.label
                                         enabled: !!page.view.take.id && !!page.view.score
@@ -419,19 +496,19 @@ Rectangle {
                                         onTriggered: page.controller.bindScore(page.view.take.id, modelData.value)
                                     }
                                 }
-                                MenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
-                                MenuSeparator {}
-                                MenuItem {
+                                UiMenuItem { text: page.t("打开参考谱…"); onTriggered: scorePicker.open() }
+                                UiMenuSeparator {}
+                                UiMenuItem {
                                     text: page.t("自动对齐参考谱")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoAlignScore()
                                 }
-                                MenuItem {
+                                UiMenuItem {
                                     text: page.t("按参考谱修音高")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "pitch")
                                 }
-                                MenuItem {
+                                UiMenuItem {
                                     text: page.t("按参考谱修音高与节奏")
                                     enabled: !!page.view.score && page.canProcess
                                     onTriggered: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", "both")
@@ -460,29 +537,31 @@ Rectangle {
                 }
                 UiDivider { theme: page.theme; Layout.fillWidth: true }
                 ChorusPitchLane {
+                    pageActive: page.pageActive
                     id: pitch
+                    editActions: ({split: splitContextAction, merge: mergeAction, deleteNotes: deleteAction})
                     visible: page.currentLayer === 0
                     Layout.fillWidth: true; Layout.fillHeight: true
                     theme: page.theme; controller: page.controller; view: page.view
                     headerWidth: 58
                     showPlayhead: true
                     enableAudioTransport: true
-                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
+                    transportKeys: page.shortcut("chorus_play", ["Space"])
                     externalSnap: page.snapDivision
                     transportEnabled: page.shortcutReady && activeFocus
                     undoKeys: page.shortcut("chorus_undo", ["Ctrl+Z"])
                     redoKeys: page.shortcut("chorus_redo", ["Ctrl+Y"])
                     findKeys: page.shortcut("chorus_find", ["Ctrl+F"])
                     deleteKeys: page.shortcut("chorus_delete", ["Del", "Backspace"])
-                    undoEnabled: page.shortcutReady && activeFocus && page.view.undo
-                    redoEnabled: page.shortcutReady && activeFocus && page.view.redo
-                    deleteEnabled: page.shortcutReady && page.view.selectedNoteCount > 0
+                    undoEnabled: page.shortcutReady && activeFocus && undoAction.enabled
+                    redoEnabled: page.shortcutReady && activeFocus && redoAction.enabled
+                    deleteEnabled: page.shortcutReady && deleteAction.enabled
                     escapeEnabled: deleteEnabled
                     findEnabled: page.shortcutReady && visible
-                    onUndoRequested: page.controller.undo()
-                    onRedoRequested: page.controller.redo()
-                    onDeleteRequested: page.controller.resetPitchNotes([], false)
-                    onTransportRequested: page.controller.togglePlay()
+                    onUndoRequested: undoAction.trigger()
+                    onRedoRequested: redoAction.trigger()
+                    onDeleteRequested: deleteAction.trigger()
+                    onTransportRequested: playAction.trigger()
                     onEscapeRequested: cancelPitchSelection()
                 }
                 ChorusPairLane {
@@ -500,7 +579,7 @@ Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     timelineTheme: page.theme
                     showPlayhead: true; enableAudioTransport: true
-                    transportKey: page.shortcut("chorus_play", ["Space"])[0]
+                    transportKeys: page.shortcut("chorus_play", ["Space"])
                     transportEnabled: page.shortcutReady && activeFocus
                     renderPianoGrid: false
                     timeInset: 58
@@ -511,7 +590,7 @@ Rectangle {
                     bpm: page.studio.tempo
                     playheadTime: page.controller.position
                     onTimeViewportRequested: (start, span) => page.controller.viewport(start, span)
-                    onTransportRequested: page.controller.togglePlay()
+                    onTransportRequested: playAction.trigger()
                     readonly property var take: page.view.take
                     readonly property var levels: take.id ? page.controller.peaks(take.id) : []
                     readonly property var gainRows: page.studio.gainRows
@@ -522,60 +601,53 @@ Rectangle {
                     function levelAt(y) { return Math.max(-18, Math.min(18, (1 - y / height * 2) * 22)) }
                     function plotTime(x, mods) { return snapToGrid(timeAt(x), mods) }
 
-                    Canvas {
+                    Item {
                         id: gainGraph
                         anchors.fill: parent
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.fillStyle = page.theme.bgBase; ctx.fillRect(0, 0, width, height)
-                            dynamics.paintTimeGrid(ctx, dynamics.timeRulerHeight, height, 0)
-                            const start = Math.max(dynamics.timeInset, dynamics.timePixel(page.view.rangeFirst))
-                            const end = Math.min(width, dynamics.timePixel(page.view.rangeLast))
-                            if (end > start) {
-                                ctx.fillStyle = page.theme.accent; ctx.globalAlpha = .12
-                                ctx.fillRect(start, dynamics.timeRulerHeight, end - start, height)
-                            }
-                            ctx.globalAlpha = .58
-                            ctx.strokeStyle = page.theme.muted
-                            ctx.beginPath()
-                            const center = height * .53
-                            for (let x = dynamics.timeInset; x < width; x += 2) {
-                                const time = Wave.sourceTime(dynamics.take.timing || [], dynamics.timeAt(x))
-                                const i = Math.floor((time - dynamics.take.offset) / (dynamics.take.duration || 1) * dynamics.levels.length)
-                                const amplitude = i >= 0 && i < dynamics.levels.length ? Math.abs(dynamics.levels[i]) : .001
-                                ctx.moveTo(x, center - amplitude * height * .32)
-                                ctx.lineTo(x, center + amplitude * height * .32)
-                            }
-                            ctx.stroke()
-                            ctx.globalAlpha = 1
-                            const yFor = db => height * (.53 - db / 44)
-                            for (const row of dynamics.gainRows) {
-                                const points = row.points.length ? row.points : [[row.start,row.gain],[row.end,row.gain]]
-                                dynamics.paintPitchCurve(ctx, points.length, i => Qt.point(dynamics.timePixel(points[i][0]),
-                                    yFor(points[i][1])), page.theme.accent, 2, [])
-                            }
-                            dynamics.paintPitchCurve(ctx, dynamics.stroke.length, i => {
-                                const point = dynamics.stroke[i]
-                                return Qt.point(dynamics.timePixel(point.time), yFor(point.db))
-                            }, dynamics.drawnCurveColor, 2, [])
-                            ctx.fillStyle = page.theme.muted
-                            ctx.font = "12px '" + page.theme.uiFont + "'"
-                            ctx.fillText("+18 dB", 6, height * .13)
-                            ctx.fillText("0 dB", 6, center)
-                            ctx.fillText("-18 dB", 6, height * .93)
+                        Rectangle { anchors.fill: parent; color: page.theme.bgBase }
+                        PitchTimeGridItem {
+                            y: dynamics.timeRulerHeight
+                            width: parent.width; height: parent.height - y
+                            viewport: [dynamics.timeStart, dynamics.timeSpan, dynamics.timeInset,
+                                dynamics.timeRight, dynamics.timeOrigin, dynamics.bpm, dynamics.snapDivision]
+                            style: [page.theme.gridSub, page.theme.gridBeat, page.theme.gridBar,
+                                page.theme.bgRaised, page.theme.lineSubtle, page.theme.muted, page.theme.uiFont, false]
                         }
-                    }
-                    onLevelsChanged: gainGraph.requestPaint()
-                    onGainRowsChanged: gainGraph.requestPaint()
-                    onTimeStartChanged: gainGraph.requestPaint()
-                    onTimeSpanChanged: gainGraph.requestPaint()
-                    onStrokeChanged: gainGraph.requestPaint()
-                    Connections {
-                        target: page
-                        function onViewChanged() { gainGraph.requestPaint() }
+                        Rectangle {
+                            x: Math.max(dynamics.timeInset, dynamics.timePixel(page.view.rangeFirst))
+                            y: dynamics.timeRulerHeight
+                            width: Math.max(0, Math.min(gainGraph.width, dynamics.timePixel(page.view.rangeLast)) - x)
+                            height: Math.max(0, gainGraph.height - y)
+                            color: page.theme.accent; opacity: .12
+                        }
+                        ChorusGainWaveformItem {
+                            x: dynamics.timeInset
+                            width: Math.max(0, dynamics.timeRight - x); height: parent.height
+                            visible: page.pageActive && dynamics.visible
+                            viewport: [dynamics.timeStart, dynamics.timeSpan]
+                            ink: page.theme.muted; opacity: .58
+                            source: visible ? ({peaks: dynamics.levels, duration: dynamics.take.duration,
+                                offset: dynamics.take.offset, timing: dynamics.take.timing || []}) : ({})
+                        }
+                        ChorusGainCurveItem {
+                            x: dynamics.timeInset
+                            width: Math.max(0, dynamics.timeRight - x); height: parent.height
+                            visible: page.pageActive && dynamics.visible
+                            viewport: [dynamics.timeStart, dynamics.timeSpan]
+                            ink: page.theme.accent; strokeInk: dynamics.drawnCurveColor
+                            source: visible ? ({rows: dynamics.gainRows, stroke: dynamics.stroke}) : ({})
+                        }
+                        Repeater {
+                            model: ["+18 dB", "0 dB", "-18 dB"]
+                            delegate: Text {
+                                required property int index
+                                required property string modelData
+                                x: 6
+                                y: gainGraph.height * [.13, .53, .93][index] - baselineOffset
+                                text: modelData; color: page.theme.muted
+                                font.family: page.theme.uiFont; font.pixelSize: 12
+                            }
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -1049,10 +1121,9 @@ Rectangle {
                     objectName: "chorusPlay"
                     glyph: page.view.playing ? "pause" : "play"
                     selected: page.view.playing
-                    text: page.t("播放 / 暂停"); enabled: page.ready
+                    action: playAction
                     helpText: page.withKey("播放 / 暂停", "chorus_play", ["Space"])
                     Accessible.name: page.view.playing ? page.t("暂停") : page.t("播放")
-                    onClicked: page.controller.togglePlay()
                 }
                 Small {
                     font.family: page.theme.monoFont
@@ -1201,7 +1272,7 @@ Rectangle {
             currentIndex: page.exportAll ? 1 : 0
             onActivated: index => page.exportAll = index === 1
         }
-        onAccepted: exportFolder.open()
+        onAccepted: exportOptions.openAfterClosed(() => exportFolder.open())
     }
     UiDialog {
         id: lyricDialog
@@ -1256,24 +1327,28 @@ Rectangle {
         }
         onAccepted: if (gainNumber.acceptableInput) page.controller.editSelection("gain", Number(gainNumber.text))
     }
-    FileDialog {
+    VwaFileDialog {
         id: audioPicker
         title: page.t("导入录音")
         nameFilters: [page.t("音频文件") + " (*.wav *.flac *.aiff *.aif *.mp3 *.ogg)"]
         fileMode: FileDialog.OpenFiles
-        onAccepted: { const role = page.importRole, files = Array.from(selectedFiles); Qt.callLater(() => page.controller.importAudio(role, files)) }
+        captureContext: () => page.importRole
+        onChosenFiles: files => page.controller.importAudio(chosenContext, files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: scorePicker
         title: page.t("导入参考 MIDI / 虚拟歌手工程")
         nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vprx *.vsqx *.acep)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.importScore(f)) }
+        onChosen: f => page.controller.importScore(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: projectOpen
         title: page.t("打开修音工程")
         nameFilters: ["VWA (*.vwachorus)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => { if (page.controller.dirty) { replaceProject.file = f; replaceProject.open() } else page.controller.openProject(f, false) }) }
+        onChosen: f => {
+            if (page.controller.dirty) { replaceProject.file = f; replaceProject.open() }
+            else page.controller.openProject(f, false)
+        }
     }
     PreparedImportDialog {
         id: preparedImport
@@ -1291,13 +1366,13 @@ Rectangle {
         contentItem: Small { text: page.t("当前工程还有未保存的改动。") }
         onAccepted: page.controller.openProject(file, true)
     }
-    FileDialog {
+    VwaFileDialog {
         id: projectSave
         fileMode: FileDialog.SaveFile
         title: page.t("保存修音工程")
         defaultSuffix: "vwachorus"
         nameFilters: ["VWA (*.vwachorus)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.saveProject(f)) }
+        onChosen: f => page.controller.saveProject(f)
     }
     FolderDialog {
         id: exportFolder

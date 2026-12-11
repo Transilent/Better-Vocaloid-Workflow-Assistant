@@ -93,7 +93,7 @@ try:
     # All configured routes must be reachable in the single-connection path,
     # including a fourth fallback after switching networks with a partial file.
     routes = [base + '/unavailable'] * 3 + [base + '/resume']
-    with patch.object(components, 'component_download_urls', return_value=routes):
+    with patch.object(components, 'ranked_download_urls', return_value=routes):
         assert components.download(item, SCRATCH, lambda *args: None).read_bytes() == DATA
     assert ('/unavailable', 'bytes=123456-') in ranges
     assert ('/resume', 'bytes=123456-') in ranges
@@ -101,7 +101,7 @@ try:
     item = {'name': 'ignore-drop.whl', 'url': base + '/ignore-drop',
             'sha256': hashlib.sha256(DATA).hexdigest(), 'bytes': len(DATA)}
     (SCRATCH / (item['name'] + '.partial')).write_bytes(DATA[:123456])
-    with patch.object(components, 'component_download_urls', return_value=[base + '/ignore-drop', base + '/resume']):
+    with patch.object(components, 'ranked_download_urls', return_value=[base + '/ignore-drop', base + '/resume']):
         assert components.download(item, SCRATCH, lambda *args: None).read_bytes() == DATA
     assert ('/resume', 'bytes=123456-') in ranges
     assert not (SCRATCH / (item['name'] + '.restart.partial')).exists()

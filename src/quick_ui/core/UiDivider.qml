@@ -11,6 +11,6 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: divider.vertical ? 0 : divider.inset
         anchors.topMargin: divider.vertical ? divider.inset : 0
-        color: divider.theme.lineSubtle
+        color: divider.theme.glassDivider !== undefined ? divider.theme.glassDivider : divider.theme.lineSubtle
     }
 }

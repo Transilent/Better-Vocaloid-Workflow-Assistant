@@ -1,0 +1,418 @@
+"""Regression guards ensuring runtime cache keys use explicit versions, not .py file hashes."""
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+APP = Path(__file__).resolve().parents[1]
+SRC = APP / 'src' if (APP / 'src').is_dir() else APP
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vwa.app import common
+from vwa.analysis import expression_component, pitch_accuracy, vocal_analyzer
+from vwa.formats import export_receipts, project_exports
+from vwa.preparation import artifact_cache, workflow_graph
+from vwa.tuning import (
+    style_pitch,
+    style_presets,
+    tuning_execution,
+    tuning_expression_helpers,
+    tuning_plan_core,
+    tuning_workflow,
+    vocal_expression,
+    vocal_partition,
+    vocal_timbre,
+)
+
+_HASH_CALL_NAMES = frozenset({'file_hash', 'cached_file_hash', 'file_sha256', '_sha'})
+_HASHLIB_METHODS = frozenset({'sha256', 'md5', 'file_digest'})
+
+
+def _assert_no_py_path_hashing(observed_paths):
+    py_paths = [str(p) for p in observed_paths if str(p).casefold().endswith('.py')]
+    assert not py_paths, f'Runtime cache key hashed .py source file(s): {py_paths}'
+
+
+class Wave2BCacheKeyTests(unittest.TestCase):
+    def test_ast_guard_zero_py_source_hashing_in_src_vwa(self):
+        vwa_dir = SRC / 'vwa'
+        offenders = []
+        for path in sorted(vwa_dir.rglob('*.py')):
+            if '__pycache__' in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding='utf-8-sig'))
+            rel = path.relative_to(SRC).as_posix()
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                is_hash_call = (
+                    (isinstance(func, ast.Name) and func.id in _HASH_CALL_NAMES)
+                    or (isinstance(func, ast.Attribute) and func.attr in _HASH_CALL_NAMES)
+                    or (
+                        isinstance(func, ast.Attribute)
+                        and func.attr in _HASHLIB_METHODS
+                        and isinstance(func.value, ast.Name)
+                        and func.value.id == 'hashlib'
+                    )
+                )
+                if not is_hash_call:
+                    continue
+                snippet = ast.unparse(node)
+                # Legitimate non-cache uses (e.g. expression_component wheel staging) must not
+                # hash src/ or vendor/ .py files into runtime cache keys.
+                suspicious_tokens = (
+                    '.py',
+                    '__file__',
+                    'loader_file',
+                    'src/vwa/',
+                    'vendor/',
+                    'CONTRIBUTORS',
+                    "rglob('*.py')",
+                    'rglob("*.py")',
+                )
+                if any(token in snippet for token in suspicious_tokens):
+                    offenders.append(f'{rel}:{node.lineno}: {snippet}')
+        self.assertEqual(offenders, [], f'Found .py source-hash calls in src/vwa/: {offenders}')
+        self.assertFalse(hasattr(tuning_workflow, 'CONTRIBUTORS'))
+
+    def test_midi_signature_ignores_py_files_and_tracks_version_bumps_and_audio(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            backend = root / 'vocal2midi2'
+            (backend / 'settings').mkdir(parents=True)
+            (backend / 'settings/vocal2midi.ini').write_text('[General]\nnsteps = 16\n', encoding='utf-8')
+            (backend / 'backend-version.json').write_text('{"backend": "v2", "revision": 1}', encoding='utf-8')
+            (backend / 'application').mkdir()
+            (backend / 'inference').mkdir()
+            app_py = backend / 'application/pipeline.py'
+            inf_py = backend / 'inference/engine.py'
+            app_py.write_text('VERSION = 1\n', encoding='utf-8')
+            inf_py.write_text('ENGINE = 1\n', encoding='utf-8')
+            for sub in (
+                'experiments/GAME-1.0.3-medium-onnx',
+                'experiments/Qwen3-ASR-1.7B-dml',
+                'experiments/RMVPE',
+                'models/tifa-1.0-onnx',
+            ):
+                p = backend / sub
+                p.mkdir(parents=True, exist_ok=True)
+                (p / 'weights.bin').write_bytes(b'model-bytes')
+            (backend / 'experiments/RMVPE/rmvpe.onnx').write_bytes(b'rmvpe-bytes')
+
+            job = root / 'job'
+            (job / 'audio').mkdir(parents=True)
+            (job / 'midi/lead').mkdir(parents=True)
+            (job / 'audio/lead.wav').write_bytes(b'lead-audio-1')
+            (job / 'audio/backing.wav').write_bytes(b'backing-audio-1')
+            (job / 'midi/lead/lead.pitch.npz').write_bytes(b'lead-pitch-1')
+            (job / 'separation-report.json').write_text('{"status": "ok"}', encoding='utf-8')
+
+            request = {
+                'language': 'zh',
+                'recognize_lyrics': True,
+                'lyrics': '你好',
+                'backing_lyrics': '和声',
+                'midi_steps': 16,
+                'export_pitch': True,
+                'project_formats': ['svp'],
+                'tools': {'vocal2midi': str(backend), 'midi_device': 'cpu', 'dml_adapter': 'auto'},
+            }
+
+            hashed_paths = []
+            orig_file_hash = common.file_hash
+
+            def spy_file_hash(path, *, check=None):
+                hashed_paths.append(Path(path))
+                return orig_file_hash(path, check=check)
+
+            with patch.object(common, 'file_hash', side_effect=spy_file_hash):
+                sig_lead = common.midi_signature(job, request, 'lead')
+                sig_backing = common.midi_signature(job, request, 'backing')
+            _assert_no_py_path_hashing(hashed_paths)
+
+            # Editing vocal2midi .py files must NOT poison midi_signature.
+            app_py.write_text('# comment changed\nVERSION = 2\n', encoding='utf-8')
+            inf_py.write_text('# refactored\nENGINE = 2\n', encoding='utf-8')
+            self.assertEqual(common.midi_signature(job, request, 'lead'), sig_lead)
+            self.assertEqual(common.midi_signature(job, request, 'backing'), sig_backing)
+
+            # Explicit version bumps MUST invalidate midi_signature.
+            for attr, val in (
+                ('MIDI_SIGNATURE_SCHEMA_VERSION', common.MIDI_SIGNATURE_SCHEMA_VERSION + 1),
+                ('MIDI_WORKER_VERSION', common.MIDI_WORKER_VERSION + 1),
+                ('MIDI_PITCH_ADAPTER_VERSION', common.MIDI_PITCH_ADAPTER_VERSION + 1),
+                ('MIDI_TRANSCRIPTION_ADAPTER_VERSION', common.MIDI_TRANSCRIPTION_ADAPTER_VERSION + 1),
+            ):
+                with patch.object(common, attr, val):
+                    self.assertNotEqual(common.midi_signature(job, request, 'lead'), sig_lead, attr)
+
+            with patch.object(common, 'MIDI_PARTITION_ADAPTER_VERSION', common.MIDI_PARTITION_ADAPTER_VERSION + 1):
+                self.assertNotEqual(common.midi_signature(job, request, 'backing'), sig_backing)
+
+            # User audio content changes MUST still invalidate midi_signature.
+            (job / 'audio/lead.wav').write_bytes(b'lead-audio-2')
+            self.assertNotEqual(common.midi_signature(job, request, 'lead'), sig_lead)
+
+    def test_artifact_stage_signature_ignores_py_files_and_tracks_version_bumps(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            job = root / 'job'
+            (job / 'audio').mkdir(parents=True)
+            (job / 'midi/lead').mkdir(parents=True)
+            (job / 'midi/backing').mkdir(parents=True)
+            (job / 'audio/source.wav').write_bytes(b'source-wav')
+            (job / 'midi/lead/lead.mid').write_bytes(b'lead-mid')
+            (job / 'midi/backing/backing.mid').write_bytes(b'backing-mid')
+            mdx = root / 'mdx.onnx'
+            meta = root / 'meta.json'
+            mdx.write_bytes(b'mdx')
+            meta.write_bytes(b'meta')
+            tools = {
+                'mdx_model': str(mdx),
+                'mdx_metadata': str(meta),
+                'chorus_model': str(mdx),
+                'chorus_metadata': str(meta),
+                'separation_device': 'cpu',
+                'dml_adapter': 'auto',
+            }
+
+            req_dual = {'voice_mode': 'dual', 'tools': tools}
+            req_roformer = {'voice_mode': 'single', 'single_separator': 'roformer', 'tools': tools}
+            req_roformer_onnx = {'voice_mode': 'single', 'single_separator': 'roformer_onnx', 'tools': tools}
+
+            hashed_paths = []
+            orig_hash = artifact_cache.file_hash
+
+            def spy_hash(path, *, check=None):
+                hashed_paths.append(Path(path))
+                return orig_hash(path, check=check)
+
+            fake_roformer_manifest = {'weights': [{'name': 'r.ckpt', 'sha256': 'a' * 64}]}
+            fake_onnx_status = {'precision': 'fp16_10s'}
+            fake_onnx_manifest = {
+                'weights': {'fp16_10s': {'name': 'r.onnx', 'sha256': 'b' * 64}},
+                'config': {'sha256': 'c' * 64},
+            }
+
+            with (
+                patch.object(artifact_cache, 'file_hash', side_effect=spy_hash),
+                patch('vwa.app.optional_components.manifest', return_value=fake_roformer_manifest),
+                patch('vwa.preparation.roformer_onnx_component.status', return_value=fake_onnx_status),
+                patch('vwa.preparation.roformer_onnx_component.manifest', return_value=fake_onnx_manifest),
+            ):
+                sig_dual = artifact_cache.stage_signature(job, req_dual, 'separation')
+                sig_rof = artifact_cache.stage_signature(job, req_roformer, 'separation')
+                sig_onnx = artifact_cache.stage_signature(job, req_roformer_onnx, 'separation')
+                sig_sub = artifact_cache.stage_signature(job, req_dual, 'subtitles')
+
+            _assert_no_py_path_hashing(hashed_paths)
+
+            with patch.object(artifact_cache, 'ARTIFACT_CACHE_SCHEMA_VERSION', artifact_cache.ARTIFACT_CACHE_SCHEMA_VERSION + 1):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'separation'), sig_dual)
+            with patch.object(artifact_cache, 'MDX_ADAPTER_VERSION', artifact_cache.MDX_ADAPTER_VERSION + 1):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'separation'), sig_dual)
+            with patch.object(vocal_partition, 'ALGORITHM_VERSION', vocal_partition.ALGORITHM_VERSION + 1):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'separation'), sig_dual)
+            with patch('vwa.app.optional_components.manifest', return_value=fake_roformer_manifest), patch.object(
+                artifact_cache, 'ROFORMER_ADAPTER_VERSION', artifact_cache.ROFORMER_ADAPTER_VERSION + 1
+            ):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_roformer, 'separation'), sig_rof)
+            with (
+                patch('vwa.preparation.roformer_onnx_component.status', return_value=fake_onnx_status),
+                patch('vwa.preparation.roformer_onnx_component.manifest', return_value=fake_onnx_manifest),
+                patch.object(artifact_cache, 'ROFORMER_ONNX_ADAPTER_VERSION', artifact_cache.ROFORMER_ONNX_ADAPTER_VERSION + 1),
+            ):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_roformer_onnx, 'separation'), sig_onnx)
+            with patch.object(artifact_cache, 'SUBTITLES_ADAPTER_VERSION', artifact_cache.SUBTITLES_ADAPTER_VERSION + 1):
+                self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'subtitles'), sig_sub)
+
+            # User audio change invalidates separation signature.
+            (job / 'audio/source.wav').write_bytes(b'source-wav-updated')
+            self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'separation'), sig_dual)
+
+    def test_export_receipts_and_style_target_ignore_py_files_and_track_versions(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            job = root / 'job'
+            (job / 'audio').mkdir(parents=True)
+            (job / 'midi').mkdir(parents=True)
+            (job / 'input').mkdir(parents=True)
+            (job / 'exports').mkdir(parents=True)
+            (job / 'audio/source.wav').write_bytes(b'source')
+            (job / 'audio/vocals.wav').write_bytes(b'vocals')
+            (job / 'audio/instrumental.wav').write_bytes(b'inst')
+            (job / 'midi/vocals.ustx').write_bytes(b'ustx')
+            (job / 'midi/vocals.pitch.npz').write_bytes(b'pitch')
+            (job / 'midi/report.json').write_text('{"aligned_phonemes": []}', encoding='utf-8')
+            retained = job / 'input/retained-vocals.svp'
+            retained.write_bytes(b'retained-svp')
+
+            request = {
+                'voice_mode': 'single',
+                'language': 'zh',
+                'project_formats': ['svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep'],
+                'export_pitch': True,
+                'stabilize_pitch_intonation': True,
+                'expression_tier': 'full_reference',
+                'dynamics_strength': 0.7,
+                'performance_style': 'gentle',
+                'style_strength': 0.6,
+                'style_scope': 'lead',
+                'retained_expression': {
+                    'source_audio_sha256': export_receipts.file_hash(job / 'audio/source.wav'),
+                    'tracks': {
+                        'vocals': {
+                            'file': 'input/retained-vocals.svp',
+                            'sha256': export_receipts.file_hash(retained),
+                        }
+                    },
+                },
+            }
+
+            hashed_paths = []
+            orig_hash = export_receipts.file_hash
+
+            def spy_hash(path, *, check=None):
+                hashed_paths.append(Path(path))
+                return orig_hash(path, check=check)
+
+            baseline = {'sha256': 'a' * 64}
+            with patch.object(export_receipts, 'file_hash', side_effect=spy_hash):
+                inp_sig = export_receipts.project_input(job, request)
+                sigs = export_receipts.project_signatures(job, request)
+                _, style_sig = project_exports._style_target(job, request, baseline)
+
+            _assert_no_py_path_hashing(hashed_paths)
+
+            with patch.object(export_receipts, 'EXPORT_RECEIPT_SCHEMA_VERSION', export_receipts.EXPORT_RECEIPT_SCHEMA_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_input(job, request), inp_sig)
+                self.assertNotEqual(export_receipts.project_signatures(job, request), sigs)
+            with patch.object(export_receipts, 'PROJECT_EXPORTS_VERSION', export_receipts.PROJECT_EXPORTS_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_input(job, request), inp_sig)
+            with patch.object(pitch_accuracy, 'ALGORITHM_VERSION', pitch_accuracy.ALGORITHM_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_input(job, request), inp_sig)
+            with patch.object(export_receipts, 'VPRX_ADAPTER_VERSION', export_receipts.VPRX_ADAPTER_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['vprx'], sigs['vprx'])
+            with patch.object(export_receipts, 'VOCALOID_PITCH_VERSION', export_receipts.VOCALOID_PITCH_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['vsqx'], sigs['vsqx'])
+            with patch.object(vocal_expression, 'ALGORITHM_VERSION', vocal_expression.ALGORITHM_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['svp'], sigs['svp'])
+                self.assertNotEqual(project_exports._style_target(job, request, baseline)[1], style_sig)
+            with patch.object(expression_component, 'LOADER_VERSION', expression_component.LOADER_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['svp'], sigs['svp'])
+            with patch.object(tuning_expression_helpers, 'RETAINED_CACHE_SCHEMA_VERSION', tuning_expression_helpers.RETAINED_CACHE_SCHEMA_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['svp'], sigs['svp'])
+            with patch.object(project_exports, 'STYLE_CANDIDATE_CACHE_VERSION', project_exports.STYLE_CANDIDATE_CACHE_VERSION + 1):
+                self.assertNotEqual(project_exports._style_target(job, request, baseline)[1], style_sig)
+            with patch.object(style_presets, 'VERSION', style_presets.VERSION + 1):
+                self.assertNotEqual(project_exports._style_target(job, request, baseline)[1], style_sig)
+            with patch.object(style_pitch, 'VERSION', style_pitch.VERSION + 1):
+                self.assertNotEqual(project_exports._style_target(job, request, baseline)[1], style_sig)
+
+    def test_tuning_dependencies_and_style_receipt_ignore_py_files_and_track_versions(self):
+        options = tuning_execution.normalize_options({'expression_mode': 'preserve'})
+        deps = tuning_workflow._dependencies(options, 'svp')
+        self.assertEqual(deps['files'], {})
+        self.assertEqual(deps['code']['schema'], tuning_workflow.TUNING_CACHE_SCHEMA_VERSION)
+        self.assertTrue(all(not str(k).endswith('.py') for k in deps['code']))
+
+        with patch.object(tuning_workflow, 'TUNING_CACHE_SCHEMA_VERSION', tuning_workflow.TUNING_CACHE_SCHEMA_VERSION + 1):
+            self.assertNotEqual(tuning_workflow._dependencies(options, 'svp'), deps)
+        with patch.object(tuning_plan_core, 'VERSION', tuning_plan_core.VERSION + 1):
+            self.assertNotEqual(tuning_workflow._dependencies(options, 'svp'), deps)
+        with patch.object(style_presets, 'VERSION', style_presets.VERSION + 1):
+            self.assertNotEqual(tuning_workflow._dependencies(options, 'svp'), deps)
+
+        # Direct tuning_execution.dependencies rejects .py file paths.
+        with self.assertRaises(ValueError):
+            tuning_execution.dependencies(options, ['src/vwa/tuning/tuning_workflow.py'])
+        with self.assertRaises(ValueError):
+            tuning_execution.dependencies(options, [('bad', Path(__file__))])
+
+        # Style candidate receipts derive producer hashes from explicit version constants, not .py bytes.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            src_svp = root / 'source.svp'
+            dst_svp = root / 'styled.svp'
+            svp_doc = {
+                'version': '1.0.0',
+                'time': {'meter': [{'index': 0, 'numerator': 4, 'denominator': 4}], 'tempo': [{'position': 0, 'bpm': 120}]},
+                'tracks': [{
+                    'mainRef': {'blickOffset': 0, 'isInstrumental': False},
+                    'mainGroup': {
+                        'notes': [{'onset': 0, 'duration': 705600000, 'pitch': 60, 'lyrics': 'a'}],
+                        'parameters': {
+                            'loudness': {'mode': 'linear', 'points': [0, 0.0, 705600000, 0.0]},
+                            'tension': {'mode': 'linear', 'points': [0, 0.0, 705600000, 0.0]},
+                            'breathiness': {'mode': 'linear', 'points': [0, 0.0, 705600000, 0.0]},
+                            'voicing': {'mode': 'linear', 'points': [0, 0.0, 705600000, 0.0]},
+                            'pitchDelta': {'mode': 'linear', 'points': []},
+                        },
+                    },
+                }],
+            }
+            src_svp.write_text(json.dumps(svp_doc), encoding='utf-8')
+            receipt = style_presets.apply_style_svp(src_svp, dst_svp, preset='power_pop', pitch_enabled=True)
+            with patch.object(style_presets, 'VERSION', style_presets.VERSION + 1):
+                bumped_dst = root / 'styled2.svp'
+                bumped = style_presets.apply_style_svp(src_svp, bumped_dst, preset='power_pop', pitch_enabled=True)
+            self.assertNotEqual(bumped['producer_sha256'], receipt['producer_sha256'])
+            with patch.object(style_pitch, 'VERSION', style_pitch.VERSION + 1):
+                bumped_pitch_dst = root / 'styled3.svp'
+                bumped_pitch = style_presets.apply_style_svp(src_svp, bumped_pitch_dst, preset='power_pop', pitch_enabled=True)
+            self.assertNotEqual(bumped_pitch['pitch_producer_sha256'], receipt['pitch_producer_sha256'])
+
+    def test_vocal_timbre_extractor_signature_ignores_py_text_and_tracks_versions(self):
+        base = vocal_timbre._feature_code_signature('def feature_frames(): pass')
+        edited = vocal_timbre._feature_code_signature('def feature_frames(): return 42')
+        self.assertEqual(base, edited)
+        with patch.object(vocal_timbre, 'FEATURE_EXTRACTION_VERSION', vocal_timbre.FEATURE_EXTRACTION_VERSION + 1):
+            self.assertNotEqual(vocal_timbre._feature_code_signature(), base)
+        with patch.object(vocal_analyzer, 'FORMAT_VERSION', vocal_analyzer.FORMAT_VERSION + 1):
+            self.assertNotEqual(vocal_timbre._feature_code_signature(), base)
+
+    def test_workflow_graph_ordered_linear_stage_descriptor(self):
+        self.assertEqual(workflow_graph.STAGE_ORDER, ('source', 'separation', 'midi', 'subtitles'))
+        self.assertEqual(workflow_graph.VALID_TARGETS, ('separation', 'midi', 'subtitles'))
+        self.assertEqual(workflow_graph.stage_sequence('separation'), ('source', 'separation'))
+        self.assertEqual(workflow_graph.stage_sequence('midi'), ('source', 'separation', 'midi'))
+        self.assertEqual(workflow_graph.stage_sequence('subtitles'), ('source', 'separation', 'midi', 'subtitles'))
+        with self.assertRaises(ValueError):
+            workflow_graph.stage_sequence('source')
+        with self.assertRaises(ValueError):
+            workflow_graph.stage_sequence('unknown')
+
+        midi_graph = workflow_graph.default_graph(False)
+        sub_graph = workflow_graph.default_graph(True)
+        sep_graph = {'nodes': {'source': [60, 150], 'separation': [295, 150]}, 'edges': [['source', 'separation']]}
+        self.assertEqual(workflow_graph.validate_graph(sep_graph), 'separation')
+        self.assertEqual(workflow_graph.validate_graph(midi_graph), 'midi')
+        self.assertEqual(workflow_graph.validate_graph(sub_graph), 'subtitles')
+
+        # Reject skipped stages, reversed links, duplicate edges, unknown nodes, and invalid coords.
+        bad_graphs = [
+            {'nodes': {'source': [0, 0]}, 'edges': []},
+            {'nodes': {'source': [0, 0], 'midi': [100, 0]}, 'edges': [['source', 'midi']]},
+            {'nodes': {'source': [0, 0], 'separation': [100, 0]}, 'edges': [['separation', 'source']]},
+            {
+                'nodes': {'source': [0, 0], 'separation': [100, 0]},
+                'edges': [['source', 'separation'], ['source', 'separation']],
+            },
+            {'nodes': {'source': [0, 0], 'separation': [100, 0], 'extra': [200, 0]}, 'edges': [['source', 'separation']]},
+            {'nodes': {'source': [True, 0], 'separation': [100, 0]}, 'edges': [['source', 'separation']]},
+            {'nodes': {'source': [float('nan'), 0], 'separation': [100, 0]}, 'edges': [['source', 'separation']]},
+        ]
+        for bad in bad_graphs:
+            with self.assertRaises(ValueError):
+                workflow_graph.validate_graph(bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

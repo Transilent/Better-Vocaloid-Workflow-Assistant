@@ -8,6 +8,7 @@ import platform
 import shutil
 import sys
 import threading
+from time import monotonic
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QIODevice, QObject, Property, QSaveFile, QTimer, QUrl, Signal, Slot, qVersion
@@ -16,19 +17,18 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
 from vwa.app import updater
-from vwa.app.common import ROOT, environment_value, job_directories, output_directory
+from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
 from vwa.preparation.download_sources import read_small
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
     LOG_DIR, clock_text, export_diagnostic_bundle, issue_diagnostics, issue_note_problem,
     issue_package_bytes, journal_for, support_lines,
 )
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.app.support_info import FEEDBACK_URL, QQ_GROUP
-from vwa.state.task_store import format_size, size
-from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.state.task_store import format_size
+from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
-from vwa.ui.quick_work import DeferredPreferenceWrites
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
 _LOG = logging.getLogger(__name__)
@@ -101,12 +101,11 @@ def _preset_preview(path, library=None):
     }
 
 
-def _scan_storage(output_path=None):
+def _scan_storage(output_path=None, *, check=None):
     """Return the Widgets storage service's protected, disposable cache view."""
-    rows = storage.candidates(include_protected=True)
+    rows = storage.candidates(include_protected=True, check=check)
     directory = _existing_directory(output_path or output_directory())
     free = shutil.disk_usage(directory).free if directory is not None else None
-    jobs = job_directories()
     return {
         'rows': [{
             'kind': str(row['kind']),
@@ -118,9 +117,6 @@ def _scan_storage(output_path=None):
         } for row in rows],
         'free': free,
         'free_label': format_size(free) if free is not None else tr('输出盘不可用'),
-        'tasks': sum(size(job) for job in jobs),
-        'publication': size(ROOT / 'publish-packages'),
-        'dependencies': size(ROOT / 'dependencies') + size(ROOT / 'models'),
     }
 
 
@@ -158,6 +154,7 @@ def _view_busy(controller):
 
 class QuickSupport(QObject):
     settingsChanged = Signal()
+    registeredJobRootsChanged = Signal()
     startupChanged = Signal()
     workChanged = Signal()
     diagnosticsChanged = Signal()
@@ -170,9 +167,16 @@ class QuickSupport(QObject):
         self.owner = owner
         self.worker = worker
         self.journal = getattr(owner, 'journal', None) or journal_for()
+        self._audio_focus = getattr(owner, 'audio_focus', None)
+        self.audio_probe_lane = WorkerLane(self, 'vwa-audio-probe', journal=self.journal)
+        if self._audio_focus is not None:
+            self._audio_focus.register('settings_probe', self._stop_audio_probe)
         self.discovery = WorkerLane(self, 'vwa-update-discovery', journal=self.journal)
         self.silent_update_lane = WorkerLane(self, 'vwa-silent-update')
         self.storage_lane = WorkerLane(self, 'vwa-storage-management', journal=self.journal)
+        self._roots_lane = WorkerLane(self, 'vwa-registered-roots')
+        self._roots_revision = 0
+        self._closed = False
         self.preset_lane = WorkerLane(self, 'vwa-preset-library', journal=self.journal)
         self.inspect_lane = WorkerLane(self, 'vwa-preset-inspect', journal=self.journal)
         self._diagnostic_lane = WorkerLane(self, 'vwa-diagnostic-reader')
@@ -217,9 +221,6 @@ class QuickSupport(QObject):
             'rows': [],
             'free': None,
             'free_label': '',
-            'tasks_label': '0 B',
-            'publication_label': '0 B',
-            'dependencies_label': '0 B',
             'message': '点击“扫描占用”查看磁盘和可清理缓存。',
             'error': '',
             'freed': 0,
@@ -291,6 +292,9 @@ class QuickSupport(QObject):
             kind = ''
         if kind:
             add(_operation_label(kind))
+        for name in ('_work', '_component_work', '_handoff_work', '_update_work'):
+            if (lane := getattr(self.owner, name, None)) is not None and lane.kind:
+                add(_operation_label(lane.kind))
         try:
             if bool(self.owner.taskMutationBusy):
                 add('任务修改')
@@ -464,7 +468,7 @@ class QuickSupport(QObject):
         output_path = str(self.state.values.get('output_directory', '') or '')
 
         def work(stop, _send):
-            value = _scan_storage(output_path)
+            value = _scan_storage(output_path, check=stop.is_set)
             if stop.is_set():
                 raise InterruptedError
             return value
@@ -489,9 +493,6 @@ class QuickSupport(QObject):
                 rows=rows,
                 free=value.get('free'),
                 free_label=str(value.get('free_label', '')),
-                tasks_label=format_size(value.get('tasks', 0)),
-                publication_label=format_size(value.get('publication', 0)),
-                dependencies_label=format_size(value.get('dependencies', 0)),
                 message=f'扫描完成：{len(rows)} 项；其中 {sum(bool(row.get("protected")) for row in rows)} 项正在使用，不能清理。',
                 error='',
                 generation=generation,
@@ -984,40 +985,81 @@ class QuickSupport(QObject):
         if self.discovery.kind:
             return
         from vwa.app.vwa_net import direct_urlopen
+        source = str(self.state.values.get('download_source') or 'auto')
+
         def work(stop, _send):
-            if not stop.is_set():
-                with direct_urlopen('https://api.github.com/', timeout=5, allow_system_proxy=True) as response:
-                    response.read(1)
-        def finish(_result, error):
-            self.owner.pushToast('连接正常。' if error is None else '连接失败，请检查代理地址或切换下载源。',
-                                 'success' if error is None else 'warning')
+            targets = (
+                [('GitHub', 'https://github.com/')] if source == 'direct'
+                else [('魔搭镜像', updater.MODELSCOPE_CHANNELS_URL)] if source == 'modelscope'
+                else [('魔搭镜像', updater.MODELSCOPE_CHANNELS_URL), ('GitHub', 'https://github.com/')]
+            )
+            last_error = None
+            for label, url in targets:
+                if stop.is_set():
+                    raise InterruptedError('Connection test cancelled')
+                try:
+                    with direct_urlopen(url, timeout=6, allow_system_proxy=True, public_download=True) as response:
+                        response.read(1)
+                    return label
+                except OSError as exc:
+                    last_error = exc
+            raise last_error or OSError('无法连接到更新与模型服务器。')
+
+        def finish(result, error):
+            if isinstance(error, InterruptedError):
+                return
+            if error is None:
+                self.owner.pushToast(f'连接正常（{result} 可用）。', 'success')
+            else:
+                self.owner.pushToast('连接失败，请检查代理地址或切换下载源。', 'warning')
+
         self.discovery.start('connection-test', work, finish)
 
     @Slot()
     def testAudioOutput(self):
-        if self.worker.kind:
+        if self.audio_probe_lane.kind or self._closed:
             return
         def work(stop, _send):
             from vwa.mixdown.audio_device_recovery import make_wasapi_output
-            dll = ROOT / 'components/native-audio/vwa_native_output.dll'
+            dll = resolve_component_path('components/native-audio/vwa_native_output.dll')
+            if stop.is_set():
+                raise InterruptedError('Audio probe cancelled')
             if not dll.is_file():
                 import winsound
-                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                winsound.PlaySound('SystemAsterisk', winsound.SND_ALIAS | winsound.SND_NODEFAULT)
                 return
             import numpy as np
             time = np.arange(24000, dtype=np.float32) / 48000
             tone = (np.sin(880 * np.pi * time) * np.sin(2 * np.pi * time) ** 2 * .12).astype('float32')
             samples = np.column_stack((tone, tone))
+            if stop.is_set():
+                raise InterruptedError('Audio probe cancelled')
             with make_wasapi_output(dll, 48000, buffer_frames=32768) as output:
                 output.write(samples)
                 output.mark_end(len(samples), epoch=1)
                 output.set_playing()
-                stop.wait(.55)
+                if stop.wait(.55):
+                    raise InterruptedError('Audio probe cancelled')
                 output.raise_if_device_failed()
         def finish(_result, error):
+            if self._audio_focus is not None:
+                self._audio_focus.release('settings_probe')
+            if isinstance(error, InterruptedError):
+                return
             self.owner.pushToast('测试音已播放。' if error is None else '测试音播放失败，请检查输出设备。',
                                  'success' if error is None else 'warning')
-        self.worker.start('test-audio-output', work, finish)
+        def start():
+            if not self.audio_probe_lane.start('test-audio-output', work, finish) and self._audio_focus is not None:
+                self._audio_focus.release('settings_probe')
+
+        if self._audio_focus is None:
+            start()
+        else:
+            self._audio_focus.claim('settings_probe', start)
+
+    def _stop_audio_probe(self):
+        self.audio_probe_lane.cancel()
+        return not self.audio_probe_lane.kind
 
     @Slot(str, 'QVariant')
     def setSetting(self, name, value):
@@ -1064,21 +1106,41 @@ class QuickSupport(QObject):
     def unregisterJobRoot(self, path):
         self.owner.unregisterJobRoot(path)
 
-    @Property('QVariantList', notify=settingsChanged)
+    @Property('QVariantList', notify=registeredJobRootsChanged)
     def registeredJobRoots(self):
-        from vwa.app.common import registered_job_roots
         if self._registered_job_roots is None:
-            self._registered_job_roots = registered_job_roots()
+            self._registered_job_roots = []
+            QTimer.singleShot(0, self._refresh_job_roots)
         return self._registered_job_roots
 
+    @Property(QUrl, notify=settingsChanged)
+    def jobFolderUrl(self):
+        return QUrl.fromLocalFile(str(self.state.values.get('output_directory') or DEFAULT_JOBS_ROOT))
+
+    def _refresh_job_roots(self):
+        if self._closed or self._roots_lane.kind:
+            return
+        revision = self._roots_revision
+
+        def finish(rows, error):
+            if revision != self._roots_revision:
+                self._refresh_job_roots()
+            elif error is None:
+                self._registered_job_roots = rows
+                self.registeredJobRootsChanged.emit()
+            else:
+                _LOG.debug('Could not read registered roots: %s', error)
+
+        self._roots_lane.start('job-roots', lambda _stop, _send: registered_job_roots(), finish)
+
     def job_roots_changed(self):
-        self._registered_job_roots = None
-        self.settingsChanged.emit()
+        self._roots_revision += 1
+        self._refresh_job_roots()
 
     def set_output(self, path):
-        self._registered_job_roots = None
         self.state.values['output_directory'] = path
         self.settingsChanged.emit()
+        self.job_roots_changed()
 
     def begin_startup(self):
         if self.state.open_recovered_pending():
@@ -1224,27 +1286,44 @@ class QuickSupport(QObject):
                     and updater.is_silent_download_eligible(self.state.release)):
                 self._start_silent_download(dict(self.state.release))
 
-        self.discovery.start('update-check', lambda stop, _send: updater.check_release(
-            source, reader=lambda url, route: read_small(url, route, timeout=5, check=stop.is_set),
-            channel=self.state.values.get('update_channel')), complete)
+        def run_check(stop, _send):
+            from vwa.app import velopack_bridge
+            channel = self.state.values.get('update_channel')
+            if velopack_bridge.is_velopack_install():
+                return velopack_bridge.check_update(source, channel=channel, check=stop.is_set)
+            return updater.check_release(
+                source,
+                reader=lambda url, route, **kwargs: read_small(url, route, timeout=5, check=stop.is_set, **kwargs),
+                channel=channel,
+            )
 
-    def flushSettings(self):
-        return self._appearance_writes.flush()
+        self.discovery.start('update-check', run_check, complete)
 
-    def close(self):
-        self._appearance_writes.close()
+    def flushSettings(self, timeout=None):
+        return self._appearance_writes.flush(timeout)
+
+    def begin_close(self):
+        if self._closed:
+            return
+        self._closed = True
         self._auto_check = False
         self._pending_silent_release = None
         self._silent_yield.set()
         self._silent_resume_timer.stop()
         self._activity_timer.stop()
         self._restart_timer.stop()
-        self.silent_update_lane.close()
-        self.discovery.close()
-        self.storage_lane.close()
-        self.preset_lane.close()
-        self.inspect_lane.close()
-        self._diagnostic_lane.close()
+        for lane in self.findChildren(WorkerLane):
+            lane.begin_close()
+        self._appearance_writes.begin_close()
+
+    def wait_closed(self, timeout=SHUTDOWN_TIMEOUT):
+        deadline = monotonic() + timeout
+        wait_for_lanes(self.findChildren(WorkerLane), timeout)
+        self._appearance_writes.wait_closed(max(0, deadline - monotonic()))
+
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        self.begin_close()
+        self.wait_closed(timeout)
 
     @Slot(int)
     def deferUpdate(self, seconds):
@@ -1261,7 +1340,7 @@ class QuickSupport(QObject):
     @Slot()
     def resetUpdateReminder(self):
         try:
-            self.state.preferences = startup_preferences.reset_reminder(ROOT)
+            self.state.preferences = startup_preferences.reset_reminder(effective_data_root(ROOT))
             self.state.update.update(message='已恢复版本提醒。')
             self.startupChanged.emit()
         except (OSError, ValueError) as exc:
@@ -1344,14 +1423,13 @@ class QuickSupport(QObject):
         self._apply_restart_plan()
 
     def _import_legacy_folder(self, folder):
-        from vwa.app.full_package_migrator import MIGRATED_DIRS, migrate_user_data
+        from vwa.app.data_migration import is_legacy_flat_root, migrate_legacy_data
+        from vwa import DATA_ROOT
         if self.storage_lane.kind or self._active_operation_names() or not folder.isLocalFile():
             return
-        source, target = Path(folder.toLocalFile()).resolve(), ROOT.resolve()
+        source, target = Path(folder.toLocalFile()).resolve(), Path(DATA_ROOT).resolve()
         if (source.is_relative_to(target) or target.is_relative_to(source)
-                or not source.is_dir() or not any((source / name).is_dir() for name in MIGRATED_DIRS
-                                                 if name != 'dependencies/optional')
-                and not (source / 'config.json').is_file()):
+                or not is_legacy_flat_root(source)):
             self._storage_view['migrationMessage'] = tr('请选择另一份含歌曲或设置的 VWA 目录。')
             self.storageChanged.emit()
             return
@@ -1368,13 +1446,13 @@ class QuickSupport(QObject):
                 if self.owner.route == 'results':
                     self.owner.refreshTasks()
 
-        self.storage_lane.start('user-data-import', lambda stop, _send: migrate_user_data(
-            source, target, check_cancel=stop.is_set, preserve_target=True, include_models=False), finish)
+        self.storage_lane.start('user-data-import', lambda _stop, _send: migrate_legacy_data(
+            source, target, copy_jobs=True), finish)
 
     @Slot()
     @Slot(QUrl)
     def startFullMigration(self, folder=None):
-        """Restore local data or start the existing guided migration flow."""
+        """Import legacy user data via data_migration or open the Velopack installer release page."""
         if folder is not None:
             self._import_legacy_folder(folder)
             return
@@ -1383,23 +1461,13 @@ class QuickSupport(QObject):
             self.state.block_manual_restart(blockers)
             self.state.update.update(message='请等待' + '、'.join(blockers) + '结束后再启动全量升级。')
             self.startupChanged.emit(); return
-        version = str(self.state.release.get('version') or '').strip()
-        if not version or not self.state.release.get('available') or not self.state.installed_quick_frontend():
-            self.openRelease(); return
-        source = str(self.state.values.get('download_source') or 'auto')
-        try:
-            from vwa.app import full_package_migrator
-            save_flush = getattr(self.owner, '_save_all_and_flush', None)
-            if callable(save_flush):
-                save_flush(notify=False)
-            full_package_migrator.write_handoff(ROOT, version, source)
-            if environment_value('VWA_TESTING') == '1':
-                self.state.update.update(update_open=False, update_state='available', message='测试模式已写入全量迁移交接，未自动重启。')
-                self.startupChanged.emit(); return
-            full_package_migrator.spawn_migrator_process(ROOT, version, source)
-        except OSError as exc:
-            self._error(exc); return
-        self.owner.closeReady.emit()
+        save_flush = getattr(self.owner, '_save_all_and_flush', None)
+        if callable(save_flush):
+            save_flush(notify=False)
+        if environment_value('VWA_TESTING') == '1':
+            self.state.update.update(update_open=False, update_state='available', message='测试模式已跳过外部打开下载页。')
+            self.startupChanged.emit(); return
+        self.openRelease()
 
     @Slot()
     def acknowledgeJustUpdated(self):
@@ -1408,7 +1476,8 @@ class QuickSupport(QObject):
     @Slot()
     def openRelease(self):
         version = self.state.release.get('version')
-        QDesktopServices.openUrl(QUrl(updater.RELEASES + (f'/tag/v{version.removeprefix("v")}' if version else '/latest')))
+        source = self.state.values.get('download_source', 'auto')
+        QDesktopServices.openUrl(QUrl(updater.release_page_url(version, source)))
 
     @Slot()
     def openFeedback(self): QDesktopServices.openUrl(QUrl(FEEDBACK_URL))
@@ -1432,7 +1501,7 @@ class QuickSupport(QObject):
         render_backend = str(self.state.values.get('render_backend', 'auto'))
         render_label = f'{render_backend} (auto-fallback: software)' if environment_value('VWA_RENDER_FALLBACK') == '1' else render_backend
         proxy_mode = str(self.state.values.get('network_proxy_mode', 'direct'))
-        native_dir = ROOT / 'components/native-audio'
+        native_dir = resolve_component_path('components/native-audio')
         native_status = ', '.join(f'{d}={"ok" if (native_dir / d).is_file() else "missing"}'
                                   for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'))
         lines = [
@@ -1612,7 +1681,7 @@ class QuickSupport(QObject):
             return export_diagnostic_bundle(
                 target,
                 summary_text,
-                root=ROOT,
+                root=DATA_ROOT,
                 dependency_check=check_dependencies.check,
             )
 
@@ -1620,7 +1689,7 @@ class QuickSupport(QObject):
 
     @Slot()
     def openDiagnosticLogs(self):
-        folder = ROOT / LOG_DIR
+        folder = DATA_ROOT / LOG_DIR
         if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(folder))):
             self._diagnostics['message'] = tr('本机日志目录暂不可打开。')
             self.diagnosticsChanged.emit()

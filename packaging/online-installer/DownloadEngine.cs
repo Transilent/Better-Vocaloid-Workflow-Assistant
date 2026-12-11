@@ -50,6 +50,9 @@ namespace VwaOnlineInstaller
 
     internal static class DownloadEngine
     {
+        private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(25);
+        private const double FirstByteTimeoutSeconds = 8;
+
         static DownloadEngine()
         {
             // Enable TLS 1.2 (3072) and TLS 1.3 (12288) on .NET Framework 4.8.
@@ -90,7 +93,7 @@ namespace VwaOnlineInstaller
                 handler.Proxy = WebRequest.DefaultWebProxy;
             }
             var client = new HttpClient(handler);
-            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.Timeout = StallTimeout;
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ReleaseCatalog.UserAgent);
             return client;
         }
@@ -264,6 +267,11 @@ namespace VwaOnlineInstaller
                         targetDir, plan.Version, opts.CreateStartMenu, opts.CreateDesktop);
                 }
 
+                // Best-effort silent bytecode prewarm into cache\pycache (keeps src\ free of .pyc
+                // and trims cold-start latency without bloating Core ZIP archives).
+                emit(4, 88, 100, I18n.T("status_shortcuts"));
+                PrewarmBytecodeBestEffort(targetDir, ct);
+
                 // Clean up temporary cache on target drive after successful install
                 MigrationEngine.SafeDeleteTree(cacheRoot);
                 try
@@ -279,6 +287,58 @@ namespace VwaOnlineInstaller
             {
                 MigrationEngine.SafeDeleteTree(stagingDir);
                 throw;
+            }
+        }
+
+        private static void PrewarmBytecodeBestEffort(string targetDir, CancellationToken ct)
+        {
+            try
+            {
+                if (ct.IsCancellationRequested) return;
+                string pythonExe = Path.Combine(targetDir, "dependencies", "vocal2midi", "python", "python.exe");
+                string srcDir = Path.Combine(targetDir, "src");
+                if (!File.Exists(pythonExe) || !Directory.Exists(srcDir)) return;
+
+                string pycacheDir = Path.Combine(targetDir, "cache", "pycache");
+                Directory.CreateDirectory(pycacheDir);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = pythonExe,
+                    Arguments = "-m compileall -q -j 0 \"" + srcDir + "\"",
+                    WorkingDirectory = targetDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                psi.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";
+                psi.EnvironmentVariables["PYTHONPYCACHEPREFIX"] = pycacheDir;
+
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc == null) return;
+                    const int budgetMs = 25000;
+                    int elapsed = 0;
+                    while (!proc.HasExited && elapsed < budgetMs)
+                    {
+                        if (ct.IsCancellationRequested)
+                        {
+                            try { proc.Kill(); } catch (Exception) { }
+                            return;
+                        }
+                        if (proc.WaitForExit(200)) break;
+                        elapsed += 200;
+                    }
+                    if (!proc.HasExited)
+                    {
+                        try { proc.Kill(); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Prewarm is strictly best-effort and must never fail installation.
             }
         }
 
@@ -300,9 +360,11 @@ namespace VwaOnlineInstaller
             private readonly CancellationTokenSource stop;
             private readonly Timer timer;
             private readonly long minimum;
+            private readonly bool hasAlternate;
             private readonly double window;
             private double edge;
             private long newlyRead;
+            private bool receivedBytes;
             private double failure = -1;
 
             public RouteWatchdog(InstallOptions opts, CancellationToken ct, bool allowSlowAbort = true)
@@ -313,10 +375,11 @@ namespace VwaOnlineInstaller
                 if (configuredMinimum < 0 || edge < 0 || window <= 0 || double.IsNaN(edge + window) ||
                     double.IsInfinity(edge + window))
                     throw new ArgumentException("Invalid download speed policy.");
+                hasAlternate = allowSlowAbort;
                 minimum = allowSlowAbort ? configuredMinimum : 0;
                 stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 int tick = (int)Math.Max(15, Math.Min(250, window * 250));
-                if (minimum > 0) timer = new Timer(Check, null, tick, tick);
+                if (hasAlternate) timer = new Timer(Check, null, tick, tick);
             }
 
             public CancellationToken Token { get { return stop.Token; } }
@@ -324,7 +387,10 @@ namespace VwaOnlineInstaller
             public void Add(int bytes)
             {
                 lock (gate)
+                {
+                    receivedBytes = true;
                     if (clock.Elapsed.TotalSeconds >= edge) newlyRead += bytes;
+                }
             }
 
             private void Check(object ignored)
@@ -333,10 +399,14 @@ namespace VwaOnlineInstaller
                 {
                     if (failure >= 0) return;
                     double now = clock.Elapsed.TotalSeconds;
-                    if (now - edge < window) return;
-                    double rate = newlyRead / (now - edge);
-                    if (rate < minimum) failure = rate;
-                    else { edge = now; newlyRead = 0; return; }
+                    if (!receivedBytes && now >= FirstByteTimeoutSeconds) failure = 0;
+                    else
+                    {
+                        if (minimum == 0 || now - edge < window) return;
+                        double rate = newlyRead / (now - edge);
+                        if (rate < minimum) failure = rate;
+                        else { edge = now; newlyRead = 0; return; }
+                    }
                 }
                 try { stop.Cancel(); }
                 catch (ObjectDisposedException) { }
@@ -361,6 +431,51 @@ namespace VwaOnlineInstaller
                 if (timer != null) timer.Dispose();
                 stop.Dispose();
             }
+        }
+
+        private static async Task<HttpResponseMessage> ConnectAsync(HttpClient client, HttpRequestMessage request,
+            CancellationToken ct)
+        {
+            using (var connect = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                connect.CancelAfter(StallTimeout);
+                return await ReleaseCatalog.SendPublicAsync(client, request, HttpCompletionOption.ResponseHeadersRead,
+                    connect.Token).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<int> ReadAsync(Stream stream, byte[] buffer, int count,
+            HttpResponseMessage response, CancellationToken ct)
+        {
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                // .NET Framework response streams may ignore cancellation during an active read.
+                var read = stream.ReadAsync(buffer, 0, count, stop.Token);
+                var timeout = Task.Delay(StallTimeout, stop.Token);
+                if (await Task.WhenAny(read, timeout).ConfigureAwait(false) == read)
+                {
+                    stop.Cancel();
+                    return await read.ConfigureAwait(false);
+                }
+                stop.Cancel();
+                response.Dispose();
+                ObserveReadFailure(read);
+                ct.ThrowIfCancellationRequested();
+                throw new TimeoutException("Download stalled while reading the response.");
+            }
+        }
+
+        private static void ObserveReadFailure(Task read)
+        {
+            read.ContinueWith(task => { GC.KeepAlive(task.Exception); },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        private static string RouteHost(string url)
+        {
+            string host = new Uri(url).Host;
+            return host == "www.modelscope.cn" ? "modelscope.cn" : host;
         }
 
         private sealed class ChunkTransfer
@@ -488,8 +603,7 @@ namespace VwaOnlineInstaller
                                     long start = Start(i) + lengths[i];
                                     long end = Start(i) + Size(i) - 1;
                                     using (var request = MakeRequest(url, start, end))
-                                    using (var response = await ReleaseCatalog.SendPublicAsync(client, request, HttpCompletionOption.ResponseHeadersRead,
-                                        stopped.Token).ConfigureAwait(false))
+                                    using (var response = await ConnectAsync(client, request, stopped.Token).ConfigureAwait(false))
                                     using (stopped.Token.Register(response.Dispose))
                                     {
                                         if (response.StatusCode == HttpStatusCode.OK) throw new RangeUnavailableException();
@@ -502,8 +616,7 @@ namespace VwaOnlineInstaller
                                             var buffer = new byte[256 * 1024];
                                             while (lengths[i] < Size(i))
                                             {
-                                                int read = await stream.ReadAsync(buffer, 0,
-                                                    (int)Math.Min(buffer.Length, Size(i) - lengths[i]), stopped.Token).ConfigureAwait(false);
+                                                int read = await ReadAsync(stream, buffer, (int)Math.Min(buffer.Length, Size(i) - lengths[i]), response, stopped.Token).ConfigureAwait(false);
                                                 if (read == 0) throw new IOException("Truncated download chunk.");
                                                 output.Write(buffer, 0, read);
                                                 watchdog.Add(read);
@@ -572,7 +685,7 @@ namespace VwaOnlineInstaller
             Exception failure = null;
             var routes = new List<string>();
             foreach (string url in orderedUrls)
-                if (demoted == null || !demoted.Contains(new Uri(url).Host)) routes.Add(url);
+                if (demoted == null || !demoted.Contains(RouteHost(url))) routes.Add(url);
             foreach (string url in orderedUrls)
                 if (!routes.Contains(url)) routes.Add(url);
             var retriedWithoutCache = new HashSet<string>(StringComparer.Ordinal);
@@ -619,18 +732,15 @@ namespace VwaOnlineInstaller
                         File.Delete(state);
                         if (File.Exists(destPath)) File.Delete(destPath);
                         File.Move(partial, destPath);
+                        if (demoted != null) demoted.Remove(RouteHost(url));
                         return;
                     }
                     catch (Exception ex)
                     {
                         ct.ThrowIfCancellationRequested();
+                        if (demoted != null) demoted.Add(RouteHost(url));
                         try { watchdog.ThrowIfSlow(); }
-                        catch (SlowRouteException slow)
-                        {
-                            if (demoted != null) demoted.Add(new Uri(url).Host);
-                            failure = slow;
-                            continue;
-                        }
+                        catch (SlowRouteException slow) { ex = slow; }
                         failure = ex;
                     }
                 }
@@ -647,7 +757,7 @@ namespace VwaOnlineInstaller
             if (existing == expectedBytes) return;
             if (existing > expectedBytes) { File.Delete(partialPath); existing = 0; }
             using (var req = MakeRequest(url, existing > 0 ? (long?)existing : null))
-            using (var resp = await ReleaseCatalog.SendPublicAsync(client, req, HttpCompletionOption.ResponseHeadersRead, watchdog.Token).ConfigureAwait(false))
+            using (var resp = await ConnectAsync(client, req, watchdog.Token).ConfigureAwait(false))
             using (watchdog.Token.Register(resp.Dispose))
             {
                 resp.EnsureSuccessStatusCode();
@@ -662,7 +772,7 @@ namespace VwaOnlineInstaller
                     long written = existing;
                     onProgress(written);
                     int read;
-                    while ((read = await stream.ReadAsync(buf, 0, buf.Length, watchdog.Token).ConfigureAwait(false)) > 0)
+                    while ((read = await ReadAsync(stream, buf, buf.Length, resp, watchdog.Token).ConfigureAwait(false)) > 0)
                     {
                         if (read > expectedBytes - written) throw new IOException("Download exceeds its pinned size.");
                         output.Write(buf, 0, read);

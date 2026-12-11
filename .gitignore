@@ -27,6 +27,7 @@ dependencies/vocal2midi/experiments/
 *.dll
 /components/native-audio/native-audio.json
 /components/native-audio/chorus-pitch.json
+/components/native-audio/mixdown-core.json
 *.pyd
 *.onnx
 *.gguf
@@ -72,3 +73,6 @@ config.json.*.bak
 /build/
 .pytest_cache/
 .ruff_cache/
+packaging/velopack-launcher/bin/
+packaging/velopack-launcher/obj/
+*.nupkg

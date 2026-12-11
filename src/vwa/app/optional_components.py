@@ -22,13 +22,13 @@ from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
-from vwa.app.common import ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
+from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, atomic_json, file_hash, load_config, direct_urlopen, native_path
 from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app import component_health
-from vwa.preparation.download_sources import component_download_urls, normalize_component_source, pinned_component_item, source_name
+from vwa.preparation.download_sources import ranked_download_urls, normalize_component_source, pinned_component_item, source_name
 from vwa.app.operation_diagnostics import DownloadTrace, download_file, operation_event
 
-COMPONENT = ROOT / 'dependencies/optional/bs-roformer'
+COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/bs-roformer'
 MANIFEST = ROOT / 'components/roformer.json'
 RUNTIMES = ('cuda', 'cpu')
 _NOT_READY = 'BS-RoFormer 组件元数据检查未通过；文件可能未安装、缺失或路径无效。请在“模型与组件”页面重新安装或执行完整校验。'
@@ -215,23 +215,21 @@ def cancelled(check):
         raise InterruptedError('已取消安装；已下载的数据会保留，重试可继续下载。')
 
 
-def download(item, folder, progress, check=None, opener=direct_urlopen, source='auto', workers=None, *,
+def download(item, folder, progress, check=None, opener=None, source='auto', workers=None, *,
              min_rate_bytes_per_sec=None, slow_grace_seconds=None, slow_window_seconds=None, health_root=None):
     """Honor Range only when the server confirms the exact offset and total."""
+    from vwa.app import mirror_probe
+    from vwa.app.http_transfer import ensure_not_reparse, resolve_transfer_opener, validate_download_item
+
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    name = item['name']
-    if name in ('', '.', '..') or Path(name).name != name or any(c in name for c in ('/', '\\', ':')):
-        raise ValueError('Invalid download filename')
+    name, _total = validate_download_item(item, require_sha256=False)
     target = folder / name
     partial = folder / (name + '.partial')
-    from vwa.app import mirror_probe
     source = normalize_component_source(source)
     item = pinned_component_item(item)
-    routes = component_download_urls(item, source)
-    if opener is direct_urlopen and ('mirrors' in item or 'mirror_bases' in item):
-        from functools import partial as bind
-        opener = bind(direct_urlopen, public_download=True)
+    routes = ranked_download_urls(item, source, root=health_root)
+    opener = resolve_transfer_opener(opener, direct_urlopen, item['url'])
     health_kwargs = {} if health_root is None else {'root': health_root}
     if source in ('auto', 'mirror'):
         routes = mirror_probe.demoted_last(routes, **health_kwargs)
@@ -294,6 +292,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
         trace = DownloadTrace(opener, route, item, 'single')
         has_alternate = attempt + 1 < len(routes)
         watchdog = TransferWatchdog(min_rate if has_alternate else 0, grace, window)
+        started = time.monotonic()
+        received = 0
         try:
             with trace.open(request, timeout=watchdog.timeout(30)) as response:
                 endpoint = urlsplit(response.geturl()).hostname or endpoint
@@ -307,8 +307,7 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                         # A fallback returning 200 must not erase accumulated bytes.
                         # Try from zero separately, retaining whichever prefix is longer.
                         transfer = restart
-                        if transfer.is_symlink() or (transfer.exists() and getattr(transfer.lstat(), 'st_file_attributes', 0) & 1024):
-                            raise ValueError('下载缓存不能是链接。')
+                        ensure_not_reparse(transfer, '下载缓存不能是链接。')
                         offset = 0
                 else:
                     raise ValueError(f'下载服务器返回状态 {code}')
@@ -320,8 +319,10 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                             raise ValueError('下载文件超出清单大小。')
                         writer.write(block)
                         offset += len(block)
+                        received += len(block)
                         progress(offset, item['bytes'], '正在下载 · ' + source_name(route))
                         watchdog.sample(len(block))
+            elapsed = max(.01, time.monotonic() - started)
             cancelled(check)
             if offset != item['bytes']:
                 raise OSError('下载未完成，正在重试。')
@@ -337,6 +338,8 @@ def download(item, folder, progress, check=None, opener=direct_urlopen, source='
                 from vwa.app.vwa_io import checked_tree
                 checked_tree(segments,folder)
                 shutil.rmtree(segments)
+            if received:
+                mirror_probe.record_host_result(route, ok=True, throughput_bps=received / elapsed, **health_kwargs)
             trace.record('succeeded', item['bytes'])
             return target
         except InterruptedError:
@@ -405,6 +408,8 @@ def extract_wheel(archive, directory, check=None):
                 if len(parts) < 3 or parts[1] not in ('purelib', 'platlib'):
                     continue  # We use the Python API, not command-line entry points.
                 parts = parts[2:]
+            if len(parts) >= 3 and parts[:2] == ('torch', 'lib') and path.suffix.casefold() == '.lib':
+                continue
             target = directory.joinpath(*parts).resolve()
             if not target.is_relative_to(directory):
                 raise ValueError('Wheel destination escaped the component')
@@ -428,11 +433,13 @@ def remove_owned_tree(path, root):
         raise ValueError('Cleanup target escaped component directory')
     if not path.exists():
         return
+    from vwa.app.vwa_paths import is_link_reparse
+
     walk_root = '\\\\?\\' + str(resolved) if os.name == 'nt' else str(resolved)
     for folder, dirs, files in os.walk(walk_root, followlinks=False):
         for candidate in [Path(folder), *(Path(folder) / name for name in dirs + files)]:
             attributes = candidate.lstat()
-            if candidate.is_symlink() or getattr(attributes, 'st_file_attributes', 0) & 1024:
+            if is_link_reparse(attributes, candidate):
                 raise ValueError('Cleanup target contains a reparse point')
     shutil.rmtree(walk_root)
 
@@ -489,10 +496,14 @@ def replace_verified_tree(stage, destination, backup, root, ready):
         if not ready(destination):
             raise ValueError('Installed component failed metadata verification')
     except BaseException:
-        if destination.exists():
-            remove_owned_tree(destination, root)
-        if restore_source is not None and restore_source.exists():
-            restore_source.replace(destination)
+        try:
+            if destination.exists():
+                remove_owned_tree(destination, root)
+            if restore_source is not None and restore_source.exists():
+                restore_source.replace(destination)
+        except (OSError, ValueError):
+            # Keep the verified backup available for recovery on the next launch.
+            pass
         raise
 
     # Cleanup follows receipt/path/size checks; content hashes remain an explicit full verification.
@@ -502,8 +513,8 @@ def replace_verified_tree(stage, destination, backup, root, ready):
 
 def probe(directory):
     sys.path.insert(0, str(Path(directory) / 'packages'))
-    os.environ['NUMBA_CACHE_DIR'] = native_path(ROOT / 'cache/numba')
-    os.environ['PYMSS_PLUGINS_DIR'] = str(ROOT / 'cache/pymss-plugins')
+    os.environ['NUMBA_CACHE_DIR'] = native_path(DATA_ROOT / 'cache/numba')
+    os.environ['PYMSS_PLUGINS_DIR'] = str(DATA_ROOT / 'cache/pymss-plugins')
     import torch
     from pymss import MSSeparator
     torch.set_num_threads(6)
@@ -515,7 +526,7 @@ def probe(directory):
     spec = manifest()
     with MSSeparator(model_type='bs_roformer', model_path=str(Path(directory) / spec['weights'][0]['name']),
                      config_path=str(Path(directory) / 'config.yaml'), device='auto', use_tta=False,
-                     store_dirs=str(ROOT / 'cache/component-probe'),
+                     store_dirs=str(DATA_ROOT / 'cache/component-probe'),
                      inference_params={'batch_size': 1, 'normalize': False}) as separator:
         device = str(separator.device)
     result = {'torch': torch.__version__, 'cuda_available': cuda, 'device': device,
@@ -584,10 +595,13 @@ def install(runtime, progress=print, check=None, root=None, force=False, source=
             completed += item['bytes']
         cancelled(check)
         progress(total, total, '正在验证模型与运行环境')
+        from vwa.app.process_control import assign_process_job, terminate_tree
+
         env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen([load_config()['python'], '-B', '-u', str(ROOT / 'src/vwa/app/optional_components.py'), '--probe', str(stage)],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        assign_process_job(process)
         output = b''
         started = time.monotonic()
         try:
@@ -601,8 +615,11 @@ def install(runtime, progress=print, check=None, root=None, force=False, source=
                         raise TimeoutError('组件验证超时，请重试。')
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait()
+                terminate_tree(process)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         text = output.decode('utf-8', errors='replace')
         if process.returncode or 'COMPONENT_PROBE=' not in text:
             raise RuntimeError('运行环境验证失败：\n' + text[-2500:])

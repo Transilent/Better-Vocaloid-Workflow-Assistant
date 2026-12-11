@@ -11,6 +11,8 @@ from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, refe
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
 
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
+SVP_VERSIONS = ('sv1_compat', 'sv2_native')
+DEFAULT_SVP_VERSION = 'sv1_compat'
 REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
 
 
@@ -39,10 +41,12 @@ def requires_world(options):
     return options.get('target') != 'separation' and bool(options.get('project_formats'))
 
 
-DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi',
+DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',
                    'voice_mode': 'dual', 'midi_steps': 16, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
+                   'analysis_dereverb': True,
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
+                   'svp_version': DEFAULT_SVP_VERSION,
                    'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
                    'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'dense',
                    'performance_style':style_catalog.DEFAULT_STYLE_ID,'style_strength':.6,'style_scope':'lead','style_pitch':False,'style_detail':None,
@@ -52,6 +56,7 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0,
                    **REFERENCE_DETAIL_DEFAULTS}
 EXPORT_PREFERENCE_KEYS = ('project_export_enabled', 'audio_export_enabled', 'project_formats', 'audio_formats',
+                          'svp_version',
                           'expression_tier', 'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
                           'reference_breathiness', 'reference_voicing', 'dynamics_strength', 'expression_density',
                           'performance_style', 'style_strength', 'style_scope','style_pitch','style_detail',
@@ -71,15 +76,16 @@ def validate_options(options):
             result[key] = bool(result[kind + '_formats'])
         if type(result[key]) is not bool:
             raise ValueError('导出开关必须为开启或关闭。')
-    choices = {'language': LANGUAGES, 'voice_mode': ('dual', 'single', 'import', 'roformer', 'roformer_onnx'),
-               'zh_lyric_mode': ('hanzi', 'pinyin'), 'midi_steps': (8, 16, 32),
+    choices = {'language': LANGUAGES, 'voice_mode': ('dual', 'single', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
+               'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'), 'midi_steps': (8, 16, 32),
                'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'),
                'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml')}
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))
     choices.update(separation_flow=('cascade','independent'),
+                   svp_version=SVP_VERSIONS,
                    performance_style=tuple(PRESETS),
                    style_scope=('lead','all_vocals'))
-    if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool:
+    if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool:
         raise ValueError('预设中的语言、模型或设备参数无效。')
     strength = result['style_strength']
     if isinstance(strength, bool) or not isinstance(strength, (int, float)) or not math.isfinite(strength) or not 0 <= strength <= 1:

@@ -67,8 +67,10 @@ ARTIFACT_ROLES = {
 }
 MODE_LABELS = {
     'dual': 'Karaoke 2 双轨',
+    'duality': 'Mel-Band RoFormer 三轨',
+    'duality_karaoke': '双段精修和声',
     'roformer': 'BS-RoFormer 双轨',
-    'roformer_onnx': 'BS-RoFormer ONNX（实验性）',
+    'roformer_onnx': 'BS-RoFormer ONNX',
     'import': '外部分轨',
     'single': '人声单轨',
 }
@@ -381,7 +383,7 @@ def _search_text(row, path, status_text, next_text):
 
 
 def _list_row(row):
-    path = Path(row['path']).resolve()
+    path = Path(row['path'])
     title = _text(row.get('title')) or path.name or tr('未命名任务')
     state = _text(row.get('state')) or _text((row.get('status') or {}).get('state')) or 'ready'
     next_action = _text(row.get('next_action')) or 'needs_review'
@@ -396,7 +398,7 @@ def _list_row(row):
     # A short task directory name still disambiguates copies of the same song.
     source = ' · '.join(dict.fromkeys(part for part in (source, path.name) if part and part != title))
     return {
-        'jobId': _job_id(path),
+        'jobId': str(path),
         'title': title,
         'statusText': status_text,
         'summary': updated + ' · ' + next_text,
@@ -405,6 +407,10 @@ def _list_row(row):
         'modified': float(row.get('modified') or 0),
         'searchText': _search_text(row, path, status_text, next_text),
     }
+
+
+def cached_scan():
+    return [_list_row(row) for row in task_store.list_cached_rows()]
 
 
 def scan(check=None):
@@ -550,7 +556,12 @@ def _request_summary(row):
         source = (source + ' · ' + bv) if source else bv
     mode = _text(request.get('voice_mode')) or 'single'
     lang_code = _text(request.get('language')).lower()
-    language = '日语' if lang_code.startswith('ja') else '英语' if lang_code.startswith('en') else '中文'
+    language = (
+        '日语' if lang_code.startswith('ja')
+        else '英语' if lang_code.startswith('en')
+        else '粤语' if lang_code.startswith('yue')
+        else '中文'
+    )
     steps = request.get('midi_steps', 16)
     if type(steps) is not int or steps <= 0:
         steps = 16

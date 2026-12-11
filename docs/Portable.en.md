@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/app.svg" width="80" alt="VWA icon"></p>
+<p align="center"><img src="assets/app.png" width="80" alt="VWA icon"></p>
 
 # VWA 3.0.0 — Vocaloid Workflow Assistant
 

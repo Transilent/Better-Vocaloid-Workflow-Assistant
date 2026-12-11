@@ -6,10 +6,10 @@ from typing import Literal, get_args
 import unicodedata
 
 
-PreparationLanguage = Literal['zh', 'ja', 'en']
+PreparationLanguage = Literal['zh', 'yue', 'ja', 'en']
 LANGUAGES = get_args(PreparationLanguage)
 QWEN_FEATURE = 'chinese'  # Persisted component ID used by existing downloads.
-QWEN_TITLE = '中文 / 英文歌词识别'
+QWEN_TITLE = '中文 / 粤语 / 英文歌词识别'
 QWEN_MODEL = 'experiments/Qwen3-ASR-1.7B-dml'
 ROMAJI_MODEL = 'experiments/romajiASR'
 DEFAULT_MIDI_BACKEND = 'v2'
@@ -32,6 +32,7 @@ class LanguageProfile:
 
 PROFILES = {
     'zh': LanguageProfile('中文', '中文识别', QWEN_FEATURE, 'asr_model', QWEN_MODEL),
+    'yue': LanguageProfile('粤语', '粤语识别', QWEN_FEATURE, 'asr_model', QWEN_MODEL),
     'ja': LanguageProfile('日语', '日语识别', 'japanese', 'phoneme_asr_model', ROMAJI_MODEL),
     'en': LanguageProfile('英文', '英文识别', QWEN_FEATURE, 'asr_model', QWEN_MODEL),
 }
@@ -90,6 +91,14 @@ def lyric_output_mode(request, get_setting):
         if mode not in ('hanzi', 'pinyin'):
             raise ValueError('任务中的中文歌词格式无效，请重新建立任务。')
         return mode
+    if language == 'yue':
+        if 'yue_lyric_mode' in request:
+            mode = request['yue_lyric_mode']
+            if mode not in ('hanzi', 'jyutping'):
+                raise ValueError('任务中的粤语歌词格式无效，请重新建立任务。')
+            return mode
+        return {'汉字': 'hanzi', '粤拼': 'jyutping'}.get(
+            get_setting('lyric_output_mode_yue', '汉字'), 'hanzi')
     default = '汉字' if language == 'zh' else '罗马音'
     return {'汉字': 'hanzi', '拼音': 'pinyin', '罗马音': 'romaji', '假名': 'kana'}.get(
         get_setting('lyric_output_mode_' + language, default), 'auto')

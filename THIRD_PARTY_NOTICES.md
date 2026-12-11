@@ -53,3 +53,4 @@ independently; see `docs/RealtimeAudition.zh-CN.md`.
 | TiFA 1.0 and kashi-g2p | [openvpi/TIFA](https://github.com/openvpi/TIFA) and [Xiantaidu/kashi-g2p](https://github.com/Xiantaidu/kashi-g2p). The shipped directories retain TiFA's source and upstream code license and kashi-g2p's license and notices. |
 | Qwen3-ASR | [Qwen3-ASR-1.7B-DML](https://huggingface.co/xian-taidu/Qwen3-ASR-1.7B-DML/tree/ba77390c544ce36b6736d95a1c25adcf4651566c). The download catalog pins the three model files. |
 | Qt Quick | The package retains the Qt wheel notices listed in `runtime/qt6/WHEELS.json`. |
+| Liquid Glass optical shader & spring kinematics (`UiSegmentedControl`) | Adapted for Qt Quick 6 from [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) (Apache-2.0), which builds on [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) and [Kyant0/Shapes](https://github.com/Kyant0/Shapes) (Apache-2.0). |

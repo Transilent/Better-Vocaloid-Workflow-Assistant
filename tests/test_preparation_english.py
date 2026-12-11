@@ -65,7 +65,8 @@ def fake_game(**kwargs):
     return predictions
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='english-preparation-') as folder:
+with (tempfile.TemporaryDirectory(dir=APP, prefix='english-preparation-', ignore_cleanup_errors=True) as folder,
+      patch('vwa.analysis.expression_component.status', return_value={'ready': True})):
     root = Path(folder)
     audio = root / 'reference.wav'
     sr = 44100

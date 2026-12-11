@@ -67,28 +67,25 @@ def _decode_qsettings_value(raw):
 
 
 def _read_qsettings_ini(path):
-    """Read the top-level [General] scalar keys consumed by this bridge."""
+    """Read the top-level [General] scalar keys using stdlib configparser (zero-interpolation)."""
+    import configparser
+
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return {}
-    values = {}
-    section = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith((";", "#")):
-            continue
-        if stripped.startswith("[") and stripped.endswith("]"):
-            section = stripped[1:-1]
-            continue
-        if section not in (None, "General") or "=" not in line:
-            continue
-        key, raw = line.split("=", 1)
-        key = key.strip()
-        if key:
-            values[key] = raw.strip()
-    return values
+    # QSettings IniFormat may omit a leading [General] header when keys appear at file top.
+    lines = text.splitlines()
+    first_nonempty = next((ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith((";", "#"))), "")
+    if first_nonempty and not first_nonempty.startswith("["):
+        text = "[General]\n" + text
+    parser = configparser.RawConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str  # preserve exact QSettings key case
+    parser.read_string(text)
+    if not parser.has_section("General"):
+        return {}
+    return {key.strip(): raw.strip() for key, raw in parser.items("General") if key.strip()}
 
 
 def _qsettings_typed_value(values, key, default):
@@ -167,14 +164,34 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])
     configure(root)
+    delivery_audio = job / 'audio' / (voice + '.wav')
+    analysis_audio = delivery_audio
+    analysis_audio_rel = f'audio/{voice}.wav'
+    analysis_audio_sha = None
+    try:
+        sep_meta = json.loads((job / 'separation-report.json').read_text(encoding='utf-8'))
+        derev = sep_meta.get('analysis_dereverb') if isinstance(sep_meta, dict) else None
+        if (isinstance(derev, dict) and derev.get('status') == 'applied'
+                and derev.get('voice') == voice and delivery_audio.is_file()
+                and derev.get('source_sha256') == file_hash(delivery_audio)):
+            candidate = job / str(derev.get('output') or '')
+            if candidate.is_file():
+                cand_sha = file_hash(candidate)
+                if cand_sha == derev.get('output_sha256'):
+                    analysis_audio = candidate
+                    analysis_audio_rel = str(derev['output'])
+                    analysis_audio_sha = cand_sha
+                    print(f'使用分析专用去混响人声（{analysis_audio_rel}）提取音高与音符；交付人声轨保持原样。', flush=True)
+    except (OSError, ValueError, TypeError):
+        pass
     if (root/'backend-version.json').is_file():
         from vwa.app.v2m_runtime import validate_backend_contract
         validate_backend_contract()
         from vwa.analysis.pitch_accuracy import install as install_pitch_guards
         install_pitch_guards(job/'temp/midi-output'/voice/(voice+'.pitch.npz'),
-                             source=job/'audio'/(voice+'.wav'))
+                             source=analysis_audio)
         from vwa.analysis.transcription_quality import install as install_transcription_guards
-        install_transcription_guards(language,job/'audio'/(voice+'.wav'),
+        install_transcription_guards(language,analysis_audio,
             job/'temp/midi-output'/voice/(voice+'.quality.json'),
             reference_lyrics,
             pitch_available=True,
@@ -227,7 +244,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         # note). Publish the native USTX input; final VSQX is voiced in export.
         formats.append('ustx')
     config_values = dict(
-        audio_path=str(job / "audio" / (voice + ".wav")),
+        audio_path=str(analysis_audio),
         output_filename=voice + ".wav", output_dir=pending,
         game_model_dir=model("game_model", "experiments/GAME-1.0.3-medium-onnx"),
         asr_model_path=model("asr_model", QWEN_MODEL),
@@ -359,6 +376,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         (out / alignment_file.name).unlink(missing_ok=True)
     report.update({
         "alignment": alignment,
+        "analysis_audio_source": analysis_audio_rel,
+        **({"analysis_audio_sha256": analysis_audio_sha} if analysis_audio_sha else {}),
         "language": language, "reference_lyrics_used": bool(cfg.original_lyrics),
         "recognize_lyrics": cfg.output_lyrics,
         "lyric_output_mode": mode,

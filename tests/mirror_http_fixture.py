@@ -18,7 +18,7 @@ def serve(payload, host='127.0.0.1'):
 
         def do_GET(self):
             mode = self.path.removeprefix('/')
-            if mode not in ('slow', 'drop', 'dirty-drop', 'good', 'corrupt', 'plain'):
+            if mode not in ('slow', 'drop', 'dirty-drop', 'good', 'corrupt', 'plain', 'stall'):
                 self.send_error(404)
                 return
             match = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
@@ -35,7 +35,9 @@ def serve(payload, host='127.0.0.1'):
             self.end_headers()
             data = payload[start:end + 1]
             try:
-                if mode == 'slow' and len(data) > 1:
+                if mode == 'stall':
+                    time.sleep(36)
+                elif mode == 'slow' and len(data) > 1:
                     self.wfile.write(data[:8192])
                     for offset in range(8192, len(data), 512):
                         time.sleep(.065)

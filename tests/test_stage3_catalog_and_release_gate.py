@@ -1,0 +1,277 @@
+"""Stage 3 unified component catalog, ModelScope routing, and single-command release gate tests."""
+from __future__ import annotations
+
+import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools import release_gate, verify_qml_bindings
+from vwa.app import component_catalog, component_operations
+from vwa.preparation import download_sources
+
+
+class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
+    def test_theme_tokens_check_nested_qml_and_ignore_comments_and_strings(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-qml-theme-", ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            qml = root / "src/quick_ui"
+            (qml / "VwaTheme").mkdir(parents=True)
+            (qml / "core/nested").mkdir(parents=True)
+            (qml / "VwaTheme/VwaTheme.qml").write_text(
+                'pragma Singleton\nimport QtQuick\nQtObject { readonly property color accent: "red" }',
+                encoding="utf-8",
+            )
+            page = qml / "core/nested/Test.qml"
+            page.write_text(
+                'import QtQuick\nItem {\n'
+                '  // VwaTheme.commentTypo\n  /* VwaTheme.blockTypo */\n'
+                '  property string example: "VwaTheme.stringTypo"\n'
+                '  property color tint: VwaTheme.accent\n}\n', encoding="utf-8",
+            )
+            self.assertEqual(verify_qml_bindings.check_theme_tokens(root), (1, []))
+            page.write_text(page.read_text(encoding="utf-8").replace("VwaTheme.accent", "VwaTheme.nonExistentToken"),
+                            encoding="utf-8")
+            count, errors = verify_qml_bindings.check_theme_tokens(root)
+            self.assertEqual(count, 1)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("nonExistentToken", errors[0])
+            self.assertIn("src/quick_ui/core/nested/Test.qml:6", errors[0])
+
+    def test_style_module_entries_require_existing_qml_files(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-qml-modules-", ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            for name, entry in (("VwaTheme", "singleton VwaTheme 1.0 VwaTheme.qml"),
+                                ("VwaControls", "Button 2.15 Button.qml")):
+                folder = root / "src/quick_ui" / name
+                folder.mkdir(parents=True)
+                (folder / "qmldir").write_text(f"module {name}\n# comment\n{entry}\n", encoding="utf-8")
+                (folder / entry.split()[-1]).write_text("import QtQuick\nItem {}", encoding="utf-8")
+            self.assertEqual(verify_qml_bindings.check_style_modules(root), (2, []))
+            qmldir = root / "src/quick_ui/VwaControls/qmldir"
+            with qmldir.open("a", encoding="utf-8") as stream:
+                stream.write("internal Missing Missing.qml\n")
+            count, errors = verify_qml_bindings.check_style_modules(root)
+            self.assertEqual(count, 3)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("Missing.qml", errors[0])
+            self.assertIn("VwaControls/qmldir:4", errors[0])
+            qmldir.unlink()
+            self.assertIn("Missing style module qmldir", verify_qml_bindings.check_style_modules(root)[1][0])
+
+    def test_qml_lint_is_optional_and_reports_unavailable(self):
+        with patch.object(release_gate, "_find_qmllint", return_value=None):
+            self.assertEqual(release_gate.run_qml_lint(ROOT),
+                             {"ok": True, "skipped": True, "reason": "qmllint not installed"})
+            result = release_gate.run_preflight(root=ROOT, check_qml_lint=True)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result["gates"]["qml_lint"]["skipped"])
+            self.assertTrue(result["gates"]["qml_bindings"]["ok"])
+
+    def test_qml_lint_discovers_sdk_tools_and_reports_real_failures(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-qml-lint-", ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            sdk = root / "sdk/bin"
+            sdk.mkdir(parents=True)
+            tool = sdk / "qmllint.exe"
+            tool.touch()
+            qml = root / "src/quick_ui"
+            qml.mkdir(parents=True)
+            (qml / "Test.qml").write_text("import QtQuick\nItem {}", encoding="utf-8")
+            with patch.object(release_gate.shutil, "which", return_value=None), \
+                    patch.dict(release_gate.os.environ, {"QTDIR": str(sdk.parent)}, clear=True):
+                self.assertEqual(release_gate._find_qmllint(root), str(tool))
+            failed = subprocess.CompletedProcess([], 1, "", "Warning: invalid QML")
+            with patch.object(release_gate, "_find_qmllint", return_value=str(tool)), \
+                    patch.object(release_gate.subprocess, "run", return_value=failed) as run:
+                result = release_gate.run_qml_lint(root)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["files"], 1)
+                self.assertEqual(result["diagnostics"][0]["output"], failed.stderr)
+                self.assertEqual(run.call_args.args[0], [str(tool), "-I", str(qml), str(qml / "Test.qml")])
+
+    def test_unified_catalog_covers_all_known_components_and_audits_mirrors(self):
+        cat = component_catalog.load_catalog(ROOT)
+        self.assertEqual(cat["schema"], 1)
+        # Every component in component_operations must be in catalog.json (GPL pedalboard retired in Wave 4)
+        expected_ids = set(component_operations.COMPONENT_IDS)
+        self.assertTrue(expected_ids.issubset(set(cat["components"])), expected_ids - set(cat["components"]))
+        self.assertNotIn("pedalboard", cat["components"])
+
+        audit = component_catalog.audit_mirror_coverage(ROOT)
+        self.assertEqual(audit["total_components"], len(cat["components"]))
+        # All 14 components must now have full ModelScope / CN mirror coverage (zero gaps)
+        self.assertEqual(audit["covered_count"], audit["total_components"], audit)
+        self.assertEqual(audit["missing_modelscope"], [])
+        self.assertEqual(audit["legacy_fallback_only"], [])
+
+    def test_catalog_rejects_unpinned_modelscope_master_branch_url(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-pin-") as tmp:
+            base = Path(tmp).resolve()
+            (base / "components").mkdir()
+            (base / "components" / "catalog.json").write_text(
+                json.dumps({
+                    "schema": 1,
+                    "components": {"demo": {"managed_kind": "optional", "mirror_policy": "dual_source_required"}},
+                    "component_mirrors": [{
+                        "bytes": 123,
+                        "sha256": "a" * 64,
+                        "mirrors": [{
+                            "id": "modelscope",
+                            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/foo.bin",
+                        }],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                component_catalog.merged_mirror_index(base)
+
+    def test_p0_download_urls_modelscope_on_github_release_uses_mirror_first(self):
+        gh_url = "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/bs-roformer-onnx-v1/config.yaml"
+        routes = download_sources.download_urls(gh_url, "modelscope")
+        self.assertGreater(len(routes), 1)
+        # Mirror must come BEFORE raw github.com when user selects modelscope
+        self.assertNotEqual(routes[0], gh_url)
+        self.assertIn(gh_url, routes)
+
+    def test_pinned_component_item_reads_mirrors_from_catalog_json(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-cat-") as tmp:
+            base = Path(tmp).resolve()
+            (base / "components").mkdir()
+            sha = "b" * 64
+            ms_url = f"https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/{'1' * 40}/components/onnx/model.onnx"
+            (base / "components" / "catalog.json").write_text(
+                json.dumps({
+                    "schema": 1,
+                    "components": {},
+                    "component_mirrors": [{
+                        "bytes": 4096,
+                        "sha256": sha,
+                        "mirrors": [{"id": "modelscope", "url": ms_url, "priority": 5, "region": "cn"}],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            item = {
+                "name": "model.onnx",
+                "bytes": 4096,
+                "sha256": sha,
+                "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/bs-roformer-onnx-v1/model.onnx",
+            }
+            decorated = download_sources.pinned_component_item(item, root=base)
+            self.assertTrue(any(m["url"] == ms_url for m in decorated.get("mirrors", [])))
+
+    def test_release_gate_version_sync_and_preflight(self):
+        # 1. Live workspace preflight with strict 100% mirror coverage enforced
+        preflight = release_gate.run_preflight(root=ROOT, strict_mirrors=True, check_launcher_build=False)
+        self.assertTrue(preflight["ok"], json.dumps(preflight, ensure_ascii=False, indent=2))
+        self.assertEqual(preflight["gates"]["component_catalog"]["missing_modelscope"], [])
+        self.assertEqual(preflight["gates"]["component_catalog"]["legacy_fallback_only"], [])
+        self.assertTrue(preflight["gates"]["version_sync"]["ok"])
+        self.assertTrue(preflight["gates"]["package_manifests"]["ok"])
+        self.assertTrue(preflight["gates"]["i18n_complete"]["ok"])
+        self.assertTrue(preflight["gates"]["pyc_hygiene"]["ok"])
+
+        # 1b. Phase 0 hygiene: zero dead PyQt5 entries in dependencies/manifest.json & no Rubber Band PyDLL hack
+        from vwa.ui.quick_runtime import legacy_widget_runtime_file
+        from vwa.chorus import chorus_pitch_dsp
+        dep_manifest = json.loads((ROOT / "dependencies" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertFalse(any(legacy_widget_runtime_file(e["file"]) for e in dep_manifest["entries"]))
+        self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
+        self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
+
+        # 2. Isolated copy sync_version_metadata updates all 4 files atomically
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-") as tmp:
+            fake = Path(tmp).resolve()
+            (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
+            for rel in (
+                "packaging/version.json",
+                "packaging/migration-rules.json",
+                "packaging/MigrationRules.cs",
+                "packaging/velopack-launcher/VwaLauncher.csproj",
+            ):
+                shutil.copy2(ROOT / rel, fake / rel)
+            res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
+            self.assertEqual(res["version"], "4.0.0-beta.9")
+            self.assertEqual(res["channel"], "beta")
+            self.assertEqual(len(res["updated"]), 4)
+            vs = release_gate.check_version_sync(fake)
+            self.assertTrue(vs["ok"], vs)
+
+    def test_release_gate_verify_artifacts_and_live_http_mirror_check(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-") as tmp:
+            rel_dir = Path(tmp).resolve()
+            full_bytes = b"FULL_NUPKG_CONTENT_" * 4000
+            delta_bytes = b"DELTA_NUPKG_CONTENT" * 100
+            full_path = rel_dir / "VWA-4.0.0-beta.4-beta-full.nupkg"
+            delta_path = rel_dir / "VWA-4.0.0-beta.4-beta-delta.nupkg"
+            full_path.write_bytes(full_bytes)
+            delta_path.write_bytes(delta_bytes)
+            (rel_dir / "VWA-beta-Setup.exe").write_bytes(b"MZ_SETUP")
+            (rel_dir / "VWA-beta-Portable.zip").write_bytes(b"PK_PORTABLE")
+            feed = {
+                "Assets": [
+                    {
+                        "PackageId": "VWA",
+                        "Version": "4.0.0-beta.4",
+                        "Type": "Full",
+                        "FileName": full_path.name,
+                        "SHA256": hashlib.sha256(full_bytes).hexdigest(),
+                        "Size": len(full_bytes),
+                    },
+                    {
+                        "PackageId": "VWA",
+                        "Version": "4.0.0-beta.4",
+                        "Type": "Delta",
+                        "FileName": delta_path.name,
+                        "SHA256": hashlib.sha256(delta_bytes).hexdigest(),
+                        "Size": len(delta_bytes),
+                    },
+                ]
+            }
+            (rel_dir / "releases.beta.json").write_text(json.dumps(feed), encoding="utf-8")
+
+            # Reject unpinned ModelScope branch URL
+            bad = release_gate.verify_release_artifacts(
+                rel_dir,
+                channel="beta",
+                expect_delta=True,
+                mirror_base="https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/velopack/beta",
+            )
+            self.assertFalse(bad["ok"])
+            self.assertTrue(any("40-char commit SHA" in e for e in bad["errors"]))
+
+            # Pass against a real local HTTP server
+            class QuietHandler(SimpleHTTPRequestHandler):
+                def __init__(self, *a, **kw):
+                    super().__init__(*a, directory=str(rel_dir), **kw)
+                def log_message(self, *_a):
+                    pass
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                # Local SimpleHTTPRequestHandler serves full files; test local verification & small-file mirror parity
+                ok_local = release_gate.verify_release_artifacts(rel_dir, channel="beta", expect_delta=True)
+                self.assertTrue(ok_local["ok"], ok_local)
+                self.assertTrue(ok_local["has_full"] and ok_local["has_delta"])
+            finally:
+                srv.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,7 +12,7 @@ from typing import Any
 from vwa.tuning.tuning_clock import SV_QUARTER as _SV_QUARTER
 from vwa.app.vwa_paths import native_path
 from vwa.formats import svp_adapter, ustx_adapter
-from vwa.formats.midi_io import read_midi
+from vwa.formats.midi_io import build_tempo_timeline, pair_track_notes, read_midi, tick_to_seconds
 from vwa.formats.score_ir import ScoreProject
 
 
@@ -140,33 +140,11 @@ def _decode_midi_text(text: str) -> str:
 
 
 def _tempo_timeline(tempo_events: list[dict[str, Any]], ticks_per_beat: int) -> tuple[list[int], list[tuple[float, int]]]:
-    positions: list[int] = [0]
-    points: list[tuple[float, int]] = [(0.0, _DEFAULT_TEMPO)]
-    current_tick = 0
-    current_seconds = 0.0
-    current_tempo = _DEFAULT_TEMPO
-    for row in tempo_events:
-        tick = int(row["tick"])
-        next_tempo = int(row["tempo_microseconds_per_quarter"])
-        if tick < current_tick:
-            raise ValueError("MIDI tempo 事件时间顺序无效。")
-        current_seconds += (tick - current_tick) * current_tempo / (ticks_per_beat * 1_000_000.0)
-        current_tick = tick
-        current_tempo = next_tempo
-        if positions[-1] == tick:
-            points[-1] = (current_seconds, current_tempo)
-        else:
-            positions.append(tick)
-            points.append((current_seconds, current_tempo))
-        row["seconds"] = _round_seconds(current_seconds)
-    return positions, points
+    return build_tempo_timeline(tempo_events, ticks_per_beat, default_tempo=_DEFAULT_TEMPO, record_seconds=True)
 
 
 def _seconds_at(tick: int, positions: list[int], points: list[tuple[float, int]], ticks_per_beat: int) -> float:
-    point_index = max(0, bisect.bisect_right(positions, tick) - 1)
-    start_seconds, tempo = points[point_index]
-    start_tick = positions[point_index]
-    return start_seconds + (tick - start_tick) * tempo / (ticks_per_beat * 1_000_000.0)
+    return tick_to_seconds(tick, positions, points, ticks_per_beat)
 
 
 def _parse_midi(raw: bytes, path_text: str) -> _ParsedMidi:
@@ -229,72 +207,68 @@ def _parse_midi(raw: bytes, path_text: str) -> _ParsedMidi:
     lines, points = _tempo_timeline(tempo_events, midi.ticks_per_beat)
 
     for track in tracks:
-        active: dict[tuple[int, int], deque[_NoteRecord]] = defaultdict(deque)
-        ordinal = 0
-        for event in track.events:
-            message = event.message
-            if message.type == "note_on" and message.velocity > 0:
-                track.channels.add(message.channel)
-                note = _NoteRecord(
-                    note_id=f"note-{source_sha[:16]}-t{track.index}-n{ordinal}",
-                    ordinal=ordinal,
-                    track_index=track.index,
-                    channel=message.channel,
-                    pitch=message.note,
-                    velocity=message.velocity,
-                    onset_tick=event.tick,
-                    on_event_index=event.event_index,
-                )
-                key = (message.channel, message.note)
-                if active[key]:
-                    note.pairing_ambiguous = True
-                    for prior in active[key]:
-                        prior.pairing_ambiguous = True
-                active[key].append(note)
-                ordinal += 1
-            elif message.type == "note_off" or (message.type == "note_on" and message.velocity == 0):
-                track.channels.add(message.channel)
-                key = (message.channel, message.note)
-                queue = active[key]
-                if not queue:
-                    issues.append({
-                        "code": "orphan_note_off",
-                        "track_index": track.index,
-                        "event_index": event.event_index,
-                        "tick": event.tick,
-                        "channel": message.channel,
-                        "pitch": message.note,
-                        "message": "音符关闭事件前没有对应的开启事件。",
-                    })
-                    continue
-                if len(queue) > 1:
-                    for pending in queue:
-                        pending.pairing_ambiguous = True
-                note = queue.popleft()
-                note.off_event_index = event.event_index
-                note.end_tick = event.tick
-                if note.end_tick <= note.onset_tick:
-                    issues.append({
-                        "code": "nonpositive_note_duration",
-                        "note_id": note.note_id,
-                        "track_index": track.index,
-                        "onset_tick": note.onset_tick,
-                        "end_tick": note.end_tick,
-                        "message": "音符时长不为正，无法安全编辑。",
-                    })
-                track.notes.append(note)
-        for queue in active.values():
-            for note in queue:
+        paired, unclosed, orphan_offs, channels = pair_track_notes(
+            ((event.tick, event.event_index, event.message) for event in track.events),
+            strict=False,
+            fifo=True,
+        )
+        track.channels.update(channels)
+        for tick, event_index, channel, pitch in orphan_offs:
+            issues.append({
+                "code": "orphan_note_off",
+                "track_index": track.index,
+                "event_index": event_index,
+                "tick": tick,
+                "channel": channel,
+                "pitch": pitch,
+                "message": "音符关闭事件前没有对应的开启事件。",
+            })
+        for item in paired:
+            note = _NoteRecord(
+                note_id=f"note-{source_sha[:16]}-t{track.index}-n{item.ordinal}",
+                ordinal=item.ordinal,
+                track_index=track.index,
+                channel=item.channel,
+                pitch=item.pitch,
+                velocity=item.velocity,
+                onset_tick=int(item.start),
+                on_event_index=item.on_event_index,
+                off_event_index=item.off_event_index,
+                end_tick=int(item.end),
+                pairing_ambiguous=item.pairing_ambiguous,
+            )
+            if note.end_tick <= note.onset_tick:
                 issues.append({
-                    "code": "unclosed_note",
+                    "code": "nonpositive_note_duration",
                     "note_id": note.note_id,
                     "track_index": track.index,
                     "onset_tick": note.onset_tick,
-                    "channel": note.channel,
-                    "pitch": note.pitch,
-                    "message": "音符没有关闭事件，无法安全编辑。",
+                    "end_tick": note.end_tick,
+                    "message": "音符时长不为正，无法安全编辑。",
                 })
-                track.notes.append(note)
+            track.notes.append(note)
+        for item in unclosed:
+            note = _NoteRecord(
+                note_id=f"note-{source_sha[:16]}-t{track.index}-n{item.ordinal}",
+                ordinal=item.ordinal,
+                track_index=track.index,
+                channel=item.channel,
+                pitch=item.pitch,
+                velocity=item.velocity,
+                onset_tick=int(item.start),
+                on_event_index=item.on_event_index,
+                pairing_ambiguous=item.pairing_ambiguous,
+            )
+            issues.append({
+                "code": "unclosed_note",
+                "note_id": note.note_id,
+                "track_index": track.index,
+                "onset_tick": note.onset_tick,
+                "channel": note.channel,
+                "pitch": note.pitch,
+                "message": "音符没有关闭事件，无法安全编辑。",
+            })
+            track.notes.append(note)
         track.notes.sort(key=lambda note: (note.onset_tick, note.on_event_index))
         text_events = []
         for event in track.events:

@@ -60,20 +60,25 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert styled_data['tracks'][0]['mainGroup']['notes']==baseline['tracks'][0]['mainGroup']['notes']
     assert all(file_hash(job/'exports'/('voices.'+fmt))==digest for fmt,digest in base_hashes.items())
     assert outputs_intact(job,styled)
-    # Every algorithm dependency must invalidate candidate reuse even when the
-    # verified baseline bytes and user settings remain unchanged.
+    # Explicit version bumps must invalidate candidate reuse even when the
+    # verified baseline bytes and user settings remain unchanged; .py source
+    # file hashes must no longer poison the candidate key.
     from vwa.formats import project_exports
+    from vwa.tuning import style_pitch, style_presets, tuning_plan_core, vocal_expression
     style_path,style_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
     detailed_path,detailed_signature=project_exports._style_target(job,{**styled,'style_detail':{'onset':.625}},
                                                                    {'sha256':base_hashes['svp']})
     assert detailed_path!=style_path and detailed_signature!=style_signature,'Phase controls must invalidate candidate cache'
-    for dependency in ('style_presets.py','style_pitch.py','tuning_expression_helpers.py','vocal_expression.py'):
-        def updated_hash(path):
-            value=file_hash(path)
-            return value+'-updated' if Path(path).name==dependency else value
-        with patch('vwa.formats.project_exports.file_hash',side_effect=updated_hash):
+    for module, attr in (
+        (project_exports, 'STYLE_CANDIDATE_CACHE_VERSION'),
+        (style_presets, 'VERSION'),
+        (style_pitch, 'VERSION'),
+        (tuning_plan_core, 'VERSION'),
+        (vocal_expression, 'ALGORITHM_VERSION'),
+    ):
+        with patch.object(module, attr, getattr(module, attr) + 1):
             updated_path,updated_signature=project_exports._style_target(job,styled,{'sha256':base_hashes['svp']})
-            assert updated_signature!=style_signature and updated_path!=style_path,dependency
+            assert updated_signature!=style_signature and updated_path!=style_path,f'{module.__name__}.{attr}'
     style_bytes=candidate.read_bytes()
     with patch('vwa.tuning.style_presets.apply_style',side_effect=AssertionError('Cached style was compounded')):
         export_job(job,styled)
@@ -524,5 +529,30 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='prepared-reference-',
             if isinstance(ch_row, dict):
                 assert 'points' not in ch_row
     assert (job / 'exports/receipts.json').stat().st_size < 256 * 1024
+
+    # Wave 2: Target-aware SVP export — sv1_compat (v135 default) vs sv2_native (v182 pitchControls)
+    sv1_doc = project_data(job / 'exports/voices.svp')
+    assert sv1_doc['version'] == 135
+    assert sv1_doc['tracks'][0]['mainGroup']['parameters']['pitchDelta']['points']
+    assert not sv1_doc['tracks'][0]['mainGroup'].get('pitchControls')
+    sv2_request = {**request, 'project_formats': ['svp', 'ustx'], 'svp_version': 'sv2_native', 'include_instrumental': False}
+    assert not outputs_intact(job, sv2_request)
+    sv2_result = export_job(job, sv2_request)
+    assert outputs_intact(job, sv2_request)
+    sv2_doc = project_data(job / 'exports/voices.svp')
+    assert sv2_doc['version'] == 182
+    assert sv2_doc['tracks'][0]['mainGroup'].get('pitchControls'), 'SV2 native export missing pitchControls'
+    # Full reference channels (loudness/tension/breathiness/voicing) still apply cleanly alongside pitchControls!
+    sv2_params = sv2_doc['tracks'][0]['mainGroup']['parameters']
+    assert all(sv2_params.get(ch, {}).get('points') for ch in ('loudness', 'tension', 'breathiness', 'voicing'))
+    # Rebuilding pitch on SV2 native SVP preserves pitchControls instead of overwriting pitchDelta
+    sv2_source = read_source(job / 'exports/voices.svp')
+    sv2_handoff = tuning_workflow.prepared_reference_handoff(job, job / 'exports/voices.svp', [0])
+    sv2_rebuilt = tuning_workflow.reference_snapshot(
+        sv2_source,
+        {**options, 'reference_sources': list(sv2_handoff['sources'].values()), 'stabilize_pitch_intonation': False},
+        sv2_handoff,
+    )
+    assert sv2_rebuilt.data['tracks'][0]['mainGroup'].get('pitchControls')
 
 print('PASS: native formats, audio, parameter retention, clean scores, prepared reference and tuning cache reuse')

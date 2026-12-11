@@ -17,17 +17,18 @@ def read_workspace(root):
     return read_object(Path(root) / 'cache/workspace.json')
 
 
-def read_config(root):
+def read_config(root, raw=None):
     root = Path(root)
-    config = read_object(root / 'config.json')
+    config = dict(raw) if raw is not None else read_object(root / 'config.json')
     if config.get('schema_version') != 4:
-        appearance = read_workspace(root).get('appearance')
+        workspace = read_workspace(root)
+        appearance = workspace.get('appearance')
         if not isinstance(appearance, dict):
             appearance = read_object(root / 'cache/appearance.json')
         for key in ('ui_language', 'material', 'ui_scale', 'reduce_motion', 'render_backend'):
             if isinstance(appearance, dict) and key in appearance:
                 config.setdefault(key, appearance[key])
-        config.setdefault('output_directory', read_workspace(root).get('output_directory', ''))
+        config.setdefault('output_directory', workspace.get('output_directory', ''))
     return config
 
 

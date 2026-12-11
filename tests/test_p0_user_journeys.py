@@ -173,7 +173,8 @@ class P0UserJourneyTests(unittest.TestCase):
                 })
                 [art2] = task_contract.register(job2, [{'role': 'editor_project', 'path': svp2_path}], 'exports')
 
-                with patch.object(task_store, 'job_directories', return_value=[job1, job2]):
+                with (patch.object(task_store, 'job_directories', return_value=[job1, job2]),
+                      patch.object(task_store, 'is_registered_job', side_effect=lambda path: Path(path) in (job1, job2))):
                     engine, window, bridge, _modes = create_workspace(
                         app, root=ROOT, viewport=(1440, 900), scale=100
                     )

@@ -12,6 +12,17 @@ Item {
     required property QtObject theme
     required property QtObject controller
 
+    property bool pageActive: true
+    readonly property bool drawingActive: pageActive && visible
+    onDrawingActiveChanged: {
+        if (drawingActive) {
+            if (gridCanvas && gridCanvas.dirty) schedulePaint(gridCanvas)
+        } else {
+            dragPublish.stop()
+            flushDrag()
+        }
+    }
+
     property string trackId: ""
     property var bands: []
     property var eqCurve: []
@@ -38,19 +49,22 @@ Item {
     readonly property var gridTheme: [theme.line, theme.selectedLine, theme.muted, theme.scale]
     readonly property color responseInk: theme.accent
     onGridThemeChanged: schedulePaint(gridCanvas)
-    onBeforeInkChanged: schedulePaint(spectrumCanvas)
-    onAfterInkChanged: schedulePaint(spectrumCanvas)
 
     readonly property real expectedMaxHz: Math.max(30, safeNumber(maxHz, 20000))
     readonly property int availableBands: Math.min(4, bands ? bands.length : 0)
     readonly property bool hasSpectrum: !!(spectrum && spectrum.freqs && spectrum.before && spectrum.freqs.length > 0 && spectrum.before.length > 0)
     readonly property string spectrumSource: spectrum && spectrum.source ? String(spectrum.source) : ""
     readonly property string currentType: activeBand >= 0 ? String(bandValue(activeBand, "type", "bell")) : "bell"
+    readonly property bool currentTypeLocked: currentType === "highpass"
+    readonly property var cachedTypeOptions: [
+        { label: root.vwaTr("高通"), value: "highpass" },
+        { label: root.vwaTr("低架"), value: "lowshelf" },
+        { label: root.vwaTr("峰值"), value: "bell" },
+        { label: root.vwaTr("高架"), value: "highshelf" }
+    ]
 
-    onSpectrumChanged: schedulePaint(spectrumCanvas)
     onMaxHzChanged: {
         schedulePaint(gridCanvas)
-        schedulePaint(spectrumCanvas)
     }
 
     Timer {
@@ -209,7 +223,9 @@ Item {
     }
 
     function schedulePaint(canvas) {
-        if (canvas && canvas.visible && canvas.available)
+        if (!canvas) return
+        canvas.dirty = !drawingActive || !canvas.visible || !canvas.available
+        if (!canvas.dirty)
             canvas.requestPaint()
     }
 
@@ -366,14 +382,16 @@ Item {
 
             Canvas {
                 id: gridCanvas
+                property bool dirty: true
                 anchors.fill: parent
                 renderTarget: Canvas.Image
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onAvailableChanged: if (available && visible) requestPaint()
+                onWidthChanged: root.schedulePaint(gridCanvas)
+                onHeightChanged: root.schedulePaint(gridCanvas)
+                onVisibleChanged: if (visible) root.schedulePaint(gridCanvas)
+                onAvailableChanged: if (available && visible) root.schedulePaint(gridCanvas)
 
                 onPaint: {
+                    if (!root.drawingActive) { dirty = true; return }
                     const ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
                     ctx.globalAlpha = 1;
@@ -442,27 +460,21 @@ Item {
                 }
             }
 
-            Canvas {
-                id: spectrumCanvas
+            MixdownSpectrumItem {
+                id: spectrumGraph
                 objectName: "mixdownEqSpectrum"
                 x: chartFrame.plotBounds.left
                 y: chartFrame.plotBounds.top
                 width: chartFrame.plotBounds.width
                 height: chartFrame.plotBounds.height
-                renderTarget: Canvas.Image
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onAvailableChanged: if (available && visible) requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    if (!root.hasSpectrum)
-                        return
-                    const freqs = root.spectrum.freqs;
-                    root.drawSpectrum(ctx, root.spectrum.after, freqs, width, height, root.afterInk, false);
-                    root.drawSpectrum(ctx, root.spectrum.before, freqs, width, height, root.beforeInk, true);
-                }
+                spectrum: root.drawingActive ? root.spectrum : ({})
+                minFreq: 20
+                maxFreq: root.expectedMaxHz
+                floorDb: root.spectrumFloor
+                beforeInk: root.beforeInk
+                afterInk: root.afterInk
+                fillAlpha: .12
+                lineWidth: 1.85 * root.theme.scale
             }
 
             EqResponseItem {
@@ -708,7 +720,7 @@ Item {
                 id: detailGrid
                 anchors.fill: parent
                 anchors.margins: Math.round(9 * root.theme.scale)
-                columns: root.width >= Math.round(680 * root.theme.scale) ? 7 : 3
+                columns: root.width >= Math.round(680 * root.theme.scale) ? 6 : 3
                 columnSpacing: Math.round(7 * root.theme.scale)
                 rowSpacing: Math.round(7 * root.theme.scale)
 
@@ -722,16 +734,20 @@ Item {
 
                 UiComboBox {
                     id: typeCombo
+                    objectName: "mixdownEqType"
                     Layout.fillWidth: true
                     Layout.minimumWidth: Math.round(96 * root.theme.scale)
                     theme: root.theme
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段类型")
-                    model: root.typeOptions()
+                    model: root.cachedTypeOptions
                     currentIndex: root.typeIndex(root.currentType)
-                    onActivated: {
-                        if (root.activeBand >= 0 && currentValue)
+                    onActivated: function(index) {
+                        const opt = root.cachedTypeOptions[index];
+                        const val = opt ? opt.value : currentValue;
+                        if (root.activeBand >= 0 && val) {
                             root.ensureEqEnabled();
-                        root.setBand(root.activeBand, "type", currentValue);
+                            root.setBand(root.activeBand, "type", val);
+                        }
                     }
                 }
 
@@ -759,6 +775,8 @@ Item {
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段增益")
                     unit: "dB"
                     scopeKey: root.activeBand
+                    enabled: root.activeBand >= 0 && !root.currentTypeLocked
+                    opacity: enabled ? 1.0 : 0.45
                     currentValue: root.safeNumber(root.bandValue(root.activeBand, "gain_db", 0), 0)
                     minimum: -18
                     maximum: 18
@@ -775,6 +793,8 @@ Item {
                     fieldLabel: root.activeBandName + " · " + root.vwaTr("频段 Q")
                     unit: "Q"
                     scopeKey: root.activeBand
+                    enabled: root.activeBand >= 0 && !root.currentTypeLocked
+                    opacity: enabled ? 1.0 : 0.45
                     currentValue: root.qValue(root.activeBand)
                     minimum: 0.1
                     maximum: 24
@@ -803,53 +823,4 @@ Item {
         }
     }
 
-    function drawSpectrum(ctx, values, freqs, width, height, ink, isBefore) {
-        if (!values || !freqs)
-            return;
-        const count = Math.min(values.length, freqs.length);
-        const maxHz = root.expectedMaxHz;
-        const pxPerLog = width / Math.log(maxHz / 20);
-        const floor = root.spectrumFloor;
-        let firstX = NaN;
-        let lastX = NaN;
-        let hasLevel = false;
-        ctx.beginPath();
-        for (let index = 0; index < count; ++index) {
-            const hz = Number(freqs[index]);
-            const level = Number(values[index]);
-            if (!isFinite(level) || !isFinite(hz) || hz < 20 || hz > maxHz)
-                continue;
-            const x = Math.log(hz / 20) * pxPerLog;
-            const y = root.clamp(level / floor, 0, 1) * height;
-            if (!isFinite(firstX)) {
-                firstX = x;
-                ctx.moveTo(x, y);
-            } else {
-                ctx.lineTo(x, y);
-            }
-            lastX = x;
-            hasLevel = hasLevel || level > floor;
-        }
-        if (!hasLevel || !isFinite(firstX) || !(lastX > firstX))
-            return;
-
-        const scale = root.theme.scale;
-        ctx.strokeStyle = ink;
-        ctx.globalAlpha = isBefore ? 0.86 : 0.93;
-        ctx.lineWidth = Math.max(1, (isBefore ? 1.2 : 1.85) * scale);
-        ctx.lineJoin = "round";
-        ctx.setLineDash(isBefore ? [3.5 * scale, 3 * scale] : []);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        if (!isBefore) {
-            ctx.lineTo(lastX, height);
-            ctx.lineTo(firstX, height);
-            ctx.closePath();
-            ctx.globalAlpha = 0.12;
-            ctx.fillStyle = ink;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-        }
-    }
 }

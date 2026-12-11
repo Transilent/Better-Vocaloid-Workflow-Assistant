@@ -13,12 +13,12 @@ from pathlib import Path, PurePosixPath
 import stat
 
 from vwa.app.common import native_path
+from vwa.app.vwa_paths import is_link_reparse
 
 
 _CHUNK_SIZE = 1024 * 1024
 MANIFEST_MAX_BYTES = 64 * 1024
 RECEIPT_MAX_BYTES = 256 * 1024
-_REPARSE_ATTRIBUTE = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
 _HEX = frozenset('0123456789abcdef')
 
 
@@ -51,8 +51,7 @@ def _expected_bytes(value):
 
 
 def _is_reparse(info):
-    return bool(stat.S_ISLNK(info.st_mode)
-                or getattr(info, 'st_file_attributes', 0) & _REPARSE_ATTRIBUTE)
+    return is_link_reparse(info)
 
 
 def _identity(info):

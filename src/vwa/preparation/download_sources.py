@@ -13,7 +13,10 @@ import urllib.error
 import urllib.request
 
 from vwa.app.common import ROOT, direct_urlopen
-from vwa.app.vwa_net import _PUBLIC_HOST, _safe_parts, public_mirror_url
+from vwa.app.vwa_net import (
+    _PUBLIC_HOST, _ROUTE_TIERS, _safe_parts, mirror_records as mirror_records,
+    mirrored_asset, public_mirror_url,
+)
 
 
 # Public routing IDs also consumed by the frozen update/bootstrap tools.
@@ -23,7 +26,7 @@ SOURCE_OPTIONS = (
     ('优先加速源', 'mirror'),
     ('GitProxy 加速', 'gitproxy'),
     ('GH-Proxy 加速', 'gh-proxy'),
-    ('ghfast.top 加速', 'ghfast'),
+    ('魔搭 ModelScope（国内优先）', 'modelscope'),
     ('HF-Mirror 镜像', 'hf-mirror'),
     ('TUNA PyPI 加速', 'pypi-tuna'),
     ('阿里云 PyPI 加速', 'pypi-aliyun'),
@@ -31,7 +34,7 @@ SOURCE_OPTIONS = (
 )
 SOURCES = tuple(source for _, source in SOURCE_OPTIONS)
 LEGACY_SOURCES = ('auto', 'direct', 'mirror')
-GITHUB_SOURCE_IDS = ('gitproxy', 'gh-proxy', 'ghfast')
+GITHUB_SOURCE_IDS = ('gitproxy', 'gh-proxy')
 HF_SOURCE_ID = 'hf-mirror'
 PYPI_SOURCE_IDS = ('pypi-tuna', 'pypi-aliyun')
 PYTORCH_SOURCE_ID = 'pytorch-sjtu'
@@ -61,7 +64,7 @@ _COMPONENT_STATIONS = (
     (SOURCE_LABELS['pypi-aliyun'], 'pypi-aliyun'),
     (SOURCE_LABELS[PYTORCH_SOURCE_ID], PYTORCH_SOURCE_ID),
 )
-COMPONENT_SOURCES = (*SOURCES, 'modelscope', 'r2', 'github-release', 'pypi-ustc')
+COMPONENT_SOURCES = (*SOURCES, 'r2', 'github-release', 'pypi-ustc')
 
 # Alternate distribution is keyed by the original URL AND its fixed identity.
 # Keep install manifests byte-identical: existing receipts bind their hashes.
@@ -88,9 +91,8 @@ _ROFORMER_ALTERNATES = {
 _GITHUB_PREFIXES = {
     'gitproxy': 'https://api.gitproxy.dev/',
     'gh-proxy': 'https://gh-proxy.com/',
-    'ghfast': 'https://ghfast.top/',
 }
-_GITHUB_ACCELERATOR_ORDER = ('gitproxy', 'gh-proxy', 'ghfast')
+_GITHUB_ACCELERATOR_ORDER = ('gitproxy', 'gh-proxy')
 _ALIASES = {
     'automatic': 'auto',
     'official': 'direct',
@@ -101,8 +103,11 @@ _ALIASES = {
     'ghproxy': 'gh-proxy',
     'gh_proxy': 'gh-proxy',
     'gh-proxy.com': 'gh-proxy',
-    'ghfast.top': 'ghfast',
-    'gh_fast': 'ghfast',
+    'ghfast': 'mirror',
+    'ghfast.top': 'mirror',
+    'gh_fast': 'mirror',
+    'modelscope.cn': 'modelscope',
+    'www.modelscope.cn': 'modelscope',
     'hfmirror': 'hf-mirror',
     'hf_mirror': 'hf-mirror',
     'hf-mirror.com': 'hf-mirror',
@@ -130,7 +135,7 @@ def source_options():
 
 def update_source_options():
     """Only strategies and GitHub stations can change a program update route."""
-    return tuple(row for row in SOURCE_OPTIONS if row[1] in (*LEGACY_SOURCES, *GITHUB_SOURCE_IDS))
+    return tuple(row for row in SOURCE_OPTIONS if row[1] in (*LEGACY_SOURCES, *GITHUB_SOURCE_IDS, 'modelscope'))
 
 
 def normalize_source(source='auto'):
@@ -297,53 +302,6 @@ def _unique(values):
     return list(dict.fromkeys(value for value in values if value))
 
 
-_ROUTE_TIERS = {'modelscope': 0, 'r2': 1, 'github-release': 2}
-_MIRROR_ID = re.compile(r'[a-z][a-z0-9-]{0,31}')
-
-
-def mirror_records(rows, *, base=False):
-    key = 'base_url' if base else 'url'
-    if not isinstance(rows, list) or len(rows) > 16:
-        raise ValueError('Invalid mirror list')
-    result = []
-    for row in rows:
-        if (not isinstance(row, dict) or row.keys() - {'id', key, 'region', 'priority'}
-                or not _MIRROR_ID.fullmatch(str(row.get('id', '')))):
-            raise ValueError('Invalid mirror record')
-        priority, region = row.get('priority', 100), row.get('region', 'global')
-        if type(priority) is not int or not 0 <= priority <= 1000 or not re.fullmatch(r'[a-zA-Z0-9-]{1,16}', str(region)):
-            raise ValueError('Invalid mirror priority or region')
-        url = public_mirror_url(row.get(key), base=base)
-        host = urlsplit(url).hostname
-        if ((row['id'] == 'modelscope' and not (host == 'modelscope.cn' or host.endswith('.modelscope.cn')))
-                or (row['id'] == 'github-release' and host != 'github.com')):
-            raise ValueError('Mirror provider does not match its public host')
-        result.append({**row, key: url, 'priority': priority, 'region': region})
-    return result
-
-
-def mirrored_asset(item, mirror_bases=None):
-    """Resolve catalog bases against one asset while retaining its only size/SHA pin."""
-    if 'mirrors' not in item and 'mirror_bases' not in item and mirror_bases is None:
-        return item
-    names = item.get('name', '')
-    if (not isinstance(names, str) or not names or names in ('.', '..')
-            or any(c in names for c in '/\\:') or any(ord(c) < 32 for c in names)
-            or type(item.get('bytes')) is not int or item['bytes'] <= 0
-            or not re.fullmatch(r'[0-9a-fA-F]{64}', str(item.get('sha256', '')))):
-        raise ValueError('Mirrored asset requires a filename, byte count and SHA-256')
-    explicit = mirror_records(item.get('mirrors', []))
-    bases = mirror_records(item.get('mirror_bases', []), base=True)
-    if mirror_bases is not None:
-        bases += mirror_records(mirror_bases, base=True)
-    concrete = [{**{k: v for k, v in row.items() if k != 'base_url'},
-                 'url': row['base_url'] + '/' + quote(names, safe='')} for row in bases]
-    ordered = sorted(explicit + concrete, key=lambda row: (_ROUTE_TIERS.get(row['id'], 3), row['priority']))
-    unique = {row['url']: row for row in reversed(ordered)}
-    return {**{k: v for k, v in item.items() if k != 'mirror_bases'},
-            'mirrors': list(reversed(unique.values()))}
-
-
 def _manifest_routes(item, source):
     item = mirrored_asset(item)
     official = _public_download(item['url'])
@@ -356,16 +314,25 @@ def _manifest_routes(item, source):
         other = [row['url'] for row in records if row['id'] not in _ROUTE_TIERS]
         return _unique([*native, url, *other, *download_urls(url, 'auto')])
     preferred = [row['url'] for row in records if row['id'] == source]
-    fallback = download_urls(url, source if source in SOURCES else 'mirror') if source in (*SOURCES, 'modelscope') else [url]
+    if source == 'modelscope':
+        return _unique([*preferred, *(row['url'] for row in records), *download_urls(url, 'mirror')])
+    fallback = download_urls(url, source) if source in SOURCES else [url]
+    if not preferred and source in (*_COMPONENT_PYPI_IDS, PYTORCH_SOURCE_ID):
+        native = [row['url'] for row in records if row['id'] in _ROUTE_TIERS]
+        other = [row['url'] for row in records if row['id'] not in _ROUTE_TIERS]
+        return _unique([*native, *fallback, *other])
     return _unique([*preferred, *fallback])
 
 
 def ranked_download_urls(url, source='auto', *, allow_probe=False, root=None, probe_fn=None):
-    """Return download_urls() re-ranked by Happy Eyeballs 24h mirror health cache."""
+    """Return download_urls() re-ranked by mirror health cache."""
     if isinstance(url, dict):
         candidates = component_download_urls(url, source)
         if normalize_component_source(source) not in ('auto', 'mirror'):
             return candidates
+        if 'mirrors' not in url and 'mirror_bases' not in url and not _component_alternate(url):
+            if candidates == download_urls(url['url'], source):
+                return ranked_download_urls(url['url'], source, allow_probe=allow_probe, root=root, probe_fn=probe_fn)
         from vwa.app import mirror_probe
         return mirror_probe.demoted_last(candidates, **({'root': root} if root is not None else {}))
     candidates = download_urls(url, source)
@@ -402,23 +369,21 @@ def download_urls(url, source='auto'):
             return _unique([_accelerated_url(clean, 'gitproxy'), clean])
         if source == 'gh-proxy':
             return _unique([_accelerated_url(clean, 'gh-proxy'), clean])
-        if source == 'ghfast':
-            return _unique([_accelerated_url(clean, 'ghfast'), clean])
         if source in ('hf-mirror', 'pypi-tuna', 'pypi-aliyun', PYTORCH_SOURCE_ID):
             return [clean]
         mirrors = [_accelerated_url(clean, station) for station in _GITHUB_ACCELERATOR_ORDER]
-        if source == 'mirror':
-            return _unique([mirrors[0], mirrors[1], clean, mirrors[2]])
+        if source in ('mirror', 'modelscope'):
+            return _unique([*mirrors, clean])
         return _unique([clean, *mirrors])
     if kind == 'hf-resolve':
         mirror = _accelerated_url(clean, HF_SOURCE_ID)
-        if source in ('gitproxy', 'gh-proxy', 'ghfast', 'pypi-tuna', 'pypi-aliyun', PYTORCH_SOURCE_ID):
+        if source in ('gitproxy', 'gh-proxy', 'pypi-tuna', 'pypi-aliyun', PYTORCH_SOURCE_ID):
             return [clean]
         if source in ('mirror', 'hf-mirror'):
             return _unique([mirror, clean])
         return _unique([clean, mirror])
     if kind == 'pypi-wheel':
-        if source in ('gitproxy', 'gh-proxy', 'ghfast', 'hf-mirror', PYTORCH_SOURCE_ID):
+        if source in ('gitproxy', 'gh-proxy', 'hf-mirror', PYTORCH_SOURCE_ID):
             return [clean]
         if source in PYPI_SOURCE_IDS:
             return _unique([_accelerated_url(clean, source), clean])
@@ -427,7 +392,7 @@ def download_urls(url, source='auto'):
             return _unique([*mirrors, clean])
         return _unique([clean, *mirrors])
     if kind == 'pytorch-wheel':
-        if source in ('gitproxy', 'gh-proxy', 'ghfast', 'hf-mirror', 'pypi-tuna', 'pypi-aliyun'):
+        if source in ('gitproxy', 'gh-proxy', 'hf-mirror', 'pypi-tuna', 'pypi-aliyun'):
             return [clean]
         mirror = _accelerated_url(clean, PYTORCH_SOURCE_ID)
         if source in ('mirror', PYTORCH_SOURCE_ID):
@@ -464,12 +429,20 @@ def _component_mirror_catalog(path, mtime):
 
 def pinned_component_item(item, *, root=None):
     """Decorate every component downloader with verified alternate routes."""
-    path = Path(ROOT if root is None else root) / 'components/runtime-features.json'
-    try:
-        catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
-        mirrors = catalog.get((item.get('bytes'), item.get('sha256')), [])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        mirrors = []
+    base = Path(ROOT if root is None else root)
+    mirrors = []
+    seen_urls = set()
+    for rel in ('components/runtime-features.json', 'components/catalog.json'):
+        path = base / rel
+        try:
+            catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
+            for row in catalog.get((item.get('bytes'), item.get('sha256')), []):
+                key = (row['id'], row['url'])
+                if key not in seen_urls:
+                    seen_urls.add(key)
+                    mirrors.append(row)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
     raw = item.get('url')
     if not mirrors or (raw and _public_download(raw) is None and item.get('mirrors') is None):
         return item
@@ -513,26 +486,33 @@ def component_download_urls(item, source='auto'):
     """Route only verified component files; resolve unrelated files by their own source."""
     source = normalize_component_source(source)
     item = pinned_component_item(item)
+    alternate = _component_alternate(item)
+    if alternate:
+        url = item['url']
+        if source == 'direct':
+            return [url]
+        github, alt_modelscope = alternate
+        ms_mirrors = [row['url'] for row in item.get('mirrors', []) if row.get('id') == 'modelscope']
+        modelscope_urls = _unique([*ms_mirrors, alt_modelscope])
+        # The pinned weights/YAML come from ModelScope (when mirrored) and the
+        # GitHub release backup, with a verified relay as fallback.
+        gh_relay = _accelerated_url(github, 'gh-proxy')
+        if source == 'github-release':
+            mirrors = [github, gh_relay, *modelscope_urls]
+        else:
+            mirrors = [*modelscope_urls, github, gh_relay]
+        if source in ('modelscope', 'github-release'):
+            # A user who chose these routes can be on a network where Hugging
+            # Face is unreachable. Do not send these requests back there.
+            return _unique(mirrors)
+        if source == 'auto' and modelscope_urls:
+            return _unique([*modelscope_urls, url, github, gh_relay])
+        return _unique([url, *mirrors] if source == 'auto' else [*mirrors, url])
     if 'mirrors' in item or 'mirror_bases' in item:
         return _manifest_routes(item, source)
     url = item['url']
     if source == 'direct':
         return [url]
-    alternate = _component_alternate(item)
-    if alternate:
-        github, modelscope = alternate
-        # The mirror hosts weights only. The pinned YAML comes from the same
-        # GitHub release as the backup weight, with a verified relay as fallback.
-        gh_relay = _accelerated_url(github, 'gh-proxy')
-        if source == 'github-release':
-            mirrors = [github, gh_relay, modelscope]
-        else:
-            mirrors = [modelscope, github, gh_relay]
-        if source in ('modelscope', 'github-release'):
-            # A user who chose these routes can be on a network where Hugging
-            # Face is unreachable. Do not send these requests back there.
-            return _unique(mirrors)
-        return _unique([url, *mirrors] if source == 'auto' else [*mirrors, url])
     stations = component_stations(item)
     if not stations:
         # Updates reuse the pinned-file downloader, but their GitHub provider
@@ -560,7 +540,6 @@ def source_name(url):
     return {
         'api.gitproxy.dev': 'GitProxy',
         'gh-proxy.com': 'GH-Proxy',
-        'ghfast.top': 'ghfast.top',
         'hf-mirror.com': 'HF-Mirror',
         'mirrors.tuna.tsinghua.edu.cn': 'TUNA PyPI',
         'pypi.tuna.tsinghua.edu.cn': 'TUNA PyPI',
@@ -577,13 +556,21 @@ def source_name(url):
     }.get(host, '官方源')
 
 
-def read_small(url, source='auto', limit=2 * 1024**2, opener=direct_urlopen, *, timeout=12, check=None):
+def read_small(url, source='auto', limit=2 * 1024**2, opener=direct_urlopen, *, timeout=12, check=None, mirror_bases=None):
     """Read bounded public metadata, trying approved routes without secrets."""
     if not isinstance(limit, int) or limit <= 0:
         raise ValueError('读取大小限制无效。')
     last_error = None
     oversized = False
-    for candidate in download_urls(url, source):
+    source = normalize_source(source)
+    candidates = ranked_download_urls(url, source)
+    if mirror_bases is not None and source != 'direct':
+        name = urlsplit(url).path.rsplit('/', 1)[-1]
+        bases = sorted(mirror_records(mirror_bases, base=True, immutable=True),
+                       key=lambda row: (_ROUTE_TIERS.get(row['id'], 3), row['priority']))
+        mirrors = [public_mirror_url(row['base_url'] + '/' + name) for row in bases]
+        candidates = _unique([*mirrors, *candidates])
+    for candidate in candidates:
         if check is not None and check():
             raise InterruptedError('已取消更新检查。')
         request = urllib.request.Request(candidate, headers={
@@ -592,11 +579,8 @@ def read_small(url, source='auto', limit=2 * 1024**2, opener=direct_urlopen, *, 
             'Accept-Encoding': 'identity',
         })
         try:
-            open_call = (
-                (lambda req, timeout: direct_urlopen(req, timeout=timeout, allow_system_proxy=True))
-                if opener is direct_urlopen and normalize_source(source) != 'direct' else opener
-            )
-            with open_call(request, timeout=timeout) as response:
+            options = {'allow_system_proxy': True, 'public_download': True} if opener is direct_urlopen else {}
+            with opener(request, timeout=timeout, **options) as response:
                 declared = response.headers.get('Content-Length')
                 if declared:
                     try:

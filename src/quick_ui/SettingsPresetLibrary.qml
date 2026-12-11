@@ -57,7 +57,7 @@ UiDialog {
             clip: true
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: UiScrollBar { theme: library.theme }
             model: (library.view.entries || []).filter(row =>
                 (!library.types[library.filterIndex] || row.type === library.types[library.filterIndex])
                 && (!library.onlyFavorites || row.favorite))
@@ -128,26 +128,27 @@ UiDialog {
                 theme: library.theme
                 text: library.t("导入预设文件…")
                 enabled: !library.view.busy
-                onClicked: importPicker.open()
+                onClicked: importPicker.openDeferred()
             }
             UiButton { theme: library.theme; primary: true; text: library.t("完成"); onClicked: library.close() }
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: importPicker
         title: library.t("选择预设文件")
         nameFilters: [library.t("预设文件") + " (*.vwapreset *.vwastyle *.json)"]
-        onAccepted: {
-            if (library.controller.previewPresetImport(selectedFile)) importPrompt.open()
+        onChosen: f => {
+            if (library.controller.previewPresetImport(f)) importPrompt.open()
         }
     }
-    FileDialog {
+    VwaFileDialog {
         id: exportPicker
         title: library.t("保存预设文件")
         fileMode: FileDialog.SaveFile
         defaultSuffix: library.target.type === "style_recipe" ? "vwastyle" : "vwapreset"
-        onAccepted: { const id = library.target.id, ver = library.target.version, f = selectedFile; Qt.callLater(() => library.controller.exportPreset(id, ver, f)) }
+        captureContext: () => ({id: library.target.id, version: library.target.version})
+        onChosen: f => library.controller.exportPreset(chosenContext.id, chosenContext.version, f)
     }
     UiDialog {
         id: importPrompt

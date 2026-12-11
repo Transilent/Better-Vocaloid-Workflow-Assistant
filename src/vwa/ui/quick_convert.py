@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices
 
 from vwa.formats import project_convert_service as _svc
 from vwa.formats.project_convert_compat import strip_extended_prefix
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
 def _local_path(value) -> str:
@@ -473,8 +473,8 @@ class QuickConvert(QObject):
             bridge.pushToast(f'已关联到当前歌曲：{resolved.name}', 'success')
         return True
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
         if self._closed:
             return
         self._closed = True
-        self.worker.close()
+        self.worker.close(timeout=max(0.0, float(timeout)))

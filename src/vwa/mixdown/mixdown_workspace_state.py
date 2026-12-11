@@ -185,30 +185,21 @@ def _digest(value: Any) -> str:
 
 @lru_cache(maxsize=16)
 def _eq_display_grid(rate, count):
-    import numpy as np
-
-    frequency = np.asarray(logarithmic_frequencies(count, sample_rate=rate))
-    z = np.exp(-2j * np.pi / rate * frequency)
+    frequencies = tuple(logarithmic_frequencies(count, sample_rate=rate))
     x = tuple(round(index / (count - 1), 7) for index in range(count))
-    return x, z, z * z
+    return x, frequencies
 
 
 def eq_curve(bands: Sequence[Mapping[str, Any]], sample_rate: Any = DEFAULT_SAMPLE_RATE,
              points: int = EQ_CURVE_POINTS) -> list[dict[str, float]]:
     """Project the shared RBJ response into QML normalized curve points."""
-    import numpy as np
+    from vwa.mixdown.mixdown_nodes import frequency_response_db
 
     count = max(32, int(points))
     rate = valid_sample_rate(sample_rate)
-    x, z, z2 = _eq_display_grid(rate, count)
-    total = np.zeros(count)
-    for index, raw in enumerate(bands):
-        band = normalize_band(raw, index, sample_rate=rate)
-        if band['enabled']:
-            b0, b1, b2, a0, a1, a2 = biquad_coefficients(band, rate)
-            magnitude = np.abs(b0 + b1 * z + b2 * z2) / np.maximum(np.abs(a0 + a1 * z + a2 * z2), 1e-15)
-            total += 20 * np.log10(np.maximum(magnitude, 1e-15))
-    return [{'x': unit, 'y': gain} for unit, gain in zip(x, total.round(5).tolist(), strict=True)]
+    x, frequencies = _eq_display_grid(rate, count)
+    gains = frequency_response_db(bands, frequencies, sample_rate=rate, enabled_only=True)
+    return [{'x': unit, 'y': round(gain, 5)} for unit, gain in zip(x, gains, strict=True)]
 
 
 def _finite_or_none(value: Any) -> float | None:

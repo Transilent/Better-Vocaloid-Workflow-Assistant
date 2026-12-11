@@ -31,7 +31,7 @@ def rejected(action, message):
     raise AssertionError(message)
 
 
-with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as temp:
+with tempfile.TemporaryDirectory(dir=APP, prefix='task-contract-', ignore_cleanup_errors=True) as temp:
     root = Path(temp)
     wave = (.1*np.sin(np.arange(44100)*2*np.pi*440/44100)).astype('float32')
     source = root/'source.wav'; sf.write(source, wave, 44100)
@@ -199,7 +199,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work', prefix='task-contract-') as tem
     ledger['entries'][key]['location']['path']='../source.wav'
     common.atomic_json(clean/'artifacts.json',ledger)
     rejected(lambda:contract.inspect(clean),'Traversal accepted')
-    rejected(lambda:contract.protected_references([clean]),'Cleanup guessed through a broken manifest')
+    assert (clean, clean, 'unreadable_task') in contract.protected_references([clean])
     common.atomic_json(clean/'artifacts.json',json.loads(original_index))
     ledger=json.loads(original_index);ledger['schema']=999;common.atomic_json(clean/'artifacts.json',ledger)
     rejected(lambda:contract.read(clean),'Unknown schema accepted')

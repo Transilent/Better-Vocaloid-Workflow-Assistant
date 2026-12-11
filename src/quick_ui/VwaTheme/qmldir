@@ -1,0 +1,2 @@
+module VwaTheme
+singleton VwaTheme 1.0 VwaTheme.qml

@@ -89,14 +89,14 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
     assert task_index.sync_entries(root, sample_entries) is True
     loaded, healthy = task_index.load_cached_entries(root)
     assert healthy is True
-    assert set(loaded.keys()) == set(sample_entries.keys())
-    assert loaded[str(root / "jobs/song-b")]["row"]["title"] == "Song B"
+    assert set(loaded) == {task_index.path_key(path) for path in sample_entries}
+    assert loaded[task_index.path_key(root / "jobs/song-b")]["row"]["title"] == "Song B"
 
     # Prune deleted task on next sync
     del sample_entries[str(root / "jobs/song-a")]
     assert task_index.sync_entries(root, sample_entries) is True
     loaded2, healthy2 = task_index.load_cached_entries(root)
-    assert healthy2 is True and list(loaded2.keys()) == [str(root / "jobs/song-b")]
+    assert healthy2 is True and list(loaded2) == [task_index.path_key(root / "jobs/song-b")]
 
     # Corrupt database auto-purges and recovers cleanly
     db_file = task_index.index_path(root)
@@ -234,8 +234,8 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m4-sbom-") as s
     sums_text = Path(out_paths["sha256sums"]).read_text(encoding="ascii")
     assert "VWA-Windows-x64.zip" in sums_text and "sbom.cdx.json" in sums_text
 
-# Installer, winget, signing docs & pytest conftest presence
-assert (APP / "packaging/installer/VWA.iss").is_file()
+# Velopack launcher, winget, signing docs & pytest conftest presence
+assert (APP / "packaging/velopack-launcher/VwaLauncher.csproj").is_file()
 assert (APP / "packaging/winget/Transilent.VWA.yaml").is_file()
 assert (APP / "docs/RELEASE_SIGNING.md").is_file()
 assert (APP / "tests/conftest.py").is_file()

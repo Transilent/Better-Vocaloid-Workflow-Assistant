@@ -39,6 +39,7 @@ class UiSliderQt6Tests(unittest.TestCase):
 
         app = QGuiApplication.instance() or QGuiApplication([])
         engine = QQmlApplicationEngine()
+        engine.addImportPath(str(SRC / "quick_ui"))
         qml_dir = (SRC / "quick_ui").as_posix()
         qml = f"""
         import QtQuick

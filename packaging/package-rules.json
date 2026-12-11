@@ -1,0 +1,124 @@
+{
+  "format": 1,
+  "description": "Declarative source-of-truth packaging rules for VWA. Run tools/sync_package_manifests.py --write after adding, removing, or renaming source files.",
+  "application_sources": {
+    "entry_files": [
+      "src/launch.py"
+    ],
+    "python_roots": [
+      "src/vwa"
+    ],
+    "qml_roots": [
+      "src/quick_ui"
+    ],
+    "qml_extensions": [
+      ".qml",
+      ".js",
+      ".qsb"
+    ],
+    "qml_exact_names": [
+      "qmldir"
+    ]
+  },
+  "portable_remaps": [
+    {
+      "file": "README.md",
+      "source": "docs/Portable.en.md"
+    },
+    {
+      "file": "README.zh-CN.md",
+      "source": "docs/Portable.zh-CN.md"
+    },
+    {
+      "file": "config.json",
+      "source": "packaging/config.example.json"
+    },
+    {
+      "file": "tools/Start-Diagnostics.bat",
+      "source": "tools/portable/Start-Diagnostics.bat"
+    },
+    {
+      "file": "version.json",
+      "source": "packaging/version.json"
+    },
+    {
+      "file": "Start-Quick.bat",
+      "source": "tools/portable/Start-Quick.bat"
+    }
+  ],
+  "portable_static_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_NOTICES.zh-CN.md",
+    "VWA.exe",
+    "assets/app.ico",
+    "assets/app.png",
+    "assets/i18n/dynamic-allowlist.json",
+    "assets/i18n/en/chorus.json",
+    "assets/i18n/en/common.json",
+    "assets/i18n/en/delivery.json",
+    "assets/i18n/en/mixdown.json",
+    "assets/i18n/en/preparation.json",
+    "assets/i18n/en/settings.json",
+    "assets/i18n/en/tuning.json",
+    "assets/i18n/en/updater.json",
+    "assets/i18n/ja/chorus.json",
+    "assets/i18n/ja/common.json",
+    "assets/i18n/ja/delivery.json",
+    "assets/i18n/ja/mixdown.json",
+    "assets/i18n/ja/preparation.json",
+    "assets/i18n/ja/settings.json",
+    "assets/i18n/ja/tuning.json",
+    "assets/i18n/ja/updater.json",
+    "assets/moonlight-background.png",
+    "components/catalog.json",
+    "components/miniaudio-LICENSE.txt",
+    "components/native-audio/chorus-pitch.json",
+    "components/native-audio/mixdown-core.json",
+    "components/native-audio/native-audio.json",
+    "components/native-audio/vwa_chorus_pitch.dll",
+    "components/native-audio/vwa_mixdown_core.dll",
+    "components/native-audio/vwa_native_output.dll",
+    "components/roformer-onnx.json",
+    "components/roformer.json",
+    "components/runtime-features.json",
+    "components/signalsmith-stretch-LICENSE.txt",
+    "components/swift-f0/LICENSE",
+    "components/swift-f0/model.onnx",
+    "components/swift-f0/swift-f0.json",
+    "components/world-LICENSE.txt",
+    "dependencies/manifest.json",
+    "docs/AgentMCP.zh-CN.md",
+    "docs/DownloadSources.en.md",
+    "docs/DownloadSources.zh-CN.md",
+    "docs/InterfaceLanguages.en.md",
+    "docs/InterfaceLanguages.zh-CN.md",
+    "docs/MixdownArchitecture.zh-CN.md",
+    "docs/PresetLibrary.en.md",
+    "docs/PresetLibrary.zh-CN.md",
+    "docs/RealtimeAudition.zh-CN.md",
+    "docs/SimpleMixingComponent.en.md",
+    "docs/SimpleMixingComponent.zh-CN.md",
+    "docs/StartupExperience.zh-CN.md",
+    "docs/TuningPresets.zh-CN.md",
+    "docs/examples/presets/mixdown.vwa-preset.json",
+    "docs/examples/presets/preparation.vwa-preset.json",
+    "docs/examples/presets/style_recipe.vwa-preset.json",
+    "docs/examples/presets/tuning.vwa-preset.json",
+    "models/来源说明.md",
+    "packaging/agent-mcp.example.json",
+    "packaging/migration-rules.json",
+    "packaging/preset.schema.json",
+    "tools/Setup-AgentMCP.ps1",
+    "tools/set_device.py",
+    "tools/update_apply.py"
+  ],
+  "legacy_root_metadata": [
+    "publish-selectors.json",
+    "source-files.json",
+    "portable-files.json",
+    "config.example.json",
+    "version.json",
+    "requirements-runtime.lock.txt"
+  ]
+}

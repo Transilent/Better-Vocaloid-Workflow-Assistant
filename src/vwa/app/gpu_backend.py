@@ -174,7 +174,7 @@ def recommend_roformer_onnx() -> dict[str, Any]:
             'gpu_name': best_nv['name'],
             'vram_gib': nv_vram_gib,
             'max_dedicated_vram_gib': max_dedicated_gib,
-            'reason': f"当前检测到 NVIDIA 独显（{best_nv['name']}），推荐优先使用原版「BS-RoFormer（CUDA）」。",
+            'reason': f"当前检测到 NVIDIA 独显（{best_nv['name']}），推荐安装「高质分离与去混响套装」（Mel-Band RoFormer 三轨 · WebGPU 加速）。",
         }
     precision = 'fp16' if max_dedicated_bytes >= (11 << 30) else 'fp16_10s'
     return {

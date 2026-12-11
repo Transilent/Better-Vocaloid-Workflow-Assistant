@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 import uuid
 
 import re
+from vwa.app.vwa_io import atomic_json
 from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled, MixdownError, _check_cancel, _ffmpeg_executable, _run_ffmpeg
 from vwa.mixdown import mixdown_request as request_contract
 from vwa.mixdown import mixdown_nodes as nodes
@@ -280,11 +281,12 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             generation / ("v%d.wav" % (index + 1))
             for index in range(len(vocal_paths))
         )
+        from vwa.app.vwa_io import replace_file
         final_backing = generation / "b.wav" if backing_stage is not None else None
         for source, destination in zip(vocal_paths, final_vocals, strict=True):
-            os.replace(source, destination)
+            replace_file(source, destination)
         if final_backing is not None:
-            os.replace(backing_stage, final_backing)
+            replace_file(backing_stage, final_backing)
         manifest = {
             "schema": AUDITION_CACHE_SCHEMA,
             "sources": rows,
@@ -296,11 +298,7 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
             "backing": final_backing.name if final_backing is not None else None,
             "backing_frames": backing_frames,
         }
-        manifest_temp = generation / ("manifest-%s.tmp" % uuid.uuid4().hex)
-        manifest_temp.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8",
-        )
-        os.replace(manifest_temp, generation / "manifest.json")
+        atomic_json(generation / "manifest.json", manifest)
         prepared = _PreparedSources(
             token=token,
             sample_rate=sample_rate,
@@ -605,6 +603,12 @@ def _valid_audio_info(info: _AudioInfo) -> _AudioInfo:
 
 def _probe_with_ffmpeg(path: Path, ffmpeg: Path, log_path: Path,
                        cancel: Callable[[], Any] | None) -> _AudioInfo:
+    from vwa.analysis.audio_primitives import probe_media_json
+
+    probed = probe_media_json(path, ffmpeg=ffmpeg, timeout=30.0)
+    if probed is not None and probed.has_audio and probed.sample_rate and probed.channels:
+        frames = round(probed.duration * probed.sample_rate) if probed.duration is not None else 0
+        return _valid_audio_info(_AudioInfo(path, probed.sample_rate, probed.channels, frames))
     _, text = _run_ffmpeg(
         [str(ffmpeg), "-nostdin", "-hide_banner", "-i", str(path)],
         log_path,

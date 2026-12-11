@@ -54,7 +54,12 @@ class MixGraph:
         self.sample_rate = int(self._pre.sample_rate)
         self.channels = int(self._pre.channels)
         try:
-            self._limiter = PeakGuard(self.sample_rate)
+            backend = getattr(self._pre, "_pedalboard", None)
+            make_limiter = getattr(backend, "make_limiter", None)
+            if callable(make_limiter):
+                self._limiter = make_limiter(self.sample_rate, self.channels)
+            else:
+                self._limiter = PeakGuard(self.sample_rate)
         except Exception:
             self._pre.close()
             raise
@@ -178,7 +183,7 @@ class MixGraph:
             record_end = int(record.get('frame_end', -1))
             if record_end <= int(start):
                 break
-            if (record_start >= int(start) and record_end <= int(end)
+            if (record_end > int(start) and record_start < int(end)
                     and 'post_limiter' in (record.get('bus') or {})):
                 records.append(record)
         records.reverse()
@@ -238,11 +243,12 @@ class MixGraph:
         })
         return merged
 
-    def _fill(self, frames, *, capture_telemetry=True):
+    def _fill(self, frames, *, capture_telemetry=True, exact_frames=False):
         while len(self._fifo) < frames and not self._finished:
             remaining = self.duration_frames - int(self._pre.position_frame)
             if remaining > 0:
-                count = min(CHUNK_FRAMES, remaining)
+                needed = frames - len(self._fifo)
+                count = min(CHUNK_FRAMES, remaining, needed) if exact_frames else min(CHUNK_FRAMES, remaining)
                 source_start = int(self._pre.position_frame)
                 if capture_telemetry:
                     source = self._pre.render(count)
@@ -297,8 +303,8 @@ class MixGraph:
         if self._monitor_gain != 1.0:
             block[count:] *= self._monitor_gain
 
-    def _read(self, frames, *, capture_telemetry=True):
-        self._fill(frames, capture_telemetry=capture_telemetry)
+    def _read(self, frames, *, capture_telemetry=True, exact_frames=False):
+        self._fill(frames, capture_telemetry=capture_telemetry, exact_frames=exact_frames)
         count = min(frames, len(self._fifo))
         result = np.zeros((frames, self.channels), dtype=np.float32)
         result[:count] = self._fifo[:count]
@@ -337,8 +343,23 @@ class MixGraph:
             # Rebuild a bounded release history as well as source/effect history.
             # Limiter state from a different location must never leak across seek.
             history = int(math.ceil(self.sample_rate * .1))
-            start = max(0, frame - history)
-            self._pre.seek(start, preroll_frames=preroll_frames)
+            start = frame if frame < 4 else max(0, frame - history)
+            if 0 < frame - start < 4:
+                start = frame
+        prepare_seek = getattr(self._pre, 'prepare_seek', None)
+        apply_seek = getattr(self._pre, 'apply_seek', None)
+        prepared_pre = (
+            prepare_seek(start, preroll_frames=preroll_frames)
+            if callable(prepare_seek) and callable(apply_seek) else None
+        )
+        with self._lock:
+            self._ensure_open()
+            if not 0 <= frame <= self.duration_frames:
+                raise ValueError('seek is outside the song')
+            if prepared_pre is not None:
+                apply_seek(prepared_pre)
+            else:
+                self._pre.seek(start, preroll_frames=preroll_frames)
             self._limiter.reset()
             self._meter = StreamingMeter(self.sample_rate)
             self._reset_limiter_history(start)
@@ -349,9 +370,15 @@ class MixGraph:
             self._monitor_gain = self._monitor_target = self._requested_gain
             self._monitor_ramp_left = 0
             while self.position_frame < frame:
+                rem = frame - self.position_frame
+                if rem > 512 and rem - 512 < 4:
+                    step = rem - 4
+                else:
+                    step = min(512, rem)
                 self._read(
-                    min(512, frame - self.position_frame),
+                    step,
                     capture_telemetry=False,
+                    exact_frames=True,
                 )
             self.parameter_first_frame = frame
 
@@ -363,15 +390,21 @@ class MixGraph:
         audio_plan, gain = plan
         with self._lock:
             self._ensure_open()
+        self._pre.apply_parameters(audio_plan)
+        need_seek = None
+        with self._lock:
+            self._ensure_open()
             old_duration = self.duration_frames
-            self._pre.apply_parameters(audio_plan)
             self.duration_frames = int(self._pre.duration_frames)
             self.parameter_first_frame = int(self._pre.position_frame)
             if gain != self._requested_gain:
                 self._requested_gain = gain
                 self._monitor_changes.append((self.parameter_first_frame, gain))
-            if self._finished or self.duration_frames < old_duration:
-                self.seek(min(self.position_frame, self.duration_frames))
+            if self._finished or (self.duration_frames < old_duration
+                                  and self._pre.position_frame >= self.duration_frames):
+                need_seek = min(self.position_frame, self.duration_frames)
+        if need_seek is not None:
+            self.seek(need_seek)
 
     def set_parameters(self, request):
         self.apply_parameters(self.prepare_parameters(request))

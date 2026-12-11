@@ -34,7 +34,8 @@ def write_solid_png(path, width=1920, height=1080, rgb=(77, 155, 130)):
     path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', payload) + chunk(b'IEND', b''))
 
 
-with tempfile.TemporaryDirectory(dir=APP/'work', prefix='reproduced-fixes-') as folder:
+(APP/'jobs').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=APP/'jobs', prefix='reproduced-fixes-') as folder:
     root = Path(folder)
     legacy = workflow.validate_options({'project_formats': [], 'audio_formats': ['wav']})
     assert not legacy['project_export_enabled'] and legacy['audio_export_enabled']

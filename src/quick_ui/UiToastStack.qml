@@ -1,12 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
 Item {
     id: stack
     objectName: "uiToastStack"
     required property QtObject theme
     required property QtObject controller
+    property Item blurSource: null
     readonly property int maxVisible: 3
     readonly property int defaultDurationMs: 2800
 
@@ -88,43 +90,45 @@ Item {
 
         Repeater {
             model: toastModel
-            delegate: Rectangle {
+            delegate: Item {
+                id: toastItem
                 required property int toastId
                 required property string message
                 required property string kind
                 width: column.width
                 height: row.implicitHeight + Math.round(18 * stack.theme.scale)
-                radius: stack.theme.radiusLg
-                color: stack.theme.glassElevated !== undefined ? stack.theme.glassElevated : stack.theme.surface
-                border.width: 1
-                border.color: stack.theme.glassBorder !== undefined ? stack.theme.glassBorder : stack.theme.line
+                opacity: 1
+                scale: 1
 
-                Rectangle {
-                    z: -1
-                    anchors.fill: parent
-                    anchors.leftMargin: -1
-                    anchors.rightMargin: -1
-                    anchors.topMargin: 1
-                    anchors.bottomMargin: -3
-                    radius: parent.radius + 1
-                    color: stack.theme.glassShadow !== undefined ? stack.theme.glassShadow : "transparent"
+                NumberAnimation on opacity {
+                    from: 0; to: 1
+                    duration: stack.theme.reduceMotion ? 0 : 140
+                    easing.type: Easing.OutCubic
+                    running: !stack.theme.reduceMotion
                 }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: parent.radius
-                    anchors.rightMargin: parent.radius
-                    anchors.topMargin: 1
-                    height: 1
-                    color: stack.theme.glassSpecular !== undefined ? stack.theme.glassSpecular : "transparent"
+                NumberAnimation on scale {
+                    from: 0.95; to: 1.0
+                    duration: stack.theme.reduceMotion ? 0 : 180
+                    easing.type: Easing.OutBack
+                    running: !stack.theme.reduceMotion
+                }
+
+                UiGlassSurface {
+                    anchors.fill: parent
+                    theme: stack.theme
+                    elevated: true
+                    highlighted: kind === "error" || kind === "warning"
+                    radius: stack.theme.radiusLg
+                    blurSource: stack.blurSource
+                    blurOffsetX: stack.blurSource ? Math.max(0, stack.x + toastItem.x - stack.blurSource.x) : 0
+                    blurOffsetY: stack.blurSource ? Math.max(0, stack.y + toastItem.y - stack.blurSource.y) : 0
                 }
 
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    anchors.margins: Math.round(4 * stack.theme.scale)
+                    anchors.margins: Math.round(5 * stack.theme.scale)
                     width: Math.round(3 * stack.theme.scale)
                     radius: Math.round(2 * stack.theme.scale)
                     color: stack.accentFor(kind)

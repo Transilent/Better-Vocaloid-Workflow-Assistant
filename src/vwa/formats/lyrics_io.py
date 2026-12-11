@@ -67,7 +67,7 @@ def is_display_lyric(text):
 
 def midi_cues(path, track=None, *, reference_lines=None, language=None):
     import mido
-    from vwa.formats.midi_io import read_midi
+    from vwa.formats.midi_io import is_note_off, is_note_on, pair_track_notes, read_midi
 
     midi = read_midi(path, strict=True)
     if midi.type == 2:
@@ -86,24 +86,18 @@ def midi_cues(path, track=None, *, reference_lines=None, language=None):
                 out.append(msg.copy(time=pending))
                 pending = 0
         tracks.append(out)
-    seconds, tempo, beat, syllables = 0.0, 500000, 0.0, []
-    from collections import defaultdict, deque
-    active, notes = defaultdict(deque), []
-    for msg in mido.merge_tracks(tracks):
+    seconds, tempo, beat, syllables, note_events = 0.0, 500000, 0.0, [], []
+    for event_index, msg in enumerate(mido.merge_tracks(tracks)):
         seconds += mido.tick2second(msg.time, midi.ticks_per_beat, tempo)
         beat += msg.time / midi.ticks_per_beat
         if msg.type == 'set_tempo':
             tempo = msg.tempo
         if msg.type == 'lyrics' and is_display_lyric(msg.text):
             syllables.append((seconds, msg.text.strip(), beat))
-        elif msg.type == 'note_on' and msg.velocity:
-            active[(msg.channel, msg.note)].append(seconds)
-        elif msg.type == 'note_off' or msg.type == 'note_on' and not msg.velocity:
-            key = (msg.channel, msg.note)
-            if active[key]:
-                onset = active[key].popleft()
-                if seconds > onset:
-                    notes.append((onset, seconds))
+        elif is_note_on(msg) or is_note_off(msg):
+            note_events.append((seconds, event_index, msg))
+    paired, _, _, _ = pair_track_notes(note_events, strict=False, fifo=True)
+    notes = [(item.start, item.end) for item in paired if item.end > item.start]
     # Associate note releases with timed lyrics, including unlabelled melisma
     # notes. Do not extend the final cue to an unrelated end-of-track marker.
     from bisect import bisect_right

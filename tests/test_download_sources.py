@@ -56,8 +56,9 @@ class DownloadSourceTests(unittest.TestCase):
         self.assertEqual(sources.normalize_source('official'), 'direct')
         self.assertEqual(sources.normalize_source('ghproxy'), 'gh-proxy')
         self.assertEqual(sources.legacy_source('mirror'), 'mirror')
-        with self.assertRaises(ValueError):
-            sources.legacy_source('ghfast')
+        self.assertEqual(sources.legacy_source('ghfast'), 'mirror')
+        for alias in ('modelscope', 'modelscope.cn', 'www.modelscope.cn'):
+            self.assertEqual(sources.normalize_source(alias), 'modelscope')
         with self.assertRaises(ValueError):
             sources.normalize_source('unknown')
 
@@ -77,12 +78,12 @@ class DownloadSourceTests(unittest.TestCase):
         self.assertEqual(routes[0], GITHUB_RELEASE)
         self.assertIn('https://api.gitproxy.dev/github.com/acme/tool/releases/download/v1.2.3/tool.zip', routes)
         self.assertIn('https://gh-proxy.com/' + GITHUB_RELEASE, routes)
-        self.assertIn('https://ghfast.top/' + GITHUB_RELEASE, routes)
+        self.assertFalse(any('ghfast.top' in url for url in routes))
         mirror = sources.download_urls(GITHUB_RELEASE, 'mirror')
         self.assertTrue(mirror[0].startswith('https://api.gitproxy.dev/'))
         self.assertIn(GITHUB_RELEASE, mirror)
         self.assertTrue(sources.download_urls(GITHUB_RELEASE, 'gh-proxy')[0].startswith('https://gh-proxy.com/'))
-        self.assertTrue(sources.download_urls(GITHUB_RELEASE, 'ghfast')[0].startswith('https://ghfast.top/'))
+        self.assertEqual(sources.download_urls(GITHUB_RELEASE, 'ghfast'), mirror)
         self.assertEqual(sources.download_urls(GITHUB_RELEASE, 'hf-mirror'), [GITHUB_RELEASE])
 
     def test_huggingface_mirror_and_whitelisted_kinds(self):
@@ -122,7 +123,6 @@ class DownloadSourceTests(unittest.TestCase):
     def test_source_names(self):
         self.assertEqual(sources.source_name('https://api.gitproxy.dev/github.com/a/b'), 'GitProxy')
         self.assertEqual(sources.source_name('https://gh-proxy.com/https://github.com/a/b'), 'GH-Proxy')
-        self.assertEqual(sources.source_name('https://ghfast.top/https://github.com/a/b'), 'ghfast.top')
         self.assertEqual(sources.source_name('https://hf-mirror.com/a/b'), 'HF-Mirror')
 
     def test_read_small_retries_and_preserves_bounds(self):
@@ -219,7 +219,7 @@ class DownloadSourceTests(unittest.TestCase):
         self.assertTrue(sources.download_urls(PYPI_WHEEL, 'pypi-aliyun')[0].startswith(
             'https://mirrors.aliyun.com/pypi/packages/'))
         self.assertEqual(sources.download_urls(PYPI_WHEEL, 'direct'), [PYPI_WHEEL])
-        self.assertEqual(sources.download_urls(PYPI_WHEEL, 'ghfast'), [PYPI_WHEEL])
+        self.assertEqual(sources.download_urls(PYPI_WHEEL, 'ghfast'), sources.download_urls(PYPI_WHEEL, 'mirror'))
         self.assertEqual(sources.download_urls(GITHUB_RELEASE, 'pypi-tuna'), [GITHUB_RELEASE])
         self.assertEqual(sources.accelerated_url(PYPI_WHEEL), PYPI_WHEEL)
         self.assertEqual(sources.source_name(
@@ -255,10 +255,10 @@ class PinnedComponentRoutes(unittest.TestCase):
         spec = json.loads((APP / 'components/roformer.json').read_text(encoding='utf-8'))
         weight, config = spec['weights']
         for source, first_hosts in {
-            'modelscope': ('modelscope.cn', 'github.com'),
+            'modelscope': ('modelscope.cn', 'www.modelscope.cn'),
             'github-release': ('github.com', 'github.com'),
-            'pypi-aliyun': ('modelscope.cn', 'github.com'),
-            'pytorch-sjtu': ('modelscope.cn', 'github.com'),
+            'pypi-aliyun': ('modelscope.cn', 'www.modelscope.cn'),
+            'pytorch-sjtu': ('modelscope.cn', 'www.modelscope.cn'),
         }.items():
             for item, first in zip((weight, config), first_hosts):
                 with self.subTest(source=source, file=item['name']):
@@ -269,7 +269,7 @@ class PinnedComponentRoutes(unittest.TestCase):
                     self.assertNotIn('hf-mirror.com', hosts)
                     self.assertIn('gh-proxy.com', hosts)
                     self.assertEqual(sources.component_download_urls(item, 'direct'), [item['url']])
-        self.assertEqual(sources.component_download_urls(weight, 'auto')[0], weight['url'])
+        self.assertEqual(urlsplit(sources.component_download_urls(weight, 'auto')[0]).hostname, 'modelscope.cn')
         for field, value in [('bytes', weight['bytes'] + 1), ('sha256', '0' * 64),
                              ('url', weight['url'] + '?download=1')]:
             routes = sources.component_download_urls(dict(weight, **{field: value}), 'modelscope')
@@ -286,10 +286,10 @@ class PinnedComponentRoutes(unittest.TestCase):
                 self.assertEqual(urlsplit(sources.component_download_urls(item, 'pypi-ustc')[0]).hostname,
                                  'mirrors.ustc.edu.cn')
 
-    def test_no_model_providers_in_update_settings(self):
+    def test_update_settings_offer_modelscope(self):
         self.assertEqual([value for _, value in sources.update_source_options()],
-                         ['auto', 'direct', 'mirror', 'gitproxy', 'gh-proxy', 'ghfast'])
-        for source in ('modelscope', 'github-release', 'pypi-ustc'):
+                         ['auto', 'direct', 'mirror', 'gitproxy', 'gh-proxy', 'modelscope'])
+        for source in ('github-release', 'pypi-ustc'):
             with self.assertRaises(ValueError):
                 sources.download_urls(GITHUB_RELEASE, source)
 
@@ -332,7 +332,8 @@ class ManifestMirrorTests(unittest.TestCase):
                 'mirror_bases': [{'id': 'r2', 'base_url': 'https://cdn.example.org/v1/', 'priority': 1}]}
         for strategy in ('auto', 'mirror'):
             candidates = sources.component_download_urls(item, strategy)
-            self.assertEqual(candidates[:4], [model, r2, github, proxy])
+            self.assertEqual(candidates[:3], [model, r2, github])
+            self.assertNotIn(proxy, candidates)
             self.assertEqual(candidates, sources.ranked_download_urls(item, strategy))
             self.assertEqual(candidates.count(github), 1)
         self.assertEqual(sources.component_download_urls(item, 'direct'), [github])
@@ -341,7 +342,7 @@ class ManifestMirrorTests(unittest.TestCase):
         self.assertEqual(sources.source_name('https://pub-example.r2.dev/file.zip'), 'Cloudflare R2')
         resolved = sources.mirrored_asset(item)
         self.assertEqual((resolved['bytes'], resolved['sha256']), (23, 'd'*64))
-        self.assertEqual([r['url'] for r in resolved['mirrors']], [model, r2, github, proxy])
+        self.assertEqual([r['url'] for r in resolved['mirrors']], [model, r2, github])
 
     def test_invalid_manifest_urls_rejected_without_echo(self):
         for value in ('http://cdn.example.org/file', 'https://192.168.0.1/file', 'https://[::1]/file',

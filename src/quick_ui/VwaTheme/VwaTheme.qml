@@ -1,0 +1,197 @@
+pragma Singleton
+
+import QtQuick
+
+QtObject {
+    property bool dark: true
+    property real scale: 1
+    property bool reduceMotion: false
+    property bool showArtwork: false
+    property string materialMode: "auto"
+    property bool hardwareEffects: true
+    property var translator: null
+
+    // Canonical QML i18n helper (falls back cleanly in standalone component tests).
+    function t(message) {
+        if (!message) return ""
+        if (translator && typeof translator.text === "function")
+            return translator.text(message)
+        return String(message)
+    }
+
+    // A+B Fusion: Studio Slate architecture (70% A) + restrained frosted glass controls/overlays (30% B)
+    readonly property bool glassEnabled: materialMode !== "solid"
+    readonly property bool richGlass: materialMode === "glass"
+    readonly property bool backdropBlurEnabled: glassEnabled && hardwareEffects && !reduceMotion
+    readonly property real glassStrength: materialMode === "glass" ? 1.0 : (materialMode === "auto" ? 0.72 : 0.0)
+
+    readonly property color pageBackground: showArtwork ? "transparent" : bgBase
+    readonly property int panelMotionMs: reduceMotion ? 0 : 140
+
+    // Core Studio Surface Ladder (A: Obsidian Dark / Porcelain Light)
+    readonly property color bgBase: dark ? "#0e1015" : "#f5f6fa"
+    readonly property color base: bgBase
+    readonly property color bgSurface: dark ? "#171a23" : "#ffffff"
+    readonly property color surface: bgSurface
+    readonly property color bgRaised: dark ? "#202432" : "#ffffff"
+    readonly property color raised: bgRaised
+    readonly property color sidebar: dark ? "#12151d" : "#eef0f6"
+
+    // Typography & Line Hierarchy
+    readonly property color text: dark ? "#f3f4f9" : "#16181f"
+    readonly property color muted: dark ? "#9499b0" : "#64697a"
+    readonly property color line: dark ? "#2b3040" : "#d9dde8"
+    readonly property color lineSubtle: dark ? "#212533" : "#e7eaf2"
+    readonly property color highlightTop: dark ? "#22ffffff" : "#d8ffffff"
+    readonly property color disabledBg: dark ? "#212430" : "#dde1ec"
+
+    // Brand Accent (Restrained Studio Iris-Violet)
+    readonly property color accent: dark ? "#a78bfa" : "#6344d4"
+    readonly property color accentDeep: dark ? "#8c6cf2" : "#5133bf"
+    readonly property color accentHover: dark ? "#bca6ff" : "#5335c2"
+    readonly property color accentInk: dark ? "#110d1f" : "#ffffff"
+    readonly property color accentPressed: dark ? "#8e6ef0" : "#4328a6"
+    readonly property color selected: dark ? "#241f3a" : "#efeafd"
+    readonly property color selectedLine: dark ? "#6b56a8" : "#9982e6"
+    readonly property color hover: dark ? "#242938" : "#e8ebf4"
+    readonly property color pressed: dark ? "#2c3144" : "#dce0ed"
+
+    // Glass Optical Tokens (Luminous translucent glass that lets ambient light breathe through)
+    readonly property color glassSurface: glassEnabled
+        ? (dark ? Qt.rgba(0.19, 0.22, 0.30, richGlass ? 0.36 : 0.50)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.62 : 0.78))
+        : bgSurface
+    readonly property color glassElevated: glassEnabled
+        ? (dark ? Qt.rgba(0.15, 0.18, 0.26, richGlass ? 0.68 : 0.80)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.78 : 0.90))
+        : bgRaised
+    readonly property color glassChrome: glassEnabled
+        ? (dark ? Qt.rgba(0.13, 0.16, 0.22, richGlass ? 0.52 : 0.68)
+                : Qt.rgba(0.98, 0.985, 1.0, richGlass ? 0.66 : 0.82))
+        : bgSurface
+    readonly property color glassSidebar: glassEnabled
+        ? (dark ? Qt.rgba(0.11, 0.13, 0.19, richGlass ? 0.54 : 0.70)
+                : Qt.rgba(0.96, 0.97, 0.99, richGlass ? 0.66 : 0.82))
+        : sidebar
+    readonly property color glassControl: glassEnabled
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.35, richGlass ? 0.48 : 0.62)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.74 : 0.88))
+        : bgRaised
+    readonly property color glassControlHover: glassEnabled
+        ? (dark ? Qt.rgba(0.28, 0.31, 0.43, richGlass ? 0.66 : 0.78)
+                : Qt.rgba(1, 1, 1, 0.96))
+        : hover
+    readonly property color glassControlPressed: glassEnabled
+        ? (dark ? Qt.rgba(0.16, 0.19, 0.27, 0.82)
+                : Qt.rgba(0.92, 0.94, 0.98, 0.94))
+        : pressed
+    readonly property color glassPill: glassEnabled
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.35, richGlass ? 0.38 : 0.48)
+                : Qt.rgba(1, 1, 1, richGlass ? 0.64 : 0.78))
+        : bgRaised
+    readonly property color glassSelected: glassEnabled
+        ? (dark ? Qt.rgba(0.58, 0.46, 0.96, richGlass ? 0.24 : 0.19)
+                : Qt.rgba(0.39, 0.27, 0.83, richGlass ? 0.14 : 0.11))
+        : selected
+    readonly property color glassBorder: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.11 : 0.085)
+                : Qt.rgba(0.12, 0.15, 0.28, 0.085))
+        : line
+    readonly property color glassBorderSubtle: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, 0.055) : Qt.rgba(0.12, 0.15, 0.28, 0.055))
+        : lineSubtle
+    readonly property color glassDivider: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, 0.052) : Qt.rgba(0.12, 0.15, 0.28, 0.065))
+        : lineSubtle
+    readonly property color glassSpecular: dark
+        ? Qt.rgba(1, 1, 1, glassEnabled ? (richGlass ? 0.22 : 0.16) : 0.10)
+        : Qt.rgba(1, 1, 1, glassEnabled ? 0.95 : 0.75)
+    readonly property color glassSheenTop: glassEnabled
+        ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.042 : 0.028) : Qt.rgba(1, 1, 1, 0.42))
+        : "transparent"
+    readonly property color glassSheenBottom: glassEnabled
+        ? (dark ? "transparent" : Qt.rgba(0.55, 0.58, 0.74, 0.015))
+        : "transparent"
+    readonly property color glassShadow: dark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0.10, 0.13, 0.24, 0.085)
+    readonly property color glassShadowSoft: dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0.10, 0.13, 0.24, 0.05)
+    readonly property color glassAccentGlow: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.24) : Qt.rgba(0.39, 0.27, 0.83, 0.16)
+
+    // Unified Liquid Glass Optical Tokens (shared light direction & refraction profile)
+    readonly property point glassLightDir: Qt.point(-0.52, -0.85)
+    readonly property real glassLensHeight: richGlass ? 8.2 : 6.6
+    readonly property real glassLensAmplitude: richGlass ? 5.2 : 3.8
+    readonly property real glassChromaStrength: richGlass ? 0.56 : 0.40
+    readonly property real glassRimStrength: dark
+        ? (richGlass ? 0.54 : 0.42)
+        : (richGlass ? 0.90 : 0.78)
+
+    // Semantic & DAW Track Palette
+    readonly property color success: dark ? "#4fd195" : "#15804f"
+    readonly property color error: dark ? "#f87171" : "#c92a3b"
+    readonly property color warning: dark ? "#f5b841" : "#b86509"
+    readonly property color warningFill: dark ? "#f5b841" : "#f5c43d"
+    readonly property color warningHover: dark ? "#f8c75e" : "#ebb524"
+    readonly property color warningPressed: dark ? "#dfa12a" : "#d9a216"
+    readonly property color warningInk: "#1d1404"
+    readonly property color warningGlow: dark ? Qt.rgba(0.96, 0.72, 0.25, 0.26) : Qt.rgba(0.92, 0.68, 0.12, 0.24)
+    readonly property color attention: warning
+    readonly property color muteTone: warning
+    readonly property color soloTone: dark ? "#f7d44c" : "#c48b06"
+    readonly property color progressBlue: dark ? "#60a5fa" : "#246bb0"
+    readonly property color segmentTrack: glassEnabled
+        ? (dark ? Qt.rgba(0.06, 0.07, 0.10, 0.62) : Qt.rgba(0.12, 0.15, 0.26, 0.065))
+        : (dark ? "#13151c" : "#e5e8f0")
+    readonly property color segmentThumb: glassEnabled
+        ? (dark ? Qt.rgba(0.22, 0.25, 0.34, 0.88) : Qt.rgba(1, 1, 1, 0.96))
+        : (dark ? "#2b2f3d" : "#ffffff")
+    readonly property color accompaniment: dark ? "#6d99cc" : "#3b6ea5"
+    readonly property color leadVocal: accent
+    readonly property color harmony: dark ? "#4cc9b0" : "#168f78"
+    readonly property color pianoWhite: dark ? "#323643" : "#ffffff"
+    readonly property color pianoBlack: dark ? "#1d2029" : "#dbe0ec"
+    readonly property color pitchWhite: bgBase
+    readonly property color pitchBlack: dark ? "#151821" : "#eceef5"
+    readonly property color gridBar: dark ? "#454c63" : "#aeb6cb"
+    readonly property color gridBeat: dark ? "#2b3040" : "#cdd2e0"
+    readonly property color gridSub: dark ? "#202431" : "#e1e5ef"
+
+    // Menu, Popup, Overlay & Control Tokens
+    readonly property color menuBg: dark ? "#1a1e2a" : "#ffffff"
+    readonly property color menuButtonBg: dark ? "#232838" : "#f5f6fa"
+    readonly property color menuSurface: dark ? Qt.rgba(0.105, 0.122, 0.169, 0.98) : Qt.rgba(1.0, 1.0, 1.0, 0.99)
+    readonly property color menuBorder: dark ? "#38405a" : "#cfd5e4"
+    readonly property color menuHighlight: dark ? "#2d3348" : selected
+    readonly property color menuHighlightText: dark ? "#ffffff" : accentDeep
+    readonly property color menuHighlightBorder: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.35) : Qt.rgba(0.39, 0.27, 0.83, 0.28)
+    readonly property color menuShadow: dark ? Qt.rgba(0, 0, 0, 0.56) : Qt.rgba(0.10, 0.13, 0.24, 0.14)
+    readonly property color menuSeparator: dark ? "#2f3548" : "#d9dde8"
+    readonly property color modalScrim: dark ? "#9606080e" : "#44121626"
+    readonly property color dropScrim: dark ? "#990e1016" : "#99e4e7ef"
+    readonly property color chooserScrim: dark ? "#8007090f" : "#4418162a"
+    readonly property color readoutHoverBg: dark ? "#1fffffff" : "#12000000"
+    readonly property color warningSelectedBorder: dark ? "#fff3c4" : "#8a5a00"
+
+    // Timeline Pitch Curve & EQ Spectrum Tokens
+    readonly property color curveReference: dark ? "#ead59d" : "#896424"
+    readonly property color curveOriginal: dark ? "#b9bfd1" : "#666d80"
+    readonly property color curveCurrent: accent
+    readonly property color curveDrawn: dark ? "#5cebdd" : "#007c75"
+    readonly property color curveMidi: dark ? "#57dca1" : "#167a53"
+    readonly property color eqPreSpectrum: dark ? "#e7b671" : "#925318"
+    readonly property color eqPostSpectrum: dark ? "#63d5d9" : "#00747d"
+    readonly property color eqCanvasBg: dark ? "#1b1d27" : bgBase
+    readonly property var trackPalette: ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
+
+    // Typography & Concentric Radii
+    readonly property string uiFont: "Microsoft YaHei UI"
+    readonly property int radiusSm: Math.round(7 * scale)
+    readonly property int radiusMd: Math.round(10 * scale)
+    readonly property int radiusLg: Math.max(13, Math.round(14 * scale))
+    readonly property int radiusXl: Math.round(18 * scale)
+    readonly property int fontXs: Math.max(11, Math.round(11 * scale))
+    readonly property int fontSm: Math.max(12, Math.round(12 * scale))
+    readonly property int fontBody: Math.max(12, Math.round(13 * scale))
+    readonly property int fontTitle: Math.max(14, Math.round(15 * scale))
+    readonly property int fontDisplay: Math.max(18, Math.round(20 * scale))
+    readonly property string monoFont: "Consolas"
+}

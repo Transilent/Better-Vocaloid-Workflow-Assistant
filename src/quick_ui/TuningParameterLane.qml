@@ -46,11 +46,8 @@ Rectangle {
     clip: true
 
     component ParameterTexture: TuningCurvePaintItem {
-        x: (lane.roll.curveBuffer.start - lane.roll.visibleStart) * lane.roll.pixelsPerSecond
-        width: lane.roll.curveBuffer.span * lane.roll.plotWidth / Math.max(.001, lane.roll.curveBuffer.viewportSpan)
-        height: parent.height
-        transform: Scale { xScale: lane.roll.curveBuffer.viewportSpan / lane.roll.visibleSpan }
-        projection: [lane.roll.curveBuffer.start, lane.roll.curveBuffer.span, 0, width,
+        anchors.fill: parent
+        projection: [lane.roll.visibleStart, lane.roll.visibleSpan, 0, width,
             lane.yForValue(0), (lane.yForValue(1) - lane.yForValue(-1)) / 2]
     }
 
@@ -257,14 +254,16 @@ Rectangle {
         }
     }
 
-    onStudioModeChanged: if (studioMode) switchTool("inspect")
-    Component.onCompleted: if (studioMode) switchTool("inspect")
+    onStudioModeChanged: if (studioMode && tool === "line") switchTool("freehand")
+    Component.onCompleted: if (studioMode) switchTool("freehand")
     Connections {
         target: lane
         function onViewChanged() {
             if (lane.studioMode) {
-                const choice = lane.view.pitchTool === "draw" ? "freehand" : lane.view.pitchTool === "erase" ? "erase" : "inspect"
-                if (choice !== lane.tool) lane.switchTool(choice)
+                if (lane.view.pitchTool === "draw" && lane.tool !== "freehand" && lane.tool !== "line" && lane.tool !== "nodes")
+                    lane.switchTool("freehand")
+                else if (lane.view.pitchTool === "erase" && lane.tool !== "erase")
+                    lane.switchTool("erase")
             }
         }
     }
@@ -309,7 +308,7 @@ Rectangle {
     UiMenu {
         id: nodeMenu
         theme: lane.theme
-        MenuItem {
+        UiMenuItem {
             objectName: "tuningDeletePitchNode"
             text: lane.label("删除节点")
             onTriggered: {
@@ -327,11 +326,11 @@ Rectangle {
         spacing: Math.round(3 * lane.uiScale)
 
         RowLayout {
-            visible: !lane.studioMode
             Layout.fillWidth: true
             spacing: Math.round(4 * lane.uiScale)
 
             Text {
+                visible: !lane.studioMode
                 text: lane.label("音高")
                 color: lane.theme.text
                 font.pixelSize: Math.round(12 * lane.uiScale)
@@ -360,6 +359,7 @@ Rectangle {
                 }
             }
             UiComboBox {
+                visible: !lane.studioMode
                 objectName: "tuningBeatDivision"
                 theme: lane.theme
                 implicitHeight: Math.round(25 * lane.uiScale)
@@ -492,33 +492,30 @@ Rectangle {
                         opacity: .1
                     }
 
-                    Repeater {
-                        model: lane.roll.beatMarks
-                        Rectangle {
-                            required property var modelData
-                            x: Math.round(lane.xForTime(modelData[0])) - lane.leftInset
-                            width: 1
-                            height: parent.height
-                            color: lane.theme.line
-                            opacity: modelData[1] === 2 ? .85 : modelData[1] === 1 ? .6 : .32
-                        }
+                    ParameterTexture {
+                        objectName: "tuningParameterBeatGrid"
+                        visible: lane.visible
+                        curveSource: lane.controller
+                        curveChannel: "beats"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: ({ lineColor: String(lane.theme.line) })
                     }
 
                     ParameterTexture {
                         objectName: "tuningParameterCurves"
-                        layers: {
-                            function band(rows, color) {
-                                return {rows: (rows || []).map(row => ({points: row.points,
-                                    nodes: lane.tool === "nodes" && !!row.anchors})),
-                                    color: color, width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}
-                            }
-                            const result = []
-                            if (lane.showOriginal)
-                                result.push(band(lane.plot.original, lane.originalColor))
-                            if (lane.showStyle)
-                                result.push(band(lane.plot.style, lane.styleColor))
-                            return result
-                        }
+                        visible: lane.visible
+                        curveSource: lane.controller
+                        curveChannel: "param_base"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: ({
+                            scale: lane.uiScale,
+                            studioMode: lane.studioMode,
+                            showOriginal: lane.showOriginal,
+                            showStyle: lane.showStyle,
+                            showNodes: lane.tool === "nodes",
+                            originalColor: String(lane.originalColor),
+                            styleColor: String(lane.styleColor)
+                        })
                     }
                     Rectangle {
                         visible: !!(lane.gesture && lane.gesture.note)
@@ -530,74 +527,82 @@ Rectangle {
                     }
                     ParameterTexture {
                         objectName: "tuningParameterManualCurves"
-                        visible: lane.showManual && lane.manual.length > 0
-                        layers: {
+                        visible: lane.visible && lane.showManual && lane.manual.length > 0
+                        curveSource: lane.controller
+                        curveChannel: "param_manual"
+                        curveRevision: lane.controller.gpuCurveRevision
+                        layerStyle: {
                             const hit = lane.gesture && lane.gesture.hit
                             const moving = hit && hit.index >= 0 ? hit.row : null
-                            const rows = lane.manual.filter(row => row !== moving)
-                                .map(row => ({points: row.offsets, nodes: lane.tool === "nodes"}))
-                            return [{rows: rows, color: lane.manualColor,
-                                width: 1.5 * lane.uiScale, nodeWidth: 5.4 * lane.uiScale}]
+                            return {
+                                scale: lane.uiScale,
+                                showManual: lane.showManual,
+                                showNodes: lane.tool === "nodes",
+                                excludeNoteId: moving ? moving.noteId : "",
+                                manualColor: String(lane.manualColor)
+                            }
                         }
                     }
                 }
 
-                Canvas {
+                Item {
                     id: liveGraph
                     objectName: "tuningParameterLiveInk"
-                    anchors.fill: parent
-                    renderTarget: Canvas.Image
-                    Connections {
-                        target: lane
-                        function onPointerChanged() { liveGraph.requestPaint() }
-                        function onGestureChanged() { liveGraph.requestPaint() }
-                    }
-
-                    function brushPreview(ctx, points) {
-                        ctx.save()
-                        ctx.globalAlpha = .25
-                        graph.stroke(ctx, points, lane.manualColor, false)
-                        ctx.globalAlpha = 1
-                        ctx.beginPath()
-                        const guard = Number(lane.view.pitchEdgeSeconds || .018)
-                        for (const note of lane.brushWindows) {
-                            const left = lane.xForTime(note.start + guard)
-                            const right = lane.xForTime(note.end - guard)
-                            if (right > left && right >= lane.leftInset && left <= lane.rightInset)
-                                ctx.rect(left, 0, right - left, height)
-                        }
-                        ctx.clip()
-                        graph.stroke(ctx, points, lane.manualColor, false)
-                        ctx.restore()
-                    }
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        ctx.clearRect(0, 0, width, height)
+                    x: lane.leftInset
+                    width: Math.max(0, lane.rightInset - x)
+                    height: parent.height
+                    clip: true
+                    readonly property var liveState: {
                         const g = lane.gesture
-                        if (!g || !lane.pointer)
-                            return
-                        ctx.save()
-                        ctx.beginPath()
-                        ctx.rect(lane.leftInset, 0, lane.rightInset - lane.leftInset, height)
-                        ctx.clip()
-                        if (g.kind === "nodes" && g.hit.index >= 0 && lane.showManual) {
+                        const ptr = lane.pointer
+                        if (!g || !ptr)
+                            return null
+                        if (g.kind === "nodes" && g.hit && g.hit.index >= 0 && lane.showManual) {
                             const points = g.hit.row.offsets.slice()
-                            points[g.hit.index] = lane.pointer
-                            graph.stroke(ctx, points, lane.manualColor, true)
-                        } else if (g.kind === "line") {
-                            graph.stroke(ctx, [g.first, lane.pointer], lane.manualColor, true)
-                        } else if (g.kind === "freehand") {
-                            brushPreview(ctx, [...g.points, lane.pointer])
-                        } else if (g.kind === "erase") {
-                            const first = lane.xForTime(g.first[0]), last = lane.xForTime(lane.pointer[0])
-                            ctx.fillStyle = lane.theme.error
-                            ctx.globalAlpha = .28
-                            ctx.fillRect(Math.min(first, last), 0, Math.max(2, Math.abs(first - last)), height)
+                            points[g.hit.index] = ptr
+                            return {kind: "curve", points: points, nodes: true}
                         }
-                        ctx.restore()
+                        if (g.kind === "line")
+                            return {kind: "curve", points: [g.first, ptr], nodes: true}
+                        if (g.kind === "freehand")
+                            return {kind: "curve", points: [...g.points, ptr], nodes: false}
+                        if (g.kind === "erase")
+                            return {kind: "erase", first: g.first[0], last: ptr[0]}
+                        return null
                     }
+
+                    ParameterTexture {
+                        visible: !!(liveGraph.liveState && liveGraph.liveState.kind === "curve"
+                                    && liveGraph.liveState.points.length >= 2)
+                        layers: visible ? [{
+                            rows: [{points: liveGraph.liveState.points}],
+                            color: String(lane.manualColor),
+                            width: 2.2 * lane.uiScale,
+                            dash: [],
+                            nodeWidth: liveGraph.liveState.nodes ? 6.5 * lane.uiScale : 0
+                        }] : []
+                    }
+
+                    Rectangle {
+                        visible: !!(liveGraph.liveState && liveGraph.liveState.kind === "erase")
+                        readonly property real xA: visible ? lane.xForTime(liveGraph.liveState.first) - lane.leftInset : 0
+                        readonly property real xB: visible ? lane.xForTime(liveGraph.liveState.last) - lane.leftInset : 0
+                        x: Math.min(xA, xB)
+                        y: 0
+                        width: Math.max(2, Math.abs(xB - xA))
+                        height: parent.height
+                        color: lane.theme.error
+                        opacity: .28
+                    }
+                }
+
+                Rectangle {
+                    visible: lane.controller.referencePlaying && isFinite(lane.controller.referencePlayhead)
+                        && x >= lane.leftInset && x < lane.rightInset
+                    x: isFinite(lane.controller.referencePlayhead) ? Math.round(lane.xForTime(lane.controller.referencePlayhead)) : 0
+                    width: 1
+                    height: parent.height
+                    color: lane.theme.accent
                 }
 
                 Rectangle {

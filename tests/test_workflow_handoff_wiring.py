@@ -29,6 +29,7 @@ for _qt_dir in (
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
 
 from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 from vwa.state import draft_recovery
@@ -43,6 +44,14 @@ from vwa.ui.quick_ux_hub import QuickUxHub
 
 def _ensure_qt_app():
     return QGuiApplication.instance() or QGuiApplication([])
+
+
+def _wait_for_song_file(workspace, name):
+    for _ in range(100):
+        if any(row['name'] == name for group in workspace.files for row in group['files']):
+            return
+        QTest.qWait(25)
+    raise AssertionError(f'Song file did not appear after refresh: {name}')
 
 
 def _write_dummy_wav(path: Path, seconds: float = 0.25, sr: int = 16000) -> Path:
@@ -126,6 +135,8 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
                     self.chorus.importScore.side_effect = lambda url: chorus_score.append(url)
                     self.songs = _FakeSongs(self)
                     self.state = mock.MagicMock(task_rows=[{'jobId': str(job)}])
+                def _task_rows(self):
+                    return self.state.task_rows
                 def navigate(self, dest, **kwargs):
                     nav_calls.append((dest, kwargs))
                 def pushToast(self, *_args):
@@ -263,7 +274,7 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
                 self.assertTrue(ok)
                 saved = read_project(job)
                 self.assertEqual(Path(saved['tuning']['last_export_path']).name, 'lead_tuned.svp')
-                # Files list refreshed immediately and contains exported project
+                _wait_for_song_file(ws, 'lead_tuned.svp')
                 all_names = [f['name'] for g in ws.files for f in g['files']]
                 self.assertIn('lead_tuned.svp', all_names)
             finally:
@@ -364,6 +375,7 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
             try:
                 ws._set_job(job, persist=False)
                 ws._refresh_files()
+                _wait_for_song_file(ws, 'lead.svp')
                 # Every file row exposes stage handoff actions
                 all_rows = {f['name']: f for g in ws.files for f in g['files']}
                 self.assertIn('tuning', [a['id'] for a in all_rows['lead.svp']['actions']])
@@ -416,11 +428,13 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
                 # With active song, links file into project.vwa.json and refreshes files
                 ws._set_job(job, persist=False)
                 self.assertTrue(conv.linkToCurrentSong(str(ext_out)))
+                _wait_for_song_file(ws, 'out.ustx')
                 all_names = [f['name'] for g in ws.files for f in g['files']]
                 self.assertIn('out.ustx', all_names)
                 internal_out = job / 'converted.ustx'
                 internal_out.write_text('name: internal\n', encoding='utf-8')
                 self.assertTrue(conv.linkToCurrentSong(str(internal_out)))
+                _wait_for_song_file(ws, 'converted.ustx')
                 all_names = [f['name'] for g in ws.files for f in g['files']]
                 self.assertIn('converted.ustx', all_names)
             finally:

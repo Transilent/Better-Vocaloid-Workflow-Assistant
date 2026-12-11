@@ -168,6 +168,9 @@ class QuickSongWorkspace(QObject):
         self._recent = []
         self._applied = set(bridge.state.available_routes)
         self._lane = WorkerLane(self, 'vwa-recent-songs')
+        self._files_lane = WorkerLane(self, 'vwa-song-files')
+        self._files_revision = 0
+        self._files_pending = False
         self._file_timer = QTimer(self)
         self._file_timer.setSingleShot(True)
         self._file_timer.setInterval(150)
@@ -213,17 +216,34 @@ class QuickSongWorkspace(QObject):
     @Slot()
     def refreshFiles(self):
         if self._job:
+            self._files_revision += 1
             self._file_timer.start()
 
     def _refresh_files(self):
-        if not self._job:
+        job = self._job
+        if job is None:
             return
-        try:
-            self._project = resolve_paths(self._job, read_project(self._job))
-            self._files = _song_files(self._job, self._project)
-        except (OSError, ValueError):
-            self._files = []
-        self.changed.emit()
+        if self._files_lane.kind:
+            self._files_pending = True
+            return
+        revision = self._files_revision
+
+        def work(stop, _send):
+            project = resolve_paths(job, read_project(job))
+            return project, _song_files(job, project) if not stop.is_set() else []
+
+        def finish(result, error):
+            if job == self._job and revision == self._files_revision:
+                if error is None:
+                    self._project, self._files = result
+                else:
+                    self._files = []
+                self.changed.emit()
+            if self._files_pending:
+                self._files_pending = False
+                self._refresh_files()
+
+        self._files_lane.start('song-files', work, finish)
 
     def _set_job(self, job, *, persist):
         job = Path(job).resolve() if job else None
@@ -250,7 +270,7 @@ class QuickSongWorkspace(QObject):
 
         def work(stop, _send):
             rows = []
-            for job in job_directories():
+            for job in job_directories(check=stop.is_set):
                 if stop.is_set():
                     return []
                 try:
@@ -266,7 +286,7 @@ class QuickSongWorkspace(QObject):
                 except (OSError, ValueError):
                     continue
                 result.append({
-                    'id': str(job.resolve()),
+                    'id': str(job),
                     'title': str(project.get('title') or job.name),
                     'stages': _song_stage_dots(project),
                 })
@@ -289,6 +309,14 @@ class QuickSongWorkspace(QObject):
         chorus = bridge.loaded_panel('chorus')
         if chorus is not None and chorus.worker.kind:
             bridge.pushToast('请等当前修音处理结束后再切换歌曲。', 'warning')
+            return False
+        writes = (
+            ('_tuning_work', {'tuning-running', 'tuning-exporting', 'tuning-registering'}),
+            ('_mixdown_work', {'mixdown-export', 'mixdown-register'}),
+            ('_delivery_work', {'delivery-export', 'delivery-pack', 'delivery-cover', 'delivery-original-cover'}),
+        )
+        if any(getattr(getattr(bridge, name, None), 'kind', '') in kinds for name, kinds in writes):
+            bridge.pushToast('请先保存修音，或等当前处理结束后再切换歌曲。', 'warning')
             return False
         return True
 
@@ -361,16 +389,16 @@ class QuickSongWorkspace(QObject):
         except (OSError, ValueError):
             return False
         if self._job and target == self._job:
-            self._refresh_files()
+            self.refreshFiles()
         return True
 
-    def apply_to_page(self, route, *, tuning_source=None):
+    def apply_to_page(self, route, *, tuning_source=None, preparation_draft=None):
         if route in self._applied and tuning_source is None:
             return
         bridge = self.bridge
         project = self._project
         if route == 'processing':
-            bridge.restore_song_preparation(project)
+            bridge.restore_song_preparation(project, base_draft=preparation_draft)
         elif route == 'tuning':
             tuning = project.get('tuning', {})
             prepared = project.get('preparation', {}).get('projects') or []
@@ -419,7 +447,7 @@ class QuickSongWorkspace(QObject):
                 rows.extend({'path': path} for path in selected)
             update_project(job, {'linked_external_files': rows})
             if job == self._job:
-                self._refresh_files()
+                self.refreshFiles()
             return True
         except (OSError, ValueError) as error:
             self.bridge.pushToast(str(error), 'warning')
@@ -486,6 +514,12 @@ class QuickSongWorkspace(QObject):
             else:
                 bridge.delivery.pick('mix_audio_path', url)
 
-    def close(self):
+    def close(self, timeout=2.5):
         self._file_timer.stop()
-        self._lane.close()
+        from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
+
+        lanes = self._lane, self._files_lane
+        for lane in lanes:
+            if not lane.is_closed:
+                lane.begin_close()
+        wait_for_lanes(lanes, SHUTDOWN_TIMEOUT if timeout is None else timeout)

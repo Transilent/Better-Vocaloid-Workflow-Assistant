@@ -26,7 +26,7 @@ from vwa.chorus.chorus_notes import segment_vocal_notes
 from vwa.chorus.chorus_project import ChorusProject, Recording
 from vwa.app import common
 from vwa.formats import project_io
-from vwa.delivery import publication_draft_service
+from vwa.delivery import publication
 from vwa.tuning import tuning_timeline
 
 
@@ -39,7 +39,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
             "t0 = time.perf_counter()\n"
             "mods = ['vwa.app.common', 'vwa.app.vwa_config', 'vwa.state.workspace_routes', 'vwa.state.workspace_settings', "
             "'vwa.state.workspace_controller', 'vwa.ui.quick_results', 'vwa.chorus.chorus_project', "
-            "'vwa.chorus.chorus_review_service', 'vwa.delivery.publication_draft_service', "
+            "'vwa.chorus.chorus_review_service', 'vwa.delivery.publication', "
             "'vwa.mixdown.mixdown_handoff_service', 'vwa.tuning.tuning_timeline', "
             "'vwa.state.task_actions_service', 'vwa.formats.project_convert_service', 'vwa.preparation.mdx']\n"
             "for m in mods:\n"
@@ -122,9 +122,9 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
 
             bad_bundle = root / 'bundle'
             bad_bundle.mkdir()
-            (bad_bundle / 'manifest.json').write_text('{"state": "broken"}', encoding='utf-8')
+            (bad_bundle / 'source-info.json').write_text('{"state": "broken"}', encoding='utf-8')
             with self.assertRaises(ValueError):
-                publication_draft_service._inspect_bundle(bad_bundle)
+                publication.read_source_info(bad_bundle)
 
     def test_repeated_cache_and_atomic_json_cycles_leak_no_handles_tmp_or_memory(self):
         """Simulate prolonged editing sessions: repeated CAS writes, LRU eviction, and atomic JSON saves."""

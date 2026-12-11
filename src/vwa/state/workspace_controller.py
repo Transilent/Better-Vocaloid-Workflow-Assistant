@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from vwa.state.workspace_routes import PAGE_SPECS
+from vwa.state.workspace_routes import PAGE_SPECS, resolve_route
 from vwa.app.i18n import current_language, tr
 from vwa.preparation.preparation_commands import PreparationDraft
 from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
@@ -67,8 +67,8 @@ class WorkspaceController:
                       key=lambda spec: spec.sidebar_order)
 
     def navigate(self, destination):
-        spec = next((spec for spec in PAGE_SPECS if spec.page_id == destination), None)
-        target = (spec.target or spec.page_id) if spec else None
+        resolved = resolve_route(destination)
+        target = resolved.canonical_id if resolved is not None else None
         if target not in self.available_routes or target == self.route:
             return False
         if target == 'components':
@@ -243,14 +243,18 @@ class WorkspaceController:
         draft = self.draft
         voice = draft.voice_mode
         if voice == 'import':
-            separator = ''
-        elif voice == 'roformer_onnx' or (voice == 'dual' and draft.separator_model == 'roformer_onnx'):
-            separator = 'roformer_onnx'
-        elif voice == 'roformer' or (voice == 'dual' and draft.separator_model == 'roformer'):
-            separator = 'roformer'
+            separators = []
+        elif voice == 'duality_karaoke' or (voice in ('dual', 'single') and draft.separator_model == 'duality_karaoke'):
+            separators = ['duality_kara2', 'roformer_onnx']
+        elif voice == 'duality' or (voice in ('dual', 'single') and draft.separator_model == 'duality'):
+            separators = ['duality_kara2']
+        elif voice == 'roformer_onnx' or (voice in ('dual', 'single') and draft.separator_model == 'roformer_onnx'):
+            separators = ['roformer_onnx']
+        elif voice == 'roformer' or (voice in ('dual', 'single') and draft.separator_model == 'roformer'):
+            separators = ['roformer']
         else:
-            separator = 'builtin'
-        required = [separator] if separator else []
+            separators = ['builtin']
+        required = list(separators)
         if (draft.fields['target'] != 'separation' and draft.fields['recognize_lyrics']
                 and PROFILES[draft.fields['language']].asr_feature == QWEN_FEATURE):
             required.append(QWEN_FEATURE)
@@ -262,7 +266,7 @@ class WorkspaceController:
         ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
         if by_id.get('builtin', {}).get('can_use') is False:
             ready.discard('builtin')
-        if separator == 'roformer' and known:
+        if 'roformer' in separators and known:
             roformer_health = by_id.get('roformer', {}).get('health', {})
             installed_list = roformer_health.get('installed_runtimes')
             if isinstance(installed_list, (list, tuple)):
@@ -277,12 +281,17 @@ class WorkspaceController:
                 ready.add('roformer')
             else:
                 ready.discard('roformer')
-        elif separator == 'roformer_onnx' and known:
+        if 'roformer_onnx' in separators and known:
             onnx_health = by_id.get('roformer_onnx', {}).get('health', {})
             if onnx_health.get('installed_precisions'):
                 ready.add('roformer_onnx')
             else:
                 ready.discard('roformer_onnx')
+        if 'duality_kara2' in separators and known:
+            if by_id.get('duality_kara2', {}).get('status') == 'ready':
+                ready.add('duality_kara2')
+            else:
+                ready.discard('duality_kara2')
         return {
             'components': required, 'ready': known,
             'readyIds': [key for key in by_id if key in ready],
@@ -305,7 +314,7 @@ class WorkspaceController:
 
     def use_builtin_component(self):
         plan = self.component_plan
-        if not plan['builtinReady'] or not ({'roformer', 'roformer_onnx'} & set(plan['missingIds'])):
+        if not plan['builtinReady'] or not ({'roformer', 'roformer_onnx', 'duality_kara2'} & set(plan['missingIds'])):
             return False
         mode = self.draft.voice_mode
         if not self._use_separation_row(next(row for row in self.rows if row['id'] == 'builtin')):
@@ -318,7 +327,7 @@ class WorkspaceController:
         if self.active or self.rows_runtime != self.runtime or not row.get('can_use'):
             return False
         model = row.get('model')
-        if model not in ('dual', 'roformer', 'roformer_onnx'):
+        if model not in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
             return False
         device = self.runtime if model == 'roformer' else 'auto'
         if (self.draft.voice_mode, self.draft.separator_model, self.draft.roformer_device) != ('dual', model, device):

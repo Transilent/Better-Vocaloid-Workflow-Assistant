@@ -427,7 +427,7 @@ Item {
                                         theme: board.theme; y: parent.height + 3
                                         Repeater {
                                             model: board.controller.boardTemplates
-                                            delegate: MenuItem {
+                                            delegate: UiMenuItem {
                                                 required property var modelData
                                                 text: board.t(modelData.label)
                                                 onTriggered: {
@@ -878,7 +878,7 @@ Item {
                     objectName: "styleLibrary"
                     anchors.fill: parent; spacing: 8; clip: true
                     model: board.visibleStyles
-                    ScrollBar.vertical: ScrollBar {}
+                    ScrollBar.vertical: UiScrollBar { theme: board.theme }
                     delegate: UiCard {
                         id: styleCard
                         required property var modelData
@@ -925,15 +925,15 @@ Item {
                                     UiMenu {
                                         id: rowMenu
                                         theme: board.theme; y: parent.height + 3
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: board.t("导出 .vwastyle 分享")
                                             onTriggered: {
                                                 board.target = styleCard.modelData
                                                 outbound.open()
                                             }
                                         }
-                                        MenuItem { text: board.t("复制一份"); onTriggered: board.controller.manageBoardStyle("copy", styleCard.modelData.id, styleCard.modelData.version) }
-                                        MenuItem {
+                                        UiMenuItem { text: board.t("复制一份"); onTriggered: board.controller.manageBoardStyle("copy", styleCard.modelData.id, styleCard.modelData.version) }
+                                        UiMenuItem {
                                             text: board.t("删除")
                                             onTriggered: { board.target = styleCard.modelData; removeStyle.open() }
                                         }
@@ -1225,33 +1225,34 @@ Item {
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: referenceScore
         title: board.t("批量选择参考虚拟歌手工程")
         fileMode: FileDialog.OpenFiles
         nameFilters: [board.t("虚拟歌手工程") + " (*.svp *.ustx *.vpr *.vprx *.vsqx *.acep)"]
-        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => board.addPendingFiles(files)) }
+        onChosenFiles: files => board.addPendingFiles(files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: referenceAudio
         title: board.t("批量选择参考人声干声音频")
         fileMode: FileDialog.OpenFiles
         nameFilters: [board.t("音频文件") + " (*.wav *.mp3 *.flac *.m4a *.ogg *.aac)"]
-        onAccepted: { const files = Array.from(selectedFiles); Qt.callLater(() => board.addPendingFiles(files)) }
+        onChosenFiles: files => board.addPendingFiles(files)
     }
-    FileDialog {
+    VwaFileDialog {
         id: inbound
         title: board.t("导入唱腔风格")
         nameFilters: ["VWA (*.vwastyle)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => board.controller.importBoardStyle(f)) }
+        onChosen: f => board.controller.importBoardStyle(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: outbound
         title: board.t("导出唱腔风格")
         fileMode: FileDialog.SaveFile
         nameFilters: ["VWA (*.vwastyle)"]
         defaultSuffix: "vwastyle"
-        onAccepted: { const id = board.target.id, ver = board.target.version, f = selectedFile; Qt.callLater(() => board.controller.exportBoardStyle(id, ver, f)) }
+        captureContext: () => ({id: board.target.id, version: board.target.version})
+        onChosen: f => board.controller.exportBoardStyle(chosenContext.id, chosenContext.version, f)
     }
     UiDialog {
         id: removeStyle

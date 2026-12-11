@@ -203,6 +203,37 @@ class DualChannelUpdateTests(unittest.TestCase):
                     channels_manifest=channels_path,
                 )
 
+    def test_defer_clears_update_open_even_when_preferences_save_fails(self):
+        from unittest.mock import patch
+        from vwa.state.workspace_settings import SettingsState
+
+        state = SettingsState([('自动', 'auto')])
+        state.release = {'version': '4.0.0-beta.3', 'available': True}
+        state.update['update_open'] = True
+        with patch('vwa.state.workspace_settings.appearance_state.defer_reminder',
+                   side_effect=OSError('read-only dir')):
+            with self.assertRaises(OSError):
+                state.defer(0)
+        self.assertFalse(state.update['update_open'])
+
+    def test_release_page_url_prefers_modelscope_for_non_direct_routes(self):
+        self.assertEqual(
+            updater.release_page_url('4.0.0-beta.3', 'auto'),
+            updater.MODELSCOPE_RELEASES,
+        )
+        self.assertEqual(
+            updater.release_page_url('4.0.0-beta.3', 'modelscope'),
+            updater.MODELSCOPE_RELEASES,
+        )
+        self.assertEqual(
+            updater.release_page_url('4.0.0-beta.3', 'direct'),
+            updater.RELEASES + '/tag/v4.0.0-beta.3',
+        )
+        self.assertEqual(
+            updater.release_page_url('', 'direct'),
+            updater.RELEASES + '/latest',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

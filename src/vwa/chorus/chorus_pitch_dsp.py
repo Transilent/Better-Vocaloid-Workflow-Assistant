@@ -1,5 +1,5 @@
 """Continuous vocal pitch correction and sample-aligned native pitch effects."""
-from ctypes import CDLL, POINTER, PyDLL, c_double, c_float, c_int, c_uint, c_void_p, cast
+from ctypes import CDLL, POINTER, c_double, c_float, c_int
 from functools import lru_cache
 import hashlib
 import json
@@ -7,23 +7,17 @@ import os
 from pathlib import Path
 
 import numpy as np
-import soxr
+
+
+def _soxr():
+    import soxr
+    return soxr
 
 
 _FLOAT_PTR = POINTER(c_float)
 _DOUBLE_PTR = POINTER(c_double)
-_PLANAR = POINTER(_FLOAT_PTR)
 _SIGNALSMITH_TONALITY_HZ = 8000.0
 _SIGNALSMITH_VOCAL_WINDOW_MS = 64.0
-_OPTIONS = (
-    0x00000001  # ProcessRealTime
-    | 0x00010000  # ThreadingNever
-    | 0x00100000  # WindowShort
-    | 0x01000000  # FormantPreserved
-    | 0x04000000  # PitchHighConsistency
-    | 0x10000000  # ChannelsTogether
-    | 0x20000000  # EngineFiner
-)
 
 
 @lru_cache(maxsize=8)
@@ -157,7 +151,7 @@ def render_continuous_time_warp(clip, rate, pad_frames, source_map, check):
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
         scale = work_rate / rate
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         work_out = max(1, round(out_frames * scale))
         work_pad = min(len(down) - 1, max(0, round(pad_frames * scale)))
         work_map = np.interp(
@@ -167,7 +161,7 @@ def render_continuous_time_warp(clip, rate, pad_frames, source_map, check):
         ) * scale
         work_map = np.maximum.accumulate(np.clip(work_map, 0., max(0., len(down) - work_pad - 1.)))
         warped = render_continuous_time_warp(down.T, work_rate, work_pad, work_map, check)
-        restored = soxr.resample(warped.T, work_rate, rate).T
+        restored = _soxr().resample(warped.T, work_rate, rate).T
         if restored.shape[1] < out_frames:
             tail = np.repeat(restored[:, -1:], out_frames - restored.shape[1], axis=1)
             return np.ascontiguousarray(np.concatenate((restored, tail), axis=1), dtype=np.float32)
@@ -225,6 +219,18 @@ def signalsmith_pitch_time_warp_available(root=None, environment=None):
     return dll is not None and _signalsmith_pitch_time_warp_api(str(dll)) is not None
 
 
+def _sanitize_f0_hz(f0_hz, expected_len: int):
+    if f0_hz is None:
+        return None
+    arr = np.asarray(f0_hz, dtype=np.float64)
+    if arr.ndim != 1 or len(arr) != expected_len:
+        raise ValueError('基频引导曲线长度与修音曲线不一致。')
+    valid = np.isfinite(arr) & (arr >= 55.0) & (arr <= 1600.0)
+    if not np.any(valid):
+        return None
+    return np.ascontiguousarray(np.where(valid, arr, 0.0), dtype=np.float64)
+
+
 def _signalsmith_pitch_time_warp_stream(
     clip, rate, pad_frames, source_map, shift, check,
     *, tonality_hz=_SIGNALSMITH_TONALITY_HZ, formants=True, f0_hz=None, window_ms=_SIGNALSMITH_VOCAL_WINDOW_MS,
@@ -242,7 +248,7 @@ def _signalsmith_pitch_time_warp_stream(
     source = np.ascontiguousarray(clip, dtype=np.float32)
     smap = np.ascontiguousarray(source_map, dtype=np.float64)
     ctrl = np.ascontiguousarray(shift, dtype=np.float64) if shift is not None else None
-    f0_arr = np.ascontiguousarray(f0_hz, dtype=np.float64) if f0_hz is not None else None
+    f0_arr = _sanitize_f0_hz(f0_hz, out_frames)
     output = np.empty((channels, out_frames), dtype=np.float32)
     if vocal_fn is not None:
         latency = vocal_fn(
@@ -292,7 +298,7 @@ def render_continuous_pitch_time_warp(
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
         scale = work_rate / rate
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         work_out = max(1, round(out_frames * scale))
         work_pad = min(len(down) - 1, max(0, round(pad_frames * scale)))
         work_map = np.interp(
@@ -308,7 +314,7 @@ def render_continuous_pitch_time_warp(
             down.T, work_rate, work_pad, work_map, work_shift, check,
             tonality_hz=tonality_hz, formants=formants, f0_hz=work_f0, window_ms=window_ms,
         )
-        restored = soxr.resample(warped.T, work_rate, rate).T
+        restored = _soxr().resample(warped.T, work_rate, rate).T
         if restored.shape[1] < out_frames:
             tail = np.repeat(restored[:, -1:], out_frames - restored.shape[1], axis=1)
             return np.ascontiguousarray(np.concatenate((restored, tail), axis=1), dtype=np.float32)
@@ -336,7 +342,7 @@ def _signalsmith_stream(
     channels, frames = clip.shape
     source = np.ascontiguousarray(clip, dtype=np.float32)
     control = np.ascontiguousarray(shift, dtype=np.float64)
-    f0_arr = np.ascontiguousarray(f0_hz, dtype=np.float64) if f0_hz is not None else None
+    f0_arr = _sanitize_f0_hz(f0_hz, frames)
     output = np.empty_like(source)
     if vocal_fn is not None:
         latency = vocal_fn(
@@ -383,7 +389,7 @@ def render_signalsmith_pitch(
     work_rate = rate
     while work_rate > 96000:
         work_rate = round(work_rate / 2)
-    down = soxr.resample(clip.T, rate, work_rate)
+    down = _soxr().resample(clip.T, rate, work_rate)
     control = np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(shift)), shift)
     work_f0 = (np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(f0_hz)), f0_hz)
                if f0_hz is not None else None)
@@ -391,7 +397,7 @@ def render_signalsmith_pitch(
         down.T, work_rate, control, check,
         tonality_hz=tonality_hz, formants=formants, f0_hz=work_f0, window_ms=window_ms,
     )
-    restored = soxr.resample(changed.T, work_rate, rate).T
+    restored = _soxr().resample(changed.T, work_rate, rate).T
     if restored.shape[1] < len(shift):
         return np.concatenate((restored, clip[:, restored.shape[1]:]), axis=1)
     return restored[:, :len(shift)]
@@ -468,134 +474,30 @@ def bypass_unvoiced_sibilants(dry, wet, rate, shift=None):
 
 
 def resolve_pitch_engine(engine='auto'):
-    """Choose the concrete pitch engine independent of auto/manual edit origin."""
+    """Choose the concrete pitch engine independent of auto/manual edit origin.
+
+    Signalsmith (MIT native DLL bundled in components/native-audio/) is the sole
+    primary engine; legacy 'r3' values normalize to 'signalsmith' (or pure-Python
+    'vwa' fallback when the native DLL is absent in headless sandboxes).
+    """
     if engine == 'signalsmith':
         return 'signalsmith'
     if engine == 'vwa':
         return 'vwa'
-    if engine == 'r3':
-        return 'r3'
     return 'signalsmith' if signalsmith_available() else 'vwa'
 
 
-def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboard_loader=None):
+def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboard_loader=None, f0_hz=None):
     """Unified continuous pitch rendering path independent of manual/auto edit flags."""
+    del pedalboard_loader  # Retained only for signature compatibility; Pedalboard/R3 hack retired.
     if clip.shape[1] != len(shift):
         raise ValueError('修音曲线与音频长度不一致。')
     if not np.any(shift):
         return clip
     resolved = resolve_pitch_engine(engine)
     if resolved == 'signalsmith':
-        return render_signalsmith_pitch(clip, rate, shift, check)
-    if resolved == 'vwa':
-        if engine == 'vwa' or (rate <= 96000 and float(np.max(np.abs(shift))) <= 1.0):
-            return render_vocal_pitch(clip, rate, shift, check)
-        try:
-            if pedalboard_loader is not None:
-                pedalboard_loader()
-            return render_pitch(clip, rate, shift, check)
-        except RuntimeError:
-            return render_vocal_pitch(clip, rate, shift, check)
-    if pedalboard_loader is not None:
-        pedalboard_loader()
-    return render_pitch(clip, rate, shift, check)
-
-
-@lru_cache(maxsize=1)
-def _rubberband():
-    # The managed Pedalboard wheel exports the public Rubber Band C API.
-    # time_stretch selects a fixed-ratio pitch mode even for variable input.
-    try:
-        import pedalboard_native
-
-        # These calls process one short block on a background thread. Keep the
-        # GIL through each call instead of competing with the audio pump for it
-        # several times per block.
-        api = PyDLL(pedalboard_native.__file__)
-        for name, result, args in (
-            ('new', c_void_p, (c_uint, c_uint, c_int, c_double, c_double)),
-            ('delete', None, (c_void_p,)),
-            ('get_engine_version', c_int, (c_void_p,)),
-            ('get_preferred_start_pad', c_uint, (c_void_p,)),
-            ('get_start_delay', c_uint, (c_void_p,)),
-            ('set_max_process_size', None, (c_void_p, c_uint)),
-            ('set_pitch_scale', None, (c_void_p, c_double)),
-            ('process', None, (c_void_p, _PLANAR, c_uint, c_int)),
-            ('available', c_int, (c_void_p,)),
-            ('retrieve', c_uint, (c_void_p, _PLANAR, c_uint)),
-        ):
-            fn = getattr(api, 'rubberband_' + name)
-            fn.restype, fn.argtypes = result, args
-    except (ImportError, OSError, AttributeError) as error:
-        raise RuntimeError('修音组件不支持连续变调，请在模型与组件中修复 Pedalboard。') from error
-    return api
-
-
-def _pointers(planar, frame):
-    start = planar.ctypes.data + frame * planar.strides[1]
-    return (_FLOAT_PTR * len(planar))(
-        *(cast(start + channel * planar.strides[0], _FLOAT_PTR) for channel in range(len(planar))))
-
-
-def _stream(clip, rate, shift, check):
-    api = _rubberband()
-    channels, frames = clip.shape
-    ratios = np.exp2(shift / 12.)
-    state = api.rubberband_new(rate, channels, _OPTIONS, 1., ratios[0])
-    if not state:
-        raise RuntimeError('无法初始化合唱修音。')
-    try:
-        if api.rubberband_get_engine_version(state) != 3:
-            raise RuntimeError('修音组件缺少 Rubber Band R3。')
-        start_pad = api.rubberband_get_preferred_start_pad(state)
-        delay = api.rubberband_get_start_delay(state)
-        block = max(64, round(512 * rate / 44100))
-        api.rubberband_set_max_process_size(state, block)
-        # Pad before the first sample and give the tail room to drain. Advance
-        # scheduled changes and trim the output by the reported start delay.
-        total = start_pad + frames + start_pad + delay + block
-        source = np.zeros((channels, total), dtype=np.float32)
-        source[:, start_pad:start_pad + frames] = clip
-        output = np.empty((channels, frames + delay), dtype=np.float32)
-        written = 0
-        for start in range(0, total, block):
-            check()
-            count = min(block, total - start)
-            at = min(frames - 1, max(0, start - start_pad + delay + count // 2))
-            api.rubberband_set_pitch_scale(state, ratios[at])
-            api.rubberband_process(state, _pointers(source, start), count, start + count == total)
-            available = min(api.rubberband_available(state), output.shape[1] - written)
-            if available > 0:
-                written += api.rubberband_retrieve(state, _pointers(output, written), available)
-            if written == output.shape[1]:
-                return output[:, delay:]
-        raise RuntimeError('修音组件返回的采样不足。')
-    finally:
-        api.rubberband_delete(state)
-
-
-def render_pitch(clip, rate, shift, check):
-    """Render a channel-major excerpt of the same length as its input."""
-    if clip.shape[1] != len(shift):
-        raise ValueError('修音曲线与音频长度不一致。')
-    if not np.any(shift):
-        return clip
-    if not np.isfinite(shift).all() or np.max(np.abs(shift)) > 72.:
-        raise ValueError('修音曲线包含无效音高。')
-    if rate <= 96000:
-        return _stream(clip, rate, shift, check)
-    # Use a stable analysis rate for very high-rate recordings, then restore
-    # the exact project length. Voice harmonics stay well within this band.
-    work_rate = rate
-    while work_rate > 96000:
-        work_rate = round(work_rate / 2)
-    down = soxr.resample(clip.T, rate, work_rate)
-    control = np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(shift)), shift)
-    changed = _stream(down.T, work_rate, control, check)
-    restored = soxr.resample(changed.T, work_rate, rate).T
-    if restored.shape[1] < len(shift):
-        return np.concatenate((restored, clip[:, restored.shape[1]:]), axis=1)
-    return restored[:, :len(shift)]
+        return render_signalsmith_pitch(clip, rate, shift, check, f0_hz=f0_hz)
+    return render_vocal_pitch(clip, rate, shift, check)
 
 
 def _waveform_overlap(source, rate, source_clock, check):
@@ -651,10 +553,10 @@ def render_vocal_pitch(clip, rate, shift, check):
         work_rate = rate
         while work_rate > 96000:
             work_rate = round(work_rate / 2)
-        down = soxr.resample(clip.T, rate, work_rate)
+        down = _soxr().resample(clip.T, rate, work_rate)
         control = np.interp(np.arange(len(down)) * (rate / work_rate), np.arange(len(shift)), shift)
         changed = render_vocal_pitch(down.T, work_rate, control, check)
-        restored = soxr.resample(changed.T, work_rate, rate).T
+        restored = _soxr().resample(changed.T, work_rate, rate).T
         if restored.shape[1] < len(shift):
             return np.concatenate((restored, clip[:, restored.shape[1]:]), axis=1)
         return restored[:, :len(shift)]
@@ -664,7 +566,7 @@ def render_vocal_pitch(clip, rate, shift, check):
     clock = np.r_[0., np.cumsum(np.exp2(-np.asarray(shift, dtype=np.float64) / 12.))]
     target_len = max(1, round(clock[-1]))
     src_frames = np.interp(np.arange(target_len), clock, np.arange(len(clock)))
-    expanded = soxr.resample(clip.T, rate, rate * 2, quality='HQ')
+    expanded = _soxr().resample(clip.T, rate, rate * 2, quality='HQ')
     positions = np.minimum(src_frames * 2., len(expanded) - 1.)
     left = positions.astype(np.int64)
     right = np.minimum(left + 1, len(expanded) - 1)

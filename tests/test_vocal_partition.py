@@ -280,9 +280,10 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-') as temp:
     result=json.loads((job/'separation-report.json').read_text(encoding='utf-8'))
     assert result['partition']['status']=='applied'
     first=stage_signature(job,request,'separation')
-    from vwa.preparation import artifact_cache
-    original_hash=artifact_cache.file_hash
-    with patch('vwa.preparation.artifact_cache.file_hash',side_effect=lambda p:'changed' if Path(p).name=='vocal_partition.py' else original_hash(p)):
+    # Source .py file hashing must not invalidate separation stage cache keys;
+    # only explicit version bumps (vocal_partition.ALGORITHM_VERSION / ARTIFACT_CACHE_SCHEMA_VERSION) do.
+    from vwa.tuning import vocal_partition
+    with patch.object(vocal_partition, 'ALGORITHM_VERSION', vocal_partition.ALGORITHM_VERSION + 1):
         assert first!=stage_signature(job,request,'separation')
 
 print('PASS: spectral leakage, distinct harmony, backing-only/quiet/antiphase, bounded chunks, cancellation, pipeline and receipts')

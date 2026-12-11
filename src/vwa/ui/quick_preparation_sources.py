@@ -189,9 +189,9 @@ class QuickPreparationSources(QObject):
 
         self._card_worker.start('preparation-recommendation', work, finish)
 
-    def close(self):
+    def close(self, timeout=2.5):
         self.clearRecommendation()
-        self._card_worker.close()
+        self._card_worker.close(timeout=timeout)
 
     @Slot(str, result=bool)
     def applyRecommendationCard(self, priority):
@@ -207,11 +207,16 @@ class QuickPreparationSources(QObject):
         return True
 
     def _recommendation_cards_view(self, draft, resources, active_lang, raw_cards):
-        labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离模型',
+        labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离质量',
                   'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备',
-                  'midi_steps': '扒谱步数'}
-        values = {'dual': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
-                  'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU', False: '关闭',
+                  'midi_steps': '扒谱步数', 'analysis_dereverb': '自动去混响',
+                  'expression_tier': '原唱参考', 'svp_version': 'SVP 版本格式'}
+        values = {'dual': '内置轻量', 'duality': '高质三轨',
+                  'duality_karaoke': '和声精修', 'roformer': '旧版 PyTorch', 'roformer_onnx': '经典两段 ONNX',
+                  'auto': '自动加速', 'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU',
+                  'notes_only': '纯音符底稿', 'pitch_only': '原唱音高', 'full_reference': '原唱唱腔参考',
+                  'sv1_compat': 'SV1 通用版', 'sv2_native': 'SV2 原生版',
+                  True: '开启', False: '关闭',
                   8: '8 步（极速）', 16: '16 步（均衡）', 32: '32 步（高精）',
                   **{key: profile.label for key, profile in PROFILES.items()}}
         current = preparation.configured_hardware(draft, {'gpu_backend': resources.preference}).view
@@ -233,9 +238,9 @@ class QuickPreparationSources(QObject):
             hw_parts.append(tr('磁盘可用 {0}', capacity(resources.output_free)))
 
         meta = {
-            'speed': ('极速出谱', '8 步快速扒谱，适合快速试听与初稿。', 'play'),
-            'balanced': ('均衡默认', '16 步标准扒谱，速度与音符清晰度平衡。', 'sparkles'),
-            'quality': ('高精扒谱', '32 步精细扒谱，适合密集配器与正式翻调。', 'waveform'),
+            'speed': ('极速出谱', '内置轻量分离 + 8 步快速扒谱，优先省时，适合快速试听与打底稿。', 'play'),
+            'balanced': ('均衡翻调', '16 步标准扒谱 + 优先高质三轨分离与自动去混响，大多数歌曲首选。', 'sparkles'),
+            'quality': ('精细精修', '32 步高精扒谱 + 优先和声精修、去混响与唱腔参考，适合密集配器与多层和声。', 'waveform'),
         }
         recommended_key = 'balanced'
 
@@ -246,18 +251,22 @@ class QuickPreparationSources(QObject):
             sep_key = plan.get('separator', '')
             bs_installed = bool(plan.get('bs_installed'))
             bs_banner = plan.get('bs_banner') or {}
-            sep_name = {'builtin': 'Karaoke 2', 'roformer': 'BS-RoFormer',
-                        'roformer_onnx': 'BS-RoFormer ONNX', '': tr('使用导入的分轨')}.get(sep_key, sep_key)
+            sep_name = {'builtin': tr('内置轻量'), 'duality': tr('高质三轨'),
+                        'duality_kara2': tr('高质三轨'), 'duality_karaoke': tr('和声精修'),
+                        'roformer': tr('旧版 PyTorch'), 'roformer_onnx': tr('经典两段 ONNX'),
+                        '': tr('使用导入的分轨')}.get(sep_key, sep_key)
             dev_key = plan['changes'].get('roformer_device') or plan['changes'].get('separation_device') or plan.get('core_device', 'cpu')
-            dev_name = values.get(dev_key, str(dev_key).upper())
+            dev_name = tr(values.get(dev_key, str(dev_key).upper()))
             if sep_key == 'builtin' and bs_banner:
                 engine_line = tr('暂用 {0} · {1}', sep_name, dev_name)
             elif sep_key:
-                engine_line = f'{sep_name} · {dev_name}'
+                derev_tag = ' · ' + tr('去混响') if (plan['changes'].get('analysis_dereverb') and plan.get('foxjoy_ready')) else ''
+                engine_line = f'{sep_name} · {dev_name}{derev_tag}'
             else:
                 engine_line = sep_name
 
             bs_install_id = bs_banner.get('component') or ''
+            bs_bundle_id = bs_banner.get('bundle_id') or ''
             bs_banner_text = ''
             if bs_install_id:
                 dl_bytes = int(bs_banner.get('download') or 0)
@@ -265,7 +274,7 @@ class QuickPreparationSources(QObject):
                 bs_banner_text = tr('推荐装 {0}{1}', tr(bs_banner.get('title') or bs_install_id), size_part)
 
             changes = [tr('{0}改为 {1}', tr(labels[name]), tr(values[val]))
-                       for name, val in plan['changes'].items() if val != current.get(name)]
+                       for name, val in plan['changes'].items() if name in labels and val != current.get(name)]
             missing_lyrics = [tr(t) for t in (plan.get('missing_lyrics') or ())]
             missing_core = [tr(t) for t in (plan.get('missing') or ())]
 
@@ -279,6 +288,7 @@ class QuickPreparationSources(QObject):
                 lyric_line = tr('{0}歌词识别与对齐已就绪', lang_label)
 
             install_id = plan.get('missing_install_id') or ''
+            install_bundle = plan.get('missing_install_bundle') or ''
             install_bytes = int(plan.get('missing_install_bytes') or 0)
             install_label = ''
             if install_id:
@@ -294,6 +304,7 @@ class QuickPreparationSources(QObject):
                 'engine': engine_line,
                 'bsInstalled': bs_installed,
                 'bsInstallId': bs_install_id,
+                'bsBundleId': bs_bundle_id,
                 'bsBannerText': bs_banner_text,
                 'bsSpaceOk': bool(bs_banner.get('space_ok', True)),
                 'lyricStatus': lyric_line,
@@ -303,6 +314,7 @@ class QuickPreparationSources(QObject):
                 'canApply': bool(plan.get('can_apply')),
                 'missingCore': missing_core,
                 'installId': install_id,
+                'installBundle': install_bundle,
                 'installLabel': install_label,
             })
 
@@ -346,7 +358,8 @@ class QuickPreparationSources(QObject):
     def _recommendation_view(self, draft, resources, plan):
         labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离模型',
                   'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备'}
-        values = {'dual': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
+        values = {'dual': 'Karaoke 2', 'duality': 'Mel-Band RoFormer 三轨',
+                  'duality_karaoke': '双段精修和声', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
                   'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU', False: '关闭',
                   **{key: profile.label for key, profile in PROFILES.items()}}
         # Show the changes against the effective execution configuration, including global preferences.
@@ -365,7 +378,9 @@ class QuickPreparationSources(QObject):
             return tr('未知') if value is None else format_size(value)
 
         separator = plan['separator']
-        name = {'builtin': 'Karaoke 2', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
+        name = {'builtin': 'Karaoke 2', 'duality': 'Mel-Band RoFormer 三轨',
+                'duality_kara2': 'Mel-Band RoFormer 三轨', 'duality_karaoke': '双段精修和声',
+                'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
                 '': '使用导入的分轨'}[separator]
         return {
             'name': tr(name), 'changes': changes, 'reasons': [tr(reason) for reason in plan['reasons']],

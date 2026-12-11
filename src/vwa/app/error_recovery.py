@@ -7,6 +7,11 @@ from vwa.state.project_state import read_preparation_status
 
 
 def explain(error, stage='', cancelled=False, paused=False):
+    from vwa.app.vwa_errors import VwaError
+
+    if isinstance(error, VwaError) and not cancelled and not paused:
+        info = error.explain()
+        return {'title': info['title'], 'message': info['message'], 'action': info['action'], 'code': info['code']}
     raw = str(error)
     text = raw.casefold()
     if paused:
@@ -108,6 +113,6 @@ def retry_with_cpu(job):
     path = Path(job) / 'request.json'
     request = json.loads(path.read_text(encoding='utf-8'))
     request['tools'].update(separation_device='cpu', midi_device='cpu')
-    if (request.get('single_separator') or request.get('voice_mode')) in ('roformer', 'roformer_onnx'):
+    if (request.get('single_separator') or request.get('voice_mode')) in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
         request['roformer_device'] = 'cpu'
     atomic_json(path, request)

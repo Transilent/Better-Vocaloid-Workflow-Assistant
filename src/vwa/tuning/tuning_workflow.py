@@ -28,8 +28,6 @@ import tempfile
 import threading
 import uuid
 
-from vwa import APP_ROOT as ROOT
-
 from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
 from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch,selected_indices
 from vwa.tuning.tuning_clock import ProjectClock
@@ -37,10 +35,11 @@ from vwa.tuning.tuning_native import NativeProject
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, SVP_PHONEME_ATTRIBUTES, reference_detail_options
 from vwa.tuning.tuning_sources import (
     RETAINED_CHANNELS, all_standard_vpr, apply_native_source, reference_pitch_measure,
-    restore_prepared_curves, restore_prepared_pitch, sources_for, validate_source,
+    restore_prepared_curves, restore_prepared_pitch, restore_vsqx_sequence, sources_for, validate_source,
 )
 from vwa.formats.svp_adapter import Layout, encode as encode_svp
 from vwa.formats.project_io import (
+    copy_project_data,
     STYLE_ADAPTERS,
     TUNING_SUFFIXES,
     SourceSnapshot,
@@ -58,13 +57,8 @@ from vwa.tuning.tuning_execution import (EDITOR_OPTION_KEYS, check_targets, norm
 
 SCHEMA=1
 COMMIT_SCHEMA=1
+TUNING_CACHE_SCHEMA_VERSION = 2  # Bump when tuning runtime cache/receipt semantics change.
 _LOCKS={};_LOCK_GUARD=threading.Lock()
-CONTRIBUTORS=('src/vwa/tuning/tuning_workflow.py','src/vwa/tuning/tuning_engine.py','src/vwa/tuning/vocal_expression.py','src/vwa/tuning/vocal_timbre.py',
- 'src/vwa/analysis/vocal_analyzer.py','src/vwa/analysis/expression_component.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_catalog.py','src/vwa/tuning/style_pitch.py','src/vwa/app/common.py',
- 'src/vwa/formats/score_ir.py','src/vwa/formats/svp_adapter.py',
- 'src/vwa/tuning/tuning_execution.py','src/vwa/tuning/style_patch.py','src/vwa/tuning/preset_documents.py','src/vwa/tuning/tuning_project_identity.py','src/vwa/formats/svp_adapter.py',
- 'src/vwa/tuning/tuning_clock.py','src/vwa/tuning/tuning_native.py','src/vwa/tuning/tuning_native_pitch.py','src/vwa/tuning/tuning_sources.py',
- 'src/vwa/formats/ustx_adapter.py','src/vwa/formats/vpr_adapter.py','src/vwa/formats/vocaloid_pitch.py')
 
 
 def _read(path):
@@ -303,23 +297,51 @@ def _reference_base(handoff, options, sha256):
     return base, applied
 
 
-def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
-    """Restore the generated expression channels while preserving measured pitch and score identity."""
+def _reference_inputs(snapshot, options, handoff, for_score_edits):
     base, applied = _reference_base(handoff, options, snapshot.sha256)
     pitch = {} if for_score_edits else _prepared_pitch_inputs(handoff, options)
     edited_pitch = _prepared_edited_pitch(handoff, options, for_score_edits=for_score_edits, snapshot=snapshot)
     if not base and not pitch and not edited_pitch:
-        return snapshot
+        return None, applied, pitch, edited_pitch
     baseline = base or handoff['base']
     clean = read_source(baseline[0])
     if clean.sha256 != baseline[1] or snapshot.sha256 != handoff['source_sha256']:
         raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    return clean, applied, pitch, edited_pitch
+
+
+def reference_score_geometry(snapshot, options, handoff):
+    """Project VSQX edit protections without generating a replacement XML file."""
+    clean, applied, _, edited_pitch = _reference_inputs(snapshot, options, handoff, True)
+    if clean is None:
+        return None
+    score, original = snapshot.score.geometry
+    layout = copy.copy(original)
+    layout.sequence = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
+                                           handoff['native_changes'], edited_pitch)
+    return score, layout
+
+
+def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
+    """Restore the generated expression channels while preserving measured pitch and score identity."""
+    clean, applied, pitch, edited_pitch = _reference_inputs(snapshot, options, handoff, for_score_edits)
+    if clean is None:
+        return snapshot
+    if snapshot.format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+
+        original = snapshot.score.geometry[1]
+        updated = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
+                                       handoff['native_changes'], edited_pitch)
+        output = merge_sequence(snapshot.data, original.sequence, updated, remove_missing_controls=True)
+        verify_sequence(output, updated)
+        return replace(snapshot, data=output)
     if snapshot.format != 'svp':
         output = restore_prepared_curves(snapshot.data, clean.data, snapshot.format, applied, handoff['native_changes'])
         if edited_pitch:
             output = restore_prepared_pitch(output, clean.data, snapshot.format, edited_pitch)
         return replace(snapshot, data=output)
-    data = copy.deepcopy(snapshot.data)
+    data = copy_project_data(snapshot.data)
     for index, names in applied.items():
         group = data['tracks'][index]['mainGroup']
         base_group = clean.data['tracks'][index]['mainGroup']
@@ -526,25 +548,41 @@ def _check_source(root,spec):
 
 
 def _dependencies(options,format):
-    contributors=CONTRIBUTORS+('src/vwa/formats/acep_adapter.py',) if format in ('acep','ufdata') else CONTRIBUTORS
-    if format=='vsqx':
-        contributors+=('src/vwa/formats/vsqx_adapter.py',)
-    if format=='vprx':
-        contributors+=('src/vwa/formats/vprx_adapter.py',)
+    from vwa.analysis.expression_component import LOADER_VERSION, SPEC
+    from vwa.analysis.pitch_accuracy import ALGORITHM_VERSION as pitch_algorithm_version
+    from vwa.analysis.vocal_analyzer import FORMAT_VERSION as analyzer_format_version
+    from vwa.tuning.style_pitch import VERSION as style_pitch_version
+    from vwa.tuning.style_presets import VERSION as style_presets_version
+    from vwa.tuning.tuning_expression_helpers import RETAINED_CACHE_SCHEMA_VERSION
+    from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+    from vwa.tuning.vocal_expression import ALGORITHM_VERSION as expression_algorithm_version
+    from vwa.tuning.vocal_timbre import ALGORITHM_VERSION as timbre_algorithm_version, FEATURE_EXTRACTION_VERSION
+
+    versions = [
+        ('schema', TUNING_CACHE_SCHEMA_VERSION),
+        ('format', format),
+        ('tuning_plan', tuning_plan_version),
+        ('style_presets', style_presets_version),
+        ('style_pitch', style_pitch_version),
+        ('vocal_expression', expression_algorithm_version),
+        ('vocal_timbre', timbre_algorithm_version),
+        ('vocal_timbre_extractor', FEATURE_EXTRACTION_VERSION),
+        ('vocal_analyzer', analyzer_format_version),
+        ('expression_loader', LOADER_VERSION),
+        ('expression_wheel', SPEC['sha256']),
+        ('retained_schema', RETAINED_CACHE_SCHEMA_VERSION),
+    ]
     if EDITOR_OPTION_KEYS.intersection(options):
-        contributors+=('src/vwa/tuning/tuning_score_edits.py','src/vwa/formats/project_io.py','src/vwa/app/vwa_io.py')
-        if format in ('vpr','vprx','vsqx'):
+        versions.append(('score_edits', TUNING_CACHE_SCHEMA_VERSION))
+        if format in ('vpr', 'vprx', 'vsqx'):
             from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
-            contributors+=('src/vwa/formats/vocaloid_english.py', 'src/vwa/preparation/preparation_languages.py')
             if (dict_path := resolve_dictionary_path()) is not None:
-                contributors+=((DICTIONARY_PATH.as_posix(), dict_path),)
+                versions.append((DICTIONARY_PATH.as_posix(), dict_path))
     if options.get('pitch_strokes') or (format in STYLE_ADAPTERS and options['expression_mode'] == 'reference'):
-        contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
+        versions.append(('pitch_layer', TUNING_CACHE_SCHEMA_VERSION))
     if options.get('note_edits'):
-        contributors+=('src/vwa/analysis/pitch_accuracy.py',)
-        if format == 'svp':
-            contributors+=('src/vwa/tuning/tuning_pitch_layer.py',)
-    return _execution_dependencies(options,contributors,ROOT)
+        versions.append(('pitch_accuracy', pitch_algorithm_version))
+    return _execution_dependencies(options, versions)
 
 
 def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha256=None,
@@ -555,8 +593,10 @@ def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha25
         result['prepared_reference_base'] = {'sha256': base[1], 'controls': [
             [index, list(names)] for index, names in sorted(applied.items())]}
     if pitch := _prepared_pitch_inputs(handoff, options):
+        from vwa.analysis.pitch_accuracy import ALGORITHM_VERSION as pitch_algorithm_version
         result['prepared_reference_pitch'] = {'base': handoff['base'][1], 'scores': {}, 'code': {
-            name: file_hash(ROOT / name) for name in ('src/vwa/analysis/pitch_accuracy.py', 'src/vwa/formats/project_io.py')
+            'schema': TUNING_CACHE_SCHEMA_VERSION,
+            'pitch_accuracy': pitch_algorithm_version,
         }}
         for voice, _ in pitch.values():
             folder = handoff['job'] / 'midi' / ('' if voice == 'vocals' else voice)
@@ -676,27 +716,34 @@ def score_edit_context(snapshot, geometry, identity_snapshot):
 
 
 def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=None,handoff=None,
-                   identity_snapshot=None):
+                   identity_snapshot=None, score_editor=None, observe_score=None):
     """Resolve edits against the native baseline, then apply style and manual pitch."""
     data,format=snapshot.data,snapshot.format
     edits,strokes=options.get('note_edits',[]),options.get('pitch_strokes',[])
     if not (edits or strokes):
+        if observe_score is not None:
+            observe_score(data)
         output,report=apply_project(data,options,format,cancel=cancel,progress=progress,cache=cache)
         if observe_style is not None and report.get('pitch_changed'):
             observe_style(output)
         return output,report
     from vwa.tuning.tuning_score_edits import ScoreEdits
     cancel()
-    geometry=score_layout(data,format)
-    model=ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot))
+    geometry=snapshot.score.geometry
+    model=score_editor or ScoreEdits(data,format,geometry,score_edit_context(snapshot,geometry,identity_snapshot),
+                                    allow_curve_edits=bool(options.get('allow_curve_edits')))
     if edits:
         progress('正在核对歌词和音符的修改…')
         edited,changes=model.materialize(data,edits)
     else:
         edited,changes=data,[]
+    if observe_score is not None:
+        observe_score(edited)
     if strokes:
         from vwa.tuning.tuning_pitch_layer import PitchLayer, apply_layer
-        spans=PitchLayer(data,model,geometry[1],preview=False).resolve(
+        layer=PitchLayer(data,model,geometry[1],preview=False)
+        layer.bind_inserts(model,edits)
+        spans=layer.resolve(
             strokes,{row['note_id']:row for row in edits if 'note_id' in row})
     cancel()
     indices={row['track_index'] for row in changes}
@@ -745,7 +792,7 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
     report['pitch_changed'] |= bool(reference_pitch)
     if reference_pitch and report['status'] == 'unchanged':
         report['status'] = 'applied'
-    if observe_style is not None and report['pitch_changed']:
+    if observe_style is not None and (report['pitch_changed'] or edits and options.get('allow_curve_edits')):
         observe_style(output)
     manual=[]
     if strokes:
@@ -911,7 +958,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 'receipt_verified':result['receipt_verified']})
             if status_error:result['observer_errors'].append(status_error)
             return result
-        except BaseException as error:
+        except Exception as error:
             state='cancelled' if isinstance(error,InterruptedError) else 'failed'
             if committed and _isfile(target):
                 receipt_ok=_verified_receipt(receipt_path,target,signature,spec,options,deps) is not None
@@ -994,14 +1041,57 @@ def normalize_expression_gestures(rows):
     return copy.deepcopy(rows)
 
 
-def _ustx_expression(data, part, channel):
+_USTX_EXPRESSION_META = {
+    'loudness': ('dynamics (curve)', 'dyn', -240, 120),
+    'tension': ('tension (curve)', 'tenc', -100, 100),
+    'breathiness': ('breathiness (curve)', 'brec', -100, 100),
+    'voicing': ('voicing (curve)', 'voic', 0, 100),
+}
+_VPR_EXPRESSION = {
+    'loudness': (('dynamics', 'DYN'), 'dynamics', 64, 64.0, 0, 127),
+    'breathiness': (('breathiness', 'BRE'), 'breathiness', 0, 127.0, 0, 127),
+}
+
+
+def _ustx_expression(data, part, channel, *, ensure=False):
     from vwa.formats.ustx_adapter import _native_curve
 
     abbr, low, high = _USTX_EXPRESSION[channel]
-    if channel != 'loudness' and abbr not in (data.get('expressions') or {}):
-        return None, None
+    expressions = data.get('expressions')
+    if channel != 'loudness' and (not isinstance(expressions, dict) or abbr not in expressions):
+        if not ensure:
+            return None, None
+        if not isinstance(expressions, dict):
+            expressions = {}
+            data['expressions'] = expressions
+        name, _, lo, hi = _USTX_EXPRESSION_META[channel]
+        expressions[abbr] = {
+            'name': name, 'abbr': abbr, 'type': 'Curve',
+            'min': lo, 'max': hi, 'default_value': 0, 'is_flag': False, 'flag': '',
+        }
     index, curve, reason = _native_curve(data, part, abbr, limits=(low, high))
     return index, curve if not reason else None
+
+
+def _vpr_controller_entry(part, channel):
+    aliases, canonical, default_val, scale, low, high = _VPR_EXPRESSION[channel]
+    controllers = part.get('controllers') or []
+    for idx, entry in enumerate(controllers):
+        if isinstance(entry, dict) and entry.get('name') in aliases:
+            return idx, entry, canonical, default_val, scale, low, high
+    return None, None, canonical, default_val, scale, low, high
+
+
+def _vpr_curve_from_events(events, default_val, scale):
+    return {
+        'default': 0.0,
+        'points': [
+            value
+            for row in (events or ())
+            if isinstance(row, dict) and 'pos' in row and 'value' in row
+            for value in (row['pos'], max(-1.0, min(1.0, (row['value'] - default_val) / scale)))
+        ],
+    }
 
 
 def _expression_parts(data, format):
@@ -1020,11 +1110,14 @@ def _expression_parts(data, format):
         # Native channel protection and archive media stay with the adapter.
         for track_index, track in enumerate(data.get('tracks', [])):
             for part in track.get('parts', ()):
-                dynamics = next((curve for curve in part.get('controllers', []) if curve.get('name') == 'DYN'), {})
-                values = dynamics.get('events', [])
-                if values:
-                    yield track_index, part.get('pos', 0), {'loudness': {'points': [
-                        value for row in values for value in (row['pos'], (row['value'] - 64) / 64)]}}, layout.clock
+                curves = {}
+                for channel in _VPR_EXPRESSION:
+                    _, entry, _, default_val, scale, _, _ = _vpr_controller_entry(part, channel)
+                    events = (entry or {}).get('events') or []
+                    if events:
+                        curves[channel] = _vpr_curve_from_events(events, default_val, scale)
+                if curves:
+                    yield track_index, part.get('pos', 0) * layout.clock.step, curves, layout.clock
 
 
 def _expression_points(curve, format, channel):
@@ -1148,7 +1241,7 @@ def paint_studio_expression(data, format, gestures):
     """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
     if not gestures:
         return data
-    if format not in ('svp', 'ustx'):
+    if format not in ('svp', 'ustx', 'vpr', 'vprx'):
         raise ValueError('这种工程格式的参数曲线只能查看。')
     result = copy.deepcopy(data)
     layout = score_layout(result, format)[1]
@@ -1168,10 +1261,10 @@ def paint_studio_expression(data, format, gestures):
                                                   max(note.end - part.offset for note in part.notes))
                     if painted is not curve:
                         part.group['parameters'] = {**curves, channel: painted}
-    else:
+    elif format == 'ustx':
         for part in result.get('voice_parts', []):
             for channel, rows in by_track.get(part['track_no'], {}).items():
-                index, curve = _ustx_expression(result, part, channel)
+                index, curve = _ustx_expression(result, part, channel, ensure=True)
                 if curve is None:
                     continue
                 end = max((note['position'] + note['duration'] for note in part.get('notes', ())), default=0)
@@ -1185,6 +1278,36 @@ def paint_studio_expression(data, format, gestures):
                         curves.append(painted)
                     else:
                         curves[index] = painted
+    else:
+        for track_index, track in enumerate(result.get('tracks', [])):
+            channel_rows = by_track.get(track_index, {})
+            if not channel_rows:
+                continue
+            for part in track.get('parts', ()):
+                notes = part.get('notes') or []
+                if not notes:
+                    continue
+                part_pos = int(part.get('pos', 0))
+                part_end = max((int(n.get('pos', 0)) + int(n.get('duration', 0)) for n in notes), default=0)
+                if part_end <= 0:
+                    continue
+                for channel, rows in channel_rows.items():
+                    if channel not in _VPR_EXPRESSION:
+                        continue
+                    idx, entry, canonical, default_val, scale, low, high = _vpr_controller_entry(part, channel)
+                    curve = _vpr_curve_from_events((entry or {}).get('events') or [], default_val, scale)
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part_pos * layout.clock.step, 0, part_end)
+                    if painted is not curve:
+                        pts = painted.get('points', ())
+                        new_events = [
+                            {'pos': int(round(x)), 'value': max(low, min(high, int(round(default_val + y * scale))))}
+                            for x, y in zip(pts[::2], pts[1::2])
+                        ]
+                        controllers = part.setdefault('controllers', [])
+                        if idx is None:
+                            controllers.append({'name': canonical, 'events': new_events})
+                        else:
+                            controllers[idx] = {**controllers[idx], 'events': new_events}
     return result
 
 
@@ -1202,10 +1325,12 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
     handoff = prepared_reference_handoff(job, source)
     baseline = reference_snapshot(snapshot, options or {}, handoff)
+    score_base = [baseline.data]
     output, _ = apply_snapshot(baseline, options, cancel=cancel, progress=progress,
                                cache=handoff.get('cache'), handoff=handoff,
-                               identity_snapshot=snapshot) if options else (baseline.data, {})
-    output = blend_studio_expression(baseline.data, output, format, studio_blend_amounts(options, amounts))
+                               identity_snapshot=snapshot,
+                               observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
+    output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures)
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)

@@ -541,11 +541,11 @@ Item {
                                         id: templates
                                         theme: page.theme
                                         y: parent.height + 4
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: qsTr("翻唱制作")
                                             onTriggered: page.insertCredits(qsTr("原唱：\n作词 / 作曲：\n翻唱：\n混音：\n视频："))
                                         }
-                                        MenuItem {
+                                        UiMenuItem {
                                             text: qsTr("虚拟歌手翻唱")
                                             onTriggered: page.insertCredits(qsTr("原曲：\n演唱：\n调校：\n混音：\n视频："))
                                         }
@@ -683,30 +683,30 @@ Item {
             }
         }
     }
-    FileDialog {
+    VwaFileDialog {
         id: videoFile
         title: qsTr("选择原 PV 视频")
         nameFilters: [qsTr("视频文件 (*.mp4 *.mkv *.mov *.webm *.avi)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("video_path", f)) }
+        onChosen: f => page.controller.pick("video_path", f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: audioFile
         title: qsTr("选择本地音频")
         nameFilters: [qsTr("音频文件 (*.wav *.flac *.mp3 *.m4a *.aac *.ogg)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("mix_audio_path", f)) }
+        onChosen: f => page.controller.pick("mix_audio_path", f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: coverFile
         title: qsTr("选择封面图片")
         nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.pick("cover_path", f)) }
+        onChosen: f => page.controller.pick("cover_path", f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: outputFile
         title: qsTr("封装导出 MP4")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "mp4"
         nameFilters: ["MP4 (*.mp4)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.export(f)) }
+        onChosen: f => page.controller.export(f)
     }
 }

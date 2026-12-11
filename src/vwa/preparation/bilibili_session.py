@@ -6,7 +6,7 @@ import math
 import time
 from pathlib import Path
 
-from vwa.app.common import ROOT, atomic_json, direct_urlopen, load_config, native_path
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, direct_urlopen, load_config, native_path
 
 BILIBILI_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -29,8 +29,8 @@ def options(tools=None):
 
 def save_options(**values):
     result = options({'bilibili_download': values})
-    path = ROOT / 'config.json'
-    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    path = DATA_ROOT / 'config.json'
+    data = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else load_config(False)
     data['bilibili_download'] = result
     atomic_json(path, data)
 
@@ -68,7 +68,7 @@ def filtered(cookies):
 
 
 def session_path():
-    return ROOT / 'cache/accounts/bilibili-session.json'
+    return DATA_ROOT / 'cache/accounts/bilibili-session.json'
 
 
 def save_cookies(cookies):

@@ -21,9 +21,12 @@ from vwa.preparation.preparation_languages import (
 _STEMS = ('lead', 'backing', 'instrumental')
 _CHOICES = {
     'expression_tier': workflow.EXPRESSION_TIERS,
-    'input_mode': ('local', 'bilibili'), 'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx'),
-    'separator_model': ('dual', 'roformer', 'roformer_onnx'), 'target': ('separation', 'midi', 'subtitles'),
-    'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'),
+    'svp_version': workflow.SVP_VERSIONS,
+    'input_mode': ('local', 'bilibili'),
+    'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
+    'separator_model': ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
+    'target': ('separation', 'midi', 'subtitles'),
+    'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'),
     'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'), 'separation_flow': ('cascade', 'independent'),
     'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml'),
     'midi_steps': (8, 16, 32),
@@ -31,17 +34,17 @@ _CHOICES = {
 }
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
-_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'advanced_expanded',
+_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
          *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
-    'language', 'recognize_lyrics', 'zh_lyric_mode', 'midi_steps', 'midi_backend',
+    'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
-    'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats',
-    'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch',
+    'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version',
+    'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
     'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
     *workflow.REFERENCE_DETAIL_DEFAULTS,
 )
@@ -227,8 +230,9 @@ class PreparationDraft:
             if not options[key + '_export_enabled']:
                 values[key + '_formats'] = []
         values['reference_mode'] = self.fields.get('reference_mode', 'local')
-        return replace(self, fields=values, voice_mode='dual' if mode in ('roformer', 'roformer_onnx') else mode,
-                       separator_model=mode if mode in ('roformer', 'roformer_onnx') else 'dual',
+        return replace(self, fields=values,
+                       voice_mode='dual' if mode in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke') else mode,
+                       separator_model=mode if mode in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke') else 'dual',
                        roformer_device=options['roformer_device'], revision=self.revision + 1,
                        recommended_devices=frozenset())
 
@@ -306,9 +310,9 @@ class PreparationDraft:
     def preferences(self):
         values = self.view
         values['voice_mode'] = self.separator_model if self.voice_mode == 'dual' else self.voice_mode
-        values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx') else 'cascade'
+        values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx', 'duality_karaoke') else 'cascade'
         separator = self.separator_model if self.voice_mode in ('single', 'dual') else values['voice_mode']
-        if separator == 'roformer_onnx' and values['roformer_device'] == 'cuda':
+        if separator in ('roformer_onnx', 'duality', 'duality_karaoke') and values['roformer_device'] == 'cuda':
             values['roformer_device'] = 'auto'
         elif separator == 'roformer' and values['roformer_device'] == 'webgpu':
             values['roformer_device'] = 'auto'
@@ -348,17 +352,23 @@ def draft_settings_changes(draft):
 
 
 def default_separator_model():
-    """Prefer BS-RoFormer whenever installed locally (PyTorch or ONNX); otherwise use built-in Karaoke 2."""
+    """Prefer installed Duality+KARA2 -> BS-RoFormer ONNX -> legacy PyTorch -> built-in Karaoke 2."""
     try:
-        from vwa.app import optional_components
-        if optional_components.status().get('ready'):
-            return 'roformer'
+        from vwa.preparation import roformer_onnx_component
+        if roformer_onnx_component.duality_status().get('ready'):
+            return 'duality'
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         pass
     try:
         from vwa.preparation import roformer_onnx_component
         if roformer_onnx_component.status().get('ready'):
             return 'roformer_onnx'
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        from vwa.app import optional_components
+        if optional_components.status().get('ready'):
+            return 'roformer'
     except (ImportError, OSError, ValueError, KeyError, TypeError):
         pass
     return 'dual'
@@ -368,6 +378,13 @@ def _separator_model_ready(model):
     if model == 'dual':
         return True
     try:
+        if model == 'duality':
+            from vwa.preparation import roformer_onnx_component
+            return bool(roformer_onnx_component.duality_status().get('ready'))
+        if model == 'duality_karaoke':
+            from vwa.preparation import roformer_onnx_component
+            return bool(roformer_onnx_component.duality_status().get('ready')
+                        and roformer_onnx_component.status().get('ready'))
         if model == 'roformer':
             from vwa.app import optional_components
             return bool(optional_components.status().get('ready'))
@@ -462,7 +479,17 @@ def selected_component_issues(draft):
     elif draft.voice_mode == 'roformer_onnx' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'roformer_onnx'):
         from vwa.preparation import roformer_onnx_component
         if not roformer_onnx_component.status()['ready']:
-            issues.append('BS-RoFormer ONNX（实验性）尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
+            issues.append('BS-RoFormer ONNX 尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
+    elif draft.voice_mode == 'duality' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'duality'):
+        from vwa.preparation import roformer_onnx_component
+        if not roformer_onnx_component.duality_status()['ready']:
+            issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
+    elif draft.voice_mode == 'duality_karaoke' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'duality_karaoke'):
+        from vwa.preparation import roformer_onnx_component
+        if not roformer_onnx_component.duality_status()['ready']:
+            issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
+        if not roformer_onnx_component.status()['ready']:
+            issues.append('双段精修和声还需要 BS-RoFormer ONNX 组件，请在模型与组件中安装。')
     if workflow.requires_world(data):
         from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
         if not status()['ready']:
@@ -474,7 +501,8 @@ def selected_component_issues(draft):
         from vwa.app.feature_components import status
         if not status(QWEN_FEATURE)['ready']:
             issues.append(QWEN_MISSING_GUIDANCE)
-    models = ROOT / 'dependencies/vocal2midi2'
+    from vwa.app.vwa_paths import resolve_component_path
+    models = resolve_component_path('dependencies/vocal2midi2')
     if not (models / TIFA_MODEL / 'model.onnx').is_file():
         issues.append('TiFA 模型尚未安装，请在“模型与组件”检查本机文件。')
     if data['language'] == 'ja' and not all(
@@ -623,9 +651,10 @@ def read_log_tail(path, size=16384):
     return data.decode('utf-8', errors='replace').replace('\x00', '')
 
 
-def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, retry_cpu=False):
+def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, retry_cpu=False,
+                cancel_grace_seconds=None, is_closing=None):
     """Run the established pipeline in a child, with cancel/pause flags unique to it."""
-    from vwa.app.process_control import terminate_tree
+    from vwa.app.process_control import assign_process_job, is_app_closing, terminate_tree
 
     job = app_path(job)
     token = uuid4().hex if (stop is not None or pause is not None) else None
@@ -641,11 +670,16 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
     path = Path(native_path(job / 'pipeline.log'))
     requested = False
     pause_sent = False
+    cancel_deadline = None
     last_read = 0.
     try:
         if marker is not None and stop is not None and stop.is_set():
             marker.touch()
             requested = True
+            grace = (float(cancel_grace_seconds) if cancel_grace_seconds is not None
+                     else 1.5 if (bool(is_closing() if callable(is_closing) else is_closing) or is_app_closing())
+                     else 3.0)
+            cancel_deadline = monotonic() + max(0.0, grace)
         elif pause_marker is not None and pause is not None and pause.is_set():
             pause_marker.touch()
             pause_sent = True
@@ -655,6 +689,7 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                 reader.seek(offset)
                 process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env=env,
                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                assign_process_job(process)
                 try:
                     while True:
                         if on_line:
@@ -672,10 +707,23 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                         try:
                             code = process.wait(timeout=.10)
                         except subprocess.TimeoutExpired:
-                            if stop is not None and stop.is_set() and not requested:
-                                marker.touch()
-                                requested = True
-                            if pause is not None and pause.is_set() and not pause_sent:
+                            if stop is not None and stop.is_set():
+                                if not requested and marker is not None:
+                                    marker.touch()
+                                    requested = True
+                                if cancel_deadline is None:
+                                    grace = (float(cancel_grace_seconds) if cancel_grace_seconds is not None
+                                             else 1.5 if (bool(is_closing() if callable(is_closing) else is_closing)
+                                                          or is_app_closing())
+                                             else 3.0)
+                                    cancel_deadline = monotonic() + max(0.0, grace)
+                                if monotonic() >= cancel_deadline:
+                                    terminate_tree(process)
+                                    try:
+                                        return process.wait(timeout=2.0)
+                                    except subprocess.TimeoutExpired:
+                                        return 1
+                            if pause is not None and pause.is_set() and not pause_sent and pause_marker is not None:
                                 pause_marker.touch()
                                 pause_sent = True
                             continue
@@ -686,7 +734,10 @@ def run_process(job, *, stop=None, pause=None, on_progress=None, on_line=None, r
                 finally:
                     if process.poll() is None:
                         terminate_tree(process)
-                        process.wait(timeout=10)
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            pass
     finally:
         if marker is not None:
             marker.unlink(missing_ok=True)

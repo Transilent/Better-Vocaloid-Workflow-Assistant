@@ -2,368 +2,336 @@
   "format": 1,
   "entries": [
     {
-      "file": "src/vwa/mixdown/graph_engine.py",
-      "source": "src/vwa/mixdown/graph_engine.py"
+      "file": "README.md",
+      "source": "docs/Portable.en.md"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_nodes.py",
-      "source": "src/vwa/mixdown/mixdown_nodes.py"
+      "file": "README.zh-CN.md",
+      "source": "docs/Portable.zh-CN.md"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_bus.py",
-      "source": "src/vwa/mixdown/mixdown_bus.py"
+      "file": "config.json",
+      "source": "packaging/config.example.json"
     },
     {
-      "file": "src/vwa/state/preset_store.py",
-      "source": "src/vwa/state/preset_store.py"
+      "file": "tools/Start-Diagnostics.bat",
+      "source": "tools/portable/Start-Diagnostics.bat"
     },
     {
-      "file": "src/vwa/tuning/style_patch.py",
-      "source": "src/vwa/tuning/style_patch.py"
+      "file": "version.json",
+      "source": "packaging/version.json"
     },
     {
-      "file": "src/vwa/state/undo_stack.py",
-      "source": "src/vwa/state/undo_stack.py"
+      "file": "Start-Quick.bat",
+      "source": "tools/portable/Start-Quick.bat"
     },
     {
-      "file": "src/vwa/state/ui_state.py",
-      "source": "src/vwa/state/ui_state.py"
+      "file": "LICENSE",
+      "source": "LICENSE"
     },
     {
-      "file": "src/vwa/state/legacy_reader.py",
-      "source": "src/vwa/state/legacy_reader.py"
+      "file": "THIRD_PARTY_NOTICES.md",
+      "source": "THIRD_PARTY_NOTICES.md"
     },
     {
-      "file": "src/vwa/state/project_state.py",
-      "source": "src/vwa/state/project_state.py"
+      "file": "THIRD_PARTY_NOTICES.zh-CN.md",
+      "source": "THIRD_PARTY_NOTICES.zh-CN.md"
+    },
+    {
+      "file": "VWA.exe",
+      "source": "VWA.exe"
+    },
+    {
+      "file": "assets/app.ico",
+      "source": "assets/app.ico"
+    },
+    {
+      "file": "assets/app.png",
+      "source": "assets/app.png"
+    },
+    {
+      "file": "assets/i18n/dynamic-allowlist.json",
+      "source": "assets/i18n/dynamic-allowlist.json"
+    },
+    {
+      "file": "assets/i18n/en/chorus.json",
+      "source": "assets/i18n/en/chorus.json"
+    },
+    {
+      "file": "assets/i18n/en/common.json",
+      "source": "assets/i18n/en/common.json"
+    },
+    {
+      "file": "assets/i18n/en/delivery.json",
+      "source": "assets/i18n/en/delivery.json"
+    },
+    {
+      "file": "assets/i18n/en/mixdown.json",
+      "source": "assets/i18n/en/mixdown.json"
+    },
+    {
+      "file": "assets/i18n/en/preparation.json",
+      "source": "assets/i18n/en/preparation.json"
+    },
+    {
+      "file": "assets/i18n/en/settings.json",
+      "source": "assets/i18n/en/settings.json"
+    },
+    {
+      "file": "assets/i18n/en/tuning.json",
+      "source": "assets/i18n/en/tuning.json"
+    },
+    {
+      "file": "assets/i18n/en/updater.json",
+      "source": "assets/i18n/en/updater.json"
+    },
+    {
+      "file": "assets/i18n/ja/chorus.json",
+      "source": "assets/i18n/ja/chorus.json"
+    },
+    {
+      "file": "assets/i18n/ja/common.json",
+      "source": "assets/i18n/ja/common.json"
+    },
+    {
+      "file": "assets/i18n/ja/delivery.json",
+      "source": "assets/i18n/ja/delivery.json"
+    },
+    {
+      "file": "assets/i18n/ja/mixdown.json",
+      "source": "assets/i18n/ja/mixdown.json"
+    },
+    {
+      "file": "assets/i18n/ja/preparation.json",
+      "source": "assets/i18n/ja/preparation.json"
+    },
+    {
+      "file": "assets/i18n/ja/settings.json",
+      "source": "assets/i18n/ja/settings.json"
+    },
+    {
+      "file": "assets/i18n/ja/tuning.json",
+      "source": "assets/i18n/ja/tuning.json"
+    },
+    {
+      "file": "assets/i18n/ja/updater.json",
+      "source": "assets/i18n/ja/updater.json"
+    },
+    {
+      "file": "assets/moonlight-background.png",
+      "source": "assets/moonlight-background.png"
+    },
+    {
+      "file": "components/catalog.json",
+      "source": "components/catalog.json"
+    },
+    {
+      "file": "components/miniaudio-LICENSE.txt",
+      "source": "components/miniaudio-LICENSE.txt"
+    },
+    {
+      "file": "components/native-audio/chorus-pitch.json",
+      "source": "components/native-audio/chorus-pitch.json"
+    },
+    {
+      "file": "components/native-audio/mixdown-core.json",
+      "source": "components/native-audio/mixdown-core.json"
+    },
+    {
+      "file": "components/native-audio/native-audio.json",
+      "source": "components/native-audio/native-audio.json"
+    },
+    {
+      "file": "components/native-audio/vwa_chorus_pitch.dll",
+      "source": "components/native-audio/vwa_chorus_pitch.dll"
+    },
+    {
+      "file": "components/native-audio/vwa_mixdown_core.dll",
+      "source": "components/native-audio/vwa_mixdown_core.dll"
+    },
+    {
+      "file": "components/native-audio/vwa_native_output.dll",
+      "source": "components/native-audio/vwa_native_output.dll"
+    },
+    {
+      "file": "components/roformer-onnx.json",
+      "source": "components/roformer-onnx.json"
+    },
+    {
+      "file": "components/roformer.json",
+      "source": "components/roformer.json"
+    },
+    {
+      "file": "components/runtime-features.json",
+      "source": "components/runtime-features.json"
+    },
+    {
+      "file": "components/signalsmith-stretch-LICENSE.txt",
+      "source": "components/signalsmith-stretch-LICENSE.txt"
+    },
+    {
+      "file": "components/swift-f0/LICENSE",
+      "source": "components/swift-f0/LICENSE"
+    },
+    {
+      "file": "components/swift-f0/model.onnx",
+      "source": "components/swift-f0/model.onnx"
+    },
+    {
+      "file": "components/swift-f0/swift-f0.json",
+      "source": "components/swift-f0/swift-f0.json"
+    },
+    {
+      "file": "components/world-LICENSE.txt",
+      "source": "components/world-LICENSE.txt"
+    },
+    {
+      "file": "dependencies/manifest.json",
+      "source": "dependencies/manifest.json"
+    },
+    {
+      "file": "docs/AgentMCP.zh-CN.md",
+      "source": "docs/AgentMCP.zh-CN.md"
+    },
+    {
+      "file": "docs/DownloadSources.en.md",
+      "source": "docs/DownloadSources.en.md"
+    },
+    {
+      "file": "docs/DownloadSources.zh-CN.md",
+      "source": "docs/DownloadSources.zh-CN.md"
+    },
+    {
+      "file": "docs/InterfaceLanguages.en.md",
+      "source": "docs/InterfaceLanguages.en.md"
+    },
+    {
+      "file": "docs/InterfaceLanguages.zh-CN.md",
+      "source": "docs/InterfaceLanguages.zh-CN.md"
+    },
+    {
+      "file": "docs/MixdownArchitecture.zh-CN.md",
+      "source": "docs/MixdownArchitecture.zh-CN.md"
+    },
+    {
+      "file": "docs/PresetLibrary.en.md",
+      "source": "docs/PresetLibrary.en.md"
+    },
+    {
+      "file": "docs/PresetLibrary.zh-CN.md",
+      "source": "docs/PresetLibrary.zh-CN.md"
+    },
+    {
+      "file": "docs/RealtimeAudition.zh-CN.md",
+      "source": "docs/RealtimeAudition.zh-CN.md"
+    },
+    {
+      "file": "docs/SimpleMixingComponent.en.md",
+      "source": "docs/SimpleMixingComponent.en.md"
+    },
+    {
+      "file": "docs/SimpleMixingComponent.zh-CN.md",
+      "source": "docs/SimpleMixingComponent.zh-CN.md"
+    },
+    {
+      "file": "docs/StartupExperience.zh-CN.md",
+      "source": "docs/StartupExperience.zh-CN.md"
+    },
+    {
+      "file": "docs/TuningPresets.zh-CN.md",
+      "source": "docs/TuningPresets.zh-CN.md"
+    },
+    {
+      "file": "docs/examples/presets/mixdown.vwa-preset.json",
+      "source": "docs/examples/presets/mixdown.vwa-preset.json"
+    },
+    {
+      "file": "docs/examples/presets/preparation.vwa-preset.json",
+      "source": "docs/examples/presets/preparation.vwa-preset.json"
+    },
+    {
+      "file": "docs/examples/presets/style_recipe.vwa-preset.json",
+      "source": "docs/examples/presets/style_recipe.vwa-preset.json"
+    },
+    {
+      "file": "docs/examples/presets/tuning.vwa-preset.json",
+      "source": "docs/examples/presets/tuning.vwa-preset.json"
+    },
+    {
+      "file": "models/来源说明.md",
+      "source": "models/来源说明.md"
+    },
+    {
+      "file": "packaging/agent-mcp.example.json",
+      "source": "packaging/agent-mcp.example.json"
     },
     {
       "file": "packaging/migration-rules.json",
       "source": "packaging/migration-rules.json"
     },
     {
-      "file": "src/vwa/formats/acep_adapter.py",
-      "source": "src/vwa/formats/acep_adapter.py"
+      "file": "packaging/preset.schema.json",
+      "source": "packaging/preset.schema.json"
     },
     {
-      "file": "src/vwa/formats/vpr_adapter.py",
-      "source": "src/vwa/formats/vpr_adapter.py"
+      "file": "tools/Setup-AgentMCP.ps1",
+      "source": "tools/Setup-AgentMCP.ps1"
     },
     {
-      "file": "src/vwa/formats/vprx_adapter.py",
-      "source": "src/vwa/formats/vprx_adapter.py"
+      "file": "tools/set_device.py",
+      "source": "tools/set_device.py"
     },
     {
-      "file": "src/vwa/formats/vsqx_adapter.py",
-      "source": "src/vwa/formats/vsqx_adapter.py"
+      "file": "tools/update_apply.py",
+      "source": "tools/update_apply.py"
     },
     {
-      "file": "src/vwa/formats/midi_io.py",
-      "source": "src/vwa/formats/midi_io.py"
-    },
-    {
-      "file": "src/vwa/formats/musicxml_io.py",
-      "source": "src/vwa/formats/musicxml_io.py"
-    },
-    {
-      "file": "src/vwa/formats/lyrics_io.py",
-      "source": "src/vwa/formats/lyrics_io.py"
-    },
-    {
-      "file": "src/vwa/formats/conversion_registry.py",
-      "source": "src/vwa/formats/conversion_registry.py"
-    },
-    {
-      "file": "src/vwa/formats/score_ir.py",
-      "source": "src/vwa/formats/score_ir.py"
-    },
-    {
-      "file": "src/vwa/formats/svp_adapter.py",
-      "source": "src/vwa/formats/svp_adapter.py"
-    },
-    {
-      "file": "src/vwa/formats/ustx_adapter.py",
-      "source": "src/vwa/formats/ustx_adapter.py"
-    },
-    {
-      "file": "src/vwa/__init__.py",
-      "source": "src/vwa/__init__.py"
-    },
-    {
-      "file": "src/vwa/app/launch.py",
-      "source": "src/vwa/app/launch.py"
-    },
-    {
-      "file": "src/vwa/analysis/__init__.py",
-      "source": "src/vwa/analysis/__init__.py"
-    },
-    {
-      "file": "src/vwa/app/__init__.py",
-      "source": "src/vwa/app/__init__.py"
-    },
-    {
-      "file": "src/vwa/chorus/__init__.py",
-      "source": "src/vwa/chorus/__init__.py"
-    },
-    {
-      "file": "src/vwa/delivery/__init__.py",
-      "source": "src/vwa/delivery/__init__.py"
-    },
-    {
-      "file": "src/vwa/formats/__init__.py",
-      "source": "src/vwa/formats/__init__.py"
-    },
-    {
-      "file": "src/vwa/mcp/__init__.py",
-      "source": "src/vwa/mcp/__init__.py"
-    },
-    {
-      "file": "src/vwa/mcp/server.py",
-      "source": "src/vwa/mcp/server.py"
-    },
-    {
-      "file": "src/vwa/mixdown/__init__.py",
-      "source": "src/vwa/mixdown/__init__.py"
-    },
-    {
-      "file": "src/vwa/preparation/__init__.py",
-      "source": "src/vwa/preparation/__init__.py"
-    },
-    {
-      "file": "src/vwa/state/__init__.py",
-      "source": "src/vwa/state/__init__.py"
-    },
-    {
-      "file": "src/vwa/tuning/__init__.py",
-      "source": "src/vwa/tuning/__init__.py"
-    },
-    {
-      "file": "src/vwa/ui/__init__.py",
-      "source": "src/vwa/ui/__init__.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_chorus.py",
-      "source": "src/vwa/ui/quick_chorus.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_convert.py",
-      "source": "src/vwa/ui/quick_convert.py"
-    },
-    {
-      "file": "src/vwa/formats/project_convert_service.py",
-      "source": "src/vwa/formats/project_convert_service.py"
-    },
-    {
-      "file": "src/vwa/formats/project_convert_worker.py",
-      "source": "src/vwa/formats/project_convert_worker.py"
-    },
-    {
-      "file": "src/vwa/formats/project_convert_compat.py",
-      "source": "src/vwa/formats/project_convert_compat.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_review_service.py",
-      "source": "src/vwa/chorus/chorus_review_service.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_project.py",
-      "source": "src/vwa/chorus/chorus_project.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_analysis.py",
-      "source": "src/vwa/chorus/chorus_analysis.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_ensemble.py",
-      "source": "src/vwa/chorus/chorus_ensemble.py"
-    },
-    {
-      "file": "src/vwa/analysis/tempo_estimator.py",
-      "source": "src/vwa/analysis/tempo_estimator.py"
-    },
-    {
-      "file": "src/vwa/analysis/vocal_analyzer.py",
-      "source": "src/vwa/analysis/vocal_analyzer.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_pitch_dsp.py",
-      "source": "src/vwa/chorus/chorus_pitch_dsp.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_audio.py",
-      "source": "src/vwa/chorus/chorus_audio.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_gain.py",
-      "source": "src/vwa/chorus/chorus_gain.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_notes.py",
-      "source": "src/vwa/chorus/chorus_notes.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_score_match.py",
-      "source": "src/vwa/chorus/chorus_score_match.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_cache.py",
-      "source": "src/vwa/chorus/chorus_cache.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_precision.py",
-      "source": "src/vwa/chorus/chorus_precision.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_speech.py",
-      "source": "src/vwa/chorus/chorus_speech.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_model_worker.py",
-      "source": "src/vwa/chorus/chorus_model_worker.py"
+      "file": "src/launch.py",
+      "source": "src/launch.py"
     },
     {
       "file": "src/quick_ui/ChorusPage.qml",
       "source": "src/quick_ui/ChorusPage.qml"
     },
     {
-      "file": "src/quick_ui/ProjectConvertPage.qml",
-      "source": "src/quick_ui/ProjectConvertPage.qml"
-    },
-    {
-      "file": "src/quick_ui/ProjectConvertReceiptCard.qml",
-      "source": "src/quick_ui/ProjectConvertReceiptCard.qml"
-    },
-    {
-      "file": "src/quick_ui/ChorusTimeline.qml",
-      "source": "src/quick_ui/ChorusTimeline.qml"
+      "file": "src/quick_ui/ChorusPairLane.qml",
+      "source": "src/quick_ui/ChorusPairLane.qml"
     },
     {
       "file": "src/quick_ui/ChorusPitchLane.qml",
       "source": "src/quick_ui/ChorusPitchLane.qml"
     },
     {
-      "file": "src/quick_ui/ChorusPairLane.qml",
-      "source": "src/quick_ui/ChorusPairLane.qml"
+      "file": "src/quick_ui/ChorusTimeline.qml",
+      "source": "src/quick_ui/ChorusTimeline.qml"
     },
     {
       "file": "src/quick_ui/ChorusWaveform.js",
       "source": "src/quick_ui/ChorusWaveform.js"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_realtime_core.py",
-      "source": "src/vwa/mixdown/mixdown_realtime_core.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_workspace_state.py",
-      "source": "src/vwa/mixdown/mixdown_workspace_state.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_loudness.py",
-      "source": "src/vwa/mixdown/mixdown_loudness.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_waveform.py",
-      "source": "src/vwa/mixdown/mixdown_waveform.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_mixdown.py",
-      "source": "src/vwa/ui/quick_mixdown.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_handoff_service.py",
-      "source": "src/vwa/mixdown/mixdown_handoff_service.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_mixdown_player.py",
-      "source": "src/vwa/ui/quick_mixdown_player.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_preparation_sources.py",
-      "source": "src/vwa/ui/quick_preparation_sources.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_tuning.py",
-      "source": "src/vwa/ui/quick_tuning.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_audio_graphs.py",
-      "source": "src/vwa/ui/quick_audio_graphs.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_tuning_canvas.py",
-      "source": "src/vwa/ui/quick_tuning_canvas.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_style_board.py",
-      "source": "src/vwa/ui/quick_style_board.py"
-    },
-    {
-      "file": "src/vwa/ui/quick_media_handoff.py",
-      "source": "src/vwa/ui/quick_media_handoff.py"
-    },
-    {
-      "file": "src/vwa/delivery/publication_draft_service.py",
-      "source": "src/vwa/delivery/publication_draft_service.py"
+      "file": "src/quick_ui/ComponentsPage.qml",
+      "source": "src/quick_ui/ComponentsPage.qml"
     },
     {
       "file": "src/quick_ui/DeliveryPage.qml",
       "source": "src/quick_ui/DeliveryPage.qml"
     },
     {
-      "file": "src/vwa/ui/quick_delivery.py",
-      "source": "src/vwa/ui/quick_delivery.py"
+      "file": "src/quick_ui/DiagnosticsDialog.qml",
+      "source": "src/quick_ui/DiagnosticsDialog.qml"
     },
     {
-      "file": "src/vwa/ui/quick_history.py",
-      "source": "src/vwa/ui/quick_history.py"
+      "file": "src/quick_ui/GlobalDropOverlay.qml",
+      "source": "src/quick_ui/GlobalDropOverlay.qml"
     },
     {
-      "file": "src/vwa/tuning/tuning_timeline.py",
-      "source": "src/vwa/tuning/tuning_timeline.py"
+      "file": "src/quick_ui/Main.qml",
+      "source": "src/quick_ui/Main.qml"
     },
     {
-      "file": "src/vwa/tuning/review_audio_preview.py",
-      "source": "src/vwa/tuning/review_audio_preview.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_score_edits.py",
-      "source": "src/vwa/tuning/tuning_score_edits.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_note_detail.py",
-      "source": "src/vwa/tuning/tuning_note_detail.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_sources.py",
-      "source": "src/vwa/tuning/tuning_sources.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_pitch_layer.py",
-      "source": "src/vwa/tuning/tuning_pitch_layer.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_pitch_math.py",
-      "source": "src/vwa/tuning/tuning_pitch_math.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_helpers.py",
-      "source": "src/vwa/tuning/style_helpers.py"
-    },
-    {
-      "file": "src/vwa/formats/export_receipts.py",
-      "source": "src/vwa/formats/export_receipts.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_clock.py",
-      "source": "src/vwa/tuning/tuning_clock.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_native.py",
-      "source": "src/vwa/tuning/tuning_native.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_native_pitch.py",
-      "source": "src/vwa/tuning/tuning_native_pitch.py"
+      "file": "src/quick_ui/MixdownAlignment.qml",
+      "source": "src/quick_ui/MixdownAlignment.qml"
     },
     {
       "file": "src/quick_ui/MixdownEq.qml",
@@ -374,28 +342,72 @@
       "source": "src/quick_ui/MixdownMeter.qml"
     },
     {
-      "file": "src/quick_ui/MixdownAlignment.qml",
-      "source": "src/quick_ui/MixdownAlignment.qml"
-    },
-    {
       "file": "src/quick_ui/MixdownPage.qml",
       "source": "src/quick_ui/MixdownPage.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationPage.qml",
+      "source": "src/quick_ui/PreparationPage.qml"
     },
     {
       "file": "src/quick_ui/PreparationSourcesDialog.qml",
       "source": "src/quick_ui/PreparationSourcesDialog.qml"
     },
     {
+      "file": "src/quick_ui/PreparedImportDialog.qml",
+      "source": "src/quick_ui/PreparedImportDialog.qml"
+    },
+    {
       "file": "src/quick_ui/PreparedStyleDialog.qml",
       "source": "src/quick_ui/PreparedStyleDialog.qml"
     },
     {
-      "file": "src/quick_ui/TuningLyricBatchDialog.qml",
-      "source": "src/quick_ui/TuningLyricBatchDialog.qml"
+      "file": "src/quick_ui/ProjectConvertPage.qml",
+      "source": "src/quick_ui/ProjectConvertPage.qml"
+    },
+    {
+      "file": "src/quick_ui/ProjectConvertReceiptCard.qml",
+      "source": "src/quick_ui/ProjectConvertReceiptCard.qml"
+    },
+    {
+      "file": "src/quick_ui/RecoveryBanner.qml",
+      "source": "src/quick_ui/RecoveryBanner.qml"
+    },
+    {
+      "file": "src/quick_ui/ResultsPage.qml",
+      "source": "src/quick_ui/ResultsPage.qml"
+    },
+    {
+      "file": "src/quick_ui/RoformerOnnxBar.qml",
+      "source": "src/quick_ui/RoformerOnnxBar.qml"
+    },
+    {
+      "file": "src/quick_ui/RoformerRuntimeBar.qml",
+      "source": "src/quick_ui/RoformerRuntimeBar.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsPage.qml",
+      "source": "src/quick_ui/SettingsPage.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsPresetLibrary.qml",
+      "source": "src/quick_ui/SettingsPresetLibrary.qml"
+    },
+    {
+      "file": "src/quick_ui/ShortcutSheetDialog.qml",
+      "source": "src/quick_ui/ShortcutSheetDialog.qml"
+    },
+    {
+      "file": "src/quick_ui/StartupCards.qml",
+      "source": "src/quick_ui/StartupCards.qml"
     },
     {
       "file": "src/quick_ui/StyleWorkshop.qml",
       "source": "src/quick_ui/StyleWorkshop.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningLyricBatchDialog.qml",
+      "source": "src/quick_ui/TuningLyricBatchDialog.qml"
     },
     {
       "file": "src/quick_ui/TuningPage.qml",
@@ -410,144 +422,140 @@
       "source": "src/quick_ui/TuningTimeline.qml"
     },
     {
-      "file": "src/quick_ui/core/TimelineViewportStrip.qml",
-      "source": "src/quick_ui/core/TimelineViewportStrip.qml"
+      "file": "src/quick_ui/UiButton.qml",
+      "source": "src/quick_ui/UiButton.qml"
     },
     {
-      "file": "src/vwa/app/component_operations.py",
-      "source": "src/vwa/app/component_operations.py"
+      "file": "src/quick_ui/UiCard.qml",
+      "source": "src/quick_ui/UiCard.qml"
     },
     {
-      "file": "src/vwa/preparation/preparation_commands.py",
-      "source": "src/vwa/preparation/preparation_commands.py"
+      "file": "src/quick_ui/UiCheckBox.qml",
+      "source": "src/quick_ui/UiCheckBox.qml"
     },
     {
-      "file": "src/vwa/preparation/preparation_recommendation.py",
-      "source": "src/vwa/preparation/preparation_recommendation.py"
+      "file": "src/quick_ui/UiComboBox.qml",
+      "source": "src/quick_ui/UiComboBox.qml"
     },
     {
-      "file": "src/vwa/preparation/preparation_languages.py",
-      "source": "src/vwa/preparation/preparation_languages.py"
+      "file": "src/quick_ui/UiDialog.qml",
+      "source": "src/quick_ui/UiDialog.qml"
     },
     {
-      "file": "src/vwa/ui/quick_app.py",
-      "source": "src/vwa/ui/quick_app.py"
+      "file": "src/quick_ui/UiIcon.qml",
+      "source": "src/quick_ui/UiIcon.qml"
     },
     {
-      "file": "src/vwa/state/draft_recovery.py",
-      "source": "src/vwa/state/draft_recovery.py"
+      "file": "src/quick_ui/UiMenu.qml",
+      "source": "src/quick_ui/UiMenu.qml"
     },
     {
-      "file": "src/vwa/ui/quick_recovery.py",
-      "source": "src/vwa/ui/quick_recovery.py"
+      "file": "src/quick_ui/UiMenuItem.qml",
+      "source": "src/quick_ui/UiMenuItem.qml"
     },
     {
-      "file": "src/vwa/ui/quick_ux_hub.py",
-      "source": "src/vwa/ui/quick_ux_hub.py"
+      "file": "src/quick_ui/UiMenuSeparator.qml",
+      "source": "src/quick_ui/UiMenuSeparator.qml"
     },
     {
-      "file": "src/vwa/mixdown/audio_device_recovery.py",
-      "source": "src/vwa/mixdown/audio_device_recovery.py"
+      "file": "src/quick_ui/UiNumberField.qml",
+      "source": "src/quick_ui/UiNumberField.qml"
     },
     {
-      "file": "src/vwa/app/mirror_probe.py",
-      "source": "src/vwa/app/mirror_probe.py"
+      "file": "src/quick_ui/UiProgressBar.qml",
+      "source": "src/quick_ui/UiProgressBar.qml"
     },
     {
-      "file": "src/vwa/preparation/preparation_queue.py",
-      "source": "src/vwa/preparation/preparation_queue.py"
+      "file": "src/quick_ui/UiScrollBar.qml",
+      "source": "src/quick_ui/UiScrollBar.qml"
     },
     {
-      "file": "src/vwa/ui/win_taskbar.py",
-      "source": "src/vwa/ui/win_taskbar.py"
+      "file": "src/quick_ui/UiSlider.qml",
+      "source": "src/quick_ui/UiSlider.qml"
     },
     {
       "file": "src/quick_ui/UiToastStack.qml",
       "source": "src/quick_ui/UiToastStack.qml"
     },
     {
-      "file": "src/quick_ui/RecoveryBanner.qml",
-      "source": "src/quick_ui/RecoveryBanner.qml"
+      "file": "src/quick_ui/VwaControls/Button.qml",
+      "source": "src/quick_ui/VwaControls/Button.qml"
     },
     {
-      "file": "src/quick_ui/GlobalDropOverlay.qml",
-      "source": "src/quick_ui/GlobalDropOverlay.qml"
+      "file": "src/quick_ui/VwaControls/CheckBox.qml",
+      "source": "src/quick_ui/VwaControls/CheckBox.qml"
     },
     {
-      "file": "src/vwa/ui/quick_bridge.py",
-      "source": "src/vwa/ui/quick_bridge.py"
+      "file": "src/quick_ui/VwaControls/ComboBox.qml",
+      "source": "src/quick_ui/VwaControls/ComboBox.qml"
     },
     {
-      "file": "src/vwa/state/task_actions_service.py",
-      "source": "src/vwa/state/task_actions_service.py"
+      "file": "src/quick_ui/VwaControls/Dialog.qml",
+      "source": "src/quick_ui/VwaControls/Dialog.qml"
     },
     {
-      "file": "src/vwa/ui/quick_results.py",
-      "source": "src/vwa/ui/quick_results.py"
+      "file": "src/quick_ui/VwaControls/Menu.qml",
+      "source": "src/quick_ui/VwaControls/Menu.qml"
     },
     {
-      "file": "src/vwa/ui/quick_runtime.py",
-      "source": "src/vwa/ui/quick_runtime.py"
+      "file": "src/quick_ui/VwaControls/MenuItem.qml",
+      "source": "src/quick_ui/VwaControls/MenuItem.qml"
     },
     {
-      "file": "src/vwa/ui/quick_support.py",
-      "source": "src/vwa/ui/quick_support.py"
+      "file": "src/quick_ui/VwaControls/MenuSeparator.qml",
+      "source": "src/quick_ui/VwaControls/MenuSeparator.qml"
     },
     {
-      "file": "src/vwa/ui/quick_window_modes.py",
-      "source": "src/vwa/ui/quick_window_modes.py"
+      "file": "src/quick_ui/VwaControls/ProgressBar.qml",
+      "source": "src/quick_ui/VwaControls/ProgressBar.qml"
     },
     {
-      "file": "src/vwa/ui/quick_work.py",
-      "source": "src/vwa/ui/quick_work.py"
+      "file": "src/quick_ui/VwaControls/ScrollBar.qml",
+      "source": "src/quick_ui/VwaControls/ScrollBar.qml"
     },
     {
-      "file": "src/vwa/app/operation_diagnostics.py",
-      "source": "src/vwa/app/operation_diagnostics.py"
+      "file": "src/quick_ui/VwaControls/Slider.qml",
+      "source": "src/quick_ui/VwaControls/Slider.qml"
     },
     {
-      "file": "src/vwa/state/workspace_controller.py",
-      "source": "src/vwa/state/workspace_controller.py"
-    },
-    {
-      "file": "src/vwa/state/workspace_routes.py",
-      "source": "src/vwa/state/workspace_routes.py"
-    },
-    {
-      "file": "src/vwa/state/workspace_settings.py",
-      "source": "src/vwa/state/workspace_settings.py"
-    },
-    {
-      "file": "src/quick_ui/ComponentsPage.qml",
-      "source": "src/quick_ui/ComponentsPage.qml"
-    },
-    {
-      "file": "src/quick_ui/RoformerOnnxBar.qml",
-      "source": "src/quick_ui/RoformerOnnxBar.qml"
-    },
-    {
-      "file": "src/quick_ui/RoformerRuntimeBar.qml",
-      "source": "src/quick_ui/RoformerRuntimeBar.qml"
-    },
-    {
-      "file": "src/quick_ui/core/CoreTimelineCanvas.qml",
-      "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
-    },
-    {
-      "file": "src/quick_ui/VwaControls/qmldir",
-      "source": "src/quick_ui/VwaControls/qmldir"
+      "file": "src/quick_ui/VwaControls/TextField.qml",
+      "source": "src/quick_ui/VwaControls/TextField.qml"
     },
     {
       "file": "src/quick_ui/VwaControls/ToolTip.qml",
       "source": "src/quick_ui/VwaControls/ToolTip.qml"
     },
     {
-      "file": "src/quick_ui/core/WorkspaceTheme.qml",
-      "source": "src/quick_ui/core/WorkspaceTheme.qml"
+      "file": "src/quick_ui/VwaControls/qmldir",
+      "source": "src/quick_ui/VwaControls/qmldir"
+    },
+    {
+      "file": "src/quick_ui/VwaTheme/VwaTheme.qml",
+      "source": "src/quick_ui/VwaTheme/VwaTheme.qml"
+    },
+    {
+      "file": "src/quick_ui/VwaTheme/qmldir",
+      "source": "src/quick_ui/VwaTheme/qmldir"
+    },
+    {
+      "file": "src/quick_ui/core/ArtifactDrawer.qml",
+      "source": "src/quick_ui/core/ArtifactDrawer.qml"
+    },
+    {
+      "file": "src/quick_ui/core/CoreTimelineCanvas.qml",
+      "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
     },
     {
       "file": "src/quick_ui/core/IconPaths.js",
       "source": "src/quick_ui/core/IconPaths.js"
+    },
+    {
+      "file": "src/quick_ui/core/TextEditContextMenu.qml",
+      "source": "src/quick_ui/core/TextEditContextMenu.qml"
+    },
+    {
+      "file": "src/quick_ui/core/TimelineViewportStrip.qml",
+      "source": "src/quick_ui/core/TimelineViewportStrip.qml"
     },
     {
       "file": "src/quick_ui/core/UiBadge.qml",
@@ -564,6 +572,10 @@
     {
       "file": "src/quick_ui/core/UiFileRow.qml",
       "source": "src/quick_ui/core/UiFileRow.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiGlassSurface.qml",
+      "source": "src/quick_ui/core/UiGlassSurface.qml"
     },
     {
       "file": "src/quick_ui/core/UiGroupedSection.qml",
@@ -586,20 +598,16 @@
       "source": "src/quick_ui/core/UiSettingRow.qml"
     },
     {
+      "file": "src/quick_ui/core/UiSpinBox.qml",
+      "source": "src/quick_ui/core/UiSpinBox.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiStatusDot.qml",
       "source": "src/quick_ui/core/UiStatusDot.qml"
     },
     {
       "file": "src/quick_ui/core/UiStatusIconAtom.qml",
       "source": "src/quick_ui/core/UiStatusIconAtom.qml"
-    },
-    {
-      "file": "src/quick_ui/core/TextEditContextMenu.qml",
-      "source": "src/quick_ui/core/TextEditContextMenu.qml"
-    },
-    {
-      "file": "src/quick_ui/core/UiSpinBox.qml",
-      "source": "src/quick_ui/core/UiSpinBox.qml"
     },
     {
       "file": "src/quick_ui/core/UiTextArea.qml",
@@ -610,200 +618,148 @@
       "source": "src/quick_ui/core/UiTextField.qml"
     },
     {
-      "file": "src/quick_ui/core/ArtifactDrawer.qml",
-      "source": "src/quick_ui/core/ArtifactDrawer.qml"
+      "file": "src/quick_ui/core/VwaFileDialog.qml",
+      "source": "src/quick_ui/core/VwaFileDialog.qml"
     },
     {
-      "file": "src/vwa/ui/quick_song_workspace.py",
-      "source": "src/vwa/ui/quick_song_workspace.py"
+      "file": "src/quick_ui/core/liquidGlassSpring.js",
+      "source": "src/quick_ui/core/liquidGlassSpring.js"
     },
     {
-      "file": "src/quick_ui/Main.qml",
-      "source": "src/quick_ui/Main.qml"
+      "file": "src/quick_ui/core/liquid_glass_bevel.frag.qsb",
+      "source": "src/quick_ui/core/liquid_glass_bevel.frag.qsb"
     },
     {
-      "file": "src/quick_ui/DiagnosticsDialog.qml",
-      "source": "src/quick_ui/DiagnosticsDialog.qml"
+      "file": "src/quick_ui/core/liquid_glass_pill.frag.qsb",
+      "source": "src/quick_ui/core/liquid_glass_pill.frag.qsb"
     },
     {
-      "file": "src/quick_ui/PreparationPage.qml",
-      "source": "src/quick_ui/PreparationPage.qml"
+      "file": "src/vwa/__init__.py",
+      "source": "src/vwa/__init__.py"
     },
     {
-      "file": "src/quick_ui/ResultsPage.qml",
-      "source": "src/quick_ui/ResultsPage.qml"
+      "file": "src/vwa/analysis/__init__.py",
+      "source": "src/vwa/analysis/__init__.py"
     },
     {
-      "file": "src/quick_ui/SettingsPage.qml",
-      "source": "src/quick_ui/SettingsPage.qml"
+      "file": "src/vwa/analysis/audio_primitives.py",
+      "source": "src/vwa/analysis/audio_primitives.py"
     },
     {
-      "file": "src/quick_ui/SettingsPresetLibrary.qml",
-      "source": "src/quick_ui/SettingsPresetLibrary.qml"
+      "file": "src/vwa/analysis/expression_component.py",
+      "source": "src/vwa/analysis/expression_component.py"
     },
     {
-      "file": "src/quick_ui/StartupCards.qml",
-      "source": "src/quick_ui/StartupCards.qml"
+      "file": "src/vwa/analysis/pitch_accuracy.py",
+      "source": "src/vwa/analysis/pitch_accuracy.py"
     },
     {
-      "file": "src/quick_ui/UiButton.qml",
-      "source": "src/quick_ui/UiButton.qml"
+      "file": "src/vwa/analysis/swift_f0_runner.py",
+      "source": "src/vwa/analysis/swift_f0_runner.py"
     },
     {
-      "file": "src/quick_ui/UiCard.qml",
-      "source": "src/quick_ui/UiCard.qml"
+      "file": "src/vwa/analysis/tempo_estimator.py",
+      "source": "src/vwa/analysis/tempo_estimator.py"
     },
     {
-      "file": "src/quick_ui/UiCheckBox.qml",
-      "source": "src/quick_ui/UiCheckBox.qml"
+      "file": "src/vwa/analysis/transcription_quality.py",
+      "source": "src/vwa/analysis/transcription_quality.py"
     },
     {
-      "file": "src/quick_ui/UiIcon.qml",
-      "source": "src/quick_ui/UiIcon.qml"
+      "file": "src/vwa/analysis/vocal_analyzer.py",
+      "source": "src/vwa/analysis/vocal_analyzer.py"
     },
     {
-      "file": "src/quick_ui/UiComboBox.qml",
-      "source": "src/quick_ui/UiComboBox.qml"
+      "file": "src/vwa/app/__init__.py",
+      "source": "src/vwa/app/__init__.py"
     },
     {
-      "file": "src/quick_ui/PreparedImportDialog.qml",
-      "source": "src/quick_ui/PreparedImportDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/UiDialog.qml",
-      "source": "src/quick_ui/UiDialog.qml"
-    },
-    {
-      "file": "src/quick_ui/UiMenu.qml",
-      "source": "src/quick_ui/UiMenu.qml"
-    },
-    {
-      "file": "src/quick_ui/UiNumberField.qml",
-      "source": "src/quick_ui/UiNumberField.qml"
-    },
-    {
-      "file": "src/quick_ui/UiProgressBar.qml",
-      "source": "src/quick_ui/UiProgressBar.qml"
-    },
-    {
-      "file": "src/quick_ui/UiScrollBar.qml",
-      "source": "src/quick_ui/UiScrollBar.qml"
-    },
-    {
-      "file": "src/quick_ui/UiSlider.qml",
-      "source": "src/quick_ui/UiSlider.qml"
-    },
-    {
-      "file": "src/vwa/tuning/gesture_catalog.py",
-      "source": "src/vwa/tuning/gesture_catalog.py"
-    },
-    {
-      "file": "VWA.exe",
-      "source": "VWA.exe"
-    },
-    {
-      "file": "LICENSE",
-      "source": "LICENSE"
-    },
-    {
-      "file": "README.md",
-      "source": "docs/Portable.en.md"
-    },
-    {
-      "file": "README.zh-CN.md",
-      "source": "docs/Portable.zh-CN.md"
-    },
-    {
-      "file": "THIRD_PARTY_NOTICES.md",
-      "source": "THIRD_PARTY_NOTICES.md"
-    },
-    {
-      "file": "THIRD_PARTY_NOTICES.zh-CN.md",
-      "source": "THIRD_PARTY_NOTICES.zh-CN.md"
-    },
-    {
-      "file": "assets/app.ico",
-      "source": "assets/app.ico"
-    },
-    {
-      "file": "assets/app.png",
-      "source": "assets/app.png"
-    },
-    {
-      "file": "assets/app.svg",
-      "source": "assets/app.svg"
-    },
-    {
-      "file": "assets/check.svg",
-      "source": "assets/check.svg"
-    },
-    {
-      "file": "assets/chevron-down.svg",
-      "source": "assets/chevron-down.svg"
-    },
-    {
-      "file": "src/vwa/preparation/check_dependencies.py",
-      "source": "src/vwa/preparation/check_dependencies.py"
+      "file": "src/vwa/app/cache_manager.py",
+      "source": "src/vwa/app/cache_manager.py"
     },
     {
       "file": "src/vwa/app/common.py",
       "source": "src/vwa/app/common.py"
     },
     {
-      "file": "components/roformer.json",
-      "source": "components/roformer.json"
+      "file": "src/vwa/app/component_bundles.py",
+      "source": "src/vwa/app/component_bundles.py"
     },
     {
-      "file": "components/roformer-onnx.json",
-      "source": "components/roformer-onnx.json"
+      "file": "src/vwa/app/component_catalog.py",
+      "source": "src/vwa/app/component_catalog.py"
     },
     {
-      "file": "config.json",
-      "source": "packaging/config.example.json"
+      "file": "src/vwa/app/component_engine.py",
+      "source": "src/vwa/app/component_engine.py"
     },
     {
-      "file": "src/vwa/delivery/cover_art.py",
-      "source": "src/vwa/delivery/cover_art.py"
+      "file": "src/vwa/app/component_health.py",
+      "source": "src/vwa/app/component_health.py"
     },
     {
-      "file": "dependencies/manifest.json",
-      "source": "dependencies/manifest.json"
+      "file": "src/vwa/app/component_operations.py",
+      "source": "src/vwa/app/component_operations.py"
     },
     {
-      "file": "src/vwa/preparation/download_sources.py",
-      "source": "src/vwa/preparation/download_sources.py"
+      "file": "src/vwa/app/compute_slot.py",
+      "source": "src/vwa/app/compute_slot.py"
+    },
+    {
+      "file": "src/vwa/app/compute_worker.py",
+      "source": "src/vwa/app/compute_worker.py"
+    },
+    {
+      "file": "src/vwa/app/crash_dump.py",
+      "source": "src/vwa/app/crash_dump.py"
+    },
+    {
+      "file": "src/vwa/app/data_migration.py",
+      "source": "src/vwa/app/data_migration.py"
+    },
+    {
+      "file": "src/vwa/app/dependency_profiles.py",
+      "source": "src/vwa/app/dependency_profiles.py"
     },
     {
       "file": "src/vwa/app/error_recovery.py",
       "source": "src/vwa/app/error_recovery.py"
     },
     {
-      "file": "src/launch.py",
-      "source": "src/launch.py"
+      "file": "src/vwa/app/feature_components.py",
+      "source": "src/vwa/app/feature_components.py"
     },
     {
-      "file": "src/vwa/app/full_package_migrator.py",
-      "source": "src/vwa/app/full_package_migrator.py"
+      "file": "src/vwa/app/gpu_backend.py",
+      "source": "src/vwa/app/gpu_backend.py"
     },
     {
-      "file": "src/vwa/ui/full_package_migrator_ui.py",
-      "source": "src/vwa/ui/full_package_migrator_ui.py"
+      "file": "src/vwa/app/http_transfer.py",
+      "source": "src/vwa/app/http_transfer.py"
     },
     {
-      "file": "src/vwa/preparation/lyrics_sources.py",
-      "source": "src/vwa/preparation/lyrics_sources.py"
+      "file": "src/vwa/app/i18n.py",
+      "source": "src/vwa/app/i18n.py"
     },
     {
-      "file": "src/vwa/preparation/mdx.py",
-      "source": "src/vwa/preparation/mdx.py"
+      "file": "src/vwa/app/launch.py",
+      "source": "src/vwa/app/launch.py"
     },
     {
-      "file": "src/vwa/formats/midi_bridge.py",
-      "source": "src/vwa/formats/midi_bridge.py"
+      "file": "src/vwa/app/list_diff.py",
+      "source": "src/vwa/app/list_diff.py"
     },
     {
-      "file": "models/来源说明.md",
-      "source": "models/来源说明.md"
+      "file": "src/vwa/app/mirror_probe.py",
+      "source": "src/vwa/app/mirror_probe.py"
+    },
+    {
+      "file": "src/vwa/app/multi_file_commit.py",
+      "source": "src/vwa/app/multi_file_commit.py"
+    },
+    {
+      "file": "src/vwa/app/operation_diagnostics.py",
+      "source": "src/vwa/app/operation_diagnostics.py"
     },
     {
       "file": "src/vwa/app/optional_components.py",
@@ -814,12 +770,188 @@
       "source": "src/vwa/app/parallel_download.py"
     },
     {
-      "file": "src/vwa/preparation/pipeline.py",
-      "source": "src/vwa/preparation/pipeline.py"
+      "file": "src/vwa/app/process_control.py",
+      "source": "src/vwa/app/process_control.py"
     },
     {
-      "file": "src/vwa/state/progress_state.py",
-      "source": "src/vwa/state/progress_state.py"
+      "file": "src/vwa/app/runtime_deps.py",
+      "source": "src/vwa/app/runtime_deps.py"
+    },
+    {
+      "file": "src/vwa/app/runtime_devices.py",
+      "source": "src/vwa/app/runtime_devices.py"
+    },
+    {
+      "file": "src/vwa/app/support_info.py",
+      "source": "src/vwa/app/support_info.py"
+    },
+    {
+      "file": "src/vwa/app/updater.py",
+      "source": "src/vwa/app/updater.py"
+    },
+    {
+      "file": "src/vwa/app/v2m_runtime.py",
+      "source": "src/vwa/app/v2m_runtime.py"
+    },
+    {
+      "file": "src/vwa/app/velopack_bridge.py",
+      "source": "src/vwa/app/velopack_bridge.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_config.py",
+      "source": "src/vwa/app/vwa_config.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_errors.py",
+      "source": "src/vwa/app/vwa_errors.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_io.py",
+      "source": "src/vwa/app/vwa_io.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_net.py",
+      "source": "src/vwa/app/vwa_net.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_paths.py",
+      "source": "src/vwa/app/vwa_paths.py"
+    },
+    {
+      "file": "src/vwa/app/vwa_schemas.py",
+      "source": "src/vwa/app/vwa_schemas.py"
+    },
+    {
+      "file": "src/vwa/app/worker_runner.py",
+      "source": "src/vwa/app/worker_runner.py"
+    },
+    {
+      "file": "src/vwa/chorus/__init__.py",
+      "source": "src/vwa/chorus/__init__.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_analysis.py",
+      "source": "src/vwa/chorus/chorus_analysis.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_audio.py",
+      "source": "src/vwa/chorus/chorus_audio.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_cache.py",
+      "source": "src/vwa/chorus/chorus_cache.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_ensemble.py",
+      "source": "src/vwa/chorus/chorus_ensemble.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_gain.py",
+      "source": "src/vwa/chorus/chorus_gain.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_model_worker.py",
+      "source": "src/vwa/chorus/chorus_model_worker.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_notes.py",
+      "source": "src/vwa/chorus/chorus_notes.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_pitch_dsp.py",
+      "source": "src/vwa/chorus/chorus_pitch_dsp.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_precision.py",
+      "source": "src/vwa/chorus/chorus_precision.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_project.py",
+      "source": "src/vwa/chorus/chorus_project.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_review_service.py",
+      "source": "src/vwa/chorus/chorus_review_service.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_score_match.py",
+      "source": "src/vwa/chorus/chorus_score_match.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_speech.py",
+      "source": "src/vwa/chorus/chorus_speech.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_viewmodel.py",
+      "source": "src/vwa/chorus/chorus_viewmodel.py"
+    },
+    {
+      "file": "src/vwa/delivery/__init__.py",
+      "source": "src/vwa/delivery/__init__.py"
+    },
+    {
+      "file": "src/vwa/delivery/cover_art.py",
+      "source": "src/vwa/delivery/cover_art.py"
+    },
+    {
+      "file": "src/vwa/delivery/publication.py",
+      "source": "src/vwa/delivery/publication.py"
+    },
+    {
+      "file": "src/vwa/delivery/video_mixdown.py",
+      "source": "src/vwa/delivery/video_mixdown.py"
+    },
+    {
+      "file": "src/vwa/formats/__init__.py",
+      "source": "src/vwa/formats/__init__.py"
+    },
+    {
+      "file": "src/vwa/formats/acep_adapter.py",
+      "source": "src/vwa/formats/acep_adapter.py"
+    },
+    {
+      "file": "src/vwa/formats/conversion_registry.py",
+      "source": "src/vwa/formats/conversion_registry.py"
+    },
+    {
+      "file": "src/vwa/formats/export_receipts.py",
+      "source": "src/vwa/formats/export_receipts.py"
+    },
+    {
+      "file": "src/vwa/formats/libresvip_compat.py",
+      "source": "src/vwa/formats/libresvip_compat.py"
+    },
+    {
+      "file": "src/vwa/formats/lyrics_io.py",
+      "source": "src/vwa/formats/lyrics_io.py"
+    },
+    {
+      "file": "src/vwa/formats/midi_bridge.py",
+      "source": "src/vwa/formats/midi_bridge.py"
+    },
+    {
+      "file": "src/vwa/formats/midi_io.py",
+      "source": "src/vwa/formats/midi_io.py"
+    },
+    {
+      "file": "src/vwa/formats/music_timing.py",
+      "source": "src/vwa/formats/music_timing.py"
+    },
+    {
+      "file": "src/vwa/formats/musicxml_io.py",
+      "source": "src/vwa/formats/musicxml_io.py"
+    },
+    {
+      "file": "src/vwa/formats/project_convert_compat.py",
+      "source": "src/vwa/formats/project_convert_compat.py"
+    },
+    {
+      "file": "src/vwa/formats/project_convert_service.py",
+      "source": "src/vwa/formats/project_convert_service.py"
+    },
+    {
+      "file": "src/vwa/formats/project_convert_worker.py",
+      "source": "src/vwa/formats/project_convert_worker.py"
     },
     {
       "file": "src/vwa/formats/project_exports.py",
@@ -834,152 +966,20 @@
       "source": "src/vwa/formats/project_score_reader.py"
     },
     {
-      "file": "src/vwa/tuning/vocal_expression.py",
-      "source": "src/vwa/tuning/vocal_expression.py"
+      "file": "src/vwa/formats/score_ir.py",
+      "source": "src/vwa/formats/score_ir.py"
     },
     {
-      "file": "src/vwa/delivery/publication.py",
-      "source": "src/vwa/delivery/publication.py"
+      "file": "src/vwa/formats/score_model.py",
+      "source": "src/vwa/formats/score_model.py"
     },
     {
-      "file": "src/vwa/preparation/roformer.py",
-      "source": "src/vwa/preparation/roformer.py"
+      "file": "src/vwa/formats/svp_adapter.py",
+      "source": "src/vwa/formats/svp_adapter.py"
     },
     {
-      "file": "src/vwa/preparation/roformer_onnx.py",
-      "source": "src/vwa/preparation/roformer_onnx.py"
-    },
-    {
-      "file": "src/vwa/preparation/roformer_onnx_component.py",
-      "source": "src/vwa/preparation/roformer_onnx_component.py"
-    },
-    {
-      "file": "src/vwa/state/storage.py",
-      "source": "src/vwa/state/storage.py"
-    },
-    {
-      "file": "src/vwa/state/task_store.py",
-      "source": "src/vwa/state/task_store.py"
-    },
-    {
-      "file": "tools/Start-Diagnostics.bat",
-      "source": "tools/portable/Start-Diagnostics.bat"
-    },
-    {
-      "file": "tools/set_device.py",
-      "source": "tools/set_device.py"
-    },
-    {
-      "file": "tools/update_apply.py",
-      "source": "tools/update_apply.py"
-    },
-    {
-      "file": "src/vwa/app/updater.py",
-      "source": "src/vwa/app/updater.py"
-    },
-    {
-      "file": "src/vwa/app/v2m_runtime.py",
-      "source": "src/vwa/app/v2m_runtime.py"
-    },
-    {
-      "file": "version.json",
-      "source": "packaging/version.json"
-    },
-    {
-      "file": "src/vwa/preparation/workflow.py",
-      "source": "src/vwa/preparation/workflow.py"
-    },
-    {
-      "file": "src/vwa/preparation/artifact_cache.py",
-      "source": "src/vwa/preparation/artifact_cache.py"
-    },
-    {
-      "file": "src/vwa/app/runtime_devices.py",
-      "source": "src/vwa/app/runtime_devices.py"
-    },
-    {
-      "file": "src/vwa/app/gpu_backend.py",
-      "source": "src/vwa/app/gpu_backend.py"
-    },
-    {
-      "file": "src/vwa/app/dependency_profiles.py",
-      "source": "src/vwa/app/dependency_profiles.py"
-    },
-    {
-      "file": "src/vwa/app/feature_components.py",
-      "source": "src/vwa/app/feature_components.py"
-    },
-    {
-      "file": "components/runtime-features.json",
-      "source": "components/runtime-features.json"
-    },
-    {
-      "file": "src/vwa/app/process_control.py",
-      "source": "src/vwa/app/process_control.py"
-    },
-    {
-      "file": "src/vwa/analysis/expression_component.py",
-      "source": "src/vwa/analysis/expression_component.py"
-    },
-    {
-      "file": "src/vwa/tuning/vocal_timbre.py",
-      "source": "src/vwa/tuning/vocal_timbre.py"
-    },
-    {
-      "file": "src/vwa/analysis/pitch_accuracy.py",
-      "source": "src/vwa/analysis/pitch_accuracy.py"
-    },
-    {
-      "file": "components/world-LICENSE.txt",
-      "source": "components/world-LICENSE.txt"
-    },
-    {
-      "file": "src/vwa/analysis/transcription_quality.py",
-      "source": "src/vwa/analysis/transcription_quality.py"
-    },
-    {
-      "file": "src/vwa/preparation/bilibili_session.py",
-      "source": "src/vwa/preparation/bilibili_session.py"
-    },
-    {
-      "file": "src/vwa/delivery/video_mixdown.py",
-      "source": "src/vwa/delivery/video_mixdown.py"
-    },
-    {
-      "file": "src/vwa/tuning/vocal_partition.py",
-      "source": "src/vwa/tuning/vocal_partition.py"
-    },
-    {
-      "file": "src/vwa/formats/music_timing.py",
-      "source": "src/vwa/formats/music_timing.py"
-    },
-    {
-      "file": "src/vwa/state/task_contract.py",
-      "source": "src/vwa/state/task_contract.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_presets.py",
-      "source": "src/vwa/tuning/style_presets.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_authoring.py",
-      "source": "src/vwa/tuning/style_authoring.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_measurement.py",
-      "source": "src/vwa/tuning/style_measurement.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_pitch.py",
-      "source": "src/vwa/tuning/style_pitch.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_engine.py",
-      "source": "src/vwa/tuning/tuning_engine.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_workflow.py",
-      "source": "src/vwa/tuning/tuning_workflow.py"
+      "file": "src/vwa/formats/ustx_adapter.py",
+      "source": "src/vwa/formats/ustx_adapter.py"
     },
     {
       "file": "src/vwa/formats/ustx_tuning.py",
@@ -994,204 +994,48 @@
       "source": "src/vwa/formats/vocaloid_pitch.py"
     },
     {
-      "file": "assets/headphone-character.png",
-      "source": "assets/headphone-character.png"
+      "file": "src/vwa/formats/vpr_adapter.py",
+      "source": "src/vwa/formats/vpr_adapter.py"
     },
     {
-      "file": "assets/moonlight-background.png",
-      "source": "assets/moonlight-background.png"
+      "file": "src/vwa/formats/vprx_adapter.py",
+      "source": "src/vwa/formats/vprx_adapter.py"
     },
     {
-      "file": "src/vwa/app/i18n.py",
-      "source": "src/vwa/app/i18n.py"
+      "file": "src/vwa/formats/vsqx_adapter.py",
+      "source": "src/vwa/formats/vsqx_adapter.py"
     },
     {
-      "file": "assets/i18n/en.json",
-      "source": "assets/i18n/en.json"
+      "file": "src/vwa/formats/xml_engine.py",
+      "source": "src/vwa/formats/xml_engine.py"
     },
     {
-      "file": "assets/i18n/ja.json",
-      "source": "assets/i18n/ja.json"
+      "file": "src/vwa/mcp/__init__.py",
+      "source": "src/vwa/mcp/__init__.py"
     },
     {
-      "file": "assets/i18n/additions.json",
-      "source": "assets/i18n/additions.json"
+      "file": "src/vwa/mcp/server.py",
+      "source": "src/vwa/mcp/server.py"
     },
     {
-      "file": "docs/InterfaceLanguages.en.md",
-      "source": "docs/InterfaceLanguages.en.md"
+      "file": "src/vwa/mixdown/__init__.py",
+      "source": "src/vwa/mixdown/__init__.py"
     },
     {
-      "file": "docs/InterfaceLanguages.zh-CN.md",
-      "source": "docs/InterfaceLanguages.zh-CN.md"
+      "file": "src/vwa/mixdown/audio_device_recovery.py",
+      "source": "src/vwa/mixdown/audio_device_recovery.py"
     },
     {
-      "file": "docs/DownloadSources.en.md",
-      "source": "docs/DownloadSources.en.md"
+      "file": "src/vwa/mixdown/graph_engine.py",
+      "source": "src/vwa/mixdown/graph_engine.py"
     },
     {
-      "file": "docs/DownloadSources.zh-CN.md",
-      "source": "docs/DownloadSources.zh-CN.md"
-    },
-    {
-      "file": "tools/Setup-AgentMCP.ps1",
-      "source": "tools/Setup-AgentMCP.ps1"
-    },
-    {
-      "file": "docs/AgentMCP.zh-CN.md",
-      "source": "docs/AgentMCP.zh-CN.md"
-    },
-    {
-      "file": "packaging/agent-mcp.example.json",
-      "source": "packaging/agent-mcp.example.json"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_presets.py",
-      "source": "src/vwa/mixdown/mixdown_presets.py"
-    },
-    {
-      "file": "components/pedalboard.json",
-      "source": "components/pedalboard.json"
-    },
-    {
-      "file": "components/pedalboard-LICENSE.txt",
-      "source": "components/pedalboard-LICENSE.txt"
-    },
-    {
-      "file": "components/pedalboard-NOTICE.txt",
-      "source": "components/pedalboard-NOTICE.txt"
-    },
-    {
-      "file": "components/pedalboard-THIRD_PARTY_NOTICES.md",
-      "source": "components/pedalboard-THIRD_PARTY_NOTICES.md"
-    },
-    {
-      "file": "docs/SimpleMixingComponent.en.md",
-      "source": "docs/SimpleMixingComponent.en.md"
-    },
-    {
-      "file": "docs/SimpleMixingComponent.zh-CN.md",
-      "source": "docs/SimpleMixingComponent.zh-CN.md"
-    },
-    {
-      "file": "packaging/requirements-pedalboard.lock.txt",
-      "source": "packaging/requirements-pedalboard.lock.txt"
-    },
-    {
-      "file": "tools/install_pedalboard_component.py",
-      "source": "tools/install_pedalboard_component.py"
-    },
-    {
-      "file": "src/vwa/tuning/preset_documents.py",
-      "source": "src/vwa/tuning/preset_documents.py"
-    },
-    {
-      "file": "src/vwa/tuning/preset_cli.py",
-      "source": "src/vwa/tuning/preset_cli.py"
-    },
-    {
-      "file": "packaging/preset.schema.json",
-      "source": "packaging/preset.schema.json"
-    },
-    {
-      "file": "docs/PresetLibrary.en.md",
-      "source": "docs/PresetLibrary.en.md"
-    },
-    {
-      "file": "docs/PresetLibrary.zh-CN.md",
-      "source": "docs/PresetLibrary.zh-CN.md"
-    },
-    {
-      "file": "docs/examples/presets/preparation.vwa-preset.json",
-      "source": "docs/examples/presets/preparation.vwa-preset.json"
-    },
-    {
-      "file": "docs/examples/presets/mixdown.vwa-preset.json",
-      "source": "docs/examples/presets/mixdown.vwa-preset.json"
-    },
-    {
-      "file": "docs/examples/presets/tuning.vwa-preset.json",
-      "source": "docs/examples/presets/tuning.vwa-preset.json"
-    },
-    {
-      "file": "docs/examples/presets/style_recipe.vwa-preset.json",
-      "source": "docs/examples/presets/style_recipe.vwa-preset.json"
-    },
-    {
-      "file": "src/vwa/app/component_health.py",
-      "source": "src/vwa/app/component_health.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_expression_helpers.py",
-      "source": "src/vwa/tuning/tuning_expression_helpers.py"
+      "file": "src/vwa/mixdown/mixdown_bus.py",
+      "source": "src/vwa/mixdown/mixdown_bus.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_contract.py",
       "source": "src/vwa/mixdown/mixdown_contract.py"
-    },
-    {
-      "file": "src/vwa/app/multi_file_commit.py",
-      "source": "src/vwa/app/multi_file_commit.py"
-    },
-    {
-      "file": "src/vwa/preparation/source_contract.py",
-      "source": "src/vwa/preparation/source_contract.py"
-    },
-    {
-      "file": "src/vwa/tuning/style_catalog.py",
-      "source": "src/vwa/tuning/style_catalog.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_preset_documents.py",
-      "source": "src/vwa/mixdown/mixdown_preset_documents.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_native_output.py",
-      "source": "src/vwa/mixdown/mixdown_native_output.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_realtime_session.py",
-      "source": "src/vwa/mixdown/mixdown_realtime_session.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_realtime_service.py",
-      "source": "src/vwa/mixdown/mixdown_realtime_service.py"
-    },
-    {
-      "file": "components/native-audio/vwa_native_output.dll",
-      "source": "components/native-audio/vwa_native_output.dll"
-    },
-    {
-      "file": "components/native-audio/native-audio.json",
-      "source": "components/native-audio/native-audio.json"
-    },
-    {
-      "file": "components/native-audio/vwa_chorus_pitch.dll",
-      "source": "components/native-audio/vwa_chorus_pitch.dll"
-    },
-    {
-      "file": "components/native-audio/chorus-pitch.json",
-      "source": "components/native-audio/chorus-pitch.json"
-    },
-    {
-      "file": "components/signalsmith-stretch-LICENSE.txt",
-      "source": "components/signalsmith-stretch-LICENSE.txt"
-    },
-    {
-      "file": "components/miniaudio-LICENSE.txt",
-      "source": "components/miniaudio-LICENSE.txt"
-    },
-    {
-      "file": "docs/RealtimeAudition.zh-CN.md",
-      "source": "docs/RealtimeAudition.zh-CN.md"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_transport.py",
-      "source": "src/vwa/mixdown/mixdown_transport.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_sources.py",
-      "source": "src/vwa/mixdown/mixdown_sources.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_export.py",
@@ -1202,112 +1046,512 @@
       "source": "src/vwa/mixdown/mixdown_ffmpeg.py"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_runtime.py",
-      "source": "src/vwa/mixdown/mixdown_runtime.py"
+      "file": "src/vwa/mixdown/mixdown_handoff_service.py",
+      "source": "src/vwa/mixdown/mixdown_handoff_service.py"
     },
     {
-      "file": "src/vwa/mixdown/mixdown_request.py",
-      "source": "src/vwa/mixdown/mixdown_request.py"
-    },
-    {
-      "file": "src/vwa/mixdown/mixdown_preview_controller.py",
-      "source": "src/vwa/mixdown/mixdown_preview_controller.py"
-    },
-    {
-      "file": "docs/MixdownArchitecture.zh-CN.md",
-      "source": "docs/MixdownArchitecture.zh-CN.md"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_execution.py",
-      "source": "src/vwa/tuning/tuning_execution.py"
-    },
-    {
-      "file": "src/vwa/tuning/tuning_project_identity.py",
-      "source": "src/vwa/tuning/tuning_project_identity.py"
-    },
-    {
-      "file": "docs/TuningPresets.zh-CN.md",
-      "source": "docs/TuningPresets.zh-CN.md"
-    },
-    {
-      "file": "src/vwa/app/support_info.py",
-      "source": "src/vwa/app/support_info.py"
-    },
-    {
-      "file": "docs/StartupExperience.zh-CN.md",
-      "source": "docs/StartupExperience.zh-CN.md"
-    },
-    {
-      "file": "Start-Quick.bat",
-      "source": "tools/portable/Start-Quick.bat"
-    },
-    {
-      "file": "src/vwa/preparation/separate_audio.py",
-      "source": "src/vwa/preparation/separate_audio.py"
-    },
-    {
-      "file": "src/vwa/app/vwa_paths.py",
-      "source": "src/vwa/app/vwa_paths.py"
-    },
-    {
-      "file": "src/vwa/app/vwa_io.py",
-      "source": "src/vwa/app/vwa_io.py"
-    },
-    {
-      "file": "src/vwa/app/vwa_net.py",
-      "source": "src/vwa/app/vwa_net.py"
+      "file": "src/vwa/mixdown/mixdown_loudness.py",
+      "source": "src/vwa/mixdown/mixdown_loudness.py"
     },
     {
       "file": "src/vwa/mixdown/mixdown_metering.py",
       "source": "src/vwa/mixdown/mixdown_metering.py"
     },
     {
+      "file": "src/vwa/mixdown/mixdown_native_core.py",
+      "source": "src/vwa/mixdown/mixdown_native_core.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_native_output.py",
+      "source": "src/vwa/mixdown/mixdown_native_output.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_nodes.py",
+      "source": "src/vwa/mixdown/mixdown_nodes.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_preset_documents.py",
+      "source": "src/vwa/mixdown/mixdown_preset_documents.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_presets.py",
+      "source": "src/vwa/mixdown/mixdown_presets.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_preview_controller.py",
+      "source": "src/vwa/mixdown/mixdown_preview_controller.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_realtime_core.py",
+      "source": "src/vwa/mixdown/mixdown_realtime_core.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_realtime_service.py",
+      "source": "src/vwa/mixdown/mixdown_realtime_service.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_realtime_session.py",
+      "source": "src/vwa/mixdown/mixdown_realtime_session.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_request.py",
+      "source": "src/vwa/mixdown/mixdown_request.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_runtime.py",
+      "source": "src/vwa/mixdown/mixdown_runtime.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_sources.py",
+      "source": "src/vwa/mixdown/mixdown_sources.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_transport.py",
+      "source": "src/vwa/mixdown/mixdown_transport.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_waveform.py",
+      "source": "src/vwa/mixdown/mixdown_waveform.py"
+    },
+    {
+      "file": "src/vwa/mixdown/mixdown_workspace_state.py",
+      "source": "src/vwa/mixdown/mixdown_workspace_state.py"
+    },
+    {
+      "file": "src/vwa/preparation/__init__.py",
+      "source": "src/vwa/preparation/__init__.py"
+    },
+    {
+      "file": "src/vwa/preparation/artifact_cache.py",
+      "source": "src/vwa/preparation/artifact_cache.py"
+    },
+    {
+      "file": "src/vwa/preparation/bilibili_session.py",
+      "source": "src/vwa/preparation/bilibili_session.py"
+    },
+    {
+      "file": "src/vwa/preparation/check_dependencies.py",
+      "source": "src/vwa/preparation/check_dependencies.py"
+    },
+    {
+      "file": "src/vwa/preparation/dereverb_analysis.py",
+      "source": "src/vwa/preparation/dereverb_analysis.py"
+    },
+    {
+      "file": "src/vwa/preparation/download_sources.py",
+      "source": "src/vwa/preparation/download_sources.py"
+    },
+    {
+      "file": "src/vwa/preparation/lyrics_sources.py",
+      "source": "src/vwa/preparation/lyrics_sources.py"
+    },
+    {
+      "file": "src/vwa/preparation/mdx.py",
+      "source": "src/vwa/preparation/mdx.py"
+    },
+    {
+      "file": "src/vwa/preparation/ort_webgpu_runtime.py",
+      "source": "src/vwa/preparation/ort_webgpu_runtime.py"
+    },
+    {
+      "file": "src/vwa/preparation/pipeline.py",
+      "source": "src/vwa/preparation/pipeline.py"
+    },
+    {
+      "file": "src/vwa/preparation/preparation_commands.py",
+      "source": "src/vwa/preparation/preparation_commands.py"
+    },
+    {
+      "file": "src/vwa/preparation/preparation_languages.py",
+      "source": "src/vwa/preparation/preparation_languages.py"
+    },
+    {
+      "file": "src/vwa/preparation/preparation_queue.py",
+      "source": "src/vwa/preparation/preparation_queue.py"
+    },
+    {
+      "file": "src/vwa/preparation/preparation_recommendation.py",
+      "source": "src/vwa/preparation/preparation_recommendation.py"
+    },
+    {
+      "file": "src/vwa/preparation/roformer.py",
+      "source": "src/vwa/preparation/roformer.py"
+    },
+    {
+      "file": "src/vwa/preparation/roformer_onnx.py",
+      "source": "src/vwa/preparation/roformer_onnx.py"
+    },
+    {
+      "file": "src/vwa/preparation/roformer_onnx_component.py",
+      "source": "src/vwa/preparation/roformer_onnx_component.py"
+    },
+    {
+      "file": "src/vwa/preparation/source_contract.py",
+      "source": "src/vwa/preparation/source_contract.py"
+    },
+    {
+      "file": "src/vwa/preparation/workflow.py",
+      "source": "src/vwa/preparation/workflow.py"
+    },
+    {
       "file": "src/vwa/preparation/workflow_graph.py",
       "source": "src/vwa/preparation/workflow_graph.py"
     },
     {
-      "file": "src/vwa/tuning/tuning_plan_core.py",
-      "source": "src/vwa/tuning/tuning_plan_core.py"
+      "file": "src/vwa/state/__init__.py",
+      "source": "src/vwa/state/__init__.py"
     },
     {
-      "file": "src/vwa/app/vwa_config.py",
-      "source": "src/vwa/app/vwa_config.py"
+      "file": "src/vwa/state/draft_recovery.py",
+      "source": "src/vwa/state/draft_recovery.py"
+    },
+    {
+      "file": "src/vwa/state/legacy_reader.py",
+      "source": "src/vwa/state/legacy_reader.py"
+    },
+    {
+      "file": "src/vwa/state/preset_sqlite_store.py",
+      "source": "src/vwa/state/preset_sqlite_store.py"
+    },
+    {
+      "file": "src/vwa/state/preset_store.py",
+      "source": "src/vwa/state/preset_store.py"
+    },
+    {
+      "file": "src/vwa/state/progress_state.py",
+      "source": "src/vwa/state/progress_state.py"
+    },
+    {
+      "file": "src/vwa/state/project_state.py",
+      "source": "src/vwa/state/project_state.py"
+    },
+    {
+      "file": "src/vwa/state/storage.py",
+      "source": "src/vwa/state/storage.py"
+    },
+    {
+      "file": "src/vwa/state/task_actions_service.py",
+      "source": "src/vwa/state/task_actions_service.py"
+    },
+    {
+      "file": "src/vwa/state/task_contract.py",
+      "source": "src/vwa/state/task_contract.py"
     },
     {
       "file": "src/vwa/state/task_index.py",
       "source": "src/vwa/state/task_index.py"
     },
     {
-      "file": "src/vwa/app/crash_dump.py",
-      "source": "src/vwa/app/crash_dump.py"
+      "file": "src/vwa/state/task_store.py",
+      "source": "src/vwa/state/task_store.py"
     },
     {
-      "file": "src/vwa/app/list_diff.py",
-      "source": "src/vwa/app/list_diff.py"
+      "file": "src/vwa/state/ui_state.py",
+      "source": "src/vwa/state/ui_state.py"
     },
     {
-      "file": "src/vwa/ui/quick_list_model.py",
-      "source": "src/vwa/ui/quick_list_model.py"
+      "file": "src/vwa/state/undo_stack.py",
+      "source": "src/vwa/state/undo_stack.py"
     },
     {
-      "file": "src/vwa/chorus/chorus_viewmodel.py",
-      "source": "src/vwa/chorus/chorus_viewmodel.py"
+      "file": "src/vwa/state/workspace_controller.py",
+      "source": "src/vwa/state/workspace_controller.py"
+    },
+    {
+      "file": "src/vwa/state/workspace_routes.py",
+      "source": "src/vwa/state/workspace_routes.py"
+    },
+    {
+      "file": "src/vwa/state/workspace_settings.py",
+      "source": "src/vwa/state/workspace_settings.py"
+    },
+    {
+      "file": "src/vwa/tuning/__init__.py",
+      "source": "src/vwa/tuning/__init__.py"
+    },
+    {
+      "file": "src/vwa/tuning/curve_follow.py",
+      "source": "src/vwa/tuning/curve_follow.py"
+    },
+    {
+      "file": "src/vwa/tuning/preset_documents.py",
+      "source": "src/vwa/tuning/preset_documents.py"
+    },
+    {
+      "file": "src/vwa/tuning/review_audio_preview.py",
+      "source": "src/vwa/tuning/review_audio_preview.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_authoring.py",
+      "source": "src/vwa/tuning/style_authoring.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_catalog.py",
+      "source": "src/vwa/tuning/style_catalog.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_helpers.py",
+      "source": "src/vwa/tuning/style_helpers.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_measurement.py",
+      "source": "src/vwa/tuning/style_measurement.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_patch.py",
+      "source": "src/vwa/tuning/style_patch.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_pitch.py",
+      "source": "src/vwa/tuning/style_pitch.py"
+    },
+    {
+      "file": "src/vwa/tuning/style_presets.py",
+      "source": "src/vwa/tuning/style_presets.py"
+    },
+    {
+      "file": "src/vwa/tuning/timeline_scene.py",
+      "source": "src/vwa/tuning/timeline_scene.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_clock.py",
+      "source": "src/vwa/tuning/tuning_clock.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_engine.py",
+      "source": "src/vwa/tuning/tuning_engine.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_execution.py",
+      "source": "src/vwa/tuning/tuning_execution.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_expression_helpers.py",
+      "source": "src/vwa/tuning/tuning_expression_helpers.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_native.py",
+      "source": "src/vwa/tuning/tuning_native.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_native_pitch.py",
+      "source": "src/vwa/tuning/tuning_native_pitch.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_note_detail.py",
+      "source": "src/vwa/tuning/tuning_note_detail.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_pitch_layer.py",
+      "source": "src/vwa/tuning/tuning_pitch_layer.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_pitch_math.py",
+      "source": "src/vwa/tuning/tuning_pitch_math.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_plan_core.py",
+      "source": "src/vwa/tuning/tuning_plan_core.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_project_identity.py",
+      "source": "src/vwa/tuning/tuning_project_identity.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_score_edits.py",
+      "source": "src/vwa/tuning/tuning_score_edits.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_sources.py",
+      "source": "src/vwa/tuning/tuning_sources.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_timeline.py",
+      "source": "src/vwa/tuning/tuning_timeline.py"
     },
     {
       "file": "src/vwa/tuning/tuning_viewmodel.py",
       "source": "src/vwa/tuning/tuning_viewmodel.py"
     },
     {
-      "file": "src/vwa/app/worker_runner.py",
-      "source": "src/vwa/app/worker_runner.py"
+      "file": "src/vwa/tuning/tuning_workflow.py",
+      "source": "src/vwa/tuning/tuning_workflow.py"
     },
     {
-      "file": "src/quick_ui/ShortcutSheetDialog.qml",
-      "source": "src/quick_ui/ShortcutSheetDialog.qml"
+      "file": "src/vwa/tuning/vocal_expression.py",
+      "source": "src/vwa/tuning/vocal_expression.py"
     },
     {
-      "file": "src/quick_ui/core/UiGlassSurface.qml",
-      "source": "src/quick_ui/core/UiGlassSurface.qml"
+      "file": "src/vwa/tuning/vocal_partition.py",
+      "source": "src/vwa/tuning/vocal_partition.py"
+    },
+    {
+      "file": "src/vwa/tuning/vocal_timbre.py",
+      "source": "src/vwa/tuning/vocal_timbre.py"
+    },
+    {
+      "file": "src/vwa/ui/__init__.py",
+      "source": "src/vwa/ui/__init__.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_app.py",
+      "source": "src/vwa/ui/quick_app.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_audio_focus.py",
+      "source": "src/vwa/ui/quick_audio_focus.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_audio_graphs.py",
+      "source": "src/vwa/ui/quick_audio_graphs.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_bridge.py",
+      "source": "src/vwa/ui/quick_bridge.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_bridge_preparation.py",
+      "source": "src/vwa/ui/quick_bridge_preparation.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_bridge_tasks.py",
+      "source": "src/vwa/ui/quick_bridge_tasks.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_chorus.py",
+      "source": "src/vwa/ui/quick_chorus.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_chorus_edits.py",
+      "source": "src/vwa/ui/quick_chorus_edits.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_chorus_playback.py",
+      "source": "src/vwa/ui/quick_chorus_playback.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_convert.py",
+      "source": "src/vwa/ui/quick_convert.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_delivery.py",
+      "source": "src/vwa/ui/quick_delivery.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_gpu_geom.py",
+      "source": "src/vwa/ui/quick_gpu_geom.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_history.py",
+      "source": "src/vwa/ui/quick_history.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_icon_provider.py",
+      "source": "src/vwa/ui/quick_icon_provider.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_list_model.py",
+      "source": "src/vwa/ui/quick_list_model.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_media_handoff.py",
+      "source": "src/vwa/ui/quick_media_handoff.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_mixdown.py",
+      "source": "src/vwa/ui/quick_mixdown.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_mixdown_controls.py",
+      "source": "src/vwa/ui/quick_mixdown_controls.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_mixdown_player.py",
+      "source": "src/vwa/ui/quick_mixdown_player.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_mixdown_presets.py",
+      "source": "src/vwa/ui/quick_mixdown_presets.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_models.py",
+      "source": "src/vwa/ui/quick_models.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_piano_tone.py",
+      "source": "src/vwa/ui/quick_piano_tone.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_preparation_sources.py",
+      "source": "src/vwa/ui/quick_preparation_sources.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_recovery.py",
+      "source": "src/vwa/ui/quick_recovery.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_results.py",
+      "source": "src/vwa/ui/quick_results.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_runtime.py",
+      "source": "src/vwa/ui/quick_runtime.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_song_workspace.py",
+      "source": "src/vwa/ui/quick_song_workspace.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_style_board.py",
+      "source": "src/vwa/ui/quick_style_board.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_support.py",
+      "source": "src/vwa/ui/quick_support.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning.py",
+      "source": "src/vwa/ui/quick_tuning.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_canvas.py",
+      "source": "src/vwa/ui/quick_tuning_canvas.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_edits.py",
+      "source": "src/vwa/ui/quick_tuning_edits.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_presets.py",
+      "source": "src/vwa/ui/quick_tuning_presets.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_review.py",
+      "source": "src/vwa/ui/quick_tuning_review.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_studio.py",
+      "source": "src/vwa/ui/quick_tuning_studio.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_undo.py",
+      "source": "src/vwa/ui/quick_undo.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_ux_hub.py",
+      "source": "src/vwa/ui/quick_ux_hub.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_window_modes.py",
+      "source": "src/vwa/ui/quick_window_modes.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_work.py",
+      "source": "src/vwa/ui/quick_work.py"
+    },
+    {
+      "file": "src/vwa/ui/win_taskbar.py",
+      "source": "src/vwa/ui/win_taskbar.py"
     }
   ]
 }

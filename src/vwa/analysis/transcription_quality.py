@@ -13,6 +13,7 @@ _installed = False
 _UNVOICED_PHONES = {
     'ja': frozenset('p t k s sh ch ts f h cl'.split()),
     'zh': frozenset('p t k s sh ch c q f h x'.split()),
+    'yue': frozenset('p t k s f h c z'.split()),
 }
 
 
@@ -245,7 +246,7 @@ def japanese_boundaries(words, tokens, game):
     return _syllable_boundaries(words,tokens,game,'ja')
 
 
-def collapsed_windows(words, game):
+def collapsed_windows(words, game, language='zh'):
     """Locate clusters of collapsed nuclei near an unexplained alignment gap."""
     lexical = [i for i, word in enumerate(words) if word.text not in game._NON_SINGABLE_WORD_TOKENS]
     windows = []
@@ -254,11 +255,11 @@ def collapsed_windows(words, game):
         if position <= consumed:
             continue
         word = words[index]
-        nucleus = game._find_word_nucleus_start(word, 'zh')
+        nucleus = game._find_word_nucleus_start(word, language)
         if nucleus is None or word.end - nucleus >= .045:
             continue
         nearby = lexical[position:position + 5]
-        collapsed = sum((start := game._find_word_nucleus_start(words[i], 'zh')) is not None
+        collapsed = sum((start := game._find_word_nucleus_start(words[i], language)) is not None
                         and words[i].end - start < .045 for i in nearby)
         region = words[index:nearby[-1] + 1]
         unexplained_gap = any(w.text in game._NON_SINGABLE_WORD_TOKENS and w.end - w.start >= .20 for w in region)
@@ -276,21 +277,21 @@ def collapsed_windows(words, game):
     return windows
 
 
-def alignment_coverage(words, game):
+def alignment_coverage(words, game, language='zh'):
     tokens = [w.text for w in words if w.text not in game._NON_SINGABLE_WORD_TOKENS]
-    durations, flags, _ = chinese_boundaries(words, tokens, game)
+    durations, flags, _ = _syllable_boundaries(words, tokens, game, language)
     return sum(flag and duration >= .06 for duration, flag in zip(durations, flags))
 
 
 def retry_collapsed_alignment(model, directory, predictions, language, native_run,
                               cancel_checker=None, use_phoneme_g2p=False):
-    """Retry only suspicious local Chinese windows, using the loaded TiFA model."""
+    """Retry only suspicious local Chinese/Cantonese windows, using the loaded TiFA model."""
     import logging
     from vwa.app.vwa_io import resilient_tempdir
     from pathlib import Path
     import soundfile as sf
     from inference.API import game_api as game
-    if language != 'zh' or use_phoneme_g2p:
+    if language not in ('zh', 'yue') or use_phoneme_g2p:
         return []
     audit = []
     # Retry inference replaces these lists. Restore the original run before
@@ -301,7 +302,7 @@ def retry_collapsed_alignment(model, directory, predictions, language, native_ru
             if len(audit) >= 8:
                 break
             words = prediction[2]
-            for first, last in reversed(collapsed_windows(words, game)):
+            for first, last in reversed(collapsed_windows(words, game, language)):
                 if len(audit) >= 8:
                     break
                 if cancel_checker and cancel_checker():
@@ -310,7 +311,7 @@ def retry_collapsed_alignment(model, directory, predictions, language, native_ru
                 lexical = [w for w in original if w.text not in game._NON_SINGABLE_WORD_TOKENS]
                 start, end = max(0., original[0].start - .08), min(float(prediction[1]), original[-1].end + .02)
                 entry = {'chunk': stem, 'start': start, 'end': end,
-                         'before_usable': alignment_coverage(original, game), 'accepted': False}
+                         'before_usable': alignment_coverage(original, game, language), 'accepted': False}
                 try:
                     with resilient_tempdir(prefix='vwa-align-retry-') as folder:
                         with sf.SoundFile(str(Path(directory)/(stem+'.wav'))) as audio:
@@ -339,7 +340,7 @@ def retry_collapsed_alignment(model, directory, predictions, language, native_ru
                             bounded.append(word)
                     replacement = bounded
                     names = [w.text for w in replacement if w.text not in game._NON_SINGABLE_WORD_TOKENS]
-                    score = alignment_coverage(replacement, game)
+                    score = alignment_coverage(replacement, game, language)
                     entry['after_usable'] = score
                     if (names == [w.text for w in lexical] and score >= entry['before_usable'] + 2
                             and all(w.end > w.start for w in replacement)):
@@ -377,7 +378,8 @@ def connect_phrase_notes(notes, syllables):
     return changes
 
 
-def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_checker=None, audio_path=None):
+def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_checker=None, audio_path=None,
+                        language='zh'):
     """Re-align short phrases when TiFA labels a measured sung vowel as SP.
 
     Uses existing recognized phonemes and the already loaded TiFA model. It
@@ -451,7 +453,7 @@ def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_ch
                             else:
                                 sf.write(folder/'retry.wav',chunk['waveform'][round(start*sr):round(end*sr)],sr)
                             (folder/'retry.lab').write_text(' '.join(w.text for w in lexical),encoding='utf-8')
-                            candidate=native_run(model,folder,language='zh',cancel_checker=cancel_checker).get('retry')
+                            candidate=native_run(model,folder,language=language,cancel_checker=cancel_checker).get('retry')
                         replacement=copy.deepcopy(candidate[2]) if candidate else []
                         for w in replacement:
                             w.start+=start;w.end+=start
@@ -472,10 +474,10 @@ def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_ch
                         if (names==[w.text for w in lexical] and new_lexical
                                 and all(w.end>w.start for w in replacement)
                                 and all(a.end<=b.start+1e-6 for a,b in zip(replacement,replacement[1:]))
-                                and alignment_coverage(replacement,game)>=alignment_coverage(original,game)
+                                and alignment_coverage(replacement,game,language)>=alignment_coverage(original,game,language)
                                 and after<=entry['before_voiced_pause']-.15
-                                and abs(game._find_word_nucleus_start(new_lexical[0],'zh')-
-                                    game._find_word_nucleus_start(lexical[0],'zh'))<=.12
+                                and abs(game._find_word_nucleus_start(new_lexical[0],language)-
+                                    game._find_word_nucleus_start(lexical[0],language))<=.12
                                 and abs(new_lexical[-1].end-lexical[-1].end)<=.12):
                             words[first:last+1]=replacement;entry['accepted']=True
                     except (ValueError,TypeError,KeyError,IndexError,OSError) as error:
@@ -722,7 +724,7 @@ def accept_japanese_tails(proposals, result, syllables, energy):
     return added,audit
 
 
-def chinese_gap_windows(outcome,chunks,pitch,sr=44100):
+def chinese_gap_windows(outcome,chunks,pitch,sr=44100,language='zh'):
     """Locate one known collapsed token between voiced, intact word anchors."""
     from inference.API import game_api as game
     if pitch is None:return []
@@ -733,10 +735,10 @@ def chinese_gap_windows(outcome,chunks,pitch,sr=44100):
         words=prediction[2];tokens=outcome.chars_dict.get(stem,[])
         lexical=[(k,w) for k,w in enumerate(words) if w.text not in game._NON_SINGABLE_WORD_TOKENS]
         for pos,(index,w) in enumerate(lexical):
-            nucleus=game._find_word_nucleus_start(w,'zh')
+            nucleus=game._find_word_nucleus_start(w,language)
             if pos==0 or pos+1>=len(lexical) or nucleus is None or w.end-nucleus>=.025:continue
             a,previous=lexical[pos-1];b,following=lexical[pos+1]
-            p=game._find_word_nucleus_start(previous,'zh');q=game._find_word_nucleus_start(following,'zh')
+            p=game._find_word_nucleus_start(previous,language);q=game._find_word_nucleus_start(following,language)
             lower,upper=float(previous.end),float(following.start)
             if (p is None or q is None or previous.end-p<.06 or following.end-q<.06
                     or not .08<=upper-lower<=2. or pos>=len(tokens)
@@ -1236,11 +1238,12 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
                 'chunks': len(chunks),
                 'fallback': fallback,
             }
-        if ctx.fa_language == 'zh' and outcome and _state['alignment_retry'] is not None:
+        if ctx.fa_language in ('zh', 'yue') and outcome and _state['alignment_retry'] is not None:
             from vwa.analysis.pitch_accuracy import current_pitch
             model, infer = _state['alignment_retry']
             _state['voiced_pause_retries'] = retry_voiced_pauses(
-                model, outcome, chunks, sr, current_pitch(), infer, kwargs.get('cancel_checker'), _state['audio'])
+                model, outcome, chunks, sr, current_pitch(), infer, kwargs.get('cancel_checker'), _state['audio'],
+                language=ctx.fa_language)
         _state['alignment_retry'] = None
         hybrid.free_memory()
         _state['syllables'] = syllables_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
@@ -1248,9 +1251,10 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
         _state['aligned_phonemes'] = aligned_phonemes_from_alignment(outcome, chunks, ctx.fa_language) if outcome else []
         notes = native_stage(chunks, sr, ctx, outcome, *args, **kwargs)
         _state['tail_proposals'] = []
-        if ctx.fa_language in ('ja','zh') and outcome and _state['pitch_available']:
+        if ctx.fa_language in ('ja','zh','yue') and outcome and _state['pitch_available']:
             from vwa.analysis.pitch_accuracy import current_pitch
-            windows = (japanese_tail_windows(outcome,chunks) if ctx.fa_language=='ja' else chinese_gap_windows(outcome,chunks,current_pitch(),sr))
+            windows = (japanese_tail_windows(outcome,chunks) if ctx.fa_language=='ja'
+                       else chinese_gap_windows(outcome,chunks,current_pitch(),sr,language=ctx.fa_language))
             model, budget = None, 0.
             for window in windows[:16]:
                 checker = kwargs.get('cancel_checker')
@@ -1312,7 +1316,7 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
     def align(model, directory, language='zh', cancel_checker=None, **kwargs):
         predictions, display = native_tifa(model, directory, language=language,
                                            cancel_checker=cancel_checker, **kwargs)
-        if language == 'zh' and predictions:
+        if language in ('zh', 'yue') and predictions:
             def infer(model, folder, **options):
                 return native_tifa(model, folder, **options, **kwargs)[0]
 

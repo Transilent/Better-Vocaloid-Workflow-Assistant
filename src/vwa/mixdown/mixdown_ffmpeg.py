@@ -61,6 +61,8 @@ def _run_ffmpeg(argv: list[str], log_path: Path, cancel: Callable[[], Any] | Non
                 stderr=log,
                 creationflags=creationflags,
             )
+            from vwa.app.process_control import assign_process_job
+            assign_process_job(process)
             deadline = time.monotonic() + timeout if timeout is not None else None
             while True:
                 try:
@@ -103,14 +105,25 @@ def _ffmpeg_executable() -> Path:
         _LOG.debug("load_config ffmpeg lookup skipped: %s", exc)
 
     source_root = Path(__file__).resolve().parents[3]
-    for root in (source_root, source_root.parent):
+    try:
+        from vwa.app.vwa_paths import DATA_ROOT, resolve_component_path
+        search_roots = (DATA_ROOT, source_root, source_root.parent)
+    except Exception:
+        resolve_component_path = None
+        search_roots = (source_root, source_root.parent)
+    for root in search_roots:
         config_path = root / "config.json"
         try:
             data = json.loads(config_path.read_text(encoding="utf-8-sig"))
             value = data.get("ffmpeg")
             if value:
                 candidate = Path(str(value)).expanduser()
-                candidates.append(candidate if candidate.is_absolute() else root / candidate)
+                if candidate.is_absolute():
+                    candidates.append(candidate)
+                else:
+                    if resolve_component_path is not None:
+                        candidates.append(resolve_component_path(candidate))
+                    candidates.append(root / candidate)
         except (OSError, ValueError, TypeError):
             pass
 

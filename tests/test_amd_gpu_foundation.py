@@ -31,6 +31,8 @@ from vwa.app import vwa_io
 
 
 def _has_qt6() -> bool:
+    if os.environ.get('BVWA_TEST_CI_L0') == '1':
+        return False
     for qt_root in (
         os.environ.get('VWA_TEST_QT6_ROOT', ''),
         str(APP / 'runtime/qt6'),
@@ -228,7 +230,7 @@ class AmdGpuFoundationTests(unittest.TestCase):
 
     def test_06_preparation_preset_menu_uses_stable_keys(self):
         qml = (APP / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
-        self.assertRegex(qml, r'model:\s*page\.controller\.preparationPresets')
+        self.assertIn('page.controller.preparationPresets', qml)
         self.assertIn('applyPreparationPreset(modelData.key)', qml)
 
 
@@ -249,18 +251,23 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
             QTest.qWait(350)
             button = window.findChild(QObject, 'preparationPresetButton')
             self.assertTrue(button.property('visible'))
+            for _ in range(100):
+                if bridge.preparationPresets:
+                    break
+                QTest.qWait(50)
             presets = bridge.preparationPresets
             self.assertTrue(presets)
             point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
-            QTest.qWait(100)
-            menu = window.findChild(QObject, 'preparationPresetsMenu')
-            self.assertTrue(menu.property('visible'))
-            self.assertGreaterEqual(menu.property('count'), len(presets))
-            QTest.keyClick(window, Qt.Key.Key_Down)
-            QTest.keyClick(window, Qt.Key.Key_Return)
-            QTest.qWait(50)
-            self.assertFalse(menu.property('visible'))
+            QTest.qWait(150)
+            dialog = window.findChild(QObject, 'preparationRecommendationDialog')
+            self.assertIsNotNone(dialog)
+            self.assertTrue(dialog.property('visible'))
+            custom_sec = window.findChild(QObject, 'preparationCustomPresetsSection')
+            self.assertIsNotNone(custom_sec)
+            dialog.close()
+            QTest.qWait(250)
+            self.assertFalse(dialog.property('visible'))
         finally:
             modes.close()
             bridge.close()

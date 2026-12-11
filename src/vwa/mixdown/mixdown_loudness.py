@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
-from vwa.app.vwa_io import resilient_tempdir
 
 from vwa.mixdown.mixdown_metering import (
     INTEGRATION_SECONDS,
     OVERLOAD_MARKER_LIMIT,
     PreLimiterOverloads,
+    StreamingMeter,
     _summary_number,
     measure_file,
 )
@@ -17,21 +16,19 @@ MAX_COMPARE_MS = 30_000
 
 
 def compare_range(before, after, start_ms, end_ms, cache_dir, cancel=None, *, work_dir=None):
-    """Read the same device-graph PCM for both mixes without opening a device."""
+    """Measure integrated LUFS of both mixes in memory via BS.1770-4 without temp WAV or ffmpeg."""
     from contextlib import ExitStack
-
-    import soundfile
 
     from vwa.mixdown.mixdown_ffmpeg import _check_cancel, _ffmpeg_executable
     from vwa.mixdown.graph_engine import MixGraph
 
+    del work_dir  # Retained for signature compatibility; measurement runs strictly in memory.
     if not (type(start_ms) is int and type(end_ms) is int
             and start_ms >= 0 and 0 < end_ms - start_ms <= MAX_COMPARE_MS):
         raise ValueError('响度匹配需要有效的试听范围，最长 30 秒。')
 
     ffmpeg = _ffmpeg_executable()
     with ExitStack() as resources:
-        temporary = resources.enter_context(resilient_tempdir(work_dir, 'vwa-mix-ab-'))
         sessions = []
         for request in (before, after):
             _check_cancel(cancel)
@@ -52,17 +49,18 @@ def compare_range(before, after, start_ms, end_ms, cache_dir, cancel=None, *, wo
         values = {}
         for key, session in zip(('A', 'B'), sessions):
             _check_cancel(cancel)
-            path = temporary / f'{key}.wav'
+            meter = StreamingMeter(rate, channels=session.channels, measure_peak=False)
             session.seek(start)
-            with soundfile.SoundFile(str(path), 'w', rate, session.channels, subtype='FLOAT') as output:
-                remaining = end - start
-                while remaining:
-                    _check_cancel(cancel)
-                    frames = min(8192, remaining)
-                    output.write(session.render_block(frames, capture_telemetry=False))
-                    remaining -= frames
-            measured = measure_file(path, ffmpeg, temporary / f'{key}.log',
-                                    rate, end - start, cancel, true_peak=False)
+            remaining = end - start
+            offset = 0
+            while remaining:
+                _check_cancel(cancel)
+                frames = min(8192, remaining)
+                block = session.render_block(frames, capture_telemetry=False)
+                meter.observe(block, start_frame=offset)
+                offset += len(block)
+                remaining -= frames
+            measured = meter.report()
             values[key] = measured['integrated_lufs']
         if None in values.values():
             return {'status': 'below_gate'}

@@ -126,23 +126,6 @@ def analysis_recording(project, track, folder, check):
                    score_lane=track.score_lane, timing_ref=track.timing_ref)
 
 
-def _pedalboard():
-    """Load the already managed optional DSP component via its public API."""
-    from vwa.mixdown.mixdown_runtime import cached_optional_packages, component_manifest, optional_packages
-
-    root, spec, _ = component_manifest()
-    packages = cached_optional_packages() or optional_packages(root, spec)
-    if packages:
-        path = str(packages)
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    try:
-        import pedalboard
-    except (ImportError, OSError) as error:
-        raise RuntimeError('修音需要混音效果组件（Pedalboard）。可先试听原声或仅对齐。') from error
-    return pedalboard
-
-
 PITCH_CONTEXT_S = .09
 PITCH_MAX_GAP_S = .095
 PITCH_SMOOTH_S = .028
@@ -337,7 +320,47 @@ def compiled_pitch_semitones(regions, times, *, duration, voiced_curve=None, sam
     return result
 
 
-def _shift_pitch(samples, rate, regions, check, *, engine='auto'):
+def _sample_f0_hz_from_pitch(pitch, rate: int, frames: int):
+    """Project a cached RMVPE PitchResult onto ``frames`` samples in Hz (0.0 unvoiced)."""
+    if pitch is None or frames <= 0 or rate <= 0:
+        return None
+    midi = np.asarray(pitch.midi_pitch, dtype=np.float64)
+    voiced = np.asarray(pitch.voiced_mask, dtype=bool)
+    step = float(pitch.time_step_seconds)
+    if not len(midi) or len(midi) != len(voiced) or step <= 0.0 or not np.any(voiced):
+        return None
+    frame_hz = np.where(voiced & np.isfinite(midi), 440.0 * np.exp2((np.nan_to_num(midi, nan=69.0) - 69.0) / 12.0), 0.0)
+    frame_voiced = voiced & np.isfinite(frame_hz) & (frame_hz >= 55.0) & (frame_hz <= 1600.0)
+    if not np.any(frame_voiced):
+        return None
+    pos = np.arange(frames, dtype=np.float64) / (rate * step)
+    i0 = np.clip(np.floor(pos).astype(np.int64), 0, len(midi) - 1)
+    i1 = np.clip(i0 + 1, 0, len(midi) - 1)
+    frac = np.clip(pos - i0, 0.0, 1.0)
+    both = frame_voiced[i0] & frame_voiced[i1]
+    only0 = frame_voiced[i0] & ~frame_voiced[i1] & (frac <= 0.5)
+    only1 = ~frame_voiced[i0] & frame_voiced[i1] & (frac > 0.5)
+    out = np.zeros(frames, dtype=np.float64)
+    if np.any(both):
+        out[both] = frame_hz[i0[both]] * (1.0 - frac[both]) + frame_hz[i1[both]] * frac[both]
+    if np.any(only0):
+        out[only0] = frame_hz[i0[only0]]
+    if np.any(only1):
+        out[only1] = frame_hz[i1[only1]]
+    return out if np.any(out > 0.0) else None
+
+
+def _cached_take_f0_hz(project, track, rate: int, frames: int, check):
+    """Read already-cached RMVPE F0 for an uncomped take without triggering model inference."""
+    if project.edits_for(track.id, 'take'):
+        return None
+    from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch
+
+    pitch = cached_rmvpe_pitch(track.path, check)
+    return _sample_f0_hz_from_pitch(pitch, rate, frames)
+
+
+def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None):
     from vwa.chorus.chorus_cache import load_pitch_span, save_pitch_span, span_cache_key
     from vwa.chorus.chorus_pitch_dsp import (
         blend_pitch, bypass_unvoiced_sibilants, preserve_level, render_continuous_pitch,
@@ -354,14 +377,6 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto'):
         if dll is not None:
             st = dll.stat()
             engine_tag = f'{engine_tag}:{st.st_size}:{st.st_mtime_ns}'
-    elif resolved_engine == 'vwa' and engine == 'auto':
-        # Distinguish whether Pedalboard R3 is available so installing Pedalboard
-        # later invalidates fallback cache entries for >1 st shifts.
-        try:
-            _pedalboard()
-            engine_tag = f'{engine_tag}:r3ok'
-        except RuntimeError:
-            engine_tag = f'{engine_tag}:vwaonly'
     # Snapshot dry input so each independent voiced span reads immutable audio
     # and never perturbs a non-continuous neighbor.
     dry_source = samples.copy()
@@ -370,15 +385,21 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto'):
         dry = dry_source[left:right]
         interval = slice(span_start - left, span_end - left)
         expected_shape = (span_end - span_start, dry.shape[1])
+        span_f0 = None
+        span_tag = engine_tag
+        if f0_hz is not None and len(f0_hz) >= right:
+            candidate_f0 = np.ascontiguousarray(f0_hz[left:right], dtype=np.float64)
+            if np.any(candidate_f0 > 0.0):
+                span_f0 = candidate_f0
+                span_tag = f'{engine_tag}:f0-{sha256(span_f0.tobytes()).hexdigest()[:12]}'
         cache_key = span_cache_key(
-            dry, rate, shift, f'{engine_tag}:{span_start - left}:{span_end - left}')
+            dry, rate, shift, f'{span_tag}:{span_start - left}:{span_end - left}')
         cached = load_pitch_span(cache_key, expected_shape)
         if cached is not None:
             samples[span_start:span_end] = cached
             continue
         clip = np.ascontiguousarray(dry.T)
-        edited = render_continuous_pitch(
-            clip, rate, shift, check, engine=engine, pedalboard_loader=_pedalboard).T
+        edited = render_continuous_pitch(clip, rate, shift, check, engine=engine, f0_hz=span_f0).T
         if edited.shape != dry.shape or not np.isfinite(edited).all():
             raise ValueError('修音组件返回的长度、声道或采样无效。')
         edited = bypass_unvoiced_sibilants(dry, edited, rate, shift)
@@ -414,7 +435,7 @@ def _compiled_shift_curve(regions, rate, size, samples):
     return curve
 
 
-def _warp_audio(placed, edit, origin, rate, check, *, pitch_curve=None):
+def _warp_audio(placed, edit, origin, rate, check, *, pitch_curve=None, f0_curve=None):
     """Fit segments between source knots with one continuous phase-coherent time stretch."""
     from vwa.chorus.chorus_pitch_dsp import render_continuous_pitch_time_warp, render_continuous_time_warp
 
@@ -459,11 +480,17 @@ def _warp_audio(placed, edit, origin, rate, check, *, pitch_curve=None):
         src_pos = ins[0] + source_map[:-1]
         in_bounds = (src_pos >= 0.) & (src_pos < len(pitch_curve))
         out_shift = np.zeros(out_total, dtype=np.float64)
+        out_f0 = None
         if np.any(in_bounds):
             idx = np.clip(np.rint(src_pos[in_bounds]).astype(np.int64), 0, len(pitch_curve) - 1)
             out_shift[in_bounds] = pitch_curve[idx]
+            if f0_curve is not None and len(f0_curve) == len(pitch_curve):
+                candidate_f0 = np.zeros(out_total, dtype=np.float64)
+                candidate_f0[in_bounds] = f0_curve[idx]
+                if np.any(candidate_f0 > 0.0):
+                    out_f0 = candidate_f0
         warped = render_continuous_pitch_time_warp(
-            np.ascontiguousarray(audio.T), rate, pad, source_map, out_shift, check).T
+            np.ascontiguousarray(audio.T), rate, pad, source_map, out_shift, check, f0_hz=out_f0).T
     else:
         warped = render_continuous_time_warp(
             np.ascontiguousarray(audio.T), rate, pad, source_map, check).T
@@ -472,10 +499,10 @@ def _warp_audio(placed, edit, origin, rate, check, *, pitch_curve=None):
     return np.ascontiguousarray(warped, dtype=np.float32)
 
 
-def _timed_slice(placed, edit, origin, rate, start, end, check, *, pitch_curve=None):
+def _timed_slice(placed, edit, origin, rate, start, end, check, *, pitch_curve=None, f0_curve=None):
     if not edit.points:
         return _window(placed, start - round(edit.value * rate), end - start)
-    warped = _warp_audio(placed, edit, origin, rate, check, pitch_curve=pitch_curve)
+    warped = _warp_audio(placed, edit, origin, rate, check, pitch_curve=pitch_curve, f0_curve=f0_curve)
     return _window(warped, start + origin - round(edit.start * rate), end - start)
 
 
@@ -492,10 +519,12 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
     dry_reference = None
     joint_dry_placed = None
     joint_pitch_curve = None
+    joint_f0_curve = None
     if variant in ('pitch', 'processed'):
         regions = project.edits_for(track.id, 'pitch')
         active = tuple(row for row in regions if _pitch_active(row))
         if active:
+            take_f0 = _cached_take_f0_hz(project, track, rate, len(original), check)
             dry_pitch = original.copy() if (timing or syllables) else None
             # When warped timing edits and Signalsmith pitch both apply without
             # intermediate syllable gain, keep dry PCM + dense pitch curve so
@@ -512,7 +541,12 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
                     if left < right:
                         placed_curve[left - offset:right - offset] = take_curve[left:right]
                     joint_pitch_curve = placed_curve
-            _shift_pitch(original, rate, regions, check, engine=project.pitch_engine)
+                    if take_f0 is not None:
+                        placed_f0 = np.zeros(project.frames, dtype=np.float64)
+                        if left < right:
+                            placed_f0[left - offset:right - offset] = take_f0[left:right]
+                        joint_f0_curve = placed_f0
+            _shift_pitch(original, rate, regions, check, engine=project.pitch_engine, f0_hz=take_f0)
             if timing and dry_pitch is not None:
                 from vwa.chorus.chorus_pitch_dsp import preserve_low_transients
 
@@ -538,7 +572,7 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
             continue
         if edit.points and joint_dry_placed is not None and joint_pitch_curve is not None:
             source = _timed_slice(joint_dry_placed, edit, origin, rate, start, end, check,
-                                  pitch_curve=joint_pitch_curve)
+                                  pitch_curve=joint_pitch_curve, f0_curve=joint_f0_curve)
         else:
             source = _timed_slice(placed, edit, origin, rate, start, end, check)
         fade = min(round(.018 * rate), (end - start) // 2)

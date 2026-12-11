@@ -21,7 +21,7 @@ from vwa.tuning.style_patch import recipe_has_pitch
 from vwa.tuning.tuning_pitch_layer import EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS
 
 from vwa.preparation.preparation_languages import normalize_english_punctuation
-from vwa.formats.project_io import context_for_snapshot, note_components
+from vwa.formats.project_io import context_for_snapshot, copy_project_data, note_components
 from vwa.state.project_state import (
     PROJECT_FILE, existing_song_directory, read_project, resolve_paths, song_directory, update_project,
 )
@@ -32,7 +32,7 @@ from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options, vali
 from vwa.tuning.tuning_pitch_layer import PitchLayer, _normalize_strokes
 from vwa.tuning.tuning_score_edits import PHONEMES, ScoreEdits, _special_lyric
 from vwa.tuning.tuning_sources import all_standard_vpr, reference_controls, source_reason, validate_source
-from vwa.tuning.tuning_workflow import inspect_project, read_source, score_layout
+from vwa.tuning.tuning_workflow import inspect_project, read_source
 
 
 _REGION_FIELDS = frozenset(('id', 'track_id', 'start_note_id', 'end_note_id', 'recipe'))
@@ -88,7 +88,8 @@ def split_batch_lyrics(text, mode='auto', *, language=''):
 
     # Import only when lyrics need Japanese readings. The vendored package is
     # outside src/ and loading it must not change the GUI process environment.
-    backend = str(ROOT / 'dependencies/vocal2midi2')
+    from vwa.app.vwa_paths import resolve_component_path
+    backend = str(resolve_component_path('dependencies/vocal2midi2'))
     if backend not in sys.path:
         sys.path.insert(0, backend)
     try:
@@ -281,15 +282,17 @@ class ProjectNotes:
         result._update_bounds()
 
     @classmethod
-    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None):
+    def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None,
+             allow_curve_edits=False, snapshot=None):
         path = Path(path).expanduser().resolve()
-        snapshot = read_source(path)
+        snapshot = snapshot or read_source(path, stop_check=stop_check)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
             raise ValueError('已核验的工程在交接时发生变化。')
-        geometry = score_layout(snapshot.data, snapshot.format)
+        geometry = snapshot.score.geometry
         project = inspect_project(path, snapshot=snapshot, geometry=geometry)
         context = context_for_snapshot(snapshot, geometry)
-        editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context)
+        editor = ScoreEdits(snapshot.data, snapshot.format, geometry, context,
+                            allow_curve_edits=allow_curve_edits)
         pitch_layer = PitchLayer(snapshot.data, editor, geometry[1])
         if review_job and path.suffix.lower() in workflow.TUNING_SUFFIXES:
             indices = sorted(editor.editable_tracks)
@@ -299,16 +302,24 @@ class ProjectNotes:
             if (handoff.get('base') and handoff.get('source_sha256') == snapshot.sha256 and reference_tracks):
                 options = {'expression_mode': 'reference', 'track_indices': sorted(reference_tracks)}
                 try:
-                    score = workflow.reference_snapshot(snapshot, options, handoff, for_score_edits=True)
+                    if snapshot.format == 'vsqx':
+                        score = snapshot
+                        score_geometry = workflow.reference_score_geometry(snapshot, options, handoff)
+                    else:
+                        score = workflow.reference_snapshot(snapshot, options, handoff, for_score_edits=True)
+                        score_geometry = score.score.geometry if score is not snapshot else None
                 except (OSError, ValueError, KeyError, TypeError):
                     # Keep native protection when the prepared projection cannot be verified.
-                    score = snapshot
-                if score is not snapshot:
-                    score_geometry = score_layout(score.data, score.format)
-                    context = workflow.score_edit_context(score, score_geometry, snapshot)
-                    editor = ScoreEdits(score.data, score.format, score_geometry, context)
+                    score_geometry = None
+                if score_geometry is not None:
+                    if score is not snapshot:
+                        context = workflow.score_edit_context(score, score_geometry, snapshot)
+                    editor = ScoreEdits(score.data, score.format, score_geometry, context,
+                                        allow_curve_edits=allow_curve_edits)
                     project['review_reference_tracks'] = sorted(reference_tracks)
-        return cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
+        result = cls(project, context, score_editor=editor, pitch_layer=pitch_layer)
+        result.snapshot = snapshot
+        return result
 
     def with_note_edits(self, rows):
         return self.with_edits(rows, self.pitch_strokes)
@@ -322,6 +333,10 @@ class ProjectNotes:
         result = copy(self)
         if rows != self.note_edits:
             self._project_note_edits(result, rows)
+            if self.score_editor.allow_curve_edits:
+                result.pitch_layer = copy(self.pitch_layer)
+                result.pitch_layer.notes = self.pitch_layer.notes.copy()
+                result.pitch_layer.bind_inserts(self.score_editor, rows)
         if strokes == self.pitch_strokes:
             sizes = self._stroke_sizes
             strokes = self.pitch_strokes
@@ -662,8 +677,8 @@ class TuningState:
         self.root = Path(root)
 
     def _jobs_dir(self):
-        from vwa.app.common import ROOT, output_directory
-        return output_directory() if self.root.resolve() == ROOT.resolve() else self.root / 'jobs'
+        from vwa.app.common import DATA_ROOT, ROOT, output_directory
+        return output_directory() if self.root.resolve() in (ROOT.resolve(), DATA_ROOT.resolve()) else self.root / 'jobs'
 
     def _recovery_dir(self, source):
         identity = hashlib.sha256(str(Path(source).resolve()).casefold().encode()).hexdigest()[:24]
@@ -819,7 +834,7 @@ def session_candidate(session, reason: str = ''):
 
 def draft_projection(project, payload):
     options = payload['options'] if payload else {}
-    result = project.with_edits(options.get('note_edits', []), options.get('pitch_strokes', []))
+    result = project.with_edits(copy_project_data(options.get('note_edits', [])), options.get('pitch_strokes', []))
     if payload:
         result.verify_regions(payload['regions'])
     return result
@@ -885,16 +900,24 @@ def verify_input(project, job: str, artifact, stop) -> None:
             raise SourceChanged('任务中的源工程或上游版本已改变，请从任务与结果重新交接。')
 
 
-def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False):
+def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, review_score=False, legacy_sessions=None,
+                 allow_curve_edits=True):
     stop_check(stop)
     project = ProjectNotes.load(path, expected_sha256=artifact.get('sha256') if artifact else None,
-                                review_job=job if review_score else '')
+                                review_job=job if review_score else '', stop_check=stop.is_set,
+                                allow_curve_edits=allow_curve_edits)
     verify_input(project, job, artifact, stop)
     restored = edits.read(project, job)
     previous = edits.legacy(project.sha256) if not restored['exists'] else {'data': None, 'revision': None}
     key = engine.digest([project.project['path'], project.sha256, job])[:24]
     root = sessions / key
     session = root / 'session.json'
+    if legacy_sessions is not None and not Path(native_path(session)).is_file():
+        previous_session = legacy_sessions / key / 'session.json'
+        if Path(native_path(previous_session)).is_file():
+            from vwa.app.vwa_io import checked_tree
+
+            session = checked_tree(previous_session, legacy_sessions.parent)
     if Path(native_path(session)).is_file():
         data = workflow.read_session(session)
         if (data['input_sha256'], data['source'], data['job']) != (project.sha256, project.project['path'], job or None):
@@ -908,7 +931,7 @@ def load_project(path, job: str, artifact, edits, sessions: Path, stop, *, revie
 
 
 def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dict[str, Any]],
-                   has_review=lambda _job: False):
+                   has_review=lambda _job: False, allow_curve_edits=True):
     """Load any existing session from its immutable input snapshot."""
     path = Path(session).resolve()
     path = path / 'session.json' if path.is_dir() else path
@@ -921,7 +944,8 @@ def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dic
     snapshot = path.parent / spec['input_file']
     job = spec.get('job') or ''
     project = ProjectNotes.load(snapshot, expected_sha256=spec['input_sha256'],
-                                review_job=job if has_review(job) else '', review_source=spec['source'])
+                                review_job=job if has_review(job) else '', review_source=spec['source'],
+                                stop_check=stop.is_set, allow_curve_edits=allow_curve_edits)
     project.project['candidate_origin'] = deepcopy(spec.get('input_origin'))
     verify_input(project, '', None, stop)
     restored = edits.read(project, spec.get('job') or '', source=spec['source'])

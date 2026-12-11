@@ -52,6 +52,27 @@ _IID_ITASKBAR_LIST3 = _GUID(
     (ctypes.c_ubyte * 8)(0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF),
 )
 
+_TASKBAR_CREATED_MSG_ID: int | None = None
+
+
+def taskbar_created_message_id() -> int:
+    """Return the registered Win32 'TaskbarButtonCreated' message ID (0 on non-Windows)."""
+    global _TASKBAR_CREATED_MSG_ID
+    if _TASKBAR_CREATED_MSG_ID is not None:
+        return _TASKBAR_CREATED_MSG_ID
+    if os.name != 'nt':
+        _TASKBAR_CREATED_MSG_ID = 0
+        return 0
+    try:
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        register_msg = user32.RegisterWindowMessageW
+        register_msg.argtypes = (wintypes.LPCWSTR,)
+        register_msg.restype = wintypes.UINT
+        _TASKBAR_CREATED_MSG_ID = int(register_msg('TaskbarButtonCreated') or 0)
+    except (OSError, AttributeError, ValueError):
+        _TASKBAR_CREATED_MSG_ID = 0
+    return _TASKBAR_CREATED_MSG_ID
+
 
 def compute_taskbar_state(
     active_operations: Sequence[Mapping[str, Any]],
@@ -100,8 +121,47 @@ class TaskbarProgress:
         self._vtable = None
         self._last_state: tuple[str, int, int] = ('none', 0, 0)
         self._was_busy = False
+        self._connection = None
+        self._closed = False
         if self._enabled:
             self._init_com()
+
+    def _release_com(self) -> None:
+        if self._ptr.value and self._vtable is not None:
+            try:
+                release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(self._vtable[2])
+                release(self._ptr)
+            except (OSError, ValueError) as exc:
+                _LOG.debug('ITaskbarList3 Release ignored: %s', exc)
+        self._ptr = ctypes.c_void_p()
+        self._vtable = None
+
+    def rebind(self, hwnd: int | None = None) -> bool:
+        """Recreate ITaskbarList3 binding after Explorer restarts (TaskbarButtonCreated)."""
+        if self._closed:
+            return False
+        if hwnd is not None:
+            self._hwnd = int(hwnd or 0)
+        if os.name != 'nt' or not self._hwnd:
+            return False
+        if os.environ.get('VWA_TESTING') == '1' or os.environ.get('QT_QPA_PLATFORM', '').lower() == 'offscreen':
+            return False
+        self._release_com()
+        self._enabled = True
+        self._init_com()
+        if not self.active:
+            return False
+        mode, done, total = self._last_state
+        if mode == 'progress':
+            self._set_state(TBPF_NORMAL)
+            self._set_value(done, total)
+        elif mode == 'indeterminate':
+            self._set_state(TBPF_INDETERMINATE)
+        elif mode == 'error':
+            self._set_state(TBPF_ERROR)
+        else:
+            self._set_state(TBPF_NOPROGRESS)
+        return True
 
     @property
     def active(self) -> bool:
@@ -193,6 +253,8 @@ class TaskbarProgress:
 
     def sync_operations(self, active_operations: Sequence[Mapping[str, Any]], *, has_recent_error: bool = False) -> None:
         mode, done, total = compute_taskbar_state(active_operations, has_recent_error=has_recent_error)
+        if (mode, done, total) == self._last_state:
+            return
         busy = mode in ('progress', 'indeterminate')
         if mode == 'progress':
             self.set_progress(done, total)
@@ -208,14 +270,24 @@ class TaskbarProgress:
                 self.flash_attention(2)
         self._was_busy = busy
 
+    def bind(self, controller) -> None:
+        def sync():
+            self.sync_operations(controller.activeOperations, has_recent_error=bool(controller.latestOperationIssue))
+
+        signal = controller.operationActivityChanged
+        signal.connect(sync)
+        self._connection = signal, sync
+
     def close(self) -> None:
-        if self._ptr.value and self._vtable is not None:
+        self._closed = True
+        if self._connection is not None:
+            signal, sync = self._connection
+            self._connection = None
             try:
-                self.clear()
-                release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(self._vtable[2])
-                release(self._ptr)
-            except (OSError, ValueError) as exc:
-                _LOG.debug('ITaskbarList3 Release ignored: %s', exc)
-        self._ptr = ctypes.c_void_p()
-        self._vtable = None
+                signal.disconnect(sync)
+            except (RuntimeError, TypeError):
+                pass
+        if self._ptr.value and self._vtable is not None:
+            self.clear()
+        self._release_com()
         self._enabled = False

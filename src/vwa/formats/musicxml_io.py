@@ -39,37 +39,18 @@ class ScoreDocument:
 
 def _parse(data):
     """Accept external DTD declarations used by real scores, but never load a DTD."""
-    parser = expat.ParserCreate(namespace_separator='}')
-    tree = TreeBuilder()
-    depth = count = 0
+    from vwa.formats.xml_engine import parse_xml_bytes_expat
 
-    def start(name, attrs):
-        nonlocal depth, count
-        depth += 1
-        count += 1
-        if depth > 96 or count > 400_000:
-            raise ValueError(_INVALID_XML)
-        tree.start(name.rsplit('}', 1)[-1], attrs)
-
-    def end(name):
-        nonlocal depth
-        tree.end(name.rsplit('}', 1)[-1])
-        depth -= 1
-
-    def doctype(_name, _system, _public, internal):
-        if internal:
-            raise ValueError(_INVALID_XML)
-
-    parser.StartElementHandler = start
-    parser.EndElementHandler = end
-    parser.CharacterDataHandler = tree.data
-    parser.StartDoctypeDeclHandler = doctype
-    parser.ExternalEntityRefHandler = lambda *_: 0
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     try:
-        parser.Parse(data, True)
-        return tree.close()
-    except (expat.ExpatError, LookupError, UnicodeError) as exc:
+        return parse_xml_bytes_expat(
+            data,
+            allow_external_doctype=True,
+            max_elements=400_000,
+            max_depth=96,
+            strip_namespaces=True,
+            label='MusicXML',
+        )
+    except ValueError as exc:
         raise ValueError(_INVALID_XML) from exc
 
 

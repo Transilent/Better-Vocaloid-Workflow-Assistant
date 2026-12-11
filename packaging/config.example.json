@@ -26,18 +26,20 @@
     "gpu_backend": "auto",
     "cpu_threads": 0,
     "qt_graphics_api": "auto",
-    "chorus_pitch_engine": "signalsmith_8khz",
-    "alignment_engine": "auto"
+    "alignment_engine": "tifa"
   },
   "network_storage": {
     "proxy_mode": "system",
     "proxy_url": "",
     "preferred_mirror": "auto",
     "max_parallel_downloads": 2,
-    "default_jobs_dir": ""
+    "default_jobs_dir": "",
+    "registered_job_roots": [],
+    "registered_jobs": []
   },
   "updates": {
     "auto_check": true,
+    "auto_download": true,
     "channel": "stable"
   }
 }

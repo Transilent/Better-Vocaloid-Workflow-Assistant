@@ -34,7 +34,7 @@ Qt Quick uses shared theme tokens and a cached background. The system frame offe
 | Module | Responsibility |
 | --- | --- |
 | `quick_mixdown`, `mixdown_workspace_state`, `mixdown_request`, `mixdown_preview_controller`, `mixdown_export`, `mixdown_runtime` | Separate mixer views, shared parameter projection, transport coordination, frozen exports and runtime discovery. See the [mixdown architecture](MixdownArchitecture.zh-CN.md). |
-| [preset_documents.py](../src/preset_documents.py), `preset_builtin_documents.py`, `preset_library.py`, `quick_support.py`, `preset_cli.py` | Unified documents, additive local-library imports and CLI; mixing capture, scoped previews and guarded undo share the current controls through `mixdown_preset_documents.py` / `quick_mixdown.py`. |
+| [preset_documents.py](../src/preset_documents.py), `preset_builtin_documents.py`, `preset_library.py`, `quick_support.py` | Unified documents and additive local-library imports; mixing capture, scoped previews and guarded undo share the current controls through `mixdown_preset_documents.py` / `quick_mixdown.py`. |
 | `launch.py`, `quick_app.py` | Runtime bootstrap, desktop controls, background jobs |
 | `appearance_state.py`, `quick_bridge.py`, `quick_ui/PublicationPage.qml` | Theme, sidebar workspace with stable page IDs and legacy redirects, and publication form |
 | `component_operations.py`, `optional_components.py`, `components/roformer.json` | Download UI, pinned install manifest, resumable installer and validation |
@@ -50,7 +50,7 @@ Qt Quick uses shared theme tokens and a cached background. The system frame offe
 | `task_store.py`, `quick_results.py` | Task metadata, search/filter UI, stale-run detection and bounded deletion |
 | `storage.py`, `quick_support.py` | Disposable-location allowlist, asynchronous scan and confirmed cleanup |
 | `subtitles.py`, `quick_subtitles.py` | Timed lyrics, MIDI tempo conversion, cue editing and SRT/WebVTT |
-| `mdx.py`, `separate_audio.py` | ONNX separation and local separation CLI |
+| `mdx.py` | ONNX separation |
 | `v2m_runtime.py`, `midi_bridge.py` | Bundled transcription integration |
 | `midi_checks.py`, `midi_merge.py` | Review hints, MIDI validation and track assembly |
 | `cover_art.py`, `publication.py` | Original covers, padded variants, publication bundles |

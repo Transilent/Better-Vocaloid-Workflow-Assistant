@@ -2,7 +2,9 @@
 from collections import deque
 from contextvars import ContextVar
 from datetime import datetime, timezone
+import builtins
 import errno
+from functools import partial
 import json
 import math
 from pathlib import Path
@@ -13,10 +15,10 @@ from threading import Lock, Thread
 from time import monotonic
 from unicodedata import category, normalize
 from urllib.parse import unquote, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
-from vwa.app.common import ROOT, direct_urlopen, exclusive_sidecar
+from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, direct_urlopen, exclusive_sidecar
+from vwa.app import vwa_net
 
 LOG_DIR = Path('cache/diagnostics')
 LOG_NAME = 'operations.jsonl'
@@ -75,9 +77,9 @@ _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'network_timeout
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
-_COMPONENTS = ('roformer', 'roformer_onnx', 'chinese', 'expression', 'builtin', 'pedalboard')
+_COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression', 'builtin')
 _SOURCES = ('auto', 'direct', 'mirror', 'modelscope', 'github-release', 'hf-mirror',
-            'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'ghfast')
+            'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'r2')
 _EVENT_TEXT = {
     'network_timeout': ('连接超时', '检查网络；下载组件时可切换到该组件的其他来源。'),
     'network': ('连接未完成', '检查网络后重试。'),
@@ -98,12 +100,18 @@ _EVENT_TEXT = {
 _HOSTS = ('huggingface.co', 'hf.co', 'hf-mirror.com', 'modelscope.cn',
           'github.com', 'githubusercontent.com', 'gitproxy.dev', 'gh-proxy.com', 'ghfast.top',
           'tsinghua.edu.cn', 'ustc.edu.cn', 'aliyun.com', 'sjtu.edu.cn', 'pytorch.org',
-          'pythonhosted.org', 'bilibili.com', 'bilivideo.com')
+          'pythonhosted.org', 'bilibili.com', 'bilivideo.com', 'aliyuncs.com', 'r2.dev', 'r2.cloudflarestorage.com')
 _PUBLIC_FILE = re.compile(
-    r'(?:bs_roformer_karaoke_frazer_becruily\.ckpt|config\.yaml|'
+    r'(?:bs_roformer_karaoke_frazer_becruily(?:\.ckpt|\.fp16(?:_10s)?\.onnx)|config\.yaml|'
     r'qwen3_asr_(?:encoder_(?:back|front)end\.fp16\.onnx|llm\.f16\.gguf)|'
-    r'VWA-(?:App-Update|Program-Update|Runtime-Upgrade|Runtime-Patch)(?:-v[0-9.]+)?\.zip|'
-    r'(?:pymss(?:_core)?|av|filelock|networkx|jinja2|markupsafe|fsspec|sympy|torch|pyworld|pedalboard)'
+    r'VWA-(?:App-Update|Program-Update|Runtime-Upgrade|Runtime-Patch|Repair|Windows-x64)'
+    r'(?:-(?:Core|JPN|Full|CPU|CUDA))?(?:-v?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)?'
+    r'(?:-[a-f0-9]{8,64})?\.zip(?:\.\d{3})?|'
+    r'VWA-Repair-[a-z0-9]+(?:[_-][a-z0-9]+){0,3}-[a-f0-9]{16}\.zip|'
+    r'VWA-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-(?:(?:win|stable|beta)-)?(?:full|delta)\.nupkg|'
+    r'VWA-(?:win|stable|beta)-(?:Setup\.exe|Portable\.zip)|releases\.(?:stable|beta)\.json|'
+    r'UVR[_-][a-zA-Z0-9_.-]{1,96}\.onnx|mdx-model-data\.json|'
+    r'(?:pymss(?:_core)?|av|filelock|networkx|jinja2|markupsafe|fsspec|sympy|torch|pyworld|onnxruntime_webgpu)'
     r'-[0-9][a-zA-Z0-9_.+\-]{1,96}\.whl)\Z')
 _TOKEN = re.compile(r'[a-z][a-z0-9-]{0,47}\Z')
 _ID = re.compile(r'[a-f0-9]{12}\Z')
@@ -132,7 +140,7 @@ def public_host(url):
 
 
 def _is_public_host(host):
-    return (isinstance(host, str) and len(host) <= 100 and re.fullmatch('[a-z0-9.-]+', host)
+    return (isinstance(host, str) and len(host) <= 100 and vwa_net._REDIRECT_HOST.fullmatch(host)
             and any(host == domain or host.endswith('.' + domain) for domain in _HOSTS))
 
 
@@ -149,9 +157,33 @@ def meter(done, total, unit):
     return {'done': done, 'total': total, 'unit': unit}
 
 
-def failure_fields(error=None, *, code='', raw=''):
+_STDERR_SIGNALS = re.compile(
+    r'\b(?:HTTP(?: error)? [45]\d\d|WinError \d{1,5}|[A-Za-z]{0,24}(?:Error|Exception)|'
+    r'out of memory|access (?:is )?denied|permission denied|file not found|DLL load failed|'
+    r'connection (?:reset|refused|timed out)|no space left on device)\b', re.I)
+
+
+def _safe_stderr_tail(value):
+    if isinstance(value, bytes):
+        value = value[-2048:].decode('utf-8', errors='replace')
+    if not isinstance(value, str) or not value:
+        return ''
+    # Classify stderr with fixed phrases. Arbitrary child output can contain user data.
+    value = value.encode('utf-8', errors='replace')[-2048:].decode('utf-8', errors='ignore')
+    signals = []
+    for match in _STDERR_SIGNALS.finditer(value):
+        signal = match[0]
+        # Exception names are accepted only from Python's built-in vocabulary.
+        if signal.casefold().endswith(('error', 'exception')) and not isinstance(getattr(builtins, signal, None), type):
+            continue
+        signals.append(signal)
+    return '\n'.join(signals)[-2048:] or '[redacted]'
+
+
+def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
     # Raw text is used only to classify known failure patterns. It is never
     # written to the shareable journal or added to an exported report.
+    exit_code = getattr(error, 'returncode', None) if exit_code is None else exit_code
     reason = getattr(error, 'reason', error)
     cause = reason if isinstance(reason, BaseException) else error
     win = getattr(cause, 'winerror', None)
@@ -192,7 +224,7 @@ def failure_fields(error=None, *, code='', raw=''):
             code = 'memory'
         elif any(word in message for word in ('887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断')):
             code = 'device'
-        elif '退出码' in message or '进程提前结束' in message:
+        elif exit_code or '退出码' in message or '进程提前结束' in message:
             code = 'child_exit'
         elif isinstance(cause, ConnectionError) or type(error).__name__ == 'URLError':
             code = 'network'
@@ -211,7 +243,7 @@ def failure_fields(error=None, *, code='', raw=''):
         frames = []
         while tb is not None:
             name = Path(tb.tb_frame.f_code.co_filename)
-            if name.is_absolute() and name.parent in (ROOT, ROOT / 'src'):
+            if name.is_absolute() and (name.is_relative_to(ROOT / 'src') or name.parent == ROOT):
                 frames.append([name.name, tb.tb_lineno])
             tb = tb.tb_next
         if frames:
@@ -220,6 +252,13 @@ def failure_fields(error=None, *, code='', raw=''):
                                    ('errno', os_error, 1, 65535)):
         if type(value) is int and low <= value <= high:
             fields[key] = value
+    if type(exit_code) is int and -(2**31) <= exit_code < 2**32:
+        fields['exit_code'] = exit_code
+    if phase in _PHASES:
+        fields['phase'] = phase
+    stderr_tail = getattr(error, 'stderr', None) if stderr_tail is None else stderr_tail
+    if tail := _safe_stderr_tail(stderr_tail):
+        fields['stderr_tail'] = tail
     return fields
 
 
@@ -246,10 +285,15 @@ def _safe_row(row):
             clean[key] = value
     for key, limit in (('elapsed', 10**8), ('since_progress', 10**8), ('cached_bytes', 10**15),
                        ('media_seconds', 10**7),
-                       ('http', 599), ('winerror', 65535), ('errno', 65535), ('exit_code', 2**32)):
+                       ('http', 599), ('winerror', 65535), ('errno', 65535)):
         value = number(row.get(key), maximum=limit)
         if value is not None:
             clean[key] = value
+    exit_code = row.get('exit_code')
+    if type(exit_code) is int and -(2**31) <= exit_code < 2**32:
+        clean['exit_code'] = exit_code
+    if tail := _safe_stderr_tail(row.get('stderr_tail')):
+        clean['stderr_tail'] = tail
     unit = row.get('unit')
     if isinstance(unit, str):
         clean.update(meter(row.get('done'), row.get('total'), unit))
@@ -274,8 +318,9 @@ def _safe_row(row):
 
 
 def _reparse(path):
-    info = path.lstat()
-    return path.is_symlink() or bool(getattr(info, 'st_file_attributes', 0) & 1024)
+    from vwa.app.vwa_paths import is_link_reparse
+
+    return is_link_reparse(path.lstat(), path)
 
 
 class Journal:
@@ -318,9 +363,11 @@ class Journal:
                 # Slow or unavailable storage must not block the GUI or DSP.
                 pass
 
-    def problem(self, kind, error, *, route='', code='', raw=''):
+    def problem(self, kind, error, *, route='', code='', raw='', exit_code=None, phase='', stderr_tail=None):
         op = {'id': uuid4().hex[:12], 'kind': kind, 'route': route or describe(kind)[1]}
-        self.event('failure', operation=op, state='failed', **failure_fields(error, code=code, raw=raw))
+        self.event('failure', operation=op, state='failed', **failure_fields(
+            error, code=code, raw=raw, exit_code=exit_code, phase=phase, stderr_tail=stderr_tail,
+        ))
 
     def current(self):
         with self.lock:
@@ -441,19 +488,22 @@ class Journal:
             worker.join(timeout=.8)
 
 
-def journal_for(root=ROOT):
+def journal_for(root=DATA_ROOT):
     root = Path(root).resolve()
     with _JOURNALS_LOCK:
         if root not in _JOURNALS:
-            try:
-                version = json.loads((root/'version.json').read_text(encoding='utf-8-sig'))['version']
-            except (OSError, ValueError, TypeError, KeyError):
-                version = ''
+            version = ''
+            for candidate in (root / 'version.json', ROOT / 'version.json'):
+                try:
+                    version = json.loads(candidate.read_text(encoding='utf-8-sig'))['version']
+                    break
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
             _JOURNALS[root] = Journal(root, version=version)
         return _JOURNALS[root]
 
 
-def close_journal(root=ROOT):
+def close_journal(root=DATA_ROOT):
     with _JOURNALS_LOCK:
         journal = _JOURNALS.pop(Path(root).resolve(), None)
     if journal is not None:
@@ -489,20 +539,26 @@ class DownloadTrace:
     def open(self, request, timeout):
         if self.context is None or not self.file:
             return self.opener(request, timeout=timeout)
-        trace = self
+        def on_redirect(url):
+            target = public_host(url)
+            with self.lock:
+                self.target = target
+                if target not in self.redirects and len(self.redirects) < 6:
+                    self.redirects.append(target)
 
-        class Redirects(HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                target = public_host(newurl)
-                with trace.lock:
-                    trace.target = target
-                    if target not in trace.redirects and len(trace.redirects) < 6:
-                        trace.redirects.append(target)
-                return super().redirect_request(req, fp, code, msg, headers, newurl)
+        base = self.opener.func if isinstance(self.opener, partial) else self.opener
+        if base in (direct_urlopen, vwa_net.direct_urlopen) or getattr(base, '_vwa_supports_on_redirect', False):
+            options = dict(self.opener.keywords) if isinstance(self.opener, partial) else {}
+            previous = options.pop('on_redirect', None)
 
-        opener = (build_opener(ProxyHandler({}), Redirects()).open
-                  if self.opener is direct_urlopen else self.opener)
-        result = opener(request, timeout=timeout)
+            def observe(url):
+                on_redirect(url)
+                if previous is not None:
+                    previous(url)
+
+            result = self.opener(request, timeout=timeout, on_redirect=observe, **options)
+        else:
+            result = self.opener(request, timeout=timeout)
         with self.lock:
             self.target = public_host(result.geturl())
         return result
@@ -673,7 +729,17 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     short_parent = _win_short_path(str(resolved_p.parent))
     mixed_short = str(Path(short_parent) / resolved_p.name) if short_parent else ''
     candidates = []
-    for raw_root in (str(p), resolved, short_full, mixed_short, *(str(r) for r in extra_roots if r)):
+    implicit_roots = (ROOT, DATA_ROOT, COMPONENTS_ROOT)
+    all_raw = [str(p), resolved, short_full, mixed_short]
+    for r in (*implicit_roots, *extra_roots):
+        if r:
+            rp = Path(r)
+            all_raw.append(str(rp))
+            try:
+                all_raw.append(str(rp.resolve()))
+            except OSError:
+                pass
+    for raw_root in all_raw:
         if raw_root:
             candidates.append(raw_root)
             candidates.append(raw_root.replace('\\', '/'))
@@ -684,7 +750,7 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     return out
 
 
-def export_diagnostic_bundle(target_zip, summary_text: str, *, root=ROOT, dependency_check=None) -> dict:
+def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, dependency_check=None) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile
 

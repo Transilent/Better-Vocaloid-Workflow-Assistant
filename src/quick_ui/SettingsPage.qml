@@ -265,11 +265,7 @@ Rectangle {
                     Layout.fillWidth: true
                     theme: page.theme
                     expanded: false
-                    title: page.t("修音与对齐引擎（一般无需修改）")
-                    Setting {
-                        title: page.t("人声修音引擎")
-                        action: Choice { key: "chorus_pitch_engine"; model: page.options(["Signalsmith 8 kHz（推荐）"], ["signalsmith_8khz"]) }
-                    }
+                    title: page.t("对齐引擎（一般无需修改）")
                     Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["TiFA"], ["tifa"]) } }
                 }
             }
@@ -351,21 +347,30 @@ Rectangle {
                         title: modelData.isActive ? page.t("当前默认目录")
                             : modelData.isDefault ? page.t("程序内置目录") : page.t("自定义登记目录")
                         detail: modelData.path
-                        helpText: modelData.path
+                        helpText: modelData.unsafe ? page.t(modelData.warningText) : modelData.path
                         action: RowLayout {
                             spacing: 6
                             UiBadge {
-                                visible: !rootRow.modelData.exists || rootRow.modelData.isActive
+                                objectName: rootRow.modelData.unsafe ? "unsafeJobRootWarning" : ""
+                                visible: !!rootRow.modelData.unsafe || !rootRow.modelData.exists || rootRow.modelData.isActive
                                 theme: page.theme
-                                ink: !rootRow.modelData.exists ? page.theme.warning : page.theme.success
-                                text: !rootRow.modelData.exists ? page.t("目录暂不可访问") : page.t("默认保存")
+                                ink: rootRow.modelData.unsafe || !rootRow.modelData.exists ? page.theme.warning : page.theme.success
+                                text: rootRow.modelData.unsafe ? page.t("已跳过不安全目录")
+                                    : !rootRow.modelData.exists ? page.t("目录暂不可访问") : page.t("默认保存")
                             }
                             Action {
+                                objectName: rootRow.modelData.unsafe ? "unsafeJobRootAction" : ""
                                 visible: !!rootRow.modelData.removable
-                                quiet: true; glyph: "close"
-                                text: page.t("移除登记")
-                                helpText: page.t("移除登记")
-                                onClicked: page.controller.unregisterJobRoot(rootRow.modelData.raw)
+                                quiet: true
+                                glyph: rootRow.modelData.isActive ? "refresh" : "close"
+                                text: rootRow.modelData.isActive ? page.t("恢复默认") : page.t("移除登记")
+                                helpText: text
+                                onClicked: {
+                                    if (rootRow.modelData.isActive)
+                                        page.controller.resetOutputDirectory()
+                                    else
+                                        page.controller.unregisterJobRoot(rootRow.modelData.raw)
+                                }
                             }
                         }
                     }
@@ -411,7 +416,7 @@ Rectangle {
                     }
                 }
                 Hint { visible: !!page.storage.freed_label; text: page.t("已释放") + " " + String(page.storage.freed_label || "") }
-                Hint { visible: !!page.storage.error; text: page.t("操作未完成。请关闭正在使用文件的任务后再试。") }
+                Hint { visible: !!page.storage.error; text: String(page.storage.error || "") }
             }
         }
     }
@@ -520,8 +525,8 @@ Rectangle {
         onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.startFullMigration(d)) }
     }
 
-    FolderDialog { id: outputDialog; title: page.t("更改默认工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
-    FolderDialog { id: registerJobDialog; title: page.t("登记已有工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) } }
+    FolderDialog { id: outputDialog; currentFolder: page.controller.jobFolderUrl; title: page.t("更改默认工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
+    FolderDialog { id: registerJobDialog; currentFolder: page.controller.jobFolderUrl; title: page.t("登记已有工程目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.registerJobFolder(d)) } }
     UiDialog {
         id: cleanDialog
         theme: page.theme

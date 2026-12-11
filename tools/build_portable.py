@@ -3,13 +3,18 @@ import argparse
 import copy
 import hashlib
 import json
+import py_compile
+import re
 import struct
 import sys
+import tempfile
 import time
 import zipfile
 import zlib
 from pathlib import Path
 
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from vwa.app.common import native_path
@@ -27,12 +32,17 @@ MODEL_GROUPS = {
     'alignment': ('dependencies/vocal2midi2/' + TIFA_MODEL + '/',),
     'transcription': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/',),
     'pitch': ('dependencies/vocal2midi/experiments/RMVPE/',),
-    'chinese': ('dependencies/vocal2midi/' + QWEN_MODEL + '/',),
+    'chinese': (
+        'dependencies/vocal2midi/' + QWEN_MODEL + '/',
+        'dependencies/vocal2midi/inference/qwen3asr_dml/bin/',
+    ),
 }
 
 FORBIDDEN = {'cache', 'jobs', 'publish-packages', 'user-presets', 'quality-test', 'work', '.git'}
 LAYOUT_ROOTS = ('VWA',)
 DEFAULT_LAYOUT_ROOT = 'VWA'
+PORTABLE_PYCACHE = 'cache/pycache/portable/'
+_PYCACHE_SUFFIX = re.compile(r'\.cpython-\d+\.pyc\Z')
 RELEASE_POLICY = json.loads((ROOT / 'packaging/migration-rules.json').read_text(encoding='utf-8'))
 PORTABLE_VARIANTS = RELEASE_POLICY['portable_variants']
 
@@ -153,6 +163,7 @@ def package_selection(variant='full'):
         sources = {name: source for name, source in sources.items() if not legacy_widget_runtime_file(name)}
     specification = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))['features']['chinese']
     chinese = {}
+    weight_bytes = 0
     for entry in specification['files']:
         name = entry['file']
         pinned = expected.get(name)
@@ -160,8 +171,21 @@ def package_selection(variant='full'):
                 or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
             raise ValueError('Chinese feature and runtime inventories disagree: ' + name)
         chinese[name] = pinned
-    if not chinese or specification['bytes'] != sum(item['bytes'] for item in chinese.values()):
+        weight_bytes += pinned['bytes']
+    if not chinese or specification['bytes'] != weight_bytes:
         raise ValueError('Incomplete Chinese feature inventory')
+    runtime_entries = specification.get('runtime_files') or ()
+    runtime_bytes = 0
+    for entry in runtime_entries:
+        name = entry['file']
+        pinned = expected.get(name)
+        if (model_group(name) != 'chinese' or name in chinese or not pinned
+                or (entry['bytes'], entry['sha256']) != (pinned['bytes'], pinned['sha256'])):
+            raise ValueError('Chinese runtime feature and runtime inventories disagree: ' + name)
+        chinese[name] = pinned
+        runtime_bytes += pinned['bytes']
+    if runtime_entries and specification.get('runtime_bytes') != runtime_bytes:
+        raise ValueError('Incomplete Chinese runtime inventory')
     if any(model_group(name) == 'chinese' and name not in chinese for name in set(sources) | set(expected)):
         raise ValueError('Unreviewed Qwen files in portable inputs')
 
@@ -267,6 +291,47 @@ def _portable_inventory(entries, variant, omitted, layout_root=DEFAULT_LAYOUT_RO
     return result
 
 
+def portable_bytecode_source(name):
+    """Return the paired source name for a portable bytecode member."""
+    if name.startswith(PORTABLE_PYCACHE + 'src/'):
+        relative = name.removeprefix(PORTABLE_PYCACHE)
+        if _PYCACHE_SUFFIX.search(relative):
+            return _PYCACHE_SUFFIX.sub('.py', relative)
+    return None
+
+
+def _add_portable_bytecode(archive, layout_root, sources, dependencies, remaining_bytes):
+    # Use checked hashes: ZIP extraction can change source mtimes, and an
+    # extracted installation can be moved or receive a source-only update.
+    runtimes = {f'cpython-{match[1]}' for name in dependencies
+                if (match := re.fullmatch(r'dependencies/vocal2midi/python/python(\d{2,})\.dll', name))}
+    tag = sys.implementation.cache_tag
+    if not tag or not re.fullmatch(r'cpython-\d+', tag) or (runtimes and runtimes != {tag}):
+        raise ValueError('Run bytecode precompilation using the portable CPython version.')
+    entries = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        compiled = Path(folder) / 'compiled.pyc'
+        for name, path in sorted(sources.items()):
+            if not name.startswith('src/') or not name.endswith('.py'):
+                continue
+            member = PORTABLE_PYCACHE + name.removesuffix('.py') + f'.{tag}.pyc'
+            py_compile.compile(str(path), cfile=str(compiled), dfile=name, doraise=True,
+                               optimize=0, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+            data = compiled.read_bytes()
+            remaining_bytes -= len(data)
+            if remaining_bytes < 0:
+                raise ValueError('Portable bytecode exceeds the uncompressed variant budget.')
+            archive.writestr(layout_root + '/' + member, data)
+            entries.append({'file': member, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+    return entries
+
+
+def _write_release_inventory(archive, entries, variant, omitted, layout_root):
+    data = _portable_inventory(entries, variant, omitted, layout_root)
+    archive.writestr(layout_root + '/release-inventory.json',
+                     json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
 def _delivery_routes(report):
     from vwa.preparation.download_sources import mirror_records, mirrored_asset
     for asset in (report['archive'], *report.get('parts', ())):
@@ -311,7 +376,8 @@ def _require_packaging_safety(variant, *, runtime=None, base=None, base_sha256=N
     require_safe(variant, runtime=runtime, base=base, base_sha256=base_sha256)
 
 
-def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LAYOUT_ROOT):
+def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LAYOUT_ROOT, *,
+          precompile_pycache=False):
     layout_root = _layout_root(layout_root)
     from tools.verify_source_layout import verify
     verify(ROOT)
@@ -357,7 +423,13 @@ def build(output, runtime, compression=6, variant='full', layout_root=DEFAULT_LA
             if time.monotonic() - last > 15:
                 print(f'ZIP {done / 1024**3:.2f}/{total / 1024**3:.2f} GiB', flush=True)
                 last = time.monotonic()
-        archive.writestr(layout_root + '/release-inventory.json', json.dumps(_portable_inventory(inventory, variant, omitted, layout_root), ensure_ascii=False, indent=2).encode('utf-8'))
+        if precompile_pycache:
+            bytecode = _add_portable_bytecode(
+                archive, layout_root, dict(sources), expected, variant_budget(variant) - total,
+            )
+            inventory.extend(bytecode)
+            total += sum(entry['bytes'] for entry in bytecode)
+        _write_release_inventory(archive, inventory, variant, omitted, layout_root)
     sha = digest(output)
     output.with_suffix(output.suffix + '.sha256').write_text(sha + '  ' + output.name + '\n', encoding='ascii')
     report = {'archive': {'name': output.name, 'bytes': output.stat().st_size, 'sha256': sha},
@@ -624,7 +696,8 @@ def _copy_compressed_record(original, destination, source_info, record_end, new_
     destination.start_dir = destination.fp.tell()
 
 
-def update_from_zip(output, base, compression=1, variant='full', layout_root=DEFAULT_LAYOUT_ROOT, *, base_layout_root=None, base_sha256=None):
+def update_from_zip(output, base, compression=1, variant='full', layout_root=DEFAULT_LAYOUT_ROOT, *,
+                    base_layout_root=None, base_sha256=None, precompile_pycache=False):
     """Reuse verified compressed runtime members when only source changes.
 
     Compressed data and data descriptors are copied byte-for-byte after
@@ -694,7 +767,11 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
                 destination.write(path, arcname=layout_root + '/' + name)
                 changed += 1
             inventory.append(new)
-        destination.writestr(layout_root + '/release-inventory.json', json.dumps(_portable_inventory(inventory, variant, omitted, layout_root), ensure_ascii=False, indent=2).encode('utf-8'))
+        if precompile_pycache:
+            paths = {name: checked_path(ROOT, source) for name, source in source_names.items()}
+            remaining = variant_budget(variant) - sum(entry['bytes'] for entry in inventory)
+            inventory.extend(_add_portable_bytecode(destination, layout_root, paths, dependencies, remaining))
+        _write_release_inventory(destination, inventory, variant, omitted, layout_root)
     sha = digest(output)
     output.with_suffix(output.suffix + '.sha256').write_text(sha + '  ' + output.name + '\n', encoding='ascii')
     report = {'archive': {'name': output.name, 'bytes': output.stat().st_size, 'sha256': sha},
@@ -728,6 +805,8 @@ def main(argv=None):
     parser.add_argument('--base-layout-root', choices=LAYOUT_ROOTS,
                         help='Require the base ZIP to use the canonical VWA root')
     parser.add_argument('--compression', type=int, choices=range(10), default=6)
+    parser.add_argument('--precompile-pycache', action=argparse.BooleanOptionalAction, default=True,
+                        help='Include a relocatable checked-hash bytecode cache for the portable Python runtime (default: enabled)')
     parser.add_argument('--split-mib', type=int, default=0)
     parser.add_argument('--full-package-required', action='store_true',
                         help='Push a universal full-package update notice to all existing clients (omit in-place update assets)')
@@ -787,8 +866,10 @@ def main(argv=None):
     _check_output_variant(args.output, args.variant, args.layout_root)
     report = (update_from_zip(args.output.resolve(), args.base_zip.resolve(), args.compression, args.variant,
                                   args.layout_root, base_layout_root=args.base_layout_root,
-                                  base_sha256=args.base_sha256)
-              if args.base_zip else build(args.output, args.runtime_dir.resolve(), args.compression, args.variant, args.layout_root))
+                                  base_sha256=args.base_sha256, precompile_pycache=args.precompile_pycache)
+              if args.base_zip else build(args.output, args.runtime_dir.resolve(), args.compression,
+                                          args.variant, args.layout_root,
+                                          precompile_pycache=args.precompile_pycache))
     report['layout_root'] = args.layout_root
     if mirror_bases is not None:
         report['mirror_bases'] = mirror_bases

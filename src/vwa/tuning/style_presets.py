@@ -545,9 +545,13 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
     return out,receipt
 
 
+STYLE_RECEIPT_SCHEMA_VERSION = 1  # Bump when style candidate receipt semantics change.
+
+
 def apply_style_svp(source, destination, *, preset, strength=.6, track_indices=None, density_mode='dense', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None):
     """Write a recoverable candidate and bound receipt, refusing input overwrite."""
     from vwa.app.common import atomic_json
+    from vwa.tuning.style_pitch import VERSION as pitch_version
     import os
     import tempfile
     source,destination=Path(source).resolve(),Path(destination).resolve()
@@ -565,8 +569,8 @@ def apply_style_svp(source, destination, *, preset, strength=.6, track_indices=N
     payload=(json.dumps(out,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
     if source.read_bytes()!=raw:raise ValueError('生成风格期间原工程发生变化，请重试。')
     receipt.update(kind='vwa.style-candidate',source_sha256=source_sha,output_sha256=_sha(payload))
-    receipt['producer_sha256']=_sha(Path(__file__).read_bytes())
-    receipt['pitch_producer_sha256']=_sha(Path(__file__).with_name('style_pitch.py').read_bytes()) if receipt['pitch']['enabled'] else None
+    receipt['producer_sha256']=_sha(f'vwa.style_presets:v{VERSION}:schema={STYLE_RECEIPT_SCHEMA_VERSION}'.encode('utf-8'))
+    receipt['pitch_producer_sha256']=_sha(f'vwa.style_pitch:v{pitch_version}'.encode('utf-8')) if receipt['pitch']['enabled'] else None
     if destination.exists() and destination.read_bytes()!=payload:
         raise FileExistsError('已有不同的风格候选，未覆盖：'+str(destination))
     if sidecar.exists():

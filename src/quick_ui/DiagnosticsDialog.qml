@@ -21,9 +21,9 @@ Dialog {
 
     function tr(message) { return controller.text(message) }
     function sync() {
-        if (diagnostic.open && !opened)
+        if (diagnostic.open && !visible)
             open()
-        else if (!diagnostic.open && opened)
+        else if (!diagnostic.open && visible)
             close()
     }
 
@@ -163,17 +163,17 @@ Dialog {
                 theme: dialog.theme
                 quiet: true
                 text: dialog.tr("关闭")
-                onClicked: dialog.controller.closeDiagnostics()
+                onClicked: dialog.close()
             }
         }
     }
-    FileDialog {
+    VwaFileDialog {
         id: exportBundleDialog
         title: dialog.tr("保存脱敏诊断包")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "zip"
         nameFilters: [dialog.tr("ZIP 压缩包 (*.zip)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => dialog.controller.exportDiagnosticsBundle(f)) }
+        onChosen: f => dialog.controller.exportDiagnosticsBundle(f)
     }
     UiDialog {
         id: issueDialog
@@ -299,18 +299,18 @@ Dialog {
                     primary: true
                     visible: issueDialog.reviewing
                     text: dialog.tr("保存本地 JSON…")
-                    onClicked: saveIssueDialog.open()
+                    onClicked: saveIssueDialog.openDeferred()
                 }
             }
         }
-        FileDialog {
+        VwaFileDialog {
             id: saveIssueDialog
             objectName: "issueSaveFileDialog"
             title: dialog.tr("保存本地 Issue 包")
             fileMode: FileDialog.SaveFile
             defaultSuffix: "json"
             nameFilters: ["JSON (*.json)"]
-            onAccepted: dialog.controller.exportIssue(selectedFile)
+            onChosen: f => dialog.controller.exportIssue(f)
         }
     }
 

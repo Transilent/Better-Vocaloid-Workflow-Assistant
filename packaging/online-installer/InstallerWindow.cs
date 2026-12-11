@@ -100,8 +100,8 @@ namespace VwaOnlineInstaller
         private TextBlock[] _stageLabels = new TextBlock[4];
         private int _currentStage;
 
-        private static readonly string[] RouteKeys = { "auto", "mirror", "direct", "gitproxy", "gh-proxy", "ghfast" };
-        private static readonly string[] RouteI18n = { "route_auto", "route_mirror", "route_direct", "route_gitproxy", "route_ghproxy", "route_ghfast" };
+        private static readonly string[] RouteKeys = { "auto", "mirror", "direct", "gitproxy", "gh-proxy", "modelscope" };
+        private static readonly string[] RouteI18n = { "route_auto", "route_mirror", "route_direct", "route_gitproxy", "route_ghproxy", "route_modelscope" };
         private static readonly string[] ProxyKeys = { "system", "direct", "custom" };
         private static readonly string[] ProxyI18n = { "proxy_system", "proxy_direct", "proxy_custom" };
 

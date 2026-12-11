@@ -4,13 +4,19 @@ from pathlib import Path
 from vwa.app.common import (ROOT, _custom_hash, app_path, atomic_json, dependency_manifest, file_hash,
                     fingerprint, inference_inputs, model_identity, native_path, pinned_files,
                     resolve_tools)
-from vwa import APP_ROOT as CODE_ROOT
+
+ARTIFACT_CACHE_SCHEMA_VERSION = 3  # Bump when preparation stage receipt semantics change.
+ROFORMER_ADAPTER_VERSION = 1
+ROFORMER_ONNX_ADAPTER_VERSION = 2
+MDX_ADAPTER_VERSION = 1
+SUBTITLES_ADAPTER_VERSION = 1
+
 
 def stage_signature(job, request, key):
     job = Path(job)
     tools = resolve_tools(request['tools'])
     local = request.get('source_kind') == 'local'
-    data = {'schema': 1, 'stage': key}
+    data = {'schema': ARTIFACT_CACHE_SCHEMA_VERSION, 'stage': key}
     if key == 'metadata':
         data.update(bv=request.get('bv'), title=request.get('source_title'), lyrics=request.get('lyrics', ''))
     elif key == 'download':
@@ -24,12 +30,25 @@ def stage_signature(job, request, key):
     elif key == 'separation':
         mode = request.get('voice_mode', 'single')
         data.update(audio=file_hash(job / 'audio/source.wav'), mode=mode,
-                    separation_flow=request.get('separation_flow','cascade'))
+                    separation_flow=request.get('separation_flow','cascade'),
+                    analysis_dereverb=bool(request.get('analysis_dereverb', True)))
         separator = request.get('single_separator') or mode
         if separator != mode:
             data['single_separator'] = separator
         if mode == 'import':
             data['stems'] = {name: file_hash(app_path(path)) for name, path in request['imported_stems'].items()}
+        elif separator in ('duality', 'duality_karaoke'):
+            from vwa.preparation import roformer_onnx_component
+            data['roformer_onnx'] = request.get('roformer_device', 'auto')
+            d_spec = roformer_onnx_component.duality_spec()
+            data['duality_model'] = [(f['name'], f['sha256']) for f in d_spec['files']]
+            if separator == 'duality_karaoke':
+                st = roformer_onnx_component.status()
+                prec = st.get('precision') or 'fp16_10s'
+                spec = roformer_onnx_component.manifest()
+                w = spec['weights'].get(prec, {})
+                data['roformer_onnx_model'] = (prec, w.get('name', ''), w.get('sha256', ''), spec['config']['sha256'])
+            data['roformer_onnx_adapter'] = ROFORMER_ONNX_ADAPTER_VERSION
         else:
             data['models'] = {name: model_identity(tools[name]) for name in ('mdx_model', 'mdx_metadata')}
             data['parameters'] = {name: tools.get(name) for name in
@@ -40,7 +59,7 @@ def stage_signature(job, request, key):
                 data['roformer'] = request.get('roformer_device', 'auto')
                 from vwa.app.optional_components import manifest
                 data['roformer_model'] = [(e['name'], e['sha256']) for e in manifest()['weights']]
-                data['roformer_adapter'] = file_hash(CODE_ROOT / 'src/vwa/preparation/roformer.py')
+                data['roformer_adapter'] = ROFORMER_ADAPTER_VERSION
             elif separator == 'roformer_onnx':
                 data['roformer_onnx'] = request.get('roformer_device', 'auto')
                 from vwa.preparation import roformer_onnx_component
@@ -49,16 +68,21 @@ def stage_signature(job, request, key):
                 spec = roformer_onnx_component.manifest()
                 w = spec['weights'].get(prec, {})
                 data['roformer_onnx_model'] = (prec, w.get('name', ''), w.get('sha256', ''), spec['config']['sha256'])
-                data['roformer_onnx_adapter'] = file_hash(CODE_ROOT / 'src/vwa/preparation/roformer_onnx.py')
-        data['adapter'] = file_hash(CODE_ROOT / 'src/vwa/preparation/mdx.py') if mode != 'import' else 1
-        if mode in ('dual', 'roformer', 'roformer_onnx'):
-            data['partition_adapter'] = file_hash(CODE_ROOT/'src/vwa/tuning/vocal_partition.py')
+                data['roformer_onnx_adapter'] = ROFORMER_ONNX_ADAPTER_VERSION
+        if request.get('analysis_dereverb', True):
+            from vwa.preparation import dereverb_analysis
+            if dereverb_analysis.available():
+                data['dereverb'] = (dereverb_analysis.MODEL_SPEC['sha256'], dereverb_analysis.DEREVERB_ADAPTER_VERSION)
+        data['adapter'] = MDX_ADAPTER_VERSION if mode != 'import' else 1
+        if mode in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
+            from vwa.tuning.vocal_partition import ALGORITHM_VERSION as partition_algorithm_version
+            data['partition_adapter'] = partition_algorithm_version
     elif key == 'subtitles':
         data['reference_lines'] = [request.get('lyric_lines', []), request.get('backing_lyric_lines', [])]
         voices = ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
         data['midi'] = {voice: file_hash(job / 'midi' / ('' if voice == 'vocals' else voice) / (voice + '.mid'))
                         for voice in voices}
-        data['adapter'] = file_hash(CODE_ROOT / 'src/vwa/formats/lyrics_io.py')
+        data['adapter'] = SUBTITLES_ADAPTER_VERSION
     return fingerprint(data)
 
 

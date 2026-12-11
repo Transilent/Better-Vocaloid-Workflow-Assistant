@@ -15,7 +15,7 @@ from vwa.tuning.style_patch import (
     MEASUREMENT_COUNTS, MEASUREMENT_CURVES, REFERENCE_MEASUREMENT, read_style_sources, reference_measurement,
 )
 from vwa.tuning.tuning_timeline import stop_check
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
 class QuickStyleBoard(QObject):
@@ -27,7 +27,7 @@ class QuickStyleBoard(QObject):
         from vwa.tuning.style_authoring import structure_templates
 
         self.tuning, self.library = tuning, tuning._library
-        self.worker = WorkerLane(self, 'vwa-style-board', journal=getattr(tuning.worker, '_journal', None))
+        self.worker = WorkerLane(self, 'vwa-style-board', needs_scipy=True, journal=getattr(tuning.worker, '_journal', None))
         if hasattr(tuning.parent(), '_observe_lane'):
             tuning.parent()._observe_lane(self.worker)
         self._factory_templates = {row['id']: row for row in structure_templates()}
@@ -42,8 +42,8 @@ class QuickStyleBoard(QObject):
     def cancel(self):
         self.worker.cancel()
 
-    def close(self):
-        self.worker.close()
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        self.worker.close(timeout=max(0.0, float(timeout)))
         if self._audition_dir:
             self._audition_dir.cleanup()
             self._audition_dir = None

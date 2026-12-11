@@ -48,7 +48,7 @@ Item {
         parent: Overlay.overlay
         anchors.fill: parent
         visible: globalDrop.containsDrag
-        color: overlay.theme.dark ? "#990e1016" : "#99e4e7ef"
+        color: overlay.theme.dropScrim !== undefined ? overlay.theme.dropScrim : overlay.theme.glassShadow
         z: 88
         Rectangle {
             anchors.centerIn: parent
@@ -96,7 +96,7 @@ Item {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         Overlay.modal: Rectangle {
-            color: overlay.theme.dark ? "#8007090f" : "#4418162a"
+            color: overlay.theme.chooserScrim !== undefined ? overlay.theme.chooserScrim : overlay.theme.glassShadow
         }
 
         background: Rectangle {

@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -24,19 +25,21 @@ ROOT_FILES = {
     'THIRD_PARTY_NOTICES.md',
     'THIRD_PARTY_NOTICES.zh-CN.md',
     'VWA.exe',
+    'components/catalog.json',
     'components/miniaudio-LICENSE.txt',
     'components/native-audio/chorus-pitch.json',
+    'components/native-audio/mixdown-core.json',
     'components/native-audio/native-audio.json',
     'components/native-audio/vwa_chorus_pitch.dll',
+    'components/native-audio/vwa_mixdown_core.dll',
     'components/native-audio/vwa_native_output.dll',
-    'components/pedalboard-LICENSE.txt',
-    'components/pedalboard-NOTICE.txt',
-    'components/pedalboard-THIRD_PARTY_NOTICES.md',
-    'components/pedalboard.json',
     'components/roformer-onnx.json',
     'components/roformer.json',
     'components/runtime-features.json',
     'components/signalsmith-stretch-LICENSE.txt',
+    'components/swift-f0/LICENSE',
+    'components/swift-f0/model.onnx',
+    'components/swift-f0/swift-f0.json',
     'components/world-LICENSE.txt',
     'docs/AgentMCP.zh-CN.md',
     'docs/DownloadSources.en.md',
@@ -58,13 +61,11 @@ ROOT_FILES = {
     'packaging/agent-mcp.example.json',
     'packaging/migration-rules.json',
     'packaging/preset.schema.json',
-    'packaging/requirements-pedalboard.lock.txt',
     'version.json',
 }
 TOOL_FILES = {
     'tools/Setup-AgentMCP.ps1',
     'tools/Start-Diagnostics.bat',
-    'tools/install_pedalboard_component.py',
     'tools/set_device.py',
     'tools/update_apply.py',
 }
@@ -77,14 +78,21 @@ RUNTIME_PATCH_ALLOWED_PREFIXES = (
     'dependencies/ffmpeg/',
     'components/native-audio/',
 )
-_QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*\.(?:qml|js)$')
-_QUICK_STYLE_FILES = frozenset(('src/quick_ui/VwaControls/qmldir', 'src/quick_ui/VwaControls/ToolTip.qml'))
+_QUICK_UI_RE = re.compile(r'^src/quick_ui/(?:core/)?[A-Za-z][A-Za-z0-9_]*(?:\.(?:frag|vert))?\.(?:qml|js|qsb)$')
+_QUICK_STYLE_FILES = frozenset({
+    'src/quick_ui/VwaTheme/qmldir', 'src/quick_ui/VwaTheme/VwaTheme.qml',
+    'src/quick_ui/VwaControls/qmldir',
+    *(f'src/quick_ui/VwaControls/{name}.qml' for name in (
+        'ToolTip', 'Menu', 'MenuItem', 'MenuSeparator', 'Button', 'CheckBox',
+        'ComboBox', 'Dialog', 'ScrollBar', 'ProgressBar', 'TextField', 'Slider',
+    )),
+})
 _PACKAGED_PY_RE = re.compile(
     r'^src/(?:launch\.py|vwa/(?:__init__\.py|'
     r'(?:app|formats|state|analysis|preparation|tuning|chorus|mixdown|delivery|ui|mcp)/'
     r'(?:__init__|[a-z][a-z0-9_]*)\.py))$')
 _ASSET_TOP_RE = re.compile(r'^assets/[A-Za-z0-9_.-]+\.(?:svg|ico|png)$')
-_ASSET_I18N_RE = re.compile(r'^assets/i18n/[A-Za-z0-9_.-]+\.json$')
+_ASSET_I18N_RE = re.compile(r'^assets/i18n/(?:[a-z]{2}(?:-[A-Z]{2})?/)?[A-Za-z0-9_.-]+\.json$')
 _REPLACE_RETRY_WINERRORS = frozenset({5, 32, 33})
 QUICK_PROGRAM_REQUIRED = frozenset({
     'src/launch.py', 'src/vwa/__init__.py', 'src/vwa/app/launch.py',
@@ -314,6 +322,26 @@ def _clear_pending(root, plan_path):
         path.unlink(missing_ok=True)
 
 
+def _clear_bytecode_cache(root):
+    try:
+        path = validate_destination(root, 'cache/pycache')
+        shutil.rmtree(_native(path), ignore_errors=True)
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
+def _rollback_files(touched):
+    for destination, saved, existed in reversed(touched):
+        try:
+            if existed:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(saved, destination)
+            else:
+                destination.unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).exception('Could not restore an update file')
+
+
 def _write_result(root, result):
     path = validate_destination(root, 'cache/updates/last-result.json')
     name = None
@@ -451,18 +479,14 @@ def apply_update(plan_path):
             touched.append((destination, saved, True))
             destination.unlink()
         _clear_pending(root, plan_path)
+        _clear_bytecode_cache(root)
         result = {'state': 'passed', 'version': plan['version'], 'files': len(entries)}
         if removed_entries:
             result['removed'] = len(removed_entries) - len(skipped_removals)
             result['skipped_removals'] = skipped_removals
         return result
     except BaseException:
-        for destination, saved, existed in reversed(touched):
-            if existed:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(saved, destination)
-            else:
-                destination.unlink(missing_ok=True)
+        _rollback_files(touched)
         _clear_pending(root, plan_path)
         raise
 
@@ -517,7 +541,7 @@ def _asset_record(item, *, runtime=False):
 
 DOWNLOAD_SOURCE_OPTIONS = (
     ('自动选择', 'auto'), ('官方源直连', 'direct'), ('优先加速源', 'mirror'),
-    ('GitProxy', 'gitproxy'), ('GH-Proxy', 'gh-proxy'), ('ghfast.top', 'ghfast'),
+    ('GitProxy', 'gitproxy'), ('GH-Proxy', 'gh-proxy'), ('ModelScope', 'modelscope'),
     ('HF-Mirror', 'hf-mirror'),
     ('TUNA PyPI', 'pypi-tuna'), ('Aliyun PyPI', 'pypi-aliyun'),
     ('SJTU PyTorch', 'pytorch-sjtu'),
@@ -526,7 +550,10 @@ DOWNLOAD_SOURCE_OPTIONS = (
 
 def _runtime_routes(url, source):
     """Standalone first-hop routing, without importing installed client code."""
-    source = 'direct' if source == 'official' else source
+    source = str(source or 'auto').strip().casefold()
+    if source.startswith('ghfast.'):
+        source = 'mirror'
+    source = {'official': 'direct', 'ghfast': 'mirror', 'gh_fast': 'mirror'}.get(source, source)
     if source not in {value for _, value in DOWNLOAD_SOURCE_OPTIONS}:
         raise ValueError('请选择自动、官方源或加速源。')
     parsed = urlsplit(url)
@@ -540,7 +567,6 @@ def _runtime_routes(url, source):
     routes = {
         'gitproxy': 'https://api.gitproxy.dev/' + url.removeprefix('https://'),
         'gh-proxy': 'https://gh-proxy.com/' + url,
-        'ghfast': 'https://ghfast.top/' + url,
     }
     if source in routes:
         return [routes[source], url]
@@ -553,7 +579,16 @@ def read_release_catalog(source='auto', opener=None):
     last_error = None
     for route in _runtime_routes(url, source):
         try:
-            client = opener or urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+            if opener is None:
+                try:
+                    from vwa.app.vwa_net import direct_urlopen
+                except ImportError:
+                    client = urllib.request.urlopen  # The legacy bootstrap has no vwa package.
+                else:
+                    from functools import partial
+                    client = partial(direct_urlopen, public_download=True)
+            else:
+                client = opener
             request = urllib.request.Request(route, headers={'User-Agent':'VWA-Compatibility-Updater','Accept':'application/json'})
             with client(request, timeout=12) as response:
                 data = response.read(2 * 1024**2 + 1)
@@ -561,7 +596,7 @@ def read_release_catalog(source='auto', opener=None):
                 raise ValueError('发布清单超过大小限制。')
             inventory = json.loads(data)
             if (not isinstance(inventory, dict) or not isinstance(inventory.get('version'), str)
-                    or not re.fullmatch(r'\d+\.\d+\.\d+', inventory['version'])):
+                    or not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', inventory['version'])):
                 raise ValueError('没有可识别的正式版更新清单。')
             return inventory
         except OSError as error:
@@ -679,8 +714,9 @@ def _artifact_download(item, folder, progress, check, source, *, runtime):
     base_url = 'https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v'
     url = base_url + quote(item['version'], safe='') + '/' + quote(name, safe='')
     if 'mirrors' in item or 'mirror_bases' in item:
-        from vwa.preparation.download_sources import component_download_urls
-        routes = component_download_urls({**item, 'url': url}, source)
+        from vwa.app.vwa_net import mirrored_asset
+        from vwa.preparation.download_sources import ranked_download_urls
+        routes = ranked_download_urls(mirrored_asset({**item, 'url': url}, immutable=True), source)
     else:
         routes = _runtime_routes(url, source)
     last_error = None
@@ -698,9 +734,8 @@ def _artifact_download(item, folder, progress, check, source, *, runtime):
             if offset:
                 headers['Range'] = f'bytes={offset}-'
             from vwa.app.vwa_net import direct_urlopen
-            public = 'mirrors' in item or 'mirror_bases' in item
             with direct_urlopen(urllib.request.Request(route, headers=headers), timeout=20,
-                                public_download=public) as response:
+                                allow_system_proxy=True, public_download=True) as response:
                 if response.status == 206:
                     expected = f'bytes {offset}-{item["bytes"]-1}/{item["bytes"]}'
                     if response.headers.get('Content-Range') != expected:
@@ -718,7 +753,10 @@ def _artifact_download(item, folder, progress, check, source, *, runtime):
                         if offset > item['bytes']:
                             raise ValueError('升级文件大小超过发布清单。')
                         stream.write(block)
-                        provider = 'GitProxy' if route.startswith('https://api.gitproxy.dev/') else 'GitHub'
+                        host = urlsplit(route).hostname or ''
+                        provider = ('ModelScope' if host == 'modelscope.cn' or host.endswith('.modelscope.cn')
+                                    else 'GitProxy' if host == 'api.gitproxy.dev'
+                                    else 'GH-Proxy' if host == 'gh-proxy.com' else 'GitHub')
                         progress(offset, item['bytes'], f'正在通过 {provider} 下载升级文件…')
             if offset != item['bytes'] or sha(pending) != item['sha256']:
                 pending.unlink(missing_ok=True)
@@ -1051,6 +1089,7 @@ def apply_runtime_patch(plan_path):
             touched.append((destination, saved, True))
             destination.unlink()
         _clear_pending(root, plan_path)
+        _clear_bytecode_cache(root)
         return {
             'state': 'passed',
             'version': plan['version'],
@@ -1060,12 +1099,7 @@ def apply_runtime_patch(plan_path):
             'runtime_patched': True,
         }
     except BaseException:
-        for destination, saved, existed in reversed(touched):
-            if existed:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(saved, destination)
-            else:
-                destination.unlink(missing_ok=True)
+        _rollback_files(touched)
         _clear_pending(root, plan_path)
         raise
 

@@ -1,7 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
+import QtQuick.Window
+import VwaTheme
 import "core"
+import "core/liquidGlassSpring.js" as LiquidSpring
 
 ApplicationWindow {
     id: window
@@ -15,7 +19,8 @@ ApplicationWindow {
     required property bool systemDark
     required property bool showWindow
     property bool hardwareEffects: true
-    readonly property QtObject tokens: theme
+    readonly property QtObject theme: VwaTheme
+    readonly property var tokens: VwaTheme
     readonly property bool isMaximized: window.visibility === Window.Maximized
     function toggleMaximized() {
         if (window.isMaximized) window.showNormal()
@@ -81,8 +86,8 @@ ApplicationWindow {
     property bool drawerRequested: false
     property bool closingAfterTask: false
     property bool discardChorusOnExit: false
-    property int pageVisit: 0
-    property int backgroundPageLimit: 4
+    property bool allowClose: false
+    property bool closingAnimRunning: false
     readonly property QtObject keyboard: controller.ux
     readonly property var standardShortcutKeys: keyboard.shortcutKeys
     readonly property var mixNavigationKeys: keyboard.mixNavigationKeys
@@ -155,27 +160,37 @@ ApplicationWindow {
     font.family: theme.uiFont
     font.pixelSize: theme.fontBody
     color: theme.bgBase
-    WorkspaceTheme {
-        id: theme
-        showArtwork: window.useArtwork
-        materialMode: String(window.preferences.material || "auto")
-        hardwareEffects: window.hardwareEffects
-        dark: window.preferences.theme === "dark"
-            || (window.preferences.theme === "system" && window.systemDark)
-        scale: window.initialScale || (window.preferences.ui_scale || 100) / 100
-        reduceMotion: window.initialReducedMotion || !!window.preferences.reduce_motion
-    }
-    WorkspaceTheme { id: popoverTheme }
+    Binding { target: VwaTheme; property: "showArtwork"; value: window.useArtwork }
+    Binding { target: VwaTheme; property: "materialMode"; value: String(window.preferences.material || "auto") }
+    Binding { target: VwaTheme; property: "hardwareEffects"; value: window.hardwareEffects }
+    Binding { target: VwaTheme; property: "translator"; value: window.controller }
     Binding {
-        when: stagePeekPopover.visible || songPopover.visible || spotlight.visible
-        restoreMode: Binding.RestoreNone
-        popoverTheme.showArtwork: theme.showArtwork
-        popoverTheme.materialMode: theme.materialMode
-        popoverTheme.hardwareEffects: theme.hardwareEffects
-        popoverTheme.dark: theme.dark
-        popoverTheme.scale: theme.scale
-        popoverTheme.reduceMotion: theme.reduceMotion
+        target: VwaTheme; property: "dark"
+        value: window.preferences.theme === "dark"
+            || (window.preferences.theme === "system" && window.systemDark)
     }
+    Binding {
+        target: VwaTheme; property: "scale"
+        value: window.initialScale || (window.preferences.ui_scale || 100) / 100
+    }
+    Binding {
+        target: VwaTheme; property: "reduceMotion"
+        value: window.initialReducedMotion || !!window.preferences.reduce_motion
+    }
+    palette.window: VwaTheme.bgSurface
+    palette.windowText: VwaTheme.text
+    palette.base: VwaTheme.bgBase
+    palette.alternateBase: VwaTheme.bgRaised
+    palette.text: VwaTheme.text
+    palette.button: VwaTheme.bgRaised
+    palette.buttonText: VwaTheme.text
+    palette.brightText: VwaTheme.text
+    palette.highlight: VwaTheme.selected
+    palette.highlightedText: VwaTheme.text
+    palette.placeholderText: VwaTheme.muted
+    palette.mid: VwaTheme.line
+    palette.toolTipBase: VwaTheme.bgRaised
+    palette.toolTipText: VwaTheme.text
 
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
@@ -208,13 +223,6 @@ ApplicationWindow {
     function pipelineFiles(stage) {
         const group = controller.songs.files.find(row => row.stage === stage)
         return group ? group.files.slice(0, 3).map(file => file.name).join("\n") : ""
-    }
-    function prunePages() {
-        const hidden = Array.from(pages.children).filter(loader => loader.visited && !loader.selected
-            && !sameSection(workPage, loader.route) && !loader.inUse)
-        hidden.sort((a,b) => a.lastVisit - b.lastVisit)
-        while (hidden.length > backgroundPageLimit)
-            hidden.shift().visited = false
     }
     function openProgress(operation) {
         if (operation.route === "components") {
@@ -310,46 +318,93 @@ ApplicationWindow {
         onActivated: window.showShortcutSheet(true)
     }
 
-    // Restrained top-edge atmospheric light field behind frosted glass chrome (Studio A + Glass B)
+    // Restrained dual-glow radial atmospheric light field behind frosted & liquid glass chrome
     Item {
         id: ambientBackdrop
         anchors.fill: parent
         visible: theme.glassEnabled
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: Math.min(parent.height, 360)
-            gradient: Gradient {
-                GradientStop {
-                    position: 0.0
-                    color: theme.dark
-                        ? Qt.rgba(0.42, 0.32, 0.88, theme.richGlass ? 0.14 : 0.085)
-                        : Qt.rgba(0.42, 0.34, 0.88, theme.richGlass ? 0.095 : 0.055)
+        Shape {
+            anchors.fill: parent
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.22
+                    centerY: ambientBackdrop.height * 0.04
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(480, ambientBackdrop.width * 0.58)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.47, 0.34, 0.94, theme.richGlass ? 0.30 : 0.19)
+                            : Qt.rgba(0.46, 0.36, 0.94, theme.richGlass ? 0.21 : 0.125)
+                    }
+                    GradientStop {
+                        position: 0.50
+                        color: theme.dark
+                            ? Qt.rgba(0.33, 0.26, 0.76, theme.richGlass ? 0.11 : 0.06)
+                            : Qt.rgba(0.38, 0.32, 0.86, theme.richGlass ? 0.075 : 0.04)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
                 }
-                GradientStop {
-                    position: 0.45
-                    color: theme.dark
-                        ? Qt.rgba(0.24, 0.40, 0.78, theme.richGlass ? 0.045 : 0.025)
-                        : Qt.rgba(0.28, 0.48, 0.88, theme.richGlass ? 0.035 : 0.018)
-                }
-                GradientStop { position: 1.0; color: "transparent" }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
             }
-        }
-        Rectangle {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            width: Math.round(parent.width * 0.55)
-            height: 44
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop {
-                    position: 1.0
-                    color: theme.dark
-                        ? Qt.rgba(0.24, 0.52, 0.90, theme.richGlass ? 0.14 : 0.08)
-                        : Qt.rgba(0.26, 0.56, 0.92, theme.richGlass ? 0.09 : 0.05)
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.84
+                    centerY: ambientBackdrop.height * 0.08
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(420, ambientBackdrop.width * 0.50)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.20, 0.58, 0.94, theme.richGlass ? 0.26 : 0.16)
+                            : Qt.rgba(0.22, 0.60, 0.96, theme.richGlass ? 0.175 : 0.105)
+                    }
+                    GradientStop {
+                        position: 0.54
+                        color: theme.dark
+                            ? Qt.rgba(0.18, 0.44, 0.82, theme.richGlass ? 0.085 : 0.045)
+                            : Qt.rgba(0.22, 0.52, 0.90, theme.richGlass ? 0.06 : 0.032)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
                 }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
+            }
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientBackdrop.width * 0.62
+                    centerY: ambientBackdrop.height * 0.96
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(380, ambientBackdrop.width * 0.44)
+                    GradientStop {
+                        position: 0.0
+                        color: theme.dark
+                            ? Qt.rgba(0.42, 0.30, 0.88, theme.richGlass ? 0.17 : 0.085)
+                            : Qt.rgba(0.46, 0.36, 0.92, theme.richGlass ? 0.115 : 0.055)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                startX: 0; startY: 0
+                PathLine { x: ambientBackdrop.width; y: 0 }
+                PathLine { x: ambientBackdrop.width; y: ambientBackdrop.height }
+                PathLine { x: 0; y: ambientBackdrop.height }
+                PathLine { x: 0; y: 0 }
             }
         }
     }
@@ -360,7 +415,7 @@ ApplicationWindow {
         source: theme.richGlass ? String(window.assets) + "moonlight-background.png" : ""
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        opacity: theme.dark ? .04 : .02
+        opacity: theme.dark ? .10 : .055
     }
 
     Rectangle {
@@ -405,21 +460,31 @@ ApplicationWindow {
                 id: pipelineCapsule
                 objectName: "shellPipelineCapsule"
                 Layout.alignment: Qt.AlignVCenter
-                implicitWidth: pipelineRow.implicitWidth + 10
+                implicitWidth: pipelineRow.implicitWidth + 14
                 implicitHeight: 32
-                radius: 10
+                radius: Math.round(implicitHeight / 2)
                 color: theme.glassPill
                 border.width: 1
-                border.color: theme.glassBorderSubtle
+                border.color: theme.glassBorder
+                Rectangle {
+                    visible: theme.glassEnabled
+                    z: -1
+                    anchors.fill: parent
+                    anchors.topMargin: 1
+                    anchors.bottomMargin: -2
+                    radius: parent.radius + 1
+                    color: theme.glassShadowSoft
+                }
                 Rectangle {
                     visible: theme.glassEnabled
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
                     anchors.topMargin: 1
                     height: 1
+                    opacity: 0.85
                     color: theme.glassSpecular
                 }
                 RowLayout {
@@ -602,7 +667,7 @@ ApplicationWindow {
                 }
             }
         }
-        UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens }
+        UiDivider { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; theme: window.tokens; opacity: theme.glassEnabled ? 0.55 : 1.0 }
     }
 
     // Frosted glass Stage Quick Peek Popover anchored under pipeline nodes
@@ -644,12 +709,12 @@ ApplicationWindow {
             y = Math.max(48, Math.round(pt.y))
         }
         enter: Transition {
-            enabled: !popoverTheme.reduceMotion
+            enabled: !VwaTheme.reduceMotion
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 13
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
             blurSource: shellBody
             blurOffsetX: Math.max(0, stagePeekPopover.x - shellBody.x)
             blurOffsetY: Math.max(0, stagePeekPopover.y - shellBody.y)
@@ -661,19 +726,19 @@ ApplicationWindow {
                 spacing: 8
                 Label {
                     text: stagePeekPopover.stageTitle
-                    color: popoverTheme.text
-                    font.pixelSize: popoverTheme.fontTitle
+                    color: VwaTheme.text
+                    font.pixelSize: VwaTheme.fontTitle
                     font.weight: Font.DemiBold
                 }
                 UiBadge {
-                    theme: popoverTheme
+                    theme: VwaTheme
                     visible: stagePeekPopover.stageFiles.length > 0
                     text: String(stagePeekPopover.stageFiles.length)
                 }
                 Item { Layout.fillWidth: true }
                 UiButton {
                     objectName: "stagePeekGoWorkspace"
-                    theme: popoverTheme
+                    theme: VwaTheme
                     primary: true
                     implicitHeight: 28
                     leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
@@ -686,11 +751,11 @@ ApplicationWindow {
                     }
                 }
             }
-            UiDivider { theme: popoverTheme; Layout.fillWidth: true }
+            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
             Label {
                 visible: !!stagePeekPopover.stageTask.id
                 Layout.fillWidth: true
-                color: popoverTheme.accent
+                color: VwaTheme.accent
                 font.pixelSize: 12
                 text: [stagePeekPopover.stageTask.label, stagePeekPopover.stageTask.remaining || stagePeekPopover.stageTask.timing].filter(Boolean).join(" · ")
                 elide: Text.ElideRight
@@ -707,17 +772,17 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 34
                         radius: 8
-                        color: peekHover.hovered ? popoverTheme.glassControlHover : "transparent"
+                        color: peekHover.hovered ? VwaTheme.glassControlHover : "transparent"
                         HoverHandler { id: peekHover }
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 6; anchors.rightMargin: 4
                             spacing: 6
-                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: popoverTheme.muted; width: 15; height: 15 }
+                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: VwaTheme.muted; width: 15; height: 15 }
                             Label {
                                 Layout.fillWidth: true
                                 text: peekRow.modelData.name || ""
-                                color: popoverTheme.text
+                                color: VwaTheme.text
                                 font.pixelSize: 12
                                 elide: Text.ElideMiddle
                                 textFormat: Text.PlainText
@@ -725,14 +790,14 @@ ApplicationWindow {
                             Label {
                                 visible: !!peekRow.modelData.sizeText && !peekHover.hovered
                                 text: peekRow.modelData.sizeText || ""
-                                color: popoverTheme.muted
-                                font.family: popoverTheme.monoFont
+                                color: VwaTheme.muted
+                                font.family: VwaTheme.monoFont
                                 font.pixelSize: 11
                                 font.features: ({"tnum": 1})
                             }
                             UiButton {
                                 visible: peekHover.hovered && (peekRow.modelData.actions || []).length > 0
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 implicitHeight: 24
                                 leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
@@ -746,7 +811,7 @@ ApplicationWindow {
                             }
                             UiButton {
                                 visible: peekHover.hovered
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 glyph: "folder"
                                 padding: 0
@@ -762,15 +827,15 @@ ApplicationWindow {
                 visible: stagePeekPopover.stageFiles.length === 0 && !stagePeekPopover.stageTask.id
                 Layout.fillWidth: true
                 padding: 6
-                color: popoverTheme.muted
+                color: VwaTheme.muted
                 font.pixelSize: 12
                 text: window.t("暂无此阶段文件，可进入工作区开始创作。")
                 wrapMode: Text.Wrap
             }
-            UiDivider { theme: popoverTheme; Layout.fillWidth: true }
+            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
             UiButton {
                 objectName: "stagePeekOpenDrawer"
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -793,6 +858,8 @@ ApplicationWindow {
         width: 356
         padding: 10
         focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        property double _closedAtMs: 0
         function reposition() {
             const host = Overlay.overlay || window.contentItem
             if (!host || !songButton) return
@@ -803,7 +870,7 @@ ApplicationWindow {
             y = Math.max(8, Math.min(Math.round(pt.y), maxY))
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 13
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
             blurSource: shellBody
             blurOffsetX: Math.max(0, songPopover.x - shellBody.x)
             blurOffsetY: Math.max(0, songPopover.y - shellBody.y)
@@ -818,7 +885,10 @@ ApplicationWindow {
             reposition()
             songSearch.forceActiveFocus()
         }
-        onClosed: songSearch.clear()
+        onClosed: {
+            _closedAtMs = Date.now()
+            songSearch.clear()
+        }
         Connections {
             target: window
             function onWidthChanged() { if (songPopover.visible) songPopover.reposition() }
@@ -828,12 +898,12 @@ ApplicationWindow {
             spacing: 4
             UiTextField {
                 id: songSearch
-                theme: popoverTheme
+                theme: VwaTheme
                 leadingGlyph: "search"
                 objectName: "shellSongSearch"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
-                font.pixelSize: popoverTheme.fontBody
+                font.pixelSize: VwaTheme.fontBody
                 placeholderText: window.t("搜最近歌曲…")
             }
             ScrollView {
@@ -857,7 +927,7 @@ ApplicationWindow {
                             HoverHandler { id: songRowHover }
                             UiButton {
                                 anchors.fill: parent
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 leftAligned: true
                                 quiet: true
                                 selected: songRowWrap.modelData.id === window.controller.songs.current.id
@@ -879,11 +949,11 @@ ApplicationWindow {
                                     delegate: Rectangle {
                                         required property string modelData
                                         width: 6; height: 6; radius: 3
-                                        color: modelData === "ready" ? popoverTheme.success
-                                            : modelData === "error" ? popoverTheme.error
+                                        color: modelData === "ready" ? VwaTheme.success
+                                            : modelData === "error" ? VwaTheme.error
                                             : "transparent"
                                         border.width: modelData === "idle" ? 1 : 0
-                                        border.color: popoverTheme.muted
+                                        border.color: VwaTheme.muted
                                         opacity: modelData === "idle" ? 0.45 : 0.92
                                     }
                                 }
@@ -894,7 +964,7 @@ ApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.rightMargin: 4
                                 anchors.verticalCenter: parent.verticalCenter
-                                theme: popoverTheme
+                                theme: VwaTheme
                                 quiet: true
                                 glyph: "folder"
                                 padding: 0
@@ -908,15 +978,15 @@ ApplicationWindow {
                         visible: window.controller.songs.recent.length === 0
                         Layout.fillWidth: true
                         padding: 8
-                        color: popoverTheme.muted
+                        color: VwaTheme.muted
                         font.pixelSize: 12
                         text: window.t("暂无最近歌曲，可在准备页新建。")
                     }
                 }
             }
-            Rectangle { Layout.fillWidth: true; height: 1; color: popoverTheme.glassBorderSubtle }
+            Rectangle { Layout.fillWidth: true; height: 1; color: VwaTheme.glassBorderSubtle }
             UiButton {
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -925,7 +995,7 @@ ApplicationWindow {
                 onClicked: if (window.controller.songs.newSong()) window.go("processing")
             }
             UiButton {
-                theme: popoverTheme
+                theme: VwaTheme
                 leftAligned: true
                 quiet: true
                 Layout.fillWidth: true
@@ -947,12 +1017,12 @@ ApplicationWindow {
         modal: true
         focus: true
         enter: Transition {
-            enabled: !popoverTheme.reduceMotion
+            enabled: !VwaTheme.reduceMotion
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
             NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
         }
         background: UiGlassSurface {
-            theme: popoverTheme; elevated: true; highlighted: true; radius: 16
+            theme: VwaTheme; elevated: true; highlighted: true; radius: 16
             blurSource: shellBody
             blurOffsetX: Math.max(0, spotlight.x - shellBody.x)
             blurOffsetY: Math.max(0, spotlight.y - shellBody.y)
@@ -972,10 +1042,10 @@ ApplicationWindow {
             const cmds = [
                 {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
                     run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
-                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: popoverTheme.dark ? "sun" : "moon",
-                    run: () => window.controller.support.setSetting("theme", popoverTheme.dark ? "light" : "dark")},
+                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: VwaTheme.dark ? "sun" : "moon",
+                    run: () => window.controller.support.setSetting("theme", VwaTheme.dark ? "light" : "dark")},
                 {group: window.t("快捷命令"), label: window.t("切换玻璃或纯色材质"), icon: "sparkles",
-                    run: () => window.controller.support.setSetting("material", popoverTheme.glassEnabled ? "solid" : "auto")},
+                    run: () => window.controller.support.setSetting("material", VwaTheme.glassEnabled ? "solid" : "auto")},
                 {group: window.t("快捷命令"), label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
                     run: () => window.toggleSidebar()},
                 {group: window.t("快捷命令"), label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
@@ -1012,6 +1082,7 @@ ApplicationWindow {
             return nav.concat(cmds, help)
         }
         readonly property var matches: {
+            if (!spotlight.visible) return []
             const query = spotlightSearch.text.trim().toLocaleLowerCase()
             const songs = window.controller.songs.recent.map(song => ({
                 group: window.t("最近歌曲"),
@@ -1043,7 +1114,7 @@ ApplicationWindow {
             UiTextField {
                 id: spotlightSearch
                 objectName: "shellSpotlightSearch"
-                theme: popoverTheme
+                theme: VwaTheme
                 leadingGlyph: "search"
                 Layout.fillWidth: true
                 placeholderText: window.t("搜索最近歌曲与快捷操作…")
@@ -1056,7 +1127,7 @@ ApplicationWindow {
                 visible: !spotlight.matches.length
                 Layout.fillWidth: true
                 text: window.t("没有找到歌曲或操作")
-                color: popoverTheme.muted
+                color: VwaTheme.muted
                 font.pixelSize: 13
                 padding: 10
             }
@@ -1071,7 +1142,7 @@ ApplicationWindow {
                 spacing: 2
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: UiScrollBar { theme: VwaTheme }
                 section.property: "group"
                 section.criteria: ViewSection.FullString
                 section.delegate: Item {
@@ -1082,8 +1153,8 @@ ApplicationWindow {
                         anchors.left: parent.left; anchors.leftMargin: 8
                         anchors.bottom: parent.bottom; anchors.bottomMargin: 3
                         text: section
-                        color: popoverTheme.muted
-                        font.family: popoverTheme.uiFont
+                        color: VwaTheme.muted
+                        font.family: VwaTheme.uiFont
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.3
@@ -1094,7 +1165,7 @@ ApplicationWindow {
                     required property int index
                     width: ListView.view.width
                     height: spotlightList.rowHeight
-                    theme: popoverTheme; leftAligned: true; quiet: true
+                    theme: VwaTheme; leftAligned: true; quiet: true
                     selected: ListView.isCurrentItem
                     leadingGlyph: modelData.icon
                     text: modelData.label
@@ -1105,7 +1176,7 @@ ApplicationWindow {
                     onClicked: spotlight.run(modelData)
                     UiBadge {
                         visible: !!text; text: modelData.key || ""
-                        theme: popoverTheme
+                        theme: VwaTheme
                         anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                     }
                 }
@@ -1151,15 +1222,117 @@ ApplicationWindow {
             }
         }
 
-        UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true }
+        UiDivider { anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; theme: window.tokens; vertical: true; opacity: theme.glassEnabled ? 0.65 : 1.0 }
 
-        ColumnLayout {
+        // Vertical Liquid Glass sliding navigation capsule state (declarative rest lock, zero idle GPU)
+        property Item activeNavItem: null
+        property real navTargetX: 0
+        property real navTargetY: 0
+        property real navTargetW: 0
+        property real navTargetH: 38
+        property var _navMotion: LiquidSpring.createPillMotion(0)
+        property bool _navInitialized: false
+        property bool navMotionActive: false
+        property real _animNavY: 0
+        readonly property real navPillY: navMotionActive ? _animNavY : navTargetY
+        property real navPillPress: 0.0
+        property real navPillScaleX: 1.0
+        property real navPillScaleY: 1.0
+        readonly property bool navLiquidActive: Boolean(
+            theme.backdropBlurEnabled
+            && activeNavItem !== null
+            && navTargetW > 12
+            && navTargetH > 12
+            && sidebar.width > 20
+            && sidebar.height > 100
+        )
+
+        function syncNavTarget(animate) {
+            if (!activeNavItem || !sidebarNavContent)
+                return
+            const pt = activeNavItem.mapToItem(sidebarNavContent, 0, 0)
+            if (!isFinite(pt.x) || !isFinite(pt.y) || activeNavItem.width <= 0 || activeNavItem.height <= 0)
+                return
+            const prevY = navTargetY
+            navTargetX = pt.x
+            navTargetY = pt.y
+            navTargetW = activeNavItem.width
+            navTargetH = activeNavItem.height
+            if (!animate || !navLiquidActive || !_navInitialized || Math.abs(prevY - pt.y) < 0.5) {
+                LiquidSpring.snapPillMotion(_navMotion, pt.y)
+                _animNavY = pt.y
+                navPillPress = 0.0
+                navPillScaleX = 1.0
+                navPillScaleY = 1.0
+                navMotionActive = false
+                _navInitialized = true
+                scheduleNavGlassSnapshot()
+            } else {
+                if (!navMotionActive) {
+                    _navMotion.x.value = prevY
+                    _navMotion.lastX = prevY
+                    _animNavY = prevY
+                }
+                navMotionActive = true
+            }
+        }
+
+        function scheduleNavGlassSnapshot() {
+            if (sidebarNavGlassLoader.item && typeof sidebarNavGlassLoader.item.refreshSnapshot === "function") {
+                sidebarNavGlassLoader.item.refreshSnapshot()
+            }
+        }
+
+        onWidthChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+        onHeightChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+        onNavLiquidActiveChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+
+        Connections {
+            target: theme
+            ignoreUnknownSignals: true
+            function onDarkChanged() { sidebar.scheduleNavGlassSnapshot() }
+            function onMaterialModeChanged() { sidebar.scheduleNavGlassSnapshot() }
+            function onScaleChanged() { Qt.callLater(function() { sidebar.syncNavTarget(false) }) }
+        }
+
+        FrameAnimation {
+            id: sidebarNavSpring
+            running: sidebar.navLiquidActive && sidebar.navMotionActive
+            onTriggered: {
+                const pressed = Boolean(sidebar.activeNavItem && sidebar.activeNavItem.down)
+                const step = LiquidSpring.stepPillMotion(
+                    sidebar._navMotion,
+                    frameTime,
+                    sidebar.navTargetY,
+                    pressed,
+                    sidebar.navTargetY,
+                    false,
+                    1.06,
+                    1.04
+                )
+                sidebar._animNavY = step.x
+                sidebar.navPillPress = step.press
+                // Swap axes: vertical slide stretches Y and subtly narrows X.
+                sidebar.navPillScaleX = step.scaleY
+                sidebar.navPillScaleY = step.scaleX
+                if (step.settled) {
+                    sidebar.navMotionActive = false
+                    sidebar.scheduleNavGlassSnapshot()
+                }
+            }
+        }
+
+        Item {
+            id: sidebarNavContent
             anchors.fill: parent
-            anchors.leftMargin: window.compact ? 6 : 12
-            anchors.rightMargin: window.compact ? 6 : 12
-            anchors.topMargin: 15
-            anchors.bottomMargin: 12
-            spacing: window.compact ? 5 : 8
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: window.compact ? 6 : 12
+                anchors.rightMargin: window.compact ? 6 : 12
+                anchors.topMargin: 15
+                anchors.bottomMargin: 12
+                spacing: window.compact ? 5 : 8
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1203,7 +1376,10 @@ ApplicationWindow {
                 bottomPadding: 4
                 text: window.controller.songs.current.title || window.t("选择或新建歌曲")
                 helpText: text + "\n" + window.withKey(window.t("搜索歌曲与操作"), "spotlight")
-                onClicked: songPopover.visible ? songPopover.close() : songPopover.open()
+                onClicked: {
+                    if (songPopover.visible) songPopover.close()
+                    else if ((Date.now() - songPopover._closedAtMs) > 120) songPopover.open()
+                }
             }
 
             NavGroup { group: window.navGroups[0]; Layout.topMargin: window.compact ? 2 : 10 }
@@ -1220,14 +1396,14 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 implicitHeight: window.compact ? 68 : 34
-                radius: 10
+                radius: window.compact ? 12 : 17
                 color: theme.glassPill
                 border.width: 1
                 border.color: theme.glassBorderSubtle
                 Rectangle {
                     visible: theme.glassEnabled
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    anchors.leftMargin: 8; anchors.rightMargin: 8; anchors.topMargin: 1
+                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
                     height: 1; color: theme.glassSpecular
                 }
                 RowLayout {
@@ -1307,6 +1483,83 @@ ApplicationWindow {
                     }
                 }
             }
+            }
+        }
+
+        // Real-time Liquid Glass lens overlay for active sidebar navigation item (sibling of sidebarNavContent)
+        Loader {
+            id: sidebarNavGlassLoader
+            objectName: "sidebarNavLiquidGlassLoader"
+            active: sidebar.navLiquidActive
+            anchors.fill: parent
+            z: 5
+            sourceComponent: Item {
+                id: navGlassOverlay
+                anchors.fill: parent
+                readonly property real dpr: (Screen.devicePixelRatio > 0 && isFinite(Screen.devicePixelRatio))
+                    ? Math.max(1.0, Screen.devicePixelRatio) : 1.0
+
+                function refreshSnapshot() {
+                    if (navGlassSource.visible) {
+                        Qt.callLater(function() {
+                            if (navGlassSource)
+                                navGlassSource.scheduleUpdate()
+                        })
+                    }
+                }
+
+                Component.onCompleted: refreshSnapshot()
+
+                ShaderEffectSource {
+                    id: navGlassSource
+                    objectName: "sidebarNavLiquidGlassSource"
+                    sourceItem: sidebarNavContent
+                    textureSize: Qt.size(
+                        Math.max(1, Math.ceil(sidebar.width * navGlassOverlay.dpr)),
+                        Math.max(1, Math.ceil(sidebar.height * navGlassOverlay.dpr))
+                    )
+                    hideSource: false
+                    smooth: true
+                    mipmap: false
+                    live: sidebar.navLiquidActive && sidebar.navMotionActive
+                }
+
+                ShaderEffect {
+                    id: navGlassPill
+                    objectName: "sidebarNavLiquidGlassShader"
+                    anchors.fill: parent
+                    blending: true
+                    fragmentShader: Qt.resolvedUrl("core/liquid_glass_pill.frag.qsb")
+
+                    readonly property var source: navGlassSource
+                    readonly property size uSize: Qt.size(width, height)
+                    readonly property point uPillCenter: Qt.point(
+                        sidebar.navTargetX + sidebar.navTargetW * 0.5,
+                        sidebar.navPillY + sidebar.navTargetH * 0.5
+                    )
+                    readonly property size uPillHalf: Qt.size(
+                        Math.max(8.0, sidebar.navTargetW * 0.5),
+                        Math.max(8.0, sidebar.navTargetH * 0.5)
+                    )
+                    readonly property point uPillScale: Qt.point(sidebar.navPillScaleX, sidebar.navPillScaleY)
+                    readonly property real uRadius: window.compact ? 11.0 : 12.0
+                    readonly property real uPress: Math.max(sidebar.navPillPress, sidebar.navMotionActive ? 0.35 : 0.0)
+                    readonly property real uLensH: theme.glassLensHeight * 0.9
+                    readonly property real uLensA: theme.glassLensAmplitude * 0.85
+                    readonly property real uChroma: theme.glassChromaStrength * 0.8
+                    readonly property real uHighlightAlpha: theme.glassRimStrength * (theme.dark ? 0.92 : 0.88)
+                    readonly property real uDark: theme.dark ? 1.0 : 0.0
+                    readonly property point uLight: theme.glassLightDir
+                    readonly property color uTint: theme.dark
+                        ? Qt.rgba(0.46, 0.40, 0.82, theme.richGlass ? 0.30 : 0.24)
+                        : Qt.rgba(1.0, 1.0, 1.0, theme.richGlass ? 0.72 : 0.80)
+                    readonly property color uAccentTint: Qt.rgba(
+                        theme.accent.r, theme.accent.g, theme.accent.b,
+                        theme.dark ? 0.28 : 0.22
+                    )
+                    readonly property color uBackdrop: theme.sidebar
+                }
+            }
         }
     }
 
@@ -1340,6 +1593,7 @@ ApplicationWindow {
                 theme: window.tokens
                 quiet: true
                 borderlessSelected: true
+                liquidSelected: theme.backdropBlurEnabled
                 leftAligned: !window.compact
                 navIndicator: true
                 stackedIcon: window.compact
@@ -1351,6 +1605,24 @@ ApplicationWindow {
                 helpText: window.withKey(Accessible.name, ({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[modelData.route]
                                         || "nav_" + modelData.route)
                 selected: window.sameSection(window.workPage, modelData.route)
+                onSelectedChanged: {
+                    if (selected) {
+                        sidebar.activeNavItem = nav
+                        Qt.callLater(function() { sidebar.syncNavTarget(true) })
+                    }
+                }
+                onYChanged: {
+                    if (selected) Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                }
+                onDownChanged: {
+                    if (selected && sidebar.navLiquidActive) sidebar.navMotionActive = true
+                }
+                Component.onCompleted: {
+                    if (selected) {
+                        sidebar.activeNavItem = nav
+                        Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                    }
+                }
                 Layout.fillWidth: true
                 Layout.preferredHeight: 38
                 font.pixelSize: 14
@@ -1400,7 +1672,7 @@ ApplicationWindow {
             Rectangle {
                 id: pendingUpdateBanner
                 objectName: "shellPendingUpdateBanner"
-                readonly property var up: window.controller.support.startup
+                readonly property var up: window.controller.shellUpdateBanner
                 readonly property bool active: !window.stageTool && !!up.pending_banner_visible
                 visible: active
                 Layout.fillWidth: true
@@ -1439,7 +1711,7 @@ ApplicationWindow {
                         objectName: "pendingUpdateInstallButton"
                         theme: window.tokens
                         primary: true
-                        enabled: !window.controller.support.workBusy
+                        enabled: !!pendingUpdateBanner.up.pending_banner_visible && !pendingUpdateBanner.up.work_busy
                         implicitHeight: Math.round(28 * theme.scale)
                         text: window.t("立即重启并安装")
                         onClicked: {
@@ -1462,7 +1734,7 @@ ApplicationWindow {
                 id: largeUpdateBanner
                 objectName: "shellLargeUpdateBanner"
                 property bool dismissed: false
-                readonly property var up: window.controller.support.startup
+                readonly property var up: window.controller.shellUpdateBanner
                 readonly property bool active: !window.stageTool && !pendingUpdateBanner.active
                     && !dismissed && !!up.large_update_available && up.silent_download_state !== "downloading"
                 visible: active
@@ -1537,18 +1809,36 @@ ApplicationWindow {
                 readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
                 Timer {
                     id: pagePreloader
-                    interval: 35; repeat: true; running: window.showWindow
+                    property bool first: true
+                    property double lastActivityMs: Date.now()
+                    interval: first ? 8000 : 650
+                    repeat: true
+                    running: window.showWindow
                     onTriggered: {
+                        if (first) {
+                            first = false
+                            // Continue to check idle gate before prefetching the first page.
+                        }
+                        if (Date.now() - lastActivityMs < 2000)
+                            return
+                        if (window.controller.loading || window.controller.workBusy
+                                || window.controller.componentBusy
+                                || (window.controller.operationActivities || []).length > 0)
+                            return
                         for (const loader of Array.from(pages.children)) {
-                            if (loader && typeof loader.prefetch === "function" && !loader.prefetched) { loader.prefetch(); return }
+                            if (loader && typeof loader.prefetch === "function" && !loader.prefetched) {
+                                loader.prefetch()
+                                return
+                            }
                         }
                         running = false
                     }
                 }
-                Timer {
-                    id: pagePruner
-                    interval: 45000
-                    onTriggered: window.prunePages()
+                Connections {
+                    target: window
+                    function onWorkPageChanged() { pagePreloader.lastActivityMs = Date.now() }
+                    function onStageToolChanged() { pagePreloader.lastActivityMs = Date.now() }
+                    function onActiveFocusItemChanged() { pagePreloader.lastActivityMs = Date.now() }
                 }
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
@@ -1647,29 +1937,13 @@ ApplicationWindow {
         width: parent.width
         height: parent.height
         readonly property bool selected: pages.displayed === route
+        readonly property bool pageActive: selected
         property bool completed: false
         property bool visited: false
         property bool prefetched: false
-        property Component compiledPage
-        property int lastVisit: 0
-        readonly property bool inUse: window.activities.some(row => window.sameSection(row.route, route))
-            || (route === "audio_mixdown" && (window.status.mixPlaying || window.status.mixLoading))
-            || (route === "chorus" && (window.status.chorusPlaying || window.status.chorusDirty))
+        // Pages hibernate via pageActive=false instead of being unloaded, preserving user state across tabs.
         active: visited
         visible: selected && status === Loader.Ready
-        WorkspaceTheme { id: pageTheme }
-        Binding {
-            when: pageLoader.selected
-            restoreMode: Binding.RestoreNone
-            pageTheme.showArtwork: theme.showArtwork
-            pageTheme.materialMode: theme.materialMode
-            pageTheme.hardwareEffects: theme.hardwareEffects
-            pageTheme.dark: theme.dark
-            pageTheme.scale: theme.scale
-            pageTheme.reduceMotion: theme.reduceMotion
-            pageLoader.width: pages.width
-            pageLoader.height: pages.height
-        }
         NumberAnimation {
             id: pageFadeIn
             target: pageLoader
@@ -1683,25 +1957,23 @@ ApplicationWindow {
         function prefetch() {
             prefetched = true
             if (!source.toString())
-                compiledPage = Qt.createComponent(Qt.resolvedUrl(file), Component.Asynchronous, pageLoader)
+                Qt.createComponent(Qt.resolvedUrl(file), Component.Asynchronous)
         }
         function preload() {
             if (!completed || visited)
                 return
-            if (!source.toString())
-                setSource(Qt.resolvedUrl(file), {
-                    theme: pageTheme,
-                    controller: panel ? window.controller[panel] : window.controller
-                })
+            if (!source.toString()) {
+                const properties = { theme: window.theme, controller: panel ? window.controller[panel] : window.controller }
+                if (["tuning", "chorus", "audio_mixdown"].includes(route))
+                    properties.pageActive = Qt.binding(() => pageLoader.pageActive)
+                setSource(Qt.resolvedUrl(file), properties)
+            }
             visited = true
         }
         function loadWhenVisible() {
             if (!completed || !selected) return
-            lastVisit = ++window.pageVisit
-            pagePruner.restart()
             preload()
         }
-        onInUseChanged: if (!inUse && !selected) pagePruner.restart()
         onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
         onSelectedChanged: loadWhenVisible()
         Component.onCompleted: {
@@ -2029,7 +2301,7 @@ ApplicationWindow {
         sourceComponent: StartupCards { theme: window.tokens; controller: window.controller }
         onLoaded: {
             if (showingGuide) item.openGuide()
-            else if (showingUpdate) item.openUpdate()
+            if (showingUpdate) item.openUpdate()
         }
     }
     Connections {
@@ -2047,22 +2319,66 @@ ApplicationWindow {
         theme: window.tokens; controller: window.controller
         z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
-    UiToastStack { theme: window.tokens; controller: window.controller }
+    UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBody }
 
     Loader {
-        active: window.controller.shellDiagnosticsOpen
-        sourceComponent: DiagnosticsDialog { theme: window.tokens; controller: window.controller.support }
+        id: diagnosticsLoader
+        property bool keepLoaded: false
+        active: window.controller.shellDiagnosticsOpen || keepLoaded
+        sourceComponent: DiagnosticsDialog {
+            theme: window.tokens
+            controller: window.controller.support
+            onAboutToShow: diagnosticsLoader.keepLoaded = true
+            onClosed: diagnosticsLoader.keepLoaded = false
+        }
+    }
+
+    ParallelAnimation {
+        id: shellEnterAnim
+        NumberAnimation { target: window.contentItem; property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
+        NumberAnimation { target: window.contentItem; property: "scale"; from: 0.985; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+    }
+
+    ParallelAnimation {
+        id: shellExitAnim
+        NumberAnimation { target: window.contentItem; property: "opacity"; to: 0; duration: 120; easing.type: Easing.InCubic }
+        NumberAnimation { target: window.contentItem; property: "scale"; to: 0.985; duration: 120; easing.type: Easing.InCubic }
+        onFinished: {
+            window.closingAnimRunning = false
+            window.allowClose = true
+            window.close()
+        }
+    }
+
+    Component.onCompleted: {
+        if (window.showWindow && !VwaTheme.reduceMotion) {
+            window.contentItem.transformOrigin = Item.Center
+            window.contentItem.opacity = 0
+            window.contentItem.scale = 0.985
+            shellEnterAnim.start()
+        }
     }
 
     onClosing: function(event) {
+        if (window.closingAnimRunning) {
+            event.accepted = false
+            return
+        }
         if ((controller.hasActiveOperations || controller.mixPreviewLoading) && !closingAfterTask) {
             event.accepted = false
-            exitDialog.open()
+            if (!exitDialog.visible) exitDialog.open()
         } else if (controller.chorusHasUnsavedChanges && !discardChorusOnExit) {
             event.accepted = false
-            chorusExitDialog.open()
-        } else {
+            if (!chorusExitDialog.visible) chorusExitDialog.open()
+        } else if (!window.allowClose && window.showWindow && !VwaTheme.reduceMotion) {
+            event.accepted = false
+            window.closingAnimRunning = true
             controller.flushDraftsForClose()
+            window.contentItem.transformOrigin = Item.Center
+            shellExitAnim.start()
+        } else {
+            if (!window.allowClose)
+                controller.flushDraftsForClose()
         }
     }
 
@@ -2150,6 +2466,7 @@ ApplicationWindow {
                     text: window.controller.text("取消")
                     onClicked: {
                         window.closingAfterTask = false
+                        window.controller.cancelPendingExit()
                         chorusExitDialog.close()
                     }
                 }
@@ -2166,7 +2483,10 @@ ApplicationWindow {
                 }
             }
         }
-        onRejected: window.closingAfterTask = false
+        onRejected: {
+            window.closingAfterTask = false
+            window.controller.cancelPendingExit()
+        }
     }
 
     Popup {
@@ -2233,7 +2553,11 @@ ApplicationWindow {
                     theme: window.tokens
                     primary: true
                     text: window.controller.text("继续等待")
-                    onClicked: exitDialog.close()
+                    onClicked: {
+                        window.closingAfterTask = false
+                        window.controller.cancelPendingExit()
+                        exitDialog.close()
+                    }
                 }
             }
         }
@@ -2242,14 +2566,18 @@ ApplicationWindow {
 
     Connections {
         target: window.controller
-        function onCloseReady() { window.closingAfterTask = true; window.close() }
+        function onCloseReady() {
+            if (window.closingAnimRunning) return
+            window.closingAfterTask = true
+            window.close()
+        }
     }
 
-    // Native 8-edge resize zones for frameless windowed mode
+    // Native 8-edge resize zones for frameless windowed mode (Windows uses native WM_NCHITTEST)
     Item {
         id: framelessResizeGrips
         anchors.fill: parent
-        visible: !window.isMaximized
+        visible: !window.isMaximized && Qt.platform.os !== "windows"
         z: 100
         readonly property int edge: 5
         readonly property int corner: 10

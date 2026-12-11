@@ -21,7 +21,7 @@ from vwa.tuning.tuning_pitch_layer import normalize_strokes
 from vwa.tuning.tuning_score_edits import normalize_edits
 
 
-EDITOR_OPTION_KEYS = frozenset(('note_edits', 'pitch_strokes'))
+EDITOR_OPTION_KEYS = frozenset(('note_edits', 'pitch_strokes', 'allow_curve_edits'))
 PRESERVE_FOR_EDIT = '改谱或手绘请使用“保留原表现”，再为新工程匹配参考。'
 
 
@@ -31,12 +31,15 @@ def editor_options(options):
     options = dict(options)
     edits = normalize_edits(options.pop('note_edits', []))
     strokes = normalize_strokes(options.pop('pitch_strokes', []))
+    allow_curve = bool(options.pop('allow_curve_edits', False))
     result = settings(options)
     if edits or strokes:
         if any('track_index' not in region for region in result['style_regions']):
             raise ValueError('改谱或手绘时，风格片段必须指定各自的轨道。')
     if edits:
         result['note_edits'] = edits
+        if allow_curve:
+            result['allow_curve_edits'] = True
     if strokes:
         result['pitch_strokes'] = strokes
     return result
@@ -114,9 +117,12 @@ def receipt_binding_matches(receipt,dependencies):
     except (ValueError,TypeError,KeyError):return False
 
 
-def dependencies(options,contributors,root):
+def dependencies(options, contributors, root=None):
+    from collections.abc import Mapping
+    import os
     from vwa.analysis.transcription_quality import load_job_phonemes
 
+    del root
     paths=[Path(row['path']) for row in options['reference_sources']]
     if options['retained_project']:paths.append(Path(options['retained_project']))
     paths.extend(Path(row['project']) for row in options['retained_sources'])
@@ -129,10 +135,19 @@ def dependencies(options,contributors,root):
         for row in spec['tracks'].values():paths.extend((Path(row['baseline']),*(Path(p['audio']) for p in row['probes'])))
     actual={str(p.resolve()):file_hash(p) for p in sorted(set(paths))}
     for path,expected_digest in expected.items():check_render_digest(path,actual[path],expected_digest)
-    code = {
-        (item[0] if isinstance(item, tuple) else Path(item).name): file_hash(item[1] if isinstance(item, tuple) else root / item)
-        for item in contributors
-    }
+    items = contributors.items() if isinstance(contributors, Mapping) else contributors
+    code = {}
+    for item in items:
+        if isinstance(item, tuple) and len(item) == 2:
+            key, value = item
+            if isinstance(value, os.PathLike):
+                if str(value).casefold().endswith('.py'):
+                    raise ValueError(f'Source .py path is not permitted in runtime cache key: {value}')
+                code[key] = file_hash(value)
+            else:
+                code[key] = value
+        else:
+            raise ValueError(f'Source .py path is not permitted in runtime cache key: {item}')
     result = {'files': actual, 'code': code}
     if options['reference_sources']:
         result['reference_phonemes'] = {str(row['track_index']): digest(load_job_phonemes(

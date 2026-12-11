@@ -7,6 +7,7 @@ Item {
     required property QtObject timelineTheme
     property bool showPlayhead: false
     property string transportKey: "Space"
+    property var transportKeys: [transportKey]
     property var undoKeys: ["Ctrl+Z"]
     property var redoKeys: ["Ctrl+Y", "Ctrl+Shift+Z"]
     property var findKeys: ["Ctrl+F"]
@@ -39,6 +40,7 @@ Item {
     property bool transportEnabled: true
     signal timeViewportRequested(real start, real span)
     signal pitchScrollRequested(real delta)
+    signal pitchZoomRequested(real delta, real anchorY)
     signal undoRequested()
     signal redoRequested()
     signal findRequested()
@@ -46,11 +48,11 @@ Item {
     signal escapeRequested()
     signal transportRequested()
 
-    readonly property color referenceCurveColor: timelineTheme.dark ? "#ead59d" : "#896424"
-    readonly property color originalCurveColor: timelineTheme.dark ? "#b9bfd1" : "#666d80"
-    readonly property color currentCurveColor: timelineTheme.accent
-    readonly property color drawnCurveColor: timelineTheme.dark ? "#5cebdd" : "#007c75"
-    readonly property color midiCurveColor: timelineTheme.dark ? "#57dca1" : "#167a53"
+    readonly property color referenceCurveColor: timelineTheme.curveReference !== undefined ? timelineTheme.curveReference : (timelineTheme.dark ? "#ead59d" : "#896424")
+    readonly property color originalCurveColor: timelineTheme.curveOriginal !== undefined ? timelineTheme.curveOriginal : (timelineTheme.dark ? "#b9bfd1" : "#666d80")
+    readonly property color currentCurveColor: timelineTheme.curveCurrent !== undefined ? timelineTheme.curveCurrent : timelineTheme.accent
+    readonly property color drawnCurveColor: timelineTheme.curveDrawn !== undefined ? timelineTheme.curveDrawn : (timelineTheme.dark ? "#5cebdd" : "#007c75")
+    readonly property color midiCurveColor: timelineTheme.curveMidi !== undefined ? timelineTheme.curveMidi : (timelineTheme.dark ? "#57dca1" : "#167a53")
     readonly property var referenceCurveDash: [5, 4]
     readonly property var midiCurveDash: [4, 3]
     readonly property real timeWidth: Math.max(1, timeRight - timeInset)
@@ -84,12 +86,14 @@ Item {
         requestViewport(first - delta * span / timeWidth, span)
     }
 
-    function trackWheel(event, pixel) {
+    function trackWheel(event, pixel, anchorY) {
         const dy = event.pixelDelta.y || event.angleDelta.y
         const dx = event.pixelDelta.x || event.angleDelta.x
         if (!dx && !dy)
             return false
-        if ((event.modifiers & Qt.ControlModifier) && dy)
+        if ((event.modifiers & Qt.AltModifier) && dy)
+            pitchZoomRequested(dy > 0 ? 1 : -1, anchorY !== undefined ? anchorY : (event.y || 0))
+        else if ((event.modifiers & Qt.ControlModifier) && dy)
             zoomTime(Math.pow(.82, dy / (event.pixelDelta.y ? 48 : 120)), timeAt(pixel))
         else if ((event.modifiers & Qt.ShiftModifier) || Math.abs(dx) > Math.abs(dy))
             dragTimeViewport(timeStart, (Math.abs(dx) > Math.abs(dy) ? dx : dy)
@@ -334,7 +338,7 @@ Item {
 
     WheelHandler {
         enabled: timeline.interactionEnabled
-        onWheel: event => event.accepted = timeline.trackWheel(event, point.position.x)
+        onWheel: event => event.accepted = timeline.trackWheel(event, point.position.x, point.position.y)
     }
     DragHandler {
         enabled: timeline.interactionEnabled
@@ -378,7 +382,7 @@ Item {
         onActivated: timeline.escapeRequested()
     }
     Shortcut {
-        sequence: timeline.transportKey
+        sequences: timeline.transportKeys
         enabled: timeline.enableAudioTransport && timeline.transportEnabled
         onActivated: timeline.transportRequested()
     }

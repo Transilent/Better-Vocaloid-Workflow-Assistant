@@ -6,7 +6,8 @@ import shutil
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from vwa.app.common import ROOT, atomic_json, dependency_manifest, native_path
+from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, atomic_json, dependency_manifest, native_path
+from vwa.app.vwa_paths import effective_components_root, effective_data_root
 
 _SHA256 = re.compile(r'[a-f0-9]{64}')
 _REVISION = re.compile(r'[a-f0-9]{40}')
@@ -66,8 +67,10 @@ def specification(feature, root=None):
 
 
 def _is_link(path):
+    from vwa.app.vwa_paths import is_link_reparse
+
     try:
-        return path.is_symlink() or bool(getattr(path.lstat(), 'st_file_attributes', 0) & 0x400)
+        return is_link_reparse(path.lstat(), path)
     except OSError:
         return False
 
@@ -90,9 +93,20 @@ def _safe_target(root, item):
     return target
 
 
+def _roots(root=None):
+    if root is not None:
+        resolved = Path(root).resolve()
+        return resolved, resolved, resolved
+    return (
+        Path(ROOT).resolve(),
+        Path(effective_data_root(ROOT)).resolve(),
+        Path(effective_components_root(ROOT)).resolve(),
+    )
+
+
 def _validated(feature, root=None):
-    root = Path(ROOT if root is None else root).resolve()
-    spec = specification(feature, root)
+    manifest_root, _data_root, comp_root = _roots(root)
+    spec = specification(feature, manifest_root)
     if not isinstance(spec, dict) or not isinstance(spec.get('files'), list) or not spec['files']:
         raise ValueError('组件清单中的文件列表无效。')
     revision = spec.get('revision')
@@ -108,7 +122,8 @@ def _validated(feature, root=None):
             raise ValueError('组件清单中的文件记录无效。')
         item = dict(raw)
         relative = str(item.get('file', ''))
-        target = _safe_target(root, item)
+        target = _safe_target(comp_root, item)
+        bundled_target = _safe_target(manifest_root, item) if comp_root != manifest_root else None
         name = Path(relative).name
         size = item.get('bytes')
         digest = item.get('sha256')
@@ -138,6 +153,7 @@ def _validated(feature, root=None):
         item['file'] = relative
         item['name'] = name
         item['target'] = target
+        item['bundled_target'] = bundled_target
         items.append(item)
         seen.add(relative)
         total += size
@@ -204,7 +220,7 @@ def _raise_if_cancelled(check):
 
 def status(feature, verify=False, check=None, root=None):
     """Return a fast size-based state; verify=True performs a cancellable SHA pass."""
-    root = Path(ROOT if root is None else root).resolve()
+    manifest_root, data_root, comp_root = _roots(root)
     try:
         spec, items = _validated(feature, root)
     except InterruptedError:
@@ -216,8 +232,8 @@ def status(feature, verify=False, check=None, root=None):
                 'present_files': 0, 'installed': False,
                 'complete_bytes': 0, 'partial_bytes': 0, 'resumable_bytes': 0,
                 'downloaded_bytes': 0}
-    folder = root / 'cache/feature-downloads' / feature
-    state = _load_state(root, feature, spec)
+    folder = data_root / 'cache/feature-downloads' / feature
+    state = _load_state(data_root, feature, spec)
     failed = set(state.get('failed_files', ()))
     missing, invalid = [], []
     complete = 0
@@ -227,12 +243,14 @@ def status(feature, verify=False, check=None, root=None):
     for item in items:
         _raise_if_cancelled(check)
         target = item['target']
+        bundled = item.get('bundled_target')
+        probe_target = target if target.exists() or bundled is None else bundled
         try:
-            valid = target.is_file() and not _is_link(target) and target.stat().st_size == item['bytes']
+            valid = probe_target.is_file() and not _is_link(probe_target) and probe_target.stat().st_size == item['bytes']
         except OSError:
             valid = False
         if valid and verify:
-            valid = _hash_file(target, check) == item['sha256']
+            valid = _hash_file(probe_target, check) == item['sha256']
         if valid:
             present += 1
         if valid and item['file'] in failed and not verify:
@@ -278,10 +296,10 @@ def verify(feature, progress=None, check=None, root=None):
     if not state['ready']:
         raise ValueError('Qwen3-ASR 模型缺失或文件校验失败，请点击“校验 / 修复”恢复。')
     try:
-        root = Path(ROOT if root is None else root).resolve()
-        spec = specification(feature, root)
-        if _load_state(root, feature, spec).get('failed_files'):
-            _save_state(root, feature, spec, ())
+        manifest_root, data_root, _comp_root = _roots(root)
+        spec = specification(feature, manifest_root)
+        if _load_state(data_root, feature, spec).get('failed_files'):
+            _save_state(data_root, feature, spec, ())
     except (OSError, ValueError, TypeError):
         pass
     return state
@@ -292,21 +310,21 @@ def uninstall(feature, root=None):
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
 
-    root = Path(ROOT if root is None else root).resolve()
+    _manifest_root, data_root, comp_root = _roots(root)
     spec, items = _validated(feature, root)
-    folder = root / 'cache/feature-downloads' / feature
-    checked_tree(folder, root)
+    folder = data_root / 'cache/feature-downloads' / feature
+    checked_tree(folder, data_root)
     folder.mkdir(parents=True, exist_ok=True)
     with job_lock(folder):
         for item in items:
-            target = _safe_target(root, item)
+            target = _safe_target(comp_root, item)
             target.unlink(missing_ok=True)
-        if _load_state(root, feature, spec):
-            _save_state(root, feature, spec, ())
+        if _load_state(data_root, feature, spec):
+            _save_state(data_root, feature, spec, ())
 
 
 def install(feature, progress, check=None, source='auto'):
-    """Install into root-level targets through the original pinned downloader.
+    """Install into component targets through the original pinned downloader.
 
     Each target is activated only after the returned cache file has the exact
     pinned size and SHA-256. A later failure leaves earlier valid targets and
@@ -318,32 +336,34 @@ def install(feature, progress, check=None, source='auto'):
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
 
-    root = Path(ROOT).resolve()
-    spec, items = _validated(feature, root)
+    manifest_root, data_root, comp_root = _roots(None)
+    spec, items = _validated(feature, None)
     # Reject an unsupported source before creating the cache directory.
     source = normalize_component_source(source)
-    folder = root / 'cache/feature-downloads' / feature
+    folder = data_root / 'cache/feature-downloads' / feature
     folder.mkdir(parents=True, exist_ok=True)
-    checked_tree(folder, root)
+    checked_tree(folder, data_root)
     total = spec['bytes']
     with job_lock(folder):
         _raise_if_cancelled(check)
         progress(0, total, '正在校验 Qwen3-ASR 模型')
-        state = _load_state(root, feature, spec)
+        state = _load_state(data_root, feature, spec)
         failed = set(state.get('failed_files', ()))
         required = []
         done = 0
         for index, item in enumerate(items, 1):
             _raise_if_cancelled(check)
             target = item['target']
+            bundled = item.get('bundled_target')
+            probe_target = target if target.exists() or bundled is None else bundled
             try:
-                valid = target.is_file() and not _is_link(target) and target.stat().st_size == item['bytes']
+                valid = probe_target.is_file() and not _is_link(probe_target) and probe_target.stat().st_size == item['bytes']
             except OSError:
                 valid = False
             if valid:
                 progress(done, total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(items)}')
                 valid = _hash_file(
-                    target, check,
+                    probe_target, check,
                     lambda current, size, base=done, index=index: progress(
                         min(total, current), total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(items)}'),
                 ) == item['sha256']
@@ -356,9 +376,10 @@ def install(feature, progress, check=None, source='auto'):
                 if target.exists():
                     failed.add(item['file'])
                 required.append(item)
-        _save_state(root, feature, spec, failed)
+        _save_state(data_root, feature, spec, failed)
+        comp_root.mkdir(parents=True, exist_ok=True)
         needed = sum(item['bytes'] - resumable_cache_bytes(folder, item) for item in required) + 64 * 1024**2
-        if required and shutil.disk_usage(root).free < needed:
+        if required and shutil.disk_usage(comp_root).free < needed:
             raise OSError('安装 Qwen3-ASR 模型的可用空间不足。清理缓存后可继续现有下载。')
 
         for item in required:
@@ -374,7 +395,7 @@ def install(feature, progress, check=None, source='auto'):
 
             item_for_download = pinned_component_item(
                 {key: item[key] for key in ('name', 'bytes', 'sha256', 'url', 'mirrors', 'mirror_bases') if key in item},
-                root=root,
+                root=manifest_root,
             )
             downloaded = download(item_for_download, folder, update, check, source=source)
             # Cancellation is checked at the activation boundary. A stopped
@@ -397,21 +418,27 @@ def install(feature, progress, check=None, source='auto'):
             _raise_if_cancelled(check)
             target = item['target']
             target.parent.mkdir(parents=True, exist_ok=True)
-            checked_tree(target.parent, root)
+            checked_tree(target.parent, comp_root)
             if target.exists() and _is_link(target):
                 raise ValueError('依赖安装目标不能是链接。')
-            resolved.replace(target)
+            try:
+                resolved.replace(target)
+            except OSError:
+                tmp_target = target.with_name(target.name + '.staging')
+                shutil.copy2(resolved, tmp_target)
+                tmp_target.replace(target)
+                resolved.unlink(missing_ok=True)
             failed.discard(item['file'])
-            _save_state(root, feature, spec, failed)
+            _save_state(data_root, feature, spec, failed)
             done += item['bytes']
             progress(done, total, 'Qwen3-ASR 模型校验通过')
 
         # Once every target is verified and atomically activated, a late stop
         # request cannot turn a complete installation into a partial result.
-        final = status(feature, verify=False, root=root)
+        final = status(feature, verify=False, root=None)
         if not final['ready']:
             raise OSError('Qwen3-ASR 模型安装尚未完成。可继续下载剩余文件。')
-        _save_state(root, feature, spec, ())
+        _save_state(data_root, feature, spec, ())
         progress(total, total, 'Qwen3-ASR 模型已就绪，可离线使用')
     return {'ready': True, 'verified': True, 'feature': feature, 'files': len(items),
             'bytes': total, 'repaired': bool(required)}

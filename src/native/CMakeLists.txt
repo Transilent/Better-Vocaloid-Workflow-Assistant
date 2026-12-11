@@ -166,3 +166,46 @@ if(VWA_BUILD_NATIVE_TESTS AND BUILD_TESTING)
         COMMAND vwa_native_output_test --null-json
     )
 endif()
+
+# --- Target 5: vwa_mixdown_core.dll (pure MIT C++17 5-slot vocal mixdown DSP core) ---
+add_library(vwa_mixdown_core SHARED
+    vwa_mixdown_core.cpp
+    vwa_mixdown_core.h
+)
+set_target_properties(vwa_mixdown_core PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    PREFIX ""
+)
+target_include_directories(vwa_mixdown_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MINGW)
+    target_compile_options(vwa_mixdown_core PRIVATE -O3 -Wall -Wextra)
+    target_link_options(vwa_mixdown_core PRIVATE -static -Wl,--strip-all)
+elseif(MSVC)
+    target_compile_options(vwa_mixdown_core PRIVATE /O2 /W3)
+endif()
+
+if(VWA_BUILD_NATIVE_TESTS AND BUILD_TESTING)
+    add_executable(vwa_mixdown_core_test
+        vwa_mixdown_core.cpp
+        test_vwa_mixdown_core.cpp
+    )
+    set_target_properties(vwa_mixdown_core_test PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_include_directories(vwa_mixdown_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(vwa_mixdown_core_test PRIVATE VWA_MIXDOWN_STATIC)
+    if(MINGW)
+        target_compile_options(vwa_mixdown_core_test PRIVATE -O3 -Wall -Wextra)
+        target_link_options(vwa_mixdown_core_test PRIVATE -static)
+    elseif(MSVC)
+        target_compile_options(vwa_mixdown_core_test PRIVATE /O2 /W3)
+    endif()
+    add_test(
+        NAME vwa_mixdown_core_dsp
+        COMMAND vwa_mixdown_core_test
+    )
+endif()

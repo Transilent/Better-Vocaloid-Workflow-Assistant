@@ -5,7 +5,10 @@ workflow or orchestration code.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass
+from functools import cached_property
 import copy
 import hashlib
 from importlib import import_module
@@ -13,6 +16,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+from threading import Lock
 from typing import Any
 
 from vwa.app.common import app_path, file_hash, load_config, native_path
@@ -44,7 +48,7 @@ class SourceSnapshot:
     size: int
     data: dict
 
-    @property
+    @cached_property
     def score(self) -> ScoreProject:
         return score_project(self.data, self.format, source_path=self.path)
 
@@ -64,13 +68,13 @@ def validate_export_options(projects, audio):
 def library():
     import os
     import sys
-    from vwa.app.common import ROOT
+    from vwa.app.common import DATA_ROOT, ROOT
     from vwa.formats.conversion_registry import converter_class, export_runtime
 
     runtime = export_runtime(ROOT)
     if runtime is None:
         raise FileNotFoundError('找不到工程转换运行库，请在组件管理中检查安装。')
-    settings = ROOT / 'cache/export-app'
+    settings = DATA_ROOT / 'cache/export-app'
     settings.mkdir(parents=True, exist_ok=True)
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:
@@ -92,11 +96,27 @@ def ustx_playback(project):
 
 
 def inspect_video(path, ffmpeg=None, *, require_audio=True):
+    from vwa.analysis.audio_primitives import probe_media_json
+
     path = app_path(path)
     if not path.is_file():
         raise ValueError('找不到成品视频，请选择完整文件路径。')
+    ff = ffmpeg or load_config()['ffmpeg']
+    probed = probe_media_json(path, ffmpeg=ff, timeout=30.0)
+    if probed is not None:
+        if probed.duration is None or not probed.has_video or (require_audio and not probed.has_audio):
+            raise ValueError(
+                '成品需要同时包含视频和音频，且能读取完整时长。' if require_audio
+                else '原视频需要包含可读取的画面和时长。'
+            )
+        return {
+            'path': str(path), 'bytes': path.stat().st_size,
+            'duration': probed.duration,
+            'width': probed.width, 'height': probed.height,
+            'fps': probed.fps,
+        }
     result = subprocess.run(
-        [ffmpeg or load_config()['ffmpeg'], '-hide_banner', '-i', str(path)],
+        [ff, '-hide_banner', '-i', str(path)],
         capture_output=True, encoding='utf-8', errors='replace',
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=30,
     )
@@ -154,32 +174,127 @@ def _project(raw, format='svp'):
     return native_adapter(format).read(raw)
 
 
+_SOURCE_CACHE_SIZE = 8
+_source_cache = OrderedDict()
+_source_pending = {}
+_source_lock = Lock()
+
+
+def clear_source_cache():
+    """Clear cached parse results, including entries currently being loaded."""
+    with _source_lock:
+        _source_cache.clear()
+        _source_pending.clear()
+
+
+def copy_project_data(value):
+    """Copy mutable JSON containers without dispatching on every scalar."""
+    if type(value) is dict:
+        return {key: copy_project_data(item) if isinstance(item, (dict, list)) else item
+                for key, item in value.items()}
+    if type(value) is list:
+        return [copy_project_data(item) if isinstance(item, (dict, list)) else item for item in value]
+    if isinstance(value, dict):
+        return value.copy()
+    return value
+
+
+def _source_stamp(info):
+    return info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_dev, info.st_ino
+
+
 def read_project(path, format=None):
-    format = format or project_format(path)
-    return _project(path if format in ('vpr', 'vprx') else _raw(path), format)
+    if format is not None and Path(path).suffix.casefold() != '.' + format:
+        return _project(path if format in ('vpr', 'vprx') else _raw(path), format)
+    return read_source(path).data
 
 
-def read_source(path):
-    """Read one stable project view; for VPR hash the container without loading its audio into RAM."""
-    path = Path(path).resolve()
-    format = project_format(path)
-    size = _stat(path).st_size
+def _read_stable_source(path, format, stamp, stop_check):
+    size = stamp[1]
     if format in ('vpr', 'vprx'):
         limit = style_adapter(format).MAX_FILE_BYTES
         if not 0 < size <= limit:
             raise ValueError('VPR 工程为空或超过 512 MiB。')
-        sha = file_hash(path)
-        data = read_project(path, format)
-        if file_hash(path) != sha or _stat(path).st_size != size:
+        sha = file_hash(path, check=stop_check)
+        data = _project(path, format)
+        if file_hash(path, check=stop_check) != sha:
             raise ValueError('读取期间 VPR 工程发生变化，请重新载入。')
     else:
         if not 0 < size <= 64 * 1024**2:
             raise ValueError('工程为空或超过 64 MiB。')
         raw = _raw(path)
-        data = _project(raw, format)
-        size = len(raw)
+        data = (native_adapter(format).read(raw, stop_check=stop_check)
+                if format == 'vsqx' else _project(raw, format))
+        if len(raw) != size:
+            raise ValueError('源工程已改变，请重新载入。')
         sha = hashlib.sha256(raw).hexdigest()
-    return SourceSnapshot(path, format, sha, size, data)
+    if _source_stamp(_stat(path)) != stamp:
+        raise ValueError('源工程已改变，请重新载入。')
+    return sha, data
+
+
+def read_source(path, *, stop_check=None):
+    """Read a stable project view and give each caller its own mutable payload."""
+    path = Path(path).resolve()
+    format = project_format(path)
+    stamp = _source_stamp(_stat(path))
+    key = (str(path), *stamp[:2])
+    with _source_lock:
+        cached = _source_cache.get(key)
+        if cached is not None and cached[0] == stamp:
+            _source_cache.move_to_end(key)
+            result = cached[1]
+            future = None
+            leader = False
+        else:
+            pending_key = key, stamp
+            future = _source_pending.get(pending_key)
+            leader = future is None
+            if leader:
+                future = _source_pending[pending_key] = Future()
+    if leader:
+        try:
+            # A caller's cancellation must not poison an uncancelled waiter.
+            result = _read_stable_source(path, format, stamp, stop_check)
+        except BaseException as exc:
+            with _source_lock:
+                if _source_pending.get(pending_key) is future:
+                    _source_pending.pop(pending_key)
+            future.set_exception(exc)
+            raise
+        with _source_lock:
+            if _source_pending.get(pending_key) is future:
+                _source_pending.pop(pending_key)
+                for previous in tuple(_source_cache):
+                    if previous != key and previous[0] == key[0]:
+                        del _source_cache[previous]
+                _source_cache[key] = stamp, result
+                _source_cache.move_to_end(key)
+                if len(_source_cache) > _SOURCE_CACHE_SIZE:
+                    _source_cache.popitem(last=False)
+        future.set_result(result)
+    elif future is not None:
+        while True:
+            if stop_check is not None and stop_check():
+                raise InterruptedError(str(path))
+            try:
+                result = future.result(timeout=.1 if stop_check is not None else None)
+                break
+            except TimeoutError:
+                continue
+            except InterruptedError:
+                return read_source(path, stop_check=stop_check)
+    elif format in ('vpr', 'vprx') and file_hash(path, check=stop_check) != result[0]:
+        # Archives may be overwritten in place with their original timestamps.
+        with _source_lock:
+            if _source_cache.get(key) is cached:
+                _source_cache.pop(key)
+        return read_source(path, stop_check=stop_check)
+    if stop_check is not None and stop_check():
+        raise InterruptedError(str(path))
+    sha, data = result
+    cloned = copy_project_data(data) if format in ('svp', 'vsqx', 'vpr', 'vprx', 'acep', 'ufdata') else copy.deepcopy(data)
+    return SourceSnapshot(path, format, sha, stamp[1], cloned)
 
 
 def score_project(data, format, *, source_path=None) -> ScoreProject:

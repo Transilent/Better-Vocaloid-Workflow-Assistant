@@ -938,7 +938,7 @@ def recommend_score_lanes(project, curves):
 
 
 def preparation_score_candidates(check=None):
-    """List verified MIDI and vocal editor projects from VWA preparation tasks."""
+    """List MIDI and vocal editor projects without hashing the task library."""
     from vwa.state import task_contract
     from vwa.state import task_store
 
@@ -946,15 +946,17 @@ def preparation_score_candidates(check=None):
     for record in task_store.records(check=check):
         if check is not None and check():
             raise InterruptedError('已取消。')
-        job = Path(record['path']).resolve()
+        job = Path(record['path'])
         title = str(record.get('title') or job.name)
         try:
-            rows = task_contract.inspect(job, verify=True, check=check)
-        except Exception as exc:
+            rows = task_contract.inspect(job, verify=False, check=check)
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             _LOG.debug("inspect preparation score candidate %s failed: %s", job, exc)
             continue
         for row in rows:
-            if row.get('state') != 'verified':
+            if row.get('state') not in ('unchecked', 'verified'):
                 continue
             role = str(row.get('role') or '')
             if role not in ('midi', 'editor_project', 'tuned_project'):
@@ -963,7 +965,7 @@ def preparation_score_candidates(check=None):
             if not path_text:
                 continue
             path = Path(path_text)
-            if path.suffix.casefold() not in SCORE_SUFFIXES or not path.is_file():
+            if path.suffix.casefold() not in SCORE_SUFFIXES:
                 continue
             producer = str(row.get('producer') or '')
             is_draft = (role == 'midi') or (producer in ('midi', 'exports') and role != 'tuned_project')
@@ -971,7 +973,7 @@ def preparation_score_candidates(check=None):
                 'jobId': str(job),
                 'jobTitle': title,
                 'artifactId': str(row.get('id') or ''),
-                'path': str(path.resolve()),
+                'path': str(path),
                 'fileName': path.name,
                 'role': role,
                 'producer': producer,

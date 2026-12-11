@@ -62,6 +62,7 @@ UiTextField {
     bottomPadding: 0
     selectByMouse: true
     horizontalAlignment: TextInput.AlignHCenter
+    verticalAlignment: TextInput.AlignVCenter
     color: theme.text
     selectionColor: theme.accent
     selectedTextColor: theme.accentInk !== undefined ? theme.accentInk : "#ffffff"

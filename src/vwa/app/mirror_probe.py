@@ -1,4 +1,4 @@
-"""Happy Eyeballs concurrent mirror latency probe with 24h health cache.
+"""Happy Eyeballs concurrent mirror latency probe with 15-minute health cache.
 
 Pure-Python stdlib module (zero Qt imports). Probes candidate download hosts
 concurrently via lightweight HEAD requests (3s timeout) and persists host
@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 import time
 from threading import Lock
 from typing import Any, Callable, Sequence
@@ -19,27 +18,29 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from vwa.app.vwa_io import atomic_json
 from vwa.app.vwa_net import direct_urlopen
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 HEALTH_SCHEMA = 'vwa-mirror-health/1'
-HEALTH_TTL_SECONDS = 86_400.0
+HEALTH_TTL_SECONDS = 900.0
 DEFAULT_PROBE_TIMEOUT = 3.0
 _HEALTH_LOCK = Lock()
 
 
-def health_cache_path(root: Path = ROOT) -> Path:
+def health_cache_path(root: Path = DATA_ROOT) -> Path:
     return Path(root).resolve() / 'cache' / 'mirror-health.json'
 
 
 def _host_key(url: str) -> str:
     try:
-        return (urlsplit(str(url or '')).hostname or '').casefold()
+        host = (urlsplit(str(url or '')).hostname or '').casefold()
+        return 'modelscope.cn' if host == 'www.modelscope.cn' else host
     except ValueError:
         return ''
 
 
-def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[str, dict[str, Any]]:
+def load_health_cache(*, root: Path = DATA_ROOT, now: float | None = None) -> dict[str, dict[str, Any]]:
     path = health_cache_path(root)
     if not path.is_file():
         return {}
@@ -68,34 +69,21 @@ def load_health_cache(*, root: Path = ROOT, now: float | None = None) -> dict[st
         except (ValueError, TypeError, OverflowError):
             continue
         if 0.0 <= current - ts <= HEALTH_TTL_SECONDS:
-            fresh[str(host).casefold()] = entry
+            key = _host_key('https://' + host)
+            if key and ts >= fresh.get(key, {}).get('checked_at', 0):
+                fresh[key] = entry
     return fresh
 
 
-def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = ROOT) -> None:
+def save_health_cache(hosts: dict[str, dict[str, Any]], *, root: Path = DATA_ROOT) -> None:
     path = health_cache_path(root)
     if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink():
         raise ValueError('Mirror health cache must not use links')
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=path.parent,
-            prefix='.mirror-health-', suffix='.tmp', delete=False,
-        ) as stream:
-            tmp = Path(stream.name)
-            json.dump({'schema': HEALTH_SCHEMA, 'hosts': hosts}, stream, ensure_ascii=False, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+    atomic_json(path, {'schema': HEALTH_SCHEMA, 'hosts': hosts})
 
 
 def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
-                       root=ROOT, now=None, demoted=False):
+                       root=DATA_ROOT, now=None, demoted=False):
     """Persist host-only telemetry and preserve measured demotion across HEAD probes."""
     host = _host_key(url)
     if not host:
@@ -108,7 +96,7 @@ def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
         entry['demoted'] = True
     with _HEALTH_LOCK:
         cache = load_health_cache(root=root, now=checked_at)
-        if cache.get(host, {}).get('demoted') and not demoted and throughput_bps is None:
+        if cache.get(host, {}).get('demoted') and not demoted and not (ok and throughput_bps and throughput_bps > 0):
             return
         cache[host] = entry
         try:
@@ -117,11 +105,11 @@ def record_host_result(url, *, ok, latency_ms=9999.0, throughput_bps=None,
             pass
 
 
-def demote_host(url, *, throughput_bps, root=ROOT, now=None):
+def demote_host(url, *, throughput_bps, root=DATA_ROOT, now=None):
     record_host_result(url, ok=False, throughput_bps=throughput_bps, root=root, now=now, demoted=True)
 
 
-def demoted_last(urls, *, root=ROOT):
+def demoted_last(urls, *, root=DATA_ROOT):
     """Keep declared provider order within the healthy and demoted groups."""
     cache = load_health_cache(root=root)
     return sorted(urls, key=lambda url: bool(cache.get(_host_key(url), {}).get('demoted')))
@@ -131,14 +119,14 @@ def _default_head_probe(url: str, timeout: float = DEFAULT_PROBE_TIMEOUT) -> tup
     started = time.perf_counter()
     req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'VWA-MirrorProbe/1'})
     try:
-        with direct_urlopen(req, timeout=timeout) as resp:
+        with direct_urlopen(req, timeout=timeout, allow_system_proxy=True, public_download=True) as resp:
             code = getattr(resp, 'status', 200) or 200
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             return (200 <= int(code) < 400), elapsed_ms
     except urllib.error.HTTPError as exc:
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         # 405 Method Not Allowed still proves the host responded quickly over TLS
-        return (exc.code in (405, 403)), elapsed_ms
+        return exc.code == 405, elapsed_ms
     except (OSError, ValueError):
         return False, 9999.0
 
@@ -151,7 +139,7 @@ def probe_urls(
     root: Path = ROOT,
     now: float | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Probe each candidate URL's host concurrently and update the 24h health cache."""
+    """Probe each candidate URL's host concurrently and update the 15-minute health cache."""
     probe = probe_fn or _default_head_probe
     unique_by_host: dict[str, str] = {}
     for url in urls:
@@ -162,7 +150,9 @@ def probe_urls(
         return {}
     checked_at = time.time() if now is None else float(now)
     results: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=min(4, len(unique_by_host))) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(4, len(unique_by_host)))
+    completed_cleanly = False
+    try:
         futures = {
             pool.submit(probe, target_url, timeout): host
             for host, target_url in unique_by_host.items()
@@ -180,6 +170,9 @@ def probe_urls(
             }
             results[host] = entry
             record_host_result(unique_by_host[host], ok=ok, latency_ms=latency_ms, root=root, now=checked_at)
+        completed_cleanly = True
+    finally:
+        pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
     cache = load_health_cache(root=root, now=checked_at)
     return {host: cache.get(host, result) for host, result in results.items()}
 

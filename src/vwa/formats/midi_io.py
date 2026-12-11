@@ -1,10 +1,135 @@
 """Read and write UTF-8 MIDI with the bundled mido implementation."""
-from collections import Counter
+import bisect
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 import io
 from pathlib import Path
 
 
 MAX_DELTA_TICKS = 0x0FFFFFFF
+DEFAULT_TEMPO_US = 500_000
+
+
+def is_note_on(message) -> bool:
+    """Return True when a MIDI message starts a note (note_on with positive velocity)."""
+    return message.type == 'note_on' and message.velocity > 0
+
+
+def is_note_off(message) -> bool:
+    """Return True when a MIDI message releases a note (note_off or zero-velocity note_on)."""
+    return message.type == 'note_off' or (message.type == 'note_on' and message.velocity == 0)
+
+
+def build_tempo_timeline(
+    tempo_events,
+    ticks_per_beat: int,
+    *,
+    default_tempo: int = DEFAULT_TEMPO_US,
+    record_seconds: bool = False,
+):
+    """Build monotonic ``(positions, points)`` arrays mapping MIDI ticks to seconds."""
+    positions = [0]
+    points = [(0.0, int(default_tempo))]
+    current_tick = 0
+    current_seconds = 0.0
+    current_tempo = int(default_tempo)
+    for row in tempo_events:
+        tick = int(row['tick'])
+        next_tempo = int(row['tempo_microseconds_per_quarter'])
+        if tick < current_tick:
+            raise ValueError('MIDI tempo 事件时间顺序无效。')
+        current_seconds += (tick - current_tick) * current_tempo / (ticks_per_beat * 1_000_000.0)
+        current_tick = tick
+        current_tempo = next_tempo
+        if positions[-1] == tick:
+            points[-1] = (current_seconds, current_tempo)
+        else:
+            positions.append(tick)
+            points.append((current_seconds, current_tempo))
+        if record_seconds:
+            row['seconds'] = round(float(current_seconds), 9)
+    return positions, points
+
+
+def tick_to_seconds(tick: int, positions, points, ticks_per_beat: int) -> float:
+    """Evaluate seconds at ``tick`` on a timeline returned by ``build_tempo_timeline``."""
+    point_index = max(0, bisect.bisect_right(positions, tick) - 1)
+    start_seconds, tempo = points[point_index]
+    start_tick = positions[point_index]
+    return start_seconds + (tick - start_tick) * tempo / (ticks_per_beat * 1_000_000.0)
+
+
+@dataclass
+class PairedMidiNote:
+    channel: int
+    pitch: int
+    velocity: int
+    start: float | int
+    end: float | int | None
+    on_event_index: int
+    off_event_index: int | None = None
+    ordinal: int = 0
+    pairing_ambiguous: bool = False
+
+
+def pair_track_notes(events, *, strict: bool = False, fifo: bool = True):
+    """Pair note_on/note_off events from ``(position, event_index, message)`` triples.
+
+    Returns ``(paired_notes, unclosed_notes, orphan_offs, channels)`` where each
+    orphan off is ``(position, event_index, channel, pitch)``.
+    """
+    active = defaultdict(deque)
+    paired = []
+    orphan_offs = []
+    channels = set()
+    ordinal = 0
+    for position, event_index, message in events:
+        if is_note_on(message):
+            channels.add(message.channel)
+            key = (message.channel, message.note)
+            if strict and active[key]:
+                raise ValueError(f'MIDI 同音符重复开启而未关闭：{message.note} @ {float(position):.3f}s')
+            note = PairedMidiNote(
+                channel=message.channel,
+                pitch=message.note,
+                velocity=message.velocity,
+                start=position,
+                end=None,
+                on_event_index=event_index,
+                ordinal=ordinal,
+            )
+            if fifo:
+                if active[key]:
+                    note.pairing_ambiguous = True
+                    for prior in active[key]:
+                        prior.pairing_ambiguous = True
+                active[key].append(note)
+            else:
+                active[key].clear()
+                active[key].append(note)
+            ordinal += 1
+        elif is_note_off(message):
+            channels.add(message.channel)
+            key = (message.channel, message.note)
+            queue = active[key]
+            if not queue:
+                if strict:
+                    raise ValueError(f'MIDI 音符关闭前没有开启：{message.note}')
+                orphan_offs.append((position, event_index, message.channel, message.note))
+                continue
+            if len(queue) > 1:
+                for pending in queue:
+                    pending.pairing_ambiguous = True
+            note = queue.popleft()
+            if strict and position <= note.start:
+                raise ValueError('MIDI 存在长度为零或倒序音符。')
+            note.end = position
+            note.off_event_index = event_index
+            paired.append(note)
+    unclosed = [note for queue in active.values() for note in queue]
+    if strict and unclosed:
+        raise ValueError('MIDI 存在未关闭的音符。')
+    return paired, unclosed, orphan_offs, channels
 
 
 def read_midi(source, *, strict=False, charset='utf8'):
@@ -100,18 +225,16 @@ def select_midi_events(midi, selected, *, strip_pitch=False):
 def review_midi_notes(path):
     """Read note times and nearby lyric events on the existing seconds timeline."""
     midi = read_midi(path, strict=True)
-    seconds = 0.
-    active, notes, lyrics = {}, [], []
-    for message in midi:
+    seconds = 0.0
+    events, lyrics = [], []
+    for event_index, message in enumerate(midi):
         seconds += message.time
         if message.type == 'lyrics' and message.text:
             lyrics.append((seconds, message.text))
-        elif message.type == 'note_on' and message.velocity > 0:
-            active[(message.channel, message.note)] = seconds
-        elif message.type == 'note_off' or (message.type == 'note_on' and message.velocity == 0):
-            start = active.pop((message.channel, message.note), None)
-            if start is not None:
-                notes.append({'start': start, 'end': seconds, 'pitch': message.note, 'lyric': ''})
+        elif is_note_on(message) or is_note_off(message):
+            events.append((seconds, event_index, message))
+    paired, _, _, _ = pair_track_notes(events, strict=False, fifo=False)
+    notes = [{'start': item.start, 'end': item.end, 'pitch': item.pitch, 'lyric': ''} for item in paired]
     notes.sort(key=lambda note: (note['start'], note['pitch']))
     for time, lyric in lyrics:
         candidates = [note for note in notes if note['start'] - .03 <= time < note['end']]
@@ -132,35 +255,28 @@ def write_review_csv(path, items):
 
 def inspect_midi(path, allow_empty=False, *, language=None):
     midi = read_midi(path, strict=True)
-    notes = []
-    active = {}
     seconds = 0.0
     lyric_count = 0
     word_count = 0
+    events = []
     if language == 'en':
         from vwa.preparation.preparation_languages import english_words
-    for message in midi:
+    for event_index, message in enumerate(midi):
         seconds += message.time
         if message.type == "lyrics" and message.text:
             lyric_count += 1
             if language == 'en' and english_words(message.text):
                 word_count += 1
-        if message.type == "note_on" and message.velocity > 0:
-            key = (message.channel, message.note)
-            if key in active:
-                raise ValueError(f"MIDI 同音符重复开启而未关闭：{message.note} @ {seconds:.3f}s")
-            active[key] = seconds
-        elif message.type == "note_off" or (message.type == "note_on" and message.velocity == 0):
-            key = (message.channel, message.note)
-            if key not in active:
-                raise ValueError(f"MIDI 音符关闭前没有开启：{message.note}")
-            start = active.pop(key)
-            if seconds <= start:
-                raise ValueError("MIDI 存在长度为零或倒序音符。")
-            notes.append({"pitch": message.note, "start": start, "end": seconds,
-                          "duration": seconds - start, "channel": message.channel})
-    if active:
-        raise ValueError("MIDI 存在未关闭的音符。")
+        if is_note_on(message) or is_note_off(message):
+            events.append((seconds, event_index, message))
+    paired, _, _, _ = pair_track_notes(events, strict=True, fifo=True)
+    notes = [{
+        "pitch": item.pitch,
+        "start": item.start,
+        "end": item.end,
+        "duration": item.end - item.start,
+        "channel": item.channel,
+    } for item in paired]
     if not notes and not allow_empty:
         raise ValueError("MIDI 没有音符，请检查音频或模型参数。")
     notes.sort(key=lambda n: (n["start"], n["pitch"]))

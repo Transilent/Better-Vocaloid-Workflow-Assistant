@@ -10,10 +10,12 @@ Rectangle {
     required property QtObject theme
     required property QtObject controller
     property QtObject keyboard: null
+    property bool pageActive: true
     function shortcut(action, fallback) { return keyboard?.shortcutKeys[action] || fallback }
     readonly property var view: controller.view
     readonly property var tracks: controller.tracks
-    readonly property var meters: controller.meters
+    readonly property bool drawingActive: pageActive && visible
+    readonly property var meters: drawingActive ? controller.meters : ({})
     readonly property var selected: tracks.find(row => row.id === selectedId) || ({})
     readonly property var fx: selected.fx || ({})
     readonly property var tabs: ["eq", "gr", "reverb", "align"]
@@ -79,6 +81,17 @@ Rectangle {
 
     component Button: UiButton { theme: page.theme; font.pixelSize: 13; explainTruncation: true }
     component Tool: Button { quiet: true; implicitHeight: 29; topPadding: 0; bottomPadding: 0 }
+    component AnalysisCanvas: Canvas {
+        readonly property bool paintActive: page.drawingActive && visible
+        property bool dirty: true
+        function invalidate() {
+            dirty = !paintActive || !available
+            if (!dirty) requestPaint()
+        }
+        onPaintActiveChanged: if (paintActive && dirty) invalidate()
+        onAvailableChanged: if (available && dirty) invalidate()
+        onVisibleChanged: invalidate()
+    }
     component Small: Label {
         color: page.theme.muted; font.pixelSize: 12; textFormat: Text.PlainText; elide: Text.ElideRight
     }
@@ -147,22 +160,23 @@ Rectangle {
                     leadingGlyph: "layers"
                     text: page.t("混音预设"); trailingGlyph: "chevron_down"
                     enabled: !page.view.busy
-                    onClicked: presets.open()
+                    onClicked: presets.visible ? presets.close() : presets.open()
                     UiMenu {
                         id: presets
                         theme: page.theme; y: parent.height + 4
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                         Repeater {
                             model: page.controller.presets.filter(row => row.key !== "custom")
-                            delegate: MenuItem {
+                            delegate: UiMenuItem {
                                 required property var modelData
                                 text: modelData.name || modelData.label || ""
                                 onTriggered: page.controller.applyStudioPreset(modelData.key)
                             }
                         }
-                        MenuSeparator {}
-                        MenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSave.open() }
-                        MenuItem { text: page.t("导入混音预设…"); onTriggered: presetImport.open() }
-                        MenuItem { text: page.t("打开混音预设目录"); onTriggered: page.controller.openStudioPresetFolder() }
+                        UiMenuSeparator {}
+                        UiMenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSave.open() }
+                        UiMenuItem { text: page.t("导入混音预设…"); onTriggered: presetImport.open() }
+                        UiMenuItem { text: page.t("打开混音预设目录"); onTriggered: page.controller.openStudioPresetFolder() }
                     }
                 }
                 Tool {
@@ -328,7 +342,7 @@ Rectangle {
                                     Layout.fillWidth: true; spacing: 6
                                     Small { text: page.t("电平") }
                                     MixdownMeter {
-                                        theme: page.theme; Layout.preferredWidth: 102
+                                        theme: page.theme; Layout.preferredWidth: 132; Layout.minimumWidth: 120; clip: true
                                         peakLeft: strip.levels.left ?? NaN
                                         peakRight: strip.levels.right ?? NaN
                                         accentColor: strip.ink
@@ -338,7 +352,7 @@ Rectangle {
                                     }
                                     UiSlider {
                                         objectName: "mixdownPan_" + strip.trackId
-                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 118; compact: true
+                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 102; compact: true
                                         fieldLabel: page.t("声像")
                                         readoutMinWidth: 38
                                         from: -1; to: 1; stepSize: .01; resetValue: 0
@@ -456,18 +470,20 @@ Rectangle {
                                 Item { Layout.fillWidth: true }
                             }
                             MixdownEq {
+                                pageActive: page.pageActive
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
+                                selectedBand: page.view.activeEqBand !== undefined ? page.view.activeEqBand : 0
                                 bands: page.controller.studioEq.bands
-                                eqCurve: page.controller.studioEq.curve
-                                spectrum: page.controller.spectrum
+                                eqCurve: page.drawingActive ? page.controller.studioEq.curve : []
+                                spectrum: page.drawingActive ? page.controller.spectrum : ({})
                                 spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
                                     : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
                                     : page.view.supportVisible && page.view.supportMessage ? page.t(page.view.supportMessage)
                                     : page.view.loading || (page.view.canPlay && !page.view.canSeek) ? page.t("正在准备实时试听…")
                                     : page.view.playing ? page.t("正在等待音频信号…")
                                     : page.t("播放后显示实测频谱。")
-                                maxHz: page.view.eqMaxHz || 20000
+                                maxHz: page.view.maxHz || 20000
                                 minimumPlotHeight: 120
                                 showPlotHeader: true
                                 showSpectrumStatus: true
@@ -476,9 +492,10 @@ Rectangle {
                         }
                         ScrollView {
                             id: dynamics
+                            Layout.fillWidth: true; Layout.fillHeight: true
                             clip: true; contentWidth: availableWidth
                             RowLayout {
-                                width: dynamics.availableWidth
+                                width: Math.max(dynamics.availableWidth, dynamics.width)
                                 objectName: "mixDynamicsSplit"
                                 spacing: 12
                                 UiGroupedSection {
@@ -505,18 +522,19 @@ Rectangle {
                                         font.features: ({"tnum": 1})
                                         text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
                                     }
-                                    Canvas {
+                                    AnalysisCanvas {
                                         id: compressorHistory
                                         Layout.fillWidth: true
                                         Layout.margins: 8
                                         Layout.preferredHeight: 52
                                         readonly property var history: page.controller.grHistory || ({})
                                         readonly property var points: history.compressor || []
-                                        onHistoryChanged: requestPaint()
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
+                                        onHistoryChanged: invalidate()
+                                        onWidthChanged: invalidate()
+                                        onHeightChanged: invalidate()
                                         Accessible.name: page.t("近 30 秒压缩衰减")
                                         onPaint: {
+                                            if (!paintActive) { dirty = true; return }
                                             const ctx = getContext("2d")
                                             ctx.clearRect(0, 0, width, height)
                                             ctx.strokeStyle = page.theme.line
@@ -580,9 +598,10 @@ Rectangle {
 
                         ScrollView {
                             id: ambience
+                            Layout.fillWidth: true; Layout.fillHeight: true
                             contentWidth: availableWidth; clip: true
                             ColumnLayout {
-                                width: ambience.availableWidth
+                                width: Math.max(ambience.availableWidth, ambience.width)
                                 spacing: 10
                                 UiGroupedSection {
                                     theme: page.theme; Layout.fillWidth: true
@@ -598,19 +617,20 @@ Rectangle {
                                         Item { Layout.fillWidth: true }
                                         Small { text: page.t("设置当前轨的空间和湿声比例") }
                                     }
-                                    Canvas {
+                                    AnalysisCanvas {
                                         id: decayGraph
                                         objectName: "mixReverbCurve"
                                         Layout.fillWidth: true; Layout.margins: 12
                                         Layout.preferredHeight: 142
                                         readonly property var points: page.controller.reverbCurve
                                         readonly property color ink: page.theme.accent
-                                        onPointsChanged: requestPaint()
-                                        onInkChanged: requestPaint()
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
+                                        onPointsChanged: invalidate()
+                                        onInkChanged: invalidate()
+                                        onWidthChanged: invalidate()
+                                        onHeightChanged: invalidate()
                                         Accessible.name: page.t("混响脉冲衰减")
                                         onPaint: {
+                                            if (!paintActive) { dirty = true; return }
                                             const ctx = getContext("2d")
                                             const top = 8, bottom = height - 8
                                             ctx.clearRect(0, 0, width, height)
@@ -646,60 +666,65 @@ Rectangle {
                                 }
                             }
                         }
-                        ScrollView {
+                        ColumnLayout {
                             id: align
-                            contentWidth: availableWidth; clip: true
-                            ColumnLayout {
-                                width: align.availableWidth
-                                spacing: 8
-                                RowLayout {
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    leadingGlyph: "align_tracks"
+                                    text: page.t("自动对齐")
+                                    enabled: page.selectedId !== "instrumental" && !!page.selected.path
+                                    onClicked: page.controller.alignStudioTrack(page.selectedId)
+                                }
+                                Small {
                                     Layout.fillWidth: true
-                                    Button {
-                                        leadingGlyph: "align_tracks"
-                                        text: page.t("自动对齐")
-                                        enabled: page.selectedId !== "instrumental" && !!page.selected.path
-                                        onClicked: page.controller.alignStudioTrack(page.selectedId)
-                                    }
-                                    Small {
-                                        Layout.fillWidth: true
-                                        text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
-                                            : page.t("正值向后移，负值向前移。")
-                                    }
+                                    text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
+                                        : page.t("正值向后移，负值向前移。")
                                 }
-                                UiSlider {
-                                    theme: page.theme; Layout.fillWidth: true
-                                    fieldLabel: page.t("位置微调")
-                                    enabled: page.selectedId !== "instrumental"
-                                    from: -500; to: 500; stepSize: 1; resetValue: 0
-                                    value: 1000 * (page.selected.offset || 0)
-                                    valueText: Math.round(value) + " ms"
-                                    onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
-                                }
-                                MixdownAlignment {
-                                    theme: page.theme; controller: page.controller
-                                    tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
-                                    selectedId: page.selectedId
-                                    positionMs: page.controller.position; canSeek: page.view.canPlay
-                                    canEdit: !page.view.busy
-                                }
+                            }
+                            UiSlider {
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("位置微调")
+                                enabled: page.selectedId !== "instrumental"
+                                from: -500; to: 500; stepSize: 1; resetValue: 0
+                                value: 1000 * (page.selected.offset || 0)
+                                valueText: Math.round(value) + " ms"
+                                onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
+                            }
+                            MixdownAlignment {
+                                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 260
+                                theme: page.theme; controller: page.controller
+                                tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
+                                selectedId: page.selectedId
+                                positionMs: page.controller.position; canSeek: page.view.canPlay
+                                canEdit: !page.view.busy
                             }
                         }
                     }
                 }
             }
         }
-        UiDivider { theme: page.theme; Layout.fillWidth: true }
-        Rectangle {
+        UiDivider { visible: !page.theme.glassEnabled; theme: page.theme; Layout.fillWidth: true }
+        Item {
             objectName: "mixdownFooter"
-            Layout.fillWidth: true; Layout.preferredHeight: 44
-            color: page.theme.glassChrome
-            Rectangle {
-                visible: page.theme.glassEnabled
-                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                height: 1; color: page.theme.glassSpecular
+            Layout.fillWidth: true
+            Layout.preferredHeight: page.theme.glassEnabled ? 48 : 44
+            Layout.leftMargin: page.theme.glassEnabled ? 10 : 0
+            Layout.rightMargin: page.theme.glassEnabled ? 10 : 0
+            Layout.bottomMargin: page.theme.glassEnabled ? 8 : 0
+            Layout.topMargin: page.theme.glassEnabled ? 4 : 0
+            UiGlassSurface {
+                anchors.fill: parent
+                theme: page.theme
+                elevated: page.theme.glassEnabled
+                showShadow: page.theme.glassEnabled
+                radius: page.theme.glassEnabled ? 18 : 0
+                tintColor: page.theme.glassChrome
             }
             RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
                 spacing: 6
                 Tool {
                     objectName: "mixdownPlayPause"
@@ -856,12 +881,12 @@ Rectangle {
                 }
                 Button {
                     text: page.t("仍按当前试听导出")
-                    onClicked: { page.keepAudition = true; guardDialog.close(); exportSettings.open() }
+                    onClicked: { page.keepAudition = true; guardDialog.openAfterClosed(() => exportSettings.open()) }
                 }
                 Button {
                     primary: true
                     text: page.t("恢复完整效果并导出")
-                    onClicked: { page.keepAudition = false; guardDialog.close(); exportSettings.open() }
+                    onClicked: { page.keepAudition = false; guardDialog.openAfterClosed(() => exportSettings.open()) }
                 }
             }
         }
@@ -878,10 +903,10 @@ Rectangle {
             currentIndex: page.bits === 24 ? 0 : 1
             onActivated: index => page.bits = index === 0 ? 24 : 16
         }
-        onAccepted: {
+        onAccepted: exportSettings.openAfterClosed(() => {
             outputPicker.selectedFile = page.controller.suggestedStudioOutput()
             outputPicker.open()
-        }
+        })
     }
     UiDialog {
         id: resetTrack
@@ -901,25 +926,27 @@ Rectangle {
         contentItem: UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("预设名称") }
         onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
     }
-    FileDialog {
+    VwaFileDialog {
         id: presetImport
         title: page.t("导入混音预设")
         nameFilters: [page.t("混音预设") + " (*.vwapreset *.json)"]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.importPresets(f)) }
+        onChosen: f => page.controller.importPresets(f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: sourcePicker
         title: page.t("选择音频")
         nameFilters: page.pickerTrack === "instrumental"
             ? [page.t("音频") + " (*.wav *.mp3 *.m4a *.flac *.aiff *.ogg)"] : ["WAV (*.wav)"]
-        onAccepted: { const t = page.pickerTrack, f = selectedFile; Qt.callLater(() => page.controller.chooseSource(t, f)) }
+        captureContext: () => page.pickerTrack
+        onChosen: f => page.controller.chooseSource(chosenContext, f)
     }
-    FileDialog {
+    VwaFileDialog {
         id: outputPicker
         title: page.t("导出混音 WAV")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "wav"
         nameFilters: ["WAV (*.wav)"]
-        onAccepted: { const f = selectedFile, b = page.bits, k = page.keepAudition; Qt.callLater(() => page.controller.exportStudioMix(f, b, k)) }
+        captureContext: () => ({bits: page.bits, keepAudition: page.keepAudition})
+        onChosen: f => page.controller.exportStudioMix(f, chosenContext.bits, chosenContext.keepAudition)
     }
 }

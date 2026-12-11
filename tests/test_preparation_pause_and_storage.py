@@ -229,10 +229,16 @@ class CustomJobStorageTests(unittest.TestCase):
 
         stack = []
         for mod in (vwa_paths, vwa_config, common, pipeline, task_store):
-            if hasattr(mod, "ROOT"):
-                p = mock.patch.object(mod, "ROOT", fake_root)
-                p.start()
-                stack.append(p)
+            for attr, value in (
+                ("ROOT", fake_root),
+                ("DATA_ROOT", fake_root),
+                ("COMPONENTS_ROOT", fake_root),
+                ("DEFAULT_JOBS_ROOT", fake_root / "jobs"),
+            ):
+                if hasattr(mod, attr):
+                    p = mock.patch.object(mod, attr, value)
+                    p.start()
+                    stack.append(p)
         return stack
 
     def test_custom_output_dir_registration_and_validation(self):

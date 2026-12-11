@@ -1,2 +1,13 @@
 module VwaControls
 ToolTip 2.15 ToolTip.qml
+Menu 2.15 Menu.qml
+MenuItem 2.15 MenuItem.qml
+MenuSeparator 2.15 MenuSeparator.qml
+Button 2.15 Button.qml
+CheckBox 2.15 CheckBox.qml
+ComboBox 2.15 ComboBox.qml
+Dialog 2.15 Dialog.qml
+ScrollBar 2.15 ScrollBar.qml
+ProgressBar 2.15 ProgressBar.qml
+TextField 2.15 TextField.qml
+Slider 2.15 Slider.qml

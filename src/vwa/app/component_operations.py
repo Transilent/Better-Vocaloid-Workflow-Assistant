@@ -17,14 +17,19 @@ from stat import S_ISDIR, S_ISREG
 
 from vwa import APP_ROOT as ROOT
 from vwa.app.vwa_io import file_hash
-from vwa.app.vwa_paths import dependency_manifest
+from vwa.app.vwa_paths import (
+    dependency_manifest, effective_components_root, effective_data_root,
+    is_link_reparse, native_path, relative_file_stat, resolved_root,
+)
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
+from vwa.preparation import dereverb_analysis
 from vwa.preparation import download_sources
 from vwa.analysis import expression_component
 from vwa.app import feature_components
 from vwa.app import gpu_backend
 from vwa.app import optional_components
+from vwa.preparation import ort_webgpu_runtime
 from vwa.preparation import roformer_onnx_component
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE, ROMAJI_MODEL, TIFA_MODEL,
@@ -37,10 +42,12 @@ _CATEGORIES = {
 }
 _COMPONENTS = {
     'builtin': ('separation', 'Karaoke 2', '快速拆分主唱与和声'),
-    'roformer': ('separation', 'BS-RoFormer', '高精度人声分离，支持 CUDA 和 CPU'),
-    'chinese': ('lyrics', QWEN_TITLE, '识别中英文歌词'),
+    'roformer': ('separation', 'BS-RoFormer（旧版 PyTorch）', '旧版 PyTorch 5.8 GB，已建议改用 Mel-Band RoFormer 三轨 ONNX'),
+    'chinese': ('lyrics', QWEN_TITLE, '识别中文、英文与粤语歌词（含原生加速引擎）'),
     'expression': ('analysis', '参考演唱音色', '提取张力、气声和发声强弱'),
-    'roformer_onnx': ('separation', 'BS-RoFormer ONNX', '在 AMD 显卡上加速人声分离'),
+    'roformer_onnx': ('separation', 'BS-RoFormer ONNX', '在 AMD / 核显上通过 WebGPU 加速人声与和声分离'),
+    'duality_kara2': ('separation', 'Mel-Band RoFormer 三轨', '推荐：230 MB FP16 一步三轨人声分离，支持 WebGPU / CPU'),
+    'dereverb_foxjoy': ('analysis', '去混响分析（FoxJoy）', '64 MB ONNX：仅在扒谱与音高提取前自动去混响，不改变导出干声'),
     'uvr_inst': ('separation', 'UVR-MDX-NET Inst HQ 3', '把歌曲拆成人声和伴奏'),
     'romaji_asr': ('lyrics', 'RomajiASR', '按音拍识别日语歌词'),
     'kashi_g2p': ('lyrics', 'kashi-g2p-onnx', '判断日语汉字在歌词里的读音'),
@@ -235,31 +242,36 @@ def _builtin_row(check=None):
 
 
 def _manifest_items(selectors, check=None):
-    for item in dependency_manifest().get('entries', ()):
-        if check is not None and check():
-            raise InterruptedError('已取消组件检查。')
-        name = item['file']
-        if name in selectors or any(key.endswith('/') and name.startswith(key) for key in selectors):
-            yield item
+    by_path, _, _ = dependency_profiles.manifest_index(dependency_manifest)
+    seen = set()
+    for key in selectors:
+        for item in by_path.get(key, ()):
+            if check is not None and check():
+                raise InterruptedError('已取消组件检查。')
+            if item['file'] not in seen:
+                seen.add(item['file'])
+                yield item
 
 
 def _local_path(relative):
-    path = ROOT / relative
-    if not path.resolve().is_relative_to(ROOT.resolve()):
-        raise ValueError('组件路径超出安装目录。')
-    return path
+    path = Path(relative)
+    comp_root = effective_components_root(ROOT)
+    if path.is_absolute():
+        if path.is_relative_to(comp_root):
+            path = path.relative_to(comp_root)
+        elif path.is_relative_to(ROOT):
+            path = path.relative_to(ROOT)
+        else:
+            raise ValueError('组件路径超出安装目录。')
+    if comp_root != ROOT:
+        comp_path = relative_file_stat(resolved_root(comp_root), path, set())[0]
+        if comp_path.exists():
+            return comp_path
+    return relative_file_stat(resolved_root(ROOT), path, set())[0]
 
 
 def _path_fields(folder):
     return {'install_path': str(folder), 'can_open': folder.is_dir()}
-
-
-def _file_size(path):
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        return None
-    return stat.st_size if S_ISREG(stat.st_mode) else None
 
 
 def _core_report(component_id, check=None, progress=None):
@@ -275,14 +287,25 @@ def _core_report(component_id, check=None, progress=None):
     folder = _local_path(selectors[0]) if len(selectors) == 1 and selectors[0].endswith('/') else None
     missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
+    root, verified_dirs = resolved_root(ROOT), set()
+    eff_comp = effective_components_root(ROOT)
+    split_components = (eff_comp != ROOT)
+    comp_root, comp_verified = (resolved_root(eff_comp), set()) if split_components else (None, None)
     issues = []
     for index, item in enumerate(items, 1):
         if check is not None and check():
             raise InterruptedError('已取消组件检查。')
         name = item['file']
         try:
-            path = None if missing_folder else _local_path(name)
-            size = _file_size(path) if path is not None else None
+            path, info = None, None
+            if not missing_folder:
+                if comp_root is not None:
+                    c_path, c_info = relative_file_stat(comp_root, name, comp_verified)
+                    if c_info is not None:
+                        path, info = c_path, c_info
+                if info is None:
+                    path, info = relative_file_stat(root, name, verified_dirs)
+            size = info.st_size if info is not None and S_ISREG(info.st_mode) else None
             installed += size or 0
             if size is None:
                 reason = '文件缺失'
@@ -362,11 +385,12 @@ def _repair_core(component_id, source, progress, check):
     from vwa.app.process_control import job_lock
     from vwa.app.vwa_io import checked_tree
     from vwa.app.feature_components import _safe_target, resumable_cache_bytes
-    root = Path(ROOT).resolve()
-    folder = root / 'cache/feature-downloads' / ('core-' + component_id)
-    checked_tree(folder, root)
+    data_root = effective_data_root(ROOT).resolve()
+    comp_root = effective_components_root(ROOT).resolve()
+    folder = data_root / 'cache/feature-downloads' / ('core-' + component_id)
+    checked_tree(folder, data_root)
     folder.mkdir(parents=True, exist_ok=True)
-    checked_tree(folder, root)
+    checked_tree(folder, data_root)
     with job_lock(folder):
         report = _core_report(component_id, check, progress)
         if not report['errors']:
@@ -378,26 +402,28 @@ def _repair_core(component_id, source, progress, check):
             if not asset:
                 raise ValueError('缺失文件没有完整、已校验的魔搭副本；请用匹配的安装包修复。')
             archive_cache = folder.parent / 'core-archive' / asset['sha256']
-            checked_tree(archive_cache, root)
+            checked_tree(archive_cache, data_root)
             archive_cache.mkdir(parents=True, exist_ok=True)
             missing = {row['path'] for row in report['errors']}
             items = [item for item in report['items'] if item['file'] in missing]
             needed = sum(item['bytes'] for item in items) + 32 * 1024**2 + asset['bytes'] - resumable_cache_bytes(archive_cache, asset)
-            if shutil.disk_usage(root).free < needed:
+            comp_root.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(comp_root).free < needed:
                 raise OSError('空间不足，已下载的文件会保留。')
             with job_lock(archive_cache):
                 archive = optional_components.download(asset, archive_cache, progress, check, source=source)
             with zipfile.ZipFile(archive) as zf:
                 for index, item in enumerate(items, 1):
-                    target = _safe_target(root, item)
+                    target = _safe_target(comp_root, item)
                     member = zf.getinfo('VWA/' + item['file'])
                     if member.file_size != item['bytes']:
                         raise ValueError('Core 包内的文件不符合本机清单。')
                     cache = folder / item['sha256']
-                    checked_tree(cache, root)
+                    checked_tree(cache, data_root)
                     cache.mkdir(exist_ok=True)
+                    from vwa.app.vwa_paths import is_link_reparse
                     got = cache / f'verified-content-{index}'
-                    if got.is_symlink() or (got.exists() and getattr(got.lstat(), 'st_file_attributes', 0) & 1024):
+                    if got.exists() and is_link_reparse(got.lstat(), got):
                         raise ValueError('修复缓存不能是链接。')
                     digest = hashlib.sha256()
                     with zf.open(member) as inp, got.open('wb') as out:
@@ -415,11 +441,12 @@ def _repair_core(component_id, source, progress, check):
             total = sum(item['bytes'] for item in items)
             caches = [folder / f"{item['sha256']}-{index}" for index, item in enumerate(items)]
             needed = sum(item['bytes'] - resumable_cache_bytes(cache, item) for item, cache in zip(items, caches))
-            if shutil.disk_usage(root).free < needed + 32 * 1024**2:
+            comp_root.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(comp_root).free < needed + 32 * 1024**2:
                 raise OSError('空间不足，已下载的文件会保留。')
             for item, cache in zip(items, caches):
-                target = _safe_target(root, item)
-                checked_tree(cache, root)
+                target = _safe_target(comp_root, item)
+                checked_tree(cache, data_root)
                 got = optional_components.download(
                     item, cache, lambda n, t, message: progress(done + n, total, message),
                     check, source=source,
@@ -429,10 +456,16 @@ def _repair_core(component_id, source, progress, check):
         if check is not None and check():
             raise InterruptedError('修复已取消；已下载文件仍可使用。')
         for item, got, target in staged:
-            target = _safe_target(root, item)
+            target = _safe_target(comp_root, item)
             target.parent.mkdir(parents=True, exist_ok=True)
-            _safe_target(root, item)
-            got.replace(target)
+            _safe_target(comp_root, item)
+            try:
+                got.replace(target)
+            except OSError:
+                tmp_target = target.with_name(target.name + '.staging')
+                shutil.copy2(got, tmp_target)
+                tmp_target.replace(target)
+                got.unlink(missing_ok=True)
         return {'ready': True, 'component': component_id}
 
 
@@ -475,25 +508,35 @@ def _core_row(component_id, check=None, *, include_download=True):
 
 def _directory_bytes(folder, check):
     total = 0
-    for directory, dirs, files in os.walk(folder, followlinks=False):
-        if check is not None and check():
-            raise InterruptedError('已取消组件检查。')
-        base = Path(directory)
-        dirs[:] = [name for name in dirs if not (base / name).is_symlink() and not (base / name).is_junction()]
-        for name in files:
-            path = base / name
-            if not path.is_symlink():
-                total += _file_size(path) or 0
+    pending = [native_path(folder)]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if check is not None and check():
+                    raise InterruptedError('已取消组件检查。')
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_link_reparse(info, entry.path):
+                    continue
+                if S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif S_ISREG(info.st_mode):
+                    total += info.st_size
     return total
 
 
-def _optional_storage(row, root, check):
+def _optional_storage(row, root, check, *, include_disk_usage):
     component_id = row['id']
     if component_id == 'chinese':
         items = list(_manifest_items((_QWEN_DIR,), check))
         folder = _local_path(_QWEN_DIR)
-        size = sum(_file_size(_local_path(item['file'])) or 0 for item in items)
-        removable = any(_local_path(item['file']).is_file() for item in items)
+        base, verified = resolved_root(ROOT), set()
+        stats = [relative_file_stat(base, item['file'], verified)[1] for item in items]
+        files = [info for info in stats if info is not None and S_ISREG(info.st_mode)]
+        size = sum(info.st_size for info in files)
+        removable = bool(files)
         names = [folder.name, *(Path(item['file']).name for item in items)]
     else:
         names = [component_id, row['search_files']]
@@ -508,8 +551,10 @@ def _optional_storage(row, root, check):
         else:
             folder, versions = root / 'current', ('current',)
         removable = folder.is_dir() and not folder.is_symlink() and not folder.is_junction()
-        size = sum(_directory_bytes(path, check) for name in versions if (path := root / name).is_dir()
-                   and not path.is_symlink() and not path.is_junction())
+        size = row['installed_bytes']
+        if include_disk_usage:
+            size = sum(_directory_bytes(path, check) for name in versions if (path := root / name).is_dir()
+                       and not path.is_symlink() and not path.is_junction())
     return {**_path_fields(folder), 'can_remove': removable and component_id not in CORE_COMPONENT_IDS, 'disk_bytes': size, 'search_files': ' '.join(names)}
 
 
@@ -535,6 +580,11 @@ def _roformer_row(runtime):
     try:
         state = optional_components.status()
         spec = optional_components.manifest()
+        if runtime == 'auto':
+            installed = state.get('installed_runtimes')
+            if installed is None:
+                installed = [state.get('runtime')] if state.get('ready') else []
+            runtime = 'cuda' if 'cuda' in installed else 'cpu'
         items = _roformer_manifest_items(spec, runtime)
         download = sum(item['bytes'] for item in items)
         install_sizes = spec.get('install_bytes')
@@ -546,7 +596,7 @@ def _roformer_row(runtime):
 
     ready = bool(state.get('ready'))
     installed_runtimes = state.get('installed_runtimes')
-    if isinstance(installed_runtimes, list):
+    if isinstance(installed_runtimes, (list, tuple)):
         installed_runtimes = [rt for rt in ('cuda', 'cpu') if rt in installed_runtimes]
     else:
         rt_single = state.get('runtime') if state.get('runtime') in ('cpu', 'cuda') else None
@@ -569,10 +619,11 @@ def _roformer_row(runtime):
               'installed_runtimes': installed_runtimes,
               'runtimes': runtime_states,
               'target_runtime': runtime,
+              'deprecated': True,
               'cache_bytes': cached,
               'installed_estimate': bool(target_ready),
               'scope': '安装收据、文件路径与大小；完整校验另行执行',
-              'source': '当前固定组件清单'}
+              'source': '当前固定组件清单（旧版 PyTorch）'}
     if target_ready:
         installed = expanded
         if verification.get('content_verified') or verification.get('sha256_checked'):
@@ -739,10 +790,11 @@ def _roformer_onnx_row(precision=None):
     model = 'roformer_onnx'
     try:
         recommendation = gpu_backend.recommend_roformer_onnx()
+        recommended = recommendation['recommended_precision']
+        state = roformer_onnx_component.status(recommended_precision=recommended)
         target_prec = roformer_onnx_component.normalize_precision(
-            precision or recommendation['recommended_precision']
+            (state.get('precision') or recommended) if precision in (None, 'auto') else precision
         )
-        state = roformer_onnx_component.status()
         spec = roformer_onnx_component.manifest()
         items = roformer_onnx_component.manifest_items(spec, target_prec)
         download = sum(item['bytes'] for item in items)
@@ -835,6 +887,134 @@ def _roformer_onnx_row(precision=None):
     )
 
 
+def _duality_kara2_row():
+    model = 'duality'
+    try:
+        state = roformer_onnx_component.duality_status()
+        spec = roformer_onnx_component.duality_spec()
+        items = list(spec.get('files') or spec.get('weights') or ())
+        rt_state = ort_webgpu_runtime.status()
+        if not rt_state.get('ready'):
+            rt_spec = ort_webgpu_runtime.wheel_spec()
+            if rt_spec:
+                items.append(rt_spec)
+        download = sum(_nonnegative_int(item.get('bytes')) for item in items)
+        expanded = _nonnegative_int(spec.get('install_bytes')) or download
+        required = download + expanded + 256 * 1024**2
+    except Exception as exc:
+        return _error_row('duality_kara2', exc, model=model)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    for item in items:
+        name = item.get('name')
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            continue
+        try:
+            cached += feature_components.resumable_cache_bytes(
+                roformer_onnx_component.DUALITY_COMPONENT / 'downloads', item,
+            )
+        except OSError:
+            cached = None
+            break
+    health = {
+        'recommended': True,
+        'runtime_ready': bool(state.get('runtime_ready')),
+        'weights_ready': bool(state.get('weights_ready')),
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': 'Duality+KARA2 FP16 ONNX 权重与共享 onnxruntime-webgpu 1.27.0 校验',
+        'source': 'Apache-2.0（致谢 Mel-Band RoFormer / Duality+KARA2）',
+    }
+    if ready:
+        return _row(
+            'duality_kara2', 'ready',
+            detail='一步三轨（主唱 / 和声 / 伴奏）与共享 WebGPU 运行库已就绪，支持全品牌显卡与 CPU。',
+            download=download, installed=expanded, required=required,
+            can_install=True, can_verify=True, can_use=True, model=model,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        roformer_onnx_component.DUALITY_COMPONENT,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if state.get('weights_ready') and not state.get('runtime_ready'):
+        status = 'partial'
+        detail = '模型权重已就绪，但共享 WebGPU 运行库缺失；点击安装将补全运行库。'
+        can_verify = True
+    elif status == 'damaged':
+        detail = 'Mel-Band RoFormer 三轨目录存在但校验未通过；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的 Mel-Band RoFormer 三轨下载或暂存；可继续断点续传。'
+        can_verify = False
+    else:
+        detail = '230 MB FP16 一步输出主唱/和声/伴奏三轨，与 BS-RoFormer ONNX 共用一份 WebGPU 运行库。'
+        can_verify = False
+    return _row(
+        'duality_kara2', status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False, model=model,
+        health=health, download_items=items,
+    )
+
+
+def _dereverb_foxjoy_row():
+    try:
+        state = dereverb_analysis.status()
+        items = [dereverb_analysis.MODEL_SPEC, dereverb_analysis.META_SPEC]
+        download = sum(_nonnegative_int(item.get('bytes')) for item in items)
+        required = download + 128 * 1024**2
+    except Exception as exc:
+        return _error_row('dereverb_foxjoy', exc)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    for item in items:
+        try:
+            cached += feature_components.resumable_cache_bytes(
+                dereverb_analysis.COMPONENT / 'downloads', item,
+            )
+        except OSError:
+            cached = None
+            break
+    health = {
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': 'FoxJoy Reverb_HQ ONNX 权重与参数文件 SHA-256 校验（仅分析前去混响，不改动导出人声）',
+        'source': 'ModelScope 固定提交镜像（UVR MDX-Net FoxJoy）',
+    }
+    if ready:
+        return _row(
+            'dereverb_foxjoy', 'ready',
+            detail='已就绪：开启“扒谱前自动去混响”后，检测到高混响人声将自动生成分析专用干声。',
+            download=download, installed=download, required=required,
+            can_install=True, can_verify=True, can_use=True,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        dereverb_analysis.COMPONENT,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if status == 'damaged':
+        detail = '去混响分析模型目录存在但校验未通过；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的去混响模型下载；可继续断点续传。'
+        can_verify = False
+    else:
+        detail = '64 MB DirectML/CPU 去混响模型；未安装时准备工作流会自动跳过，不影响正常出谱。'
+        can_verify = False
+    return _row(
+        'dereverb_foxjoy', status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False,
+        health=health, download_items=items,
+    )
+
+
 def preparation_catalog(core_ids, *, alternate=None, check=None):
     """Read only readiness and the relevant optional component's install estimates."""
     rows = []
@@ -847,17 +1027,25 @@ def preparation_catalog(core_ids, *, alternate=None, check=None):
             rows.append(_chinese_row())
         elif key == 'expression':
             rows.append(_expression_row())
+        elif key == 'dereverb_foxjoy':
+            rows.append(_dereverb_foxjoy_row())
         else:
             rows.append(_core_row(key, check, include_download=False))
     if alternate is not None:
         key, device, precision, _ = alternate
-        rows.append(_roformer_onnx_row(precision) if key == 'roformer_onnx' else _roformer_row(device))
+        if key == 'duality_kara2':
+            rows.append(_duality_kara2_row())
+        elif key == 'roformer_onnx':
+            rows.append(_roformer_onnx_row(precision))
+        else:
+            rows.append(_roformer_row(device))
     return rows
 
 
-def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
-    """Return the stable component rows for the selected RoFormer runtime and ONNX precision."""
-    runtime = _runtime(runtime)
+def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usage=False) -> list[dict]:
+    """Return readiness rows, with optional on-disk totals for component management."""
+    if runtime != 'auto':
+        runtime = _runtime(runtime)
     rows = []
     readers = (
         lambda: _core_row('builtin', check),
@@ -865,6 +1053,8 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
         _chinese_row,
         _expression_row,
         lambda: _roformer_onnx_row(onnx_precision),
+        _duality_kara2_row,
+        _dereverb_foxjoy_row,
         *(lambda key=key: _core_row(key, check) for key in _CORE_FILES if key != 'builtin'),
     )
     for read in readers:
@@ -874,6 +1064,8 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
         root = {
             'roformer': optional_components.COMPONENT,
             'roformer_onnx': roformer_onnx_component.COMPONENT,
+            'duality_kara2': roformer_onnx_component.DUALITY_COMPONENT,
+            'dereverb_foxjoy': dereverb_analysis.COMPONENT,
             'chinese': feature_components.ROOT,
             'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
@@ -883,7 +1075,7 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
                 row['can_use'] = _builtin_row(check)['can_use']
         if root is not None:
             try:
-                row.update(_optional_storage(row, root, check))
+                row.update(_optional_storage(row, root, check, include_disk_usage=include_disk_usage))
             except InterruptedError:
                 raise
             except (OSError, ValueError):
@@ -897,31 +1089,120 @@ def catalog(runtime, *, check=None, onnx_precision=None) -> list[dict]:
     return [{key: row[key] for key in ROW_KEYS} for row in rows]
 
 
+def _build_strategy_registry():
+    from vwa.app.component_engine import ComponentStrategyRegistry
+
+    registry = ComponentStrategyRegistry()
+    registry.register(
+        'repair_archive',
+        install=lambda cid, *, source, callback, check, **_: _repair_core(cid, source, callback, check),
+        verify=lambda cid, *, callback, check, **_: (
+            lambda report: {
+                'component': cid,
+                'verified': not report['errors'],
+                'state': 'verified' if not report['errors'] else 'corrupt',
+                'errors': report['errors'],
+                'progress': report['progress'],
+            }
+        )(_core_report(cid, check, callback)),
+    )
+    registry.register(
+        'roformer',
+        install=lambda cid, *, runtime, callback, check, force, source, **_: optional_components.install(
+            _runtime(runtime), callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, runtime, progress, check, **_: (
+            optional_components.full_verify(progress=progress, check=check)
+            if runtime is None
+            else optional_components.full_verify(progress=progress, check=check, runtime=_runtime(runtime))
+        ),
+    )
+    registry.register(
+        'roformer_onnx',
+        install=lambda cid, *, precision, callback, check, force, source, **_: roformer_onnx_component.install(
+            roformer_onnx_component.normalize_precision(precision), callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, precision, progress, check, **_: (
+            roformer_onnx_component.full_verify(progress=progress, check=check)
+            if precision is None
+            else roformer_onnx_component.full_verify(
+                progress=progress, check=check, precision=roformer_onnx_component.normalize_precision(precision),
+            )
+        ),
+    )
+    registry.register(
+        'duality_kara2',
+        install=lambda cid, *, callback, check, force, source, **_: roformer_onnx_component.duality_install(
+            callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: roformer_onnx_component.duality_full_verify(
+            progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'dereverb_foxjoy',
+        install=lambda cid, *, callback, check, force, source, **_: dereverb_analysis.install(
+            callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: dereverb_analysis.full_verify(
+            progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'chinese',
+        install=lambda cid, *, callback, check, source, **_: feature_components.install(
+            'chinese', callback, check, source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: feature_components.verify(
+            'chinese', progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'expression',
+        install=lambda cid, *, callback, check, source, **_: expression_component.install(
+            callback, check, source=source,
+        ),
+        verify=lambda cid, *, callback, **_: _verify_expression(callback),
+    )
+    return registry
+
+
+def _verify_expression(callback):
+    result = expression_component.verify()
+    if isinstance(result, dict):
+        callback(1, 1, 'WORLD 组件校验结束')
+        return result
+    verified = bool(result)
+    bundled = verified and expression_component.status().get('source') == 'bundled'
+    callback(1, 1, 'WORLD 组件校验结束')
+    return {
+        'component': 'expression',
+        'level': 'runtime-import' if bundled else 'receipt-files',
+        'scope': 'WORLD 已由 Python 运行库提供。' if bundled else 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
+        'verified': verified,
+        'state': 'verified' if verified else 'corrupt',
+    }
+
+
 def install(component_id, *, runtime=None, precision=None, source='auto', progress=None,
             check=None, force=False):
-    """Dispatch installation to the existing service without reimplementing it."""
+    """Dispatch installation via the unified ComponentStrategyRegistry."""
+    from vwa.app.component_engine import strategy_for_component
+
     callback = _progress(progress)
-    if component_id == 'roformer':
-        runtime = _runtime(runtime)
-        return optional_components.install(
-            runtime, callback, check, force=bool(force), source=source,
-        )
-    if component_id == 'roformer_onnx':
-        prec = roformer_onnx_component.normalize_precision(precision)
-        return roformer_onnx_component.install(
-            prec, callback, check, force=bool(force), source=source,
-        )
-    if component_id == 'chinese':
-        return feature_components.install(
-            'chinese', callback, check, source=source,
-        )
-    if component_id == 'expression':
-        return expression_component.install(
-            callback, check, source=source,
-        )
-    if component_id in _CORE_FILES:
-        return _repair_core(component_id, source, callback, check)
-    raise ValueError('未知的组件标识。')
+    if component_id not in _COMPONENTS:
+        raise ValueError('未知的组件标识。')
+    strategy = 'repair_archive' if component_id in _CORE_FILES else strategy_for_component(component_id)
+    return _build_strategy_registry().install(
+        component_id,
+        strategy=strategy,
+        runtime=runtime,
+        precision=precision,
+        source=source,
+        force=force,
+        callback=callback,
+        check=check,
+    )
 
 
 def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
@@ -940,6 +1221,14 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         owner = roformer_onnx_component.COMPONENT
         target = roformer_onnx_component.precision_directory(precision, owner)
         lock = roformer_onnx_component._component_lock(owner, install=True)
+    elif component_id == 'duality_kara2':
+        owner = roformer_onnx_component.DUALITY_COMPONENT
+        target = owner / 'current'
+        lock = roformer_onnx_component._component_lock(owner, install=True)
+    elif component_id == 'dereverb_foxjoy':
+        owner = dereverb_analysis.COMPONENT
+        target = owner / 'current'
+        lock = dereverb_analysis._component_lock(owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
     checked_tree(owner, ROOT)
@@ -950,42 +1239,22 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
 
 
 def verify(component_id, *, runtime=None, precision=None, progress=None, check=None):
-    """Reuse the service-owned verification report or wrap its boolean result."""
+    """Dispatch verification via the unified ComponentStrategyRegistry."""
+    from vwa.app.component_engine import strategy_for_component
+
     callback = _progress(progress)
-    if component_id in _CORE_FILES:
-        report = _core_report(component_id, check, callback)
-        verified = not report['errors']
-        return {'component': component_id, 'verified': verified,
-                'state': 'verified' if verified else 'corrupt',
-                'errors': report['errors'], 'progress': report['progress']}
-    if component_id == 'roformer':
-        if runtime is None:
-            return optional_components.full_verify(progress=progress, check=check)
-        return optional_components.full_verify(progress=progress, check=check, runtime=_runtime(runtime))
-    if component_id == 'roformer_onnx':
-        if precision is None:
-            return roformer_onnx_component.full_verify(progress=progress, check=check)
-        return roformer_onnx_component.full_verify(
-            progress=progress, check=check, precision=roformer_onnx_component.normalize_precision(precision),
-        )
-    if component_id == 'chinese':
-        return feature_components.verify('chinese', progress=progress, check=check)
-    if component_id == 'expression':
-        result = expression_component.verify()
-        if isinstance(result, dict):
-            callback(1, 1, 'WORLD 组件校验结束')
-            return result
-        verified = bool(result)
-        bundled = verified and expression_component.status().get('source') == 'bundled'
-        callback(1, 1, 'WORLD 组件校验结束')
-        return {
-            'component': 'expression',
-            'level': 'runtime-import' if bundled else 'receipt-files',
-            'scope': 'WORLD 已由 Python 运行库提供。' if bundled else 'WORLD 安装收据及其中列出的全部文件 SHA-256；不加载扩展。',
-            'verified': verified,
-            'state': 'verified' if verified else 'corrupt',
-        }
-    raise ValueError('未知的组件标识。')
+    if component_id not in _COMPONENTS:
+        raise ValueError('未知的组件标识。')
+    strategy = 'repair_archive' if component_id in _CORE_FILES else strategy_for_component(component_id)
+    return _build_strategy_registry().verify(
+        component_id,
+        strategy=strategy,
+        runtime=runtime,
+        precision=precision,
+        progress=progress,
+        callback=callback,
+        check=check,
+    )
 
 
 def component_directory(component_id, rows):

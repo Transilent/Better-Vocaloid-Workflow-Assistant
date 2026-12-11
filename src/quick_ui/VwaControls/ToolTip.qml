@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Templates as T
+import VwaTheme
 
 T.ToolTip {
     id: tip
     objectName: "workspaceToolTip"
-    readonly property var tokens: visible && parent ? parent.Window.window?.tokens : null
+    readonly property var tokens: VwaTheme
+    font.family: VwaTheme.uiFont
+    font.pixelSize: VwaTheme.fontSm
     x: parent ? (parent.width - width) / 2 : 0
     y: -height - 5
     margins: 8
@@ -20,13 +23,12 @@ T.ToolTip {
         text: tip.text
         font: tip.font
         textFormat: Text.PlainText
-        color: tip.tokens?.text ?? tip.palette.toolTipText
+        color: VwaTheme.text
         wrapMode: Text.WrapAnywhere
     }
     background: Rectangle {
         radius: 6
-        color: tip.tokens ? (tip.tokens.dark ? tip.tokens.bgRaised : tip.tokens.bgSurface)
-                          : tip.palette.toolTipBase
-        border.color: color.hslLightness < 0.5 ? "#3a3f54" : "#d4d8e3"
+        color: VwaTheme.bgRaised
+        border.color: VwaTheme.line
     }
 }

@@ -284,6 +284,22 @@ class _EqBand:
 
 
 @dataclass(frozen=True)
+class _TrackFx:
+    compression: bool
+    threshold_db: float
+    ratio: float
+    attack_ms: float
+    release_ms: float
+    gate_db: float
+    room: str
+    reverb_wet: float
+    reverb_decay: float
+    reverb_delay_ms: float
+    reverb_low_cut_hz: float
+    reverb_high_cut_hz: float
+
+
+@dataclass(frozen=True)
 class _VocalTrack:
     path: Path | None
     gain_db: float
@@ -296,7 +312,7 @@ class _VocalTrack:
     bypass: bool = False
     eq_bands: tuple[_EqBand, ...] | None = None
     compression_strength: float | None = None
-    fx: tuple | None = None
+    fx: _TrackFx | None = None
 
 
 @dataclass(frozen=True)
@@ -487,7 +503,7 @@ def _normal_path(path: Path) -> str:
     return unicodedata.normalize("NFC", value)
 
 
-def _track_fx(value):
+def _track_fx(value) -> _TrackFx | None:
     if value is None:
         return None
     if not isinstance(value, Mapping):
@@ -495,19 +511,19 @@ def _track_fx(value):
     room = value.get('room', 'small')
     if room not in ('small', 'wide', 'plate'):
         raise ValueError('请选择可用的混响空间。')
-    return (
-        _boolean_value(value, 'compression', False),
-        _optional_number(value, 'threshold', -18., -60., 0.),
-        _optional_number(value, 'ratio', 2., 1., 12.),
-        _optional_number(value, 'attack', 20., 1., 100.),
-        _optional_number(value, 'release', 160., 30., 600.),
-        _optional_number(value, 'gate', -80., -80., -24.),
-        room,
-        _optional_number(value, 'wet', -1., -1., 1.),
-        _optional_number(value, 'decay', .58, 0., 1.),
-        _optional_number(value, 'predelay', 0., 0., 120.),
-        _optional_number(value, 'lowCut', 20., 20., 500.),
-        _optional_number(value, 'highCut', 20000., 1500., 20000.),
+    return _TrackFx(
+        compression=_boolean_value(value, 'compression', False),
+        threshold_db=_optional_number(value, 'threshold', -18., -60., 0.),
+        ratio=_optional_number(value, 'ratio', 2., 1., 12.),
+        attack_ms=_optional_number(value, 'attack', 20., 1., 100.),
+        release_ms=_optional_number(value, 'release', 160., 30., 600.),
+        gate_db=_optional_number(value, 'gate', -80., -80., -24.),
+        room=room,
+        reverb_wet=_optional_number(value, 'wet', -1., -1., 1.),
+        reverb_decay=_optional_number(value, 'decay', .58, 0., 1.),
+        reverb_delay_ms=_optional_number(value, 'predelay', 0., 0., 120.),
+        reverb_low_cut_hz=_optional_number(value, 'lowCut', 20., 20., 500.),
+        reverb_high_cut_hz=_optional_number(value, 'highCut', 20000., 1500., 20000.),
     )
 
 

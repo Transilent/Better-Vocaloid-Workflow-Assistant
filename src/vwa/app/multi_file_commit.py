@@ -135,26 +135,31 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
             if target not in moved_targets:
                 try:
                     target.unlink(missing_ok=True)
-                except BaseException as rollback:
+                except Exception as rollback:
                     rollback_errors.append({'target': str(target), 'error': str(rollback)})
         for target, backup in reversed(moved_originals):
             try:
-                if not backup.exists():
-                    raise FileNotFoundError(str(backup))
-                backup.replace(target)
-            except BaseException as rollback:
+                if backup.exists():
+                    backup.replace(target)
+                else:
+                    rollback_errors.append({'target': str(target), 'backup': str(backup),
+                                            'error': str(backup)})
+            except Exception as rollback:
                 rollback_errors.append({'target': str(target), 'backup': str(backup),
                                         'error': str(rollback)})
         if rollback_errors:
-            raise FileTransactionError(
+            rollback_error = FileTransactionError(
                 '多文件提交失败且自动回滚未完整完成。',
                 code=OUTPUT_COMMIT_ROLLBACK_FAILED,
                 details={'rollback_errors': rollback_errors,
                          'staging': [str(path) for path in staging if path.exists()],
                          'backups': [str(path) for path in backups if path.exists()],
                          'repair_hint': '保留 .previous 与 .pending 文件，核对后手动恢复；不要覆盖现有输出。'},
-                preserve_staging=True) from commit_error
-        for source in staging:
+                preserve_staging=True)
+            if isinstance(commit_error, Exception):
+                raise rollback_error from commit_error
+            commit_error.add_note(f'{rollback_error} {rollback_error.details}')
+        for source in (() if rollback_errors else staging):
             try:
                 source.unlink(missing_ok=True)
             except OSError:

@@ -55,19 +55,32 @@ namespace VwaOnlineInstaller
         public const string Repo = "Transilent/Better-Vocaloid-Workflow-Assistant";
         public const string ReleasesBase = "https://github.com/" + Repo + "/releases";
         public const string ApiLatest = "https://api.github.com/repos/" + Repo + "/releases/latest";
+        private const string ChannelsUrl = ReleasesBase + "/download/channels/channels.json";
+        private const string ModelScopeChannelsUrl =
+            "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json";
+        private static readonly Regex VersionRegex = new Regex(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$");
         public static readonly string UserAgent = "VWA-OnlineInstaller/" + MigrationRules.TargetVersion;
 
         private static readonly Regex Sha256Regex = new Regex("^[a-f0-9]{64}$", RegexOptions.Compiled);
 
         public static readonly Dictionary<string, string[]> MirrorPrefixes = new Dictionary<string, string[]>
         {
-            { "auto", new[] { "", "https://api.gitproxy.dev/", "https://gh-proxy.com/", "https://ghfast.top/" } },
-            { "mirror", new[] { "https://api.gitproxy.dev/", "https://gh-proxy.com/", "https://ghfast.top/", "" } },
+            { "auto", new[] { "", "https://api.gitproxy.dev/", "https://gh-proxy.com/" } },
+            { "mirror", new[] { "https://api.gitproxy.dev/", "https://gh-proxy.com/", "" } },
             { "direct", new[] { "" } },
-            { "gitproxy", new[] { "https://api.gitproxy.dev/", "https://gh-proxy.com/", "https://ghfast.top/", "" } },
-            { "gh-proxy", new[] { "https://gh-proxy.com/", "https://api.gitproxy.dev/", "https://ghfast.top/", "" } },
-            { "ghfast", new[] { "https://ghfast.top/", "https://api.gitproxy.dev/", "https://gh-proxy.com/", "" } }
+            { "gitproxy", new[] { "https://api.gitproxy.dev/", "https://gh-proxy.com/", "" } },
+            { "gh-proxy", new[] { "https://gh-proxy.com/", "https://api.gitproxy.dev/", "" } },
+            { "modelscope", new[] { "", "https://api.gitproxy.dev/", "https://gh-proxy.com/" } }
         };
+
+        internal static string NormalizeSource(string source)
+        {
+            string value = (source ?? "auto").Trim().ToLowerInvariant();
+            if (value == "ghfast" || value == "gh_fast" || value.StartsWith("ghfast.", StringComparison.Ordinal))
+                return "mirror";
+            if (value == "modelscope.cn" || value == "www.modelscope.cn") return "modelscope";
+            return MirrorPrefixes.ContainsKey(value) ? value : "auto";
+        }
 
         public static string AssetUrl(string version, string filename, string manifestBaseOverride)
         {
@@ -85,12 +98,11 @@ namespace VwaOnlineInstaller
                 list.Add(url);
                 return list;
             }
-            string[] prefixes;
-            if (!MirrorPrefixes.TryGetValue(source ?? "auto", out prefixes))
-                prefixes = MirrorPrefixes["auto"];
+            string[] prefixes = MirrorPrefixes[NormalizeSource(source)];
             foreach (string prefix in prefixes)
             {
-                string full = string.IsNullOrEmpty(prefix) ? url : (prefix + url);
+                string original = prefix == "https://api.gitproxy.dev/" ? url.Substring("https://".Length) : url;
+                string full = prefix + original;
                 if (!list.Contains(full)) list.Add(full);
             }
             return list;
@@ -98,10 +110,11 @@ namespace VwaOnlineInstaller
 
         public static List<string> CandidateUrls(AssetPart part, string source, bool isLocalOverride)
         {
+            source = NormalizeSource(source);
             var legacy = CandidateUrls(part.Url, source, isLocalOverride);
-            if (part.MirrorUrls.Count == 0 || source == "direct") return legacy;
+            if (isLocalOverride || part.MirrorUrls.Count == 0 || source == "direct") return legacy;
             var result = new List<string>();
-            if (source == null || source == "auto" || source == "mirror")
+            if (source == "auto" || source == "mirror" || source == "modelscope")
             {
                 foreach (string url in part.MirrorUrls)
                     if (MirrorTier(part.MirrorIds[url]) < 3) result.Add(url);
@@ -136,7 +149,7 @@ namespace VwaOnlineInstaller
             string host = uri.Host;
             var hostPattern = @"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$";
             if (!Regex.IsMatch(host, hostPattern) || host.StartsWith("localhost.", StringComparison.Ordinal)
-                || Regex.IsMatch(host, @"\.(localhost|local|internal|lan|home|corp|onion)$"))
+                || Regex.IsMatch(host, @"\.(localhost|local|internal|lan|home|corp|onion|test|invalid|example)$"))
                 throw new InvalidDataException("Invalid public HTTPS mirror host.");
             // Check the raw path before Uri normalizes dot segments.
             int authority = url.IndexOf("://", StringComparison.Ordinal) + 3;
@@ -146,7 +159,7 @@ namespace VwaOnlineInstaller
             if ((slash < 0 || slash + 1 == url.Length) && !isBase)
                 throw new InvalidDataException("Mirror URL must point to a file.");
             string path = slash < 0 ? "" : url.Substring(slash + 1);
-            if (isBase) path = path.TrimEnd('/');
+            if (isBase && path.EndsWith("/", StringComparison.Ordinal)) path = path.Substring(0, path.Length - 1);
             if (path.Length > 0)
             {
                 foreach (string piece in path.Split('/'))
@@ -158,6 +171,56 @@ namespace VwaOnlineInstaller
                 }
             }
             return isBase ? url.TrimEnd('/') : url;
+        }
+
+        private static void CheckRedirectPath(string path)
+        {
+            if (path.Contains("//")) throw new InvalidDataException("Invalid redirect path.");
+            if (path.StartsWith("/", StringComparison.Ordinal)) path = path.Substring(1);
+            if (path.EndsWith("/", StringComparison.Ordinal)) path = path.Substring(0, path.Length - 1);
+            if (path.Length == 0) return;
+            foreach (string piece in path.Split('/'))
+            {
+                string decoded = piece;
+                while (true)
+                {
+                    if (decoded.Length == 0 || decoded == "." || decoded == ".."
+                        || Regex.IsMatch(decoded, @"[/\\\x00-\x1f\x7f]"))
+                        throw new InvalidDataException("Invalid redirect path.");
+                    string expanded = Uri.UnescapeDataString(decoded);
+                    if (expanded == decoded) break;
+                    decoded = expanded;
+                }
+            }
+        }
+
+        private static void CheckRedirect(Uri location, Uri target, Uri origin)
+        {
+            string raw = location.OriginalString;
+            if (Regex.IsMatch(raw, @"[\\#\x00-\x20\x7f]"))
+                throw new InvalidDataException("Unsafe download redirect.");
+            string path = raw.Split('?')[0];
+            int authority = path.IndexOf("://", StringComparison.Ordinal);
+            if (authority >= 0 || path.StartsWith("//", StringComparison.Ordinal))
+            {
+                authority = authority < 0 ? 2 : authority + 3;
+                int slash = path.IndexOf('/', authority);
+                string host = path.Substring(authority, (slash < 0 ? path.Length : slash) - authority);
+                if (host.Contains("@")) throw new InvalidDataException("Unsafe download redirect authority.");
+                path = slash < 0 ? "" : path.Substring(slash);
+            }
+            CheckRedirectPath(path);
+            if (origin.IsLoopback && target.IsLoopback && target.Scheme == origin.Scheme &&
+                target.Authority == origin.Authority) return;
+
+            const string hostPattern = @"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$";
+            string targetHost = target.Host;
+            if (target.Scheme != Uri.UriSchemeHttps || target.Port != 443 || target.IsLoopback ||
+                !string.IsNullOrEmpty(target.UserInfo) || !string.IsNullOrEmpty(target.Fragment) ||
+                !Regex.IsMatch(targetHost, hostPattern) || targetHost.StartsWith("localhost.", StringComparison.Ordinal) ||
+                Regex.IsMatch(targetHost, @"\.(localhost|local|internal|lan|home|corp|onion|test|invalid|example)$"))
+                throw new InvalidDataException("Unsafe download redirect.");
+            CheckRedirectPath(target.AbsolutePath);
         }
 
         internal static async Task<HttpResponseMessage> SendPublicAsync(HttpClient client,
@@ -180,14 +243,7 @@ namespace VwaOnlineInstaller
                         Uri location = response.Headers.Location;
                         if (location == null) throw new InvalidDataException("Missing download redirect location.");
                         target = new Uri(target, location);
-                        if (!(origin.IsLoopback && target.IsLoopback && target.Scheme == origin.Scheme &&
-                              target.Authority == origin.Authority))
-                        {
-                            if (!string.IsNullOrEmpty(target.UserInfo) || !string.IsNullOrEmpty(target.Fragment))
-                                throw new InvalidDataException("Unsafe download redirect.");
-                            // Signed public CDN query parameters are not catalog URLs or diagnostics.
-                            PublicMirror(target.GetLeftPart(UriPartial.Path), false);
-                        }
+                        CheckRedirect(location, target, origin);
                     }
                 }
             }
@@ -218,10 +274,15 @@ namespace VwaOnlineInstaller
                     || !(priority is int) || (int)priority < 0 || (int)priority > 1000)
                     throw new InvalidDataException("Invalid mirror metadata.");
                 string url = PublicMirror(GetString(entry, field), basis);
-                string host = new Uri(url).Host;
-                if ((id == "modelscope" && host != "modelscope.cn" && !host.EndsWith(".modelscope.cn", StringComparison.Ordinal))
+                var parsedUrl = new Uri(url);
+                string host = parsedUrl.Host;
+                if (id == "ghfast" || id == "gh_fast") continue;
+                bool isModelScope = host == "modelscope.cn" || host.EndsWith(".modelscope.cn", StringComparison.Ordinal);
+                if ((id == "modelscope" && !isModelScope)
                     || (id == "github-release" && host != "github.com"))
                     throw new InvalidDataException("Mirror provider does not match its public host.");
+                if (isModelScope && !Regex.IsMatch(parsedUrl.AbsolutePath, @"/resolve/[0-9a-fA-F]{40}(/|$)"))
+                    continue;
                 if (basis) url = PublicMirror(url + "/" + Uri.EscapeDataString(part.Name), false);
                 routes.Add(Tuple.Create(MirrorTier(id), (int)priority, url, id));
             }
@@ -266,7 +327,6 @@ namespace VwaOnlineInstaller
             string lower = (url ?? "").ToLowerInvariant();
             if (lower.Contains("gitproxy")) return "GitProxy";
             if (lower.Contains("gh-proxy")) return "GH-Proxy";
-            if (lower.Contains("ghfast")) return "ghfast.top";
             if (lower.Contains("127.0.0.1") || lower.Contains("localhost")) return "Local";
             return "GitHub";
         }
@@ -287,7 +347,22 @@ namespace VwaOnlineInstaller
             bool local = !string.IsNullOrEmpty(manifestBaseOverride);
             string version = (pinnedVersion ?? "").Trim().TrimStart('v', 'V');
             Dictionary<string, object> releaseAssets = null;
+            Dictionary<string, object> channelEntry = null;
             string notes = "";
+            routeSource = NormalizeSource(routeSource);
+            if (!local)
+            {
+                if (string.IsNullOrEmpty(version) && Regex.IsMatch(MigrationRules.TargetVersion, @"-(alpha|beta|rc)(\.|$)"))
+                    version = MigrationRules.TargetVersion.TrimStart('v', 'V');
+                channelEntry = await DiscoverChannelAsync(client, version, routeSource, ct).ConfigureAwait(false);
+                if (channelEntry != null)
+                {
+                    if (string.IsNullOrEmpty(version)) version = GetString(channelEntry, "version").TrimStart('v', 'V');
+                    notes = GetString(channelEntry, "notes");
+                }
+            }
+            if (!string.IsNullOrEmpty(version) && !VersionRegex.IsMatch(version))
+                throw new InvalidDataException("Invalid release version.");
 
             string invUrl = local
                 ? (manifestBaseOverride.TrimEnd('/') + "/release-assets.json")
@@ -297,15 +372,18 @@ namespace VwaOnlineInstaller
 
             try
             {
-                releaseAssets = await FetchJsonAsync(client, invUrl, routeSource, local, ct).ConfigureAwait(false);
+                var routes = MakePart("release-assets.json", 0, "", version, manifestBaseOverride, null, null, channelEntry);
+                releaseAssets = await FetchJsonAsync(client, invUrl, routeSource, local, ct, routes).ConfigureAwait(false);
                 if (releaseAssets != null)
                 {
                     if (string.IsNullOrEmpty(version)) version = GetString(releaseAssets, "version").TrimStart('v', 'V');
-                    notes = GetString(releaseAssets, "release_notes");
+                    string releaseNotes = GetString(releaseAssets, "release_notes");
+                    if (!string.IsNullOrEmpty(releaseNotes)) notes = releaseNotes;
                 }
             }
             catch (Exception)
             {
+                ct.ThrowIfCancellationRequested();
                 if (local && string.IsNullOrEmpty(version)) throw;
             }
 
@@ -317,12 +395,25 @@ namespace VwaOnlineInstaller
                 if (releaseAssets == null && !string.IsNullOrEmpty(version))
                 {
                     try { releaseAssets = await FetchJsonAsync(client, AssetUrl(version, "release-assets.json", null), routeSource, false, ct).ConfigureAwait(false); }
-                    catch (Exception) { }
+                    catch (Exception) { ct.ThrowIfCancellationRequested(); }
                 }
             }
 
-            if (string.IsNullOrEmpty(version))
+            if (!VersionRegex.IsMatch(version))
                 throw new InvalidOperationException("Unable to determine latest VWA release version.");
+
+            string declaredVersion = GetString(releaseAssets, "version").TrimStart('v', 'V');
+            if (declaredVersion.Length != 0 && declaredVersion != version)
+                throw new InvalidDataException("Release catalog version does not match the selected version.");
+            object channelBases;
+            if (channelEntry != null && channelEntry.TryGetValue("mirror_bases", out channelBases))
+            {
+                if (releaseAssets == null) releaseAssets = new Dictionary<string, object>();
+                object existingBases;
+                if (!releaseAssets.TryGetValue("mirror_bases", out existingBases) ||
+                    (existingBases is IList && ((IList)existingBases).Count == 0))
+                    releaseAssets["mirror_bases"] = channelBases;
+            }
 
             var info = new ReleaseInfo
             {
@@ -345,6 +436,39 @@ namespace VwaOnlineInstaller
             return info;
         }
 
+        private static async Task<Dictionary<string, object>> DiscoverChannelAsync(
+            HttpClient client, string version, string source, CancellationToken ct)
+        {
+            string[] urls = source == "direct" ? new[] { ChannelsUrl }
+                : source == "modelscope" || source == "auto" || source == "mirror"
+                    ? new[] { ModelScopeChannelsUrl, ChannelsUrl } : new[] { ChannelsUrl, ModelScopeChannelsUrl };
+            foreach (string url in urls)
+            {
+                try
+                {
+                    var doc = await FetchJsonAsync(client, url, source, false, ct).ConfigureAwait(false);
+                    object raw;
+                    if (GetLong(doc, "schema") != 1 || !doc.TryGetValue("channels", out raw)) continue;
+                    var channels = raw as Dictionary<string, object>;
+                    if (channels == null) continue;
+                    foreach (string key in new[] { "stable", "beta" })
+                    {
+                        if (!channels.TryGetValue(key, out raw)) continue;
+                        var row = raw as Dictionary<string, object>;
+                        string candidate = GetString(row, "version").TrimStart('v', 'V');
+                        if (!VersionRegex.IsMatch(candidate) || (key == "stable" && candidate.Contains("-"))) continue;
+                        if (version.Length == 0 ? key == "stable" : candidate == version)
+                        {
+                            MakePart("release-assets.json", 0, "", candidate, null, null, null, row);
+                            return row;
+                        }
+                    }
+                }
+                catch (Exception) { ct.ThrowIfCancellationRequested(); }
+            }
+            return null;
+        }
+
         private static async Task<PortableVariantPlan> TryFetchVariantAsync(
             HttpClient client, string version, string variant, string routeSource,
             string manifestBaseOverride, Dictionary<string, object> releaseAssets, CancellationToken ct)
@@ -357,10 +481,13 @@ namespace VwaOnlineInstaller
                 try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets); }
                 catch (InvalidDataException) { }
             }
+            if (releaseAssets != null && (releaseAssets.ContainsKey("portable_variants") || releaseAssets.ContainsKey("variants")))
+                return null;
             try
             {
+                var routes = MakePart(metaName, 0, "", version, manifestBaseOverride, null, null, releaseAssets);
                 meta = await FetchJsonAsync(client, AssetUrl(version, metaName, manifestBaseOverride),
-                    routeSource, local, ct).ConfigureAwait(false);
+                    routeSource, local, ct, routes).ConfigureAwait(false);
                 return meta == null ? null : ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets);
             }
             catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); return null; }
@@ -377,6 +504,7 @@ namespace VwaOnlineInstaller
                 object picked;
                 if (((Dictionary<string, object>)rawVariants).TryGetValue(variant, out picked) && picked is Dictionary<string, object>)
                     return (Dictionary<string, object>)picked;
+                return null;
             }
             if (variant == "full" && inv.ContainsKey("archive"))
                 return inv;
@@ -448,11 +576,13 @@ namespace VwaOnlineInstaller
         }
 
         private static async Task<Dictionary<string, object>> FetchJsonAsync(
-            HttpClient client, string url, string routeSource, bool isLocalOverride, CancellationToken ct)
+            HttpClient client, string url, string routeSource, bool isLocalOverride, CancellationToken ct, AssetPart asset = null)
         {
             Exception lastErr = null;
             var serializer = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-            foreach (string target in CandidateUrls(url, routeSource, isLocalOverride))
+            var routes = asset == null ? CandidateUrls(url, routeSource, isLocalOverride)
+                : CandidateUrls(asset, routeSource, isLocalOverride);
+            foreach (string target in routes)
             {
                 ct.ThrowIfCancellationRequested();
                 try

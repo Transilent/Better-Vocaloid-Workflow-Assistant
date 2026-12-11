@@ -2,19 +2,20 @@
 from os.path import normcase, normpath
 from pathlib import Path
 import stat
+from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
-from vwa.app.common import ROOT, extract_bv
+from vwa.app.common import DATA_ROOT, ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
-from vwa.state.project_state import read_project, resolve_paths, update_project
+from vwa.state.project_state import read_project, resolve_paths, song_writes, update_project
 from vwa.state.ui_state import VIDEO_EXTS
-from vwa.ui.quick_work import WorkerLane
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
 VIDEO_EXTENSIONS = VIDEO_EXTS
@@ -284,9 +285,10 @@ class QuickDelivery(QObject):
         if self.worker.kind:
             self.worker.cancel()
 
-    def close(self):
+    def close(self, timeout=SHUTDOWN_TIMEOUT):
+        deadline = monotonic() + max(0.0, float(timeout))
         self.flush()
-        self._probe_worker.close()
+        self._probe_worker.close(timeout=max(0.0, deadline - monotonic()))
 
     def _set_info(self, path, info):
         if path == self.draft.get('video_path'):
@@ -349,7 +351,7 @@ class QuickDelivery(QObject):
             return
         from vwa.delivery.cover_art import cached_cover, original_cover
         job, saved = self.job, self.draft.get('reference_info', {})
-        folder = (Path(job) / 'delivery' if job else ROOT / 'cache' / 'delivery') / 'original-covers' / bv
+        folder = (Path(job) / 'delivery' if job else DATA_ROOT / 'cache' / 'delivery') / 'original-covers' / bv
         def work(stop, _send):
             info = publication.get_bilibili_reference(bv, job, saved)
             found = cached_cover(info, folder)
@@ -422,8 +424,7 @@ class QuickDelivery(QObject):
                     finish, '无法生成试看片段，请检查视频、混音和偏移量。')
 
     def _preview_directory(self):
-        from vwa.app.common import ROOT
-        folder = Path(self.job or ROOT) / 'cache' / 'delivery-preview'
+        folder = Path(self.job or DATA_ROOT) / 'cache' / 'delivery-preview'
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
@@ -464,7 +465,8 @@ class QuickDelivery(QObject):
             with resilient_tempdir(prefix='delivery-mux-') as job:
                 if stop.is_set():
                     raise InterruptedError
-                video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
+                with song_writes.writing(output):
+                    video_mixdown.render(job, video, audio, output, offset=offset, progress=progress)
             return _export_provenance(str(output.resolve()), video, audio, round(offset * 1000), inputs)
         def finish(receipt):
             self._change(last_mp4_path=receipt['output_path'], export_provenance=receipt)
@@ -493,7 +495,8 @@ class QuickDelivery(QObject):
             try:
                 if not QImage(str(image)).save(str(pending)):
                     raise ValueError('无法保存封面。')
-                pending.replace(output)
+                with song_writes.writing(output):
+                    pending.replace(output)
             finally:
                 pending.unlink(missing_ok=True)
                 image.unlink(missing_ok=True)

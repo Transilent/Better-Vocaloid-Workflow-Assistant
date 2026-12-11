@@ -90,6 +90,7 @@ ROUTE_HARNESS = r'''
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Threading;
@@ -98,6 +99,42 @@ using System.Web.Script.Serialization;
 
 public static class RouteHarness
 {
+    sealed class DiscoveryFixture : HttpMessageHandler
+    {
+        internal readonly List<string> Requests = new List<string>();
+        internal const string Mirror = "https://www.modelscope.cn/datasets/example/releases/resolve/";
+        internal static readonly string Pinned = Mirror + new string('a', 40) + "/beta/";
+        internal const string Cdn = "https://public_cdn.oss.aliyuncs.com/path/a%2525b/?signature=fixture";
+        internal string Redirect = Cdn;
+        internal string BetaVersion = "4.0.0-beta.4";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            string url = request.RequestUri.AbsoluteUri;
+            Requests.Add(url);
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (url.EndsWith("/resolve/master/channels/channels.json"))
+            {
+                response.Content = new StringContent("{\"schema\":1,\"channels\":{\"stable\":{\"version\":\"9.0.0\"}," +
+                    "\"beta\":{\"version\":\"" + BetaVersion + "\",\"mirror_bases\":[{\"id\":\"modelscope\",\"base_url\":\"" +
+                    Pinned + "\"}]}}}");
+            }
+            else if (url == Pinned + "release-assets.json")
+            {
+                response.StatusCode = HttpStatusCode.Redirect;
+                response.Headers.TryAddWithoutValidation("Location", Redirect);
+            }
+            else if (url == Cdn)
+            {
+                response.Content = new StringContent("{\"version\":\"" + BetaVersion + "\",\"portable_variants\":{\"core\":{" +
+                    "\"archive\":{\"name\":\"VWA-Windows-x64-Core.zip\",\"bytes\":1,\"sha256\":\"" +
+                    new string('f', 64) + "\"}}}}");
+            }
+            else response.StatusCode = HttpStatusCode.NotFound;
+            return Task.FromResult(response);
+        }
+    }
+
     static MethodInfo Method(Type type, string name)
     {
         return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
@@ -112,6 +149,48 @@ public static class RouteHarness
         var json = new JavaScriptSerializer();
         try
         {
+            if (args[1] == "discover")
+            {
+                var rulesType = asm.GetType("VwaMigration.MigrationRules");
+                var targetField = rulesType.GetField("TargetVersion", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                string targetVer = targetField == null ? "4.0.0-beta.4" : (string)targetField.GetValue(null);
+                string expectedBeta = targetVer.Contains("-") ? targetVer : "4.0.0-beta.4";
+                var handler = new DiscoveryFixture { BetaVersion = expectedBeta };
+                using (var client = new HttpClient(handler))
+                {
+                    var task = (Task)Method(catalog, "FetchReleaseAsync").Invoke(null,
+                        new object[] { client, targetVer.Contains("-") ? "" : expectedBeta, "modelscope", null, CancellationToken.None });
+                    task.GetAwaiter().GetResult();
+                    object result = task.GetType().GetProperty("Result").GetValue(task);
+                    object plan = result.GetType().GetField("CorePlan").GetValue(result);
+                    object part = ((System.Collections.IList)plan.GetType().GetField("Parts").GetValue(plan))[0];
+                    var method = catalog.GetMethod("CandidateUrls", new[] { partType, typeof(string), typeof(bool) });
+                    Console.WriteLine(json.Serialize(new { requests = handler.Requests,
+                        urls = method.Invoke(null, new object[] { part, "modelscope", false }),
+                        version = result.GetType().GetField("Version").GetValue(result),
+                        expected_beta = expectedBeta }));
+                }
+                return 0;
+            }
+            if (args[1] == "redirect")
+            {
+                var handler = new DiscoveryFixture { Redirect = args[2] };
+                using (var client = new HttpClient(handler))
+                using (var request = new HttpRequestMessage(HttpMethod.Get, DiscoveryFixture.Pinned + "release-assets.json"))
+                {
+                    var task = (Task<HttpResponseMessage>)Method(catalog, "SendPublicAsync").Invoke(null,
+                        new object[] { client, request, HttpCompletionOption.ResponseHeadersRead, CancellationToken.None });
+                    using (task.GetAwaiter().GetResult()) { }
+                }
+                return 0;
+            }
+            if (args[1] == "config")
+            {
+                var integration = asm.GetType("VwaOnlineInstaller.WindowsIntegration");
+                Method(integration, "WriteInitialConfigIfNeeded").Invoke(null,
+                    new object[] { args[2], "ja", "modelscope", "custom", "http://proxy.example.org:8080" });
+                return 0;
+            }
             if (args[1] == "catalog")
             {
                 var meta = json.DeserializeObject(File.ReadAllText(args[2]));
@@ -141,7 +220,7 @@ public static class RouteHarness
             var seen = new List<string>();
             var demoted = new HashSet<string>();
             using (var client = (HttpClient)Method(engine, "CreateHttpClient").Invoke(null, new object[] { "direct", "" }))
-            using (var cancel = new CancellationTokenSource(8000))
+            using (var cancel = new CancellationTokenSource(args[1] == "stall" ? 40000 : 8000))
             {
                 var transfer = (Task)Method(engine, "DownloadOnePartAsync").Invoke(null, new object[]
                 {
@@ -471,11 +550,55 @@ class OnlineInstallerTests(unittest.TestCase):
                 srv.server_close()
 
 
-    def run_harness(self, *args):
+    def run_harness(self, *args, timeout=15):
         if self.route_harness is None:
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
         return subprocess.run([str(self.route_harness), str(self.exe_path), *map(str, args)],
-                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+
+    def test_discovery_prefers_pinned_beta_and_skips_missing_variants(self):
+        result = self.run_harness('discover')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome['version'], outcome['expected_beta'])
+        discovery, manifest, cdn = outcome['requests']
+        self.assertIn('/resolve/master/channels/channels.json', discovery)
+        self.assertIn('/resolve/' + 'a' * 40 + '/beta/release-assets.json', manifest)
+        self.assertIn('public_cdn.oss.aliyuncs.com/path/a%2525b/', cdn)
+        self.assertEqual(outcome['urls'][0], manifest.replace('release-assets.json', 'VWA-Windows-x64-Core.zip'))
+
+    def test_config_smart_merge_and_redirect_validation(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            path = Path(directory) / 'config.json'
+            original = {'schema_version': 4, 'general': {'language': 'zh_CN', 'theme': 'dark'},
+                        'network_storage': {'preferred_mirror': 'direct', 'max_parallel_downloads': 7}}
+            path.write_text(json.dumps(original))
+            result = self.run_harness('config', directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = json.loads(path.read_text())
+            self.assertEqual(config['general'], {'language': 'ja', 'theme': 'dark'})
+            self.assertEqual(config['network_storage'], {'preferred_mirror': 'modelscope', 'proxy_mode': 'custom',
+                             'proxy_url': 'http://proxy.example.org:8080', 'max_parallel_downloads': 7})
+            self.assertEqual(json.loads(path.with_suffix('.json.setup.bak').read_text()), original)
+        for target in ('http://cdn.example.org/file', 'https://127.0.0.1/file', 'https://host.internal/file',
+                       'https://x@cdn.example.org/file', 'https://cdn.example.org/a#',
+                       'https://cdn.example.org/%252e%252e/file', '../file'):
+            with self.subTest(target=target):
+                result = self.run_harness('redirect', target)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('InvalidDataException', result.stderr)
+
+    def test_final_route_read_stall_has_a_deadline(self):
+        payload = b'x' * 1024
+        with serve(payload) as (port, _), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            target = Path(directory) / 'stall.bin'
+            start = time.monotonic()
+            result = self.run_harness('stall', target, len(payload), _sha256(payload),
+                                      f'http://127.0.0.1:{port}/stall', timeout=35)
+            self.assertLess(time.monotonic() - start, 34)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('TimeoutException', result.stderr)
+            self.assertFalse(target.exists())
 
     def test_05_manifest_mirrors_and_public_url_validation(self):
         manifest = {
@@ -485,7 +608,7 @@ class OnlineInstallerTests(unittest.TestCase):
             ]},
             'mirror_bases': [
                 {'id': 'r2', 'base_url': 'https://download.example.org/v1/', 'priority': 0},
-                {'id': 'modelscope', 'base_url': 'https://modelscope.cn/datasets/example/test/resolve/main', 'priority': 50},
+                {'id': 'modelscope', 'base_url': 'https://modelscope.cn/datasets/example/test/resolve/' + 'f'*40, 'priority': 50},
             ],
         }
         with tempfile.TemporaryDirectory(dir=APP/'work') as temporary:
@@ -497,7 +620,8 @@ class OnlineInstallerTests(unittest.TestCase):
             urls = json.loads(lines[0])
             self.assertEqual([url.split('/')[2] for url in urls[:3]],
                              ['modelscope.cn', 'download.example.org', 'github.com'])
-            self.assertIn('ghfast.top', urls[4])
+            self.assertFalse(any('ghfast.top' in url for url in urls))
+            self.assertTrue(any(url.startswith('https://api.gitproxy.dev/github.com/') for url in urls))
             self.assertEqual(lines[1], 'Cloudflare R2')
             for bad in ('http://download.example.org/a', 'https://127.0.0.1/a', 'https://host.internal/a',
                         'https://download.example.org/%252e%252e/a', 'https://download.example.org/a?x=1'):

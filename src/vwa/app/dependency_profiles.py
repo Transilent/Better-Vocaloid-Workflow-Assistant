@@ -1,7 +1,10 @@
 """Feature-scoped dependency checks and an install plan using original weights."""
+from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
+from stat import S_ISREG
 
-from vwa.app.common import ROOT, dependency_manifest
+from vwa.app.vwa_paths import ROOT, dependency_manifest, relative_file_stat, resolved_root
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
     ROMAJI_MODEL, TIFA_MODEL,
@@ -13,10 +16,17 @@ LABELS = {'core': '基础运行库', 'midi': 'MIDI 提取',
           'tifa': 'TiFA 歌词对齐', 'kashi-g2p': '日语读音', QWEN_FEATURE: QWEN_TITLE, 'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）',
           'projects': '工程转换'}
 
+_STARTUP_FILES = frozenset({
+    'dependencies/vocal2midi2/application/pipeline.py',
+    'dependencies/vocal2midi2/inference/pipeline/auto_lyric_hybrid.py',
+    'dependencies/export/libresvip/__init__.py',
+})
+_STARTUP_SEGMENTS = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
+
 
 def group(name):
     if name.startswith('dependencies/export/'): return 'projects'
-    if f'/{QWEN_MODEL}/' in name: return QWEN_FEATURE
+    if f'/{QWEN_MODEL}/' in name or '/inference/qwen3asr_dml/bin/' in name: return QWEN_FEATURE
     if f'/{ROMAJI_MODEL}/' in name: return 'japanese'
     if f'/{TIFA_MODEL}/' in name: return 'tifa'
     if f'/{KASHI_G2P_MODEL}/' in name: return 'kashi-g2p'
@@ -25,11 +35,22 @@ def group(name):
     return 'core'
 
 
-def _inside_root(path):
-    try:
-        return path.resolve().is_relative_to(PACKAGE_ROOT.resolve())
-    except OSError:
-        return False
+@lru_cache(maxsize=4)
+def manifest_index(load_manifest, root=None):
+    """Index exact names, directory prefixes and readiness groups in one pass."""
+    by_path, by_group = defaultdict(list), defaultdict(list)
+    startup = []
+    manifest = load_manifest() if root is None else load_manifest(root)
+    for item in manifest.get('entries', ()):
+        name = item['file']
+        by_path[name].append(item)
+        for index, char in enumerate(name):
+            if char == '/':
+                by_path[name[:index + 1]].append(item)
+        by_group[group(name)].append(item)
+        if name in _STARTUP_FILES or any(segment in name for segment in _STARTUP_SEGMENTS):
+            startup.append(item)
+    return dict(by_path), dict(by_group), tuple(startup)
 
 
 def status(features=None, *, file_filter=None, check=None):
@@ -46,21 +67,10 @@ def status(features=None, *, file_filter=None, check=None):
                   'partial_bytes': 0, 'resumable_bytes': 0, 'downloaded_bytes': 0,
                   'missing': [], 'files': 0, 'complete_files': 0,
                   'state': 'missing', 'feature_error': False} for key in chosen}
-    for item in dependency_manifest().get('entries', []):
-        if check is not None and check():
-            raise InterruptedError('已取消依赖检查。')
-        key = group(item['file'])
-        if key not in chosen or (file_filter is not None and not file_filter(item['file'])):
-            continue
-        row = rows[key]
-        row['bytes'] += item['bytes']
-        row['files'] += 1
-        path = PACKAGE_ROOT / item['file']
-        if path.is_file() and not path.is_symlink() and _inside_root(path) and path.stat().st_size == item['bytes']:
-            row['installed_bytes'] += item['bytes']
-            row['complete_files'] += 1
-        else:
-            row['missing'].append(item['file'])
+    _, by_group, _ = manifest_index(dependency_manifest)
+    root, verified_dirs = resolved_root(PACKAGE_ROOT), set()
+    for key in sorted(chosen):
+        _check_group(rows[key], by_group.get(key, ()), root, verified_dirs, file_filter, check)
     if 'chinese' in chosen:
         try:
             from vwa.app.feature_components import status as feature_status
@@ -99,6 +109,26 @@ def status(features=None, *, file_filter=None, check=None):
         elif row.get('state') != 'damaged' and (row['downloaded_bytes'] or row.get('complete_files')):
             row['state'] = 'partial'
     return rows
+
+
+def _check_group(row, items, root, verified_dirs, file_filter, check):
+    for item in items:
+        if check is not None and check():
+            raise InterruptedError('已取消依赖检查。')
+        name = item['file']
+        if file_filter is not None and not file_filter(name):
+            continue
+        row['bytes'] += item['bytes']
+        row['files'] += 1
+        try:
+            _, info = relative_file_stat(root, name, verified_dirs)
+        except (OSError, ValueError):
+            info = None
+        if info is not None and S_ISREG(info.st_mode) and info.st_size == item['bytes']:
+            row['installed_bytes'] += item['bytes']
+            row['complete_files'] += 1
+        else:
+            row['missing'].append(name)
 
 
 def task_features(request, stages):

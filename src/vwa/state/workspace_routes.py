@@ -1,4 +1,5 @@
-"""Stable workspace page registry shared by the desktop and command callers."""
+"""Stable typed workspace route & page registry shared by desktop and command callers."""
+from __future__ import annotations
 
 from dataclasses import dataclass
 
@@ -15,6 +16,28 @@ class PageSpec:
     english_title: str = None
     target: str = None
     focus_step: str = None
+
+
+@dataclass(frozen=True)
+class RouteSpec:
+    """Strongly typed route specification replacing ad-hoc string route aliases."""
+
+    route_id: str
+    canonical_id: str
+    section: str
+    title: str
+    legacy_index: int
+    stage_tool: bool = False
+    restorable: bool = True
+    sidebar_order: int | None = None
+    sidebar_gap_before: bool = False
+    english_title: str | None = None
+    focus_step: str | None = None
+    aliases: tuple[str, ...] = ()
+
+    @property
+    def is_alias(self) -> bool:
+        return self.route_id != self.canonical_id
 
 
 PAGE_SPECS = (
@@ -40,5 +63,95 @@ PAGE_SPECS = (
              sidebar_gap_before=True, english_title='Convert'),
 )
 
+STAGE_TOOL_ROUTES = frozenset({'components'})
+_SECTION_MAP = {
+    'publishing': 'video_mixdown',
+    'workflow': 'processing',
+    'subtitles': 'processing',
+    'storage': 'updates',
+}
+_NON_RESTORABLE = frozenset({'components', 'workflow', 'storage', 'subtitles'})
 
-__all__ = ('PageSpec', 'PAGE_SPECS')
+
+def _build_route_specs() -> tuple[RouteSpec, ...]:
+    aliases_by_target: dict[str, list[str]] = {}
+    for spec in PAGE_SPECS:
+        if spec.target:
+            aliases_by_target.setdefault(spec.target, []).append(spec.page_id)
+    routes: list[RouteSpec] = []
+    for spec in PAGE_SPECS:
+        canonical = spec.target or spec.page_id
+        section = _SECTION_MAP.get(canonical, canonical)
+        routes.append(RouteSpec(
+            route_id=spec.page_id,
+            canonical_id=canonical,
+            section=section,
+            title=spec.title,
+            legacy_index=spec.legacy_index,
+            stage_tool=canonical in STAGE_TOOL_ROUTES,
+            restorable=spec.page_id not in _NON_RESTORABLE,
+            sidebar_order=spec.sidebar_order,
+            sidebar_gap_before=spec.sidebar_gap_before,
+            english_title=spec.english_title,
+            focus_step=spec.focus_step,
+            aliases=tuple(aliases_by_target.get(spec.page_id, ())),
+        ))
+    return tuple(routes)
+
+
+ROUTE_SPECS: tuple[RouteSpec, ...] = _build_route_specs()
+ROUTE_BY_ID: dict[str, RouteSpec] = {spec.route_id: spec for spec in ROUTE_SPECS}
+
+
+def resolve_route(destination: str | RouteSpec | None) -> RouteSpec | None:
+    """Resolve a route string or RouteSpec into its canonical RouteSpec."""
+    if isinstance(destination, RouteSpec):
+        return ROUTE_BY_ID.get(destination.canonical_id, destination)
+    key = str(destination or '').strip()
+    if not key:
+        return None
+    spec = ROUTE_BY_ID.get(key)
+    if spec is None:
+        return None
+    return ROUTE_BY_ID.get(spec.canonical_id, spec)
+
+
+def canonical_route(destination: str | RouteSpec | None, *, default: str = 'processing') -> str:
+    """Return the canonical route ID for a destination or alias."""
+    resolved = resolve_route(destination)
+    return resolved.canonical_id if resolved is not None else default
+
+
+def is_stage_tool(destination: str | RouteSpec | None) -> bool:
+    """Return True if the route opens as an overlay stage tool (e.g. components)."""
+    resolved = resolve_route(destination)
+    return bool(resolved and resolved.stage_tool)
+
+
+def same_section(first: str | RouteSpec | None, second: str | RouteSpec | None) -> bool:
+    """Compare two routes by canonical workspace section (e.g. publishing == video_mixdown)."""
+    a = resolve_route(first)
+    b = resolve_route(second)
+    if a is None or b is None:
+        return str(first or '') == str(second or '')
+    return a.section == b.section
+
+
+def restorable_routes() -> frozenset[str]:
+    """Return the set of route IDs safe to restore on application launch."""
+    return frozenset(spec.route_id for spec in ROUTE_SPECS if spec.restorable)
+
+
+__all__ = (
+    'PageSpec',
+    'PAGE_SPECS',
+    'RouteSpec',
+    'ROUTE_SPECS',
+    'ROUTE_BY_ID',
+    'STAGE_TOOL_ROUTES',
+    'resolve_route',
+    'canonical_route',
+    'is_stage_tool',
+    'same_section',
+    'restorable_routes',
+)

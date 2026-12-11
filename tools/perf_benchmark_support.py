@@ -62,7 +62,7 @@ def configure_process(root, mode):
     runtime_root = REPO if (REPO / 'runtime/qt6').is_dir() else PREVIEW
     components = root / 'components'
     components.mkdir()
-    for name in ('runtime-features.json', 'pedalboard.json', 'roformer.json', 'roformer-onnx.json'):
+    for name in ('runtime-features.json', 'roformer.json', 'roformer-onnx.json'):
         manifest = runtime_root / 'components' / name
         if manifest.is_file() and manifest.resolve().is_relative_to(runtime_root.resolve()):
             shutil.copyfile(manifest, components / name)
@@ -70,9 +70,6 @@ def configure_process(root, mode):
     # Only consume installed runtime components whose targets stay in the selected runtime.
     if ffmpeg.is_file() and ffmpeg.resolve().is_relative_to(runtime_root.resolve()):
         os.environ['VWA_MIXDOWN_FFMPEG'] = str(ffmpeg)
-    packages = runtime_root / 'dependencies/optional/pedalboard/current/packages'
-    if packages.is_dir() and packages.resolve().is_relative_to(runtime_root.resolve()):
-        os.environ['VWA_MIXDOWN_COMPONENT_PACKAGES'] = str(packages)
     native_output = runtime_root / 'components/native-audio/vwa_native_output.dll'
     if native_output.is_file() and native_output.resolve().is_relative_to(runtime_root.resolve()):
         os.environ['VWA_MIXDOWN_NATIVE_DLL'] = str(native_output)

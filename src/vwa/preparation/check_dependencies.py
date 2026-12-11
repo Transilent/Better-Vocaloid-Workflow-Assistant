@@ -12,11 +12,14 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from stat import S_ISREG
 
+from vwa import APP_ROOT, COMPONENTS_ROOT, DATA_ROOT
+from vwa.app.vwa_paths import dependency_manifest, relative_file_stat, resolve_component_path, resolved_root
 from vwa.app.common import ROOT, TOOL_PATHS, atomic_json, file_hash, load_config
-from vwa.preparation.preparation_languages import KASHI_G2P_MODEL, QWEN_TITLE, TIFA_MODEL
+from vwa.preparation.preparation_languages import QWEN_TITLE
 
-QWEN_MISSING_GUIDANCE = ('中文和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 英文歌词识别”下载或修复；'
+QWEN_MISSING_GUIDANCE = ('中文、粤语和英文歌词识别需要 Qwen3-ASR。请打开“模型与组件 → 中文 / 粤语 / 英文歌词识别”下载或修复；'
                          '下载可取消并继续。')
 
 
@@ -30,26 +33,32 @@ def check(full=False, features=None, *, tool_paths=None):
         value = config.get(key)
         if not value or not Path(value).exists():
             missing.append({"component": key, "file": value or "未配置"})
-    manifest = json.loads((ROOT / "dependencies/manifest.json").read_text(encoding="utf-8"))
-    critical={'dependencies/vocal2midi2/application/pipeline.py',
-              'dependencies/vocal2midi2/inference/pipeline/auto_lyric_hybrid.py',
-              'dependencies/export/libresvip/__init__.py'}
-    model_paths = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
-    files = manifest["entries"] if full else [
-        entry for entry in manifest["entries"]
-        if entry['file'] in critical or any(model in entry['file'] for model in model_paths)
-    ]
+    manifest_root = None if ROOT == APP_ROOT else ROOT
+    if full:
+        manifest = dependency_manifest() if manifest_root is None else dependency_manifest(manifest_root)
+        files = manifest["entries"]
+    else:
+        from vwa.app.dependency_profiles import manifest_index
+        _, _, files = manifest_index(dependency_manifest, manifest_root)
     from vwa.ui.quick_runtime import legacy_widget_runtime_file
     files = [e for e in files if not legacy_widget_runtime_file(e['file'])]
     if selected is not None:
         from vwa.app.dependency_profiles import group
         files = [e for e in files if group(e['file']) in selected]
+    root, verified_dirs = resolved_root(ROOT), set()
+    split_components = (ROOT == APP_ROOT and COMPONENTS_ROOT != ROOT)
+    comp_root, comp_verified_dirs = (resolved_root(COMPONENTS_ROOT), set()) if split_components else (None, None)
+
     def verify(entry):
-        path = (ROOT / entry["file"]).resolve()
-        if not path.is_relative_to(ROOT.resolve()):
-            raise ValueError("依赖清单包含目录外路径。")
         try:
-            if not path.is_file() or path.stat().st_size != entry["bytes"]:
+            path, info = None, None
+            if comp_root is not None:
+                c_path, c_info = relative_file_stat(comp_root, entry["file"], comp_verified_dirs)
+                if c_info is not None:
+                    path, info = c_path, c_info
+            if info is None:
+                path, info = relative_file_stat(root, entry["file"], verified_dirs)
+            if info is None or not S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
                 return {"component": "dependency_file", "file": entry["file"], "reason": "文件缺失或大小不符"}
             elif full and file_hash(path) != entry["sha256"]:
                 return {"component": "dependency_file", "file": entry["file"], "reason": "SHA-256 不符"}
@@ -58,15 +67,20 @@ def check(full=False, features=None, *, tool_paths=None):
         return None
 
     checked = 0
-    with ThreadPoolExecutor(max_workers=4 if full else 1) as pool:
+    pool = ThreadPoolExecutor(max_workers=4 if full else 1)
+    completed_cleanly = False
+    try:
         for issue in pool.map(verify, files):
             if issue:
                 missing.append(issue)
             checked += 1
             if full and checked % 4000 == 0:
                 print(f"已校验 {checked}/{len(files)} 个依赖文件。", flush=True)
+        completed_cleanly = True
+    finally:
+        pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
     native_audio = {}
-    native_dir = ROOT / 'components/native-audio'
+    native_dir = resolve_component_path('components/native-audio') if ROOT == APP_ROOT else ROOT / 'components/native-audio'
     for dll in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'):
         present = (native_dir / dll).is_file()
         native_audio[dll] = present
@@ -139,6 +153,6 @@ if __name__ == "__main__":
         result = check(args.full)
     except Exception as exc:
         result = {"state": "failed", "errors": [{"reason": str(exc)}]}
-    atomic_json(ROOT / "依赖检查报告.json", result)
+    atomic_json(DATA_ROOT / "依赖检查报告.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if result["state"] == "passed" else 1)

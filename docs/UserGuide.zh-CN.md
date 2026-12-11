@@ -129,16 +129,14 @@
 在解压后的程序目录执行：
 
 ```powershell
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --source 'BV_IDENTIFIER' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --audio-file 'D:\Music\song.mp3' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\pipeline.py --job 'JOB_FOLDER'
-& '.\dependencies\vocal2midi\python\python.exe' -B .\separate_audio.py --input 'INPUT_AUDIO' --output 'EMPTY_OUTPUT_FOLDER'
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --source 'BV_IDENTIFIER' --voice-mode dual
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --audio-file 'D:\Music\song.mp3' --voice-mode dual
+& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --job 'JOB_FOLDER'
 ```
 
-`--notes-only` 仅音符；`--midi-steps 8|16|32` 设置步数；`--until separation` 在 MIDI 前停止。三种输入参数互斥。本地分离输出目录必须为空。
+`--notes-only` 仅音符；`--midi-steps 8|16|32` 设置步数；`--until separation` 在 MIDI 前停止。三种输入参数互斥。
 
-独立 `separate_audio.py` 工具位于源码仓库。便携版命令行分离可使用
-`pipeline.py --until separation`。
+便携版命令行分离可使用 `pipeline.py --until separation`。
 
 诊断批处理位于 `tools/`。
 启动错误见 `launcher.log`。在设置中选择显卡加速方式，在模型与组件中检查安装情况。

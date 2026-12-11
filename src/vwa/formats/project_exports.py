@@ -6,6 +6,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import argparse
+import io
 import json
 import logging
 import math
@@ -18,13 +19,13 @@ from uuid import uuid4
 from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
-from vwa.app.vwa_io import cached_file_hash, publish_without_overwrite
+from vwa.app.vwa_io import atomic_write_bytes, cached_file_hash, publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
 
 REFERENCE_FORMAT_NOTICE = 'SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。'
 
-SVP_LANGUAGES = {'zh': 'mandarin', 'ja': 'japanese', 'en': 'english'}
+SVP_LANGUAGES = {'zh': 'mandarin', 'yue': 'cantonese', 'ja': 'japanese', 'en': 'english'}
 # Bank and program from Yamaha's English CYBER DIVA demonstration project.
 ENGLISH_VSQX_VOICE = {'default_lang_id': 1, 'default_comp_id': 'BCLPDYL3MBTL2CD5',
                       'default_singer_name': 'CYBER_DIVA'}
@@ -50,15 +51,25 @@ from vwa.formats.project_io import (
 )
 
 
+STYLE_CANDIDATE_CACHE_VERSION = 4  # Bump when style candidate generation or style/pitch recipe semantics change.
+
+
 def _style_target(job, request, baseline):
-    from vwa.tuning.style_presets import settings,detail_settings
-    from vwa.tuning.style_pitch import enabled
-    preset,strength,scope=settings(request)
-    signature=fingerprint(['style-candidate-v3',baseline['sha256'],preset,strength,scope,enabled(request),detail_settings(request.get('style_detail')),
-        request.get('expression_density','dense'),
-        [file_hash(ROOT / name) for name in
-         ('src/vwa/tuning/tuning_engine.py','src/vwa/tuning/style_presets.py','src/vwa/tuning/style_pitch.py','src/vwa/tuning/tuning_expression_helpers.py','src/vwa/tuning/vocal_expression.py')]])
-    return job/'exports'/f'voices-style-{preset}-{signature[:10]}.svp',signature
+    from vwa.tuning.style_presets import VERSION as style_presets_version, detail_settings, settings
+    from vwa.tuning.style_pitch import VERSION as style_pitch_version, enabled
+    from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+    from vwa.tuning.vocal_expression import ALGORITHM_VERSION as expression_algorithm_version
+
+    preset, strength, scope = settings(request)
+    signature = fingerprint([
+        f'style-candidate-v{STYLE_CANDIDATE_CACHE_VERSION}',
+        baseline['sha256'], preset, strength, scope, enabled(request),
+        detail_settings(request.get('style_detail')),
+        request.get('expression_density', 'dense'),
+        (STYLE_CANDIDATE_CACHE_VERSION, style_presets_version, style_pitch_version,
+         tuning_plan_version, expression_algorithm_version),
+    ])
+    return job / 'exports' / f'voices-style-{preset}-{signature[:10]}.svp', signature
 
 
 def _style_active(request):
@@ -224,11 +235,21 @@ def outputs_intact(job, request):
         return False
 
 
-def project_output_options(fmt, language):
+def project_output_options(fmt, language, *, svp_version='sv1_compat'):
     if fmt == 'vprx':
         return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4, 'yue': 4}[language]}
     if fmt == 'svp':
-        return {'down_sample': 0, 'language_override': SVP_LANGUAGES[language]}
+        if svp_version == 'sv2_native':
+            return {
+                'down_sample': 5,
+                'language_override': SVP_LANGUAGES[language],
+                'version_compatibility': 182,
+            }
+        return {
+            'down_sample': 0,
+            'language_override': SVP_LANGUAGES[language],
+            'version_compatibility': 135,
+        }
     if fmt == 'vsqx' and language == 'en':
         return ENGLISH_VSQX_VOICE.copy()
     if fmt == 'vsqx' and language == 'ja':
@@ -503,7 +524,7 @@ def remove_pitch_data(path, fmt):
                 note.pop('pitch', None)
                 # Keep vibrato disabled without injecting depth/period presets.
                 note['vibrato'] = {'length': 0}
-        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+        atomic_write_bytes(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode('utf-8'))
     elif fmt == 'svp':
         from vwa.analysis.pitch_accuracy import clear_explicit_pitch_scaffolding
         raw = path.read_bytes()
@@ -518,8 +539,8 @@ def remove_pitch_data(path, fmt):
                 for key in list(attributes):
                     if key.startswith(('tF0','dF0','pF0')):
                         attributes.pop(key)
-        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',', ':')).encode('utf-8')
-                         + (b'\x00' if raw.endswith(b'\x00') else b''))
+        atomic_write_bytes(path, json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                           + (b'\x00' if raw.endswith(b'\x00') else b''))
     elif fmt == 'vsqx':
         tree = ET.parse(path)
         root = tree.getroot()
@@ -531,7 +552,9 @@ def remove_pitch_data(path, fmt):
                     element.get('id') in ('P','S','PIT','PBS','pit','pbs') for element in child.iter()
                 ):
                     parent.remove(child)
-        tree.write(path,encoding='utf-8',xml_declaration=True)
+        buf = io.BytesIO()
+        tree.write(buf, encoding='utf-8', xml_declaration=True)
+        atomic_write_bytes(path, buf.getvalue())
 
 
 VOCALOID_PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx'))
@@ -651,7 +674,7 @@ def restore_english_ustx_lyrics(path, project):
             note['lyric'] = expected.pop(key)
     if expected:
         raise ValueError('USTX 导出漏写音符，无法保留完整的英文歌词。')
-    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding='utf-8')
+    atomic_write_bytes(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode('utf-8'))
     return restored
 
 
@@ -667,18 +690,20 @@ def portable_audio_reference(path, fmt, source):
             if ref.get('isInstrumental') and ref.get('audio'):
                 ref['audio']['filename']=relative
                 count+=1
-        path.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8')+(b'\x00' if raw.endswith(b'\x00') else b''))
+        atomic_write_bytes(path, json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8')+(b'\x00' if raw.endswith(b'\x00') else b''))
     elif fmt=='ustx':
         import yaml
         data=read_ustx(path)
         for part in data.get('wave_parts',[]): part['relative_path']=relative;count+=1
-        path.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf-8')
+        atomic_write_bytes(path, yaml.safe_dump(data,allow_unicode=True,sort_keys=False).encode('utf-8'))
     elif fmt=='vsqx':
         tree=ET.parse(path);root=tree.getroot()
         ET.register_namespace('',root.tag.partition('}')[0].removeprefix('{'))
         for element in root.iter():
             if element.tag.rsplit('}',1)[-1]=='filePath': element.text=relative;count+=1
-        tree.write(path,encoding='utf-8',xml_declaration=True)
+        buf = io.BytesIO()
+        tree.write(buf, encoding='utf-8', xml_declaration=True)
+        atomic_write_bytes(path, buf.getvalue())
     if count!=1: raise ValueError(fmt.upper()+' 导出未保留伴奏，请检查导出日志。')
 
 
@@ -770,7 +795,7 @@ def _write_native_reference(path, job, request, tracks, fmt):
             finally:
                 candidate.unlink(missing_ok=True)
         else:
-            path.write_bytes(adapter.encode(output, path.read_bytes()))
+            atomic_write_bytes(path, adapter.encode(output, path.read_bytes()))
             if read_source(path).data != output:
                 raise ValueError('参考唱腔工程回读不一致。')
     details.update(reference_channels=sorted({row['parameter'] for row in changes}),
@@ -928,7 +953,10 @@ def export_projects(job, request):
         cancelled(job)
         pending_name = f'{path.stem}.{uuid4().hex}.pending.{fmt}' if clean else f'{path.stem}.pending.{fmt}'
         pending = path.with_name(pending_name)
-        options = project_output_options(fmt, request['language'])
+        svp_version = request.get('svp_version', 'sv1_compat')
+        if svp_version not in ('sv1_compat', 'sv2_native'):
+            raise ValueError('SVP 导出版本无效。')
+        options = project_output_options(fmt, request['language'], svp_version=svp_version)
         audio_source = vsqx_audio_path(job) if fmt in VOCALOID_PCM16_FORMATS and companion else instrumental
         for track in score.track_list:
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
@@ -939,7 +967,26 @@ def export_projects(job, request):
             protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
             playback = _ustx_playback(score) if protected_vsqx else None
             draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
+            if fmt == 'svp' and svp_version == 'sv2_native' and pitch_requested and not clean and generated_tracks:
+                # Re-synthesize absolute-F0 curves in phrase-continuous absolute_controls mode
+                # on a private copy so relative_delta formats (USTX/VSQX/VPR) stay untouched.
+                from vwa.analysis.pitch_accuracy import absolute_curve
+                draft = draft.model_copy(deep=True)
+                sv2_playback = _ustx_playback(draft)
+                singing_draft = [t for t in draft.track_list if isinstance(t, SingingTrack)]
+                for track_idx, measure in generated_tracks.items():
+                    if measure is not None and track_idx < len(singing_draft):
+                        absolute_curve(
+                            singing_draft[track_idx],
+                            sv2_playback,
+                            measure,
+                            stabilize_intonation=request['stabilize_pitch_intonation'],
+                            target_mode='absolute_controls',
+                        )
             details = {'kind': 'clean_base'} if clean else {}
+            if fmt == 'svp' and not clean:
+                details['svp_version'] = svp_version
+                details['pitch_target_mode'] = 'absolute_controls' if svp_version == 'sv2_native' else 'relative_delta'
             if not clean and request.get('expression_tier') == 'full_reference':
                 details['reference_channels'] = []
             if base_output:
@@ -976,6 +1023,16 @@ def export_projects(job, request):
                 from vwa.tuning.tuning_engine import legacy_export
                 original=pending.read_bytes()
                 data=json.loads(original.decode('utf-8-sig').rstrip('\x00'))
+                lib_ids = {g.get('uuid') for g in data.get('library', []) if isinstance(g, dict) and g.get('uuid')}
+                for tr in data.get('tracks', []):
+                    mg = tr.get('mainGroup')
+                    mr = tr.get('mainRef')
+                    if (isinstance(mg, dict) and isinstance(mr, dict) and not mr.get('isInstrumental')
+                            and mg.get('uuid') and mr.get('groupID') not in lib_ids):
+                        mr['groupID'] = mg['uuid']
+                if pitch_requested and svp_version == 'sv1_compat':
+                    from vwa.analysis.pitch_accuracy import soften_svp_pitch_delta
+                    details['pitch_delta_softening'] = soften_svp_pitch_delta(data)
                 details['reference_track_indices'] = [
                     i for i, track in enumerate(data['tracks']) if not track.get('mainRef', {}).get('isInstrumental')]
                 data, expression_details = legacy_export(data,job,request,tracks,cancel=lambda:cancelled(job))

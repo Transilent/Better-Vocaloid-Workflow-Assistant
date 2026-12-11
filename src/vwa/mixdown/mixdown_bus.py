@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -15,9 +16,10 @@ import threading
 from typing import Any, Mapping
 import uuid
 
+from vwa.app.vwa_io import atomic_json
 from vwa.mixdown import mixdown_nodes as nodes, mixdown_request as request_contract
 from vwa.mixdown.mixdown_ffmpeg import MixdownError, _ffmpeg_executable
-from vwa.mixdown.mixdown_runtime import load_pedalboard
+from vwa.mixdown.mixdown_native_core import resolve_mixdown_backend
 from vwa.mixdown import mixdown_sources as audition
 
 
@@ -29,17 +31,59 @@ TELEMETRY_SOURCE = "realtime_dsp"
 TELEMETRY_HISTORY_BLOCKS = 256
 TELEMETRY_SPECTRUM_INTERVAL_MS = audition.AUDITION_SPECTRUM_INTERVAL_MS
 REALTIME_DEFAULT_WARMUP_MAX_SECONDS = 0.5
+SLOT_WARMUP_SECONDS = .18
+DEESSER_WARMUP_SECONDS = .45
+REVERB_WARMUP_SECONDS = 1.5
+MAX_PREPARED_DRIFT_SECONDS = .05
+SLOT_FADE_SECONDS = .005
+TRACK_SLOTS = ("deesser", "eq", "gate", "compressor", "track_room")
+BUS_REVERB = (-1, "bus_reverb")
+_SlotKey = tuple[int, str]
+_SlotSignatures = dict[_SlotKey, tuple | None]
+
+
+@dataclass
+class _EffectSlot:
+    plugin: Any = None
+    warnings: tuple[str, ...] = ()
+    first: bool = True
+
+
+@dataclass
+class _SlotTransition:
+    previous: _EffectSlot
+    amount: float
+    prior_fade: _SlotTransition | None = None
+    frames_done: int = 0
 
 
 @dataclass(frozen=True)
 class _PreparedParameters:
     owner: object
-    settings: Any
+    settings: request_contract._Settings
     options: Any
-    reduction_track: int | None = None
-    effects: Any = None
-    effects_structure: Any = None
-    reverb_edc: Any = None
+    reduction_track: int | None
+    base_structure: _SlotSignatures
+    structure: _SlotSignatures
+    slots: dict[_SlotKey, _EffectSlot]
+    position: int
+    warmup_frames: int
+    source_end: int
+    duration: int
+    reverb_edc: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class _PreparedSeek:
+    owner: object
+    frame: int
+    preroll_frames: int | None
+    settings: request_contract._Settings
+    options: Any
+    structure: _SlotSignatures
+    duration: int
+    slots: dict[_SlotKey, _EffectSlot]
+    last_warmup: dict[str, Any]
 
 
 def _reduction_track(request, settings):
@@ -443,19 +487,6 @@ def _process_exact(plugin: Any, block: Any, sample_rate: int, first: bool,
     return numpy.ascontiguousarray(output, dtype=numpy.float32)
 
 
-@dataclass(frozen=True)
-class _BuiltEffects:
-    structure: Any
-    eq_chain: Any
-    compressor: Any
-    reverb: Any
-    reverb_stage: Any
-    deessers: tuple
-    track_rooms: tuple
-    gates: tuple
-    warnings: list[str]
-
-
 class _ExactDelayedProcessor(audition._DelayedProcessor):
     """Reuse audition delay state while avoiding sub-32-frame padding."""
 
@@ -492,13 +523,12 @@ def measure_track_reverb(room, decay, delay, low, high, sample_rate, cache_root)
     from types import SimpleNamespace
     import numpy
 
-    pedalboard = load_pedalboard() or nodes.ScientificEffects()
+    pedalboard, backend_name = resolve_mixdown_backend()
     kernel = lambda: _track_room_plugin(pedalboard, sample_rate, room, decay, low, high)
     measured = _measure_reverb_edc_chunked(
         pedalboard, SimpleNamespace(reverb_profile=room), sample_rate, cache_root, numpy, delay,
         kernel=kernel, extra_signature={'scope': 'track', 'decay': decay, 'low': low, 'high': high,
-                                        'backend': 'scipy' if isinstance(pedalboard, nodes.ScientificEffects)
-                                        else 'pedalboard'},
+                                        'backend': backend_name},
     )
     return {**measured, 'available': True}
 
@@ -584,20 +614,10 @@ def _measure_reverb_edc_chunked(pedalboard: Any, settings: Any,
         "edc_db": [round(float(item), 4) for item in curve[indices]],
         "cache_hit": False,
     }
-    temp_path = None
     try:
-        analysis_dir.mkdir(parents=True, exist_ok=True)
-        temp_path = analysis_dir / ("edc-%s.tmp" % uuid.uuid4().hex)
-        temp_path.write_text(
-            json.dumps(measured, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        os.replace(temp_path, cache_path)
+        atomic_json(cache_path, measured)
     except OSError:
-        if temp_path is not None:
-            try:
-                temp_path.unlink()
-            except OSError:
-                pass
+        pass
     return measured
 
 
@@ -644,15 +664,12 @@ class VocalBus:
                     "实时 PRE-LIMITER 渲染缺少 SoundFile。"
                 ) from error
             soundfile = soundfile_module
-        if pedalboard is None:
-            pedalboard = load_pedalboard()
-        if pedalboard is None:
-            pedalboard = nodes.ScientificEffects()
+        pedalboard, backend_name = resolve_mixdown_backend(pedalboard)
 
         self._numpy = numpy
         self._soundfile = soundfile
         self._pedalboard = pedalboard
-        self.effects_backend = "scipy" if isinstance(pedalboard, nodes.ScientificEffects) else "pedalboard"
+        self.effects_backend = backend_name
         settings = request_contract._settings(request)
         options = audition._v3_options(request, settings)
         self._reduction_track = _reduction_track(request, settings)
@@ -694,7 +711,7 @@ class VocalBus:
         self.sample_rate = int(prepared.sample_rate)
         self.channels = 2
         self.source_end_frame = self._source_end(settings)
-        self.duration_frames = self._duration(settings)
+        self.duration_frames = self._duration(settings, options, self.source_end_frame)
         self.position_frame = 0
         self._source_paths = self._source_identity(settings)
         self._source_fingerprints = tuple(
@@ -706,13 +723,15 @@ class VocalBus:
         )
         self._handles: list[Any] = []
         self._closed = False
-        self._first = True
-        self._effects_signature = self._effect_structure(options, settings)
-        self._eq_chain = ()
-        self._compressor = ()
+        self._effects_signature: _SlotSignatures = {}
+        self._slots: dict[_SlotKey, _EffectSlot] = {}
+        self._slot_transitions: dict[_SlotKey, _SlotTransition] = {}
+        fade_frames = max(2, round(SLOT_FADE_SECONDS * self.sample_rate))
+        self._slot_fade = (.5 - .5 * numpy.cos(numpy.linspace(
+            0., math.pi, fade_frames,
+        ))).astype(numpy.float32)[:, None]
         self._reverb = None
         self._reverb_stage = None
-        self._warnings: list[str] = []
         self._telemetry_records: deque[dict[str, Any]] = deque(
             maxlen=TELEMETRY_HISTORY_BLOCKS
         )
@@ -725,6 +744,7 @@ class VocalBus:
         self._reverb_kernel_signature = None
         self._reverb_kernel_cache: dict[Any, dict[str, Any]] = {}
         self.effect_rebuild_count = 0
+        self.slot_rebuild_count = 0
         self.last_warmup: dict[str, Any] = {
             "reason": "initial",
             "requested_frame": 0,
@@ -735,10 +755,9 @@ class VocalBus:
             "skipped_below_safe_quantum": False,
         }
         try:
-            self._handles = [
-                soundfile.SoundFile(str(path), "r")
-                for path in (*prepared.vocal_paths, prepared.backing_path) if path is not None
-            ]
+            for path in (*prepared.vocal_paths, prepared.backing_path):
+                if path is not None:
+                    self._handles.append(soundfile.SoundFile(str(path), "r"))
             self._rebuild_effects(measure_ir=True)
         except BaseException:
             self._close_handles()
@@ -763,16 +782,20 @@ class VocalBus:
                        if settings.instrumental_path is not None else 0)
         return max(0, backing_end, *ends)
 
-    def _duration(self, settings: request_contract._Settings) -> int:
-        end = self._source_end(settings)
+    def _duration(self, settings: request_contract._Settings, options: Any,
+                  source_end: int) -> int:
         # Muting the return must not shrink the transport or reset the room.
-        track_delays = [track.fx[9] for track in (*settings.vocals, settings.backing)
-                        if track.path is not None and track.fx and track.fx[7] > 0. and not track.bypass and not settings.bypass_processing]
+        track_delays = [
+            track.fx.reverb_delay_ms for track in (*settings.vocals, settings.backing)
+            if track.path is not None and track.fx and track.fx.reverb_wet > 0.
+            and not track.bypass and not settings.bypass_processing
+        ]
         if settings.reverb_enabled:
-            track_delays.append(self._options.reverb_predelay_ms)
-        if track_delays:
-            end += nodes._reverb_tail_budget_frames(max(track_delays), self.sample_rate)
-        return int(end)
+            track_delays.append(options.reverb_predelay_ms)
+        return source_end + (
+            nodes._reverb_tail_budget_frames(max(track_delays), self.sample_rate)
+            if track_delays else 0
+        )
 
     @staticmethod
     def _source_identity(settings: request_contract._Settings) -> tuple[str, ...]:
@@ -785,25 +808,40 @@ class VocalBus:
         )
 
     def _effect_structure(self, options: Any,
-                          settings: request_contract._Settings) -> tuple[Any, ...]:
-        eq_identity = (
-            tuple(options.eq_bands)
-            if options.eq_bands is not None else None
+                          settings: request_contract._Settings) -> _SlotSignatures:
+        structure: _SlotSignatures = {}
+        for index, track in enumerate((*settings.vocals, settings.backing)):
+            eq = compressor = gate = room = deesser = None
+            if track.path is not None and not (settings.bypass_processing or track.bypass):
+                bands = settings.eq_bands if track.eq_bands is None else track.eq_bands
+                if bands is not None:
+                    if any(band.enabled for band in bands):
+                        eq = ("bands", bands)
+                elif settings.eq_low_cut_hz or settings.eq_presence_db:
+                    eq = ("legacy", settings.eq_low_cut_hz, settings.eq_presence_db)
+                fx = track.fx
+                if fx is None:
+                    strength = (settings.compression_strength if track.compression_strength is None
+                                else track.compression_strength)
+                    if strength > 0.:
+                        compressor = ("legacy", strength)
+                else:
+                    if fx.compression:
+                        compressor = ("track", fx.threshold_db, fx.ratio, fx.attack_ms, fx.release_ms)
+                    if fx.gate_db > -80.:
+                        gate = (fx.gate_db,)
+                    if fx.reverb_wet > 0.:
+                        room = (fx.room, fx.reverb_decay, fx.reverb_delay_ms,
+                                fx.reverb_low_cut_hz, fx.reverb_high_cut_hz)
+                if track.deess_strength > 0.:
+                    deesser = (track.deess_strength, track.offset_seconds)
+            for name, signature in zip(TRACK_SLOTS, (deesser, eq, gate, compressor, room)):
+                structure[index, name] = signature
+        structure[BUS_REVERB] = (
+            (settings.reverb_profile, nodes._predelay_frames(options.reverb_predelay_ms, self.sample_rate))
+            if settings.reverb_enabled and not settings.bypass_processing else None
         )
-        track_effects = tuple((track.bypass, track.eq_bands, track.compression_strength, track.deess_strength, track.fx)
-                              for track in (*settings.vocals, settings.backing))
-        return (settings.bypass_processing, track_effects,
-            eq_identity,
-            float(settings.eq_low_cut_hz),
-            float(settings.eq_presence_db),
-            float(settings.compression_strength),
-            settings.reverb_enabled,
-            str(settings.reverb_profile),
-            int(nodes._predelay_frames(
-                options.reverb_predelay_ms, self.sample_rate)),
-            tuple(track.offset_seconds if track.deess_strength > 0.0 and audible else None
-                  for track, audible in zip(settings.vocals, request_contract._audibility(settings)[0])),
-        )
+        return structure
 
     def _reverb_signature(self, reverb: Any, settings: Any, options: Any) -> tuple:
         return (
@@ -813,10 +851,10 @@ class VocalBus:
             int(self.sample_rate),
         )
 
-    def _prepare_reverb_edc(self, built: _BuiltEffects, settings: Any,
+    def _prepare_reverb_edc(self, reverb: Any, settings: Any,
                             options: Any) -> dict[str, Any]:
-        signature = self._reverb_signature(built.reverb, settings, options)
-        if built.reverb is None:
+        signature = self._reverb_signature(reverb, settings, options)
+        if reverb is None:
             return {
                 "available": False,
                 "measured": False,
@@ -831,9 +869,11 @@ class VocalBus:
             if cached is not None:
                 return dict(cached)
         try:
+            extra_sig = {"backend": self.effects_backend} if self.effects_backend == "native" else None
             measured = _measure_reverb_edc_chunked(
                 self._pedalboard, settings, self.sample_rate,
                 self._cache_root, self._numpy, options.reverb_predelay_ms,
+                extra_signature=extra_sig,
             )
             result = dict(measured)
             result.update({
@@ -877,10 +917,12 @@ class VocalBus:
         if signature == self._reverb_kernel_signature:
             return
         try:
+            extra_sig = {"backend": self.effects_backend} if self.effects_backend == "native" else None
             measured = _measure_reverb_edc_chunked(
                 self._pedalboard, self._request_settings, self.sample_rate,
                 self._cache_root, self._numpy,
                 self._options.reverb_predelay_ms,
+                extra_signature=extra_sig,
             )
             result = dict(measured)
             result.update({
@@ -908,122 +950,242 @@ class VocalBus:
             self._reverb_kernel_cache[signature] = dict(result)
             self._reverb_kernel_edc = result
 
-    def _build_effects(self, settings, options) -> _BuiltEffects:
-        warnings: list[str] = []
+    def _build_slots(self, keys, structure, settings) -> dict[_SlotKey, _EffectSlot]:
+        slots = {}
+        tracks = (*settings.vocals, settings.backing)
         try:
-            eq_chain, compressor, deessers, track_rooms, gates = [], [], [], [], []
-            for track in (*settings.vocals, settings.backing):
-                bypass = settings.bypass_processing or track.bypass
-                track_settings = replace(settings,
-                    eq_bands=settings.eq_bands if track.eq_bands is None else track.eq_bands,
-                    compression_strength=(settings.compression_strength if track.compression_strength is None
-                                          else track.compression_strength))
-                eq_chain.append(None if bypass else audition._make_eq_chain(
-                    self._pedalboard, track_settings, audition._v3_options(None, track_settings),
-                    self.sample_rate, warnings))
-                fx = None if bypass else track.fx
-                if fx is None:
-                    compressor.append(None if bypass else audition._make_compressor(self._pedalboard, track_settings, warnings))
-                    track_rooms.append(None)
-                    gates.append(None)
-                else:
-                    active, threshold, ratio, attack, release, gate, room, wet, decay, delay, low, high = fx
-                    compressor.append(self._pedalboard.Compressor(
-                        threshold_db=threshold, ratio=ratio, attack_ms=attack, release_ms=release,
-                    ) if active else None)
-                    gates.append((10. ** (gate / 20.), nodes._Envelope(self.sample_rate, .012)) if gate > -80. else None)
-                    if wet > 0.:
-                        plugin = _track_room_plugin(self._pedalboard, self.sample_rate, room, decay, low, high)
-                        track_rooms.append(_ExactDelayedProcessor(
-                            plugin, nodes._predelay_frames(delay, self.sample_rate), self.channels, self._numpy,
-                        ))
-                    else:
-                        track_rooms.append(None)
-                deessers.append(nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
-                                 if not bypass and track.deess_strength > 0. else None)
-            reverb = None if settings.bypass_processing else nodes._make_reverb(self._pedalboard, settings)
-        except Exception as error:
-            raise MixdownError(
-                "无法创建 PRE-LIMITER 人声处理链。"
-            ) from error
-        reverb_stage = None
-        if reverb is not None:
-            delay_frames = nodes._predelay_frames(
-                options.reverb_predelay_ms, self.sample_rate,
-            )
-            reverb_stage = _ExactDelayedProcessor(
-                reverb, delay_frames, self.channels, self._numpy,
-            )
-        return _BuiltEffects(
-            structure=self._effect_structure(options, settings),
-            eq_chain=eq_chain,
-            compressor=compressor,
-            reverb=reverb,
-            reverb_stage=reverb_stage,
-            deessers=deessers,
-            track_rooms=track_rooms,
-            gates=gates,
-            warnings=warnings,
-        )
-
-    def _rebuild_effects(self, built: _BuiltEffects | None = None, *,
-                         measure_ir: bool = False,
-                         reverb_edc: dict[str, Any] | None = None) -> None:
-        if built is None:
-            built = self._build_effects(self._request_settings, self._options)
-        elif built.structure != self._effect_structure(
-                self._options, self._request_settings):
-            raise ValueError("候选 DSP 效果计划与当前参数不一致。")
-        self._eq_chain = built.eq_chain
-        self._compressor = built.compressor
-        self._reverb = built.reverb
-        self._reverb_stage = built.reverb_stage
-        self._deessers = built.deessers
-        self._track_rooms, self._track_gates = built.track_rooms, built.gates
-        self._warnings = list(built.warnings)
-        self._first = True
-        self.effect_rebuild_count += 1
-        if not self._measure_reverb:
-            return
-        if self._spectrum is None:
-            self._spectrum = _LiveSpectrumAnalyzer(
-                self.sample_rate, self.channels, self._numpy
-            )
-        signature = (
-            bool(built.reverb is not None),
-            str(self._request_settings.reverb_profile),
-            float(self._options.reverb_predelay_ms),
-            int(self.sample_rate),
-        )
-        if measure_ir:
-            self._measure_reverb_kernel_now()
-        elif signature == self._reverb_kernel_signature:
-            pass
-        elif reverb_edc is not None:
-            result = dict(reverb_edc)
-            result["effects_rebuild_count"] = int(self.effect_rebuild_count)
-            with self._reverb_ir_lock:
-                self._reverb_kernel_signature = signature
-                self._reverb_kernel_cache[signature] = dict(result)
-                self._reverb_kernel_edc = result
-        elif signature != self._reverb_kernel_signature:
-            with self._reverb_ir_lock:
-                cached = self._reverb_kernel_cache.get(signature)
-                if cached is not None:
-                    result = dict(cached)
-                    result["effects_rebuild_count"] = int(self.effect_rebuild_count)
-                    self._reverb_kernel_signature = signature
-                    self._reverb_kernel_edc = result
-                else:
-                    raise RuntimeError(
-                        "结构参数缺少 control 线程生成的真实 IR 测量计划。"
+            for key in keys:
+                index, name = key
+                signature = structure[key]
+                plugin = None
+                warnings: list[str] = []
+                if signature is None:
+                    slots[key] = _EffectSlot()
+                    continue
+                if name == "bus_reverb":
+                    plugin = _ExactDelayedProcessor(
+                        nodes._make_reverb(self._pedalboard, settings),
+                        signature[1], self.channels, self._numpy,
                     )
+                elif name == "eq":
+                    track = tracks[index]
+                    track_settings = replace(
+                        settings, eq_bands=settings.eq_bands if track.eq_bands is None else track.eq_bands,
+                    )
+                    plugin = audition._make_eq_chain(
+                        self._pedalboard, track_settings, audition._v3_options(None, track_settings),
+                        self.sample_rate, warnings,
+                    )
+                elif name == "compressor":
+                    fx = tracks[index].fx
+                    if fx is None:
+                        plugin = audition._make_compressor(
+                            self._pedalboard, replace(settings, compression_strength=signature[1]), warnings,
+                        )
+                    else:
+                        plugin = self._pedalboard.Compressor(
+                            threshold_db=fx.threshold_db, ratio=fx.ratio,
+                            attack_ms=fx.attack_ms, release_ms=fx.release_ms,
+                        )
+                elif name == "gate":
+                    threshold = 10. ** (tracks[index].fx.gate_db / 20.)
+                    plugin = (threshold, nodes._Envelope(self.sample_rate, .012))
+                elif name == "track_room":
+                    fx = tracks[index].fx
+                    plugin = _ExactDelayedProcessor(
+                        _track_room_plugin(self._pedalboard, self.sample_rate, fx.room, fx.reverb_decay,
+                                           fx.reverb_low_cut_hz, fx.reverb_high_cut_hz),
+                        nodes._predelay_frames(fx.reverb_delay_ms, self.sample_rate),
+                        self.channels, self._numpy,
+                    )
+                elif name == "deesser":
+                    make_deesser = getattr(self._pedalboard, "make_deesser", None)
+                    if callable(make_deesser):
+                        plugin = make_deesser(self.sample_rate, self.channels)
+                    else:
+                        plugin = nodes.VocalDeesser(self.sample_rate, self.channels, self._pedalboard)
+                slots[key] = _EffectSlot(plugin, tuple(warnings))
+        except Exception as error:
+            raise MixdownError("无法创建 PRE-LIMITER 人声处理链。") from error
+        return slots
 
-    def _process_block(self, start: int, frames: int, *,
-                       allow_terminal_padding: bool,
-                       capture_telemetry: bool = True) -> Any:
+    def _rebuild_effects(self, *, measure_ir: bool = False) -> None:
+        structure = self._effect_structure(self._options, self._request_settings)
+        self._slots = self._build_slots(structure, structure, self._request_settings)
+        self._effects_signature = structure
+        self._slot_transitions.clear()
+        self._update_bus_reverb()
+        self.effect_rebuild_count += 1
+        self.slot_rebuild_count += sum(slot.plugin is not None for slot in self._slots.values())
+        if measure_ir and self._measure_reverb:
+            self._spectrum = _LiveSpectrumAnalyzer(self.sample_rate, self.channels, self._numpy)
+            self._measure_reverb_kernel_now()
+
+    def _update_bus_reverb(self) -> None:
+        self._reverb_stage = self._slots[BUS_REVERB].plugin
+        self._reverb = self._reverb_stage.plugin if self._reverb_stage is not None else None
+
+    def _install_reverb_edc(self, result) -> None:
+        signature = self._reverb_signature(self._reverb, self._request_settings, self._options)
+        with self._reverb_ir_lock:
+            if signature == self._reverb_kernel_signature:
+                return
+            cached = result if result is not None else self._reverb_kernel_cache.get(signature)
+            self._reverb_kernel_edc = dict(cached) if cached is not None else {
+                "available": False, "measured": False, "measuring": False,
+                "reason": "reverb_measurement_unavailable" if self._reverb is not None else "reverb_is_disabled",
+            }
+            self._reverb_kernel_edc["effects_rebuild_count"] = self.effect_rebuild_count
+            self._reverb_kernel_signature = signature
+
+    @staticmethod
+    def _slot_amount(name, track, settings):
+        if name == "track_room":
+            return track.fx.reverb_wet if track.fx is not None else 0.
+        if name == "deesser":
+            return track.deess_strength
+        return settings.reverb_mix if name == "bus_reverb" else 0.
+
+    def _run_slot(self, name, slot, block, amount, terminal):
+        plugin = slot.plugin
         numpy = self._numpy
-        settings = self._request_settings
+        first = slot.first
+        slot.first = False
+        if plugin is None:
+            return numpy.zeros_like(block) if name == "bus_reverb" else block, 0.
+        if name == "deesser":
+            return plugin.process(block, amount)
+        if name == "gate":
+            threshold, envelope = plugin
+            target = numpy.max(numpy.abs(block), axis=1) >= threshold
+            gain = envelope.follow(target.astype(numpy.float64)).astype(numpy.float32)
+            return block * gain[:, None], 0.
+        if name in ("track_room", "bus_reverb"):
+            wet = plugin.process(block, self.sample_rate, first, numpy, allow_terminal_padding=terminal)
+            amount = numpy.float32(amount)
+            return (block * (1. - amount) + wet * amount if name == "track_room" else wet * amount), 0.
+        return _process_exact(plugin, block, self.sample_rate, first, numpy, allow_terminal_padding=terminal), 0.
+
+    def _process_slot_from(self, slots, slot_transitions, key, block, amount, terminal):
+        name = key[1]
+        result, reduction = self._run_slot(name, slots[key], block, amount, terminal)
+        transition = slot_transitions.get(key)
+        if transition is not None:
+            result = self._blend_slot(name, transition, block, result, terminal)
+            if transition.frames_done >= len(self._slot_fade):
+                del slot_transitions[key]
+        return result, reduction
+
+    def _process_slot(self, key, block, amount, terminal):
+        return self._process_slot_from(self._slots, self._slot_transitions, key, block, amount, terminal)
+
+    def _blend_slot(self, name, transition, block, result, terminal):
+        start = transition.frames_done
+        count = min(len(block), len(self._slot_fade) - start)
+        # A short prefix can be ambiguous to Pedalboard. Feed the previous
+        # processor the full safe block and blend only its audible prefix.
+        previous, _ = self._run_slot(name, transition.previous, block, transition.amount, terminal)
+        if transition.prior_fade is not None:
+            previous = self._blend_slot(name, transition.prior_fade, block, previous, terminal)
+            if transition.prior_fade.frames_done >= len(self._slot_fade):
+                transition.prior_fade = None
+        fade = self._slot_fade[start:start + count]
+        result = result.copy()
+        result[:count] = previous[:count] * (1. - fade) + result[:count] * fade
+        transition.frames_done += count
+        return result
+
+    def _read_track_block(self, handle, track, start, frames):
+        offset = round(track.offset_seconds * self.sample_rate)
+        source_start = start - offset
+        destination_start = max(0, -source_start)
+        source_index = max(0, source_start)
+        count = min(frames - destination_start, handle.frames - source_index)
+        block = self._numpy.zeros((frames, self.channels), dtype=self._numpy.float32)
+        if count > 0:
+            block[destination_start:destination_start + count] = audition._read_frames(
+                handle, source_index, count, self.channels, self._numpy,
+            )
+        return block
+
+    @staticmethod
+    def _uses_bus_send(track, settings):
+        return (not track.bypass and not settings.bypass_processing and track.reverb_send > 0.
+                and (track.fx is None or track.fx.reverb_wet < 0.))
+
+    def _warm_slots(self, slots, settings, target, duration, *, fallback=False):
+        active = {key for key, slot in slots.items() if slot.plugin is not None}
+        if not active:
+            return 0
+        seconds = SLOT_WARMUP_SECONDS
+        if not fallback:
+            if any(name in ("bus_reverb", "track_room") for _, name in active):
+                seconds = REVERB_WARMUP_SECONDS
+            elif any(name == "deesser" for _, name in active):
+                seconds = DEESSER_WARMUP_SECONDS
+        end = min(target, duration)
+        start = max(0, end - round(seconds * self.sample_rate))
+        if end - start < MIN_STATEFUL_BLOCK_FRAMES:
+            return 0
+
+        tracks = (*settings.vocals, settings.backing)
+        vocals_audible, backing_audible = request_contract._audibility(settings)
+        audible = (*vocals_audible, backing_audible)
+        bus = slots.get(BUS_REVERB)
+        warm_bus = BUS_REVERB in active
+        numpy = self._numpy
+        changed_tracks = {index for index, _ in active if index >= 0}
+        paths = (*self._prepared.vocal_paths, self._prepared.backing_path)
+        with ExitStack() as stack:
+            handles = {
+                index: stack.enter_context(self._soundfile.SoundFile(str(path), "r"))
+                for index, (path, track) in enumerate(zip(paths, tracks))
+                if path is not None and (index in changed_tracks or
+                     (warm_bus and audible[index] and self._uses_bus_send(track, settings)))
+            }
+            position = start
+            while position < end:
+                frames = min(nodes.CHUNK_FRAMES, end - position)
+                tail = end - position - frames
+                if 0 < tail < MIN_STATEFUL_BLOCK_FRAMES:
+                    frames -= MIN_STATEFUL_BLOCK_FRAMES - tail
+                send = numpy.zeros((frames, self.channels), dtype=numpy.float32) if warm_bus else None
+                for index, handle in handles.items():
+                    track = tracks[index]
+                    block = self._read_track_block(handle, track, position, frames)
+                    # Replay only candidate processors. Active upstream state
+                    # belongs to the render thread and remains on its timeline.
+                    for name in TRACK_SLOTS:
+                        if name == "eq":
+                            block *= numpy.float32(10. ** (track.gain_db / 20.))
+                            block *= numpy.asarray(audition._pan_gains(track.pan), dtype=numpy.float32)
+                        key = (index, name)
+                        if key in active:
+                            amount = self._slot_amount(name, track, settings)
+                            block, _ = self._run_slot(name, slots[key], block, amount, False)
+                    if warm_bus and audible[index] and self._uses_bus_send(track, settings):
+                        send += block * numpy.float32(track.reverb_send)
+                if warm_bus:
+                    self._run_slot("bus_reverb", bus, send, settings.reverb_mix, False)
+                position += frames
+        return end - start
+
+    def _process_block_with_state(
+        self,
+        start: int,
+        frames: int,
+        *,
+        settings: request_contract._Settings,
+        handles: Any,
+        slots: dict[_SlotKey, _EffectSlot],
+        slot_transitions: dict[_SlotKey, _SlotTransition],
+        reverb_stage: Any,
+        reduction_track: int | None,
+        allow_terminal_padding: bool,
+        capture_telemetry: bool = True,
+        spectrum: Any = None,
+    ) -> Any:
+        numpy = self._numpy
         channels = self.channels
         vocal_audible, backing_audible = request_contract._audibility(settings)
         tracks = (*settings.vocals, settings.backing)
@@ -1045,7 +1207,7 @@ class VocalBus:
                 "peak_dbfs": nodes.SILENCE_DBFS,
                 "rms_dbfs": nodes.SILENCE_DBFS,
                 "gr_db": 0.0,
-                "deess_gr_db": 0.0 if self._deessers[index] is not None else None,
+                "deess_gr_db": 0.0 if slots[index, "deesser"].plugin is not None else None,
                 "audible": bool(audible),
                 "frames": int(frames),
                 "stage": "post_track_gain_pan_pre_vocal_fx",
@@ -1064,8 +1226,10 @@ class VocalBus:
         } if capture_telemetry else None)
 
         for index, (handle, source_frames, audible, track) in enumerate(
-                zip(self._handles, lengths, audibility, tracks)):
+                zip(handles, lengths, audibility, tracks)):
             if not audible:
+                for name in TRACK_SLOTS:
+                    slot_transitions.pop((index, name), None)
                 continue
             is_vocal = index < len(settings.vocals)
             meter = (track_telemetry[index] if is_vocal else backing_telemetry) if capture_telemetry else None
@@ -1074,9 +1238,10 @@ class VocalBus:
             destination_start = max(0, -source_start)
             source_index = max(0, source_start)
             count = min(frames - destination_start, source_frames - source_index)
-            deesser, eq, compressor = self._deessers[index], self._eq_chain[index], self._compressor[index]
-            room, gate = self._track_rooms[index], self._track_gates[index]
-            if count <= 0 and not any((deesser, eq, compressor, room, gate)):
+            active = {name for name in TRACK_SLOTS if (
+                slots[index, name].plugin is not None or (index, name) in slot_transitions
+            )}
+            if count <= 0 and not active:
                 continue
             track_block = numpy.zeros((frames, channels), dtype=numpy.float32)
             if count > 0:
@@ -1085,12 +1250,15 @@ class VocalBus:
                 )
             gain = numpy.float32(10. ** (track.gain_db / 20.))
             pan = numpy.asarray(audition._pan_gains(track.pan), dtype=numpy.float32)
-            if deesser is not None:
+            if "deesser" in active:
                 original = track_block
-                track_block, reduction_db = deesser.process(track_block, track.deess_strength)
+                track_block, reduction_db = self._process_slot_from(
+                    slots, slot_transitions,
+                    (index, "deesser"), track_block, track.deess_strength, allow_terminal_padding,
+                )
                 if meter is not None:
                     meter["deess_gr_db"] = round(reduction_db, 3)
-                if self._reduction_track == index:
+                if reduction_track == index:
                     reduction_audio = (original - track_block) * gain * pan
             track_block *= gain
             track_block *= pan
@@ -1102,32 +1270,34 @@ class VocalBus:
                     before_eq += track_block
                 else:
                     backing_before_eq += track_block
-            if eq is not None:
-                track_block = _process_exact(eq, track_block, self.sample_rate, self._first, numpy,
-                                             allow_terminal_padding=allow_terminal_padding)
+            if "eq" in active:
+                track_block, _ = self._process_slot_from(
+                    slots, slot_transitions, (index, "eq"), track_block, 0., allow_terminal_padding,
+                )
             if capture_telemetry:
                 if is_vocal:
                     after_eq += track_block
                 else:
                     backing_after_eq += track_block
-            if gate is not None:
-                threshold, envelope = gate
-                target = numpy.max(numpy.abs(track_block), axis=1) >= threshold
-                track_block *= envelope.follow(target.astype(numpy.float64)).astype(numpy.float32)[:, None]
-            if compressor is not None:
+            if "gate" in active:
+                track_block, _ = self._process_slot_from(
+                    slots, slot_transitions, (index, "gate"), track_block, 0., allow_terminal_padding,
+                )
+            if "compressor" in active:
                 dry = track_block
-                track_block = _process_exact(compressor, dry, self.sample_rate, self._first, numpy,
-                                             allow_terminal_padding=allow_terminal_padding)
+                track_block, _ = self._process_slot_from(
+                    slots, slot_transitions, (index, "compressor"), dry, 0., allow_terminal_padding,
+                )
                 if meter is not None:
                     meter["gr_db"] = _gr_metrics(dry, track_block, numpy)["gr_db"]
-            if room is not None:
-                wet = numpy.float32(track.fx[7])
-                reflected = room.process(track_block, self.sample_rate, self._first, numpy,
-                                         allow_terminal_padding=allow_terminal_padding)
-                track_block = track_block * (1. - wet) + reflected * wet
-            elif (not track.bypass and not settings.bypass_processing and track.reverb_send > 0.
-                  and (not track.fx or track.fx[7] < 0.)):
+            if self._uses_bus_send(track, settings):
                 send_block += track_block * numpy.float32(track.reverb_send)
+            if "track_room" in active:
+                track_block, _ = self._process_slot_from(
+                    slots, slot_transitions,
+                    (index, "track_room"), track_block, self._slot_amount("track_room", track, settings),
+                    allow_terminal_padding,
+                )
             if is_vocal:
                 vocal_block += track_block
             else:
@@ -1138,7 +1308,7 @@ class VocalBus:
         if capture_telemetry:
             reductions = [row["gr_db"] for row in track_telemetry]
             compressor_metrics = {
-                "enabled": any(plugin is not None for plugin in self._compressor),
+                "enabled": any(slots[index, "compressor"].plugin is not None for index in range(len(tracks))),
                 "gr_db": min(reductions, default=0.),
                 "gr_peak_db": min(reductions, default=0.),
                 "input_rms_dbfs": round(_rms_dbfs(after_eq, numpy), 4),
@@ -1148,28 +1318,27 @@ class VocalBus:
             }
         dry_before_reverb = vocal if capture_telemetry else None
         wet = None
-        if self._reverb_stage is not None:
-            wet = self._reverb_stage.process(
-                send_block, self.sample_rate, self._first, numpy,
-                allow_terminal_padding=allow_terminal_padding,
+        if reverb_stage is not None or BUS_REVERB in slot_transitions:
+            wet, _ = self._process_slot_from(
+                slots, slot_transitions, BUS_REVERB, send_block, settings.reverb_mix, allow_terminal_padding,
             )
-            wet = wet * numpy.float32(settings.reverb_mix)
             vocal = vocal + wet
-        self._first = False
         if capture_telemetry:
-            if self._spectrum is None:
-                self._spectrum = _LiveSpectrumAnalyzer(
+            if spectrum is None:
+                spectrum = _LiveSpectrumAnalyzer(
                     self.sample_rate, self.channels, numpy
                 )
+                if spectrum is not self._spectrum:
+                    self._spectrum = spectrum
             spec_before, spec_after = before_eq, after_eq
             if not numpy.any(spec_before) and numpy.any(backing_before_eq):
                 spec_before, spec_after = backing_before_eq, backing_after_eq
-            self._spectrum.feed(start, spec_before, spec_after)
+            spectrum.feed(start, spec_before, spec_after)
 
         mixed = numpy.add(vocal, backing_block, dtype=numpy.float32)
         if not settings.bypass_processing:
             mixed = nodes._apply_width(mixed, float(settings.width), numpy)
-        if self._reduction_track is not None:
+        if reduction_track is not None:
             mixed = reduction_audio if reduction_audio is not None else numpy.zeros_like(mixed)
         if not numpy.isfinite(mixed).all():
             raise ValueError("PRE-LIMITER 混音产生了 NaN 或无穷大采样。")
@@ -1191,15 +1360,32 @@ class VocalBus:
             "tracks": [*track_telemetry, backing_telemetry],
             "bus": {"pre_limiter": _meter(mixed, numpy)},
             "dynamics": {"compressor": compressor_metrics},
-            "spectrum": self._spectrum.payload(),
+            "spectrum": spectrum.payload(),
             "reverb": {
-                "enabled": self._reverb_stage is not None,
+                "enabled": reverb_stage is not None,
                 "mix": float(settings.reverb_mix),
                 "live": _reverb_levels(send_meter, wet_meter, dry_meter),
                 "kernel_edc": self.reverb_measurement(),
             },
         })
         return mixed
+
+    def _process_block(self, start: int, frames: int, *,
+                       allow_terminal_padding: bool,
+                       capture_telemetry: bool = True) -> Any:
+        return self._process_block_with_state(
+            start,
+            frames,
+            settings=self._request_settings,
+            handles=self._handles,
+            slots=self._slots,
+            slot_transitions=self._slot_transitions,
+            reverb_stage=self._reverb_stage,
+            reduction_track=self._reduction_track,
+            allow_terminal_padding=allow_terminal_padding,
+            capture_telemetry=capture_telemetry,
+            spectrum=self._spectrum,
+        )
 
     def _render_locked(self, frames: int, *,
                        capture_telemetry: bool = True) -> Any:
@@ -1278,30 +1464,42 @@ class VocalBus:
             records.reverse()
             return merge_telemetry_blocks(records)
 
-    def _default_preroll_frames(self, target: int) -> int:
+    def _default_preroll_frames_for(self, target: int, settings: request_contract._Settings,
+                                    slots: dict[_SlotKey, _EffectSlot]) -> int:
         has_reverb_send = any(
             audible and track.reverb_send > 0.0
             for track, audible in zip(
-                self._request_settings.vocals,
-                request_contract._audibility(self._request_settings)[0],
+                settings.vocals,
+                request_contract._audibility(settings)[0],
             )
         )
         seconds = min(
             REALTIME_DEFAULT_WARMUP_MAX_SECONDS,
             audition._audition_preroll_seconds(
-                self._request_settings, self.sample_rate, has_reverb_send,
+                settings, self.sample_rate, has_reverb_send,
             ),
         )
-        if any(self._track_rooms):
-            seconds = max(seconds, 1.5)
-        if any(deesser is not None for deesser in self._deessers):
-            seconds = max(seconds, .45)
+        for (_, name), slot in slots.items():
+            if slot.plugin is not None:
+                if name in ("track_room", "bus_reverb"):
+                    return min(target, round(REVERB_WARMUP_SECONDS * self.sample_rate))
+                if name == "deesser":
+                    seconds = max(seconds, DEESSER_WARMUP_SECONDS)
         return min(target, max(0, int(math.ceil(seconds * self.sample_rate))))
 
-    def _warm_to(self, target: int, requested_preroll: int | None,
-                 reason: str) -> None:
+    def _default_preroll_frames(self, target: int) -> int:
+        return self._default_preroll_frames_for(target, self._request_settings, self._slots)
+
+    def _compute_warmup_window(
+        self,
+        target: int,
+        duration: int,
+        requested_preroll: int | None,
+        settings: request_contract._Settings,
+        slots: dict[_SlotKey, _EffectSlot],
+    ) -> tuple[int, int, bool, str, bool]:
         if requested_preroll is None:
-            warmup_frames = self._default_preroll_frames(target)
+            warmup_frames = self._default_preroll_frames_for(target, settings, slots)
             bounded = warmup_frames < target
             strategy = "bounded_eq_compressor_predelay_reverb_history"
         else:
@@ -1313,16 +1511,124 @@ class VocalBus:
             bounded = warmup_frames < target
             strategy = "explicit_preroll"
         skipped_short = False
-        if (0 < warmup_frames < MIN_STATEFUL_BLOCK_FRAMES
-                and target < self.duration_frames):
-            # A non-terminal history shorter than four frames cannot identify
-            # two channels safely.  Start with a fresh graph instead of feeding
-            # hidden padding into FX state.
+        if 0 < warmup_frames < MIN_STATEFUL_BLOCK_FRAMES and target < duration:
             warmup_frames = 0
             bounded = True
             skipped_short = True
             strategy = "skipped_history_below_safe_stateful_quantum"
         warmup_start = max(0, target - warmup_frames)
+        return warmup_start, warmup_frames, bounded, strategy, skipped_short
+
+    def prepare_seek(self, frame: int, preroll_frames: int | None = None) -> _PreparedSeek:
+        """Build fresh effect slots and run bounded warmup completely outside ``self._lock``."""
+        if isinstance(frame, bool) or not isinstance(frame, int):
+            raise TypeError("frame 必须是整数。")
+        if frame < 0:
+            raise ValueError("frame 不能为负数。")
+        if preroll_frames is not None:
+            if isinstance(preroll_frames, bool) or not isinstance(preroll_frames, int):
+                raise TypeError("preroll_frames 必须是整数或 None。")
+            if preroll_frames < 0:
+                raise ValueError("preroll_frames 不能为负数。")
+        with self._lock:
+            self._ensure_open()
+            owner = self._parameter_owner
+            settings = self._request_settings
+            options = self._options
+            reduction_track = self._reduction_track
+            duration = self.duration_frames
+            structure = self._effect_structure(options, settings)
+
+        slots = self._build_slots(structure, structure, settings)
+        warmup_start, warmup_frames, bounded, strategy, skipped_short = self._compute_warmup_window(
+            frame, duration, preroll_frames, settings, slots,
+        )
+        remaining = frame - warmup_start
+        if remaining > 0:
+            empty_transitions: dict[_SlotKey, _SlotTransition] = {}
+            reverb_stage = slots[BUS_REVERB].plugin
+            paths = (*self._prepared.vocal_paths, self._prepared.backing_path)
+            position = warmup_start
+            with ExitStack() as stack:
+                handles = [
+                    stack.enter_context(self._soundfile.SoundFile(str(path), "r"))
+                    for path in paths
+                    if path is not None
+                ]
+                while remaining > 0:
+                    count = min(nodes.CHUNK_FRAMES, remaining)
+                    tail = remaining - count
+                    if 0 < tail < MIN_STATEFUL_BLOCK_FRAMES:
+                        count -= MIN_STATEFUL_BLOCK_FRAMES - tail
+                    process_frames = min(count, max(0, duration - position))
+                    if process_frames > 0:
+                        terminal = position + process_frames >= duration
+                        self._process_block_with_state(
+                            position,
+                            process_frames,
+                            settings=settings,
+                            handles=handles,
+                            slots=slots,
+                            slot_transitions=empty_transitions,
+                            reverb_stage=reverb_stage,
+                            reduction_track=reduction_track,
+                            allow_terminal_padding=terminal,
+                            capture_telemetry=False,
+                        )
+                    position += count
+                    remaining -= count
+        last_warmup = {
+            "reason": "seek",
+            "requested_frame": int(frame),
+            "warmup_start_frame": int(warmup_start),
+            "warmup_frames": int(warmup_frames),
+            "bounded": bool(bounded),
+            "strategy": strategy,
+            "skipped_below_safe_quantum": bool(skipped_short),
+        }
+        return _PreparedSeek(
+            owner=owner,
+            frame=frame,
+            preroll_frames=preroll_frames,
+            settings=settings,
+            options=options,
+            structure=structure,
+            duration=duration,
+            slots=slots,
+            last_warmup=last_warmup,
+        )
+
+    def apply_seek(self, prepared: _PreparedSeek) -> None:
+        """Install a locklessly warmed seek state inside a sub-millisecond lock swap."""
+        for attempt in range(3):
+            with self._lock:
+                self._ensure_open()
+                if not isinstance(prepared, _PreparedSeek) or prepared.owner is not self._parameter_owner:
+                    raise ValueError("定位计划不属于当前 PRE-LIMITER 会话。")
+                current_sig = self._effect_structure(self._options, self._request_settings)
+                if (prepared.structure == current_sig
+                        and prepared.options == self._options
+                        and prepared.settings == self._request_settings
+                        and prepared.duration == self.duration_frames) or attempt == 2:
+                    self._slots = prepared.slots
+                    self._effects_signature = prepared.structure
+                    self._slot_transitions.clear()
+                    self._update_bus_reverb()
+                    self.effect_rebuild_count += 1
+                    self.slot_rebuild_count += sum(slot.plugin is not None for slot in self._slots.values())
+                    self._telemetry_records.clear()
+                    if self._spectrum is not None:
+                        self._spectrum.reset()
+                    self.position_frame = prepared.frame
+                    self.last_warmup = dict(prepared.last_warmup)
+                    return
+            prepared = self.prepare_seek(prepared.frame, prepared.preroll_frames)
+
+    def _warm_to(self, target: int, requested_preroll: int | None,
+                 reason: str) -> None:
+        warmup_start, warmup_frames, bounded, strategy, skipped_short = self._compute_warmup_window(
+            target, self.duration_frames, requested_preroll, self._request_settings, self._slots,
+        )
         self.position_frame = warmup_start
         remaining = target - warmup_start
         while remaining > 0:
@@ -1344,25 +1650,14 @@ class VocalBus:
         }
 
     def seek(self, frame: int, preroll_frames: int | None = None) -> None:
-        """Reset effects, seek sources, and synchronously warm bounded history."""
-        if isinstance(frame, bool) or not isinstance(frame, int):
-            raise TypeError("frame 必须是整数。")
-        if frame < 0:
-            raise ValueError("frame 不能为负数。")
-        with self._lock:
-            self._ensure_open()
-            self._telemetry_records.clear()
-            if self._spectrum is not None:
-                self._spectrum.reset()
-            self._rebuild_effects()
-            self._warm_to(frame, preroll_frames, "seek")
+        """Reset effects, seek sources, and synchronously warm bounded history outside self._lock."""
+        self.apply_seek(self.prepare_seek(frame, preroll_frames))
 
     def set_parameters(self, request: Mapping[str, Any]) -> None:
         """Apply validated parameters without rendering an intermediate file.
 
         Gain, pan, reverb send, mute/solo and width change only future block
-        scalars.  A structural EQ/compressor/reverb/pre-delay change rebuilds
-        that graph and warms bounded source history at the current position.
+        scalars. Structural edits warm and crossfade the affected slots.
         The source paths, order, content fingerprint, sample rate, and stereo
         channel layout are immutable for the lifetime of the session.
         """
@@ -1397,53 +1692,116 @@ class VocalBus:
                 "解码器、采样率与双声道布局。"
             )
         structure = self._effect_structure(options, settings)
+        source_end = self._source_end(settings)
+        duration = self._duration(settings, options, source_end)
         with self._lock:
-            rebuild = structure != self._effects_signature
-        built = self._build_effects(settings, options) if rebuild else None
-        reverb_edc = (
-            self._prepare_reverb_edc(built, settings, options)
-            if built is not None and self._measure_reverb else None
-        )
+            self._ensure_open()
+            base = self._effects_signature
+        keys = [key for key in structure if structure[key] != base[key]]
+        slots = self._build_slots(keys, structure, settings)
+        reverb_edc = None
+        if BUS_REVERB in slots and self._measure_reverb:
+            reverb_edc = self._prepare_reverb_edc(slots[BUS_REVERB].plugin, settings, options)
+        with self._lock:
+            self._ensure_open()
+            position = self.position_frame
+        warmup_frames = self._warm_slots(slots, settings, position, duration)
         return _PreparedParameters(
-            owner, settings, options, reduction_track=reduction_track, effects=built,
-            effects_structure=structure, reverb_edc=reverb_edc,
+            owner, settings, options, reduction_track, base, structure, slots,
+            position, warmup_frames, source_end, duration, reverb_edc,
         )
+
+    def _reprepare_fallback(
+        self,
+        prepared: _PreparedParameters,
+        base_signature: _SlotSignatures,
+        position: int,
+    ) -> tuple[_SlotSignatures, dict[_SlotKey, _EffectSlot], int, dict[str, Any] | None]:
+        keys = [key for key in prepared.structure
+                if prepared.structure[key] != base_signature[key]]
+        slots = self._build_slots(keys, prepared.structure, prepared.settings)
+        reverb_edc = prepared.reverb_edc
+        if BUS_REVERB in slots and reverb_edc is None and self._measure_reverb:
+            reverb_edc = self._prepare_reverb_edc(slots[BUS_REVERB].plugin, prepared.settings, prepared.options)
+        warmup_frames = self._warm_slots(
+            slots, prepared.settings, position, prepared.duration, fallback=True,
+        )
+        return base_signature, slots, warmup_frames, reverb_edc
 
     def apply_parameters(self, prepared: _PreparedParameters) -> None:
         """Apply an already validated, session-owned plan at a block boundary."""
-        with self._lock:
-            self._ensure_open()
-            if not isinstance(prepared, _PreparedParameters) or prepared.owner is not self._parameter_owner:
-                raise ValueError('参数计划不属于当前 PRE-LIMITER 会话。')
-            settings, options = prepared.settings, prepared.options
-            previous_position = int(self.position_frame)
-            self._request_settings = settings
-            self._options = options
-            self._reduction_track = prepared.reduction_track
-            self.source_end_frame = self._source_end(settings)
-            self.duration_frames = self._duration(settings)
-            structure = self._effect_structure(options, settings)
-            if structure != self._effects_signature:
-                built = prepared.effects
-                reverb_edc = prepared.reverb_edc
-                if built is None or built.structure != structure:
-                    # Recover safely from rapid control-thread toggles (S0 -> S1 -> S0)
-                    # where prepare_parameters saw the previous signature before DSP applied S1.
-                    built = self._build_effects(settings, options)
-                    reverb_edc = (
-                        self._prepare_reverb_edc(built, settings, options)
-                        if self._measure_reverb else None
-                    )
-                self._effects_signature = structure
-                self._telemetry_records.clear()
-                # The window is a measurement of consecutive rendered audio.
-                # Keep it across an edit: rebuilding every 65 ms must not
-                # starve the 100 ms analysis window. Seeks still reset it.
-                self._rebuild_effects(built, reverb_edc=reverb_edc)
-                self._warm_to(
-                    previous_position, None,
-                    "structural_parameter_change",
-                )
+        drift_limit = round(MAX_PREPARED_DRIFT_SECONDS * self.sample_rate)
+        candidate: tuple[_SlotSignatures, dict[_SlotKey, _EffectSlot], int, dict[str, Any] | None, int] | None = None
+        fallback_used = False
+        need_base: _SlotSignatures | None = None
+        need_position = 0
+        for attempt in range(3):
+            with self._lock:
+                self._ensure_open()
+                if not isinstance(prepared, _PreparedParameters) or prepared.owner is not self._parameter_owner:
+                    raise ValueError('参数计划不属于当前 PRE-LIMITER 会话。')
+                position = self.position_frame
+                if candidate is None:
+                    slots = prepared.slots
+                    warmup_frames = prepared.warmup_frames
+                    reverb_edc = prepared.reverb_edc
+                    stale_graph = prepared.base_structure is not self._effects_signature
+                    drifted = abs(position - prepared.position) > drift_limit
+                    needs_rebuild = stale_graph or (bool(slots) and drifted)
+                else:
+                    cand_base, slots, warmup_frames, reverb_edc, cand_position = candidate
+                    stale_graph = cand_base is not self._effects_signature
+                    drifted = abs(position - cand_position) > drift_limit
+                    needs_rebuild = stale_graph or (bool(slots) and drifted)
+                if needs_rebuild and attempt < 2:
+                    fallback_used = True
+                    need_base = self._effects_signature
+                    need_position = position
+                else:
+                    previous = self._request_settings
+                    self._request_settings = prepared.settings
+                    self._options = prepared.options
+                    self._reduction_track = prepared.reduction_track
+                    self.source_end_frame = prepared.source_end
+                    self.duration_frames = prepared.duration
+                    if not slots:
+                        return
+
+                    for key, slot in slots.items():
+                        index, name = key
+                        if position > 0:
+                            current_fade = self._slot_transitions.get(key)
+                            if current_fade is None or current_fade.frames_done:
+                                track = previous.vocals[index] if 0 <= index < len(previous.vocals) else previous.backing
+                                self._slot_transitions[key] = _SlotTransition(
+                                    self._slots[key], self._slot_amount(name, track, previous), current_fade,
+                                )
+                        self._slots[key] = slot
+                    self._effects_signature = prepared.structure
+                    self.effect_rebuild_count += 1
+                    self.slot_rebuild_count += len(slots)
+                    if BUS_REVERB in slots:
+                        self._update_bus_reverb()
+                        if self._measure_reverb:
+                            self._install_reverb_edc(reverb_edc)
+                    # Keep the analyzer window across edits so fast drags can still
+                    # complete a spectrum measurement.
+                    self._telemetry_records.clear()
+                    warmup_end = min(position if (fallback_used or stale_graph or drifted) else prepared.position, prepared.duration)
+                    clamped_warmup = min(warmup_frames, warmup_end)
+                    self.last_warmup = {
+                        "reason": "structural_parameter_change",
+                        "requested_frame": int(position),
+                        "warmup_start_frame": int(warmup_end - clamped_warmup),
+                        "warmup_frames": int(clamped_warmup),
+                        "bounded": bool(clamped_warmup < warmup_end),
+                        "strategy": "fallback_slot_history" if (fallback_used or stale_graph or drifted) else "prepared_slot_history",
+                        "skipped_below_safe_quantum": bool(0 < warmup_end < MIN_STATEFUL_BLOCK_FRAMES),
+                    }
+                    return
+            assert need_base is not None
+            re_base, re_slots, re_warmup, re_edc = self._reprepare_fallback(prepared, need_base, need_position)
+            candidate = (re_base, re_slots, re_warmup, re_edc, need_position)
 
     def snapshot(self) -> dict[str, Any]:
         """Return control-path state for orchestration and diagnostics."""
@@ -1473,12 +1831,15 @@ class VocalBus:
                     "accept_1_to_3_frames_only_when_reaching_duration"
                 ),
                 "effect_rebuild_count": int(self.effect_rebuild_count),
+                "slot_rebuild_count": int(self.slot_rebuild_count),
                 "telemetry_schema": TELEMETRY_SCHEMA,
                 "telemetry_history_blocks": TELEMETRY_HISTORY_BLOCKS,
                 "telemetry_spectrum_interval_ms": TELEMETRY_SPECTRUM_INTERVAL_MS,
                 "reverb_kernel_edc": self.reverb_measurement(),
                 "last_warmup": dict(self.last_warmup),
-                "warnings": list(self._warnings),
+                "warnings": list(dict.fromkeys(
+                    warning for slot in self._slots.values() for warning in slot.warnings
+                )),
                 "cache_hit": bool(self._prepared.cache_hit),
                 "cache_source": str(self._prepared.cache_source),
                 "source_token": self.source_token,
@@ -1512,8 +1873,8 @@ class VocalBus:
             if self._closed:
                 return
             self._close_handles()
-            self._eq_chain = None
-            self._compressor = None
+            self._slots.clear()
+            self._slot_transitions.clear()
             self._reverb = None
             self._reverb_stage = None
             self._telemetry_records.clear()

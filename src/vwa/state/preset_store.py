@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from vwa.app.common import SidecarBusy, exclusive_sidecar, native_path
+from vwa.app.vwa_io import StatCache, atomic_write_bytes
 from vwa.tuning.preset_documents import (
     CONTRACTS, PREPARATION_KEYS,
     ID_PATTERN,
@@ -52,7 +53,6 @@ MAX_ALIAS_CHARACTERS = 80
 MAX_VERSION_BLOBS = 512
 
 PRESET_TYPES = frozenset(TYPES)
-_REPARSE_ATTRIBUTE = 0x400
 _ID_PATTERN = re.compile(ID_PATTERN)
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _BLOB_NAME_PATTERN = re.compile(r"^[0-9a-f]{64}\.(?:json|vwastyle)$")
@@ -108,9 +108,9 @@ def _is_reparse(path: Path, info: os.stat_result | None = None) -> bool:
     info = _lstat(path) if info is None else info
     if info is None:
         return False
-    if stat.S_ISLNK(info.st_mode):
-        return True
-    if getattr(info, "st_file_attributes", 0) & _REPARSE_ATTRIBUTE:
+    from vwa.app.vwa_paths import is_link_reparse
+
+    if is_link_reparse(info, path):
         return True
     try:
         return path.is_symlink() or path.is_junction()
@@ -241,15 +241,7 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
             "库索引在写入期间被移除，请刷新后重试。",
         )
 
-    name = None
-    try:
-        descriptor, name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=native_path(parent)
-        )
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
+    def _before_replace():
         _recheck_guard(guard)
         if not _leaf_unchanged(path, leaf_before):
             raise _failure(
@@ -268,8 +260,9 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
                     "library_stale",
                     "库索引在写入期间发生变化，请刷新后重试。",
                 )
-        os.replace(native_path(name), native_path(path))
-        name = None
+
+    try:
+        atomic_write_bytes(path, raw, before_replace=_before_replace)
         _recheck_guard(guard)
         _regular_info(path, code="library_corrupt", label=path.name)
         if _read_bytes(
@@ -287,12 +280,6 @@ def _atomic_replace(path: Path, raw: bytes, *, expected: Any = _UNSET) -> None:
             "无法原子写入预设库元数据。",
             reason=str(error),
         ) from error
-    finally:
-        if name is not None:
-            try:
-                Path(name).unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _publish_immutable(path: Path, raw: bytes) -> bool:
@@ -645,14 +632,15 @@ class PresetStore:
         if root is None:
             # Resolve beside common.py, matching the source-relative default
             # without consulting mutable workspace preferences.
-            from vwa.app.common import ROOT
+            from vwa.app.common import DATA_ROOT
 
-            root = ROOT / "user-presets"
+            root = DATA_ROOT / "user-presets"
         self.root = _absolute_path(root)
         self.index_path = self.root / INDEX_FILENAME
         self.previous_index_path = self.root / PREVIOUS_INDEX_FILENAME
         self.lock_path = self.root / LOCK_FILENAME
         self.history_path = self.root / HISTORY_DIRECTORY
+        self._filtered_snapshots = StatCache()
 
     def _inspect_root(self) -> _PathGuard:
         return _guard_path(self.root)
@@ -725,7 +713,7 @@ class PresetStore:
                 reason=str(error),
             ) from error
 
-    def _read_current(self) -> _State:
+    def _read_current(self, *, payload_type=None) -> _State:
         _guard_path(self.root)
         info = _lstat(self.index_path)
         if info is None:
@@ -751,7 +739,8 @@ class PresetStore:
                 reason=str(error),
             ) from error
         entries = _decode_index(raw)
-        records = tuple(self._load_record(row) for row in entries)
+        records = tuple(self._load_record(row) for row in entries
+                        if payload_type is None or row["type"] == payload_type)
         return _State(_sha256(raw), raw, entries, records)
 
     def _read_previous(self) -> _State:
@@ -862,8 +851,8 @@ class PresetStore:
         return _Record(dict(row), raw, document, entry)
 
     @staticmethod
-    @lru_cache(maxsize=1)
-    def _builtin_records() -> tuple[_Record, ...]:
+    @lru_cache(maxsize=8)
+    def _builtin_records(payload_type=None) -> tuple[_Record, ...]:
         try:
 
             values = builtin_documents()
@@ -878,6 +867,8 @@ class PresetStore:
         records: list[_Record] = []
         seen: set[tuple[str, str]] = set()
         for position, value in enumerate(values):
+            if payload_type is not None and value.get('type') != payload_type:
+                continue
             try:
                 document = validate_document(value, allow_builtin=True)
                 identifier = document["id"]
@@ -942,14 +933,42 @@ class PresetStore:
         """Return builtins plus local rows without creating or writing anything."""
 
         self._inspect_root()
-        state = self._read_current()
-        snapshot = self._snapshot_from(state)
-        if payload_type is not None:
-            snapshot['payloads'] = {
-                (row.document['id'], row.document['version']): copy.deepcopy(row.document['payload'])
-                for row in (*self._builtin_records(), *state.records) if row.document['type'] == payload_type
-            }
-        return snapshot
+        if payload_type is None:
+            return self._snapshot_from(self._read_current())
+        info = _lstat(self.index_path)
+        if info is not None and (_is_reparse(self.index_path, info) or not stat.S_ISREG(info.st_mode)):
+            raise _failure("library_corrupt", "预设库索引不是安全的普通文件。")
+        return self._filtered_snapshots.read(payload_type, (self.index_path,),
+                                             lambda: self._snapshot_payloads(payload_type))
+
+    def query_indexed(self, *, kind: str | None = None, query: str = "") -> list[dict[str, Any]]:
+        """Query local presets via the SQLite WAL index (auto-migrating library.json on first read)."""
+        from vwa.state.preset_sqlite_store import PresetSqliteStore
+
+        sql = PresetSqliteStore(self.root)
+        if not sql.db_path.is_file() and self.index_path.is_file():
+            sql.ensure_migrated_from_legacy_json()
+        if sql.db_path.is_file():
+            return sql.list_entries(kind=kind, query=query)
+        rows = self.snapshot(payload_type=kind).get("entries", [])
+        if not query.strip():
+            return [dict(r) for r in rows if not r.get("builtin")]
+        needle = query.strip().casefold()
+        return [
+            dict(r) for r in rows
+            if not r.get("builtin")
+            and (needle in str(r.get("name", "")).casefold() or needle in str(r.get("alias", "")).casefold())
+        ]
+
+    def _snapshot_payloads(self, payload_type):
+        state = self._read_current(payload_type=payload_type)
+        records = (*self._builtin_records(payload_type), *state.records)
+        return {
+            'revision': state.revision,
+            'entries': [dict(row.entry) for row in records],
+            'payloads': {(row.document['id'], row.document['version']): copy.deepcopy(row.document['payload'])
+                         for row in records},
+        }
 
     def _assert_revision(
         self, state: _State, expected_revision: str | None
@@ -1103,6 +1122,11 @@ class PresetStore:
         if old_raw is not None:
             _atomic_replace(self.previous_index_path, old_raw)
         _atomic_replace(self.index_path, raw, expected=old_raw)
+        try:
+            from vwa.state.preset_sqlite_store import PresetSqliteStore
+            PresetSqliteStore(self.root).sync_entries(normalized)
+        except OSError:
+            pass
         return _sha256(raw)
     def _put_raw(
         self,

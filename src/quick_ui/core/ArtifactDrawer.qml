@@ -89,7 +89,7 @@ Rectangle {
             contentWidth: width
             contentHeight: listing.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: UiScrollBar { theme: drawer.theme; policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
                 id: listing
@@ -241,29 +241,29 @@ Rectangle {
         theme: drawer.theme
         Repeater {
             model: drawer.fileMenuRow.actions || []
-            delegate: MenuItem {
+            delegate: UiMenuItem {
                 required property var modelData
                 text: modelData.label || ""
                 onTriggered: drawer.song.sendFileTo(modelData.id, drawer.fileMenuRow.path)
             }
         }
-        MenuSeparator {
+        UiMenuSeparator {
             visible: (drawer.fileMenuRow.actions || []).length > 0
             height: visible ? implicitHeight : 0
         }
-        MenuItem {
+        UiMenuItem {
             text: drawer.t("在资源管理器定位")
             onTriggered: drawer.song.fileAction("reveal", drawer.fileMenuRow.path)
         }
-        MenuItem {
+        UiMenuItem {
             text: drawer.t("用外部程序打开")
             onTriggered: drawer.song.fileAction("open", drawer.fileMenuRow.path)
         }
-        MenuItem {
+        UiMenuItem {
             text: drawer.t("复制文件路径")
             onTriggered: drawer.song.fileAction("copy", drawer.fileMenuRow.path)
         }
-        MenuItem {
+        UiMenuItem {
             text: drawer.t("移除关联（不删原文件）")
             visible: !!drawer.fileMenuRow.removable
             enabled: visible
@@ -272,10 +272,10 @@ Rectangle {
         }
     }
 
-    FileDialog {
+    VwaFileDialog {
         id: attachDialog
         title: drawer.t("关联外部文件")
         fileMode: FileDialog.OpenFiles
-        onAccepted: drawer.song.linkFiles(selectedFiles)
+        onChosenFiles: files => drawer.song.linkFiles(files)
     }
 }

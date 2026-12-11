@@ -431,11 +431,11 @@ Rectangle {
         helpText: modelData.label || modelData.shortLabel
         onClicked: page.controller.setTargetFormat(modelData.id)
     }
-    FileDialog {
+    VwaFileDialog {
         id: sourceFileDialog
         title: page.t("选择虚拟歌手工程")
         nameFilters: [page.catalog.openFileFilter, page.t("所有文件 (*)")]
-        onAccepted: { const f = selectedFile; Qt.callLater(() => page.controller.loadSource(f)) }
+        onChosen: f => page.controller.loadSource(f)
     }
     FolderDialog {
         id: outputFolderDialog

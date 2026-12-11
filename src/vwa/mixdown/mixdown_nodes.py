@@ -250,25 +250,47 @@ def biquad_coefficients(
     return b0, b1, b2, a0, a1, a2
 
 
+def _validated_frequencies(frequencies_hz: Iterable[float], rate: float) -> list[float]:
+    nyquist = rate / 2.0
+    result = []
+    for raw_frequency in frequencies_hz:
+        frequency = _finite_number(raw_frequency, 'frequency_hz')
+        if frequency <= 0.0 or frequency >= nyquist:
+            raise ValueError('响应频率必须位于 0 Hz 与奈奎斯特频率之间。')
+        result.append(frequency)
+    return result
+
+
+def _sos_row(coefficients: tuple[float, float, float, float, float, float]) -> list[float]:
+    b0, b1, b2, a0, a1, a2 = coefficients
+    return [b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]
+
+
+def _sos_response_db(
+    sos_rows: Sequence[Sequence[float]],
+    frequencies_hz: Iterable[float],
+    sample_rate: float,
+) -> list[float]:
+    rate = _valid_sample_rate(sample_rate)
+    frequencies = _validated_frequencies(frequencies_hz, rate)
+    if not frequencies:
+        return []
+    if not sos_rows:
+        return [0.0 for _ in frequencies]
+    import numpy as np
+    from scipy.signal import sosfreqz
+
+    sos = np.asarray(sos_rows, dtype=np.float64)
+    _, response = sosfreqz(sos, worN=np.asarray(frequencies, dtype=np.float64), fs=rate)
+    magnitudes = np.maximum(np.abs(response), 1e-15)
+    return (20.0 * np.log10(magnitudes)).tolist()
+
+
 def _response_from_coefficients_db(
     coefficients: tuple[float, float, float, float, float, float],
     frequencies_hz: Iterable[float], sample_rate: float,
 ) -> list[float]:
-    b0, b1, b2, a0, a1, a2 = coefficients
-    rate = _valid_sample_rate(sample_rate)
-    result = []
-    for raw_frequency in frequencies_hz:
-        frequency = _finite_number(raw_frequency, 'frequency_hz')
-        if frequency <= 0.0 or frequency >= rate / 2.0:
-            raise ValueError('响应频率必须位于 0 Hz 与奈奎斯特频率之间。')
-        omega = 2.0 * math.pi * frequency / rate
-        z1 = complex(math.cos(omega), -math.sin(omega))
-        z2 = z1 * z1
-        numerator = b0 + b1 * z1 + b2 * z2
-        denominator = a0 + a1 * z1 + a2 * z2
-        magnitude = abs(numerator) / max(abs(denominator), 1e-15)
-        result.append(20.0 * math.log10(max(magnitude, 1e-15)))
-    return result
+    return _sos_response_db([_sos_row(coefficients)], frequencies_hz, sample_rate)
 
 
 def band_response_db(
@@ -277,27 +299,26 @@ def band_response_db(
 ) -> list[float]:
     """Evaluate one band's magnitude response in dB."""
     rate = _valid_sample_rate(sample_rate)
-    frequencies = list(frequencies_hz)
     coefficients = biquad_coefficients(band, rate)
-    return _response_from_coefficients_db(coefficients, frequencies, rate)
+    return _response_from_coefficients_db(coefficients, frequencies_hz, rate)
 
 
 def frequency_response_db(
     bands: Iterable[Mapping[str, Any]], frequencies_hz: Iterable[float],
     sample_rate: float = DEFAULT_SAMPLE_RATE, enabled_only: bool = True,
 ) -> list[float]:
-    """Sum the magnitude responses of enabled bands at each frequency."""
+    """Sum the magnitude responses of enabled bands at each frequency via scipy.signal.sosfreqz."""
     rate = _valid_sample_rate(sample_rate)
     frequencies = list(frequencies_hz)
-    total = [0.0 for _ in frequencies]
+    sos_rows = []
     for index, raw_band in enumerate(bands):
         band = normalize_band(raw_band, index, sample_rate=rate)
         if enabled_only and not band['enabled']:
             continue
-        response = band_response_db(band, frequencies, rate)
-        for index, value in enumerate(response):
-            total[index] += value
-    return total
+        sos_rows.append(_sos_row(biquad_coefficients(band, rate)))
+    if not sos_rows:
+        return [0.0 for _ in frequencies]
+    return _sos_response_db(sos_rows, frequencies, rate)
 
 
 def response_curve(

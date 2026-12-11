@@ -8,7 +8,6 @@ diagnostics remain intact instead of being guessed or sent to a remote service.
 import json
 import re
 from functools import lru_cache
-from pathlib import Path
 
 LANGUAGES = (('简体中文', 'zh-CN'), ('日本語', 'ja'), ('English', 'en'))
 _language = 'zh-CN'
@@ -16,6 +15,7 @@ from vwa import APP_ROOT
 
 _root = APP_ROOT / 'assets/i18n'
 _placeholder = re.compile(r'\{(\d+)\}')
+_TODO_SENTINEL = '__TODO__'
 
 
 def normalize_language(value):
@@ -34,22 +34,22 @@ def current_language():
 
 @lru_cache(maxsize=2)
 def catalog(language):
-    if language == 'zh-CN':
+    if language not in ('en', 'ja'):
         return {}
-    try:
-        values = json.loads((_root / (language + '.json')).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    lang_dir = _root / language
+    if not lang_dir.is_dir():
         return {}
-    if not isinstance(values, dict):
-        return {}
-    try:
-        additions = json.loads((_root / 'additions.json').read_text(encoding='utf-8'))
-        values.update(additions.get(language, {}))
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    # Malformed translated placeholders must never hide a functional warning.
+    values = {}
+    for path in sorted(lang_dir.glob('*.json')):
+        try:
+            module_data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(module_data, dict):
+            values.update(module_data)
+    # Malformed translated placeholders or unfilled __TODO__ must never hide a functional warning.
     return {key: value for key, value in values.items()
-            if isinstance(key, str) and isinstance(value, str) and value
+            if isinstance(key, str) and isinstance(value, str) and value and value != _TODO_SENTINEL
             and sorted(_placeholder.findall(key)) == sorted(_placeholder.findall(value))}
 
 

@@ -8,17 +8,26 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 import time
 from pathlib import Path
 from typing import Any
 
-from vwa.app.vwa_io import atomic_json, exclusive_sidecar
+from vwa.app.vwa_io import (
+    FutureSchemaError,
+    StatCache,
+    atomic_json,
+    exclusive_sidecar,
+    preserve_corrupt_file,
+    read_json_with_recovery,
+)
 from vwa.app.i18n import normalize_language
 from vwa.state import legacy_reader
-from vwa.app.vwa_paths import ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT
 
 CONFIG_SCHEMA_VERSION = 4
+_CONFIG_CACHE = StatCache()
 
 CONFIG_DEFAULTS: dict[str, Any] = {
     "schema_version": CONFIG_SCHEMA_VERSION,
@@ -71,7 +80,7 @@ _SECTIONS = {
     'general': {'language': 'zh_CN', 'theme': 'system', 'material': 'auto',
                 'ui_scale': 1.0, 'reduced_motion': False},
     'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
-                 'qt_graphics_api': 'auto', 'chorus_pitch_engine': 'signalsmith_8khz',
+                 'qt_graphics_api': 'auto',
                  'alignment_engine': 'tifa'},
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
                         'max_parallel_downloads': 2, 'default_jobs_dir': '',
@@ -84,20 +93,24 @@ _ALIASES = {
     'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
     'audio_output_device': ('hardware', 'audio_device_id'), 'network_proxy_mode': ('network_storage', 'proxy_mode'),
     'download_source': ('network_storage', 'preferred_mirror'),
+    'network_proxy_url': ('network_storage', 'proxy_url'),
     'download_workers': ('network_storage', 'max_parallel_downloads'),
     'output_directory': ('network_storage', 'default_jobs_dir'),
     'registered_job_roots': ('network_storage', 'registered_job_roots'),
     'registered_jobs': ('network_storage', 'registered_jobs'),
     'check_for_updates': ('updates', 'auto_check'), 'auto_download_updates': ('updates', 'auto_download'),
     'update_channel': ('updates', 'channel'),
-    'proxy_url': ('network_storage', 'proxy_url'), 'gpu_backend': ('hardware', 'gpu_backend'),
-    'cpu_threads': ('hardware', 'cpu_threads'), 'chorus_pitch_engine': ('hardware', 'chorus_pitch_engine'),
+    'gpu_backend': ('hardware', 'gpu_backend'), 'cpu_threads': ('hardware', 'cpu_threads'),
     'alignment_engine': ('hardware', 'alignment_engine'),
 }
 
 
 def _canonical(raw, *, override_flat=False):
     raw = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+    # The settings UI historically writes proxy_url. It takes precedence over
+    # network_proxy_url when both flat spellings are supplied.
+    if 'proxy_url' in raw:
+        raw['network_proxy_url'] = raw.pop('proxy_url')
     result = {key: value for key, value in raw.items() if key not in _ALIASES and key not in _SECTIONS}
     result.setdefault('schema_version', CONFIG_SCHEMA_VERSION)
     for section, defaults in _SECTIONS.items():
@@ -111,10 +124,17 @@ def _canonical(raw, *, override_flat=False):
             if old == 'ui_language' and value == 'zh-CN':
                 value = 'zh_CN'
             if old == 'ui_scale' and type(value) is int:
-                value = value / 100
+                value = value / 100 if 50 <= value <= 300 else defaults[key]
             if old == 'audio_output_device' and value == '':
                 value = 'auto'
             result[section][key] = value
+    general = result['general']
+    scale = general['ui_scale']
+    if type(scale) not in (int, float) or not .5 <= scale <= 3.:
+        general['ui_scale'] = _SECTIONS['general']['ui_scale']
+    network = result['network_storage']
+    if network['preferred_mirror'] in ('ghfast', 'ghfast.top', 'gh_fast'):
+        network['preferred_mirror'] = 'mirror'
     return result
 
 
@@ -129,37 +149,48 @@ def _compat_view(config):
         if old == 'audio_output_device' and value == 'auto':
             value = ''
         result[old] = value
+    result['proxy_url'] = result['network_proxy_url']
     return result
 
 
+def _clean_obsolete_fields(doc: dict[str, Any]) -> bool:
+    cleaned = False
+    if doc.get('chorus_pitch_engine') == 'signalsmith_8khz':
+        doc.pop('chorus_pitch_engine', None)
+        cleaned = True
+    hw = doc.get('hardware')
+    if isinstance(hw, dict) and hw.get('chorus_pitch_engine') == 'signalsmith_8khz':
+        hw.pop('chorus_pitch_engine', None)
+        cleaned = True
+    return cleaned
+
+
 def save_config_changes(changes, root=None):
-    root = Path(ROOT if root is None else root)
+    root = Path(os.path.abspath(DATA_ROOT if root is None else root))
     target = root / 'config.json'
     with exclusive_sidecar(root / 'config.json.lock', blocking=True):
-        current, _ = load_validated_config(root)
+        current, warnings, prior_version, _ = _cached_config(root)
+        if type(prior_version) is int and prior_version > CONFIG_SCHEMA_VERSION:
+            raise ValueError('高版本配置文件禁止在当前版本覆盖写入。')
+        if any(w.startswith('config_parse_error:') for w in warnings):
+            preserve_corrupt_file(target)
         stored = _canonical({**_canonical(current), **changes}, override_flat=True)
-        if target.is_file() and current.get('schema_version') == CONFIG_SCHEMA_VERSION:
-            raw = legacy_reader.read_object(target)
-            version = raw.get('schema_version', 1)
-            if type(version) is not int:
-                version = 1
-            if version < CONFIG_SCHEMA_VERSION:
-                backup = root / f'config.json.v{version}.bak'
-                if not backup.exists():
-                    backup.write_bytes(target.read_bytes())
-        atomic_json(target, stored)
+        _clean_obsolete_fields(stored)
+        _backup_config(target, prior_version)
+        atomic_json(target, stored, backups=2)
+        _CONFIG_CACHE.invalidate(root)
 
 
 def load_appearance(root=None):
-    config, _ = load_validated_config(ROOT if root is None else root)
+    config, _ = load_validated_config(DATA_ROOT if root is None else root)
     return normalize_appearance(config)
 
 
 def save_appearance(values):
-    config, _ = load_validated_config(ROOT)
+    config, _ = load_validated_config(DATA_ROOT)
     prior = normalize_appearance(config)
     prepared = normalize_appearance({**prior, **values})
-    save_config_changes({key: prepared[key] for key in values if key in prepared})
+    save_config_changes({key: prepared[key] for key in values if key in prepared}, DATA_ROOT)
 
 
 def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
@@ -169,12 +200,19 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     so downgrades never lose user fields; malformed known keys heal to safe defaults.
     """
     warnings: list[str] = []
-    if not isinstance(raw, dict):
+    migrated = not isinstance(raw, dict)
+    if migrated:
         warnings.append("config_root_invalid: reset to defaults")
-        return _compat_view(_canonical({})), warnings, True
+        raw = {}
+    else:
+        raw_mirror = raw.get('download_source')
+        nested_mirror = raw.get('network_storage', {}).get('preferred_mirror') if isinstance(raw.get('network_storage'), dict) else None
+        if raw_mirror in ('ghfast', 'ghfast.top', 'gh_fast') or nested_mirror in ('ghfast', 'ghfast.top', 'gh_fast'):
+            migrated = True
 
     result = _compat_view(_canonical(raw))
-    migrated = False
+    if _clean_obsolete_fields(result):
+        migrated = True
 
     raw_ver = result.get("schema_version")
     if type(raw_ver) is not int or raw_ver < CONFIG_SCHEMA_VERSION:
@@ -217,7 +255,7 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
 
     # Validate mdx_overlap (0.0 <= x < 1.0)
     overlap = result.get("mdx_overlap")
-    if type(overlap) not in (int, float) or not math.isfinite(overlap) or not (0.0 <= float(overlap) < 1.0):
+    if type(overlap) not in (int, float) or not (0.0 <= overlap < 1.0):
         warnings.append(f"config_invalid_mdx_overlap: {overlap!r} -> 0.5")
         result["mdx_overlap"] = 0.5
     else:
@@ -236,56 +274,104 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
             ))
             result[key] = cleaned
 
-    return _compat_view(_canonical(result, override_flat=True)), warnings, migrated
+    cleaned = _compat_view(_canonical(result, override_flat=True))
+    if _clean_obsolete_fields(cleaned):
+        migrated = True
+    return cleaned, warnings, migrated
 
 
-def load_validated_config(
-    root=ROOT,
-    *,
-    persist_migration: bool = False,
-) -> tuple[dict[str, Any], list[str]]:
-    """Read config.json safely, read and upgrade older configuration with backup when requested, and heal bad fields."""
-    root = Path(root).resolve()
-    cfg_path = root / "config.json"
-    raw: Any = None
-    warnings: list[str] = []
+def _read_config(root):
+    cfg_path = root / 'config.json'
+    warnings = []
+    prior_version = None
+    validation_state = {'non_dict': False}
 
-    if cfg_path.is_file():
-        try:
-            raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-            if isinstance(raw, dict):
-                raw = legacy_reader.read_config(root)
-        except (OSError, UnicodeError, ValueError) as exc:
-            warnings.append(f"config_parse_error: {type(exc).__name__}")
-            raw = None
-    else:
-        example = root / "packaging/config.example.json"
+    def _validate(parsed: Any) -> bool:
+        if not isinstance(parsed, dict):
+            validation_state['non_dict'] = True
+            return False
+        ver = parsed.get('schema_version')
+        if type(ver) is int and ver > CONFIG_SCHEMA_VERSION:
+            raise FutureSchemaError(f'future config schema_version={ver}')
+        return True
+
+    data, source = read_json_with_recovery(cfg_path, backups=2, validator=_validate)
+    if source == 'missing':
+        example = root / 'packaging/config.example.json'
         if not example.is_file():
-            example = root / "config.example.json"
-        if example.is_file():
-            try:
-                raw = json.loads(example.read_text(encoding="utf-8-sig"))
-            except (OSError, UnicodeError, ValueError):
-                raw = None
+            example = root / 'config.example.json'
+        if not example.is_file():
+            example = ROOT / 'packaging/config.example.json'
+        if not example.is_file():
+            example = ROOT / 'config.example.json'
+        raw = legacy_reader.read_object(example)
+    elif source == 'corrupt':
+        if not validation_state['non_dict']:
+            warnings.append('config_parse_error: invalid_or_corrupt')
+        raw = None
+    elif source == 'future_schema':
+        prior_version = data.get('schema_version')
+        warnings.append(f'config_future_schema: {prior_version}')
+        raw = data
+    else:
+        if source.startswith('bak-'):
+            warnings.append(f'config_recovered_from_{source}')
+        raw = data
+        prior_version = raw.get('schema_version', 1) if isinstance(raw, dict) else 1
+        if isinstance(raw, dict) and (type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION):
+            raw = legacy_reader.read_config(root, raw)
 
-    prior_version = raw.get("schema_version", 1) if isinstance(raw, dict) else 1
-    clean, val_warnings, _ = validate_and_migrate(raw)
-    warnings.extend(val_warnings)
+    clean, val_warnings, migrated = validate_and_migrate(raw)
+    return clean, warnings + val_warnings, prior_version, migrated
 
-    if persist_migration and (type(prior_version) is not int or prior_version < CONFIG_SCHEMA_VERSION) and cfg_path.is_file():
-        version = prior_version if type(prior_version) is int else 1
-        backup = root / f"config.json.v{version}.bak"
+
+def _cached_config(root):
+    dependencies = (
+        root / 'config.json', root / 'packaging/config.example.json', root / 'config.example.json',
+        root / 'cache/workspace.json', root / 'cache/appearance.json',
+    )
+    return _CONFIG_CACHE.read(root, dependencies, lambda: _read_config(root))
+
+
+def _backup_config(path, prior_version):
+    if prior_version is None:
+        return
+    version = prior_version if type(prior_version) is int else 1
+    if version < CONFIG_SCHEMA_VERSION:
+        backup = path.with_name(f'config.json.v{version}.bak')
+        if not backup.exists():
+            backup.write_bytes(path.read_bytes())
+
+
+def load_validated_config(root=DATA_ROOT, *, persist_migration=False) -> tuple[dict[str, Any], list[str]]:
+    """Read and validate configuration with optional locked migration."""
+    root = Path(os.path.abspath(root))
+    clean, warnings, prior_version, migrated = _cached_config(root)
+    needs_write = prior_version is not None and (
+        type(prior_version) is not int
+        or prior_version < CONFIG_SCHEMA_VERSION
+        or (prior_version == CONFIG_SCHEMA_VERSION and migrated)
+    )
+    if persist_migration and needs_write:
+        target = root / 'config.json'
         try:
-            if not backup.exists():
-                backup.write_bytes(cfg_path.read_bytes())
-            atomic_json(cfg_path, _canonical(clean))
+            with exclusive_sidecar(root / 'config.json.lock', blocking=True):
+                clean, warnings, prior_version, migrated = _cached_config(root)
+                needs_write = prior_version is not None and (
+                    type(prior_version) is not int
+                    or prior_version < CONFIG_SCHEMA_VERSION
+                    or (prior_version == CONFIG_SCHEMA_VERSION and migrated)
+                )
+                if needs_write:
+                    _backup_config(target, prior_version)
+                    atomic_json(target, _canonical(clean), backups=2)
+                    _CONFIG_CACHE.invalidate(root)
         except OSError as exc:
-            warnings.append(f"config_migration_persist_failed: {type(exc).__name__}")
-
+            warnings.append(f'config_migration_persist_failed: {type(exc).__name__}')
     return clean, warnings
 
 
-def unified_config_snapshot(root=ROOT) -> dict[str, Any]:
+def unified_config_snapshot(root=DATA_ROOT) -> dict[str, Any]:
     """Return a redacted, non-path configuration snapshot for diagnostics."""
     root = Path(root).resolve()
     cfg, warnings = load_validated_config(root, persist_migration=False)
@@ -341,11 +427,11 @@ _VERSION = re.compile(r'v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z')
 
 
 def _config(root):
-    path=Path(root)/'config.json'
-    try:value=json.loads(path.read_text(encoding='utf-8-sig'))
-    except FileNotFoundError:return {}
-    if not isinstance(value,dict):raise ValueError('程序设置格式无效。')
-    return value
+    config, warnings = load_validated_config(root)
+    if any(warning.startswith(('config_parse_error:', 'config_root_invalid:')) for warning in warnings):
+        if (Path(root) / 'config.json').is_file():
+            raise ValueError('程序设置格式无效。')
+    return config
 
 
 def load_preferences(root):

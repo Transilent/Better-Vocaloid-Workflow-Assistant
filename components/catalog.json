@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "description": "Unified single-source catalog for all VWA AI models, runtimes, and optional components.",
+  "mirror_policy": {
+    "primary_provider": "modelscope",
+    "modelscope_repo": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror",
+    "require_immutable_commit_sha": true
+  },
+  "components": {
+    "builtin": {
+      "category": "separation",
+      "title": "Karaoke 2",
+      "managed_kind": "core",
+      "selectors": [
+        "models/UVR_MDXNET_KARA_2.onnx",
+        "models/mdx-model-data.json"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "uvr_inst": {
+      "category": "separation",
+      "title": "UVR-MDX-NET Inst HQ 3",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx",
+        "dependencies/models/mdx-model-data.json"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "romaji_asr": {
+      "category": "lyrics",
+      "title": "RomajiASR",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/romajiASR/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "kashi_g2p": {
+      "category": "lyrics",
+      "title": "kashi-g2p-onnx",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi2/models/kashi-g2p-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "tifa": {
+      "category": "analysis",
+      "title": "TiFA 1.0",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi2/models/tifa-1.0-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "game": {
+      "category": "analysis",
+      "title": "GAME 1.0.3",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "rmvpe": {
+      "category": "analysis",
+      "title": "RMVPE",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/vocal2midi/experiments/RMVPE/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "ffmpeg": {
+      "category": "runtime",
+      "title": "FFmpeg",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/ffmpeg/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "export_engine": {
+      "category": "runtime",
+      "title": "LibreSVIP",
+      "managed_kind": "core",
+      "selectors": [
+        "dependencies/export/"
+      ],
+      "mirror_policy": "dual_source_required"
+    },
+    "chinese": {
+      "category": "lyrics",
+      "title": "Qwen3-ASR-1.7B-DML",
+      "managed_kind": "feature",
+      "manifest_ref": "components/runtime-features.json#features.chinese",
+      "mirror_policy": "dual_source_required"
+    },
+    "expression": {
+      "category": "analysis",
+      "title": "WORLD (pyworld)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/runtime-features.json#features.expression",
+      "mirror_policy": "dual_source_required"
+    },
+    "roformer": {
+      "category": "separation",
+      "title": "BS-RoFormer (PyTorch · Legacy)",
+      "managed_kind": "optional",
+      "deprecated": true,
+      "manifest_ref": "components/roformer.json",
+      "mirror_policy": "dual_source_required"
+    },
+    "roformer_onnx": {
+      "category": "separation",
+      "title": "BS-RoFormer ONNX (WebGPU/CPU)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/roformer-onnx.json",
+      "mirror_policy": "dual_source_required"
+    },
+    "duality_kara2": {
+      "category": "separation",
+      "title": "Mel-Band RoFormer Duality+KARA2 (3-Stem FP16)",
+      "managed_kind": "optional",
+      "manifest_ref": "components/roformer-onnx.json#duality_kara2",
+      "mirror_policy": "dual_source_required"
+    },
+    "dereverb_foxjoy": {
+      "category": "analysis",
+      "title": "Reverb HQ By FoxJoy (Analysis De-Reverb)",
+      "managed_kind": "optional",
+      "mirror_policy": "dual_source_required"
+    }
+  },
+  "component_mirrors": [
+    {
+      "bytes": 1903,
+      "sha256": "1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34",
+      "note": "Shared BS-RoFormer config.yaml used by both PyTorch and ONNX variants",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/roformer-onnx/1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34/config.yaml",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 66780123,
+      "sha256": "233bb5c6aaa365e568659a0a81211746fa881f8f47f82d9e864fce1f7692db80",
+      "note": "Reverb_HQ_By_FoxJoy.onnx analysis-only de-reverb model",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/Reverb_HQ_By_FoxJoy.onnx",
+          "priority": 1,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 11972,
+      "sha256": "f833d288216a2a24d440fcb2960fdd1bb5dd2be8e968c3da0596f6c32c3476d2",
+      "note": "UVR MDX model_data.json for Reverb_HQ_By_FoxJoy.onnx",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/model_data/model_data.json",
+          "priority": 1,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 6230015,
+      "sha256": "86a884e0225233a7d77f88e60d9a7e2febdb0d386d19ddc9476fcf51ed858228",
+      "note": "Mel-Band RoFormer Duality+KARA2 FP16 ONNX graph (Apache-2.0)",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/1825c681388e39d0db199381d5093d84eb14bd57/components/duality-kara2/86a884e0225233a7d77f88e60d9a7e2febdb0d386d19ddc9476fcf51ed858228/duality_kara2_student_core_t1100.onnx",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 235400588,
+      "sha256": "176673d2446d8578976dd1a17ebca5fa0651dd23446967ff44fad5bf22c45d5c",
+      "note": "Mel-Band RoFormer Duality+KARA2 FP16 ONNX external weights (Apache-2.0)",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/1825c681388e39d0db199381d5093d84eb14bd57/components/duality-kara2/176673d2446d8578976dd1a17ebca5fa0651dd23446967ff44fad5bf22c45d5c/duality_kara2_student_core_t1100.onnx.data",
+          "priority": 5,
+          "region": "cn"
+        }
+      ]
+    }
+  ]
+}

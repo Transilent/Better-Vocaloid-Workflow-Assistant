@@ -1,9 +1,30 @@
 import QtQuick
 import QtQuick.Controls
+import VwaControls as Styled
+import VwaTheme
 
-Slider {
+Control {
     id: control
-    required property QtObject theme
+    enum SnapMode { NoSnap, SnapAlways, SnapOnRelease }
+    property QtObject theme: VwaTheme
+    property alias from: slider.from
+    property alias to: slider.to
+    property alias value: slider.value
+    property real stepSize: 0
+    property alias snapMode: slider.snapMode
+    property alias live: slider.live
+    property alias orientation: slider.orientation
+    property alias touchDragThreshold: slider.touchDragThreshold
+    property alias pressed: slider.pressed
+    property alias handle: slider.handle
+    readonly property real position: slider.position
+    readonly property real visualPosition: slider.visualPosition
+    readonly property bool horizontal: slider.horizontal
+    readonly property bool vertical: slider.vertical
+    signal moved()
+    function valueAt(position) { return slider.valueAt(position) }
+    function increase() { slider.increase() }
+    function decrease() { slider.decrease() }
     property bool compact: false
     property string fieldLabel: ""
     property string valueText: ""
@@ -17,8 +38,6 @@ Slider {
     property var inputFormatter: null
     property var inputParser: null
     property bool editingValue: false
-    property bool _valueOverrideActive: false
-    property real _overrideValue: 0
     readonly property real effectiveScale: inputScale > 0
         ? inputScale
         : (Math.abs(from) <= 1.0001 && Math.abs(to) <= 1.0001 && from < to && valueText.trim().endsWith("%") ? 100 : 1)
@@ -31,26 +50,31 @@ Slider {
     }
     readonly property real hoverValue: from + (to - from) * Math.max(0, Math.min(1,
         (hoverPoint.point.position.x - leftPadding - handle.width / 2) / Math.max(1, availableWidth - handle.width)))
-    Binding {
-        target: control
-        property: "value"
-        value: control._overrideValue
-        when: control._valueOverrideActive
-        restoreMode: Binding.RestoreBinding
-    }
     HoverHandler { id: hoverPoint }
     ToolTip.visible: (hoverPoint.hovered || pressed) && !readoutHover.hovered && !editingValue && !!ToolTip.text
     ToolTip.delay: hoverFormatter ? 0 : 500
     ToolTip.text: hoverFormatter ? hoverFormatter(pressed ? value : mirrored ? from + to - hoverValue : hoverValue)
         : helpText || (fieldLabel && valueText ? fieldLabel + " · " + valueText : "")
     property real resetValue: from
-    readonly property real shownPosition: pointer.pressed && !live && isFinite(pointer.pending)
-        ? (mirrored ? 1 - pointer.pending : pointer.pending) : visualPosition
+    readonly property real shownPosition: slider.displayVisualPosition
     font.family: theme.uiFont || "Microsoft YaHei UI"
     Accessible.name: fieldLabel
 
+    property bool _applyingEdit: false
+    property real _pendingEditValue: 0
+
+    Binding {
+        target: slider
+        property: "value"
+        value: control._pendingEditValue
+        when: control._applyingEdit
+        restoreMode: Binding.RestoreBinding
+    }
+
     function uiText(message) {
-        return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
+        if (typeof quickTranslation !== "undefined" && quickTranslation)
+            return quickTranslation.text(message)
+        return VwaTheme.t(message)
     }
 
     function editValue(next, snap) {
@@ -58,12 +82,11 @@ Slider {
         if (snap && stepSize > 0)
             target = from + Math.round((target - from) / stepSize) * stepSize
         if (Math.abs(target - value) > 1e-10) {
-            const wasOverriding = _valueOverrideActive
-            _overrideValue = target
-            _valueOverrideActive = true
+            // Declarative Qt 6 Binding with RestoreBinding writes through without breaking external bindings.
+            _pendingEditValue = target
+            _applyingEdit = true
             moved()
-            if (!wasOverriding && !pointer.pressed)
-                _valueOverrideActive = false
+            _applyingEdit = false
         }
     }
 
@@ -142,6 +165,7 @@ Slider {
 
     onEnabledChanged: if (!enabled && editingValue) editingValue = false
 
+    implicitWidth: Math.round(140 * theme.scale) + leftPadding + rightPadding
     implicitHeight: Math.round((compact ? 24 : 28) * theme.scale)
     hoverEnabled: true
     wheelEnabled: false
@@ -151,13 +175,103 @@ Slider {
 
     WheelHandler {
         enabled: control.enabled && control.wheelStepEnabled && !control.editingValue
-        acceptedModifiers: Qt.ShiftModifier
-        onWheel: event => control.handleModifierWheel(event, false)
+        acceptedModifiers: Qt.KeyboardModifierMask
+        onWheel: event => {
+            if (!(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                event.accepted = false
+                return
+            }
+            control.handleModifierWheel(event, !!(event.modifiers & Qt.AltModifier))
+        }
     }
-    WheelHandler {
-        enabled: control.enabled && control.wheelStepEnabled && !control.editingValue
-        acceptedModifiers: Qt.AltModifier
-        onWheel: event => control.handleModifierWheel(event, true)
+    Keys.forwardTo: [slider]
+    contentItem: Item {
+        Styled.Slider {
+            id: slider
+            anchors.fill: parent
+            stepSize: control.stepSize
+            font: control.font
+            wheelEnabled: false
+            onMoved: control.moved()
+            Timer { id: resetTapWindow; interval: Qt.styleHints.mouseDoubleClickInterval }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                property point previousTap
+                onTapped: eventPoint => {
+                    const position = eventPoint.scenePosition
+                    const distance = Qt.styleHints.mouseDoubleClickDistance
+                    if (resetTapWindow.running && Math.abs(position.x - previousTap.x) <= distance
+                            && Math.abs(position.y - previousTap.y) <= distance) {
+                        resetTapWindow.stop()
+                        // The native slider finishes its release after pointer handlers.
+                        Qt.callLater(control.reset)
+                    } else {
+                        previousTap = position
+                        resetTapWindow.restart()
+                    }
+                }
+            }
+        }
+        MouseArea {
+            id: precisionArea
+            objectName: "sliderPrecisionArea"
+            anchors.fill: parent
+            z: 5
+            enabled: control.enabled && !control.editingValue
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            property real startX: 0
+            property real startY: 0
+            property real startValue: 0
+            property real pendingValue: control.value
+            property bool fineActive: false
+
+            onPressed: function(mouse) {
+                if (!(mouse.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                    fineActive = false
+                    mouse.accepted = false
+                    return
+                }
+                fineActive = true
+                startX = mouse.x
+                startY = mouse.y
+                startValue = control.value
+                pendingValue = control.value
+                slider.previewPosition = NaN
+                slider.pressed = true
+                mouse.accepted = true
+            }
+            onPositionChanged: function(mouse) {
+                if (!fineActive || !pressed)
+                    return
+                const distance = control.horizontal ? (mouse.x - startX) : (startY - mouse.y)
+                const length = control.horizontal ? (slider.availableWidth - slider.handle.width)
+                    : (slider.availableHeight - slider.handle.height)
+                const direction = control.horizontal && control.mirrored ? -1 : 1
+                pendingValue = startValue
+                    + direction * distance / Math.max(1, length) * (control.to - control.from) * 0.15
+                if (control.live)
+                    control.editValue(pendingValue, control.snapMode === Slider.SnapAlways)
+                else
+                    slider.previewPosition = (pendingValue - control.from) / (control.to - control.from)
+            }
+            onReleased: {
+                if (!fineActive)
+                    return
+                fineActive = false
+                if (!control.live || control.snapMode === Slider.SnapOnRelease)
+                    control.editValue(pendingValue, control.snapMode !== Slider.NoSnap)
+                slider.previewPosition = NaN
+                slider.pressed = false
+            }
+            onCanceled: {
+                if (!fineActive)
+                    return
+                fineActive = false
+                slider.previewPosition = NaN
+                slider.pressed = false
+            }
+        }
     }
 
     Text {
@@ -181,7 +295,8 @@ Slider {
         height: Math.round((control.compact ? 20 : 22) * control.theme.scale)
         radius: 4
         color: readoutHover.hovered && control.enabled && control.editableReadout
-            ? (control.theme.dark ? "#1fffffff" : "#12000000") : "transparent"
+            ? (control.theme.readoutHoverBg !== undefined ? control.theme.readoutHoverBg : VwaTheme.readoutHoverBg)
+            : "transparent"
         border.width: readoutHover.hovered && control.enabled && control.editableReadout ? 1 : 0
         border.color: control.theme.line
         HoverHandler {
@@ -236,7 +351,7 @@ Slider {
             clip: true
             color: control.theme.text
             selectionColor: control.theme.accent
-            selectedTextColor: control.theme.accentInk !== undefined ? control.theme.accentInk : "#ffffff"
+            selectedTextColor: control.theme.accentInk !== undefined ? control.theme.accentInk : VwaTheme.accentInk
             font.family: control.theme.monoFont || "Consolas"
             font.pixelSize: 12
             onAccepted: control.commitEdit(true)
@@ -251,146 +366,6 @@ Slider {
                     inlineInput.selectAll()
                     event.accepted = true
                 }
-            }
-        }
-    }
-    MouseArea {
-        id: pointer
-        x: control.leftPadding
-        width: control.availableWidth
-        height: control.height
-        z: 2
-        acceptedButtons: Qt.LeftButton
-        preventStealing: true
-        property bool precise
-        property real startX
-        property real startPosition
-        property real pending: NaN
-
-        function positionFor(x) {
-            const radius = control.handle.width / 2
-            const distance = Math.max(1, width - 2 * radius)
-            if (precise)
-                return Math.max(0, Math.min(1, startPosition
-                    + (control.mirrored ? -1 : 1) * (x - startX) / distance * .15))
-            const position = Math.max(0, Math.min(1, (x - radius) / distance))
-            return control.mirrored ? 1 - position : position
-        }
-
-        function setPointerPosition(x) {
-            pending = positionFor(x)
-            if (control.live)
-                control.editValue(control.from + pending * (control.to - control.from),
-                    control.snapMode === Slider.SnapAlways)
-        }
-
-        onPressed: mouse => {
-            precise = !!(mouse.modifiers & (Qt.AltModifier | Qt.ShiftModifier))
-            startX = mouse.x
-            startPosition = control.position
-            pending = startPosition
-            control._overrideValue = control.value
-            control._valueOverrideActive = true
-            control.forceActiveFocus(Qt.MouseFocusReason)
-            control.pressed = true
-            if (!precise)
-                setPointerPosition(mouse.x)
-        }
-        onPositionChanged: mouse => { if (pressed && control.pressed) setPointerPosition(mouse.x) }
-        onReleased: {
-            if (control.pressed && (!control.live || control.snapMode === Slider.SnapOnRelease))
-                control.editValue(control.from + pending * (control.to - control.from),
-                    control.snapMode !== Slider.NoSnap)
-            pending = NaN
-            control.pressed = false
-            control._valueOverrideActive = false
-        }
-        onCanceled: {
-            pending = NaN
-            control.pressed = false
-            control._valueOverrideActive = false
-        }
-        onDoubleClicked: {
-            pending = NaN
-            control.reset()
-            control.pressed = false
-            control._valueOverrideActive = false
-        }
-    }
-
-    background: Rectangle {
-        x: control.leftPadding
-        y: control.topPadding + (control.availableHeight - height) / 2
-        width: control.availableWidth
-        height: Math.round((control.hovered || control.pressed ? 6 : 4) * control.theme.scale)
-        radius: height / 2
-        color: control.theme.dark ? Qt.rgba(0.18, 0.21, 0.30, 0.85) : Qt.rgba(0.14, 0.17, 0.28, 0.14)
-        border.width: 1
-        border.color: control.theme.glassBorderSubtle !== undefined ? control.theme.glassBorderSubtle : "transparent"
-        Behavior on height {
-            enabled: !control.theme.reduceMotion
-            NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
-        }
-        Rectangle {
-            width: parent.width * control.shownPosition
-            height: parent.height
-            radius: parent.radius
-            color: control.enabled ? control.theme.accent : control.theme.muted
-            opacity: control.enabled ? 1.0 : 0.35
-            Rectangle {
-                visible: control.enabled && width > 8
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                height: 1
-                radius: 0.5
-                color: Qt.rgba(1, 1, 1, 0.32)
-            }
-        }
-    }
-
-    handle: Item {
-        x: control.leftPadding + control.shownPosition * Math.max(0, control.availableWidth - width)
-        y: control.topPadding + (control.availableHeight - height) / 2
-        width: Math.round(16 * control.theme.scale)
-        height: width
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.round((control.pressed ? 24 : control.hovered || control.visualFocus ? 21 : 0) * control.theme.scale)
-            height: width
-            radius: width / 2
-            color: control.theme.accent
-            opacity: control.enabled ? (control.pressed ? 0.28 : 0.16) : 0
-            Behavior on width {
-                enabled: !control.theme.reduceMotion
-                NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
-            }
-        }
-        // Subtle bead drop shadow
-        Rectangle {
-            anchors.centerIn: parent
-            anchors.verticalCenterOffset: 1
-            width: Math.round((control.pressed ? 15 : control.hovered ? 14 : 13) * control.theme.scale)
-            height: width
-            radius: width / 2
-            color: control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "#22000000"
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.round((control.pressed ? 15 : control.hovered ? 14 : 13) * control.theme.scale)
-            height: width
-            radius: width / 2
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: control.enabled ? "#ffffff" : control.theme.muted }
-                GradientStop { position: 1.0; color: control.enabled ? (control.theme.dark ? "#d9d4f2" : "#eceef6") : control.theme.muted }
-            }
-            border.width: control.visualFocus ? 2 : 1.5
-            border.color: control.enabled ? control.theme.accent : control.theme.line
-            opacity: control.enabled ? 1.0 : 0.55
-            Behavior on width {
-                enabled: !control.theme.reduceMotion
-                NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
             }
         }
     }

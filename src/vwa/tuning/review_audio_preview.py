@@ -53,6 +53,20 @@ def extract_audition_slice_wav(audio_path, start_sec, end_sec, *, pad_sec=1.5, o
     return path, len(samples) / rate
 
 
+def _unlink_later(path: Path | None, retries: int = 4) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        if retries > 1:
+            timer = Timer(0.15, _unlink_later, args=(path, retries - 1))
+            timer.daemon = True
+            timer.start()
+    except OSError:
+        pass
+
+
 class ReviewAudioPreview:
     def __init__(self, *, hardware_playback=True):
         self._lock = Lock()
@@ -68,56 +82,67 @@ class ReviewAudioPreview:
     def play(self, audio_path, start_sec, end_sec, *, key='', pad_sec=1.5, out_dir=None,
              cancelled=lambda: False):
         with self._lock:
-            self._stop()
+            old_player, old_path = self._stop_locked()
             generation = self._generation
+        self._release_resources(old_player, old_path)
         if cancelled():
             return False
         path, duration = extract_audition_slice_wav(audio_path, start_sec, end_sec, pad_sec=pad_sec, out_dir=out_dir)
-        with self._lock:
-            if generation != self._generation or cancelled():
-                path.unlink(missing_ok=True)
-                return False
-            try:
+        discard = False
+        try:
+            with self._lock:
+                if generation != self._generation or cancelled():
+                    discard = True
+                    return False
                 if (self._hardware_playback and os.name == 'nt' and os.environ.get('BVWA_TESTING') != '1'
                         and os.environ.get('QT_QPA_PLATFORM', '').split(':')[0].lower() not in ('offscreen', 'minimal', 'headless')):
                     import winsound
 
                     winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
                     self._player = winsound
-            except (OSError, RuntimeError):
-                path.unlink(missing_ok=True)
-                raise
-            self._path = path
-            self.last_slice_info = {'path': path, 'duration': duration, 'source': Path(audio_path)}
-            self.playing, self.active_key = True, key or (str(audio_path), start_sec, end_sec)
-            self._timer = Timer(duration, self._expire, args=(generation,))
-            self._timer.daemon = True
-            self._timer.start()
-        return True
+                self._path = path
+                self.last_slice_info = {'path': path, 'duration': duration, 'source': Path(audio_path)}
+                self.playing, self.active_key = True, key or (str(audio_path), start_sec, end_sec)
+                self._timer = Timer(duration, self._expire, args=(generation,))
+                self._timer.daemon = True
+                self._timer.start()
+                return True
+        except BaseException:
+            discard = True
+            raise
+        finally:
+            if discard:
+                _unlink_later(path)
 
     def _expire(self, generation):
+        player = old_path = None
         with self._lock:
             if generation == self._generation:
-                self._stop()
+                player, old_path = self._stop_locked()
+        self._release_resources(player, old_path)
 
-    def _stop(self):
+    def _stop_locked(self):
         self._generation += 1
         self.playing, self.active_key = False, ''
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        player, self._player = self._player, None
+        old_path, self._path = self._path, None
+        return player, old_path
+
+    @staticmethod
+    def _release_resources(player, old_path):
         try:
-            if self._player is not None:
-                self._player.PlaySound(None, 0)
+            if player is not None:
+                player.PlaySound(None, 0)
         finally:
-            self._player = None
-            if self._path is not None:
-                self._path.unlink(missing_ok=True)
-                self._path = None
+            _unlink_later(old_path)
 
     def stop(self):
         with self._lock:
-            self._stop()
+            player, old_path = self._stop_locked()
+        self._release_resources(player, old_path)
 
     def cleanup(self):
         self.stop()

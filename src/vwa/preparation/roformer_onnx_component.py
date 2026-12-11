@@ -24,9 +24,9 @@ import subprocess
 import sys
 import time
 
-from vwa.app.common import ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
+from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
 from vwa.app import component_health
-from vwa.preparation.download_sources import normalize_component_source
+from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 from vwa.app.optional_components import (
     cancelled,
     download,
@@ -35,7 +35,9 @@ from vwa.app.optional_components import (
     replace_verified_tree,
 )
 
-COMPONENT = ROOT / 'dependencies/optional/bs-roformer-onnx'
+COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/bs-roformer-onnx'
+DUALITY_COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/duality-kara2-onnx'
+UNIFIED_DUALITY_DIR = COMPONENTS_ROOT / 'dependencies/models/separation/duality-kara2'
 MANIFEST = ROOT / 'components/roformer-onnx.json'
 if not MANIFEST.is_file() and (ROOT.parent / 'components/roformer-onnx.json').is_file():
     MANIFEST = ROOT.parent / 'components/roformer-onnx.json'
@@ -164,7 +166,7 @@ def _status_for_precision(precision: str, root=None) -> dict:
         return _not_ready_status()
 
 
-def status(root=None, precision: str | None = None) -> dict:
+def status(root=None, precision: str | None = None, *, recommended_precision=None) -> dict:
     root = COMPONENT if root is None else root
     if precision is not None:
         return _status_for_precision(normalize_precision(precision), root)
@@ -173,7 +175,7 @@ def status(root=None, precision: str | None = None) -> dict:
     states = {prec: ('ready' if per_prec[prec]['ready'] else 'missing') for prec in PRECISIONS}
     if installed:
         from vwa.app import gpu_backend
-        rec = gpu_backend.recommend_roformer_onnx()['recommended_precision']
+        rec = recommended_precision or gpu_backend.recommend_roformer_onnx()['recommended_precision']
         preferred = rec if rec in installed else installed[0]
         return {**per_prec[preferred], 'installed_precisions': installed, 'precisions': states}
     return {**_not_ready_status(), 'installed_precisions': [], 'precisions': states}
@@ -382,7 +384,7 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
                     continue
             def update(done, count, message, base=completed, number=index + 1):
                 progress(base + done, total, f'{message} · 文件 {number}/{len(items)}')
-            download_path = download(item, owned / 'downloads', update, check, source=source)
+            download_path = download(pinned_component_item(item), owned / 'downloads', update, check, source=source)
             downloads.append(download_path)
             if item['name'].endswith('.whl'):
                 progress(completed + item['bytes'], total, '正在安装隔离 WebGPU 运行库')
@@ -392,12 +394,15 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             completed += item['bytes']
         cancelled(check)
         progress(total, total, '正在验证隔离 ONNX / WebGPU 环境')
+        from vwa.app.process_control import assign_process_job, terminate_tree
+
         env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen(
             [load_config()['python'], '-B', '-u', str(Path(__file__).resolve()), '--probe', str(stage)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
+        assign_process_job(process)
         output = b''
         started = time.monotonic()
         try:
@@ -411,8 +416,11 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
                         raise TimeoutError('实验组件验证超时，请重试。')
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait()
+                terminate_tree(process)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         text = output.decode('utf-8', errors='replace')
         if process.returncode or 'COMPONENT_PROBE=' not in text:
             raise RuntimeError('隔离 WebGPU 环境验证失败：\n' + text[-2500:])
@@ -443,6 +451,156 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
         remove_owned_tree(owned / 'downloads', owned)
         progress(total, total, '安装完成，可使用 BS-RoFormer ONNX（实验性）')
         return status(owned)
+
+
+def duality_spec() -> dict:
+    spec = manifest().get('duality_kara2')
+    if not isinstance(spec, dict) or not isinstance(spec.get('files'), list) or not spec['files']:
+        raise ValueError('roformer-onnx.json 缺少 duality_kara2 清单。')
+    return spec
+
+
+def _duality_candidate_dirs(root=None) -> tuple[Path, ...]:
+    if root is not None:
+        base = Path(root)
+        return (base / 'current', base)
+    return (
+        UNIFIED_DUALITY_DIR,
+        DUALITY_COMPONENT / 'current',
+        ROOT / 'dependencies/models/separation/duality-kara2',
+        ROOT / 'dependencies/optional/duality-kara2-onnx/current',
+    )
+
+
+def duality_resolve_files(root=None) -> Path | None:
+    """Return the main ``duality_kara2_student_core_t1100.onnx`` path when all weight files exist."""
+    spec = duality_spec()
+    files = spec['files']
+    for folder in _duality_candidate_dirs(root):
+        try:
+            if all((folder / item['name']).is_file() and (folder / item['name']).stat().st_size == item['bytes']
+                   for item in files):
+                return folder / files[0]['name']
+        except OSError:
+            continue
+    return None
+
+
+def duality_status(root=None) -> dict:
+    from vwa.preparation import ort_webgpu_runtime
+
+    spec = duality_spec()
+    total = sum(item['bytes'] for item in spec['files'])
+    model = duality_resolve_files(root)
+    rt = ort_webgpu_runtime.status()
+    ready = model is not None and bool(rt['ready'])
+    return {
+        'ready': ready,
+        'weights_ready': model is not None,
+        'runtime_ready': bool(rt['ready']),
+        'runtime_source': rt.get('source', 'missing'),
+        'model_path': str(model) if model is not None else '',
+        'bytes': total + (0 if rt['ready'] else ort_webgpu_runtime.wheel_spec()['bytes']),
+        'installed_bytes': total if model is not None else 0,
+    }
+
+
+def duality_require_ready(root=None) -> Path:
+    from vwa.preparation import ort_webgpu_runtime
+
+    ort_webgpu_runtime.require_ready()
+    model = duality_resolve_files(root)
+    if model is None:
+        raise FileNotFoundError('Mel-Band RoFormer Duality+KARA2 尚未安装，请在“模型与组件”中下载。')
+    return model
+
+
+def duality_full_verify(root=None, progress=None, check=None) -> dict:
+    callback = progress if callable(progress) else (lambda _d, _t, _m: None)
+    spec = duality_spec()
+    model = duality_resolve_files(root)
+    if model is None:
+        return {
+            'component': 'duality_kara2',
+            'level': 'full',
+            'verified': False,
+            'state': 'corrupt',
+            'errors': [{'path': spec['files'][0]['name'], 'message': '缺少 Duality+KARA2 权重文件。'}],
+            'corrupted': [],
+        }
+    folder = model.parent
+    total = sum(item['bytes'] for item in spec['files'])
+    done = 0
+    corrupted = []
+    for item in spec['files']:
+        if check and check():
+            return {'component': 'duality_kara2', 'level': 'full', 'verified': False, 'state': 'cancelled'}
+        callback(done, total, f"正在校验 {item['name']}")
+        if file_hash(folder / item['name'], check=check) != item['sha256']:
+            corrupted.append({'path': item['name'], 'message': 'SHA-256 校验不匹配。'})
+        done += item['bytes']
+    callback(total, total, 'Duality+KARA2 权重校验完成')
+    ok = not corrupted
+    return {
+        'component': 'duality_kara2',
+        'level': 'full',
+        'verified': ok,
+        'state': 'verified' if ok else 'corrupt',
+        'errors': [],
+        'corrupted': corrupted,
+    }
+
+
+def duality_install(progress=print, check=None, root=None, *, force: bool = False, source: str = 'auto') -> dict:
+    """Install shared WebGPU runtime once + pure Duality+KARA2 FP16 weights."""
+    from vwa.preparation import ort_webgpu_runtime
+
+    owned = Path(DUALITY_COMPONENT if root is None else root)
+    source = normalize_component_source(source)
+    if not ort_webgpu_runtime.status()['ready']:
+        ort_webgpu_runtime.install(progress=progress, check=check, source=source)
+    with _component_lock(owned, install=True) as locked_root:
+        if not force and duality_resolve_files(locked_root) is not None:
+            progress(1, 1, 'Mel-Band RoFormer Duality+KARA2 权重已就绪')
+            return duality_status(locked_root)
+        spec = duality_spec()
+        items = spec['files']
+        total = sum(item['bytes'] for item in items)
+        needed = int(spec.get('install_bytes', total)) + total + 256 * 1024**2
+        if shutil.disk_usage(locked_root).free < needed:
+            raise OSError(f'磁盘空间不足，安装 Duality+KARA2 至少需要 {needed / 10**6:.0f} MB。')
+        stage = locked_root / 'staging'
+        backup = locked_root / 'previous'
+        dest = locked_root / 'current'
+        remove_owned_tree(stage, locked_root)
+        stage.mkdir(parents=True, exist_ok=True)
+        completed = 0
+        downloads = []
+        try:
+            for idx, item in enumerate(items):
+                cancelled(check)
+
+                def update(done, count, message, base=completed, number=idx + 1):
+                    progress(base + done, total, f'{message} · 文件 {number}/{len(items)}')
+
+                dl_path = download(pinned_component_item(item), locked_root / 'downloads', update, check, source=source)
+                downloads.append(dl_path)
+                shutil.copyfile(dl_path, stage / item['name'])
+                completed += item['bytes']
+            atomic_json(stage / 'installed.json', {
+                'component': 'duality_kara2',
+                'shared_runtime': True,
+                'revision': spec.get('revision', ''),
+                'files': {item['name']: item['sha256'] for item in items},
+            })
+            replace_verified_tree(stage, dest, backup, locked_root, lambda d: duality_resolve_files(d) is not None)
+            for p in downloads:
+                p.unlink(missing_ok=True)
+            remove_owned_tree(locked_root / 'downloads', locked_root)
+            progress(total, total, 'Mel-Band RoFormer Duality+KARA2 安装完成')
+            return duality_status(locked_root)
+        finally:
+            remove_owned_tree(stage, locked_root)
 
 
 if __name__ == '__main__':

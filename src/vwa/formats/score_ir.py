@@ -121,3 +121,9 @@ class ScoreProject:
                 {'index': track.index, 'issues': dict(track.issues), 'writable': track.writable},
             ))
         return tuple(tracks)
+
+    def to_pydantic_model(self):
+        """Project this read-only score IR into a writable Pydantic v2 ScoreProject."""
+        from vwa.formats.score_model import score_project_from_ir
+
+        return score_project_from_ir(self)

@@ -12,11 +12,10 @@ import tempfile
 
 
 SHARED_DIRECTORIES = ('dependencies', 'models', 'vendor', 'components')
-PROGRAM_DIRECTORIES = ('src', 'quick_ui', 'tests', 'tools', 'assets', 'docs', 'packaging', '.github')
-PROGRAM_FILES = {'VWA.exe', 'BVWA.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md',
-                 'CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.zh-CN.md',
-                 'source-files.json', 'portable-files.json', 'config.example.json',
-                 'version.json', 'requirements-runtime.lock.txt',
+PROGRAM_DIRECTORIES = ('src', 'tests', 'tools', 'assets', 'docs', 'packaging', '.github')
+PROGRAM_FILES = {'VWA.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md',
+                 'CHANGELOG.md', 'CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md', 'SECURITY.md',
+                 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.zh-CN.md',
                  'pyproject.toml', '.editorconfig', 'CMakePresets.json'}
 
 

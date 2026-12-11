@@ -214,7 +214,7 @@ try:
         raise TypeError('mixdown worker did not return a dictionary')
     print(json.dumps({'event': 'done', 'fraction': 1.0, 'report': result},
                      ensure_ascii=False), flush=True)
-except BaseException as error:
+except Exception as error:
     print(type(error).__name__ + ': ' + str(error), file=sys.stderr, flush=True)
     raise SystemExit(1)
 """
@@ -266,6 +266,8 @@ def _run_worker(request, check, progress=None, *, mode):
                 cwd=str(application_root() or Path(__file__).resolve().parents[3]),
                 creationflags=flags,
                 text=True, encoding='utf-8', errors='replace', bufsize=1)
+            from vwa.app.process_control import assign_process_job
+            assign_process_job(process)
 
             def read_output():
                 try:

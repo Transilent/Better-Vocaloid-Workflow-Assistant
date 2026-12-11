@@ -123,6 +123,289 @@ class RoformerSpectrogram:
         return trimmed
 
 
+class DualitySpectrogram:
+    """Periodic-Hann centered STFT/iSTFT for single-pass 3-stem Mel-Band RoFormer Duality+KARA2."""
+
+    def __init__(self, n_fft: int = 2048, hop_length: int = 441, frames: int = 1100):
+        import numpy as np
+
+        self.n_fft = int(n_fft)
+        self.hop_length = int(hop_length)
+        self.frames = int(frames)
+        self.bins = self.n_fft // 2 + 1
+        self.chunk_samples = (self.frames - 1) * self.hop_length
+        self.window = np.hanning(self.n_fft + 1)[:-1].astype(np.float32)
+
+    def pack(self, stereo_wave):
+        import numpy as np
+        from scipy.fft import rfft
+
+        pad = self.n_fft // 2
+        padded = np.pad(stereo_wave, ((0, 0), (pad, pad)), mode='reflect')
+        frames = np.lib.stride_tricks.sliding_window_view(padded, self.n_fft, axis=-1)[:, ::self.hop_length]
+        spec = rfft(frames * self.window, n=self.n_fft, axis=-1)[:, :self.frames, :]
+        spec_c = spec.transpose(0, 2, 1)  # [2, 1025, T]
+        packed = spec_c.transpose(1, 0, 2).reshape(self.bins * 2, self.frames)
+        arr = np.stack((packed.real, packed.imag), axis=-1)[None, ...].astype(np.float32)
+        return np.ascontiguousarray(arr), packed
+
+    def unpack(self, packed_complex, target_length: int):
+        import numpy as np
+        from scipy.fft import irfft
+
+        spec_c = packed_complex.reshape(self.bins, 2, self.frames).transpose(1, 0, 2)
+        frames = irfft(spec_c.transpose(0, 2, 1), n=self.n_fft, axis=-1) * self.window
+        total = (self.frames - 1) * self.hop_length + self.n_fft
+        out = np.zeros((2, total), dtype=np.float32)
+        wsum = np.zeros(total, dtype=np.float32)
+        w2 = self.window * self.window
+        for i in range(self.frames):
+            s = i * self.hop_length
+            out[:, s:s + self.n_fft] += frames[:, i]
+            wsum[s:s + self.n_fft] += w2
+        np.divide(out, wsum, out=out, where=wsum > 1e-8)
+        pad = self.n_fft // 2
+        trimmed = out[:, pad:pad + target_length]
+        if trimmed.shape[1] < target_length:
+            trimmed = np.pad(trimmed, ((0, 0), (0, target_length - trimmed.shape[1])))
+        return trimmed
+
+
+def _worker_separate_duality(source: Path, directory: Path, job: Path, model_path: Path,
+                             packages_dir: Path, device: str, *, merge: bool = False) -> dict[str, Any]:
+    """Run single-pass 3-stem Mel-Band RoFormer Duality+KARA2 inside isolated WebGPU worker."""
+    sys.path.insert(0, str(packages_dir))
+    import numpy as np
+    import onnxruntime as ort
+    import soundfile as sf
+    from vwa.app.runtime_devices import create_session, session_threads
+
+    request_file = job / 'request.json'
+    request = json.loads(request_file.read_text(encoding='utf-8')) if request_file.is_file() else {}
+    tools = dict(request.get('tools') or {})
+
+    requested = 'cpu' if device == 'cpu' else 'webgpu'
+    options = ort.SessionOptions()
+    options.enable_mem_pattern = False
+    options.enable_cpu_mem_arena = False
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    session_threads(options, default=6)
+
+    _, session = create_session(model_path, options, tools, requested, label='Mel-Band RoFormer Duality+KARA2')
+    active_providers = session.get_providers()
+    active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
+    if device == 'webgpu' and active_provider != 'WebGpuExecutionProvider':
+        raise RuntimeError('当前环境无法使用 WebGPU，请改选“自动”或“CPU”。')
+
+    audio, rate = sf.read(str(source), dtype='float32', always_2d=True)
+    if rate != 44100 or audio.shape[1] != 2 or not len(audio) or not np.isfinite(audio).all():
+        raise ValueError('Mel-Band RoFormer Duality+KARA2 需要有效的 44.1 kHz 双声道音频。')
+
+    in_meta = session.get_inputs()[0]
+    in_name = in_meta.name
+    out_name = session.get_outputs()[0].name
+    frames = in_meta.shape[2] if len(in_meta.shape) >= 3 and isinstance(in_meta.shape[2], int) else 1100
+    transform = DualitySpectrogram(n_fft=2048, hop_length=441, frames=frames)
+    chunk_size = transform.chunk_samples
+    step = chunk_size // 2
+    fade_size = chunk_size // 10
+    border = chunk_size - step
+
+    mix_t = audio.T.astype(np.float32, copy=False)
+    orig_len = mix_t.shape[1]
+    pad_mode = 'reflect' if orig_len > border else 'constant'
+    padded = np.pad(mix_t, ((0, 0), (border, border)), mode=pad_mode) if border else mix_t
+    padded_len = padded.shape[1]
+    starts = list(range(0, padded_len, step))
+    if starts and starts[-1] + chunk_size < padded_len:
+        starts.append(padded_len - chunk_size)
+
+    res_voc = np.zeros((2, padded_len), dtype=np.float32)
+    res_back = np.zeros((2, padded_len), dtype=np.float32)
+    counter = np.zeros((2, padded_len), dtype=np.float32)
+    base_win = _overlap_window(chunk_size, fade_size)
+
+    started = time.monotonic()
+    total_chunks = len(starts)
+    print(f'Mel-Band RoFormer Duality+KARA2（单次三轨）· 设备 {active_provider}', flush=True)
+    for idx, start in enumerate(starts):
+        cancelled(job)
+        seg = padded[:, start:start + chunk_size]
+        seg_len = seg.shape[1]
+        if seg_len < chunk_size:
+            mode = 'reflect' if seg_len > (chunk_size - seg_len) else 'constant'
+            seg = np.pad(seg, ((0, 0), (0, chunk_size - seg_len)), mode=mode)
+        inp, p_in = transform.pack(seg)
+        masks = session.run([out_name], {in_name: inp})[0]
+        m0 = masks[0, :, :, 0] + 1j * masks[0, :, :, 1]
+        m1 = masks[1, :, :, 0] + 1j * masks[1, :, :, 1]
+        voc_c = p_in * m0
+        back_c = voc_c * m1
+        voc_w = transform.unpack(voc_c, chunk_size)[:, :seg_len]
+        back_w = transform.unpack(back_c, chunk_size)[:, :seg_len]
+        win = base_win.copy()
+        if start == 0:
+            win[:fade_size] = 1.0
+        if start + chunk_size >= padded_len:
+            win[-fade_size:] = 1.0
+        win = win[:seg_len]
+        res_voc[:, start:start + seg_len] += voc_w * win
+        res_back[:, start:start + seg_len] += back_w * win
+        counter[:, start:start + seg_len] += win
+        from vwa.state.progress_state import publish
+        publish(job, 'separation', '三轨高质分离 · Mel-Band RoFormer Duality', idx + 1, total_chunks)
+        print(f'三轨分离进度：{idx + 1}/{total_chunks}', flush=True)
+
+    np.divide(res_voc, counter, out=res_voc, where=counter > 1e-8)
+    np.divide(res_back, counter, out=res_back, where=counter > 1e-8)
+    vocals = res_voc[:, border:border + orig_len].T.astype(np.float32, copy=False)
+    backing = res_back[:, border:border + orig_len].T.astype(np.float32, copy=False)
+    cancelled(job)
+    if vocals.shape != audio.shape or not np.isfinite(vocals).all() or not np.isfinite(backing).all():
+        raise RuntimeError('Mel-Band RoFormer Duality+KARA2 输出格式无效。')
+
+    directory.mkdir(parents=True, exist_ok=True)
+    max_error = 0.0
+    p_voc = directory / 'vocals.pending.wav'
+    p_inst = directory / 'instrumental.pending.wav'
+    p_lead = directory / 'lead.pending.wav'
+    p_back = directory / 'backing.pending.wav'
+    preserve_pending = False
+    try:
+        with sf.SoundFile(str(p_voc), 'w', samplerate=rate, channels=2, subtype='FLOAT') as f_voc, \
+             sf.SoundFile(str(p_inst), 'w', samplerate=rate, channels=2, subtype='FLOAT') as f_inst:
+            for pos in range(0, len(audio), 65536):
+                cancelled(job)
+                v = vocals[pos:pos + 65536]
+                mix = audio[pos:pos + 65536]
+                inst = mix - v
+                f_voc.write(v)
+                f_inst.write(inst)
+                max_error = max(max_error, float(np.abs(v + inst - mix).max()))
+        tx_main = commit_file_pair([p_voc, p_inst], [directory / 'vocals.wav', directory / 'instrumental.wav'])
+        tx_kara = None
+        if not merge:
+            with sf.SoundFile(str(p_lead), 'w', samplerate=rate, channels=2, subtype='FLOAT') as f_lead, \
+                 sf.SoundFile(str(p_back), 'w', samplerate=rate, channels=2, subtype='FLOAT') as f_back:
+                for pos in range(0, len(audio), 65536):
+                    cancelled(job)
+                    v = vocals[pos:pos + 65536]
+                    b = backing[pos:pos + 65536]
+                    lead = v - b
+                    f_lead.write(lead)
+                    f_back.write(b)
+                    max_error = max(max_error, float(np.abs(lead + b - v).max()))
+            tx_kara = commit_file_pair([p_lead, p_back], [directory / 'lead.wav', directory / 'backing.wav'])
+    except FileTransactionError as error:
+        preserve_pending = error.preserve_staging
+        raise
+    finally:
+        if not preserve_pending:
+            for p in (p_voc, p_inst, p_lead, p_back):
+                p.unlink(missing_ok=True)
+
+    return {
+        'model': model_path.name,
+        'engine': 'onnx-webgpu',
+        'provider': active_provider,
+        'method': 'duality_single_pass_vocals' if merge else 'duality_single_pass_3stem',
+        'sample_rate': rate,
+        'samples': len(audio),
+        'timeline_offset_seconds': 0,
+        'chunk_size': chunk_size,
+        'overlap_size': chunk_size - step,
+        'processing_seconds': round(time.monotonic() - started, 2),
+        'sum_max_error': max_error,
+        'transaction': tx_main,
+        'chorus_transaction': tx_kara,
+        'maximum_model_depth': 1,
+        'model_invocations': 1,
+    }
+
+
+def separate_duality_3stem(source, directory, job, device: str = 'auto', *, merge: bool = False) -> dict[str, Any]:
+    """Run single-pass 3-stem Mel-Band RoFormer Duality+KARA2 in an isolated WebGPU subprocess."""
+    if device not in ('auto', 'webgpu', 'cpu'):
+        raise ValueError('Duality+KARA2 的设备请选择自动、WebGPU 或 CPU。')
+    from vwa.preparation import ort_webgpu_runtime, roformer_onnx_component
+
+    model_path = roformer_onnx_component.duality_require_ready()
+    packages = ort_webgpu_runtime.require_ready()
+    report_file = Path(job) / 'temp/duality-onnx-report.json'
+    report_file.parent.mkdir(parents=True, exist_ok=True)
+    report_file.unlink(missing_ok=True)
+    cmd = [
+        load_config()['python'], '-B', '-u', str(Path(__file__).resolve()),
+        '--worker-duality',
+        '--source', str(source),
+        '--directory', str(directory),
+        '--job', str(job),
+        '--environment', str(packages),
+        '--model', str(model_path),
+        '--device', str(device),
+        '--report', str(report_file),
+        *(['--merge'] if merge else []),
+    ]
+    from vwa.app.process_control import assign_process_job, terminate_tree
+    import queue
+    import threading
+
+    env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
+    process = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
+    assign_process_job(process)
+    tail: list[str] = []
+    out_q: queue.Queue[bytes | None] = queue.Queue()
+
+    def _drain() -> None:
+        try:
+            if process.stdout is not None:
+                for raw_line in process.stdout:
+                    out_q.put(raw_line)
+        finally:
+            out_q.put(None)
+
+    reader = threading.Thread(target=_drain, name='vwa-duality-onnx-stdout', daemon=True)
+    reader.start()
+    try:
+        while True:
+            cancelled(job)
+            try:
+                raw_line = out_q.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if raw_line is None:
+                break
+            line = raw_line.decode('utf-8', errors='replace').rstrip('\r\n')
+            if line:
+                print(line, flush=True)
+                tail.append(line)
+                if len(tail) > 40:
+                    tail.pop(0)
+        reader.join(timeout=1.0)
+        code = process.wait()
+    finally:
+        if process.poll() is None:
+            terminate_tree(process)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        if process.stdout is not None:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
+    cancelled(job)
+    if code != 0 or not report_file.is_file():
+        detail = '\n'.join(tail[-12:])
+        raise RuntimeError(f'Mel-Band RoFormer Duality+KARA2 分离失败（退出码 {code}）：{detail}')
+    return json.loads(report_file.read_text(encoding='utf-8'))
+
+
 def _overlap_window(chunk_size: int, fade_size: int):
     import numpy as np
 
@@ -160,8 +443,13 @@ def resolve_installed_model(environment: Path, spec: dict[str, Any]) -> tuple[Pa
 
 def _worker_separate(source: Path, directory: Path, job: Path, environment: Path,
                      device: str, input_kind: str) -> dict[str, Any]:
-    """Run inside the isolated child process with ``environment/packages`` first on ``sys.path``."""
-    sys.path.insert(0, str(environment / 'packages'))
+    """Run inside the isolated child process with shared or local WebGPU runtime first on ``sys.path``."""
+    local_pkg = environment / 'packages'
+    if (local_pkg / 'onnxruntime/__init__.py').is_file():
+        sys.path.insert(0, str(local_pkg))
+    else:
+        from vwa.preparation import ort_webgpu_runtime
+        sys.path.insert(0, str(ort_webgpu_runtime.require_ready()))
     import numpy as np
     import onnxruntime as ort
     import soundfile as sf
@@ -333,27 +621,58 @@ def separate_vocals(source, directory, job, device: str = 'auto', *, input_kind:
             '--input-kind', str(input_kind),
             '--report', str(report_file),
         ]
+        from vwa.app.process_control import assign_process_job, terminate_tree
+        import queue
+        import threading
+
         env = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
+        assign_process_job(process)
         tail: list[str] = []
+        out_q: queue.Queue[bytes | None] = queue.Queue()
+
+        def _drain() -> None:
+            try:
+                if process.stdout is not None:
+                    for raw_line in process.stdout:
+                        out_q.put(raw_line)
+            finally:
+                out_q.put(None)
+
+        reader = threading.Thread(target=_drain, name='vwa-roformer-onnx-stdout', daemon=True)
+        reader.start()
         try:
-            assert process.stdout is not None
-            for raw_line in process.stdout:
+            while True:
                 cancelled(job)
+                try:
+                    raw_line = out_q.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if raw_line is None:
+                    break
                 line = raw_line.decode('utf-8', errors='replace').rstrip('\r\n')
                 if line:
                     print(line, flush=True)
                     tail.append(line)
                     if len(tail) > 40:
                         tail.pop(0)
+            reader.join(timeout=1.0)
             code = process.wait()
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait()
+                terminate_tree(process)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
         cancelled(job)
         if code != 0 or not report_file.is_file():
             detail = '\n'.join(tail[-12:])
@@ -415,15 +734,24 @@ def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', action='store_true')
+    parser.add_argument('--worker-duality', action='store_true')
     parser.add_argument('--source', required=True)
     parser.add_argument('--directory', required=True)
     parser.add_argument('--job', required=True)
     parser.add_argument('--environment', required=True)
+    parser.add_argument('--model', default='')
+    parser.add_argument('--merge', action='store_true')
     parser.add_argument('--device', default='auto')
     parser.add_argument('--input-kind', default='vocals')
     parser.add_argument('--report', required=True)
     args = parser.parse_args()
-    if args.worker:
+    if args.worker_duality:
+        result = _worker_separate_duality(
+            Path(args.source), Path(args.directory), Path(args.job),
+            Path(args.model), Path(args.environment), args.device, merge=bool(args.merge),
+        )
+        Path(args.report).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    elif args.worker:
         result = _worker_separate(
             Path(args.source), Path(args.directory), Path(args.job),
             Path(args.environment), args.device, args.input_kind,

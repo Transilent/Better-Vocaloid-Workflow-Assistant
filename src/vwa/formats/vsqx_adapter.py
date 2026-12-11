@@ -1,10 +1,14 @@
 """Edit VSQX in its native XML and project shared VOCALOID score/controller data."""
 from bisect import bisect_right
+from copy import deepcopy
+from functools import cached_property
+from itertools import repeat
 import os
 import re
 from pathlib import Path
-from xml.dom import Node, minidom
-from xml.parsers.expat import ExpatError
+from xml.etree import ElementTree as ET
+from xml.parsers import expat
+from xml.sax.saxutils import escape
 
 from vwa.tuning.vocal_expression import SV_QUARTER
 from vwa.formats.vocaloid_pitch import pre_measure_ticks
@@ -37,37 +41,29 @@ VSQX_NAMESPACES = {
     3: "http://www.yamaha.co.jp/vocaloid/schema/vsq3/",
     4: "http://www.yamaha.co.jp/vocaloid/schema/vsq4/",
 }
+_PACKED_TAG = 'vwaPackedControllerRun'
+_CC = r'<cc><t>(0|[1-9][0-9]{0,9})</t><v id="([DBPS])">(-?[0-9]{1,10})</v></cc>'
+_PLAIN_CONTROL = re.compile(_CC)
+_PACKED_MARKER = re.compile(rb'<vwaPackedControllerRun i="([0-9]+)"/>')
+_CONTROL_RUNS = re.compile(
+    r'<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|(?P<run>(?:' + _CC.replace('(', '(?:') + r'){8,256})', re.DOTALL,
+)
 
 
 def _decode_vsqx(raw: bytes) -> tuple[str, bool]:
-    if b"\x00" in raw:
-        raise ValueError("VSQX 只接收不含 NUL 的 UTF-8/UTF-8 BOM XML。")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")):
-        raise ValueError("VSQX 不接受 UTF-16/UTF-32；请先保存为 UTF-8。")
-    bom = raw.startswith(b"\xef\xbb\xbf")
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeError as exc:
-        raise ValueError("VSQX 只接收 UTF-8/UTF-8 BOM XML。") from exc
-    if "\x00" in text:
-        raise ValueError("VSQX 文本包含 NUL。")
-    declaration = re.match(r"^<\?xml\b[^?]*\?>", text, flags=re.IGNORECASE | re.DOTALL)
-    if declaration:
-        encoding = re.search(
-            r"\bencoding\s*=\s*['\"]([^'\"]+)['\"]",
-            declaration.group(0),
-            flags=re.IGNORECASE,
-        )
-        if encoding and encoding.group(1).lower().replace("_", "-") not in {"utf-8", "utf8"}:
-            raise ValueError("VSQX XML 声明必须使用 UTF-8 编码。")
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, flags=re.IGNORECASE):
-        raise ValueError("VSQX 包含 DTD/ENTITY，拒绝解析。")
+    from vwa.formats.xml_engine import reject_dtd_entity, validate_utf8_xml
+
+    text, bom = validate_utf8_xml(raw, label="VSQX")
+    reject_dtd_entity(text, label="VSQX")
     return text, bom
 
 
-def _elements(parent, name=None):
-    return [node for node in parent.childNodes if node.nodeType == Node.ELEMENT_NODE
-            and node.namespaceURI == parent.namespaceURI and (name is None or node.localName == name)]
+def _namespace(node):
+    return node.tag.partition('}')[0] + '}' if node.tag.startswith('{') else ''
+
+
+def _elements(parent, name):
+    return parent.findall(_namespace(parent) + name)
 
 
 def _child(parent, name):
@@ -80,9 +76,9 @@ def _child(parent, name):
 def _text(node):
     if node is None:
         return ''
-    if any(part.nodeType == Node.ELEMENT_NODE for part in node.childNodes):
-        raise ValueError(f'VSQX 的 {node.localName} 不是标量。')
-    return ''.join(part.data for part in node.childNodes if part.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE))
+    if len(node):
+        raise ValueError(f'VSQX 的 {node.tag.rpartition("}")[2]} 不是标量。')
+    return node.text or ''
 
 
 def _integer(parent, name, default=None):
@@ -98,43 +94,111 @@ def _integer(parent, name, default=None):
     return number
 
 
-def _document(text):
+def _check(stop_check):
+    if stop_check is not None and stop_check():
+        raise InterruptedError('VSQX')
+
+
+def _document(text, stop_check=None):
+    _check(stop_check)
     try:
-        document = minidom.parseString(text)
-    except (ExpatError, RecursionError) as error:
+        if stop_check is None:
+            root = ET.fromstring(text)
+        else:
+            parser = ET.XMLParser()
+            for start in range(0, len(text), 65536):
+                _check(stop_check)
+                parser.feed(text[start:start + 65536])
+            root = parser.close()
+    except (ET.ParseError, RecursionError, LookupError) as error:
         raise ValueError(f'无法解析 VSQX XML：{error}') from error
-    version = _version(document)
-    return document, version
-
-
-def _version(document):
-    root = document.documentElement
     for version, namespace in VSQX_NAMESPACES.items():
-        if root.localName == f'vsq{version}' and root.namespaceURI == namespace:
-            return version
+        if root.tag == f'{{{namespace}}}vsq{version}':
+            return root, version
     raise ValueError('请选择命名空间正确的 VSQX3 或 VSQX4 工程。')
 
 
-def _payload(document):
-    # Keep declarations, foreign namespaces, CDATA, comments and processing
-    # instructions. The unchanged snapshot can still be copied byte-for-byte.
-    return {'xml': document.toxml(encoding='utf-8', standalone=document.standalone).decode('utf-8')}
+def _pack_controls(text, stop_check):
+    # Exact, attribute-free runs can remain in their original text. The XML
+    # parser still validates the surrounding document and namespace scope.
+    # Comments, CDATA and processing instructions are matched as whole tokens.
+    if _PACKED_TAG in text or '<cc><t>' not in text:
+        return text, ()
+    runs = []
+
+    def replace(match):
+        run = match['run']
+        if run is None:
+            return match[0]
+        _check(stop_check)
+        runs.append(run)
+        return f'<{_PACKED_TAG} i="{len(runs) - 1}"/>'
+
+    return _CONTROL_RUNS.sub(replace, text), runs
 
 
-def read(raw):
+def _validated_document(text, stop_check=None):
+    payload, runs = _pack_controls(text, stop_check)
+    root, version = _document(payload, stop_check)
+    # Count leaves in their parent's child count, including foreign elements.
+    count = 1
+    checkpoint = 2048
+
+    def visit(node, depth):
+        nonlocal count, checkpoint
+        width = len(node)
+        count += width
+        if count > MAX_XML_ELEMENTS or depth + bool(width) > MAX_STRUCTURE_DEPTH:
+            raise ValueError('VSQX XML 超出结构安全上限。')
+        if stop_check is not None and count >= checkpoint:
+            _check(stop_check)
+            checkpoint = count + 2048
+        for child in node:
+            if len(child):
+                visit(child, depth + 1)
+            elif runs and child.tag.rpartition('}')[2] == _PACKED_TAG:
+                count += 3 * runs[int(child.get('i'))].count('<cc>') - 1
+                if count > MAX_XML_ELEMENTS or depth + 2 > MAX_STRUCTURE_DEPTH:
+                    raise ValueError('VSQX XML 超出结构安全上限。')
+
+    visit(root, 1)
+    return root, version, runs, payload if runs else None
+
+
+class _Source(dict):
+    """The original text is the payload. Keep a private, reusable parse beside it."""
+
+    def __init__(self, text, parsed):
+        super().__init__(xml=text)
+        self._text = text
+        self._parsed = parsed
+
+    def copy(self):
+        clone = _Source(self['xml'], self._parsed if self['xml'] is self._text else None)
+        clone.update(self)
+        return clone
+
+    def __deepcopy__(self, memo):
+        clone = self.copy()
+        memo[id(self)] = clone
+        clone.update(deepcopy(dict(self), memo))
+        return clone
+
+
+def _parsed(data, stop_check=None):
+    _check(stop_check)
+    text = data['xml']
+    if isinstance(data, _Source) and text is data._text and data._parsed is not None:
+        return data._parsed
+    return read(text.encode('utf-8'), stop_check=stop_check)._parsed
+
+
+def read(raw, *, stop_check=None):
+    _check(stop_check)
     if not 0 < len(raw) <= MAX_BYTES:
         raise ValueError('VSQX 工程为空或超过 64 MiB。')
     text, _ = _decode_vsqx(raw)
-    document, _ = _document(text)
-    stack = [(document.documentElement, 1)]
-    count = 0
-    while stack:
-        node, depth = stack.pop()
-        count += 1
-        if depth > MAX_STRUCTURE_DEPTH or count > MAX_XML_ELEMENTS:
-            raise ValueError('VSQX XML 超出结构安全上限。')
-        stack.extend((child, depth + 1) for child in node.childNodes if child.nodeType == Node.ELEMENT_NODE)
-    return _payload(document)
+    return _Source(text, _validated_document(text, stop_check))
 
 
 def encode(output, raw):
@@ -174,21 +238,54 @@ def _tempo(root, names):
     return events, meters, origin, step, count
 
 
-def _control_rows(part, names, ids, length):
-    """Keep original nodes addressable, with one held stream per controller."""
-    grouped, known_nodes = {}, {}
+def _control_rows(part, names, ids, length, *, index_nodes=False, stop_check=None, runs=()):
+    """Keep one held stream per controller and optionally index its XML nodes."""
+    grouped, known_nodes = {identity: [] for identity in ids}, {}
     invalid = set()
     unknown_owner = False
     malformed = False
-    for control in _elements(part, names['controller']):
+    namespace = _namespace(part)
+    tick_tag, value_tag = (namespace + names[key] for key in ('tick', 'value'))
+    limit = min(length, 2**31 - 1)
+    control_tag = namespace + names['controller']
+    packed_tag = namespace + _PACKED_TAG
+    controls = (element for element in part if element.tag in (control_tag, packed_tag)) if runs else part.findall(control_tag)
+    for i, control in enumerate(controls):
+        if stop_check is not None and not i & 2047:
+            _check(stop_check)
+        if runs and control.tag == packed_tag:
+            _check(stop_check)
+            run = runs[int(control.get('i'))]
+            if index_nodes:
+                entries = ((match.groups(), match) for match in _PLAIN_CONTROL.finditer(run))
+            else:
+                entries = zip(_PLAIN_CONTROL.findall(run), repeat(None))
+            for (tick_text, identity, value_text), match in entries:
+                position, value = int(tick_text), int(value_text)
+                if position > limit or not -(2**31) <= value < 2**31:
+                    invalid.add(identity)
+                    malformed = True
+                else:
+                    grouped[identity].append({'pos': position, 'value': value})
+                    if index_nodes and identity in ids:
+                        known_nodes[identity, position] = control, match
+            continue
         identity = ''
         try:
-            field = _child(control, names['value'])
-            identity = field.getAttribute('id') if field else ''
-            position = _integer(control, names['tick'])
-            if not identity or not 0 <= position <= length:
+            if len(control) == 2 and control[0].tag == tick_tag and control[1].tag == value_tag:
+                tick, field = control[0], control[1]
+            else:
+                field = _child(control, names['value'])
+                identity = field.get('id') if field is not None else ''
+                tick = _child(control, names['tick'])
+                if tick is None or field is None:
+                    raise ValueError('VSQX controller')
+            identity = field.get('id')
+            if not identity or len(field) or len(tick):
                 raise ValueError('VSQX controller')
-            value = _integer(control, names['value'])
+            position, value = int(tick.text or ''), int(field.text or '')
+            if not 0 <= position <= limit or not -(2**31) <= value < 2**31:
+                raise ValueError('VSQX controller')
         except ValueError:
             malformed = True
             if identity:
@@ -198,8 +295,8 @@ def _control_rows(part, names, ids, length):
             continue
         stream = grouped.setdefault(identity, [])
         stream.append({'pos': position, 'value': value})
-        if identity in ids:
-            known_nodes[identity, position] = field
+        if index_nodes and identity in ids:
+            known_nodes[identity, position] = control, field
     currents = []
     for identity, name in ids.items():
         events = grouped.get(identity, [])
@@ -208,19 +305,20 @@ def _control_rows(part, names, ids, length):
             currents.append({'name': name, 'events': None if blocked else sorted(events, key=lambda row: row['pos'])})
     for identity, rows in grouped.items():
         if identity not in ids:
-            # An unknown time-varying lane is a reason to protect note timing.
             malformed |= rows[0]['pos'] != 0 or any(row['value'] != rows[0]['value'] for row in rows)
     return currents, known_nodes, malformed
 
 
-def has_pitch_content(part, version):
+def has_pitch_content(part, version, *, stop_check=None):
     """Detect in-part authored bends without marking the protected lane writable."""
     names = _NAMES[int(version)]
     pitch_id = next(key for key, channel in _CONTROL_IDS[int(version)].items() if channel == vocaloid.PIT)
     length = _integer(part, 'playTime')
-    for control in _elements(part, names['controller']):
+    for index, control in enumerate(_elements(part, names['controller'])):
+        if stop_check is not None and not index & 2047:
+            _check(stop_check)
         field = _child(control, names['value'])
-        if not field or field.getAttribute('id') != pitch_id:
+        if field is None or field.get('id') != pitch_id:
             continue
         try:
             if 0 <= _integer(control, names['tick']) <= length and _integer(control, names['value']):
@@ -230,16 +328,52 @@ def has_pitch_content(part, version):
     return False
 
 
+def projected_curve_writable(events, name):
+    """Validate ranges and ordering on already parsed, sorted VSQX events."""
+    if events is None:
+        return False
+    _, low, high = vocaloid.CONTROLLERS[name]
+    previous = -1
+    for event in events:
+        tick = event['pos']
+        if tick <= previous or not low <= event['value'] <= high:
+            return False
+        previous = tick
+    return previous < 2**30
+
+
+def projected_note_protection(part, minimum):
+    """Apply the VOCALOID edit policy to normalized VSQX controller lanes."""
+    timed = part['timingProtected']
+    bend = False
+    for control in part['controllers']:
+        name, events = control['name'], control['events']
+        if events is None:
+            timed = True
+            bend |= name == vocaloid.PIT
+            continue
+        if not events:
+            continue
+        if not timed:
+            first = events[0]['value']
+            timed = (events[-1]['pos'] >= 2**30
+                     or first != vocaloid.CONTROLLERS[name][0] and events[0]['pos'] > minimum
+                     or any(event['value'] != first for event in events))
+        if name == vocaloid.PIT:
+            bend = any(event['value'] for event in events) or not projected_curve_writable(events, name)
+    return timed, bend
+
+
 def _note(note, names, singers, singer_ticks):
     position = _integer(note, names['tick'])
     singer = bisect_right(singer_ticks, position) - 1
     phoneme = _child(note, names['phoneme'])
-    lock = phoneme.getAttribute('lock') if phoneme else ''
+    lock = phoneme.get('lock', '') if phoneme is not None else ''
     style = _child(note, names['note_style'])
     vibrato = 0
     if style is not None:
         for field in _elements(style, names['value']):
-            if field.getAttribute('id') == 'vibLen' and _text(field).strip() not in ('', '0'):
+            if field.get('id') == 'vibLen' and _text(field).strip() not in ('', '0'):
                 vibrato = 1
     try:
         velocity = _integer(note, names['velocity'], -1)
@@ -260,20 +394,21 @@ class Layout(vocaloid.Layout):
     style_only = STYLE_ONLY
     notice = 'VSQX 支持参考力度和气声、沿用原参数和同格式另存。'
 
-    def __init__(self, data):
-        document, version = _document(data['xml'])
+    def __init__(self, data, *, stop_check=None):
+        root, version, self._runs, _ = _parsed(data, stop_check)
         names = _NAMES[version]
         ids = _CONTROL_IDS[version]
-        root = document.documentElement
         tempos, meters, origin, self.step, self.measure_prefix = _tempo(root, names)
         self.native_origin = origin
-        self.native_tracks = tuple(_elements(root, 'vsTrack'))
-        self.native_parts = {}
-        self.native_media = tuple((part, _text(_child(part, 'filePath')))
-                                  for part in root.getElementsByTagNameNS(root.namespaceURI, 'wavPart'))
+        self._native_tracks = tuple(_elements(root, 'vsTrack'))
+        if len(self._native_tracks) > MAX_TRACKS:
+            raise ValueError('VSQX 轨道超过安全上限。')
+        self._native_parts = {}
+        self._native_media = tuple((part, _text(_child(part, 'filePath')))
+                                  for part in root.iter(_namespace(root) + 'wavPart'))
         tracks = []
         total_notes = 0
-        for track_index, track in enumerate(self.native_tracks):
+        for track_index, track in enumerate(self._native_tracks):
             parts = []
             for part_index, part in enumerate(_elements(track, names['part'])):
                 position, length = _integer(part, names['tick']), _integer(part, 'playTime')
@@ -281,12 +416,17 @@ class Layout(vocaloid.Layout):
                                  for row in _elements(part, 'singer'))
                 singer_ticks = [tick for tick, _ in singers]
                 nodes = _elements(part, 'note')
-                self.native_parts[track_index, part_index] = part, nodes
-                notes = [_note(note, names, singers, singer_ticks) for note in nodes]
-                total_notes += len(notes)
+                self._native_parts[track_index, part_index] = part, nodes
+                total_notes += len(nodes)
                 if len(parts) >= MAX_GROUPS or total_notes > MAX_NOTES:
                     raise ValueError('VSQX 片段或音符超过安全上限。')
-                controllers, _, unknown = _control_rows(part, names, ids, length)
+                notes = []
+                for index, node in enumerate(nodes):
+                    if stop_check is not None and not index & 2047:
+                        _check(stop_check)
+                    notes.append(_note(node, names, singers, singer_ticks))
+                runs = self._runs if version == 4 else ()
+                controllers, _, unknown = _control_rows(part, names, ids, length, stop_check=stop_check, runs=runs)
                 singer_changes = bool(singer_ticks and singer_ticks != [0])
                 parts.append({'pos': position - origin, 'duration': length, 'notes': notes,
                               'controllers': controllers,
@@ -300,78 +440,326 @@ class Layout(vocaloid.Layout):
         self.version = str(version)
 
 
-def _element(parent, name):
-    qualified = f'{parent.prefix}:{name}' if parent.prefix else name
-    return parent.ownerDocument.createElementNS(parent.namespaceURI, qualified)
+    @cached_property
+    def native_tracks(self):
+        return tuple(_unpack(track, self._runs) for track in self._native_tracks)
+
+    @cached_property
+    def native_parts(self):
+        return _NativeParts(self._native_parts, self._runs)
+
+    @cached_property
+    def native_media(self):
+        return deepcopy(self._native_media)
 
 
-def _write_text(node, value):
-    value = str(value)
-    text = [part for part in node.childNodes if part.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)]
-    if len(text) == 1 and (text[0].nodeType == Node.TEXT_NODE or ']]>' not in value):
-        text[0].data = value
-    else:
-        for part in text:
-            node.removeChild(part)
-        node.appendChild(node.ownerDocument.createTextNode(value))
+class _NativeParts:
+    """Copy each native part only when its XML is requested."""
+
+    def __init__(self, parts, runs):
+        self._parts = parts
+        self._runs = runs
+        self._copies = {}
+
+    def __getitem__(self, key):
+        if key not in self._copies:
+            part, notes = self._parts[key]
+            clone = _unpack(part, self._runs)
+            self._copies[key] = clone, clone.findall(_namespace(clone) + 'note') if notes else []
+        return self._copies[key]
 
 
-def _set_child(parent, name, value, *, before=None):
-    field = _child(parent, name)
-    if field is None:
-        field = _element(parent, name)
-        parent.insertBefore(field, before)
-    _write_text(field, value)
-    return field
-
-
-def _merge_controls(part, names, ids, old, updated, *, remove_missing=False):
-    before = {row['name']: row for row in old['controllers']}
-    _, nodes, _ = _control_rows(part, names, ids, old['duration'])
-    pending = []
-    for identity, name in ids.items():
-        stream = next((row for row in updated['controllers'] if row['name'] == name), None)
-        if stream == before.get(name):
+def _unpack(node, runs):
+    clone = deepcopy(node)
+    if not runs:
+        return clone
+    for parent in clone.iter():
+        if not any(child.tag.rpartition('}')[2] == _PACKED_TAG for child in parent):
             continue
-        source = {row['pos']: row['value'] for row in before.get(name, {}).get('events', [])}
-        events = stream['events'] if stream else []
+        children = []
+        for child in parent:
+            if child.tag.rpartition('}')[2] != _PACKED_TAG:
+                children.append(child)
+                continue
+            namespace = _namespace(child)
+            controls = []
+            for position, identity, value in _PLAIN_CONTROL.findall(runs[int(child.get('i'))]):
+                control = ET.Element(namespace + 'cc')
+                ET.SubElement(control, namespace + 't').text = position
+                ET.SubElement(control, namespace + 'v', id=identity).text = value
+                controls.append(control)
+            controls[-1].tail = child.tail
+            children.extend(controls)
+        parent[:] = children
+    return clone
+
+
+
+_TAG = re.compile(rb"""<[^\s/<>]+(?:[^>"']|"[^"]*"|'[^']*')*>""")
+_NAME = re.compile(rb'<([^\s/<>]+)')
+_NON_TEXT = re.compile(rb'<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>', re.DOTALL)
+
+
+class _XmlEdits:
+    """Index lexical spans only for writes so untouched XML stays byte-for-byte."""
+
+    def __init__(self, data, root, runs, compact, stop_check):
+        self.raw = data['xml'].encode('utf-8')
+        self.runs = runs
+        payload = self.raw if compact is None else compact.encode('utf-8')
+        self.spans = {}
+        self.changes = {}
+        self.stop_check = stop_check
+        marker_ends, offsets = [], [0]
+        for marker in _PACKED_MARKER.finditer(payload) if runs else ():
+            marker_ends.append(marker.end())
+            offsets.append(offsets[-1] + len(runs[int(marker[1])]) - len(marker[0]))
+
+        def original(position):
+            return position + offsets[bisect_right(marker_ends, position)]
+
+        nodes = iter(root.iter())
+        stack = []
+        parser = expat.ParserCreate('UTF-8')
+        start_index = 0
+
+        def start(_name, _attributes):
+            stack.append((next(nodes), parser.CurrentByteIndex))
+
+        def end(_name):
+            node, start = stack.pop()
+            close = parser.CurrentByteIndex
+            empty = close > start and payload[close - 2:close] == b'/>' and _TAG.match(payload, start).end() == close
+            end = close if empty else payload.index(b'>', close) + 1
+            self.spans[node] = original(start), original(close), original(end)
+
+        parser.StartElementHandler = start
+        parser.EndElementHandler = end
+        while start_index < len(payload):
+            _check(stop_check)
+            end_index = start_index + 65536
+            parser.Parse(payload[start_index:end_index], end_index >= len(payload))
+            start_index = end_index
+
+    def add(self, start, end, replacement):
+        self.changes.setdefault((start, end), []).append(replacement)
+
+    def opening(self, node):
+        start = self.spans[node][0]
+        return _TAG.match(self.raw, start).group()
+
+    def child_prefix(self, node):
+        start = self.spans[node][0]
+        name = _NAME.match(self.raw, start)[1]
+        prefix, separator, _ = name.rpartition(b':')
+        return prefix + separator
+
+    def field(self, node, value):
+        start, close, end = self.spans[node]
+        opening = self.opening(node)
+        escaped = _xml_text(value)
+        if close == end:
+            name = _NAME.match(opening)[1]
+            return opening[:-2] + b'>' + escaped + b'</' + name + b'>'
+        body_start = start + len(opening)
+        body = self.raw[body_start:close]
+        text, markup, cursor = [], [], 0
+        for token in _NON_TEXT.finditer(body):
+            left, right = token.span()
+            if cursor < left:
+                text.append((cursor, left, False))
+            if token.group().startswith(b'<![CDATA['):
+                text.append((left, right, True))
+            else:
+                markup.append(token.group())
+            cursor = right
+        if cursor < len(body):
+            text.append((cursor, len(body), False))
+        if len(text) == 1:
+            left, right, cdata = text[0]
+            if cdata:
+                native = str(value).encode('utf-8')
+                if b']]>' not in native and b'\r' not in native:
+                    escaped = b'<![CDATA[' + native + b']]>'
+            updated = body[:left] + escaped + body[right:]
+        else:
+            updated = b''.join(markup) + escaped
+        return opening + updated + self.raw[close:end]
+
+    def write_field(self, node, value):
+        start, _, end = self.spans[node]
+        self.add(start, end, self.field(node, value))
+
+    def render(self, start, end, changes=None):
+        changes = self.changes if changes is None else changes
+        chunks = []
+        for index, ((left, right), replacement) in enumerate(sorted(changes.items())):
+            if not index & 2047:
+                _check(self.stop_check)
+            chunks.extend((self.raw[start:left], *replacement))
+            start = right
+        chunks.append(self.raw[start:end])
+        return b''.join(chunks)
+
+    def payload(self):
+        return {'xml': self.render(0, len(self.raw)).decode('utf-8')}
+
+
+def _xml_text(value):
+    return escape(str(value), {'\r': '&#13;'}).encode('utf-8')
+
+
+def _tag(prefix, name, content, attrs=b''):
+    key = prefix + name.encode('ascii')
+    return b'<' + key + attrs + b'>' + content + b'</' + key + b'>'
+
+
+def _edit_packed_controls(edit, part, names, operations):
+    """Patch existing control runs from the end so duplicate ticks keep their last owner."""
+    namespace = _namespace(part)
+    controller_tag = namespace + names['controller']
+    packed_tag = namespace + _PACKED_TAG
+    missing = object()
+    for child in reversed(part):
+        _check(edit.stop_check)
+        if child.tag == packed_tag:
+            run = edit.runs[int(child.get('i'))]
+            end = len(run)
+            chunks = []
+            for match in reversed(list(_PLAIN_CONTROL.finditer(run))):
+                changes = operations.get(match[2])
+                if changes is None or (value := changes.pop(match[1], missing)) is missing:
+                    continue
+                left, right = match.span() if value is None else match.span(3)
+                chunks.append(run[right:end])
+                if value is not None:
+                    chunks.append(str(value))
+                end = left
+            if chunks:
+                chunks.append(run[:end])
+                start, _, finish = edit.spans[child]
+                edit.add(start, finish, ''.join(reversed(chunks)).encode('ascii'))
+        elif child.tag == controller_tag:
+            try:
+                field = _child(child, names['value'])
+                changes = operations.get(field.get('id')) if field is not None else None
+                if not changes:
+                    continue
+                tick = str(_integer(child, names['tick']))
+                _integer(child, names['value'])
+            except ValueError:
+                continue
+            value = changes.pop(tick, missing)
+            if value is None:
+                start, _, finish = edit.spans[child]
+                edit.add(start, finish, b'')
+            elif value is not missing:
+                edit.write_field(field, value)
+    if any(operations.values()):
+        raise ValueError('VSQX 音符或控制事件回读不一致。')
+
+
+def _merge_controls(edit, part, names, ids, old, updated, *, remove_missing=False):
+    before = {row['name']: row for row in old['controllers']}
+    after = {row['name']: row for row in updated['controllers']}
+    changes = []
+    for identity, name in ids.items():
+        stream = after.get(name)
+        if stream != before.get(name):
+            source = {row['pos']: row['value'] for row in before.get(name, {}).get('events') or ()}
+            events = (stream.get('events') or ()) if stream else ()
+            changes.append((identity, source, events))
+    if edit.runs and not any(event['pos'] not in source for _, source, events in changes for event in events):
+        operations = {}
+        for identity, source, events in changes:
+            current = {row['pos']: row['value'] for row in events}
+            operations[identity] = {str(tick): current.get(tick) for tick, value in source.items()
+                                    if (tick in current or remove_missing) and current.get(tick) != value}
+        _edit_packed_controls(edit, part, names, operations)
+        return
+
+    runs = edit.runs if names['controller'] == 'cc' else ()
+    _, nodes, _ = _control_rows(part, names, ids, old['duration'], index_nodes=True,
+                                stop_check=edit.stop_check, runs=runs)
+    pending = []
+    removed = set()
+    removed_offsets = set()
+    for identity, source, events in changes:
         if remove_missing:
-            for position in source.keys() - {row['pos'] for row in events}:
-                value = nodes[identity, position]
-                control = value.parentNode
-                control.removeChild(value)
-                if not _elements(control, names['value']):
-                    part.removeChild(control)
-        for event in events:
+            for index, position in enumerate(source.keys() - {row['pos'] for row in events}):
+                if not index & 2047:
+                    _check(edit.stop_check)
+                control, field = nodes[identity, position]
+                if isinstance(field, ET.Element):
+                    removed.add(control)
+                else:
+                    offset = edit.spans[control][0]
+                    left, right = field.span()
+                    edit.add(offset + left, offset + right, b'')
+                    removed_offsets.add(offset + left)
+        for index, event in enumerate(events):
+            if not index & 2047:
+                _check(edit.stop_check)
             position, value = event['pos'], event['value']
             if position not in source:
                 pending.append((position, identity, value))
             elif value != source[position]:
-                _write_text(nodes[identity, position], value)
-    if not pending:
-        return
+                control, field = nodes[identity, position]
+                if isinstance(field, ET.Element):
+                    edit.write_field(field, value)
+                else:
+                    left, right = field.span(3)
+                    offset = edit.spans[control][0]
+                    edit.add(offset + left, offset + right, _xml_text(value))
+
+    namespace = _namespace(part)
+    controller_tag = namespace + names['controller']
+    packed_tag = namespace + _PACKED_TAG
+    anchors = {namespace + name for name in ('sCtrl', 'note', 'plane')}
     pending.sort(reverse=True)
-    for anchor in [*_elements(part), None]:
-        if anchor is None or anchor.localName in ('sCtrl', 'note', 'plane'):
+    prefix = edit.child_prefix(part) if pending else b''
+    for index, anchor in enumerate(part):
+        if not index & 2047:
+            _check(edit.stop_check)
+        start, _, end = edit.spans[anchor]
+        if anchor in removed:
+            edit.add(start, end, b'')
+            continue
+        if not pending:
+            continue
+        if runs and anchor.tag == packed_tag:
+            for match in _PLAIN_CONTROL.finditer(runs[int(anchor.get('i'))]):
+                at = start + match.start()
+                if at not in removed_offsets:
+                    _insert_controls(edit, at, int(match[1]), pending, prefix, names)
+                if not pending:
+                    break
+            continue
+        if anchor.tag in anchors:
             tick = float('inf')
-        elif anchor.localName == names['controller']:
+        elif anchor.tag == controller_tag:
             try:
                 tick = _integer(anchor, names['tick'])
             except ValueError:
                 continue
         else:
             continue
-        while pending and pending[-1][0] < tick:
-            position, identity, value = pending.pop()
-            control = _element(part, names['controller'])
-            _set_child(control, names['tick'], position)
-            _set_child(control, names['value'], value).setAttribute('id', identity)
-            part.insertBefore(control, anchor)
-        if not pending:
-            break
+        _insert_controls(edit, start, tick, pending, prefix, names)
+    if pending:
+        _insert_controls(edit, edit.spans[part][1], float('inf'), pending, prefix, names)
 
 
-def _merge_notes(part, names, old, new, origins):
+def _insert_controls(edit, start, tick, pending, prefix, names):
+    while pending and pending[-1][0] < tick:
+        if not len(pending) & 2047:
+            _check(edit.stop_check)
+        position, identity, value = pending.pop()
+        content = _tag(prefix, names['tick'], _xml_text(position))
+        content += _tag(prefix, names['value'], _xml_text(value), b' id="' + identity.encode('ascii') + b'"')
+        edit.add(start, start, _tag(prefix, names['controller'], content))
+
+
+def _merge_notes(edit, part, names, old, new, origins):
     fields = {'pos': 'tick', 'duration': 'duration', 'number': 'pitch', 'velocity': 'velocity',
               'lyric': 'lyric', 'phoneme': 'phoneme'}
     nodes = _elements(part, 'note')
@@ -382,53 +770,69 @@ def _merge_notes(part, names, old, new, origins):
     kept = [index for index in origins if index is not None]
     if (len(nodes) != len(old) or len(origins) != len(new) or len(kept) != len(set(kept))
             or any(type(index) is not int or not 0 <= index < len(nodes) for index in kept)):
-        raise ValueError('VSQX 原生音符身份无效。')
+        raise ValueError('VSQX 轨道超过安全上限。')
 
-    tail = nodes[-1].nextSibling if nodes else None
-    survivors = set(kept)
-    for index, node in enumerate(nodes):
-        if index not in survivors:
-            part.removeChild(node)
-    for index, note in zip(origins, new):
+    def note_bytes(node, previous, note):
+        start, close, end = edit.spans[node]
+        changes = {}
+        for field, key in fields.items():
+            if previous[field] == note[field]:
+                continue
+            name = names[key]
+            native = _child(node, name)
+            if native is None:
+                anchor = _child(node, names['phoneme']) if field == 'lyric' else None
+                if anchor is None:
+                    anchor = _child(node, names['note_style'])
+                at = edit.spans[anchor][0] if anchor is not None else close
+                content = _tag(edit.child_prefix(node), name, _xml_text(note[field]))
+                changes.setdefault((at, at), []).append(content)
+            else:
+                left, _, right = edit.spans[native]
+                changes[left, right] = [edit.field(native, note[field])]
+        return edit.render(start, end, changes)
+
+    # Assign surviving notes to the surviving source slots in the requested order.
+    surviving = set(kept)
+    slots = iter(sorted(kept))
+    prefix = edit.child_prefix(part)
+    inserted = []
+    for position, (index, note) in enumerate(zip(origins, new)):
+        if not position & 2047:
+            _check(edit.stop_check)
         if index is None:
+            content = b''.join(_tag(prefix, names[key], _xml_text(note[field])) for field, key in fields.items())
+            style = prefix + names['note_style'].encode('ascii')
+            inserted.append(_tag(prefix, 'note', content + b'<' + style + b'/>'))
             continue
-        node, previous = nodes[index], old[index]
-        for field, name in fields.items():
-            if previous[field] != note[field]:
-                anchor = _child(node, names['note_style'])
-                if field == 'lyric':
-                    anchor = _child(node, names['phoneme']) or anchor
-                _set_child(node, names[name], note[field], before=anchor)
-    if kept != sorted(kept):
-        remaining = _elements(part, 'note')
-        for slot, index in enumerate(kept):
-            node = nodes[index]
-            if remaining[slot] is not node:
-                part.insertBefore(node, remaining[slot])
-                remaining.remove(node)
-                remaining.insert(slot, node)
-
-    next_note = tail
-    for index, note in reversed(list(zip(origins, new))):
-        if index is None:
-            node = _element(part, 'note')
-            for field, name in fields.items():
-                _set_child(node, names[name], note[field])
-            node.appendChild(_element(node, names['note_style']))
-            part.insertBefore(node, next_note)
-            next_note = node
-        else:
-            next_note = nodes[index]
+        slot = next(slots)
+        start, _, end = edit.spans[nodes[slot]]
+        if inserted:
+            edit.add(start, start, b''.join(inserted))
+            inserted.clear()
+        if index != slot or old[index] != note:
+            edit.add(start, end, note_bytes(nodes[index], old[index], note))
+    for index, node in enumerate(nodes):
+        if not index & 2047:
+            _check(edit.stop_check)
+        if index not in surviving:
+            start, _, end = edit.spans[node]
+            edit.add(start, end, b'')
+    if inserted:
+        at = edit.spans[nodes[-1]][2] if nodes else edit.spans[part][1]
+        edit.add(at, at, b''.join(inserted))
 
 
-def merge_sequence(data, original, updated, *, remove_missing_controls=False, note_origins=None):
+def merge_sequence(data, original, updated, *, remove_missing_controls=False, note_origins=None, stop_check=None):
     """Apply scalar/controller changes and identity-mapped note list changes to XML."""
+    _check(stop_check)
     if original == updated and not note_origins:
-        return dict(data)
-    document, version = _document(data['xml'])
+        return data.copy()
+    root, version, runs, compact = _parsed(data, stop_check)
+    edit = _XmlEdits(data, root, runs, compact, stop_check)
     names = _NAMES[version]
     note_origins = note_origins or {}
-    tracks = zip(_elements(document.documentElement, 'vsTrack'), original['tracks'], updated['tracks'])
+    tracks = zip(_elements(root, 'vsTrack'), original['tracks'], updated['tracks'])
     for track_index, (track, before, after) in enumerate(tracks):
         if before == after and not any(index == track_index for index, _ in note_origins):
             continue
@@ -437,20 +841,22 @@ def merge_sequence(data, original, updated, *, remove_missing_controls=False, no
             origins = note_origins.get((track_index, part_index))
             if old == new and origins is None:
                 continue
-            if old['notes'] != new['notes'] or origins is not None:
-                _merge_notes(part, names, old['notes'], new['notes'], origins)
             if old['controllers'] != new['controllers']:
-                _merge_controls(part, names, _CONTROL_IDS[version], old, new, remove_missing=remove_missing_controls)
-    return _payload(document)
+                _merge_controls(edit, part, names, _CONTROL_IDS[version], old, new, remove_missing=remove_missing_controls)
+            if old['notes'] != new['notes'] or origins is not None:
+                _merge_notes(edit, part, names, old['notes'], new['notes'], origins)
+    return edit.payload()
 
 
-def verify_sequence(data, expected):
-    actual = Layout(data).sequence
-    for sequence in (expected, actual):
-        for track in sequence['tracks']:
-            for part in track['parts']:
-                part['controllers'].sort(key=lambda row: row['name'])
-    if actual != expected:
+def verify_sequence(data, expected, *, stop_check=None):
+    actual = Layout(data, stop_check=stop_check).sequence
+    def ordered(sequence):
+        tracks = [{**track, 'parts': [
+            {**part, 'controllers': sorted(part['controllers'], key=lambda row: row['name'])}
+            for part in track['parts']]} for track in sequence['tracks']]
+        return {**sequence, 'tracks': tracks}
+
+    if ordered(actual) != ordered(expected):
         raise ValueError('VSQX 音符或控制事件回读不一致。')
 
 
@@ -462,22 +868,22 @@ def selected_indices(data, options, *, layout=None):
 def process_project(data, options, *, cancel=lambda: None, progress=lambda text: None):
     from vwa.tuning.tuning_plan_core import digest
 
-    layout = Layout(data)
+    layout = Layout(data, stop_check=cancel)
     sequence, report = vocaloid.process_project(layout.sequence, options, layout=layout, cancel=cancel, progress=progress)
-    output = merge_sequence(data, layout.sequence, sequence)
+    output = merge_sequence(data, layout.sequence, sequence, stop_check=cancel)
     # Read back the projection before allowing the session transaction to write.
-    verify_sequence(output, sequence)
+    verify_sequence(output, sequence, stop_check=cancel)
     report.update(source_content_sha256=digest(data), output_content_sha256=digest(output))
     return output, report
 
 
 def relocate_media(data, original):
     """Bind relative WAV-part paths to the original companion directory."""
-    document, version = _document(data['xml'])
-    root = document.documentElement
+    root, version, runs, compact = _parsed(data)
     base = original.with_suffix('.wavparts')
     changes = []
-    for index, part in enumerate(root.getElementsByTagNameNS(VSQX_NAMESPACES[version], 'wavPart')):
+    edit = None
+    for index, part in enumerate(root.iter(f'{{{VSQX_NAMESPACES[version]}}}wavPart')):
         field = _child(part, 'filePath')
         name = _text(field)
         if not name or not name.strip():
@@ -488,9 +894,11 @@ def relocate_media(data, original):
         if reference.drive or '\0' in name or reference.root:
             raise ValueError('VSQX 包含无法准确定位的伴奏引用。')
         resolved = os.path.abspath(base / reference)
-        _write_text(field, resolved)
+        if edit is None:
+            edit = _XmlEdits(data, root, runs, compact, None)
+        edit.write_field(field, resolved)
         changes.append({'wave_part_index': index, 'original_reference': name,
                         'output_reference': resolved, 'audio_modified': False})
-    if changes:
-        data.update(_payload(document))
+    if edit is not None:
+        data.update(edit.payload())
     return changes

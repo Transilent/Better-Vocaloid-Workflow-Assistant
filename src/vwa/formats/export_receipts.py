@@ -13,6 +13,13 @@ from vwa.tuning.tuning_expression_helpers import density_settings, reference_det
 from vwa import APP_ROOT as ROOT
 
 PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vsqx'))
+EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structure or exporter adapters change.
+PROJECT_EXPORTS_VERSION = 1
+VPRX_ADAPTER_VERSION = 1
+VOCALOID_PITCH_VERSION = 1
+VOCALOID_ENGLISH_VERSION = 1
+STYLE_ADAPTER_VERSIONS = {'svp': 1, 'ustx': 1, 'acep': 1, 'vpr': 1, 'vsqx': 1, 'vprx': 1}
+
 
 def read_receipts(job):
     try:
@@ -38,46 +45,50 @@ def clean_base_request(request):
 
 def project_input(job, request):
     request = project_expression_request(request)
+    from vwa.analysis.pitch_accuracy import ALGORITHM_VERSION as pitch_algorithm_version
+
     instrumental = job / 'audio/instrumental.wav'
     pitch = bool(request.get('export_pitch', False))
     folders = {v: job / 'midi' / ('' if v == 'vocals' else v) for v in voices_for(request)}
     return fingerprint({
-        'schema': 4, 'language': request['language'], 'pitch': pitch,
+        'schema': EXPORT_RECEIPT_SCHEMA_VERSION, 'language': request['language'], 'pitch': pitch,
         **({'stabilize_pitch_intonation': request['stabilize_pitch_intonation']} if pitch else {}),
         'native': {v: file_hash(folder / (v + '.ustx')) for v, folder in folders.items()},
         'absolute_pitch': {v: file_hash(folder / (v + '.pitch.npz')) for v, folder in folders.items()
                            if pitch and (folder / (v + '.pitch.npz')).is_file()},
         'pitch_receipts': {v: file_hash(folder / 'report.json') for v, folder in folders.items()
                            if pitch and (folder / 'report.json').is_file()},
-        'pitch_adapter': file_hash(ROOT / 'src/vwa/analysis/pitch_accuracy.py') if pitch else None,
+        'pitch_adapter': pitch_algorithm_version if pitch else None,
         'instrumental': file_hash(instrumental) if request.get('include_instrumental', True) and instrumental.is_file() else None,
-        'converter': file_hash(ROOT / 'src/vwa/formats/project_exports.py'),
+        'converter': PROJECT_EXPORTS_VERSION,
     })
 
 
 def project_signatures(job, request):
     """Fingerprint each expression export independently of MIDI inference."""
     request = project_expression_request(request)
-    from vwa.tuning.vocal_expression import expression_settings
+    from vwa.tuning.vocal_expression import ALGORITHM_VERSION as expression_algorithm_version, expression_settings
     enabled, strength, timbre = expression_settings(request)
     density_mode = density_settings(request)
     base = project_input(job, request)
     signatures = {fmt: fingerprint([base, fmt]) for fmt in request.get('project_formats', [])}
     for fmt in ('vpr', 'vprx'):
         if fmt in signatures:
-            signatures[fmt] = fingerprint([signatures[fmt], file_hash(ROOT / 'src/vwa/formats/vprx_adapter.py')])
+            signatures[fmt] = fingerprint([signatures[fmt], VPRX_ADAPTER_VERSION])
     if 'vsqx' in signatures and request.get('export_pitch'):
-        signatures['vsqx'] = fingerprint([signatures['vsqx'], file_hash(ROOT / 'src/vwa/formats/vocaloid_pitch.py')])
+        signatures['vsqx'] = fingerprint([signatures['vsqx'], VOCALOID_PITCH_VERSION])
     if 'vsqx' in signatures and request['language'] == 'en':
         from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
-        signatures['vsqx'] = fingerprint([signatures['vsqx'], file_hash(ROOT / 'src/vwa/formats/vocaloid_english.py'),
+        signatures['vsqx'] = fingerprint([signatures['vsqx'], VOCALOID_ENGLISH_VERSION,
                                           file_hash(resolve_dictionary_path() or (ROOT / DICTIONARY_PATH))])
     reference_formats = {'svp'} if enabled or timbre else set()
     if request.get('expression_tier') == 'full_reference':
         reference_formats.update(PREPARATION_NATIVE_REFERENCE_FORMATS)
     for fmt in signatures.keys() & reference_formats if strength > 0 else ():
+        from vwa.analysis.expression_component import LOADER_VERSION, SPEC
         from vwa.analysis.transcription_quality import load_job_phonemes
-        from vwa.formats.project_io import STYLE_ADAPTERS
+        from vwa.analysis.vocal_analyzer import FORMAT_VERSION as analyzer_format_version
+        from vwa.tuning.vocal_timbre import ALGORITHM_VERSION as timbre_algorithm_version
 
         details = reference_detail_options(request)
         if fmt != 'svp':
@@ -85,26 +96,25 @@ def project_signatures(job, request):
             details.pop('reference_auto_breath')
         if fmt not in ('svp', 'ustx'):
             details.pop('reference_phoneme_timing')
-        adapter_path = STYLE_ADAPTERS[fmt].split(':')[0].replace('.', '/') + '.py' if fmt != 'svp' else None
         signatures[fmt] = fingerprint([
             signatures[fmt], strength, details,
-            file_hash(ROOT / 'src/vwa/tuning/tuning_sources.py'),
-            file_hash(ROOT / ('src/' + adapter_path)) if adapter_path else None,
-            file_hash(ROOT / 'src/vwa/formats/ustx_adapter.py') if fmt == 'ustx' else None,
-            file_hash(ROOT / 'src/vwa/tuning/vocal_expression.py'),
-            file_hash(ROOT / 'src/vwa/analysis/vocal_analyzer.py'),
+            EXPORT_RECEIPT_SCHEMA_VERSION,
+            STYLE_ADAPTER_VERSIONS.get(fmt, 1),
+            expression_algorithm_version,
+            analyzer_format_version,
             enabled, timbre,
-            [file_hash(ROOT / name) for name in ('src/vwa/tuning/vocal_timbre.py', 'src/vwa/analysis/expression_component.py')] if timbre else [],
+            [timbre_algorithm_version, LOADER_VERSION, SPEC['sha256']] if timbre else [],
             {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},
             {voice: load_job_phonemes(job, voice) for voice in voices_for(request)},
         ])
     if request.get('retained_expression') and 'svp' in signatures:
         signatures['svp'] = fingerprint([signatures['svp'], retained_signature(job, request)])
     if 'svp' in signatures:
+        from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+        svp_version = request.get('svp_version', 'sv1_compat')
         signatures['svp'] = fingerprint([
-            signatures['svp'], density_mode,
-            [file_hash(ROOT / name) for name in
-             ('src/vwa/tuning/tuning_engine.py', 'src/vwa/tuning/tuning_expression_helpers.py', 'src/vwa/tuning/vocal_expression.py')],
+            signatures['svp'], svp_version, density_mode,
+            [EXPORT_RECEIPT_SCHEMA_VERSION, tuning_plan_version, expression_algorithm_version],
         ])
     return signatures
 

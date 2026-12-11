@@ -55,6 +55,9 @@ class V4UpdateTests(unittest.TestCase):
             job = install / 'jobs' / 'song'
             job.mkdir(parents=True)
             (job / 'project.vwa.json').write_bytes(b'project')
+            bytecode = install / 'cache/pycache'
+            bytecode.mkdir(parents=True)
+            (bytecode / 'old.pyc').write_bytes(b'cached bytecode')
             archive = home / 'VWA-Program-Update.zip'
             files = {name: b'canonical fixture' for name in update.QUICK_PROGRAM_REQUIRED}
             files['version.json'] = json.dumps({'version': '4.0.1', **IDENTITY}).encode()
@@ -73,11 +76,13 @@ class V4UpdateTests(unittest.TestCase):
                 update.prepare_program_update('4.0.1', info, install,
                                               downloader=lambda *_: self.fail('download started for legacy source'))
             version_path.write_text(json.dumps({'version': '4.0.0-beta.1', **IDENTITY}), encoding='utf-8')
-            self.assertEqual(updater.compatible_update({**release, 'min_inplace_version': '4.0.0'}, root=install), info)
+            self.assertIsNone(updater.compatible_update({**release, 'min_inplace_version': '4.0.0'}, root=install))
+            self.assertEqual(updater.compatible_update({**release, 'min_inplace_version': '4.0.0-beta.1'}, root=install), info)
             plan = update.prepare_program_update('4.0.1', info, install, downloader=lambda *_: archive)
             with patch.object(update, 'installation_busy', return_value=False):
                 result = update.apply_update(plan)
             self.assertEqual(result['state'], 'passed')
+            self.assertFalse(bytecode.exists())
             self.assertEqual(json.loads(version_path.read_text())['version'], '4.0.1')
             self.assertEqual((install / 'src/vwa/app/launch.py').read_bytes(), b'canonical fixture')
             self.assertEqual((install / 'config.json').read_bytes(), b'user settings')
@@ -90,7 +95,7 @@ class V4UpdateTests(unittest.TestCase):
         _jpn_sources, jpn, jpn_omitted = build_portable.package_selection('jpn')
         _core_sources, core, core_omitted = build_portable.package_selection('core')
         self.assertEqual(full_omitted, [])
-        self.assertEqual(len(jpn_omitted), 3)
+        self.assertEqual(len(jpn_omitted), 33)
         self.assertTrue(set(core) < set(jpn) < set(full))
         self.assertEqual({entry['file'] for entry in core_omitted}, set(full) - set(core))
         self.assertEqual(build_portable.portable_archive_name('core'), 'VWA-Windows-x64-Core.zip')

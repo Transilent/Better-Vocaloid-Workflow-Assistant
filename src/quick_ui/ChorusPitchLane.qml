@@ -2,15 +2,23 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
 import Vwa.AudioGraphs 1.0
+import Vwa.Tuning 1.0
 import "core"
 
 CoreTimelineCanvas {
     id: lane
+    property bool pageActive: true
+    readonly property bool drawingActive: pageActive && visible
+    property bool curveDirty: true
+    property bool pianoDirty: true
+    property bool plotDirty: true
+    property bool rebuildQueued: false
     objectName: "chorusPitchLane"
     required property QtObject theme
     required property QtObject controller
     required property var view
     required property int headerWidth
+    property var editActions: null
     property int externalSnap: -1
     property var curve: ({first: 0, step: .01, midi: [], target: [], notes: [], scoreNotes: [], trackReview: ({})})
     readonly property string tool: view.pitchTool || (view.pitchDraw ? "draw" : "note")
@@ -67,8 +75,14 @@ CoreTimelineCanvas {
     bpm: externalSnap >= 0 ? controller.studio.tempo : snapDivision > 0 ? gridTempo.value : 0
     snapDivision: externalSnap >= 0 ? externalSnap : [0, 4, 8, 16][gridChoice.currentIndex]
     timeRulerHeight: Math.round(25 * theme.scale)
+    property int pressedKeyPitch: -1
+    property int hoveredKeyPitch: -1
+    property int lastAuditionMidi: -999
+    onPressedKeyPitchChanged: lane.paintPiano()
+    onHoveredKeyPitchChanged: lane.paintPiano()
     onTimeViewportRequested: (first, span) => controller.viewport(first, span)
     onPitchScrollRequested: delta => scrollPitch(delta > 0 ? 2 : -2)
+    onPitchZoomRequested: (delta, anchorY) => zoomPitch(delta > 0 ? 0.85 : 1.18, pitchAtY(anchorY))
     implicitHeight: Math.round(210 * theme.scale)
     onFindRequested: {
         noteSearch.visible = true
@@ -82,6 +96,36 @@ CoreTimelineCanvas {
     function cancelPitchSelection() {
         selectedKeys = []
         controller.selectPitchNotes([])
+    }
+    function pitchAtY(y) {
+        return Math.max(0, Math.min(127, highNote - Math.floor(y / Math.max(1, rowHeight()))))
+    }
+    function selectAllVocalNotes() {
+        if (view.take.role !== "vocal")
+            return false
+        const notes = curve.notes || []
+        const ids = notes.map(n => n.id)
+        if (!ids.length)
+            return false
+        selectedKeys = ids
+        controller.selectPitchNotes(selectedSpans())
+        schedulePlotPaint()
+        return true
+    }
+    function nudgeSelectedPitch(deltaCents) {
+        if (view.take.role !== "vocal" || selectedKeys.length === 0)
+            return false
+        const spans = selectedSpans()
+        if (!spans.length)
+            return false
+        controller.shiftPitchNotes(spans, deltaCents)
+        if (Math.abs(deltaCents) >= 50) {
+            const notes = curve.notes || []
+            const first = notes.find(n => selectedKeys.includes(n.id))
+            if (first)
+                controller.playPianoNote(Math.round(first.targetMidi + deltaCents / 100), true)
+        }
+        return true
     }
     UiComboBox {
         id: gridChoice
@@ -247,7 +291,7 @@ CoreTimelineCanvas {
         lowNote = Math.round(nextLow)
         highNote = lowNote + span
         manualPitchRange = true
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     function zoomPitch(factor, anchorMidi) {
@@ -260,7 +304,7 @@ CoreTimelineCanvas {
         lowNote = nextLow
         highNote = nextLow + nextSpan
         manualPitchRange = true
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     function resetPitchRange() {
@@ -269,8 +313,11 @@ CoreTimelineCanvas {
     }
 
     function rebuild() {
-        if (!lane.visible)
+        if (!lane.drawingActive) {
+            curveDirty = true
             return
+        }
+        curveDirty = false
         if (lastTrackId !== lane.view.selected) {
             lastTrackId = lane.view.selected || ""
             manualPitchRange = false
@@ -323,46 +370,88 @@ CoreTimelineCanvas {
             lowNote = Math.max(0, Math.floor(low) - 2)
             highNote = Math.max(lowNote + 8, Math.ceil(high) + 2)
         }
-        plot.requestPaint()
+        lane.schedulePlotPaint()
     }
 
     property bool _plotPaintQueued: false
-    function schedulePlotPaint() { if (!_plotPaintQueued) { _plotPaintQueued = true; Qt.callLater(() => { _plotPaintQueued = false; plot.requestPaint() }) } }
-    function extendCurveWindow() {
-        if (visible && (timeStart < curveWindowFirst - .001 ||
-                        timeStart + timeSpan > curveWindowFirst + curveWindowSpan + .001))
-            Qt.callLater(rebuild)
+    function schedulePlotPaint() {
+        plotDirty = true
+        if (!drawingActive || _plotPaintQueued)
+            return
+        _plotPaintQueued = true
+        Qt.callLater(() => {
+            _plotPaintQueued = false
+            if (drawingActive && plotDirty) {
+                plotDirty = false
+                plot.requestPaint()
+            }
+        })
     }
-    onVisibleChanged: rebuild()
-    onTimeStartChanged: extendCurveWindow()
-    onTimeSpanChanged: extendCurveWindow()
-    onLowNoteChanged: pianoBackground.requestPaint()
-    onHighNoteChanged: pianoBackground.requestPaint()
+
+    function paintPiano() {
+        pianoDirty = !drawingActive
+        if (drawingActive)
+            pianoBackground.requestPaint()
+    }
+
+    function scheduleRebuild() {
+        curveDirty = true
+        if (!drawingActive || rebuildQueued)
+            return
+        rebuildQueued = true
+        Qt.callLater(() => {
+            rebuildQueued = false
+            if (curveDirty)
+                rebuild()
+        })
+    }
+
+    function extendCurveWindow() {
+        if (timeStart < curveWindowFirst - .001 ||
+                timeStart + timeSpan > curveWindowFirst + curveWindowSpan + .001)
+            scheduleRebuild()
+    }
+
+    onDrawingActiveChanged: {
+        if (drawingActive) {
+            if (curveDirty) scheduleRebuild()
+            if (pianoDirty) paintPiano()
+            if (plotDirty) schedulePlotPaint()
+        }
+    }
+    Component.onCompleted: scheduleRebuild()
+    onTimeStartChanged: { extendCurveWindow(); schedulePlotPaint() }
+    onTimeSpanChanged: { extendCurveWindow(); schedulePlotPaint() }
+    onLowNoteChanged: lane.paintPiano()
+    onHighNoteChanged: lane.paintPiano()
     onShowScoreBgChanged: schedulePlotPaint(); onToolChanged: schedulePlotPaint()
-    onDragDeltaSemitonesChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
-    onDraggingNoteChanged: { schedulePlotPaint(); pianoBackground.requestPaint() }
+    onDragDeltaSemitonesChanged: { schedulePlotPaint(); lane.paintPiano() }
+    onDraggingNoteChanged: { schedulePlotPaint(); lane.paintPiano() }
     Connections {
         target: lane.controller
-        function onChanged() { Qt.callLater(lane.rebuild) }
-        function onViewportSettled() { Qt.callLater(lane.rebuild) }
+        function onChanged() { lane.scheduleRebuild() }
+        function onViewportSettled() { lane.scheduleRebuild() }
     }
 
     Canvas {
         id: pianoBackground
         anchors.fill: parent
         anchors.margins: 1
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
-        onVisibleChanged: if (visible) requestPaint()
+        onWidthChanged: lane.paintPiano()
+        onHeightChanged: lane.paintPiano()
+        onVisibleChanged: if (visible) lane.paintPiano()
         Connections {
             target: lane.theme
-            function onDarkChanged() { pianoBackground.requestPaint() }
+            function onDarkChanged() { lane.paintPiano() }
         }
         onPaint: {
+            if (!lane.drawingActive) { lane.pianoDirty = true; return }
             const c = getContext("2d")
             c.reset()
             const rh = lane.rowHeight()
-            const active = lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones) : -999
+            const active = lane.pressedKeyPitch >= 0 ? lane.pressedKeyPitch
+                : lane.draggingNote ? Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones)
+                : lane.hoveredKeyPitch >= 0 ? lane.hoveredKeyPitch : -999
             lane.paintPianoGrid(c, lane.headerWidth, width, 0, height,
                 lane.highNote, lane.lowNote, rh, note => (lane.highNote - note) * rh, active)
         }
@@ -388,14 +477,15 @@ CoreTimelineCanvas {
     Canvas {
         id: plot
         parent: plotViewport
-        x: lane.timeToPlotX(lane.curveWindowFirst)
-        width: Math.ceil(lane.plotWidth() * lane.curveWindowSpan / lane.curveWindowScale)
+        // Keep the note-block backing image bounded to the visible viewport at every zoom.
+        x: 0
+        width: parent.width
         height: parent.height
-        transformOrigin: Item.TopLeft
-        transform: Scale { xScale: lane.curveWindowScale / lane.timeSpan }
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        renderTarget: Canvas.Image
+        onWidthChanged: lane.schedulePlotPaint()
+        onHeightChanged: lane.schedulePlotPaint()
         onPaint: {
+            if (!lane.drawingActive) { lane.plotDirty = true; return }
             const c = getContext("2d")
             c.reset()
             const source = lane.curve.midi || []
@@ -410,7 +500,7 @@ CoreTimelineCanvas {
             c.rect(0, 0, width, height)
             c.clip()
 
-            function tx(t) { return (t - lane.curveWindowFirst) * lane.plotWidth() / lane.curveWindowScale }
+            function tx(t) { return lane.timeToPlotX(t) }
             function py(m) { return (high - m + .5) * rh }
 
             // 1b. Selection / loop range highlight
@@ -545,30 +635,69 @@ CoreTimelineCanvas {
             }
             c.globalAlpha = 1
 
-            // 4. Raw vocal F0 (dashed) and compiled rendered pitch curve (solid)
-            function drawCurve(values, color, thick, applyDrag, dash) {
-                lane.paintPitchCurve(c, values.length, i => {
-                    if (values[i] < 0)
-                        return null
-                    const at = lane.curve.first + i * lane.curve.step
-                    let value = values[i]
-                    if (applyDrag && lane.draggingNote && Math.abs(lane.dragDeltaSemitones) > 1e-4) {
-                        for (const note of notes) {
+            // 4. Raw vocal F0 and rendered target pitch curves are GPU-rendered by chorusGpuPitchCurves.
+            c.restore()
+        }
+    }
+
+    TuningCurvePaintItem {
+        id: chorusGpuPitchCurves
+        objectName: "chorusGpuPitchCurves"
+        parent: plotViewport
+        anchors.fill: parent
+        z: 1
+        visible: lane.drawingActive
+        projection: [lane.timeStart, lane.timeSpan, 0, width,
+            (lane.highNote + 0.5) * lane.rowHeight(), -lane.rowHeight()]
+        layers: {
+            if (!visible)
+                return []
+            const source = lane.curve.midi || []
+            const target = lane.curve.target || []
+            const notes = lane.curve.notes || []
+            const first = Number(lane.curve.first || 0)
+            const step = Number(lane.curve.step || 0.01)
+            const dragging = lane.draggingNote && Math.abs(lane.dragDeltaSemitones) > 1e-4
+            function toPoints(values, applyDrag) {
+                const pts = []
+                for (let i = 0; i < values.length; ++i) {
+                    let v = values[i]
+                    if (v < 0) {
+                        pts.push(null)
+                        continue
+                    }
+                    const at = first + i * step
+                    if (applyDrag && dragging) {
+                        for (let j = 0; j < notes.length; ++j) {
+                            const note = notes[j]
                             if (lane.isSelected(note) && at >= note.start && at <= note.end) {
-                                value += lane.dragDeltaSemitones
+                                v += lane.dragDeltaSemitones
                                 break
                             }
                         }
                     }
-                    return Qt.point(tx(at), py(value))
-                }, color, thick, dash)
+                    pts.push([at, v])
+                }
+                return pts
             }
             const guide = lane.view.take.role === "guide"
-            drawCurve(source, guide ? lane.referenceCurveColor : lane.originalCurveColor,
-                1.1, false, guide ? lane.referenceCurveDash : [])
-            if (!guide)
-                drawCurve(target, lane.currentCurveColor, 1.9, true, [])
-            c.restore()
+            const result = []
+            if (source.length > 1) {
+                result.push({
+                    rows: [{ points: toPoints(source, false) }],
+                    color: String(guide ? lane.referenceCurveColor : lane.originalCurveColor),
+                    width: 1.1,
+                    dash: guide ? lane.referenceCurveDash : []
+                })
+            }
+            if (!guide && target.length > 1) {
+                result.push({
+                    rows: [{ points: toPoints(target, true) }],
+                    color: String(lane.currentCurveColor),
+                    width: 1.9
+                })
+            }
+            return result
         }
     }
 
@@ -579,6 +708,29 @@ CoreTimelineCanvas {
         height: lane.timeRulerHeight
         viewport: lane.gridViewport
         style: lane.gridStyle(true)
+    }
+
+    MouseArea {
+        id: chorusRulerMouse
+        objectName: "chorusRulerMouse"
+        x: lane.timeInset
+        y: 0
+        width: lane.plotWidth()
+        height: lane.timeRulerHeight
+        z: 4
+        acceptedButtons: Qt.LeftButton
+        cursorShape: Qt.PointingHandCursor
+        onClicked: mouse => {
+            const t = lane.timeStart + Math.max(0, Math.min(1, mouse.x / Math.max(1, width))) * lane.timeSpan
+            lane.controller.seek(t)
+        }
+        onWheel: wheel => {
+            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+            if (!dy) return
+            const anchor = lane.timeStart + Math.max(0, Math.min(1, wheel.x / Math.max(1, width))) * lane.timeSpan
+            lane.zoomTime(Math.pow(.82, dy / (wheel.pixelDelta.y ? 48 : 120)), anchor)
+            wheel.accepted = true
+        }
     }
 
     // GPU-composited interactive overlays (zero Canvas repaints on hover/marquee)
@@ -799,20 +951,42 @@ CoreTimelineCanvas {
 
     MouseArea {
         id: pianoGutterArea
+        objectName: "chorusPianoGutter"
         x: 1
         y: 1
         width: lane.headerWidth
         height: Math.max(1, parent.height - 2)
-        cursorShape: Qt.SizeVerCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        hoverEnabled: true
+        cursorShape: rangeDragging ? Qt.SizeVerCursor : Qt.PointingHandCursor
         property real pressY: 0
         property real startLow: 48
+        property bool rangeDragging: false
         onPressed: mouse => {
             pressY = mouse.y
             startLow = lane.lowNote
+            if (mouse.button === Qt.LeftButton) {
+                rangeDragging = false
+                const p = lane.pitchAtY(mouse.y)
+                lane.pressedKeyPitch = p
+                lane.controller.playPianoNote(p, false)
+            } else {
+                rangeDragging = true
+            }
         }
         onPositionChanged: mouse => {
-            if (!pressed)
+            const p = lane.pitchAtY(mouse.y)
+            if (!pressed) {
+                lane.hoveredKeyPitch = p
                 return
+            }
+            if (!rangeDragging) {
+                if (p !== lane.pressedKeyPitch) {
+                    lane.pressedKeyPitch = p
+                    lane.controller.playPianoNote(p, false)
+                }
+                return
+            }
             const deltaSemis = Math.round((mouse.y - pressY) / Math.max(6, lane.rowHeight()))
             const span = lane.highNote - lane.lowNote
             const nextLow = Math.max(24, Math.min(96 - span, startLow + deltaSemis))
@@ -820,10 +994,22 @@ CoreTimelineCanvas {
                 lane.lowNote = nextLow
                 lane.highNote = nextLow + span
                 lane.manualPitchRange = true
-                plot.requestPaint()
+                lane.schedulePlotPaint()
             }
         }
-        onDoubleClicked: lane.resetPitchRange()
+        onReleased: { rangeDragging = false; lane.pressedKeyPitch = -1 }
+        onCanceled: { rangeDragging = false; lane.pressedKeyPitch = -1 }
+        onExited: { lane.hoveredKeyPitch = -1; if (!pressed) lane.pressedKeyPitch = -1 }
+        onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) lane.resetPitchRange() }
+        onWheel: wheel => {
+            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+            if (!dy) return
+            if (wheel.modifiers & Qt.AltModifier)
+                lane.zoomPitch(dy > 0 ? 0.85 : 1.18, lane.pitchAtY(wheel.y))
+            else
+                lane.scrollPitch(dy > 0 ? 2 : -2)
+            wheel.accepted = true
+        }
     }
 
     Item {
@@ -890,6 +1076,7 @@ CoreTimelineCanvas {
             property var pressedNote: null
             property bool dragged: false
             property bool panning: false
+            property bool rightPending: false
             property real panLastX: 0
             property real panStartY: 0
             property real panStartLow: 48
@@ -902,13 +1089,13 @@ CoreTimelineCanvas {
             function commitSelection(keys) {
                 lane.selectedKeys = keys
                 lane.controller.selectPitchNotes(lane.selectedSpans())
-                plot.requestPaint()
+                lane.schedulePlotPaint()
             }
 
             onEntered: { lane.hoverX = mouseX; lane.hoverY = mouseY }
-            onExited: { lane.hoverX = -1; lane.hoverY = -1; lane.hoveredNote = null; plot.requestPaint() }
+            onExited: { lane.hoverX = -1; lane.hoverY = -1; lane.hoveredNote = null; lane.schedulePlotPaint() }
 
-            onWheel: wheel => wheel.accepted = lane.trackWheel(wheel, wheel.x + lane.timeInset)
+            onWheel: wheel => wheel.accepted = lane.trackWheel(wheel, wheel.x + lane.timeInset, wheel.y)
 
             onPressed: mouse => {
                 pressX = mouse.x
@@ -917,6 +1104,7 @@ CoreTimelineCanvas {
                 dragged = false
                 pressedNote = null
                 panning = false
+                rightPending = false
 
                 if (mouse.button === Qt.MiddleButton) {
                     panning = true
@@ -931,9 +1119,10 @@ CoreTimelineCanvas {
                     const hit = lane.noteAt(mouse.x, mouse.y)
                     lane.contextNote = hit
                     lane.contextTime = startTime
-                    if (hit && lane.view.take.role === "vocal" && !lane.isSelected(hit))
-                        commitSelection([hit.id])
-                    noteContextMenu.popup(mouse.x, mouse.y)
+                    rightPending = true
+                    panLastX = mouse.x
+                    panStartY = mouse.y
+                    panStartLow = lane.lowNote
                     return
                 }
 
@@ -986,6 +1175,14 @@ CoreTimelineCanvas {
                     lane.hoveredNote = lane.noteAt(mouse.x, mouse.y)
                     return
                 }
+                if (rightPending) {
+                    if (!panning && Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 4 * lane.theme.scale) {
+                        panning = true
+                        lane.controller.setFollowHold(true)
+                    }
+                    if (!panning)
+                        return
+                }
                 if (panning) {
                     const dxPx = mouse.x - panLastX
                     panLastX = mouse.x
@@ -998,7 +1195,7 @@ CoreTimelineCanvas {
                         lane.lowNote = nextLow
                         lane.highNote = nextLow + span
                         lane.manualPitchRange = true
-                        plot.requestPaint()
+                        lane.schedulePlotPaint()
                     }
                     return
                 }
@@ -1020,6 +1217,11 @@ CoreTimelineCanvas {
                         lane.dragDeltaSemitones = snap
                             ? (Math.round(lane.dragAnchorMidi + rawDelta) - lane.dragAnchorMidi)
                             : rawDelta
+                        const targetMidi = Math.round(lane.dragAnchorMidi + lane.dragDeltaSemitones)
+                        if (targetMidi !== lane.lastAuditionMidi) {
+                            lane.lastAuditionMidi = targetMidi
+                            lane.controller.playPianoNote(targetMidi, true)
+                        }
                     }
                 } else {
                     if (!dragged && (Math.abs(mouse.x - pressX) >= 5 || Math.abs(mouse.y - pressY) >= 5))
@@ -1028,13 +1230,25 @@ CoreTimelineCanvas {
                         lane.marqueeActive = true
                         lane.marqueeX2 = mouse.x
                         lane.marqueeY2 = mouse.y
-                        plot.requestPaint()
+                        lane.schedulePlotPaint()
                     }
                 }
             }
 
             onReleased: mouse => {
                 lane.controller.setFollowHold(false)
+                if (rightPending) {
+                    const wasPan = panning
+                    rightPending = false
+                    panning = false
+                    if (!wasPan) {
+                        const hit = lane.contextNote
+                        if (hit && lane.view.take.role === "vocal" && !lane.isSelected(hit))
+                            commitSelection([hit.id])
+                        noteContextMenu.popup(mouse.x, mouse.y)
+                    }
+                    return
+                }
                 if (panning) {
                     panning = false
                     return
@@ -1055,6 +1269,7 @@ CoreTimelineCanvas {
                     const deltaCents = lane.dragDeltaSemitones * 100
                     lane.draggingNote = false
                     lane.dragDeltaSemitones = 0
+                    lane.lastAuditionMidi = -999
                     pressedNote = null
                     if (wasDragging && Math.abs(deltaCents) >= 0.5) {
                         lane.controller.shiftPitchNotes(lane.selectedSpans(), deltaCents)
@@ -1076,9 +1291,19 @@ CoreTimelineCanvas {
                         if (b.x + b.w >= xMin && b.x <= xMax && b.y + b.h >= yMin && b.y <= yMax)
                             picked.push(notes[i].id)
                     }
-                    if (picked.length > 0)
-                        commitSelection(picked)
-                    else
+                    if (picked.length > 0) {
+                        if (mouse.modifiers & Qt.ShiftModifier)
+                            commitSelection(Array.from(new Set(lane.selectedKeys.concat(picked))))
+                        else if (mouse.modifiers & Qt.ControlModifier) {
+                            const nextSet = new Set(lane.selectedKeys)
+                            for (const id of picked) {
+                                if (nextSet.has(id)) nextSet.delete(id)
+                                else nextSet.add(id)
+                            }
+                            commitSelection(Array.from(nextSet))
+                        } else
+                            commitSelection(picked)
+                    } else if (!(mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)))
                         lane.controller.selectRange(startTime, end)
                 } else {
                     if (lane.selectedKeys.length > 0)
@@ -1100,45 +1325,49 @@ CoreTimelineCanvas {
                 lane.stroke = []
                 lane.draggingNote = false
                 lane.dragDeltaSemitones = 0
+                lane.lastAuditionMidi = -999
                 lane.marqueeActive = false
                 panning = false
+                rightPending = false
                 pressedNote = null
             }
 
             UiMenu {
                 id: noteContextMenu
                 theme: lane.theme
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("对齐到最近半音 (Q)")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.snapPitchNotesToSemitone([])
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("对齐到背景 MIDI 音高")
                     visible: !!lane.view.score && !!lane.view.take.scoreLane
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.snapPitchNotesToScore([])
                 }
-                MenuItem {
-                    text: lane.t("在此处拆分音符")
-                    enabled: !!lane.contextNote && lane.view.take.role === "vocal"
+                UiMenuItem {
+                    action: lane.editActions ? lane.editActions.split : null
+                    text: action ? action.text : lane.t("在此处拆分音符")
+                    enabled: action ? action.enabled : !!lane.contextNote && lane.view.take.role === "vocal"
                     onTriggered: {
-                        if (lane.contextNote)
+                        if (!action && lane.contextNote)
                             lane.controller.splitPitchNote(lane.contextNote.takeStart, lane.contextNote.takeEnd, lane.contextTime)
                     }
                 }
-                MenuItem {
-                    text: lane.t("合并所选音符 (M)")
-                    enabled: lane.view.canMergeNotes && lane.view.take.role === "vocal"
-                    onTriggered: lane.controller.mergePitchNotes([])
+                UiMenuItem {
+                    action: lane.editActions ? lane.editActions.merge : null
+                    text: action ? action.text : lane.t("合并所选音符 (M)")
+                    enabled: action ? action.enabled : lane.view.canMergeNotes && lane.view.take.role === "vocal"
+                    onTriggered: if (!action) lane.controller.mergePitchNotes([])
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("循环试听选中音符")
                     enabled: lane.selectedKeys.length > 0
                     onTriggered: lane.controller.loopSelectedNotes()
                 }
-                MenuSeparator {}
-                MenuItem {
+                UiMenuSeparator {}
+                UiMenuItem {
                     text: lane.t("精确调整音高与时间…")
                     enabled: !!lane.contextNote && lane.view.take.role === "vocal"
                     onTriggered: {
@@ -1146,18 +1375,19 @@ CoreTimelineCanvas {
                         precise.open()
                     }
                 }
-                MenuItem {
-                    text: lane.t("还原所选音符 (Del)")
-                    enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
-                    onTriggered: lane.controller.resetPitchNotes([], false)
+                UiMenuItem {
+                    action: lane.editActions ? lane.editActions.deleteNotes : null
+                    text: action ? action.text : lane.t("还原所选音符 (Del)")
+                    enabled: action ? action.enabled : lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
+                    onTriggered: if (!action) lane.controller.resetPitchNotes([], false)
                 }
-                MenuItem {
+                UiMenuItem {
                     text: lane.t("保留原音（锁定）")
                     enabled: lane.selectedKeys.length > 0 && lane.view.take.role === "vocal"
                     onTriggered: lane.controller.resetPitchNotes([], true)
                 }
-                MenuSeparator { visible: lane.manualPitchRange }
-                MenuItem {
+                UiMenuSeparator { visible: lane.manualPitchRange }
+                UiMenuItem {
                     visible: lane.manualPitchRange
                     text: lane.t("自动适配纵轴音域")
                     onTriggered: lane.resetPitchRange()

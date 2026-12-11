@@ -16,8 +16,8 @@ from tools.build_quick_candidate import load_source_inventory, select_applicatio
 from tools.update_apply import validate_file, validate_quick_program
 from tools.verify_source_layout import verify
 shell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-catalog = json.loads((APP / 'packaging/source-files.json').read_text(encoding='utf-8'))['files']
 portable = json.loads((APP / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
+catalog = sorted({row['source'] for row in portable} | {'packaging/portable-files.json', 'packaging/package-rules.json', 'tools/Prepare-Source.ps1'})
 for entry in portable:
     name = entry['file']
     if name != 'config.json' and not name.startswith(('dependencies/', 'models/', 'vendor/')):

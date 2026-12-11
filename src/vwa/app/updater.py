@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from vwa import installation_file
+from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 import re
 import subprocess
 import sys
@@ -11,7 +11,8 @@ import tempfile
 from urllib.parse import quote
 
 from vwa.app.common import ROOT, file_hash, load_config, environment_value
-from vwa.preparation.download_sources import mirrored_asset, normalize_source, read_small
+from vwa.app.vwa_net import mirror_records, mirrored_asset
+from vwa.preparation.download_sources import normalize_source, read_small
 
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES = 'https://github.com/' + REPO + '/releases'
@@ -19,6 +20,10 @@ API = 'https://api.github.com/repos/' + REPO + '/releases/latest'
 CHANNELS_TAG = 'channels'
 CHANNELS_NAME = 'channels.json'
 CHANNELS_URL = RELEASES + '/download/' + CHANNELS_TAG + '/' + CHANNELS_NAME
+MODELSCOPE_CHANNELS_URL = (
+    'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json'
+)
+MODELSCOPE_RELEASES = 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/files'
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2
@@ -31,7 +36,7 @@ DEFAULT_FULL_PACKAGE_NOTICE = (
 
 
 def current_version():
-    return json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8'))['version']
+    return installation_version_data(ROOT)['version']
 
 
 def normalize_channel(value):
@@ -49,21 +54,14 @@ def infer_release_channel(version, declared=None):
 
 def current_channel():
     try:
-        data = json.loads(installation_file(ROOT, 'version.json').read_text(encoding='utf-8-sig'))
+        data = installation_version_data(ROOT)
         declared = data.get('channel')
         return infer_release_channel(data.get('version'), declared)
     except (OSError, ValueError, TypeError):
         return 'stable'
 
 
-def version_key(value):
-    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?', value)
-    if not match:
-        raise ValueError('发布版本号无效。')
-    core = tuple(int(n) for n in match.groups()[:3])
-    suffix = match[4]
-    return core + (1 if suffix is None else 0,
-                   tuple((0, int(n)) if n.isdigit() else (1, n) for n in (suffix or '').split('.')))
+version_key = semver_key
 
 
 def is_newer(candidate, installed=None):
@@ -72,6 +70,15 @@ def is_newer(candidate, installed=None):
 
 def asset_url(version, name):
     return RELEASES + '/download/v' + version.removeprefix('v') + '/' + quote(name, safe='')
+
+
+def release_page_url(version=None, source='auto'):
+    """Return the browser-accessible release page matching the user's download route."""
+    route = normalize_source(source)
+    if route != 'direct':
+        return MODELSCOPE_RELEASES
+    clean = str(version or '').strip().removeprefix('v')
+    return RELEASES + (f'/tag/v{clean}' if clean else '/latest')
 
 
 def legacy_release(inventory):
@@ -86,14 +93,14 @@ def legacy_release(inventory):
 def compatible_update(inventory, *, root=None):
     from tools.update_apply import desktop_identity, require_inplace_versions, runtime_patch_name
     root = Path(ROOT if root is None else root).resolve()
-    version_meta = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig'))
+    version_meta = installation_version_data(root)
     installed_ver = version_meta.get('version')
     if inventory.get('full_package_required') is True:
         return None
     min_inplace = inventory.get('min_inplace_version')
     if isinstance(min_inplace, str) and min_inplace.strip() and installed_ver:
         try:
-            if version_key(installed_ver)[:3] < version_key(min_inplace.strip())[:3]:
+            if version_key(installed_ver) < version_key(min_inplace.strip()):
                 return None
         except ValueError:
             pass
@@ -108,7 +115,7 @@ def compatible_update(inventory, *, root=None):
     item = inventory.get('program_update')
     if (isinstance(item, dict) and desktop_identity(item) == installed
             and item.get('runtime_sha256') == local_runtime_sha):
-        return mirrored_asset(item, inventory.get('mirror_bases'))
+        return mirrored_asset(item, inventory.get('mirror_bases'), immutable=True)
     patches = inventory.get('runtime_patches')
     if isinstance(patches, list):
         for patch in patches:
@@ -118,7 +125,7 @@ def compatible_update(inventory, *, root=None):
                     runtime_patch_name(patch)
                 except ValueError:
                     continue
-                return mirrored_asset(dict(patch, kind='runtime_patch'), inventory.get('mirror_bases'))
+                return mirrored_asset(dict(patch, kind='runtime_patch'), inventory.get('mirror_bases'), immutable=True)
     return None
 
 
@@ -161,12 +168,15 @@ def _select_channel_entry(manifest, requested_channel):
         if name == 'stable' and key[3] == 0:
             # Stable slot must never point at a prerelease version.
             return None
-        return {
+        entry = {
             'version': ver,
             'channel': 'stable' if name == 'stable' else infer_release_channel(ver, row.get('channel')),
             'notes': str(row.get('notes') or ''),
             'assets_url': str(row.get('assets_url') or '').strip(),
         }
+        if 'mirror_bases' in row:
+            entry['mirror_bases'] = mirror_records(row['mirror_bases'], base=True, immutable=True)
+        return entry
 
     stable_entry = clean('stable')
     if requested_channel == 'stable':
@@ -214,7 +224,8 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         return result
     inventory_url = asset_url(version, 'release-assets.json')
     try:
-        inventory = json.loads(reader(inventory_url, source))
+        options = {'mirror_bases': entry['mirror_bases']} if entry.get('mirror_bases') else {}
+        inventory = json.loads(reader(inventory_url, source, **options))
     except InterruptedError:
         raise
     except (OSError, json.JSONDecodeError):
@@ -225,11 +236,34 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         raise ValueError('更新清单与发布版本不一致。')
     if inventory.get('release_notes') and not result['notes']:
         result['notes'] = inventory['release_notes']
+    if entry.get('mirror_bases'):
+        bases = mirror_records(inventory.get('mirror_bases', []), base=True, immutable=True)
+        combined = {row['base_url']: row for row in (*entry['mirror_bases'], *bases)}
+        inventory['mirror_bases'] = list(combined.values())[:16]
     result['update'] = compatible_update(inventory)
     if inventory.get('full_package_required') is True:
         result['full_package_required'] = True
         result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
     return result
+
+
+def _discover_channel(source, reader, requested_channel):
+    if source == 'direct':
+        urls = (CHANNELS_URL,)
+    elif source == 'modelscope' or (source == 'auto' and reader is read_small):
+        urls = (MODELSCOPE_CHANNELS_URL, CHANNELS_URL)
+    else:
+        urls = (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
+    for url in urls:
+        try:
+            selected = _select_channel_entry(json.loads(reader(url, source)), requested_channel)
+            if selected is not None:
+                return selected
+        except InterruptedError:
+            raise
+        except (OSError, KeyError, ValueError, TypeError):
+            continue
+    return None
 
 
 def check_release(source='auto', reader=read_small, *, channel=None):
@@ -249,16 +283,15 @@ def check_release(source='auto', reader=read_small, *, channel=None):
     requested_channel = normalize_channel(channel if channel is not None else current_channel())
     allow_pre = requested_channel != 'stable'
 
-    if allow_pre:
-        try:
-            manifest = json.loads(reader(CHANNELS_URL, source))
-            selected = _select_channel_entry(manifest, requested_channel)
-            if selected is not None:
-                return _release_from_channel_entry(selected, source, reader, requested_channel)
-        except InterruptedError:
-            raise
-        except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
-            pass
+    if reader is read_small:
+        from vwa.app import velopack_bridge
+        if velopack_bridge.is_velopack_install():
+            return velopack_bridge.check_update(source, channel=requested_channel)
+
+    if allow_pre or source == 'modelscope' or (source == 'auto' and reader is read_small):
+        selected = _discover_channel(source, reader, requested_channel)
+        if selected is not None:
+            return _release_from_channel_entry(selected, source, reader, requested_channel)
 
     inventory_url = RELEASES + '/latest/download/release-assets.json'
     parsed = {}
@@ -289,15 +322,9 @@ def check_release(source='auto', reader=read_small, *, channel=None):
         except InterruptedError:
             raise
         except (OSError, ValueError, json.JSONDecodeError):
-            try:
-                manifest = json.loads(reader(CHANNELS_URL, source))
-                selected = _select_channel_entry(manifest, requested_channel)
-                if selected is not None:
-                    return _release_from_channel_entry(selected, source, reader, requested_channel)
-            except InterruptedError:
-                raise
-            except (OSError, KeyError, ValueError, TypeError, json.JSONDecodeError):
-                pass
+            selected = _discover_channel(source, reader, requested_channel)
+            if selected is not None:
+                return _release_from_channel_entry(selected, source, reader, requested_channel)
             raise
     if release.get('draft') or (release.get('prerelease') and not allow_pre):
         raise ValueError('没有可用的正式版本。')
@@ -353,13 +380,18 @@ def is_silent_download_eligible(release, max_bytes=SILENT_UPDATE_MAX_BYTES):
 def prepare_update(release, source='auto', progress=lambda *args: None, check=None,
                    root=ROOT, downloader=None, workers=None):
     source = normalize_source(source)
-    from vwa.app.common import direct_urlopen
+    if (downloader is None
+            and (release.get('velopack')
+                 or (isinstance(release.get('update'), dict)
+                     and release['update'].get('kind') == 'velopack'))):
+        from vwa.app import velopack_bridge
+        return velopack_bridge.download_update(release, source, progress, check=check)
     from vwa.app.optional_components import download
     from tools.update_apply import prepare_program_update, prepare_runtime_patch
     root = Path(root).resolve()
     version = release['version']
     version_key(version)
-    item = dict(release.get('update') or {})
+    item = mirrored_asset(dict(release.get('update') or {}), immutable=True)
     def fetch(record, folder, report, cancel, selected_source):
         record = dict(record, url=asset_url(version, record['name']))
         if downloader is not None:
@@ -367,10 +399,6 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
         return download(
             record, folder, report, cancel,
             workers=workers,
-            opener=lambda req, timeout=30: direct_urlopen(
-                req, timeout=timeout, allow_system_proxy=True,
-                public_download='mirrors' in record or 'mirror_bases' in record,
-            ),
             source=selected_source,
         )
     if item.get('kind') == 'runtime_patch':
@@ -388,7 +416,7 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
 
 
 def _installed_version(root):
-    data = json.loads(installation_file(Path(root), 'version.json').read_text(encoding='utf-8-sig'))
+    data = installation_version_data(Path(root))
     if not isinstance(data, dict):
         raise ValueError('当前程序版本信息无效。')
     version = data.get('version')
@@ -397,18 +425,7 @@ def _installed_version(root):
 
 
 def _write_cache_json(root, name, data):
-    path = Path(root) / 'cache/updates' / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
-                                         prefix=name + '-', suffix='.tmp', delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-        os.replace(temporary, path)
-    finally:
-        if temporary:
-            temporary.unlink(missing_ok=True)
+    atomic_json(Path(root) / 'cache/updates' / name, data)
 
 
 def _discard_matching_pending(root, plan, version):
@@ -442,6 +459,10 @@ def _reject_pending(root, plan, receipt, installed, reason, message):
 
 def pending_update(root=ROOT):
     root = Path(root).resolve()
+    from vwa.app import velopack_bridge
+    vpk_pending = velopack_bridge.pending_velopack_update(root)
+    if vpk_pending is not None:
+        return vpk_pending
     try:
         receipt = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8'))
         if (not isinstance(receipt, dict) or not isinstance(receipt.get('plan'), str)
@@ -458,7 +479,7 @@ def pending_update(root=ROOT):
                             '更新计划格式或助手目录无效，已忽略该 pending 回执；暂存文件已保留。')
             return None
         from tools.update_apply import desktop_identity
-        local_identity = desktop_identity(json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig')))
+        local_identity = desktop_identity(installation_version_data(root))
         if desktop_identity(data) != local_identity or (local_identity and (
                 data.get('kind') == 'runtime_upgrade' or receipt.get('plan_sha256') != file_hash(plan))):
             _reject_pending(root, plan, receipt, None, 'desktop_identity_mismatch',
@@ -497,6 +518,10 @@ def pending_update(root=ROOT):
 
 def restart_to_apply(plan):
     plan = Path(plan).resolve()
+    if plan.name == 'velopack-pending.json':
+        from vwa.app import velopack_bridge
+        velopack_bridge.apply_update(plan)
+        return
     if not plan.is_relative_to(ROOT / 'cache/updates'):
         raise ValueError('更新计划路径无效。')
     receipt = pending_update(ROOT)

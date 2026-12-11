@@ -85,6 +85,11 @@ class DeliveryHistoryPresentationTests(unittest.TestCase):
         rows = [dict(jobId=str(job), title='Same', searchText=parent, statusText='Ready')
                 for job, parent in zip(jobs, ('folder-a', 'folder-b'))]
         page = self.page('results')
+        for _ in range(100):
+            if not self.bridge._route_refresh_timer.isActive() and not self.bridge._read.kind:
+                break
+            QTest.qWait(50)
+        self.assertFalse(self.bridge._read.kind)
         self.bridge.state.set_task_rows(rows)
         self.bridge.state.focus_task(str(jobs[0]))
         self.bridge.songs._job = jobs[1]

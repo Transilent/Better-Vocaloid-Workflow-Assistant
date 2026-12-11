@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import os
-import json
 from pathlib import Path
 
-from vwa import installation_file
+from vwa.app.vwa_io import installation_version_data
 import sys
 from types import ModuleType
 from typing import Any
@@ -28,7 +27,7 @@ def installed_for_program_update(root) -> bool:
     """Only a canonical, installed Quick launcher can restart into an update."""
     root = Path(root)
     try:
-        version = json.loads(installation_file(root, 'version.json').read_text(encoding='utf-8-sig'))
+        version = installation_version_data(root)
         return (version.get('desktop_frontend') == 'quick' and version.get('qt_version') == QT6_VERSION
                 and (root / 'VWA.exe').is_file()
                 and (root / DEFAULT_RUNTIME / 'PySide6/plugins/platforms/qwindows.dll').is_file())
@@ -178,25 +177,37 @@ def configure_quick_runtime(root, override=None, *, software: bool = False) -> P
     return runtime
 
 
+class _ApplicationLock:
+    """Guard holding the per-installation single-instance QLockFile."""
+
+    def __init__(self, locks):
+        self._locks = list(locks)
+
+    def unlock(self):
+        for lock in reversed(self._locks):
+            try:
+                lock.unlock()
+            except RuntimeError:
+                pass
+        self._locks.clear()
+
+    def release(self):
+        self.unlock()
+
+
 def acquire_application_lock(root):
-    """Acquire the two released instance lock names through the Qt 6 runtime.
-
-    The file names, stale-lock policy and rollback remain owned by
-    ``tools.update_apply.application_lock``. Only the QLockFile implementation
-    is injected; the standalone transaction helper needs no GUI library.
-    """
-
+    """Acquire the single-instance lock under <data_root>/cache/VWA.lock via Qt 6 QLockFile."""
     from PySide6.QtCore import QLockFile
 
-    module_root = Path(__file__).resolve().parent
-    for candidate in (Path(root).resolve(), module_root.parents[2]):
-        if (candidate / "tools/update_apply.py").is_file():
-            entry = str(candidate)
-            if entry not in sys.path:
-                sys.path.insert(0, entry)
-            break
-    else:
-        raise ImportError("Cannot locate tools/update_apply.py for the shared instance lock")
-    from tools.update_apply import application_lock
-
-    return application_lock(root, lock_class=QLockFile)
+    folder = Path(root).resolve() / "cache"
+    folder.mkdir(parents=True, exist_ok=True)
+    held = []
+    for name in ("VWA.lock",):
+        lock = QLockFile(str(folder / name))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            for previous in reversed(held):
+                previous.unlock()
+            return None
+        held.append(lock)
+    return _ApplicationLock(held)

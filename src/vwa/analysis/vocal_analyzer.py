@@ -19,12 +19,20 @@ import sys
 from zipfile import BadZipFile
 
 from vwa.app.vwa_io import cached_file_hash, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT, native_path
+from vwa.app.vwa_paths import DATA_ROOT, ROOT, effective_components_root, effective_data_root, native_path, resolve_component_path
 
 if TYPE_CHECKING:
     import numpy as np
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+RICH_PITCH_FIELDS = (
+    'rmvpe_salience',
+    'rmvpe_second_midi',
+    'rmvpe_second_salience',
+    'swift_midi',
+    'swift_confidence',
+    'rms_db',
+)
 FRAME = .01
 ENERGY_HOP = .02
 ENERGY_WINDOW = .06
@@ -39,6 +47,118 @@ class PitchResult:
     voiced_mask: np.ndarray
 
 
+def copy_rich_pitch_attrs(source, target):
+    """Preserve optional rich dual-model pitch arrays across dataclass copies."""
+    if source is None or target is None:
+        return target
+    expected = len(getattr(target, 'midi_pitch', ()))
+    for field in RICH_PITCH_FIELDS:
+        value = getattr(source, field, None)
+        if value is not None:
+            try:
+                if len(value) == expected:
+                    setattr(target, field, value)
+            except TypeError:
+                pass
+    return target
+
+
+def _compute_frame_rms_db(waveform_16k, frame_count: int, hop: int = 160, win: int = 480):
+    import numpy as np
+
+    if frame_count <= 0:
+        return np.zeros(0, dtype=np.float32)
+    x = np.asarray(waveform_16k, dtype=np.float64)
+    half = win // 2
+    padded = np.pad(x, (half, half + hop), mode='constant')
+    sq_cumsum = np.concatenate(([0.0], np.cumsum(padded * padded)))
+    centers = np.arange(frame_count, dtype=np.int64) * hop + half
+    starts = np.maximum(0, centers - half)
+    ends = np.minimum(len(padded), starts + win)
+    counts = np.maximum(1, ends - starts)
+    rms = np.sqrt(np.maximum(0.0, (sq_cumsum[ends] - sq_cumsum[starts]) / counts))
+    return (20.0 * np.log10(np.maximum(rms, 1e-7))).astype(np.float32)
+
+
+def _extract_second_peak(salience):
+    """Vectorized 2nd salience peak at least +-15 bins (300 cents) from argmax."""
+    import numpy as np
+
+    n_frames, n_bins = salience.shape
+    if n_frames == 0:
+        empty = np.zeros(0, dtype=np.float32)
+        return empty, empty
+    cents_map = np.linspace(0.0, 7180.0, n_bins, dtype=np.float64) + 1997.3794084376191
+    primary = np.argmax(salience, axis=1)
+    masked = salience.copy()
+    bin_idx = np.arange(n_bins)[None, :]
+    masked[np.abs(bin_idx - primary[:, None]) <= 15] = 0.0
+    sec_idx = np.argmax(masked, axis=1)
+    sec_sal = masked[np.arange(n_frames), sec_idx].astype(np.float32)
+    sec_midi = np.full(n_frames, np.nan, dtype=np.float32)
+    valid = sec_sal > 0.01
+    for i in np.flatnonzero(valid):
+        c = int(sec_idx[i])
+        lo = max(0, c - 4)
+        hi = min(n_bins, c + 5)
+        w = masked[i, lo:hi]
+        wsum = float(np.sum(w))
+        if wsum > 1e-8:
+            cents = float(np.sum(w * cents_map[lo:hi]) / wsum)
+            hz = 10.0 * (2.0 ** (cents / 1200.0))
+            sec_midi[i] = float(69.0 + 12.0 * math.log2(max(hz, 1.0) / 440.0))
+    return sec_midi, sec_sal
+
+
+def rich_rmvpe_infer(runner, waveform, sample_rate, original_infer, cancel_checker=None):
+    """Run RMVPE once to capture salience/2nd-peak/RMS plus built-in SwiftF0."""
+    import numpy as np
+
+    x16 = prepare_audio(waveform, sample_rate)
+    has_live_session = (
+        getattr(runner, 'session', None) is not None
+        and callable(getattr(runner, '_inference_salience', None))
+        and callable(getattr(runner, '_salience_to_f0', None))
+        and callable(getattr(runner, '_f0_to_interpolated_midi', None))
+    )
+    if not has_live_session or x16.size == 0:
+        return original_infer(runner, x16, 16000, cancel_checker=cancel_checker)
+
+    if cancel_checker and cancel_checker():
+        raise InterruptedError('音高提取已取消。')
+    clipped = np.clip(np.asarray(x16, dtype=np.float32), -1.0, 1.0)
+    salience = runner._inference_salience(clipped, cancel_checker=cancel_checker)
+    f0_hz = runner._salience_to_f0(salience, getattr(runner, 'threshold', 0.03))
+    voiced_mask = f0_hz > 0
+    midi_pitch = runner._f0_to_interpolated_midi(f0_hz)
+
+    from inference.API.rmvpe_api import HOP_LENGTH, RmvpeResult, SAMPLE_RATE
+
+    step = HOP_LENGTH / SAMPLE_RATE
+    result = RmvpeResult(time_step_seconds=step, midi_pitch=midi_pitch, voiced_mask=voiced_mask)
+    n_frames = len(midi_pitch)
+    if salience.ndim == 2 and len(salience) == n_frames:
+        result.rmvpe_salience = np.max(salience, axis=1).astype(np.float32)
+        sec_midi, sec_sal = _extract_second_peak(salience)
+        result.rmvpe_second_midi = sec_midi
+        result.rmvpe_second_salience = sec_sal
+    result.rms_db = _compute_frame_rms_db(clipped, n_frames, hop=HOP_LENGTH)
+
+    try:
+        from vwa.analysis import swift_f0_runner
+
+        times = np.arange(n_frames, dtype=np.float64) * step
+        sw = swift_f0_runner.detect_on_grid(clipped, SAMPLE_RATE, times, cancel_checker=cancel_checker)
+        if sw is not None:
+            result.swift_midi, result.swift_confidence = sw
+    except InterruptedError:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        # Graceful fallback: RMVPE salience + RMS still work if SwiftF0 is unavailable.
+        _ = exc
+    return result
+
+
 def cache_directory(path):
     explicit = os.environ.get('VWA_CAS_CACHE_DIR', '').strip()
     if explicit:
@@ -48,7 +168,7 @@ def cache_directory(path):
     for parent in Path(path).resolve().parents:
         if (parent / 'project.vwa.json').is_file():
             return parent / 'cache/analysis'
-    return ROOT / 'cache/analysis'
+    return effective_data_root(ROOT) / 'cache/analysis'
 
 
 def _identity(path, check):
@@ -103,7 +223,8 @@ def _publish(target, identity, features):
             name = stream.name
             np.savez_compressed(stream, format_version=FORMAT_VERSION, sha256=identity[2],
                                 **{k: v for k, v in features.items() if k not in ('format_version', 'sha256')})
-        os.replace(name, native_path(target))
+        from vwa.app.vwa_io import replace_file
+        replace_file(name, target)
     finally:
         if name:
             Path(name).unlink(missing_ok=True)
@@ -197,21 +318,9 @@ def expression_signal(audio, rate):
 
 def _k_weighting(rate):
     """BS.1770 shelf and RLB high-pass, bilinear coefficients at the input rate."""
-    shelf_k = math.tan(math.pi * 1681.974450955533 / rate)
-    shelf_q = .7071752369554196
-    high_gain = 10 ** (3.999843853973347 / 20)
-    middle_gain = high_gain ** .4996667741545416
-    shelf_norm = 1 + shelf_k / shelf_q + shelf_k ** 2
-    shelf = [(high_gain + middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
-             2 * (shelf_k ** 2 - high_gain) / shelf_norm,
-             (high_gain - middle_gain * shelf_k / shelf_q + shelf_k ** 2) / shelf_norm,
-             1., 2 * (shelf_k ** 2 - 1) / shelf_norm,
-             (1 - shelf_k / shelf_q + shelf_k ** 2) / shelf_norm]
-    rlb_k = math.tan(math.pi * 38.13547087602444 / rate)
-    rlb_q = .5003270373238773
-    rlb_norm = 1 + rlb_k / rlb_q + rlb_k ** 2
-    return [shelf, [1., -2., 1., 1., 2 * (rlb_k ** 2 - 1) / rlb_norm,
-                    (1 - rlb_k / rlb_q + rlb_k ** 2) / rlb_norm]]
+    from vwa.mixdown.mixdown_metering import k_weighting_sos
+
+    return k_weighting_sos(rate)
 
 
 def perceptual_loudness_frames(path, cancel=lambda: None):
@@ -456,7 +565,8 @@ def _model_key(model):
 def _pitch_item(target, identity, key):
     import numpy as np
 
-    data = _read(target, identity, {'pitch_model', 'midi', 'voiced', 'step'})
+    rich_keys = {f'pitch_{field}' for field in RICH_PITCH_FIELDS}
+    data = _read(target, identity, {'pitch_model', 'midi', 'voiced', 'step', *rich_keys})
     try:
         model = data['pitch_model'].item()
         if not isinstance(model, str) or not model or (key is not None and model != key):
@@ -468,7 +578,12 @@ def _pitch_item(target, identity, key):
     if (midi.ndim != 1 or midi.shape != voiced.shape or midi.dtype.kind not in 'fiu'
             or not .001 <= step <= .1 or not np.isfinite(midi[voiced]).all()):
         return None
-    return PitchResult(step, midi, voiced)
+    result = PitchResult(step, midi, voiced)
+    for field in RICH_PITCH_FIELDS:
+        stored = data.get(f'pitch_{field}')
+        if stored is not None and stored.ndim == 1 and stored.shape == midi.shape:
+            setattr(result, field, np.asarray(stored, dtype=np.float32))
+    return result
 
 
 def cached_rmvpe_pitch(path, cancel=lambda: None, *, cache=None):
@@ -508,6 +623,10 @@ def _save_pitch(target, identity, key, result, check):
         data.update(pitch_model=key, midi=midi, voiced=voiced, f0=hz, step=step,
                     confidence=np.asarray(voiced, dtype=np.float32),
                     note_bounds=bounds[voiced[bounds[:, 0]]] * step)
+        for field in RICH_PITCH_FIELDS:
+            value = getattr(result, field, None)
+            if value is not None and len(value) == len(midi):
+                data[f'pitch_{field}'] = np.asarray(value, dtype=np.float32)
         _publish(target, identity, data)
 
 
@@ -519,21 +638,22 @@ def prepared_pitch(path, waveform, rate, runner, infer, cancel_checker):
 
     check()
     if path is None or not getattr(runner, 'model_path', None) or cache_directory(path) is None:
-        return supported_pitch(infer(runner, prepare_audio(waveform, rate), 16000, cancel_checker=cancel_checker))
+        return supported_pitch(rich_rmvpe_infer(runner, waveform, rate, infer, cancel_checker=cancel_checker))
     identity = _identity(path, check)
     info = identity[1]
     if abs(len(waveform) / rate - info.duration) > .05:
-        return supported_pitch(infer(runner, prepare_audio(waveform, rate), 16000, cancel_checker=cancel_checker))
+        return supported_pitch(rich_rmvpe_infer(runner, waveform, rate, infer, cancel_checker=cancel_checker))
     target = _target(identity, None)
     key = _model_key(runner.model_path)
     with _acquire(target, '.pitch.lock', check):
         found = _pitch_item(target, identity, key)
-        if found is not None:
+        if found is not None and (getattr(found, 'rmvpe_salience', None) is not None
+                                  or getattr(runner, 'session', None) is None):
             return found
         import soundfile as sf
 
         pcm, original_rate = sf.read(native_path(identity[0]), dtype='float32', always_2d=True)
-        result = supported_pitch(infer(runner, prepare_audio(pcm, original_rate), 16000, cancel_checker=cancel_checker))
+        result = supported_pitch(rich_rmvpe_infer(runner, pcm, original_rate, infer, cancel_checker=cancel_checker))
         _save_pitch(target, identity, key, result, check)
         return result
 
@@ -543,8 +663,12 @@ def _estimate(paths, work, check, progress):
     from contextlib import ExitStack
     from vwa.chorus.chorus_model_worker import model_batch
 
-    model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
-    runtime = ROOT / 'dependencies/vocal2midi2'
+    if effective_components_root(ROOT) == ROOT and ROOT != Path(__file__).resolve().parents[3]:
+        model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
+        runtime = ROOT / 'dependencies/vocal2midi2'
+    else:
+        model = resolve_component_path('dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx')
+        runtime = resolve_component_path('dependencies/vocal2midi2')
     if not model.is_file() or not runtime.is_dir():
         raise FileNotFoundError('找不到音高分析模型。请安装所需组件后重试。')
     key = _model_key(model)
@@ -597,7 +721,7 @@ def infer_pitch(path, cancel, progress, *, window=None):
     import numpy as np
 
     path = Path(path).resolve()
-    work = ROOT / 'cache/analysis-work'
+    work = effective_data_root(ROOT) / 'cache/analysis-work'
     result = _estimate({path: '正在提取参考人声的音高…'}, work, cancel, lambda _i, text: progress(text))[path]
     if window is None or not len(result.midi_pitch):
         return result
@@ -610,7 +734,7 @@ def infer_pitch(path, cancel, progress, *, window=None):
 def prepare_audio(waveform, sample_rate):
     """Avoid stereo cancellation and hard clipping before the pitch model."""
     import numpy as np
-    import librosa
+    import soxr
     if type(sample_rate) not in (int, float) or not math.isfinite(sample_rate) or sample_rate < 8000:
         raise ValueError('音高提取需要有效的音频采样率。')
     x = np.asarray(waveform, dtype=np.float32)
@@ -624,7 +748,7 @@ def prepare_audio(waveform, sample_rate):
         average = x.mean(axis=1)
         x = average if np.mean(average * average) >= np.max(powers) * .2 else x[:, np.argmax(powers)]
     if sample_rate != 16000:
-        x = librosa.resample(x, orig_sr=sample_rate, target_sr=16000)
+        x = soxr.resample(x, float(sample_rate), 16000.0)
     peak = float(np.max(abs(x), initial=0))
     if peak > .98:
         x = x * (.98 / peak)
@@ -662,7 +786,7 @@ def supported_pitch(result):
                     and np.all(abs(abs(delta) - octaves * 12) < .45)
                     and np.all(np.sign(delta) == np.sign(delta[0]))):
                 pitch[left:right] = reference
-    return replace(result, midi_pitch=pitch, voiced_mask=valid)
+    return copy_rich_pitch_attrs(result, replace(result, midi_pitch=pitch, voiced_mask=valid))
 
 
 def verify_acoustic_pitch(path, start, end, expected):

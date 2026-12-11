@@ -55,7 +55,8 @@ def prepare_environment(tools):
 
 @lru_cache(maxsize=1)
 def device_module():
-    path = ROOT / 'dependencies/vocal2midi2/inference/device_utils.py'
+    from vwa.app.vwa_paths import resolve_component_path
+    path = resolve_component_path('dependencies/vocal2midi2/inference/device_utils.py')
     if not path.is_file():
         parent_candidate = ROOT.parent / 'dependencies/vocal2midi2/inference/device_utils.py'
         if parent_candidate.is_file():
