@@ -698,6 +698,47 @@ class ProjectConvertServiceTests(unittest.TestCase):
         self.assertIsNone(v24_pairs[241])
         self.assertAlmostEqual(v24_pairs[600], 65.5, places=3)
 
+        # Edge cases: pointsVUV with 0.0 unvoiced flag, overlapping runs null-break, duplicate tempos/meters
+        from vwa.formats.project_convert_compat import _emit_ufdata_absolute_runs
+        nested_pitch = _emit_ufdata_absolute_runs([
+            [(480, 60.0), (960, 60.0)],
+            [(500, 61.0), (900, 61.0)],
+            [(2000, 62.0), (2400, 62.0)],
+        ])
+        self.assertEqual(
+            nested_pitch,
+            {'ticks': [480, 960, 961, 2000, 2400, 2401], 'values': [60.0, 60.0, None, 62.0, 62.0, None], 'isAbsolute': True},
+        )
+        acep_vuv_dup = {
+            'container': 'acep2',
+            'project': {
+                'version': 24,
+                'tempos': [{'position': 0, 'bpm': 120.0}, {'position': 0, 'bpm': 128.0}],
+                'timeSignatures': [{'barPos': 0, 'numerator': 4, 'denominator': 4}, {'barPos': 0, 'numerator': 3, 'denominator': 4}],
+                'tracks': [{
+                    'type': 'sing',
+                    'name': 'VuvLead',
+                    'patterns': [{
+                        'pos': 0, 'clipPos': 0, 'clipDur': 1920, 'enabled': True,
+                        'notes': [{'pos': 0, 'dur': 480, 'pitch': 60, 'lyric': 'a'}],
+                        'parameters': {
+                            'pitchDelta': [{
+                                'type': 'anchor',
+                                'points': [0, 60.0, 200, 61.0, 400, 60.0],
+                                'pointsVUV': [0, 0.0, 100, 1.0],
+                            }],
+                        },
+                    }],
+                }],
+            },
+        }
+        vuv_doc, _ = build_ufdata_from_acep(acep_vuv_dup, project_name='vuv_dup', include_pitch=True)
+        self.assertEqual(len(vuv_doc['project']['tempos']), 1)
+        self.assertEqual(vuv_doc['project']['tempos'][0]['bpm'], 128.0)
+        self.assertEqual(len(vuv_doc['project']['timeSignatures']), 1)
+        vuv_ticks = vuv_doc['project']['tracks'][0]['pitch']['ticks']
+        self.assertGreaterEqual(vuv_ticks[0], 100)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
