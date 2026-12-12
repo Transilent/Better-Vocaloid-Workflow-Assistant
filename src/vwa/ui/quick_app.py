@@ -451,7 +451,9 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                 controller.refresh()
                 QTimer.singleShot(150, complete_smoke)
 
-            controller.activityChanged.connect(complete_smoke)
+            # Loading follows the catalog lane, which can finish after the
+            # initial 150 ms check without changing global activity.
+            controller.componentWorkChanged.connect(complete_smoke)
             QTimer.singleShot(120, start_smoke_refresh)
         else:
             QTimer.singleShot(320, controller.refresh)
