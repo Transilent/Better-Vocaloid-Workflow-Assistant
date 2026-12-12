@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') 
     payloads={**chinese,**shared}
     for name,data in payloads.items():
         path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
-    manifest=json.dumps({'format':1,'entries':[record(n,d) for n,d in payloads.items()]}).encode()
+    manifest=json.dumps({'format':1,'entries':[dict(record(n,d), license='MIT', source='fixture') for n,d in payloads.items()]}).encode()
     (root/'dependencies/manifest.json').write_bytes(manifest)
     (root/'components').mkdir()
     spec={'files':[record(n,d) for n,d in chinese.items()],'bytes':sum(map(len,chinese.values()))}

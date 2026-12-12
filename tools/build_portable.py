@@ -750,7 +750,10 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
                 path = checked_path(ROOT, source_names[name])
                 new = {'file': name, 'bytes': path.stat().st_size, 'sha256': digest(path)}
             else:
-                new = dict(dependencies[name])
+                # Match build()'s release inventory. The dependency manifest
+                # additionally records provenance, which is not a byte change.
+                row = dependencies[name]
+                new = {'file': name, 'bytes': row['bytes'], 'sha256': row['sha256']}
             if name in dependencies and (new['bytes'], new['sha256']) != (dependencies[name]['bytes'], dependencies[name]['sha256']):
                 raise ValueError('Frozen dependency source changed: ' + name)
             if old == new:
