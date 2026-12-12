@@ -149,6 +149,24 @@ public static class RouteHarness
         var json = new JavaScriptSerializer();
         try
         {
+            if (args[1] == "lockprobe")
+            {
+                var migration = asm.GetType("VwaOnlineInstaller.MigrationEngine");
+                var probe = Method(migration, "IsFolderLockedByVwa");
+                var file = Path.Combine(args[2], "cache", "VWA.lock");
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "0");
+                File.SetAttributes(file, FileAttributes.ReadOnly);
+                try
+                {
+                    if ((bool)probe.Invoke(null, new object[] { args[2] })) return 8;
+                    using (var held = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                        if (!(bool)probe.Invoke(null, new object[] { args[2] })) return 9;
+                    if ((File.GetAttributes(file) & FileAttributes.ReadOnly) == 0) return 10;
+                }
+                finally { File.SetAttributes(file, FileAttributes.Normal); }
+                return 0;
+            }
             if (args[1] == "discover")
             {
                 var rulesType = asm.GetType("VwaMigration.MigrationRules");
@@ -555,6 +573,11 @@ class OnlineInstallerTests(unittest.TestCase):
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
         return subprocess.run([str(self.route_harness), str(self.exe_path), *map(str, args)],
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+
+    def test_readonly_stale_marker_and_exclusive_handle(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            result = self.run_harness('lockprobe', tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_discovery_prefers_pinned_beta_and_skips_missing_variants(self):
         result = self.run_harness('discover')

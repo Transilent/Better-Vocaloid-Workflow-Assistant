@@ -181,6 +181,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 合唱修音工作台原生高保真连续变调与共振峰保留。 |
 | [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)／[UVR 模型仓库](https://github.com/TRvlvr/model_repo) | 人声分离、模型权重与参数。 |
 | [Pymss](https://github.com/pymss-project/pymss)／[becruily BS-RoFormer karaoke](https://huggingface.co/becruily/bs-roformer-karaoke) | 可选主唱／和声分离引擎与模型。 |
+| [@reqiqiu111](https://github.com/reqiqiu111) | [ACE Studio CLI 音高桥接](https://github.com/reqiqiu111/ace-studio-ufdata-pitch-importer) · UFData 音高线导出与回读校验、新版 ACEP2 音高锚点解析。 [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42) |
 | [@AU-ki](https://github.com/AU-ki) | BS-RoFormer ONNX 导出脚本（`tools/export_roformer_onnx.py`）与跨厂商 WebGPU 验证（RX 9070 XT、Arc 130V、RTX 2080Ti 等）。 |
 | [Pymss Studio](https://github.com/pymss-project/pymss-studio) | 界面及模型管理设计参考。 |
 | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)／[WORLD](https://github.com/mmorise/World) | 参考演唱声学分析。 |

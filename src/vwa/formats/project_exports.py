@@ -236,6 +236,8 @@ def outputs_intact(job, request):
 
 
 def project_output_options(fmt, language, *, svp_version='sv1_compat'):
+    if fmt == 'acep':
+        return {'lyric_language': {'ja': 'JPN', 'en': 'ENG'}.get(language, 'CHN')}
     if fmt == 'vprx':
         return {'default_lang_id': {'ja': 0, 'en': 1, 'zh': 4, 'yue': 4}[language]}
     if fmt == 'svp':
@@ -928,8 +930,11 @@ def export_projects(job, request):
         for track in vocal:
             pitch_source = None
             if raw_pitch:
+                # Generate once before the protected VSQX controller pass. All
+                # writers consume the same phrase boundaries and voiced samples.
                 pitch_source = absolute_curve(track, playback, measure,
-                                              stabilize_intonation=request['stabilize_pitch_intonation'])
+                                              stabilize_intonation=request['stabilize_pitch_intonation'],
+                                              target_mode='absolute_controls')
             if unchanged and (raw_pitch or metadata.get('pitch_curve_requested') is True):
                 generated_tracks[len(tracks)] = measure if raw_pitch else None
             if not pitch_requested:
@@ -967,26 +972,11 @@ def export_projects(job, request):
             protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
             playback = _ustx_playback(score) if protected_vsqx else None
             draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
-            if fmt == 'svp' and svp_version == 'sv2_native' and pitch_requested and not clean and generated_tracks:
-                # Re-synthesize absolute-F0 curves in phrase-continuous absolute_controls mode
-                # on a private copy so relative_delta formats (USTX/VSQX/VPR) stay untouched.
-                from vwa.analysis.pitch_accuracy import absolute_curve
-                draft = draft.model_copy(deep=True)
-                sv2_playback = _ustx_playback(draft)
-                singing_draft = [t for t in draft.track_list if isinstance(t, SingingTrack)]
-                for track_idx, measure in generated_tracks.items():
-                    if measure is not None and track_idx < len(singing_draft):
-                        absolute_curve(
-                            singing_draft[track_idx],
-                            sv2_playback,
-                            measure,
-                            stabilize_intonation=request['stabilize_pitch_intonation'],
-                            target_mode='absolute_controls',
-                        )
             details = {'kind': 'clean_base'} if clean else {}
             if fmt == 'svp' and not clean:
                 details['svp_version'] = svp_version
-                details['pitch_target_mode'] = 'absolute_controls' if svp_version == 'sv2_native' else 'relative_delta'
+            if pitch_requested and any(value is not None for value in generated_tracks.values()):
+                details['pitch_target_mode'] = 'absolute_controls'
             if not clean and request.get('expression_tier') == 'full_reference':
                 details['reference_channels'] = []
             if base_output:
@@ -1005,6 +995,18 @@ def export_projects(job, request):
                 from vwa.formats.project_convert_compat import prepare_diffsinger_project
                 draft, dict_name, ds_skipped_rests, _ds_warns = prepare_diffsinger_project(draft, language=request['language'])
                 options = {**options, 'dict_name': dict_name}
+            if fmt in ('ufdata', 'acep', 'ustx'):
+                # USTX always uses 1920 ticks, these writers use the actual meter.
+                from libresvip.core.tick_counter import shift_tempo_list
+                width = round(draft.time_signature_list[0].bar_length())
+                if width != 1920:
+                    draft = draft.model_copy(deep=True)
+                    draft.song_tempo_list = shift_tempo_list(_ustx_playback(draft).song_tempo_list, width)
+                    for voice_track in draft.track_list:
+                        if isinstance(voice_track, SingingTrack):
+                            curve = voice_track.edited_params.pitch.points
+                            curve.root = [pt._replace(x=pt.x + width - 1920)
+                                          if 0 <= pt.x < 1073741823 else pt for pt in curve.root]
             converters[fmt].dump(pending,draft,options)
             if fmt in ('svp', 'ustx', 'vsqx') and request.get('include_instrumental',True) and instrumental.is_file(): portable_audio_reference(pending,fmt,audio_source)
             if english and fmt == 'ustx': details['english_lyric_notes'] = restore_english_ustx_lyrics(pending, merged)
@@ -1019,6 +1021,13 @@ def export_projects(job, request):
                     if any(row['status']=='partial' for row in details['pitch_protection']['tracks']): print('VSQX 音高保护：重叠音符和无法编码的音高保持默认弯音，详见导出回执。',flush=True)
             if not pitch_requested:
                 remove_pitch_data(pending,fmt)
+            if fmt == 'ufdata':
+                from vwa.formats.project_convert_compat import normalize_ufdata_pitch, verify_ufdata_pitch_output
+                stats = normalize_ufdata_pitch(pending, draft, strip_pitch=not pitch_requested)
+                verify_ufdata_pitch_output(json.loads(pending.read_bytes()),
+                                           expected_tracks_with_pitch=stats['expected_tracks_with_pitch'],
+                                           strip_pitch=not pitch_requested)
+                details['ufdata_pitch'] = stats
             if fmt=='svp' and not clean:
                 from vwa.tuning.tuning_engine import legacy_export
                 original=pending.read_bytes()

@@ -62,6 +62,13 @@ Rectangle {
                     color: page.theme.muted; font.pixelSize: 12; elide: Text.ElideRight
                 }
                 Action {
+                    objectName: "convertSendAce"
+                    visible: !!page.view.hasSource
+                    enabled: !!page.view.aceEligible && !page.view.busy
+                    text: page.t("发送到 ACE Studio")
+                    onClicked: page.controller.openAce()
+                }
+                Action {
                     visible: !!page.view.hasSource && !page.view.busy
                     theme: page.theme; leadingGlyph: "folder"; quiet: true
                     text: page.t("更换工程")
@@ -380,6 +387,107 @@ Rectangle {
                 }
             }
             UiDivider { theme: page.theme; anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right }
+        }
+    }
+    UiDialog {
+        id: aceDialog
+        objectName: "aceBridgeDialog"
+        theme: page.theme
+        visible: !!page.view.aceOpen && page.visible
+        title: page.t("发送到 ACE Studio · 实验性")
+        width: Math.min(page.width - 24, 540 * theme.scale)
+        closePolicy: Popup.NoAutoClose
+        onOpened: {
+            if (!page.view.busy && !page.view.aceReady && !page.view.aceSent) {
+                tempo.checked = false
+                meter.checked = false
+                position.text = page.view.selectedVocalCount > 1 ? '1.1.0' : ''
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: (page.source.fileName || "") + "  ·  " + page.t("已选 {0} 轨").replace("{0}", page.view.selectedVocalCount)
+                color: page.theme.text
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !page.view.aceSent
+                text: page.t("请打开并保存目标工程。仅新增人声轨，不带伴奏或音色参数。发送时请勿切换工程或编辑音轨。")
+                color: page.theme.muted
+                wrapMode: Text.Wrap
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !page.view.aceSent && page.view.pitchMode !== "keep"
+                text: page.t("已关闭保留音高。需要音高线时，请返回互转选项开启。")
+                color: page.theme.warningInk
+                wrapMode: Text.Wrap
+            }
+            UiTextField {
+                id: position
+                objectName: "acePosition"
+                theme: page.theme
+                Layout.fillWidth: true
+                visible: !!page.view.aceReady
+                placeholderText: page.t("位置如 4.1.0，多轨留空从 1.1.0 开始")
+            }
+            Flow {
+                visible: !!page.view.aceReady
+                Layout.fillWidth: true
+                Layout.preferredHeight: childrenRect.height
+                spacing: 12
+                Toggle { id: tempo; theme: page.theme; text: page.t("导入速度表") }
+                Toggle { id: meter; theme: page.theme; text: page.t("导入拍号") }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!page.view.aceReady && (tempo.checked || meter.checked)
+                text: page.t("更改速度或拍号可能影响已有音轨的同步。")
+                color: page.theme.warningInk
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "aceStatus"
+                Layout.fillWidth: true
+                text: String(page.view.notice || "")
+                textFormat: Text.PlainText
+                color: page.view.error ? page.theme.error : page.theme.text
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 7
+                elide: Text.ElideRight
+            }
+            Flow {
+                Layout.fillWidth: true
+                Layout.preferredHeight: childrenRect.height
+                spacing: 8
+                Action {
+                    text: page.view.busy ? page.t("取消") : page.t("关闭")
+                    onClicked: page.view.busy ? page.controller.cancel() : page.controller.closeAce()
+                }
+                Action {
+                    visible: !page.view.busy && !page.view.aceReady && !page.view.aceSent
+                    text: page.t("启动 ACE Studio")
+                    onClicked: page.controller.checkAce(true)
+                }
+                Action {
+                    objectName: "aceCheck"
+                    primary: true
+                    visible: !page.view.busy && !page.view.aceReady && !page.view.aceSent
+                    text: page.t("检查当前工程")
+                    onClicked: page.controller.checkAce(false)
+                }
+                Action {
+                    objectName: "aceConfirm"
+                    primary: true
+                    visible: !page.view.busy && !!page.view.aceReady
+                    text: page.t("发送到当前工程")
+                    onClicked: page.controller.sendAce(tempo.checked, meter.checked, position.text)
+                }
+            }
         }
     }
     UiDialog {

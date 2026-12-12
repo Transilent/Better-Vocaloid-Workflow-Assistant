@@ -2,6 +2,8 @@
 import argparse
 import json
 import math
+import logging
+import subprocess
 from pathlib import Path
 import re
 from vwa.app.vwa_io import resilient_tempdir
@@ -312,10 +314,9 @@ def _probe_audio_duration(ffmpeg: str, path: Path) -> float | None:
         dur = float(sf.info(str(path)).duration)
         if math.isfinite(dur) and dur > 0:
             return dur
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError):
+        logging.getLogger(__name__).debug("Using FFmpeg for audio duration", exc_info=True)
     try:
-        import subprocess
         probe = subprocess.run(
             [ffmpeg, '-nostdin', '-hide_banner', '-i', str(path)],
             capture_output=True, encoding='utf-8', errors='replace', timeout=30,
@@ -326,8 +327,8 @@ def _probe_audio_duration(ffmpeg: str, path: Path) -> float | None:
             dur = int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
             if math.isfinite(dur) and dur > 0:
                 return dur
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logging.getLogger(__name__).debug("Could not determine audio duration", exc_info=True)
     return None
 
 

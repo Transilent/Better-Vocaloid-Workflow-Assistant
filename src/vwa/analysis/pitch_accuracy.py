@@ -1049,6 +1049,11 @@ def _dejitter_ordered(ordered):
         return ordered
     out = [ordered[0]]
     for idx in range(1, len(ordered) - 1):
+        # The isolated-spike filter already ran. Keep the landing of
+        # an intentional fast slide intact instead of rounding its corner.
+        if max(abs(ordered[idx][1] - ordered[j][1]) for j in (idx - 1, idx + 1)) >= 50:
+            out.append(ordered[idx])
+            continue
         val = 0.2 * ordered[idx - 1][1] + 0.6 * ordered[idx][1] + 0.2 * ordered[idx + 1][1]
         out.append((ordered[idx][0], int(round(val))))
     out.append(ordered[-1])

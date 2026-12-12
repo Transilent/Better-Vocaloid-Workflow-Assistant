@@ -180,6 +180,7 @@ Thanks to the authors and contributors of the following projects:
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | Native high-fidelity continuous pitch shifting with formant preservation for Chorus Workbench. |
 | [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) / [UVR models](https://github.com/TRvlvr/model_repo) | Vocal separation, model weights, and metadata. |
 | [Pymss](https://github.com/pymss-project/pymss) / [becruily BS-RoFormer karaoke](https://huggingface.co/becruily/bs-roformer-karaoke) | Optional lead/backing separation engine and model. |
+| [@reqiqiu111](https://github.com/reqiqiu111) | [ACE Studio CLI pitch transfer](https://github.com/reqiqiu111/ace-studio-ufdata-pitch-importer) · UFData pitch export, read-back checks and ACEP2 anchor decoding. [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42) |
 | [@AU-ki](https://github.com/AU-ki) | BS-RoFormer ONNX export (`tools/export_roformer_onnx.py`) and cross-vendor WebGPU validation (RX 9070 XT, Arc 130V, RTX 2080Ti, etc.). |
 | [Pymss Studio](https://github.com/pymss-project/pymss-studio) | Interface and model-management design reference. |
 | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder) / [WORLD](https://github.com/mmorise/World) | Reference-vocal acoustic analysis. |

@@ -1060,6 +1060,14 @@ Rectangle {
                         onClicked: page.controller.openPreparedReview()
                     }
                     Action {
+                        objectName: "preparationSendAce"
+                        visible: page.projectMode
+                        enabled: !page.locked
+                        quiet: true
+                        text: page.t("发送到 ACE Studio")
+                        onClicked: page.controller.openPreparedIn("ace")
+                    }
+                    Action {
                         objectName: "preparationSaveStyle"
                         visible: page.projectMode && page.preparedStyle.available === true
                             && page.preparedStyle.jobId === page.task.job

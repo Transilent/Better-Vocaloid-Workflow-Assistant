@@ -664,8 +664,10 @@ def build_precheck_warnings(
         if opts['include_instrumental'] and inspection.get('instrumentalTrackCount', 0) > 0 and not target.supports_instrumental:
             warnings.append(f'{target.short_label} 不包含伴奏音轨，原工程中的伴奏引用将被跳过。')
 
+    if target_format == 'acep':
+        warnings.append('实验性 ACEP2 导出，专有声库、音素和效果可能不同，请在 ACE Studio 中复核。')
     if target_format == 'ufdata':
-        warnings.append('UFData 适用于 ACE Studio 导入与跨软件交换，不含声库音色与伴奏轨。')
+        warnings.append('UFData 不含声库与伴奏。部分 ACE Studio 版本可能忽略音高，请尝试直接导出 ACEP2。')
     return warnings
 
 

@@ -312,7 +312,7 @@ def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
             ustx_playback(project),
             measure,
             stabilize_intonation=stabilize,
-            target_mode='absolute_controls' if use_sv2 else 'relative_delta',
+            target_mode='absolute_controls',
         )
         # Phoneme generation is incidental to the temporary pitch conversion.
         for note in track.note_list:

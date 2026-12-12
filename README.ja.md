@@ -131,6 +131,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | コーラス修音ワークベンチの高品質連続ピッチシフト・フォルマント保持。 |
 | [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)／[UVR モデル](https://github.com/TRvlvr/model_repo) | 歌声分離・モデル重み。 |
 | [Pymss](https://github.com/pymss-project/pymss)／[becruily BS-RoFormer karaoke](https://huggingface.co/becruily/bs-roformer-karaoke) | 追加の分離エンジンとモデル。 |
+| [@reqiqiu111](https://github.com/reqiqiu111) | [ACE Studio CLI ピッチ転送](https://github.com/reqiqiu111/ace-studio-ufdata-pitch-importer) · UFData のピッチ出力と再読込検証、ACEP2 のピッチアンカー解析。 [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42) |
 | [@AU-ki](https://github.com/AU-ki) | BS-RoFormer ONNX エクスポートツール（`tools/export_roformer_onnx.py`）および各種 GPU での WebGPU 検証。 |
 | [Pymss Studio](https://github.com/pymss-project/pymss-studio) | UI・モデル管理設計参考。 |
 | [PyWORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)／[WORLD](https://github.com/mmorise/World) | 参照歌唱の音響分析。 |

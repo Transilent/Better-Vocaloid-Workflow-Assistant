@@ -188,7 +188,7 @@ class FormatConversionMatrixTests(unittest.TestCase):
             # Convert SV2 (with cubic pitchDelta + SV2 pitchControls + 4 expressions) to all pitch targets
             for target_fmt, ext in (
                 ('svp', '.svp'), ('ustx', '.ustx'), ('vpr', '.vpr'),
-                ('vsqx', '.vsqx'), ('ufdata', '.ufdata'),
+                ('vsqx', '.vsqx'), ('ufdata', '.ufdata'), ('acep', '.acep'),
                 ('ust', '.ust'), ('svip', '.svip'), ('ccs', '.ccs'), ('dspx', '.dspx'),
             ):
                 with self.subTest(target=target_fmt):
@@ -196,9 +196,18 @@ class FormatConversionMatrixTests(unittest.TestCase):
                     res = _convert(sv2, 'svp', out, target_fmt, use_hf=True)
                     self.assertTrue(out.is_file() and out.stat().st_size > 0)
                     self.assertTrue(res['outputs'][0]['verified'], (target_fmt, res))
-                    if target_fmt in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata'):
+                    if target_fmt in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'acep'):
                         self.assertTrue(_native_has_pitch(out, target_fmt),
                                         f'SV2 pitch lost when converting to {target_fmt}')
+                    if target_fmt == 'ustx':
+                        curves = read_source(out).data['voice_parts'][0]['curves']
+                        self.assertTrue({'dyn', 'brec', 'tenc'} <= {c['abbr'] for c in curves})
+                    if target_fmt == 'acep':
+                        data = read_source(out).data
+                        self.assertEqual(data['container'], 'acep2')
+                        params = data['project']['tracks'][0]['patterns'][0]['parameters']
+                        for channel in ('pitchDelta', 'energy', 'breathiness', 'tension', 'gender'):
+                            self.assertTrue(params[channel][0]['points'], channel)
                     if target_fmt == 'svp':
                         data = json.loads(out.read_text(encoding='utf-8').rstrip('\x00'))
                         params = data['tracks'][0]['mainGroup']['parameters']
@@ -223,20 +232,20 @@ class FormatConversionMatrixTests(unittest.TestCase):
 
             # Generate canonical source seeds for each core format with real pitch curves
             seeds = {'svp': sv2, 'mid': mid}
-            for fmt in ('ustx', 'vpr', 'vsqx', 'ufdata'):
+            for fmt in ('ustx', 'vpr', 'vsqx', 'ufdata', 'acep'):
                 seed_path = root / f'seed.{fmt}'
                 _convert(sv2, 'svp', seed_path, fmt, use_hf=True)
                 seeds[fmt] = seed_path
                 self.assertTrue(_native_has_pitch(seed_path, fmt), f'Seed {fmt} missing pitch')
 
-            core_targets = ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'mid')
+            core_targets = ('acep', 'svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'mid')
             for src_fmt, src_path in seeds.items():
                 for dst_fmt in core_targets:
                     if src_fmt == dst_fmt:
                         continue
                     with self.subTest(direction=f'{src_fmt}->{dst_fmt}'):
                         out = root / f'{src_fmt}_to_{dst_fmt}.{dst_fmt}'
-                        res = _convert(src_path, src_fmt, out, dst_fmt, use_hf=(src_fmt == 'svp'))
+                        res = _convert(src_path, src_fmt, out, dst_fmt, use_hf=(src_fmt in ('svp', 'acep')))
                         self.assertTrue(res['outputs'][0]['verified'], f'{src_fmt}->{dst_fmt} failed verification')
                         if SPECS_BY_ID[src_fmt].supports_pitch and SPECS_BY_ID[dst_fmt].supports_pitch:
                             self.assertTrue(_native_has_pitch(out, dst_fmt),
@@ -251,12 +260,16 @@ class FormatConversionMatrixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-strip-') as tmp:
             root = Path(tmp)
             sv2 = _make_sv2_with_pitch_and_expressions(root / 'seed.svp')
-            for dst_fmt in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata'):
+            for dst_fmt in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'acep'):
                 with self.subTest(strip_target=dst_fmt):
                     out = root / f'stripped.{dst_fmt}'
                     res = _convert(sv2, 'svp', out, dst_fmt, use_hf=True, pitch_mode='strip')
                     self.assertTrue(res['outputs'][0]['verified'])
                     self.assertFalse(_native_has_pitch(out, dst_fmt), f'Pitch not stripped for {dst_fmt}')
+                    if dst_fmt == 'acep':
+                        params = read_source(out).data['project']['tracks'][0]['patterns'][0]['parameters']
+                        self.assertFalse(params['pitchDelta'])
+                        self.assertTrue(params['tension'])
 
     def test_04_tuning_multiformat_sessions_preserve_notes_and_pitch(self):
         from vwa.tuning import style_presets, tuning_workflow as tw

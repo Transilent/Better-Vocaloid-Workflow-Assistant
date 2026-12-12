@@ -530,7 +530,7 @@ def _reference_segments(part, step, clock, measure, index, stabilize, cancel):
     curve = absolute_note_curve(
         notes, measure, lambda seconds: clock.to_position(seconds) / step,
         lambda tick: clock.to_seconds(tick * step), vocal_track_index=index,
-        stabilize_intonation=stabilize, axis_offset_ticks=0, guard_before_ticks=0,
+        stabilize_intonation=stabilize, target_mode='absolute_controls', axis_offset_ticks=0, guard_before_ticks=0,
         guard_after_ticks=0, cancel=cancel)
     points = curve['points']
     ticks = [tick for tick, _ in points]

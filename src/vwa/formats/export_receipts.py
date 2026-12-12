@@ -14,7 +14,7 @@ from vwa import APP_ROOT as ROOT
 
 PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vsqx'))
 EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structure or exporter adapters change.
-PROJECT_EXPORTS_VERSION = 1
+PROJECT_EXPORTS_VERSION = 2
 VPRX_ADAPTER_VERSION = 1
 VOCALOID_PITCH_VERSION = 1
 VOCALOID_ENGLISH_VERSION = 1

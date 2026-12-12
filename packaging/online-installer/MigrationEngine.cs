@@ -342,15 +342,66 @@ namespace VwaOnlineInstaller
             foreach (string rel in lockNames)
             {
                 string lockPath = Path.Combine(root, rel);
-                if (!File.Exists(lockPath)) continue;
+                // Probe directly: File.Exists also returns false on access denial.
                 try
                 {
-                    using (var fs = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                    using (var fs = new FileStream(LongPath(lockPath), FileMode.Open, FileAccess.Read, FileShare.None)) { }
                 }
-                catch (IOException) { return true; }
-                catch (UnauthorizedAccessException) { return true; }
+                catch (FileNotFoundException) { continue; }
+                catch (DirectoryNotFoundException) { continue; }
+                catch (IOException ex)
+                {
+                    if (SharingViolation(ex)) return true;
+                    throw UpgradeError(lockPath, ex);
+                }
+                catch (UnauthorizedAccessException ex) { throw UpgradeError(lockPath, ex); }
             }
             return false;
+        }
+
+        private static bool SharingViolation(Exception ex)
+        {
+            int code = ex.HResult & 0xffff;
+            return code == 32 || code == 33;
+        }
+
+        private static IOException UpgradeError(string path, Exception ex)
+        {
+            string reason = SharingViolation(ex) ? I18n.T("err_dir_in_use") :
+                (ex.HResult & 0xffff) == 5 ? I18n.T("err_upgrade_access") : ex.Message;
+            return new IOException(reason + " [" + path + ", 0x" + ex.HResult.ToString("X8") + "]", ex);
+        }
+
+        internal static void CheckUpgradeTarget(string root)
+        {
+            string prefix = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            if (System.Reflection.Assembly.GetExecutingAssembly().Location.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new IOException(I18n.T("err_setup_inside") + " [" + root + "]");
+            // An inherited working directory can hold our own target open.
+            if ((Environment.CurrentDirectory.TrimEnd('\\') + "\\").StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                Environment.CurrentDirectory = Path.GetDirectoryName(prefix.TrimEnd('\\'));
+            if (IsFolderLockedByVwa(root))
+                throw new IOException(I18n.T("err_dir_in_use") + " [" + root + "]");
+        }
+
+        private static void BackupForUpgrade(string root, string backup, CancellationToken ct)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    Directory.Move(LongPath(root), LongPath(backup));
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    if (attempt >= 4 || (!SharingViolation(ex) && (ex.HResult & 0xffff) != 5))
+                        throw UpgradeError(root, ex);
+                    ct.WaitHandle.WaitOne(100 << attempt);
+                }
+            }
         }
 
         internal sealed class MoveRecord
@@ -457,8 +508,7 @@ namespace VwaOnlineInstaller
             stagingRoot = Path.GetFullPath(stagingRoot);
             finalRoot = Path.GetFullPath(finalRoot);
 
-            if (IsFolderLockedByVwa(oldRoot))
-                throw new IOException(I18n.T("err_dir_in_use"));
+            CheckUpgradeTarget(oldRoot);
 
             MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
             MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
@@ -663,15 +713,10 @@ namespace VwaOnlineInstaller
 
                 // 2. Atomically move existing oldRoot -> backupDir, then stagingRoot -> finalRoot (O(1) on same drive).
                 string backupDir = oldRoot.TrimEnd('\\') + ".old-" + Process.GetCurrentProcess().Id;
-                if (Directory.Exists(LongPath(backupDir))) SafeDeleteTree(backupDir);
-                try
-                {
-                    Directory.Move(LongPath(oldRoot), LongPath(backupDir));
-                }
-                catch (Exception ex)
-                {
-                    throw new IOException(I18n.T("err_dir_in_use"), ex);
-                }
+                // A previous failed upgrade may still hold the only copy of user data.
+                if (Directory.Exists(LongPath(backupDir)) || File.Exists(LongPath(backupDir)))
+                    backupDir += "-" + Guid.NewGuid().ToString("N");
+                BackupForUpgrade(oldRoot, backupDir, ct);
                 try
                 {
                     Directory.Move(LongPath(stagingRoot), LongPath(finalRoot));
@@ -716,8 +761,7 @@ namespace VwaOnlineInstaller
                 return;
             }
 
-            if (IsFolderLockedByVwa(oldRoot))
-                throw new IOException(I18n.T("err_dir_in_use"));
+            CheckUpgradeTarget(oldRoot);
 
             MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
 

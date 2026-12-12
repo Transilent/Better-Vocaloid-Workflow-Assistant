@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import logging
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app import component_operations as components
@@ -262,7 +263,7 @@ class QuickBridgeTasksMixin:
                 self._catalog_has_disk_usage = False
                 self._update_rows()
             except Exception:
-                pass
+                logging.getLogger(__name__).warning("Component preflight failed", exc_info=True)
         return self.componentTaskPlan
 
     @Slot(str)

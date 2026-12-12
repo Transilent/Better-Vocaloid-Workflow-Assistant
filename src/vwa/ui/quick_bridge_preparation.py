@@ -473,7 +473,7 @@ class QuickBridgePreparationMixin:
 
     def _open_prepared(self, route, *, open_review=False):
         job = self.state.preparation_task.get('job', '')
-        if (route not in ('tuning', 'chorus', 'audio_mixdown') or not job
+        if (route not in ('tuning', 'chorus', 'audio_mixdown', 'ace') or not job
                 or self.handoffBusy or self.state.preparation_task.get('state') != 'done' or self._job_is_mutating(job)):
             return
         if route == 'chorus' and self.chorusHasUnsavedChanges:
@@ -482,7 +482,13 @@ class QuickBridgePreparationMixin:
         def work(stop, _send):
             detail = quick_results.detail(job, stop.is_set)
             available = {row['id']: row for row in detail['artifacts'] if row['available']}
-            if route == 'chorus':
+            if route == 'ace':
+                order = ('.ufdata', '.svp', '.vsqx', '.ustx', '.acep', '.vpr', '.vprx',
+                         '.dspx', '.ccs', '.svip', '.ust', '.ds', '.mid')
+                rows = [r for r in available.values()
+                        if Path(r['path']).suffix.lower() in order and Path(r['path']).stem == 'voices']
+                rows.sort(key=lambda r: order.index(Path(r['path']).suffix.lower()))
+            elif route == 'chorus':
                 vocal = [row for row in available.values() if row.get('role') == 'audio'
                          and Path(row['path']).stem.casefold() in ('lead', 'backing', 'vocals')]
                 split = [row for row in vocal if Path(row['path']).stem.casefold() in ('lead', 'backing')]
@@ -503,6 +509,13 @@ class QuickBridgePreparationMixin:
                 return
             if error is not None:
                 self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
+                return
+            if route == 'ace':
+                if self.converter.worker.kind:
+                    self.pushToast(tr('格式互转正在处理工程，请稍后重试。'), 'warning')
+                    return
+                self.navigate('project_convert', skip_song_apply=True)
+                self.converter.load_for_ace(rows[0]['path'])
                 return
             if route == 'tuning' and open_review:
                 self.setTuningTab(0)

@@ -63,7 +63,7 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
         extensions=('.ufdata',), group='core',
         can_read=True, can_write=True, supports_pitch=True, supports_instrumental=False,
         supports_multitrack=True, high_fidelity_reader=True,
-        note='ACE Studio 官方推荐的通用交换格式（不含伴奏轨与歌手配置）。',
+        note='通用交换格式。部分编辑器仅导入音符，需保留音高时可尝试 ACEP2。',
     ),
     FormatSpec(
         id='mid', label='标准 MIDI (.mid)', short_label='MIDI',
@@ -75,9 +75,9 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
     FormatSpec(
         id='acep', label='ACE Studio (.acep)', short_label='ACEP',
         extensions=('.acep',), group='core',
-        can_read=True, can_write=False, supports_pitch=True, supports_instrumental=True,
+        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
         supports_multitrack=True, high_fidelity_reader=True,
-        note='支持高保真读取老版 JSON 与新版 ACEP2（CBOR）；若需导回 ACE Studio 请选择 UFData。',
+        note='读取 JSON 与 ACEP2，实验性导出 ACEP2（绝对音高锚点）。请在 ACE Studio 中复核声库和参数。',
     ),
     # Lyrics export formats (output-only)
     FormatSpec(

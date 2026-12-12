@@ -104,7 +104,11 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp
     assert all(0 <= tick < 1992 for tick, _, _ in protected)
     assert [(tick, value) for tick, kind, value in protected if kind == 'S'] == [(0, 4)]
     assert np.all(native_cents(protected, np.arange(955, 1152)) == 0), 'PIT carried through a rest'
-    assert np.all(native_cents(protected, np.arange(playback_tick(1.52), playback_tick(1.55))) == 0)
+    # A 50 ms hole inside the same sustained note is now bridged;
+    # a real rest (above) must still reset PIT to neutral.
+    bridge = native_cents(protected, np.arange(playback_tick(1.52), playback_tick(1.55)))
+    assert np.any(np.abs(bridge) > 1) and np.max(np.abs(bridge)) <= 29
+    assert report['tracks'][0]['pitch_source']['bridged_gaps'] >= 1
     assert np.allclose(native_cents(protected, [480, 509, 720, 900]), [100, 400, 400, 400], atol=2.2)
     post_tempo = np.arange(164, 218)
     bend = native_cents(protected, [playback_tick(x / 100) for x in post_tempo])
@@ -132,6 +136,13 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp
     with patch('vwa.formats.project_exports.library', side_effect=AssertionError('verified output was rebuilt')):
         assert export_job(job, request)['projects']['outputs'][0]['pitch_protection'] == policy
 
+    import json
+    export_job(job, {**request, 'project_formats': ['ufdata']})
+    exchange = json.loads((job / 'exports/voices.ufdata').read_bytes())['project']
+    line = exchange['tracks'][0]['pitch']
+    assert line['ticks'][0] == 480 and None in line['values']
+    assert exchange['tempos'][1]['tickPosition'] == 1344
+    assert all(a < b for a, b in zip(line['ticks'], line['ticks'][1:]))
     # A failed final validation cannot replace or register the prior output.
     atomic_json(job / 'midi/lead/report.json', {**receipt, 'regenerate': True})
     assert not outputs_intact(job, request)

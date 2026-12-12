@@ -906,6 +906,10 @@
       "source": "src/vwa/formats/__init__.py"
     },
     {
+      "file": "src/vwa/formats/ace_bridge.py",
+      "source": "src/vwa/formats/ace_bridge.py"
+    },
+    {
       "file": "src/vwa/formats/acep_adapter.py",
       "source": "src/vwa/formats/acep_adapter.py"
     },

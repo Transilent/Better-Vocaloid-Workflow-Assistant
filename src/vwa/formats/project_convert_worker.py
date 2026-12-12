@@ -25,12 +25,18 @@ from typing import Any
 from vwa.app.common import DATA_ROOT, ROOT, file_hash
 from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class, export_runtime
 from vwa.formats.project_convert_compat import (
+    _acep_tempo_ticks_to_secs,
+    _extract_acep_track_pitch,
+    extract_ufdata_pitch_from_curve,
+    build_ufdata_from_acep,
     detect_tracks_language as _detect_language,
     detect_ust_encoding,
     friendly_project_error,
+    normalize_ufdata_pitch,
     patch_ustx_masked_curve,
     prepare_diffsinger_project,
     strip_extended_prefix,
+    verify_ufdata_pitch_output,
     vsqx_english_dict_available,
 )
 
@@ -452,10 +458,10 @@ def _collect_hf_expressions(fmt: str, part_obj, placement_offset_ticks: float, e
                     bucket[tick] = max(-1000, min(1000, int(mapper(float(val)))))
     elif fmt == 'acep':
         mappings = (
-            ('energy', 'volume', lambda v: round(v * 1000.0)),
-            ('breathiness', 'breath', lambda v: round(v * 1000.0)),
+            ('energy', 'volume', lambda v: round((v - 1) * 1000)),
+            ('breathiness', 'breath', lambda v: round((v - 1) * (1250 if v < 1 else 1000 / 1.5))),
             ('gender', 'gender', lambda v: round(v * -1000.0)),
-            ('tension', 'strength', lambda v: round(v * 1000.0)),
+            ('tension', 'strength', lambda v: round((v - 1) * (1000 / .3 if v < 1 else 2000))),
         )
         for ace_key, target_key, mapper in mappings:
             segments = params.get(ace_key)
@@ -556,7 +562,7 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
         for placement in row.placements:
             part_ref = layout.native.parts.get((row.index, placement.key))
             part_obj = at_path(curve_data, part_ref.path) if part_ref is not None else None
-            curves = _collect(curve_data, fmt, part_obj) if (include_pitch and part_obj is not None) else ()
+            curves = _collect(curve_data, fmt, part_obj) if (include_pitch and fmt != 'acep' and part_obj is not None) else ()
             placement_offset_ticks = float(getattr(placement, 'offset', 0) or 0) / _TICK_FACTOR
             if fmt == 'vprx' and part_obj is not None:
                 from vwa.formats.vpr_adapter import CONTROLLERS, DYN, _curve
@@ -567,7 +573,7 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
                         tick = round(placement_offset_ticks + point['pos'])
                         if tick >= 0:
                             expr_maps['volume'][tick] = round((point['value'] - default) * 1000 / default)
-            elif include_pitch and part_obj is not None:
+            elif part_obj is not None:
                 _collect_hf_expressions(fmt, part_obj, placement_offset_ticks, expr_maps)
 
             for note in placement.notes:
@@ -609,8 +615,34 @@ def _load_high_fidelity_project(path: Path, fmt: str, *, include_pitch: bool = T
                                 pitch_by_tick[int(t_val)] = int(c_val)
 
         notes_out.sort(key=lambda n: (n.start_pos, n.key_number))
+        pitch_curve = _build_libresvip_pitch_curve(pitch_by_tick, first_bar_tick)
+        if fmt == 'acep' and include_pitch and notes_out:
+            # Decode once per track with the same cropping, VUV and Hermite
+            # rules as native UFData, including explicit sub-60-tick gaps.
+            from libresvip.model.base import Point
+            ace_track = snapshot.data['project']['tracks'][row.index]
+            curve = _extract_acep_track_pitch(
+                ace_track, _acep_tempo_ticks_to_secs([(t.position, t.bpm) for t in tempos]))
+            if curve:
+                points = [Point.start_point(-100)]
+                left = notes_out[0].start_pos
+                right = max(note.end_pos for note in notes_out)
+                for tick, value in zip(curve['ticks'], curve['values']):
+                    if not left <= tick <= right and value is not None:
+                        continue
+                    if value is None:
+                        if points[-1].y != -100:
+                            points.append(Point(points[-1].x, -100))
+                        continue
+                    if points[-1].y == -100:
+                        points.append(Point(tick + first_bar_tick, -100))
+                    points.append(Point(tick + first_bar_tick, round(value * 100)))
+                if points[-1].y != -100:
+                    points.append(Point(points[-1].x, -100))
+                points.append(Point.end_point(-100))
+                pitch_curve.points.root = points
         params = Params(
-            pitch=_build_libresvip_pitch_curve(pitch_by_tick, first_bar_tick),
+            pitch=pitch_curve,
             volume=_build_libresvip_expr_curve(expr_maps['volume'], first_bar_tick),
             breath=_build_libresvip_expr_curve(expr_maps['breath'], first_bar_tick),
             gender=_build_libresvip_expr_curve(expr_maps['gender'], first_bar_tick),
@@ -659,14 +691,14 @@ def _normalize_project_pitch(project, *, source_format: str = ''):
                 continue
             if current and current[-1][0] == x:
                 current[-1] = (x, y)
-            elif current and x - current[-1][0] > 60:
+            elif current and source_format != 'ufdata' and x - current[-1][0] > 60:
                 runs.append(current)
                 current = [(x, y)]
             else:
                 current.append((x, y))
         if current:
             runs.append(current)
-        clean_runs = [run for run in runs if len(run) >= 2]
+        clean_runs = [run for run in runs if len(run) >= 2 or source_format == 'ufdata']
         if not clean_runs:
             continue
         out_points: list[Point] = [Point.start_point(-100)]
@@ -683,10 +715,6 @@ def _strip_project_pitch(project):
     for track in project.track_list:
         if hasattr(track, 'edited_params') and track.edited_params is not None:
             track.edited_params.pitch.points.root.clear()
-            for attr in ('volume', 'breath', 'gender', 'strength'):
-                curve = getattr(track.edited_params, attr, None)
-                if curve is not None and hasattr(curve, 'points'):
-                    curve.points.root.clear()
         for note in getattr(track, 'note_list', ()):
             if hasattr(note, 'vibrato'):
                 note.vibrato = None
@@ -888,6 +916,39 @@ def _load_ccs(path, opts, expected_sha=None):
 
 def _load_with_converter(converter, path: Path, fmt: str):
     opts = _build_input_options(fmt, path)
+    if fmt == 'ufdata':
+        from libresvip.model.base import ParamCurve, Point, Points
+        from libresvip.plugins.ufdata.ufdata_converter import UFData, UFDataParser
+
+        class ExchangeParser(UFDataParser):
+            def parse_pitch(self, pitch, note_list, tick_prefix):
+                if not pitch.is_absolute:
+                    return super().parse_pitch(pitch, note_list, tick_prefix)
+                # The bundled parser repeats the previous point on JSON null.
+                # Preserve sparse held values and delimit each run explicitly.
+                points = [Point.start_point(-100)]
+                offset = tick_prefix + self.first_bar_length
+                for tick, value in zip(pitch.ticks, pitch.values, strict=True):
+                    x = tick + offset
+                    if points[-1].y != -100 and x > points[-1].x + 1:
+                        points.append(Point(x - 1, points[-1].y))
+                    if value is None or value <= 0:
+                        if points[-1].y != -100:
+                            points.append(Point(points[-1].x, -100))
+                    else:
+                        if points[-1].y == -100:
+                            points.append(Point(x, -100))
+                        points.append(Point(x, round(value * 100)))
+                if points[-1].y != -100:
+                    end = max((n.end_pos for n in note_list), default=0) + self.first_bar_length
+                    if end > points[-1].x:
+                        points.append(Point(end, points[-1].y))
+                    points.append(Point(points[-1].x, -100))
+                points.append(Point.end_point(-100))
+                return ParamCurve(points=Points(root=points))
+
+        model = UFData.model_validate_json(path.read_text(encoding='utf-8-sig'))
+        return ExchangeParser(converter.input_option_cls(**opts)).parse_project(model)
     if fmt == 'ccs':
         return _load_ccs(path, opts)[0]
     if fmt == 'svp':
@@ -970,7 +1031,34 @@ def _load_ustx_source(path, *, digest, include_pitch, include_audio):
         TimeSignature(bar_index=row['index'], numerator=row['numerator'], denominator=row['denominator'])
         for row in layout.score['time']['meter']
     ] or [TimeSignature()]
-    return project, dict(zip(physical_indices, voices, strict=True)), snapshot.data
+    from vwa.formats.ustx_adapter import _native_curve
+    width = round(project.time_signature_list[0].bar_length())
+    by_index = dict(zip(physical_indices, voices, strict=True))
+    maps = {i: {key: {} for key in _USTX_PARAMS} for i in by_index}
+    for part in native.get('voice_parts', []):
+        index = part.get('track_no', 0)
+        if index not in maps:
+            continue
+        for key in _USTX_PARAMS:
+            _, curve, reason = _native_curve(snapshot.data, part, key)
+            if reason:
+                continue
+            for x, y in zip(curve['xs'], curve['ys']):
+                tick = part.get('position', 0) + x
+                if key == 'dyn':
+                    value = y / 120 if y >= 0 else 10 ** (y / 200) - 1
+                else:
+                    value = y / 100
+                maps[index][key][tick] = round(value * 1000)
+    for index, track in by_index.items():
+        if width != 1920:
+            curve = track.edited_params.pitch.points
+            curve.root = [pt._replace(x=pt.x + width - 1920) if 0 <= pt.x < 1073741823 else pt
+                          for pt in curve.root]
+        for key, channel in _USTX_PARAMS.items():
+            if maps[index][key]:
+                setattr(track.edited_params, channel, _build_libresvip_expr_curve(maps[index][key], width))
+    return project, by_index, snapshot.data
 
 
 def _handle_inspect(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1084,6 +1172,106 @@ def _split_overlapping_ds_notes(project):
     return project.model_copy(update={'track_list': tracks}) if len(tracks) != len(project.track_list) else project
 
 
+_USTX_PARAMS = {'dyn': 'volume', 'brec': 'breath', 'tenc': 'strength'}
+
+
+def _write_ustx_expressions(path, project):
+    from vwa.formats.ustx_adapter import declare_reference_curve, encode, read
+
+    raw = path.read_bytes()
+    data = read(raw)
+    width = round(project.time_signature_list[0].bar_length())
+    changed = False
+    for part in data.get('voice_parts', []):
+        track = project.track_list[part['track_no']]
+        for abbr, channel in _USTX_PARAMS.items():
+            points = {}
+            for p in getattr(track.edited_params, channel).points.root:
+                tick = p.x - width - part.get('position', 0)
+                if tick < 0 or p.x >= 1073741823:
+                    continue
+                value = max(-1., min(1., p.y / 1000))
+                if abbr == 'dyn':
+                    points[tick] = round(120 * value if value >= 0 else 200 * math.log10(max(.0631, 1 + value)))
+                else:
+                    points[tick] = round(100 * value)
+            if points and any(points.values()):
+                declare_reference_curve(data, abbr)
+                xs = sorted(points)
+                part.setdefault('curves', []).append({'abbr': abbr, 'xs': xs, 'ys': [points[x] for x in xs]})
+                changed = True
+    if changed:
+        path.write_bytes(encode(data, raw))
+
+
+def _dump_acep2(path, project, converter, language):
+    """Use the bundled writer for the container and notes, then author
+    pattern-local absolute anchors. Never patch opaque source metadata.
+    """
+    from libresvip.model.base import Params, SingingTrack
+    from libresvip.plugins.acep.acep_io import compress_ace_studio_project
+    from libresvip.plugins.acep.options import AcepSerialization
+    from vwa.formats.acep_adapter import ACEP
+
+    score = project.model_copy(deep=True)
+    for track in score.track_list:
+        if isinstance(track, SingingTrack):
+            track.edited_params = Params()
+            for note in track.note_list:
+                note.lyric = note.lyric or 'a'
+    converter.dump(path, score, {'serialization': 'cbor', 'split_threshold': 0,
+                                 'lyric_language': {'ja': 'JPN', 'en': 'ENG'}.get(language, 'CHN')})
+    data = ACEP.read(path.read_bytes())['project']
+    data['tempos'] = [{'position': t.position, 'bpm': t.bpm} for t in project.song_tempo_list]
+    data['timeSignatures'] = [
+        {'barPos': m.bar_index, 'numerator': m.numerator, 'denominator': m.denominator}
+        for m in project.time_signature_list
+    ]
+    first_bar = round(project.time_signature_list[0].bar_length())
+    vocals = [t for t in project.track_list if isinstance(t, SingingTrack) and t.note_list]
+    native = [t for t in data['tracks'] if t['type'] == 'sing']
+    for voice, target in zip(vocals, native, strict=True):
+        pattern, = target['patterns']
+        params = pattern['parameters']
+        start = round(pattern['pos'])
+        end = start + round(pattern['dur'])
+        source = voice.edited_params
+        pitch = extract_ufdata_pitch_from_curve(source.pitch.points.root, first_bar_tick=first_bar)
+        segments = []
+        if pitch:
+            points = []
+            for tick, value in zip(pitch['ticks'], pitch['values']):
+                if value is None:
+                    if points:
+                        segments.append({'type': 'anchor', 'points': points})
+                        points = []
+                elif start <= tick <= end:
+                    points.extend((tick - start, value))
+            if not segments:
+                raise ValueError('ACEP2 音高与片段没有交集，请检查音高时间轴。')
+        params['pitchDelta'] = segments
+        for key, curve, low, neutral, high in (
+            ('energy', source.volume, 0, 1, 2),
+            ('breathiness', source.breath, .2, 1, 2.5),
+            ('tension', source.strength, .7, 1, 1.5),
+            ('gender', source.gender, 1, 0, -1),
+        ):
+            samples = {}
+            for pt in curve.points.root:
+                tick = pt.x - first_bar - start
+                if 0 <= tick <= end - start:
+                    level = max(-1., min(1., pt.y / 1000))
+                    samples[tick] = neutral + abs(level) * ((low if level < 0 else high) - neutral)
+            if samples:
+                params[key] = [{'type': 'anchor', 'points': [
+                    v for pair in sorted(samples.items()) for v in pair]}]
+    compress_ace_studio_project(data, path, AcepSerialization.CBOR)
+    decoded = ACEP.read(path.read_bytes())['project']
+    for before, after in zip(native, (t for t in decoded['tracks'] if t['type'] == 'sing'), strict=True):
+        if before['patterns'] != after['patterns']:
+            raise ValueError('ACEP2 音符或参数回读不符，未写出文件。')
+
+
 def _dump_and_verify_one(
     sub_project,
     target_path: Path,
@@ -1161,14 +1349,23 @@ def _dump_and_verify_one(
                 pending.write_text(render(cues, target_format), encoding='utf-8', newline='\n')
             else:
                 writer_input = draft
-                if target_format == 'ustx' and source_format in ('ccs', 'musicxml', 'svip3'):
+                if target_format == 'ustx':
                     # UstxGenerator subtracts its first-bar prefix from every noninitial tempo.
                     from libresvip.core.tick_counter import shift_tempo_list
                     width = int(draft.time_signature_list[0].bar_length())
                     writer_input = draft.model_copy(update={
                         'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
                     })
-                converter.dump(pending, writer_input, out_opts)
+                if target_format == 'ufdata':
+                    from libresvip.core.tick_counter import shift_tempo_list
+                    width = round(draft.time_signature_list[0].bar_length())
+                    writer_input = draft.model_copy(update={
+                        'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
+                    })
+                if target_format == 'acep':
+                    _dump_acep2(pending, writer_input, converter, language)
+                else:
+                    converter.dump(pending, writer_input, out_opts)
         except Exception as exc:
             if target_format == 'ds' and 'dictionary' in str(exc).lower():
                 raise ValueError(
@@ -1178,6 +1375,9 @@ def _dump_and_verify_one(
             raise
 
         # Apply VWA's proven post-dump fixes
+        ufdata_pitch_stats = None
+        if target_format == 'ustx':
+            _write_ustx_expressions(pending, draft)
         if options['lyric_mode'] == 'adapt' and language == 'en' and target_format == 'ustx':
             restore_english_ustx_lyrics(pending, sub_project)
         elif target_format == 'vsqx':
@@ -1190,6 +1390,12 @@ def _dump_and_verify_one(
                 )
             vsqx_options = dict(adapt_continuations=adapt, english_phones=english_phones)
             restore_vsqx_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
+        elif target_format == 'ufdata':
+            ufdata_pitch_stats = normalize_ufdata_pitch(
+                pending,
+                writer_input,
+                strip_pitch=(options['pitch_mode'] == 'strip'),
+            )
         if options['pitch_mode'] == 'strip' and target_format in ('ustx', 'svp', 'vsqx'):
             remove_pitch_data(pending, target_format)
 
@@ -1206,7 +1412,7 @@ def _dump_and_verify_one(
             if not lines:
                 raise ValueError(f'导出的 {spec.short_label} 歌词文件为空，请确认所选轨道包含有效歌词。')
             verified = True
-        elif target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata'):
+        elif target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'acep'):
             if target_format == 'vsqx':
                 verify_vsqx_export_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
             # Use VWA's own lossless native layout reader so breath notes (`br`) are not
@@ -1224,6 +1430,15 @@ def _dump_and_verify_one(
             elif target_format == 'ustx' and source_format in ('ccs', 'musicxml', 'svip3'):
                 _verify_checked_output_timing(draft, _ustx_written_timing(lay_out), source_format)
                 validation = 'note_count_and_timing'
+            elif target_format == 'acep':
+                validation = 'note_count_and_pitch'
+            elif target_format == 'ufdata' and ufdata_pitch_stats is not None:
+                validation = 'note_count_and_pitch'
+                verify_ufdata_pitch_output(
+                    snap_out.data,
+                    expected_tracks_with_pitch=ufdata_pitch_stats['expected_tracks_with_pitch'],
+                    strip_pitch=(options['pitch_mode'] == 'strip'),
+                )
         elif spec.can_read:
             reloaded = _load_with_converter(converter, pending, target_format)
             output_notes = sum(
@@ -1360,7 +1575,120 @@ def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
     return _run_conversion(payload)
 
 
+def _convert_acep_to_ufdata_native(payload: dict[str, Any]) -> dict[str, Any]:
+    """Direct ACE Studio-aligned ACEP -> UFData v1 export preserving anchor/data pitch curves."""
+    from types import SimpleNamespace
+    from vwa.formats.acep_adapter import ACEP
+    from vwa.formats.project_io import read_source
+
+    source_path = Path(payload['source_path']).resolve()
+    options = payload['options']
+    selected_vocal_indices = sorted(set(int(i) for i in payload['selected_vocal_indices']))
+    planned_outputs = payload['planned_outputs']
+    source_spec = SPECS_BY_ID['acep']
+    target_spec = SPECS_BY_ID['ufdata']
+    include_pitch = (options['pitch_mode'] == 'keep')
+
+    acep_data = ACEP.read(source_path.read_bytes())
+    raw_tracks = acep_data.get('project', {}).get('tracks', [])
+    has_inst = any(isinstance(t, dict) and t.get('type') != 'sing' for t in raw_tracks)
+
+    groups = (
+        [[idx] for idx in selected_vocal_indices]
+        if options['split_tracks'] and len(selected_vocal_indices) > 1
+        else [selected_vocal_indices]
+    )
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    all_lyric_tracks: list[Any] = []
+    pitch_tracks = 0
+
+    for group, plan in zip(groups, planned_outputs, strict=True):
+        target_path = Path(plan['path'])
+        pending = Path(plan['staged_path'])
+        try:
+            doc, stats = build_ufdata_from_acep(
+                acep_data,
+                project_name=source_path.stem,
+                selected_vocal_indices=group,
+                include_pitch=include_pitch,
+            )
+            pending.write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+
+            snap_out = read_source(pending)
+            _, lay_out = snap_out.score.geometry
+            output_notes = sum(t.note_count for t in lay_out.tracks if not t.instrumental)
+            pitch_tracks += stats['tracks_with_pitch']
+            source_notes = stats['total_notes']
+            if output_notes != source_notes:
+                raise ValueError(
+                    f'{target_spec.short_label} 回读音符数不符（应有 {source_notes}，实得 {output_notes}），未写出这个文件。'
+                )
+            verify_ufdata_pitch_output(
+                snap_out.data,
+                expected_tracks_with_pitch=stats['tracks_with_pitch'],
+                strip_pitch=(not include_pitch),
+            )
+            size = pending.stat().st_size
+            digest = file_hash(pending)
+        except Exception:
+            pending.unlink(missing_ok=True)
+            raise
+
+        track_names = [str(t.get('name') or f'轨道 {i + 1}') for i, t in enumerate(doc['project']['tracks'])]
+        for uf_tr in doc['project']['tracks']:
+            all_lyric_tracks.append(
+                SimpleNamespace(note_list=[SimpleNamespace(lyric=n.get('lyric', '')) for n in uf_tr.get('notes', ())])
+            )
+        results.append({
+            'path': strip_extended_prefix(target_path),
+            'fileName': target_path.name,
+            'trackNames': track_names,
+            'sourceNotes': source_notes,
+            'outputNotes': output_notes,
+            'lineCount': 0,
+            'verified': True,
+            'validationLevel': 'note_count_and_pitch',
+            'sizeBytes': size,
+            'sha256': digest,
+        })
+
+    language = _detect_language(all_lyric_tracks)
+    preserved = ['原工程音符、歌词与时间轴']
+    if include_pitch and not pitch_tracks:
+        warnings.append('所选 ACEP 片段没有可导出的显式音高线，未生成推测音高。')
+    if pitch_tracks:
+        preserved.append('回读核对的 ACEP 原生音高曲线（含锚点与偏移曲线）')
+    omitted: list[str] = ['原编辑器专有声库音色、AI 参数与混音插件']
+    if not include_pitch:
+        omitted.append('音高曲线与颤音（按所选「剥离音高」策略主动清除）')
+    if has_inst:
+        omitted.append(f'伴奏轨（{target_spec.short_label} 格式不含伴奏轨）')
+
+    return {
+        'operation': 'rebuild',
+        'sourcePath': strip_extended_prefix(source_path),
+        'sourceFormat': 'acep',
+        'sourceLabel': source_spec.label,
+        'targetFormat': 'ufdata',
+        'targetLabel': target_spec.label,
+        'targetGroup': target_spec.group,
+        'readerEngine': 'vwa_acep_native_ufdata',
+        'detectedLanguage': language,
+        'outputDir': strip_extended_prefix(payload['output_dir']),
+        'outputs': results,
+        'preserved': preserved,
+        'omitted': omitted,
+        'warnings': warnings,
+        'canSendToTuning': True,
+        'canSendToChorus': True,
+    }
+
+
 def _run_conversion(payload, *, draft_media_dir=None):
+    if payload['source_format'] == 'acep' and payload['target_format'] == 'ufdata':
+        return _convert_acep_to_ufdata_native(payload)
     _bootstrap_libresvip(protect_svp=payload['target_format'] == 'svp')
     from libresvip.model.base import InstrumentalTrack, SingingTrack
 
@@ -1539,6 +1867,8 @@ def _run_conversion(payload, *, draft_media_dir=None):
     preserved: list[str] = []
     if target_spec.group == 'lyrics':
         preserved.append('按音符时间轴对齐的歌词文本')
+    elif all(r['validationLevel'] == 'note_count_and_pitch' for r in results):
+        preserved.append('已回读核对音符数量和音高数据结构')
     elif all(r['validationLevel'] == 'note_count_and_timing' for r in results):
         preserved = ['回读核对的音符键位和时间']
         if source_format in ('ccs', 'ustx', 'musicxml', 'svip3'):

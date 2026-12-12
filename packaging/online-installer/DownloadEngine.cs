@@ -137,6 +137,7 @@ namespace VwaOnlineInstaller
             if (string.IsNullOrEmpty(parentDir))
                 throw new ArgumentException(I18n.T("err_invalid_dir"));
             Directory.CreateDirectory(parentDir);
+            if (Directory.Exists(targetDir)) MigrationEngine.CheckUpgradeTarget(targetDir);
 
             // Preflight disk space check:
             // With immediate part deletion after merge + immediate zip deletion after extract + zero-copy in-place move

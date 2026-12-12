@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from vwa.app.i18n import tr
+from vwa.formats import ace_bridge
 from vwa.formats import project_convert_service as _svc
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
@@ -46,6 +48,9 @@ class QuickConvert(QObject):
         self._notice: str = ''
         self._error: bool = False
         self._closed: bool = False
+        self._ace_plan = None
+        self._ace_open = False
+        self._ace_sent = False
 
     def _say(self, message, *, error: bool = False):
         self._notice = str(message or '')
@@ -156,6 +161,11 @@ class QuickConvert(QObject):
             'knownLosses': _svc.known_conversion_losses(info, self._target_format, self._current_options()),
             'plannedOutputs': planned,
             'canConvert': can_convert,
+            'aceOpen': self._ace_open,
+            'aceReady': self._ace_plan is not None,
+            'aceSent': self._ace_sent,
+            'aceEligible': bool(info and self._selected_tracks and info['format'] != 'svip3'
+                                and (info['format'] == 'ufdata' or self._catalog.get('runtimeAvailable'))),
             'nativeFormat': native_format,
             'canSaveCopy': bool(self._copy_source and not busy),
             'runtimeAvailable': bool(self._catalog.get('runtimeAvailable', False)),
@@ -167,12 +177,20 @@ class QuickConvert(QObject):
 
     @Slot('QVariant')
     def loadSource(self, path_or_url):
+        self._load_source(path_or_url, False)
+
+    def load_for_ace(self, path):
+        self._load_source(path, True)
+
+    def _load_source(self, path_or_url, for_ace):
         if self._closed or self.worker.kind:
             return
         local = _local_path(path_or_url)
         if not local:
             self._say('请选择本机工程文件。', error=True)
             return
+        self._ace_plan = None
+        self._ace_open = self._ace_sent = False
         self._receipt = None
         self._inspection = None
         self._selected_tracks = []
@@ -216,6 +234,9 @@ class QuickConvert(QObject):
                     self._target_format = 'ustx'
             elif src_fmt == 'acep':
                 self._target_format = 'ufdata'
+            if for_ace:
+                self._pitch_mode = 'keep'
+                self._ace_open = True
             self._say(f"已载入 {result['fileName']}（{result['formatShort']} · {result['totalNotes']} 个音符）")
 
         self.worker.start('project-convert-inspect', work, finish, route='project_convert')
@@ -364,6 +385,70 @@ class QuickConvert(QObject):
             self._say('已在源目录保存原样副本。')
 
         self.worker.start('project-convert-original-copy', work, finish, route='project_convert')
+
+    @Slot()
+    def openAce(self):
+        if self.worker.kind or self._closed or not self.view['aceEligible']:
+            return
+        self._ace_plan = None
+        self._ace_open, self._ace_sent = True, False
+        self._say('')
+
+    @Slot()
+    def closeAce(self):
+        if not self.worker.kind:
+            self._ace_open = False
+            self._ace_plan = None
+            self.changed.emit()
+
+    @Slot(bool)
+    def checkAce(self, launch):
+        if self.worker.kind or self._closed or not self._ace_open or not self._inspection:
+            return
+        self._ace_plan = None
+        path = self._inspection['path']
+        options = self._current_options()
+        self._say(tr('正在连接 ACE Studio…'))
+
+        def work(stop, send):
+            if launch:
+                ace_bridge.launch(stop.is_set)
+            return ace_bridge.prepare(path, options['selected_tracks'], options['pitch_mode'] == 'keep',
+                                      options['lyric_mode'], stop.is_set, send)
+
+        def finish(result, error):
+            if error:
+                self._say(error, error=True)
+                return
+            self._ace_plan = result
+            tracks = result['doc']['project']['tracks']
+            summary = tr('将新增 {0} 条人声轨，共 {1} 个音符，其中 {2} 轨含音高线。',
+                         len(tracks), sum(len(t['notes']) for t in tracks), result['voiced'])
+            name = result['identity'][-1]
+            self._say((str(name) + '\n' if name else '') + summary)
+
+        self.worker.start('ace-check', work, finish, self._say, route='project_convert')
+
+    @Slot(bool, bool, str)
+    def sendAce(self, tempo, meter, position):
+        if self.worker.kind or self._closed or not self._ace_open or self._ace_plan is None:
+            return
+        plan, self._ace_plan = self._ace_plan, None
+        self._say(tr('正在连接 ACE Studio…'))
+
+        def work(stop, send):
+            return ace_bridge.send(plan, tempo=tempo, meter=meter, position=position,
+                                   cancelled=stop.is_set, progress=send)
+
+        def finish(result, error):
+            if error:
+                self._say(error, error=True)
+                return
+            self._ace_sent = True
+            self._say(tr('已导入 {0} 条人声轨，提交 {1} 个音高锚点。请在 ACE Studio 中核对并保存。',
+                         len(result['clips']), result['points']))
+
+        self.worker.start('ace-send', work, finish, self._say, route='project_convert')
 
     @Slot()
     def startConvert(self):
