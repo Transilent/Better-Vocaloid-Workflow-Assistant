@@ -205,6 +205,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.preparationTaskChanged.connect(self._refresh_support_activity)
         self.activityChanged.connect(self.shellStatusChanged)
         self.componentTaskPlanChanged.connect(self.shellStatusChanged)
+        self.componentCardsChanged.connect(self.shellStatusChanged)
         saved_workflow = workflow.read_state()
         self._legacy_workflow = saved_workflow
         self._legacy_workflow_presets = dict(saved_workflow['presets'])
@@ -288,6 +289,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         from vwa.ui.quick_support import QuickSupport
         panel = QuickSupport(self, self._update_work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
+        panel.settingsChanged.connect(self.shellStatusChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
         panel.startupChanged.connect(self.shellStatusChanged)
         panel.startupChanged.connect(self.shellUpdateBannerChanged)
@@ -873,6 +875,36 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         support = self.loaded_panel('support')
         return bool(support and support.diagnostics.get('open'))
 
+    def _shell_accelerator(self):
+        from vwa.app import gpu_backend
+        support = self.loaded_panel('support')
+        if support is not None:
+            gpu_pref = support.settings.get('gpu_backend', 'auto')
+        else:
+            try:
+                gpu_pref = load_config(False).get('gpu_backend', 'auto')
+            except (OSError, ValueError, TypeError):
+                gpu_pref = 'auto'
+        webgpu_ready = False
+        if self.state.rows:
+            webgpu_ready = any(
+                isinstance(row, dict)
+                and row.get('id') in ('duality_kara2', 'roformer_onnx')
+                and row.get('status') == 'ready'
+                for row in self.state.rows
+            )
+        else:
+            try:
+                from vwa.preparation import ort_webgpu_runtime
+                webgpu_ready = bool(ort_webgpu_runtime.status().get('ready'))
+            except (OSError, ValueError, TypeError, ImportError):
+                webgpu_ready = False
+        return gpu_backend.describe_shell_accelerator(
+            gpu_pref,
+            cuda_ready=(self.state.runtime == 'cuda'),
+            webgpu_runtime_ready=webgpu_ready,
+        )
+
     @Property('QVariantMap', notify=shellStatusChanged)
     def shellStatus(self):
         mixdown = self.loaded_panel('mixdown')
@@ -882,13 +914,17 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         startup = support.state if support is not None else None
         pending_reviews = (sum(1 for index, review in enumerate(chorus._suggestions)
                                if review.review and index not in chorus._resolved) if chorus is not None else 0)
+        accel = self._shell_accelerator()
         return {
             'catalogLoaded': self.state.rows_runtime is not None,
             'catalogError': self._component_catalog_error,
             'missingRequired': bool(self.state.rows and self.state.component_plan['missingIds']),
             'optionalMissing': any(row.get('status') in ('missing', 'not_installed')
                                    for row in self.state.rows if isinstance(row, dict)),
-            'accelerator': 'NVIDIA CUDA' if self.state.runtime == 'cuda' else 'CPU',
+            'accelerator': accel['label'],
+            'acceleratorBadge': accel['badge'],
+            'acceleratorGpu': bool(accel['gpu_active']),
+            'acceleratorGpuName': accel['gpu_name'],
             'mixPlaying': bool(mix.get('playing')),
             'mixLoading': bool(mix.get('loading')),
             'chorusDirty': bool(chorus is not None and chorus.dirty),

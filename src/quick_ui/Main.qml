@@ -1420,12 +1420,17 @@ ApplicationWindow {
                         implicitHeight: 26
                         leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
                         font.pixelSize: 11
-                        text: window.status.accelerator === "NVIDIA CUDA" ? "CUDA" : "CPU"
-                        helpText: window.t("当前计算引擎：{0}（点击打开硬件设置）").replace("{0}", window.status.accelerator || "CPU")
+                        text: window.status.acceleratorBadge || (window.status.accelerator === "NVIDIA CUDA" ? "CUDA" : "CPU")
+                        helpText: window.t("当前计算引擎：{0}（点击打开硬件设置）").replace(
+                            "{0}",
+                            (window.status.accelerator || "CPU")
+                            + (window.status.acceleratorGpu && window.status.acceleratorGpuName
+                               ? " · " + window.status.acceleratorGpuName : "")
+                        )
                         onClicked: window.controller.openSettingsTab("hardware")
                         UiStatusDot {
                             theme: window.tokens
-                            state: window.status.accelerator === "NVIDIA CUDA" ? "ready" : "idle"
+                            state: window.status.acceleratorGpu ? "ready" : "idle"
                             size: 6
                             anchors.right: parent.right; anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter

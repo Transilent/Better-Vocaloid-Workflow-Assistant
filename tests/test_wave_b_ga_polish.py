@@ -303,6 +303,45 @@ class WaveBPostDshRegressionTests(unittest.TestCase):
         self.assertIn('IsRetiredOptionalSubdir', mig_cs)
         self.assertLess(mig_cs.index('result.ReceiptPath = WriteReceipt('), mig_cs.index('result.CleanedOldApp = CleanupOldAppBody('))
 
+    def test_shell_accelerator_reports_amd_intel_nvidia_and_cpu_honestly(self):
+        from vwa.app import gpu_backend
+
+        amd = [{'name': 'AMD Radeon RX 7800 XT', 'vendor': 'AMD', 'dedicated_vram_bytes': 16 << 30, 'shared_vram_bytes': 0, 'is_software': False}]
+        intel = [{'name': 'Intel Arc A770', 'vendor': 'Intel', 'dedicated_vram_bytes': 16 << 30, 'shared_vram_bytes': 0, 'is_software': False}]
+        nv = [{'name': 'NVIDIA GeForce RTX 4070', 'vendor': 'NVIDIA', 'dedicated_vram_bytes': 12 << 30, 'shared_vram_bytes': 0, 'is_software': False}]
+
+        # AMD GPU with auto / webgpu / dml must never falsely report CPU
+        res_amd_webgpu = gpu_backend.describe_shell_accelerator('webgpu', cuda_ready=False, adapters=amd, webgpu_runtime_ready=True)
+        self.assertEqual(res_amd_webgpu['label'], 'AMD WebGPU / DirectML')
+        self.assertEqual(res_amd_webgpu['badge'], 'WebGPU')
+        self.assertTrue(res_amd_webgpu['gpu_active'])
+        self.assertEqual(res_amd_webgpu['gpu_name'], 'AMD Radeon RX 7800 XT')
+
+        res_amd_auto_dml = gpu_backend.describe_shell_accelerator('auto', cuda_ready=False, adapters=amd, webgpu_runtime_ready=False)
+        self.assertEqual(res_amd_auto_dml['label'], 'AMD DirectML')
+        self.assertEqual(res_amd_auto_dml['badge'], 'DirectML')
+        self.assertTrue(res_amd_auto_dml['gpu_active'])
+
+        res_intel_auto = gpu_backend.describe_shell_accelerator('auto', cuda_ready=False, adapters=intel, webgpu_runtime_ready=True)
+        self.assertEqual(res_intel_auto['label'], 'Intel WebGPU / DirectML')
+        self.assertEqual(res_intel_auto['badge'], 'WebGPU')
+        self.assertTrue(res_intel_auto['gpu_active'])
+
+        res_nv_cuda = gpu_backend.describe_shell_accelerator('auto', cuda_ready=True, adapters=nv, webgpu_runtime_ready=False)
+        self.assertEqual(res_nv_cuda['label'], 'NVIDIA CUDA')
+        self.assertEqual(res_nv_cuda['badge'], 'CUDA')
+        self.assertTrue(res_nv_cuda['gpu_active'])
+
+        # Explicit CPU or no hardware GPU reports CPU with gpu_active=False
+        res_forced_cpu = gpu_backend.describe_shell_accelerator('cpu', cuda_ready=True, adapters=amd, webgpu_runtime_ready=True)
+        self.assertEqual(res_forced_cpu['label'], 'CPU')
+        self.assertEqual(res_forced_cpu['badge'], 'CPU')
+        self.assertFalse(res_forced_cpu['gpu_active'])
+
+        res_no_gpu = gpu_backend.describe_shell_accelerator('auto', cuda_ready=False, adapters=[], webgpu_runtime_ready=False)
+        self.assertEqual(res_no_gpu['label'], 'CPU')
+        self.assertFalse(res_no_gpu['gpu_active'])
+
 
 if __name__ == '__main__':
     unittest.main()

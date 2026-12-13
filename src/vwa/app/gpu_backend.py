@@ -6,6 +6,7 @@ provider probing without breaking legacy ``dml`` / ``cuda`` configurations.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import sys
 from typing import Any
 
@@ -209,3 +210,107 @@ def adapter_choices() -> list[dict[str, Any]]:
     for index in range(8):
         rows.append({'label': f'适配器 {index}', 'value': index})
     return rows
+
+
+@lru_cache(maxsize=1)
+def detect_hardware_adapters() -> tuple[dict[str, Any], ...]:
+    """Cached lightweight DXGI-only hardware GPU list (zero ONNX/PyTorch imports)."""
+    try:
+        items = runtime_devices.adapters()
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return ()
+    return tuple(_serialize_adapter(a) for a in (items or ()) if not getattr(a, 'is_software', False))
+
+
+def describe_shell_accelerator(
+    gpu_preference: str = 'auto',
+    *,
+    cuda_ready: bool = False,
+    adapters: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+    webgpu_runtime_ready: bool = False,
+) -> dict[str, Any]:
+    """Summarize the effective compute accelerator for shell status, settings, and pills."""
+    pref = str(gpu_preference or 'auto').strip().lower()
+    if pref not in ('auto', 'cuda', 'webgpu', 'dml', 'cpu'):
+        pref = 'auto'
+    if pref == 'cpu':
+        return {'label': 'CPU', 'badge': 'CPU', 'gpu_active': False, 'gpu_name': '', 'vendor': ''}
+
+    hardware = list(detect_hardware_adapters() if adapters is None else adapters)
+    hardware = [row for row in hardware if not row.get('is_software')]
+    nvidia = [row for row in hardware if row.get('vendor') == 'NVIDIA']
+    best_nv = max(
+        nvidia,
+        key=lambda a: (int(a.get('dedicated_vram_bytes') or 0), int(a.get('shared_vram_bytes') or 0)),
+        default=None,
+    )
+    best = max(
+        hardware,
+        key=lambda a: (int(a.get('dedicated_vram_bytes') or 0), int(a.get('shared_vram_bytes') or 0)),
+        default=None,
+    )
+
+    if best is None and not cuda_ready:
+        return {'label': 'CPU', 'badge': 'CPU', 'gpu_active': False, 'gpu_name': '', 'vendor': ''}
+
+    def _vendor_prefix(adapter: dict[str, Any] | None) -> str:
+        raw = str((adapter or {}).get('vendor') or '').strip()
+        return '' if raw in ('', 'Unknown') else raw
+
+    if pref == 'cuda' and (cuda_ready or best_nv is not None):
+        chosen = best_nv or best
+        return {
+            'label': 'NVIDIA CUDA',
+            'badge': 'CUDA',
+            'gpu_active': True,
+            'gpu_name': str((chosen or {}).get('name') or ''),
+            'vendor': 'NVIDIA',
+        }
+
+    if pref == 'webgpu':
+        vendor = _vendor_prefix(best)
+        label = f'{vendor} WebGPU / DirectML'.strip() if vendor else 'WebGPU / DirectML'
+        return {
+            'label': label,
+            'badge': 'WebGPU',
+            'gpu_active': True,
+            'gpu_name': str((best or {}).get('name') or ''),
+            'vendor': vendor,
+        }
+
+    if pref == 'dml':
+        vendor = _vendor_prefix(best)
+        label = f'{vendor} DirectML'.strip() if vendor else 'DirectML'
+        return {
+            'label': label,
+            'badge': 'DirectML',
+            'gpu_active': True,
+            'gpu_name': str((best or {}).get('name') or ''),
+            'vendor': vendor,
+        }
+
+    # pref == 'auto', or pref == 'cuda' on a non-NVIDIA machine (AMD/Intel GPU present)
+    if pref == 'auto' and cuda_ready:
+        chosen = best_nv or best
+        return {
+            'label': 'NVIDIA CUDA',
+            'badge': 'CUDA',
+            'gpu_active': True,
+            'gpu_name': str((chosen or {}).get('name') or ''),
+            'vendor': 'NVIDIA',
+        }
+
+    vendor = _vendor_prefix(best)
+    if webgpu_runtime_ready:
+        label = f'{vendor} WebGPU / DirectML'.strip() if vendor else 'WebGPU / DirectML'
+        badge = 'WebGPU'
+    else:
+        label = f'{vendor} DirectML'.strip() if vendor else 'DirectML'
+        badge = 'DirectML'
+    return {
+        'label': label,
+        'badge': badge,
+        'gpu_active': True,
+        'gpu_name': str((best or {}).get('name') or ''),
+        'vendor': vendor,
+    }

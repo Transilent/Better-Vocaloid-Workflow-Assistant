@@ -11,6 +11,7 @@
   "Issue 包正文": "Issue package contents",
   "Issue 包超过 16 KiB。": "The issue package exceeds 16 KiB.",
   "Karaoke 2 双轨": "Karaoke 2 two-track",
+  "WebGPU（跨品牌显卡）": "WebGPU (Cross-Vendor GPU)",
   "ZIP 压缩包 (*.zip)": "ZIP Archive (*.zip)",
   "一步三轨人声分离（Duality+KARA2）+ 高混响自动去混响分析（FoxJoy），显著提升扒谱与音高纯度。": "Single-pass 3-stem vocal separation (Duality+KARA2) plus automatic analysis-only de-reverb (FoxJoy) for cleaner pitch and notes.",
   "一步分离主唱、和声与伴奏三轨（230 MB FP16 ONNX，Apache-2.0），大幅减少伴奏残留与和声串音。": "Separates lead vocal, backing vocal, and instrumental in one pass (230 MB FP16 ONNX, Apache-2.0), greatly reducing bleed and crosstalk.",

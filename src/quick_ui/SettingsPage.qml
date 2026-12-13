@@ -242,9 +242,11 @@ Rectangle {
                 Setting {
                     title: page.t("显卡加速")
                     detail: page.t("已识别的分离设备") + " · " + page.workspace.shellStatus.accelerator
+                        + (page.workspace.shellStatus.acceleratorGpu && page.workspace.shellStatus.acceleratorGpuName
+                           ? " (" + page.workspace.shellStatus.acceleratorGpuName + ")" : "")
                     action: Choice {
                         key: "gpu_backend"
-                        model: page.options(["自动推荐", "NVIDIA CUDA", "AMD WebGPU", "DirectML", "仅使用 CPU"],
+                        model: page.options(["自动推荐", "NVIDIA CUDA", "WebGPU（跨品牌显卡）", "DirectML", "仅使用 CPU"],
                                             ["auto", "cuda", "webgpu", "dml", "cpu"])
                     }
                 }
