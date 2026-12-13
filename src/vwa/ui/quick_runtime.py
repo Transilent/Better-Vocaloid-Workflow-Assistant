@@ -151,10 +151,11 @@ def configure_quick_runtime(root, override=None, *, software: bool = False) -> P
     for folder in reversed(dll_folders):
         _prepend_path(str(folder))
 
-    os.environ["QT_PLUGIN_PATH"] = str(plugins)
-    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = str(plugins / "platforms")
-    os.environ["QML2_IMPORT_PATH"] = str(qml)
-    os.environ["QML_IMPORT_PATH"] = str(qml)
+    from vwa.app.vwa_paths import strip_extended_prefix
+    os.environ["QT_PLUGIN_PATH"] = strip_extended_prefix(plugins)
+    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = strip_extended_prefix(plugins / "platforms")
+    os.environ["QML2_IMPORT_PATH"] = strip_extended_prefix(qml)
+    os.environ["QML_IMPORT_PATH"] = strip_extended_prefix(qml)
     if software:
         os.environ["QT_QUICK_BACKEND"] = "software"
     else:
@@ -195,19 +196,56 @@ class _ApplicationLock:
         self.unlock()
 
 
-def acquire_application_lock(root):
+def local_file_url(path):
+    """Build a Qt local-file QUrl safely after stripping any Windows \\\\?\\ prefix."""
+    from PySide6.QtCore import QUrl
+    from vwa.app.vwa_paths import strip_extended_prefix
+
+    return QUrl.fromLocalFile(strip_extended_prefix(path))
+
+
+def acquire_application_lock(root, *, is_live_peer=None):
     """Acquire the single-instance lock under <data_root>/cache/VWA.lock via Qt 6 QLockFile."""
     from PySide6.QtCore import QLockFile
+    from vwa.app.vwa_paths import strip_extended_prefix
 
     folder = Path(root).resolve() / "cache"
     folder.mkdir(parents=True, exist_ok=True)
     held = []
     for name in ("VWA.lock",):
-        lock = QLockFile(str(folder / name))
+        lock_file = folder / name
+        lock = QLockFile(strip_extended_prefix(lock_file))
         lock.setStaleLockTime(0)
         if not lock.tryLock(0):
-            for previous in reversed(held):
-                previous.unlock()
-            return None
+            # Power loss can leave a 0-byte or truncated lock file where Qt's
+            # getLockInfo() fails and staleLockTime(0) never auto-reclaims it.
+            recovered = False
+            try:
+                info = lock.getLockInfo()
+                info_valid = bool(info[0]) if isinstance(info, tuple) else bool(info)
+            except Exception:
+                info_valid = False
+            if not info_valid:
+                live = False
+                if callable(is_live_peer):
+                    try:
+                        live = bool(is_live_peer())
+                    except Exception:
+                        live = False
+                if not live:
+                    try:
+                        lock.removeStaleLockFile()
+                    except Exception:
+                        pass
+                    try:
+                        if lock_file.is_file() and lock_file.stat().st_size == 0:
+                            lock_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    recovered = bool(lock.tryLock(0))
+            if not recovered:
+                for previous in reversed(held):
+                    previous.unlock()
+                return None
         held.append(lock)
     return _ApplicationLock(held)

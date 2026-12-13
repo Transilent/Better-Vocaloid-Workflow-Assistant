@@ -869,7 +869,7 @@ class QuickBridgeTasksMixin:
                 return
             try:
                 target = _task_actions.validate_independent_mix_commit(verified, self._delivery.view)
-                self._delivery.pick('mix_audio_path', QUrl.fromLocalFile(str(target)))
+                self._delivery.pick('mix_audio_path', QUrl.fromLocalFile(strip_extended_prefix(target)))
                 selected = str(self._delivery.view.get('mix_audio_path') or '')
                 if not selected or Path(selected).expanduser().resolve() != target:
                     raise ValueError('未能把混音文件带入交付页。')
@@ -993,10 +993,10 @@ class QuickBridgeTasksMixin:
         if self._closed or not path_str:
             return
         self.navigate('tuning', skip_song_apply=True)
-        self._tuning.chooseProject(QUrl.fromLocalFile(str(path_str)))
+        self._tuning.chooseProject(QUrl.fromLocalFile(strip_extended_prefix(path_str)))
 
     def _open_converted_in_chorus(self, path_str):
         if self._closed or not path_str:
             return
         self.navigate('chorus', skip_song_apply=True)
-        self._chorus.importScore(QUrl.fromLocalFile(str(path_str)))
+        self._chorus.importScore(QUrl.fromLocalFile(strip_extended_prefix(path_str)))

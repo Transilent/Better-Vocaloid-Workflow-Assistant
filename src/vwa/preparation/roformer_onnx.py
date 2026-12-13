@@ -184,15 +184,25 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
     request = json.loads(request_file.read_text(encoding='utf-8')) if request_file.is_file() else {}
     tools = dict(request.get('tools') or {})
 
-    requested = 'cpu' if device == 'cpu' else 'webgpu'
-    options = ort.SessionOptions()
-    options.enable_mem_pattern = False
-    options.enable_cpu_mem_arena = False
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    session_threads(options, default=6)
+    def _make_options():
+        opts = ort.SessionOptions()
+        opts.enable_mem_pattern = False
+        opts.enable_cpu_mem_arena = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        session_threads(opts, default=6)
+        return opts
 
-    _, session = create_session(model_path, options, tools, requested, label='Mel-Band RoFormer Duality+KARA2')
+    requested = 'cpu' if device == 'cpu' else 'webgpu'
+    _, session = create_session(
+        model_path,
+        _make_options(),
+        tools,
+        requested,
+        label='Mel-Band RoFormer Duality+KARA2',
+        allow_cpu_fallback=(device == 'auto'),
+        options_factory=_make_options,
+    )
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
     if device == 'webgpu' and active_provider != 'WebGpuExecutionProvider':
@@ -237,7 +247,15 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
             mode = 'reflect' if seg_len > (chunk_size - seg_len) else 'constant'
             seg = np.pad(seg, ((0, 0), (0, chunk_size - seg_len)), mode=mode)
         inp, p_in = transform.pack(seg)
-        masks = session.run([out_name], {in_name: inp})[0]
+        try:
+            masks = session.run([out_name], {in_name: inp})[0]
+        except Exception as run_exc:
+            if device != 'auto' or active_provider == 'CPUExecutionProvider':
+                raise
+            print(f'Mel-Band RoFormer Duality+KARA2 推理中途失败（{run_exc}），已自动回退至 CPU 继续完成。', flush=True)
+            session = ort.InferenceSession(str(model_path), sess_options=_make_options(), providers=['CPUExecutionProvider'])
+            active_provider = 'CPUExecutionProvider'
+            masks = session.run([out_name], {in_name: inp})[0]
         m0 = masks[0, :, :, 0] + 1j * masks[0, :, :, 1]
         m1 = masks[1, :, :, 0] + 1j * masks[1, :, :, 1]
         voc_c = p_in * m0
@@ -464,15 +482,25 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
     request = json.loads(request_file.read_text(encoding='utf-8')) if request_file.is_file() else {}
     tools = dict(request.get('tools') or {})
 
-    requested = 'cpu' if device == 'cpu' else 'webgpu'
-    options = ort.SessionOptions()
-    options.enable_mem_pattern = False
-    options.enable_cpu_mem_arena = False
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    session_threads(options, default=6)
+    def _make_options():
+        opts = ort.SessionOptions()
+        opts.enable_mem_pattern = False
+        opts.enable_cpu_mem_arena = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        session_threads(opts, default=6)
+        return opts
 
-    _, session = create_session(model_path, options, tools, requested, label='BS-RoFormer ONNX')
+    requested = 'cpu' if device == 'cpu' else 'webgpu'
+    _, session = create_session(
+        model_path,
+        _make_options(),
+        tools,
+        requested,
+        label='BS-RoFormer ONNX',
+        allow_cpu_fallback=(device == 'auto'),
+        options_factory=_make_options,
+    )
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
     if device == 'webgpu' and active_provider != 'WebGpuExecutionProvider':
@@ -530,7 +558,15 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         spec_in = transform.forward(segment)
         if spec_in.dtype != input_dtype:
             spec_in = spec_in.astype(input_dtype, copy=False)
-        spec_out = session.run([output_name], {input_name: spec_in})[0]
+        try:
+            spec_out = session.run([output_name], {input_name: spec_in})[0]
+        except Exception as run_exc:
+            if device != 'auto' or active_provider == 'CPUExecutionProvider':
+                raise
+            print(f'BS-RoFormer ONNX 推理中途失败（{run_exc}），已自动回退至 CPU 继续完成。', flush=True)
+            session = ort.InferenceSession(str(model_path), sess_options=_make_options(), providers=['CPUExecutionProvider'])
+            active_provider = 'CPUExecutionProvider'
+            spec_out = session.run([output_name], {input_name: spec_in})[0]
         if spec_out.dtype != np.float32:
             spec_out = spec_out.astype(np.float32, copy=False)
         wave_out = transform.inverse(spec_out, chunk_size)[:, :seg_len]

@@ -414,7 +414,8 @@ class QuickBridgePreparationMixin:
         self.setPreparationField('input_mode', 'local')
         if self.state.draft.voice_mode == 'import':
             self.setPreparationField('voice_mode', 'dual')
-        self.chooseMusic(QUrl.fromLocalFile(paths[0]))
+        from vwa.app.vwa_paths import strip_extended_prefix
+        self.chooseMusic(QUrl.fromLocalFile(strip_extended_prefix(paths[0])))
         if len(paths) > 1:
             queued = {str(Path(row.get('music_path') or '').resolve()).casefold()
                       for row in self.ux.prepQueue if row.get('music_path')}

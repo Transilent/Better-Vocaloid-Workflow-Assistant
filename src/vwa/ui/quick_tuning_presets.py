@@ -341,8 +341,9 @@ class QuickTuningPresetsMixin:
     def suggestedCandidatePath(self):
         if self.project is None or self.project.project['format'] != 'acep':
             return QUrl()
+        from vwa.app.vwa_paths import strip_extended_prefix
         original = Path(self._display_source or self.project.project['path'])
-        return QUrl.fromLocalFile(str(original.with_name(original.stem + '-VWA.acep')))
+        return QUrl.fromLocalFile(strip_extended_prefix(original.with_name(original.stem + '-VWA.acep')))
 
     @Slot()
     def openResultReceipt(self):

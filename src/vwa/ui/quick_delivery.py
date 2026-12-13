@@ -223,7 +223,7 @@ class QuickDelivery(QObject):
             self.bridge.pushToast('请选用支持的本地文件格式。', 'warning')
             return
         if key == 'cover_path':
-            if QImage(str(path)).isNull():
+            if QImage(strip_extended_prefix(path)).isNull():
                 self.bridge.pushToast('无法打开图片，请更换封面。', 'warning')
                 return
             self.cover_preview = ''
@@ -493,7 +493,7 @@ class QuickDelivery(QObject):
             output.parent.mkdir(parents=True, exist_ok=True)
             pending = output.with_name('.' + uuid4().hex + '.png')
             try:
-                if not QImage(str(image)).save(str(pending)):
+                if not QImage(strip_extended_prefix(image)).save(strip_extended_prefix(pending)):
                     raise ValueError('无法保存封面。')
                 with song_writes.writing(output):
                     pending.replace(output)
@@ -502,7 +502,7 @@ class QuickDelivery(QObject):
                 image.unlink(missing_ok=True)
             return output
         def finish(path):
-            self.cover_preview = QUrl.fromLocalFile(str(path)).toString()
+            self.cover_preview = QUrl.fromLocalFile(strip_extended_prefix(path)).toString()
             if save:
                 self._change(cover_path=str(path))
         self._start('cover', '读取视频画面', work, finish,

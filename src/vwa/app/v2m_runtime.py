@@ -84,6 +84,7 @@ def configure_stage_context(root, *, pitch_only=False) -> StageContext:
     os.environ['NUMBA_CACHE_DIR'] = native_path(cache)
     os.environ['V2M_PORTABLE_ROOT'] = str(root)
     os.environ['VOCALFLOW_V2M_ROOT'] = str(root)
+    os.environ['VOCALFLOW_V2M_PITCH_ONLY'] = '1' if pitch_only else '0'
     temp = Path(os.environ.get('TMP', str(DATA_ROOT / 'cache/v2m-temp'))).resolve()
     if not (temp.is_relative_to(DATA_ROOT) or temp.is_relative_to(ROOT)):
         temp = DATA_ROOT / 'cache/v2m-temp'

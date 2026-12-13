@@ -17,7 +17,7 @@ def _local_path(value) -> str:
     if isinstance(value, QUrl):
         return strip_extended_prefix(value.toLocalFile()) if value.isLocalFile() else ''
     text = str(value or '').strip()
-    if text.startswith('file:///'):
+    if text.startswith('file://'):
         return strip_extended_prefix(QUrl(text).toLocalFile())
     return strip_extended_prefix(text)
 
@@ -552,7 +552,7 @@ class QuickConvert(QObject):
                 bridge.pushToast('请先在左上角选择一首歌曲，再关联转换产物。', 'warning')
             return False
         resolved = Path(clean).resolve()
-        if not songs.linkFiles([QUrl.fromLocalFile(str(resolved))]):
+        if not songs.linkFiles([QUrl.fromLocalFile(strip_extended_prefix(resolved))]):
             return False
         if hasattr(bridge, 'pushToast'):
             bridge.pushToast(f'已关联到当前歌曲：{resolved.name}', 'success')

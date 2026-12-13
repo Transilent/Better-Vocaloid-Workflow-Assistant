@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
 
-from vwa.app.vwa_paths import ROOT, dependency_manifest, relative_file_stat, resolved_root
+from vwa.app.vwa_paths import ROOT, dependency_manifest, effective_components_root, relative_file_stat, resolved_root
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
     ROMAJI_MODEL, TIFA_MODEL,
@@ -68,13 +68,15 @@ def status(features=None, *, file_filter=None, check=None):
                   'missing': [], 'files': 0, 'complete_files': 0,
                   'state': 'missing', 'feature_error': False} for key in chosen}
     _, by_group, _ = manifest_index(dependency_manifest)
-    root, verified_dirs = resolved_root(PACKAGE_ROOT), set()
+    pkg_root = resolved_root(PACKAGE_ROOT)
+    comp_root = resolved_root(effective_components_root(PACKAGE_ROOT))
+    verified_pkg, verified_comp = set(), set()
     for key in sorted(chosen):
-        _check_group(rows[key], by_group.get(key, ()), root, verified_dirs, file_filter, check)
+        _check_group(rows[key], by_group.get(key, ()), pkg_root, comp_root, verified_pkg, verified_comp, file_filter, check)
     if 'chinese' in chosen:
         try:
             from vwa.app.feature_components import status as feature_status
-            detail = feature_status('chinese', root=PACKAGE_ROOT)
+            detail = feature_status('chinese', root=None if comp_root != pkg_root else PACKAGE_ROOT)
         except InterruptedError:
             raise
         except (OSError, ValueError, KeyError, TypeError):
@@ -111,7 +113,9 @@ def status(features=None, *, file_filter=None, check=None):
     return rows
 
 
-def _check_group(row, items, root, verified_dirs, file_filter, check):
+def _check_group(row, items, pkg_root, comp_root, verified_pkg, verified_comp, file_filter, check):
+    roots = (comp_root, pkg_root) if comp_root != pkg_root else (pkg_root,)
+    verified = (verified_comp, verified_pkg) if comp_root != pkg_root else (verified_pkg,)
     for item in items:
         if check is not None and check():
             raise InterruptedError('已取消依赖检查。')
@@ -120,11 +124,16 @@ def _check_group(row, items, root, verified_dirs, file_filter, check):
             continue
         row['bytes'] += item['bytes']
         row['files'] += 1
-        try:
-            _, info = relative_file_stat(root, name, verified_dirs)
-        except (OSError, ValueError):
-            info = None
-        if info is not None and S_ISREG(info.st_mode) and info.st_size == item['bytes']:
+        info = None
+        for root_cand, ver_set in zip(roots, verified):
+            try:
+                _, cand_info = relative_file_stat(root_cand, name, ver_set)
+            except (OSError, ValueError):
+                cand_info = None
+            if cand_info is not None and S_ISREG(cand_info.st_mode) and cand_info.st_size == item['bytes']:
+                info = cand_info
+                break
+        if info is not None:
             row['installed_bytes'] += item['bytes']
             row['complete_files'] += 1
         else:

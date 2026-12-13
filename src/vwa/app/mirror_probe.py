@@ -136,7 +136,7 @@ def probe_urls(
     *,
     timeout: float = DEFAULT_PROBE_TIMEOUT,
     probe_fn: Callable[[str, float], tuple[bool, float]] | None = None,
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
     now: float | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Probe each candidate URL's host concurrently and update the 15-minute health cache."""
@@ -180,7 +180,7 @@ def probe_urls(
 def rank_candidates(
     urls: Sequence[str],
     *,
-    root: Path = ROOT,
+    root: Path = DATA_ROOT,
     allow_probe: bool = False,
     probe_fn: Callable[[str, float], tuple[bool, float]] | None = None,
     timeout: float = DEFAULT_PROBE_TIMEOUT,

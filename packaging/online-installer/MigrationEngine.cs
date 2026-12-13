@@ -80,9 +80,40 @@ namespace VwaOnlineInstaller
     internal static class MigrationEngine
     {
         public static readonly string[] QwenWeightFiles = MigrationRules.QwenWeightFiles;
+        public static readonly string[] QwenRuntimeFiles = MigrationRules.QwenRuntimeFiles;
         public static readonly string[] BaseModelDirectories = MigrationRules.BaseModelDirectories;
         public static readonly string[] V4DeltaModelDirectories = MigrationRules.V4DeltaModelDirectories;
         public static readonly string[] UserStateJsonFiles = MigrationRules.UserStateJsonFiles;
+
+        internal sealed class IncompleteRollbackException : IOException
+        {
+            public IncompleteRollbackException(string message, Exception inner) : base(message, inner) { }
+        }
+
+        private static readonly string[] V4ConfigSections = { "general", "hardware", "network_storage", "updates" };
+
+        internal static bool IsPreV4Config(Dictionary<string, object> cfg)
+        {
+            if (cfg == null) return false;
+            object rawSchema;
+            if (cfg.TryGetValue("schema_version", out rawSchema) && rawSchema != null)
+            {
+                try
+                {
+                    int version = Convert.ToInt32(rawSchema, CultureInfo.InvariantCulture);
+                    if (version >= 4) return false;
+                    return true;
+                }
+                catch (Exception) { }
+            }
+            foreach (string section in V4ConfigSections)
+            {
+                object val;
+                if (cfg.TryGetValue(section, out val) && val is Dictionary<string, object>)
+                    return false;
+            }
+            return true;
+        }
 
         public static string LongPath(string p)
         {
@@ -384,7 +415,24 @@ namespace VwaOnlineInstaller
                 throw new IOException(I18n.T("err_dir_in_use") + " [" + root + "]");
         }
 
-        private static void BackupForUpgrade(string root, string backup, CancellationToken ct)
+        private static bool CanWriteInDirectory(string dir)
+        {
+            string probe = Path.Combine(dir, ".vwa-write-probe-" + Guid.NewGuid().ToString("N") + ".tmp");
+            string probeLong = LongPath(probe);
+            try
+            {
+                using (new FileStream(probeLong, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                File.Delete(probeLong);
+                return true;
+            }
+            catch (Exception)
+            {
+                try { if (File.Exists(probeLong)) File.Delete(probeLong); } catch (Exception) { }
+                return false;
+            }
+        }
+
+        private static bool TryBackupForUpgrade(string root, string backup, CancellationToken ct)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -392,14 +440,45 @@ namespace VwaOnlineInstaller
                 try
                 {
                     Directory.Move(LongPath(root), LongPath(backup));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    bool isAccessDenied = (ex.HResult & 0xffff) == 5;
+                    bool isShareLock = SharingViolation(ex);
+                    if (attempt >= 4)
+                    {
+                        // Windows returns ERROR_SHARING_VIOLATION (32) or ERROR_ACCESS_DENIED (5)
+                        // when Explorer/CMD holds an open handle to the folder root. Only fall back
+                        // on code 5 when a write probe confirms NTFS write permissions are intact.
+                        if (isShareLock || (isAccessDenied && CanWriteInDirectory(root)))
+                            return false;
+                        throw UpgradeError(root, ex);
+                    }
+                    if (!isShareLock && !isAccessDenied)
+                        throw UpgradeError(root, ex);
+                    ct.WaitHandle.WaitOne(100 << attempt);
+                }
+            }
+        }
+
+        private static void RetryIo(Action action)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    action();
                     return;
                 }
                 catch (Exception ex)
                 {
                     if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
-                    if (attempt >= 4 || (!SharingViolation(ex) && (ex.HResult & 0xffff) != 5))
-                        throw UpgradeError(root, ex);
-                    ct.WaitHandle.WaitOne(100 << attempt);
+                    int code = ex.HResult & 0xffff;
+                    if (attempt >= 4 || (!SharingViolation(ex) && code != 5))
+                        throw;
+                    Thread.Sleep(50 << attempt);
                 }
             }
         }
@@ -420,8 +499,9 @@ namespace VwaOnlineInstaller
                 Records.Add(new MoveRecord { SourcePath = src, TargetPath = dst, IsDirectory = isDirectory });
             }
 
-            public void Rollback()
+            public bool Rollback()
             {
+                bool complete = true;
                 for (int i = Records.Count - 1; i >= 0; i--)
                 {
                     MoveRecord rec = Records[i];
@@ -435,8 +515,9 @@ namespace VwaOnlineInstaller
                             {
                                 string parent = Path.GetDirectoryName(rec.SourcePath);
                                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                                Directory.Move(dstLong, srcLong);
+                                RetryIo(delegate { Directory.Move(dstLong, srcLong); });
                             }
+                            else complete = false;
                         }
                         else
                         {
@@ -444,13 +525,119 @@ namespace VwaOnlineInstaller
                             {
                                 string parent = Path.GetDirectoryName(rec.SourcePath);
                                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                                File.Move(dstLong, srcLong);
+                                RetryIo(delegate { File.Move(dstLong, srcLong); });
                             }
+                            else complete = false;
                         }
                     }
-                    catch (Exception) { }
+                    catch (Exception) { complete = false; }
                 }
+                return complete;
             }
+        }
+
+        private static void MoveUpgradeEntry(string src, string dst, UpgradeMoveJournal journal)
+        {
+            string from = LongPath(src), to = LongPath(dst);
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(from);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException(I18n.T("err_upgrade_access") + " [" + src + "]");
+                bool directory = (attributes & FileAttributes.Directory) != 0;
+                RetryIo(delegate
+                {
+                    if (directory) Directory.Move(from, to);
+                    else File.Move(from, to);
+                });
+                journal.Record(src, dst, directory);
+            }
+            catch (IOException ex) { throw UpgradeError(src, ex); }
+            catch (UnauthorizedAccessException ex) { throw UpgradeError(src, ex); }
+        }
+
+        private static bool IsObsoleteLegacyTopEntry(string name)
+        {
+            if (string.Equals(name, "BVWA.exe", StringComparison.OrdinalIgnoreCase)) return true;
+            if (name.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // A directory handle without FILE_SHARE_DELETE can prevent renaming the
+        // root while all program entries are replaceable. Never force a file lock.
+        private static void UpgradeInsideRoot(string root, string stage, string backup, CancellationToken ct)
+        {
+            CheckUpgradeTarget(root);
+            if (IsReparsePoint(root) || !File.Exists(LongPath(Path.Combine(root, "VWA.exe"))) ||
+                !File.Exists(LongPath(Path.Combine(stage, "VWA.exe"))))
+                throw new IOException(I18n.T("err_dir_in_use") + " [" + root + "]");
+
+            // Check cancellation once before entering the non-cancellable commit phase.
+            ct.ThrowIfCancellationRequested();
+
+            var files = new UpgradeMoveJournal();
+            var data = new UpgradeMoveJournal();
+            var stagedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Directory.CreateDirectory(LongPath(backup));
+            MigrationResult migRes = null;
+            Dictionary<string, int> migCounts = null;
+            try
+            {
+                // Keep the launcher unavailable until the entire migration commits.
+                MoveUpgradeEntry(Path.Combine(root, "VWA.exe"), Path.Combine(backup, "VWA.exe"), files);
+                stagedNames.Add("VWA.exe");
+                foreach (string entry in Directory.GetFileSystemEntries(LongPath(stage)))
+                {
+                    string name = Path.GetFileName(entry);
+                    stagedNames.Add(name);
+                    if (String.Equals(name, "VWA.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    string dest = Path.Combine(root, name);
+                    if (File.Exists(LongPath(dest)) || Directory.Exists(LongPath(dest)))
+                        MoveUpgradeEntry(dest, Path.Combine(backup, name), files);
+                    MoveUpgradeEntry(Path.Combine(stage, name), dest, files);
+                }
+                // Move obsolete legacy top-level app files (e.g. v3 BVWA.exe / root *.py) out of root.
+                foreach (string existingEntry in Directory.GetFileSystemEntries(LongPath(root)))
+                {
+                    string name = Path.GetFileName(existingEntry);
+                    if (stagedNames.Contains(name) || !IsObsoleteLegacyTopEntry(name)) continue;
+                    string bakEntry = Path.Combine(backup, name);
+                    if (!File.Exists(LongPath(bakEntry)) && !Directory.Exists(LongPath(bakEntry)))
+                        MoveUpgradeEntry(Path.Combine(root, name), bakEntry, files);
+                }
+                // Only replaced trees (e.g. dependencies) need merging. Other
+                // folders, including jobs absent from the package, stay in place.
+                migRes = MoveUserDataForInPlaceUpgrade(backup, root, data, CancellationToken.None, false, out migCounts);
+                MoveUpgradeEntry(Path.Combine(stage, "VWA.exe"), Path.Combine(root, "VWA.exe"), files);
+            }
+            catch (Exception ex)
+            {
+                // Attempt BOTH rollbacks without short-circuiting so VWA.exe is restored whenever possible.
+                bool dataOk = data.Rollback();
+                bool filesOk = files.Rollback();
+                if (!dataOk || !filesOk)
+                    throw new IncompleteRollbackException(I18n.T("err_restore_backup") + " [" + backup + "]", ex);
+                try
+                {
+                    if (Directory.Exists(LongPath(backup)) && Directory.GetFileSystemEntries(LongPath(backup)).Length == 0)
+                        Directory.Delete(LongPath(backup), false);
+                }
+                catch (Exception) { }
+                throw;
+            }
+            if (migRes != null)
+            {
+                try { migRes.ReceiptPath = WriteReceipt(backup, root, "in_place_move", migRes, migCounts ?? new Dictionary<string, int>()); }
+                catch (Exception) { }
+            }
+            // Clear stale bytecode cache from previous version before prewarm.
+            string stalePycache = Path.Combine(root, "cache", "pycache");
+            if (Directory.Exists(LongPath(stalePycache))) SafeDeleteTree(stalePycache);
+            // The normal swap consumes staging. Here all entries moved separately.
+            try { Directory.Delete(LongPath(stage), false); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            SafeDeleteTree(backup);
         }
 
         public static bool IsReparsePoint(string path)
@@ -521,11 +708,19 @@ namespace VwaOnlineInstaller
         public static MigrationResult MoveUserDataForInPlaceUpgrade(
             string backupRoot, string targetRoot, UpgradeMoveJournal journal, CancellationToken ct)
         {
+            Dictionary<string, int> unusedCounts;
+            return MoveUserDataForInPlaceUpgrade(backupRoot, targetRoot, journal, ct, true, out unusedCounts);
+        }
+
+        private static MigrationResult MoveUserDataForInPlaceUpgrade(
+            string backupRoot, string targetRoot, UpgradeMoveJournal journal, CancellationToken ct,
+            bool writeReceipt, out Dictionary<string, int> dirCounts)
+        {
             backupRoot = Path.GetFullPath(backupRoot);
             targetRoot = Path.GetFullPath(targetRoot);
 
             var res = new MigrationResult { ConfigMerged = true };
-            var dirCounts = new Dictionary<string, int>();
+            dirCounts = new Dictionary<string, int>();
 
             foreach (string rel in MigrationRules.UserDataDirectories)
             {
@@ -561,7 +756,23 @@ namespace VwaOnlineInstaller
                 {
                     string parent = Path.GetDirectoryName(dst);
                     if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                    File.Move(srcLong, dstLong);
+                    RetryIo(delegate { File.Move(srcLong, dstLong); });
+                    journal.Record(src, dst, false);
+                    qwenMoved++;
+                }
+            }
+            foreach (string rel in QwenRuntimeFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(backupRoot, rel);
+                string dst = Path.Combine(targetRoot, rel);
+                string srcLong = LongPath(src);
+                string dstLong = LongPath(dst);
+                if (File.Exists(srcLong) && !File.Exists(dstLong))
+                {
+                    string parent = Path.GetDirectoryName(dst);
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
+                    RetryIo(delegate { File.Move(srcLong, dstLong); });
                     journal.Record(src, dst, false);
                     qwenMoved++;
                 }
@@ -576,11 +787,14 @@ namespace VwaOnlineInstaller
                     res.MissingV4DeltaModels.Add(relDir);
             }
 
-            try
+            if (writeReceipt)
             {
-                res.ReceiptPath = WriteReceipt(backupRoot, targetRoot, "in_place_move", res, dirCounts);
+                try
+                {
+                    res.ReceiptPath = WriteReceipt(backupRoot, targetRoot, "in_place_move", res, dirCounts);
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
             return res;
         }
 
@@ -716,7 +930,11 @@ namespace VwaOnlineInstaller
                 // A previous failed upgrade may still hold the only copy of user data.
                 if (Directory.Exists(LongPath(backupDir)) || File.Exists(LongPath(backupDir)))
                     backupDir += "-" + Guid.NewGuid().ToString("N");
-                BackupForUpgrade(oldRoot, backupDir, ct);
+                if (!TryBackupForUpgrade(oldRoot, backupDir, ct))
+                {
+                    UpgradeInsideRoot(oldRoot, stagingRoot, backupDir, ct);
+                    return;
+                }
                 try
                 {
                     Directory.Move(LongPath(stagingRoot), LongPath(finalRoot));
@@ -768,7 +986,7 @@ namespace VwaOnlineInstaller
             foreach (string rel in MigrationRules.UserDataDirectories)
             {
                 string src = Path.Combine(oldRoot, rel);
-                if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
+                if (Directory.Exists(LongPath(src))) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
             }
 
             MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
@@ -776,7 +994,7 @@ namespace VwaOnlineInstaller
             foreach (string rel in BaseModelDirectories)
             {
                 string src = Path.Combine(oldRoot, rel);
-                if (Directory.Exists(src)) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
+                if (Directory.Exists(LongPath(src))) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
             }
 
             foreach (string rel in QwenWeightFiles)
@@ -784,7 +1002,19 @@ namespace VwaOnlineInstaller
                 ct.ThrowIfCancellationRequested();
                 string src = Path.Combine(oldRoot, rel);
                 string dst = Path.Combine(stagingRoot, rel);
-                if (File.Exists(src) && !File.Exists(dst))
+                if (File.Exists(LongPath(src)) && !File.Exists(LongPath(dst)))
+                {
+                    string d = Path.GetDirectoryName(dst);
+                    if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(LongPath(d));
+                    File.Copy(LongPath(src), LongPath(dst), false);
+                }
+            }
+            foreach (string rel in QwenRuntimeFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(oldRoot, rel);
+                string dst = Path.Combine(stagingRoot, rel);
+                if (File.Exists(LongPath(src)) && !File.Exists(LongPath(dst)))
                 {
                     string d = Path.GetDirectoryName(dst);
                     if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(LongPath(d));
@@ -805,18 +1035,20 @@ namespace VwaOnlineInstaller
             {
                 string source = Path.Combine(oldRoot, relative);
                 string target = Path.Combine(stagingRoot, relative);
-                if (!File.Exists(source) || File.Exists(target)) continue;
+                string srcLong = LongPath(source);
+                string dstLong = LongPath(target);
+                if (!File.Exists(srcLong) || File.Exists(dstLong)) continue;
                 string parent = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
                 try
                 {
-                    string text = File.ReadAllText(source, Encoding.UTF8).TrimStart('\uFEFF');
+                    string text = File.ReadAllText(srcLong, Encoding.UTF8).TrimStart('\uFEFF');
                     string rewritten = serializer.Serialize(MigrationRules.RewritePaths(serializer.DeserializeObject(text), oldRoot, finalRoot));
-                    File.WriteAllText(target, rewritten + "\n", new UTF8Encoding(false));
+                    File.WriteAllText(dstLong, rewritten + "\n", new UTF8Encoding(false));
                 }
                 catch (Exception)
                 {
-                    if (!File.Exists(target)) File.Copy(LongPath(source), LongPath(target), false);
+                    if (!File.Exists(dstLong)) File.Copy(srcLong, dstLong, false);
                 }
             }
         }
@@ -858,11 +1090,19 @@ namespace VwaOnlineInstaller
                 var plan = new List<TransferItem>();
                 long totalTransferBytes = 0;
 
-                if (opts.IncludeJobs) CollectTree(oldRoot, newRoot, MigrationRules.Jobs, "jobs", plan);
+                if (opts.IncludeJobs)
+                {
+                    CollectTree(oldRoot, newRoot, MigrationRules.Jobs, "jobs", plan);
+                    CollectTree(oldRoot, newRoot, MigrationRules.TuningSessions, "jobs", plan);
+                }
                 if (opts.IncludePresets) CollectTree(oldRoot, newRoot, MigrationRules.Presets, "presets", plan);
                 if (opts.IncludeAccounts) CollectTree(oldRoot, newRoot, MigrationRules.Accounts, "accounts", plan);
                 if (opts.IncludePublish) CollectTree(oldRoot, newRoot, MigrationRules.Publish, "publish", plan);
-                if (opts.IncludeOptional) CollectTree(oldRoot, newRoot, MigrationRules.Optional, "optional", plan);
+                if (opts.IncludeOptional)
+                {
+                    CollectTree(oldRoot, newRoot, MigrationRules.Optional, "optional", plan);
+                    CollectTree(oldRoot, newRoot, MigrationRules.Runtimes, "optional", plan);
+                }
                 if (opts.IncludeBaseModels)
                 {
                     foreach (string relDir in BaseModelDirectories)
@@ -874,7 +1114,7 @@ namespace VwaOnlineInstaller
                     {
                         string sf = Path.Combine(oldRoot, rel);
                         string df = Path.Combine(newRoot, rel);
-                        if (File.Exists(sf) && !File.Exists(df))
+                        if (File.Exists(LongPath(sf)) && !File.Exists(LongPath(df)))
                         {
                             plan.Add(new TransferItem
                             {
@@ -882,7 +1122,23 @@ namespace VwaOnlineInstaller
                                 SourcePath = sf,
                                 TargetPath = df,
                                 DisplayName = Path.GetFileName(sf),
-                                Bytes = new FileInfo(sf).Length
+                                Bytes = new FileInfo(LongPath(sf)).Length
+                            });
+                        }
+                    }
+                    foreach (string rel in QwenRuntimeFiles)
+                    {
+                        string sf = Path.Combine(oldRoot, rel);
+                        string df = Path.Combine(newRoot, rel);
+                        if (File.Exists(LongPath(sf)) && !File.Exists(LongPath(df)))
+                        {
+                            plan.Add(new TransferItem
+                            {
+                                Category = "qwen",
+                                SourcePath = sf,
+                                TargetPath = df,
+                                DisplayName = Path.GetFileName(sf),
+                                Bytes = new FileInfo(LongPath(sf)).Length
                             });
                         }
                     }
@@ -1120,42 +1376,86 @@ namespace VwaOnlineInstaller
         private static bool MergeConfigJson(string oldRoot, string dstWriteRoot, string rewriteTargetRoot, bool createBackup)
         {
             string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
-            if (!File.Exists(oldCfgPath)) return false;
+            string oldCfgLong = LongPath(oldCfgPath);
+            if (!File.Exists(oldCfgLong)) return false;
 
             string newCfgPath = Path.Combine(dstWriteRoot, MigrationRules.ConfigFile);
+            string newCfgLong = LongPath(newCfgPath);
             string newExPath = Path.Combine(dstWriteRoot, MigrationRules.ConfigExampleFile);
+            string newExLong = LongPath(newExPath);
             var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
 
             Dictionary<string, object> oldCfg = null;
             try
             {
-                oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+                oldCfg = ser.DeserializeObject(File.ReadAllText(oldCfgLong, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
             }
-            catch (Exception) { return false; }
+            catch (Exception)
+            {
+                try
+                {
+                    string corruptBak = LongPath(Path.Combine(dstWriteRoot, "config.json.corrupt.bak"));
+                    if (!File.Exists(corruptBak)) File.Copy(oldCfgLong, corruptBak, false);
+                }
+                catch (Exception) { }
+                return false;
+            }
             if (oldCfg == null) return false;
 
-            string baseSrc = File.Exists(newExPath) ? newExPath : (File.Exists(newCfgPath) ? newCfgPath : null);
+            string baseSrc = File.Exists(newExLong) ? newExLong : (File.Exists(newCfgLong) ? newCfgLong : null);
             var merged = baseSrc != null
                 ? (ser.DeserializeObject(File.ReadAllText(baseSrc, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object> ?? new Dictionary<string, object>())
                 : new Dictionary<string, object>();
 
-            foreach (var kv in oldCfg)
+            bool oldPreV4 = IsPreV4Config(oldCfg);
+            if (oldPreV4)
             {
-                if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
-                    merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, rewriteTargetRoot);
+                // Preserve pre-v4 schema_version and omit v4 default sections so vwa_config.py +
+                // legacy_reader.py migrate flat v3 keys + cache/workspace.json (output_directory)
+                // and cache/appearance.json cleanly on first v4 launch.
+                merged.Remove("schema_version");
+                foreach (string section in V4ConfigSections) merged.Remove(section);
+                foreach (var kv in oldCfg)
+                {
+                    if (!MigrationRules.ProtectedConfigKeys.Contains(kv.Key))
+                        merged[kv.Key] = MigrationRules.RewritePaths(kv.Value, oldRoot, rewriteTargetRoot);
+                }
+            }
+            else
+            {
+                foreach (var kv in oldCfg)
+                {
+                    if (MigrationRules.ProtectedConfigKeys.Contains(kv.Key)) continue;
+                    object rewritten = MigrationRules.RewritePaths(kv.Value, oldRoot, rewriteTargetRoot);
+                    var oldSection = rewritten as Dictionary<string, object>;
+                    object existingBase;
+                    var baseSection = (oldSection != null && merged.TryGetValue(kv.Key, out existingBase))
+                        ? existingBase as Dictionary<string, object>
+                        : null;
+                    if (oldSection != null && baseSection != null)
+                    {
+                        var combined = new Dictionary<string, object>(baseSection);
+                        foreach (var sub in oldSection) combined[sub.Key] = sub.Value;
+                        merged[kv.Key] = combined;
+                    }
+                    else
+                    {
+                        merged[kv.Key] = rewritten;
+                    }
+                }
             }
 
-            if (createBackup && File.Exists(newCfgPath))
+            if (createBackup && File.Exists(newCfgLong))
             {
-                string bak = Path.Combine(dstWriteRoot, "config.json.before-migrate.bak");
+                string bak = LongPath(Path.Combine(dstWriteRoot, "config.json.before-migrate.bak"));
                 if (!File.Exists(bak))
-                    try { File.Copy(newCfgPath, bak, false); } catch (Exception) { }
+                    try { File.Copy(newCfgLong, bak, false); } catch (Exception) { }
             }
 
-            string tmp = newCfgPath + ".migrate.tmp";
-            File.WriteAllText(tmp, FormatJsonPretty(ser.Serialize(merged)) + "\n", new UTF8Encoding(false));
-            if (File.Exists(newCfgPath)) File.Delete(newCfgPath);
-            File.Move(tmp, newCfgPath);
+            string tmpLong = LongPath(newCfgPath + ".migrate.tmp");
+            File.WriteAllText(tmpLong, FormatJsonPretty(ser.Serialize(merged)) + "\n", new UTF8Encoding(false));
+            if (File.Exists(newCfgLong)) File.Delete(newCfgLong);
+            File.Move(tmpLong, newCfgLong);
             return true;
         }
 
@@ -1191,9 +1491,9 @@ namespace VwaOnlineInstaller
                 }
             };
             string receiptPath = Path.Combine(newRoot, "cache\\updates\\migration-receipt.json");
-            Directory.CreateDirectory(Path.GetDirectoryName(receiptPath));
+            Directory.CreateDirectory(LongPath(Path.GetDirectoryName(receiptPath)));
             var ser = new JavaScriptSerializer();
-            File.WriteAllText(receiptPath, FormatJsonPretty(ser.Serialize(receipt)) + "\n", new UTF8Encoding(false));
+            File.WriteAllText(LongPath(receiptPath), FormatJsonPretty(ser.Serialize(receipt)) + "\n", new UTF8Encoding(false));
             return receiptPath;
         }
 

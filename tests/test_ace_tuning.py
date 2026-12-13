@@ -147,6 +147,20 @@ def uf_value(curve, tick):
 
 
 class AceFormats(unittest.TestCase):
+    def test_acep2_read_only_anchor_preview_uses_note_pitch(self):
+        source = self.root / 'anchors.acep'
+        source.write_bytes(wrap_ace(ace_score(), binary=True))
+        project = ProjectNotes.load(source)
+        note = next(n for n in project.notes.values() if n['lyric'] == '留')
+        layer = project.pitch_layer
+        self.assertNotIn(note['id'], layer.notes)
+        plot = layer.plot([note], note['start'], note['end'], layer.preview.original)
+        for name in ('original', 'style'):
+            line, = plot[name]
+            self.assertTrue(line['anchors'])
+            self.assertEqual([p[1] for p in line['points']], [0., 100.])
+            self.assertAlmostEqual(line['points'][0][0], note['start'])
+
     def test_ufdata_two_boundary_directions_preserve_curve(self):
         from vwa.formats import acep_adapter
         data = uf_score()

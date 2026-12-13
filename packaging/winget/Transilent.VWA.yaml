@@ -23,7 +23,7 @@ Installers:
   - Architecture: x64
     InstallerType: exe
     Scope: user
-    InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.0.0/VWA-win-Setup.exe
+    InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.0.0/VWA-Setup-4.0.0-x64.exe
     InstallerSha256: REPLACE_WITH_SHA256_FROM_SHA256SUMS_TXT
 ManifestType: singleton
 ManifestVersion: 1.6.0

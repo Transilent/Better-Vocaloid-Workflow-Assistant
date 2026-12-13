@@ -118,6 +118,11 @@ namespace VwaOnlineInstaller
                     cfg = ser.DeserializeObject(File.ReadAllText(exPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
                 if (cfg == null) cfg = new Dictionary<string, object>();
 
+                // Never stamp schema_version=4 onto a pre-v4 legacy config (e.g. v3.0.0 schema_version=2),
+                // otherwise vwa_config.py skips legacy_reader and drops v3 flat keys & workspace output_directory.
+                if (File.Exists(cfgPath) && MigrationEngine.IsPreV4Config(cfg))
+                    return;
+
                 cfg["schema_version"] = 4;
                 var network = ConfigSection(cfg, "network_storage");
                 var general = ConfigSection(cfg, "general");

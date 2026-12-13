@@ -704,7 +704,28 @@ def clock_text(seconds):
     return f'{hours:d}:{minutes:02d}:{seconds:02d}' if hours else f'{minutes:02d}:{seconds:02d}'
 
 
-_USER_PATH_RE = re.compile(r'(?i)[A-Z]:\\Users\\[^\\/\r\n]+')
+_USER_PATH_RE = re.compile(r'(?i)[A-Z]:[\\/]Users[\\/][^\\/\r\n"\'<>]+')
+_URL_USERINFO_RE = re.compile(r'(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/@"\'<>]+@')
+_AUTH_HEADER_RE = re.compile(r'(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{4,}')
+_SECRET_TOKEN_RE = re.compile(r'(?i)\b(?:gh[pousr]_|github_pat_|hf_|sk[-_]|AKIA|ASIA)[a-z0-9_-]{8,}')
+_JWT_RE = re.compile(r'\beyJ[a-zA-Z0-9_-]{4,}\.[a-zA-Z0-9_-]{4,}\.[a-zA-Z0-9_-]{4,}')
+_KV_SECRET_RE = re.compile(
+    r'(?i)(\b(?:authorization|password|passwd|cookie|set-cookie|token|secret|'
+    r'api[ _-]?key|credential|sessionid|sessdata|bili_jct)\s*["\']?\s*[:=]\s*["\']?)([^\s"\';,&\r\n]+)'
+)
+_PRIVATE_KEY_RE = re.compile(r'-----BEGIN [^-]+KEY-----[\s\S]*?-----END [^-]+KEY-----')
+_FILE_URL_USER_RE = re.compile(r'(?i)file:///+[A-Z]:/Users/[^/\r\n"\'<>]+')
+_DRIVE_PATH_RE = re.compile(r'(?i)(?<!<)\b([A-Z]:[\\/])([^\r\n"\'<>]+)')
+_SAFE_DRIVE_PREFIXES = ('windows', 'program files', 'program files (x86)', 'programdata', 'system32')
+
+
+def _redact_drive_path(match: re.Match) -> str:
+    drive = match.group(1)
+    rest = match.group(2)
+    head = rest.replace('\\', '/').split('/', 1)[0].strip().lower()
+    if head in _SAFE_DRIVE_PREFIXES:
+        return match.group(0)
+    return f'{drive}<REDACTED_PATH>'
 
 
 def _win_short_path(path_str: str) -> str:
@@ -746,7 +767,15 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     flags = re.IGNORECASE if sys.platform == 'win32' else 0
     for prefix in sorted(set(candidates), key=len, reverse=True):
         out = re.sub(re.escape(prefix), '<VWA_ROOT>', out, flags=flags)
-    out = _USER_PATH_RE.sub(r'<USER_HOME>', out)
+    out = _FILE_URL_USER_RE.sub('file:///<USER_HOME>', out)
+    out = _USER_PATH_RE.sub('<USER_HOME>', out)
+    out = _PRIVATE_KEY_RE.sub('<REDACTED_KEY>', out)
+    out = _URL_USERINFO_RE.sub(r'\1<REDACTED>@', out)
+    out = _KV_SECRET_RE.sub(r'\1<REDACTED>', out)
+    out = _AUTH_HEADER_RE.sub(r'\1 <REDACTED>', out)
+    out = _SECRET_TOKEN_RE.sub('<REDACTED_TOKEN>', out)
+    out = _JWT_RE.sub('<REDACTED_JWT>', out)
+    out = _DRIVE_PATH_RE.sub(_redact_drive_path, out)
     return out
 
 

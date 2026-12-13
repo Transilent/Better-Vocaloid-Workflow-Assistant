@@ -147,6 +147,12 @@ def check_version_sync(root: Path = ROOT) -> dict:
         if f"<Version>{ver}</Version>" not in proj_text:
             errors.append(f"VwaLauncher.csproj <Version> != {ver!r}")
 
+    props_path = root / "packaging" / "Directory.Build.props"
+    if props_path.is_file():
+        props_text = props_path.read_text(encoding="utf-8")
+        if f">{ver}</VwaVersion>" not in props_text:
+            errors.append(f"packaging/Directory.Build.props <VwaVersion> != {ver!r}")
+
     return {"ok": not errors, "version": ver, "channel": ch, "errors": errors}
 
 

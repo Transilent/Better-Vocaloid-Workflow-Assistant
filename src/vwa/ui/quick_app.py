@@ -13,14 +13,15 @@ from vwa.ui.quick_runtime import acquire_application_lock, configure_quick_runti
 
 
 from vwa import APP_ROOT as ROOT, DATA_ROOT
-from vwa.app.vwa_paths import effective_data_root
+from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 
 _LAST_CLOSE_HAD_STRAGGLERS = False
 _STARTUP_APPEARANCE = None
 
 def _ipc_server_name(root=None) -> str:
     target = effective_data_root(ROOT) if root is None else Path(root)
-    digest = hashlib.sha256(os.path.normcase(str(target.resolve())).encode('utf-8')).hexdigest()[:16]
+    normalized = strip_extended_prefix(target.resolve())
+    digest = hashlib.sha256(os.path.normcase(normalized).encode('utf-8')).hexdigest()[:16]
     return f'vwa-instance-{digest}'
 
 
@@ -98,6 +99,7 @@ def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_
         return True, False
     if appearance.get('render_backend') in ('d3d11', 'opengl'):
         os.environ['QSG_RHI_BACKEND'] = appearance['render_backend']
+        _clear_graphics_probe(root)
     if check_mode or os.environ.get('VWA_TESTING') == '1':
         os.environ.pop('VWA_RENDER_FALLBACK', None)
         return False, False
@@ -107,7 +109,8 @@ def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_
         if probe.is_file():
             prev = json.loads(probe.read_text(encoding='utf-8-sig'))
             age = time.time() - float(prev.get('ts', 0))
-            if prev.get('state') == 'starting' and 0 <= age <= 3600:
+            state = prev.get('state')
+            if (state == 'starting' and 0 <= age <= 3600) or state == 'fallback_confirmed':
                 auto_fallback = True
     except (OSError, ValueError, TypeError):
         pass
@@ -125,6 +128,22 @@ def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_
     else:
         os.environ.pop('VWA_RENDER_FALLBACK', None)
     return auto_fallback, auto_fallback
+
+
+def _mark_graphics_probe_ok(root=None, *, auto_fallback: bool = False):
+    if auto_fallback:
+        probe = _startup_probe_path(root)
+        try:
+            probe.parent.mkdir(parents=True, exist_ok=True)
+            probe.write_text(json.dumps({
+                'state': 'fallback_confirmed',
+                'pid': os.getpid(),
+                'ts': time.time(),
+            }), encoding='utf-8')
+        except OSError:
+            pass
+        return
+    _clear_graphics_probe(root)
 
 
 def _clear_graphics_probe(root=None):
@@ -204,12 +223,17 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     for name in ('app.ico', 'app.png', 'moonlight-background.png'):
         if not (assets / name).is_file():
             raise FileNotFoundError(f'Missing Quick asset: {assets / name}')
-    app.setWindowIcon(QIcon(str(assets / 'app.ico')))
+    # Legacy in-place upgrades start Python via an extended Windows path.
+    # Qt resolves relative JS imports against the URL, where "?" becomes %3F.
+    # Keep native paths for Python I/O and convert only Qt resource paths.
+    qt_assets = strip_extended_prefix(assets)
+    qt_ui = strip_extended_prefix(root / 'src/quick_ui')
+    app.setWindowIcon(QIcon(strip_extended_prefix(assets / 'app.ico')))
     register_tuning_painters()
     register_audio_graphs()
     engine = QQmlApplicationEngine()
     engine.addImageProvider('vwa-icon', VwaIconProvider(root))
-    engine.addImportPath(str(root / 'src/quick_ui'))
+    engine.addImportPath(qt_ui)
     controller = QuickBridge(appearance)
     try:
         ui_state = None
@@ -235,22 +259,40 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
             restored_geo = clamp_window_geometry(ui_state.get('window'), screens)
             if restored_geo is not None:
                 initial = (restored_geo['width'], restored_geo['height'])
+        hardware_effects = (
+            os.environ.get('VWA_RENDER_FALLBACK') != '1'
+            and os.environ.get('QSG_RHI_BACKEND', '').lower() != 'software'
+            and os.environ.get('QT_QUICK_BACKEND', '').lower() != 'software'
+            and str((appearance or {}).get('render_backend') or '').lower() != 'software'
+        )
         engine.setInitialProperties({
             'controller': controller,
-            'assets': QUrl.fromLocalFile(str(assets) + '/'),
+            'assets': QUrl.fromLocalFile(qt_assets + '/'),
             'initialWidth': initial[0],
             'initialHeight': initial[1],
             'initialScale': (scale or 0) / 100,
             'initialReducedMotion': _system_reduce_motion(),
             'systemDark': app.styleHints().colorScheme() == Qt.ColorScheme.Dark,
-            'hardwareEffects': os.environ.get('VWA_RENDER_FALLBACK') != '1'
-                and os.environ.get('QSG_RHI_BACKEND', '').lower() != 'software',
+            'hardwareEffects': hardware_effects,
             'showWindow': show,
         })
-        engine.load(QUrl.fromLocalFile(str(root / 'src/quick_ui/Main.qml')))
+        engine.load(QUrl.fromLocalFile(qt_ui + '/Main.qml'))
         if not engine.rootObjects():
             raise RuntimeError('Quick workspace could not load quick_ui/Main.qml.')
         window = engine.rootObjects()[0]
+        if hardware_effects and hasattr(window, 'sceneGraphInitialized'):
+            def _sync_rhi_hardware_effects():
+                try:
+                    from PySide6.QtQuick import QSGRendererInterface
+                    iface = window.rendererInterface()
+                    if iface is not None and iface.graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
+                        window.setProperty('hardwareEffects', False)
+                except (ImportError, RuntimeError, AttributeError):
+                    pass
+            try:
+                window.sceneGraphInitialized.connect(_sync_rhi_hardware_effects, Qt.ConnectionType.QueuedConnection)
+            except (RuntimeError, TypeError):
+                pass
         if restored_geo is not None:
             try:
                 window.setPosition(restored_geo['x'], restored_geo['y'])
@@ -280,6 +322,7 @@ def main(argv=None):
     check_mode = options.check or options.smoke_test
     guard, exit_code = None, None
     owns_probe = False
+    auto_fallback = False
     global _LAST_CLOSE_HAD_STRAGGLERS, _STARTUP_APPEARANCE
     _LAST_CLOSE_HAD_STRAGGLERS = False
     _STARTUP_APPEARANCE = None
@@ -287,7 +330,19 @@ def main(argv=None):
         data_root = effective_data_root(ROOT)
         runtime = configure_quick_runtime(ROOT, options.quick_runtime, software=options.software)
         if not options.check:
-            guard = acquire_application_lock(data_root)
+            def _probe_live_instance():
+                try:
+                    from PySide6.QtCore import QCoreApplication
+                    if QCoreApplication.instance() is None:
+                        QCoreApplication([sys.argv[0]])
+                    return _notify_running_instance(data_root)
+                except Exception:
+                    return False
+
+            try:
+                guard = acquire_application_lock(data_root, is_live_peer=_probe_live_instance)
+            except TypeError:
+                guard = acquire_application_lock(data_root)
             if guard is None:
                 from PySide6.QtCore import QCoreApplication
 
@@ -296,6 +351,16 @@ def main(argv=None):
                     ipc_app = QCoreApplication([sys.argv[0]])
                 activated = _notify_running_instance(data_root)
                 print('助手已在运行，已唤醒已有窗口。' if activated else '助手已在运行，请使用已打开的窗口。', flush=True)
+                if not activated and options.desktop and os.name == 'nt' and os.environ.get('VWA_TESTING') != '1':
+                    try:
+                        ctypes.windll.user32.MessageBoxW(
+                            0,
+                            'VWA 已在运行，但无法自动唤醒已有窗口。\n请先检查任务栏或任务管理器中的 VWA 进程后重试。',
+                            'VWA',
+                            0x00000040,
+                        )
+                    except Exception:
+                        pass
                 return 2
         owns_probe = not check_mode and os.environ.get('VWA_TESTING') != '1'
         from vwa.app.vwa_config import load_appearance
@@ -317,7 +382,7 @@ def main(argv=None):
             terminate_all_managed_jobs()
             data_root = effective_data_root(ROOT)
             if owns_probe and exit_code == 0:
-                _clear_graphics_probe(data_root)
+                _mark_graphics_probe_ok(data_root, auto_fallback=auto_fallback)
             if guard is not None:
                 guard.unlock()
         finally:
@@ -388,7 +453,7 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                 first_frame = True
                 window.frameSwapped.disconnect(started)
                 if owns_probe:
-                    _clear_graphics_probe(data_root)
+                    _mark_graphics_probe_ok(data_root, auto_fallback=auto_fallback)
                 QTimer.singleShot(0, controller.apply_restored_song)
 
             from PySide6.QtCore import Qt

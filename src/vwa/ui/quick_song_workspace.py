@@ -88,7 +88,7 @@ def _song_files(job, project):
         except (OSError, TypeError, ValueError):
             return
         seen.add(path)
-        url = QUrl.fromLocalFile(str(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
+        url = QUrl.fromLocalFile(strip_extended_prefix(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
         from vwa.state.task_store import format_size
         suffix = path.suffix.casefold()
         glyph = ('waveform' if suffix in ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.aac')
@@ -484,7 +484,7 @@ class QuickSongWorkspace(QObject):
         if row is None or not Path(raw_path).is_file():
             return
         bridge = self.bridge
-        path = str(Path(raw_path).resolve())
+        path = strip_extended_prefix(Path(raw_path).resolve())
         url = QUrl.fromLocalFile(path)
         suffix = Path(path).suffix.casefold()
         if route == 'tuning':

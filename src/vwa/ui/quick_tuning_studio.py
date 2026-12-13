@@ -68,7 +68,7 @@ class QuickTuningStudioMixin:
     @Slot()
     def useStudioPreparedLead(self):
         if row := self._prepared_lead():
-            self.setStudioReference(QUrl.fromLocalFile(row['path']))
+            self.setStudioReference(QUrl.fromLocalFile(strip_extended_prefix(row['path'])))
 
     @Slot('QVariantList', result=bool)
     def canDropStudioReference(self, urls):
@@ -407,7 +407,7 @@ class QuickTuningStudioMixin:
         if not self.project:
             return QUrl()
         source = Path(self._display_source)
-        return QUrl.fromLocalFile(str(source.with_stem(source.stem + '_已调音')))
+        return QUrl.fromLocalFile(strip_extended_prefix(source.with_stem(source.stem + '_已调音')))
 
     def _studio_options(self, *, preview=False):
         has_edits = self.project.note_edits if preview else self.project.has_score_changes

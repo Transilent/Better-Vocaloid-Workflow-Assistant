@@ -445,6 +445,52 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(marker.read_text(encoding='utf-8'), 'primary')
             self.assertEqual(calls, ['journal'])
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows extended-length paths')
+    def test_legacy_migrator_extended_root_loads_qml_and_assets(self):
+        # beta.4 launches the staging directory using its native filesystem path.
+        root = Path(vwa_paths.native_path(APP_ROOT))
+        engine, window, bridge, modes = quick_app.create_workspace(self.app, root=root, show=False)
+        try:
+            assets = window.property('assets')
+            self.assertTrue(assets.isLocalFile())
+            self.assertEqual(Path(assets.toLocalFile()), Path(vwa_paths.strip_extended_prefix(root)) / 'assets')
+            self.assertNotIn('%3F', assets.toString())
+        finally:
+            if modes is not None:
+                modes.close()
+            bridge.close()
+            window.close()
+            engine.deleteLater()
+            self.app.processEvents()
+
+    def test_software_backend_disables_hardware_effects(self):
+        from vwa.app.vwa_config import load_appearance
+        appearance = {**load_appearance(), 'render_backend': 'software'}
+        engine, window, bridge, modes = quick_app.create_workspace(
+            self.app, show=False, appearance=appearance,
+        )
+        try:
+            self.assertFalse(bool(window.property('hardwareEffects')))
+        finally:
+            if modes is not None:
+                modes.close()
+            bridge.close()
+            window.close()
+            engine.deleteLater()
+            self.app.processEvents()
+
+    def test_zero_byte_lock_file_recovers_on_startup(self):
+        from vwa.ui.quick_runtime import acquire_application_lock
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            lock_path = root / 'cache/VWA.lock'
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_bytes(b'')
+            guard = acquire_application_lock(root, is_live_peer=lambda: False)
+            self.assertIsNotNone(guard)
+            guard.unlock()
+
     @unittest.skipUnless(os.name == 'nt', 'Windows legacy root presentation')
     def test_shell_mount_is_lazy_and_settings_warns_about_unsafe_root(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, patch.object(common, 'ROOT', Path(tmp)):

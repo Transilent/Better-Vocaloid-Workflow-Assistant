@@ -1338,7 +1338,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             directory = output_directory()
         except (OSError, ValueError):
             directory = effective_jobs_root(ROOT)
-        return QUrl.fromLocalFile(str(directory))
+        return QUrl.fromLocalFile(strip_extended_prefix(directory))
 
 
     @Property('QVariantMap', notify=componentTaskPlanChanged)

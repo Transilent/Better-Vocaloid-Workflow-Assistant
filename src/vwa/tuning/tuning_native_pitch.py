@@ -472,7 +472,8 @@ class NativePitch:
                     key = note['pitch']
                     if not _number(key):
                         continue
-                    if curve.mode == 'absolute_anchors':
+                    # Only SVP group references transpose the note relative to its anchors.
+                    if self.native.format == 'svp' and curve.mode == 'absolute_anchors':
                         key -= part.placement.ref.get('pitchOffset', 0)
                     xs, ys = _viewport(curve, first, last, key)
                     points = [[self.clock.to_seconds(offset + step * float(x)), float(y)] if math.isfinite(y) else None

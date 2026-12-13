@@ -325,10 +325,11 @@ def stamp_mirrors(folder, version, mirror_bases, *, output='release-assets.json'
     if catalog.get('version') != version:
         raise ValueError('Existing release catalog version does not match --version')
     verify_catalog_assets(catalog, folder, target_manifest=target_manifest)
-    downloads = catalog.setdefault('portable_downloads', {})
-    for variant, metadata in catalog.get('portable_variants', {}).items():
-        record = metadata.get('portable_downloads', {}).get(variant, metadata)
-        downloads.setdefault(variant, record)
+    if catalog.get('portable_variants'):
+        downloads = catalog.setdefault('portable_downloads', {})
+        for variant, metadata in catalog.get('portable_variants', {}).items():
+            record = metadata.get('portable_downloads', {}).get(variant, metadata)
+            downloads.setdefault(variant, record)
     docs = {catalog_path: catalog}
     for variant in sorted(PORTABLE_VARIANTS):
         path = validate_destination(folder, f'portable-metadata-{variant}.json')
@@ -398,13 +399,18 @@ def stamp_mirrors(folder, version, mirror_bases, *, output='release-assets.json'
 
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
           notes='', output='release-assets.json', target_manifest=None, mirror_bases=None,
-          channel=None, channels_manifest=None, min_inplace_version='4.0.0'):
+          channel=None, channels_manifest=None, min_inplace_version='4.0.0',
+          full_package_required=False, full_package_notice=''):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
     resolved_channel = _infer_channel(version, channel)
     result = {'version': version, 'channel': resolved_channel, 'release_notes': notes, **desktop_identity(metadata),
               'min_inplace_version': str(min_inplace_version or '4.0.0'),
               'target_runtime_sha256': digest(Path(target_manifest or ROOT / 'dependencies/manifest.json'))}
+    if full_package_required:
+        result['full_package_required'] = True
+    if full_package_notice:
+        result['full_package_notice'] = str(full_package_notice).strip()
     if mirror_bases is not None:
         result['mirror_bases'] = mirror_records(mirror_bases, base=True)
     if program_update is not None:
@@ -435,6 +441,10 @@ def main(argv=None):
     cli.add_argument('--program', type=Path, help='Program update asset record in JSON')
     cli.add_argument('--runtime-patch', type=Path, action='append', default=[])
     cli.add_argument('--portable', nargs=2, metavar=('VARIANT', 'METADATA'), action='append', default=[])
+    cli.add_argument('--omit-portable-variants', action='store_true',
+                     help='Omit portable_variants from release-assets.json to safely neutralize legacy beta.3/beta.4 broken migrators while VWA-Setup uses standalone portable-metadata-*.json')
+    cli.add_argument('--full-package-required', action='store_true')
+    cli.add_argument('--full-package-notice', default='')
     cli.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     cli.add_argument('--stamp-mirrors', action='store_true', help='Stamp existing release metadata using --mirror-bases')
     cli.add_argument('--target-manifest', type=Path)
@@ -452,15 +462,17 @@ def main(argv=None):
                                target_manifest=args.target_manifest)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return
-    variants = dict((name, load(path)) for name, path in args.portable)
-    if len(variants) != len(args.portable):
+    variants = {} if args.omit_portable_variants else dict((name, load(path)) for name, path in args.portable)
+    if not args.omit_portable_variants and len(variants) != len(args.portable):
         cli.error('Each portable variant may be specified once.')
     result = build(args.folder, args.version, program_update=load(args.program) if args.program else None,
                    runtime_patches=[load(path) for path in args.runtime_patch],
-                   portable_variants=variants, target_manifest=args.target_manifest, output=args.output,
+                   portable_variants=variants or None, target_manifest=args.target_manifest, output=args.output,
                    mirror_bases=load(args.mirror_bases) if args.mirror_bases else None,
                    channel=args.channel, channels_manifest=args.channels_manifest,
-                   notes=args.notes, min_inplace_version=args.min_inplace_version)
+                   notes=args.notes, min_inplace_version=args.min_inplace_version,
+                   full_package_required=args.full_package_required,
+                   full_package_notice=args.full_package_notice)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

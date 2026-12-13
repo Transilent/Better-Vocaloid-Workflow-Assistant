@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import shutil
+import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -159,7 +160,73 @@ def _validated(feature, root=None):
         total += size
     if spec.get('bytes') != total:
         raise ValueError('组件总大小与文件清单不一致。')
-    return spec, items
+    runtime_items = []
+    runtime_total = 0
+    for raw in (spec.get('runtime_files') or ()):
+        if not isinstance(raw, dict):
+            raise ValueError('组件清单中的运行库记录无效。')
+        item = dict(raw)
+        relative = str(item.get('file', ''))
+        target = _safe_target(comp_root, item)
+        bundled_target = _safe_target(manifest_root, item) if comp_root != manifest_root else None
+        name = Path(relative).name
+        size = item.get('bytes')
+        digest = item.get('sha256')
+        if relative in seen or not name or name in ('.', '..'):
+            raise ValueError('组件清单包含重复或无效的运行库文件名。')
+        if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+            raise ValueError('组件清单中的运行库文件大小无效。')
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError('组件清单中的运行库 SHA-256 无效。')
+        pinned = catalog.get(relative, {})
+        if (item.get('bytes'), item.get('sha256')) != (pinned.get('bytes'), pinned.get('sha256')):
+            raise ValueError('组件清单与原始运行库校验信息不一致，已停止安装。')
+        item['file'] = relative
+        item['name'] = name
+        item['target'] = target
+        item['bundled_target'] = bundled_target
+        item['kind'] = 'runtime'
+        runtime_items.append(item)
+        seen.add(relative)
+        runtime_total += size
+    if runtime_items and spec.get('runtime_bytes') not in (None, runtime_total):
+        raise ValueError('组件运行库总大小与文件清单不一致。')
+    return spec, items, runtime_items
+
+
+def _runtime_inventory_sha(runtime_items):
+    payload = [
+        {'file': item['file'], 'bytes': item['bytes'], 'sha256': item['sha256']}
+        for item in sorted(runtime_items, key=lambda row: row['file'])
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    ).hexdigest()
+
+
+def _runtime_archive_asset(feature, manifest_root, runtime_items):
+    if not runtime_items:
+        return None
+    try:
+        data = json.loads((manifest_root / 'components/runtime-features.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return None
+    packs = data.get('core_repair_packs') if isinstance(data, dict) else None
+    pack_key = 'qwen_runtime' if feature == 'chinese' else f'{feature}_runtime'
+    row = packs.get(pack_key) if isinstance(packs, dict) else None
+    if not isinstance(row, dict):
+        spec = (data.get('features') or {}).get(feature) if isinstance(data, dict) else None
+        row = spec.get('runtime_archive') if isinstance(spec, dict) else None
+    if not isinstance(row, dict):
+        return None
+    asset = row.get('asset') if isinstance(row.get('asset'), dict) else row
+    if not isinstance(asset, dict):
+        return None
+    if row.get('inventory_sha256') and row.get('inventory_sha256') != _runtime_inventory_sha(runtime_items):
+        return None
+    if not asset.get('url') or not _SHA256.fullmatch(str(asset.get('sha256', ''))):
+        return None
+    return dict(asset)
 
 
 def _read_segment_bytes(folder, item):
@@ -222,7 +289,7 @@ def status(feature, verify=False, check=None, root=None):
     """Return a fast size-based state; verify=True performs a cancellable SHA pass."""
     manifest_root, data_root, comp_root = _roots(root)
     try:
-        spec, items = _validated(feature, root)
+        spec, items, runtime_items = _validated(feature, root)
     except InterruptedError:
         raise
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -231,16 +298,18 @@ def status(feature, verify=False, check=None, root=None):
                 'invalid_files': [], 'complete_files': 0, 'installed_files': 0,
                 'present_files': 0, 'installed': False,
                 'complete_bytes': 0, 'partial_bytes': 0, 'resumable_bytes': 0,
-                'downloaded_bytes': 0}
+                'downloaded_bytes': 0, 'runtime_missing': [], 'runtime_ready': False}
     folder = data_root / 'cache/feature-downloads' / feature
     state = _load_state(data_root, feature, spec)
     failed = set(state.get('failed_files', ()))
-    missing, invalid = [], []
+    all_items = [*items, *runtime_items]
+    total_bytes = spec['bytes'] + sum(item['bytes'] for item in runtime_items)
+    missing, invalid, runtime_missing = [], [], []
     complete = 0
     present = 0
     complete_bytes = 0
     cache_bytes = 0
-    for item in items:
+    for item in all_items:
         _raise_if_cancelled(check)
         target = item['target']
         bundled = item.get('bundled_target')
@@ -260,14 +329,17 @@ def status(feature, verify=False, check=None, root=None):
             complete_bytes += item['bytes']
         else:
             missing.append(item['file'])
+            if item.get('kind') == 'runtime':
+                runtime_missing.append(item['file'])
             if target.exists() or item['file'] in failed:
                 invalid.append(item['file'])
-            try:
-                cache_bytes += resumable_cache_bytes(folder, item)
-            except OSError:
-                pass
-    downloaded = min(spec['bytes'], complete_bytes + cache_bytes)
-    ready = complete == len(items)
+            if item.get('kind') != 'runtime':
+                try:
+                    cache_bytes += resumable_cache_bytes(folder, item)
+                except OSError:
+                    pass
+    downloaded = min(total_bytes, complete_bytes + cache_bytes)
+    ready = complete == len(all_items)
     if ready:
         state = 'ready'
     elif invalid:
@@ -276,16 +348,17 @@ def status(feature, verify=False, check=None, root=None):
         state = 'partial'
     else:
         state = 'missing'
-    installed = present == len(items)
+    installed = present == len(all_items)
     return {'feature': feature, 'name': spec.get('name', feature), 'revision': spec.get('revision'),
             'ready': ready, 'installed': installed, 'verified': bool(verify and ready), 'state': state,
             'present_files': present,
-            'bytes': spec['bytes'], 'files': len(items), 'missing': missing,
+            'bytes': total_bytes, 'files': len(all_items), 'missing': missing,
             'missing_files': missing, 'invalid_files': invalid, 'complete_files': complete,
             'installed_files': complete, 'complete_bytes': complete_bytes,
             'partial_bytes': cache_bytes, 'resumable_bytes': cache_bytes,
             'downloaded_bytes': downloaded,
-            'progress': round(downloaded * 100 / max(spec['bytes'], 1))}
+            'runtime_missing': runtime_missing, 'runtime_ready': not runtime_missing,
+            'progress': round(downloaded * 100 / max(total_bytes, 1))}
 
 
 def verify(feature, progress=None, check=None, root=None):
@@ -311,12 +384,12 @@ def uninstall(feature, root=None):
     from vwa.app.vwa_io import checked_tree
 
     _manifest_root, data_root, comp_root = _roots(root)
-    spec, items = _validated(feature, root)
+    spec, items, runtime_items = _validated(feature, root)
     folder = data_root / 'cache/feature-downloads' / feature
     checked_tree(folder, data_root)
     folder.mkdir(parents=True, exist_ok=True)
     with job_lock(folder):
-        for item in items:
+        for item in (*items, *runtime_items):
             target = _safe_target(comp_root, item)
             target.unlink(missing_ok=True)
         if _load_state(data_root, feature, spec):
@@ -337,21 +410,23 @@ def install(feature, progress, check=None, source='auto'):
     from vwa.app.vwa_io import checked_tree
 
     manifest_root, data_root, comp_root = _roots(None)
-    spec, items = _validated(feature, None)
+    spec, items, runtime_items = _validated(feature, None)
     # Reject an unsupported source before creating the cache directory.
     source = normalize_component_source(source)
     folder = data_root / 'cache/feature-downloads' / feature
     folder.mkdir(parents=True, exist_ok=True)
     checked_tree(folder, data_root)
-    total = spec['bytes']
+    all_items = [*items, *runtime_items]
+    total = spec['bytes'] + sum(item['bytes'] for item in runtime_items)
     with job_lock(folder):
         _raise_if_cancelled(check)
         progress(0, total, '正在校验 Qwen3-ASR 模型')
         state = _load_state(data_root, feature, spec)
         failed = set(state.get('failed_files', ()))
         required = []
+        required_runtime = []
         done = 0
-        for index, item in enumerate(items, 1):
+        for index, item in enumerate(all_items, 1):
             _raise_if_cancelled(check)
             target = item['target']
             bundled = item.get('bundled_target')
@@ -361,25 +436,33 @@ def install(feature, progress, check=None, source='auto'):
             except OSError:
                 valid = False
             if valid:
-                progress(done, total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(items)}')
+                progress(done, total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(all_items)}')
                 valid = _hash_file(
                     probe_target, check,
                     lambda current, size, base=done, index=index: progress(
-                        min(total, current), total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(items)}'),
+                        min(total, current), total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(all_items)}'),
                 ) == item['sha256']
                 _raise_if_cancelled(check)
             if valid:
                 failed.discard(item['file'])
                 done += item['bytes']
-                progress(done, total, f'已校验 Qwen3-ASR 模型 · {index}/{len(items)}')
+                progress(done, total, f'已校验 Qwen3-ASR 模型 · {index}/{len(all_items)}')
             else:
                 if target.exists():
                     failed.add(item['file'])
-                required.append(item)
+                if item.get('kind') == 'runtime':
+                    required_runtime.append(item)
+                else:
+                    required.append(item)
         _save_state(data_root, feature, spec, failed)
         comp_root.mkdir(parents=True, exist_ok=True)
+        runtime_asset = _runtime_archive_asset(feature, manifest_root, runtime_items) if required_runtime else None
+        if required_runtime and runtime_asset is None:
+            raise ValueError('缺少 Qwen3-ASR 本地运行库（qwen3asr_dml/bin），当前清单未配置运行库下载包；请使用 VWA-Setup 安装 Full 版或修复运行库。')
         needed = sum(item['bytes'] - resumable_cache_bytes(folder, item) for item in required) + 64 * 1024**2
-        if required and shutil.disk_usage(comp_root).free < needed:
+        if required_runtime:
+            needed += sum(item['bytes'] for item in required_runtime) + int(runtime_asset.get('bytes') or 0)
+        if (required or required_runtime) and shutil.disk_usage(comp_root).free < needed:
             raise OSError('安装 Qwen3-ASR 模型的可用空间不足。清理缓存后可继续现有下载。')
 
         for item in required:
@@ -433,6 +516,62 @@ def install(feature, progress, check=None, source='auto'):
             done += item['bytes']
             progress(done, total, 'Qwen3-ASR 模型校验通过')
 
+        if required_runtime:
+            _raise_if_cancelled(check)
+            rt_start = done
+            rt_span = sum(item['bytes'] for item in required_runtime)
+            archive_cache = folder / 'runtime-archive' / runtime_asset['sha256']
+            checked_tree(archive_cache, data_root)
+            archive_cache.mkdir(parents=True, exist_ok=True)
+
+            def update_rt(current, size, message):
+                try:
+                    ratio = max(0.0, min(1.0, int(current) / max(int(size or runtime_asset.get('bytes') or 1), 1)))
+                except (TypeError, ValueError):
+                    ratio = 0.0
+                progress(min(total, rt_start + int(rt_span * ratio * 0.8)), total, message)
+
+            archive_item = pinned_component_item(dict(runtime_asset), root=manifest_root)
+            archive_path = Path(download(archive_item, archive_cache, update_rt, check, source=source))
+            _raise_if_cancelled(check)
+            staged_rt = []
+            with zipfile.ZipFile(archive_path) as zf:
+                names = set(zf.namelist())
+                for index, item in enumerate(required_runtime, 1):
+                    _raise_if_cancelled(check)
+                    member_name = item['file'] if item['file'] in names else ('VWA/' + item['file'])
+                    member = zf.getinfo(member_name)
+                    if member.file_size != item['bytes']:
+                        raise ValueError('下载的 Qwen3-ASR 运行库文件大小与清单不符。')
+                    stage_file = archive_cache / f'verified-rt-{index}'
+                    digest = hashlib.sha256()
+                    with zf.open(member) as inp, open(native_path(stage_file), 'wb') as out:
+                        for block in iter(lambda: inp.read(1024 * 1024), b''):
+                            _raise_if_cancelled(check)
+                            digest.update(block)
+                            out.write(block)
+                    if digest.hexdigest() != item['sha256']:
+                        stage_file.unlink(missing_ok=True)
+                        raise ValueError('下载的 Qwen3-ASR 运行库文件 SHA-256 校验失败。')
+                    staged_rt.append((item, stage_file))
+            for item, stage_file in staged_rt:
+                target = item['target']
+                target.parent.mkdir(parents=True, exist_ok=True)
+                checked_tree(target.parent, comp_root)
+                if target.exists() and _is_link(target):
+                    raise ValueError('依赖安装目标不能是链接。')
+                try:
+                    stage_file.replace(target)
+                except OSError:
+                    tmp_target = target.with_name(target.name + '.staging')
+                    shutil.copy2(stage_file, tmp_target)
+                    tmp_target.replace(target)
+                    stage_file.unlink(missing_ok=True)
+                failed.discard(item['file'])
+                done += item['bytes']
+            _save_state(data_root, feature, spec, failed)
+            progress(min(total, done), total, 'Qwen3-ASR 运行库校验通过')
+
         # Once every target is verified and atomically activated, a late stop
         # request cannot turn a complete installation into a partial result.
         final = status(feature, verify=False, root=None)
@@ -440,5 +579,5 @@ def install(feature, progress, check=None, source='auto'):
             raise OSError('Qwen3-ASR 模型安装尚未完成。可继续下载剩余文件。')
         _save_state(data_root, feature, spec, ())
         progress(total, total, 'Qwen3-ASR 模型已就绪，可离线使用')
-    return {'ready': True, 'verified': True, 'feature': feature, 'files': len(items),
-            'bytes': total, 'repaired': bool(required)}
+    return {'ready': True, 'verified': True, 'feature': feature, 'files': len(all_items),
+            'bytes': total, 'repaired': bool(required or required_runtime)}

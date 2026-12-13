@@ -100,9 +100,10 @@ def _portable_key(value):
 def _to_local_path(value) -> str:
     if isinstance(value, QUrl):
         return value.toLocalFile() if value.isLocalFile() else ''
+    from vwa.app.vwa_paths import strip_extended_prefix
     text = str(value or '').strip()
-    if text.startswith('file:///'):
-        return QUrl(text).toLocalFile()
+    if text.startswith('file://'):
+        return strip_extended_prefix(QUrl(text).toLocalFile())
     return text
 
 
@@ -348,7 +349,8 @@ class QuickUxHub(QObject):
             self._recent_prune_requested = False
             self._schedule_recent_prune()
             return
-        url = QUrl.fromLocalFile(local)
+        from vwa.ui.quick_runtime import local_file_url
+        url = local_file_url(local)
         k = str(kind or '').strip()
         if k == 'chorus':
             chorus = self._bridge._chorus
@@ -402,7 +404,8 @@ class QuickUxHub(QObject):
         chorus = self._bridge._chorus
         if not audio_paths:
             if score_path:
-                chorus.importScore(QUrl.fromLocalFile(score_path))
+                from vwa.ui.quick_runtime import local_file_url
+                chorus.importScore(local_file_url(score_path))
             return
         if score_path:
             pending = {'done': False}
@@ -416,17 +419,20 @@ class QuickUxHub(QObject):
                 except (RuntimeError, TypeError):
                     pass
                 if not getattr(chorus, '_closed', False):
-                    chorus.importScore(QUrl.fromLocalFile(score_path))
+                    from vwa.ui.quick_runtime import local_file_url
+                    chorus.importScore(local_file_url(score_path))
 
             chorus.worker.changed.connect(_after_audio)
-        chorus.importAudio('vocal', [QUrl.fromLocalFile(p) for p in audio_paths])
+        from vwa.ui.quick_runtime import local_file_url
+        chorus.importAudio('vocal', [local_file_url(p) for p in audio_paths])
 
     @Slot(str, 'QVariantList')
     def routeDroppedFiles(self, target_id, paths):
         clean = [p for p in (_to_local_path(v) for v in (paths or ())) if p and Path(p).is_file()]
         if not clean:
             return
-        first_url = QUrl.fromLocalFile(clean[0])
+        from vwa.ui.quick_runtime import local_file_url
+        first_url = local_file_url(clean[0])
         tid = str(target_id or '').strip()
         if tid == 'style_import':
             self._bridge.setTuningTab(1)
@@ -452,7 +458,7 @@ class QuickUxHub(QObject):
                 self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
                 return
             self._bridge.navigate('chorus', skip_song_apply=True)
-            chorus.importAudio('vocal', [QUrl.fromLocalFile(p) for p in clean])
+            chorus.importAudio('vocal', [local_file_url(p) for p in clean])
         elif tid == 'chorus_audio_and_score':
             chorus = self._bridge._chorus
             if getattr(getattr(chorus, 'worker', None), 'kind', ''):
@@ -474,7 +480,7 @@ class QuickUxHub(QObject):
                 clean[0],
             )
             self._bridge.navigate('chorus', skip_song_apply=True)
-            chorus.importScore(QUrl.fromLocalFile(midi_or_proj))
+            chorus.importScore(local_file_url(midi_or_proj))
         elif tid == 'tuning_project':
             self._bridge.navigate('tuning', skip_song_apply=True)
             self._bridge._tuning.chooseProject(first_url)
@@ -693,7 +699,8 @@ class QuickUxHub(QObject):
                     self._bridge.setPreparationField('backing_lyrics', str(opts.get('backing_lyrics') or ''))
                     if opts.get('language') in ('zh', 'ja', 'en', 'yue'):
                         self._bridge.setPreparationField('language', opts['language'])
-                self._bridge.chooseMusic(QUrl.fromLocalFile(music_path))
+                from vwa.ui.quick_runtime import local_file_url
+                self._bridge.chooseMusic(local_file_url(music_path))
                 if hasattr(self._bridge, 'startPreparation'):
                     self._bridge.startPreparation()
                 return True

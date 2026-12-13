@@ -79,7 +79,7 @@ class QuickStyleBoard(QObject):
                 'id': row['id'], 'title': row['title'], 'weight': row['weight'],
                 'summary': row.get('summary', ''), 'hasSignal': bool(row.get('has_signal', True)),
                 'warning': row.get('vocal_unverified', False),
-                'reference': {**source, 'audio': QUrl.fromLocalFile(source['audio']).toString()}
+                'reference': {**source, 'audio': QUrl.fromLocalFile(strip_extended_prefix(source['audio'])).toString()}
                 if (source := row['prepared'] or row['recording']) else {},
             } for row in self._board_sources],
             'hasSources': bool(self._board_sources),

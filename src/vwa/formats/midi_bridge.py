@@ -140,7 +140,10 @@ def lead_check_context(job, request):
 # Windows spawn executes this module in each ASR/slicer worker. Apply the
 # runtime paths there too, before the worker target starts loading models.
 if os.environ.get("VOCALFLOW_V2M_ROOT"):
-    configure(os.environ["VOCALFLOW_V2M_ROOT"])
+    configure(
+        os.environ["VOCALFLOW_V2M_ROOT"],
+        pitch_only=os.environ.get("VOCALFLOW_V2M_PITCH_ONLY") == "1",
+    )
 
 
 _DIRECTML_USED = False
@@ -163,7 +166,11 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     root = Path(resolve_tools(request["tools"])["vocal2midi"]).resolve()
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])
-    configure(root)
+    needs_qwen = bool(recognize_lyrics and PROFILES[language].asr_feature == QWEN_FEATURE)
+    if needs_qwen:
+        configure(root)
+    else:
+        configure(root, pitch_only=True)
     delivery_audio = job / 'audio' / (voice + '.wav')
     analysis_audio = delivery_audio
     analysis_audio_rel = f'audio/{voice}.wav'
@@ -417,7 +424,14 @@ def run_many(job, voices, *, device_override=None):
     root = Path(resolve_tools(request['tools'])['vocal2midi'])
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])
-    configure(root)
+    needs_qwen = bool(
+        request.get('recognize_lyrics', True)
+        and PROFILES[request['language']].asr_feature == QWEN_FEATURE
+    )
+    if needs_qwen:
+        configure(root)
+    else:
+        configure(root, pitch_only=True)
     session = None
     midi_device = str(device_override or request['tools'].get('midi_device', 'dml') or 'dml').strip().lower()
     os.environ['VWA_MIDI_DEVICE'] = midi_device

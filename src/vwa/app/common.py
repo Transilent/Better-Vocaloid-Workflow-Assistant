@@ -439,7 +439,15 @@ def resolve_tools(tools, *, config=None):
                 current = load_config(False)
             value = current.get(key, value)
         path = Path(value)
-        result[key] = str(path if path.is_absolute() else resolve_component_path(path))
+        if path.is_absolute():
+            result[key] = str(path)
+        elif key == 'vocal2midi' and (ROOT / path / 'application').is_dir():
+            # Keep the Python backend code root anchored to APP_ROOT so split-root
+            # model repairs under COMPONENTS_ROOT/dependencies/vocal2midi2/models
+            # never shadow application/ and inference/.
+            result[key] = str((ROOT / path).resolve())
+        else:
+            result[key] = str(resolve_component_path(path))
     return result
 
 
@@ -587,9 +595,11 @@ def inference_inputs(job, request, voice):
     alignment_models = {}
     if recognize:
         profile = PROFILES[language]
-        alignment_models['tifa_model'] = backend / TIFA_MODEL
+        tifa_cand = resolve_component_path('dependencies/vocal2midi2/' + TIFA_MODEL)
+        alignment_models['tifa_model'] = tifa_cand if tifa_cand.exists() else (backend / TIFA_MODEL)
         if language == 'ja':
-            alignment_models['kashi_g2p_model'] = backend / KASHI_G2P_MODEL
+            kashi_cand = resolve_component_path('dependencies/vocal2midi2/' + KASHI_G2P_MODEL)
+            alignment_models['kashi_g2p_model'] = kashi_cand if kashi_cand.exists() else (backend / KASHI_G2P_MODEL)
         models[profile.asr_settings_key] = profile.asr_model
     if analyze_pitch:
         models['rmvpe_model'] = 'experiments/RMVPE/rmvpe.onnx'

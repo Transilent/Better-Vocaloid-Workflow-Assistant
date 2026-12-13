@@ -502,11 +502,12 @@ def selected_component_issues(draft):
         if not status(QWEN_FEATURE)['ready']:
             issues.append(QWEN_MISSING_GUIDANCE)
     from vwa.app.vwa_paths import resolve_component_path
-    models = resolve_component_path('dependencies/vocal2midi2')
-    if not (models / TIFA_MODEL / 'model.onnx').is_file():
+    tifa_dir = resolve_component_path('dependencies/vocal2midi2/' + TIFA_MODEL)
+    if not (tifa_dir / 'model.onnx').is_file():
         issues.append('TiFA 模型尚未安装，请在“模型与组件”检查本机文件。')
+    kashi_dir = resolve_component_path('dependencies/vocal2midi2/' + KASHI_G2P_MODEL)
     if data['language'] == 'ja' and not all(
-            (models / KASHI_G2P_MODEL / name).is_file() for name in ('model.onnx', 'lexicon.txz')):
+            (kashi_dir / name).is_file() for name in ('model.onnx', 'lexicon.txz')):
         issues.append('日语读音模型尚未安装，请在“模型与组件”检查本机文件。')
     return issues
 

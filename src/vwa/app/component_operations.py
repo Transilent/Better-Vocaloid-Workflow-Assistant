@@ -532,9 +532,16 @@ def _optional_storage(row, root, check, *, include_disk_usage):
     if component_id == 'chinese':
         items = list(_manifest_items((_QWEN_DIR,), check))
         folder = _local_path(_QWEN_DIR)
-        base, verified = resolved_root(ROOT), set()
-        stats = [relative_file_stat(base, item['file'], verified)[1] for item in items]
-        files = [info for info in stats if info is not None and S_ISREG(info.st_mode)]
+        comp_base = resolved_root(effective_components_root(ROOT))
+        pkg_base = resolved_root(ROOT)
+        verified_comp, verified_pkg = set(), set()
+        files = []
+        for item in items:
+            info = relative_file_stat(comp_base, item['file'], verified_comp)[1]
+            if (info is None or not S_ISREG(info.st_mode)) and comp_base != pkg_base:
+                info = relative_file_stat(pkg_base, item['file'], verified_pkg)[1]
+            if info is not None and S_ISREG(info.st_mode):
+                files.append(info)
         size = sum(info.st_size for info in files)
         removable = bool(files)
         names = [folder.name, *(Path(item['file']).name for item in items)]
@@ -1066,7 +1073,7 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
             'roformer_onnx': roformer_onnx_component.COMPONENT,
             'duality_kara2': roformer_onnx_component.DUALITY_COMPONENT,
             'dereverb_foxjoy': dereverb_analysis.COMPONENT,
-            'chinese': feature_components.ROOT,
+            'chinese': effective_components_root(feature_components.ROOT),
             'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
         if row['id'] == 'builtin':
@@ -1231,7 +1238,7 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         lock = dereverb_analysis._component_lock(owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
-    checked_tree(owner, ROOT)
+    checked_tree(owner, effective_components_root(ROOT))
     with lock:
         if target.exists() or target.is_symlink():
             checked_tree(target, owner)

@@ -348,8 +348,9 @@ class QuickHistory(QObject):
             if action == 'tuning':
                 bridge.navigate(action, tuning_source=path)
                 return
+            from vwa.app.vwa_paths import strip_extended_prefix
             bridge.navigate(action, skip_song_apply=True)
-            url = QUrl.fromLocalFile(path)
+            url = QUrl.fromLocalFile(strip_extended_prefix(path))
             if action == 'project_convert':
                 bridge.converter.loadSource(url)
             elif action == 'chorus':

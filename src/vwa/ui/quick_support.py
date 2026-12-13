@@ -1115,7 +1115,7 @@ class QuickSupport(QObject):
 
     @Property(QUrl, notify=settingsChanged)
     def jobFolderUrl(self):
-        return QUrl.fromLocalFile(str(self.state.values.get('output_directory') or DEFAULT_JOBS_ROOT))
+        return QUrl.fromLocalFile(strip_extended_prefix(self.state.values.get('output_directory') or DEFAULT_JOBS_ROOT))
 
     def _refresh_job_roots(self):
         if self._closed or self._roots_lane.kind:

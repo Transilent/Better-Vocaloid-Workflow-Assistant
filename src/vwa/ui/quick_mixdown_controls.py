@@ -543,7 +543,7 @@ class QuickMixdownControlsMixin:
             while path.with_stem(f'{path.stem}-{number}').exists():
                 number += 1
             path = path.with_stem(f'{path.stem}-{number}')
-        return QUrl.fromLocalFile(str(path))
+        return QUrl.fromLocalFile(strip_extended_prefix(path))
 
     @Slot(QUrl, int, bool)
     def exportStudioMix(self, url, bits, keep):

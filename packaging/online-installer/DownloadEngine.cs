@@ -244,9 +244,10 @@ namespace VwaOnlineInstaller
 
             // Stage 3: Safe Zip64 extraction into staging dir + zero-copy transactional in-place upgrade
             string stagingDir = Path.Combine(parentDir, "." + Path.GetFileName(targetDir) + ".staging-" + Process.GetCurrentProcess().Id);
-            if (Directory.Exists(stagingDir)) MigrationEngine.SafeDeleteTree(stagingDir);
-            Directory.CreateDirectory(stagingDir);
+            if (Directory.Exists(MigrationEngine.LongPath(stagingDir))) MigrationEngine.SafeDeleteTree(stagingDir);
+            Directory.CreateDirectory(MigrationEngine.LongPath(stagingDir));
 
+            bool preserveStagingOnRollback = false;
             try
             {
                 ExtractZipVerified(archivePath, stagingDir, plan.Version,
@@ -254,14 +255,19 @@ namespace VwaOnlineInstaller
                     ct);
 
                 // Free merged archive immediately after verified extraction into stagingDir
-                try { if (File.Exists(archivePath)) File.Delete(archivePath); } catch (Exception) { }
+                try { if (File.Exists(MigrationEngine.LongPath(archivePath))) File.Delete(MigrationEngine.LongPath(archivePath)); } catch (Exception) { }
 
                 // Stage 4: Zero-copy in-place upgrade if targetDir already exists, write initial config & shortcuts
                 emit(4, 25, 100, I18n.T("status_migrating"));
+                bool hadExistingConfig = File.Exists(MigrationEngine.LongPath(Path.Combine(targetDir, MigrationRules.ConfigFile)));
                 ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
 
                 emit(4, 70, 100, I18n.T("status_shortcuts"));
-                WindowsIntegration.WriteInitialConfigIfNeeded(targetDir, I18n.CurrentLanguage, opts.RouteSource, opts.ProxyMode, opts.ProxyUrl);
+                // Only seed installer language/mirror/proxy on fresh installs; upgrades preserve user config.json.
+                if (!hadExistingConfig)
+                {
+                    WindowsIntegration.WriteInitialConfigIfNeeded(targetDir, I18n.CurrentLanguage, opts.RouteSource, opts.ProxyMode, opts.ProxyUrl);
+                }
                 if (opts.CreateStartMenu || opts.CreateDesktop)
                 {
                     WindowsIntegration.CreateShortcutsAndUninstall(
@@ -277,16 +283,22 @@ namespace VwaOnlineInstaller
                 MigrationEngine.SafeDeleteTree(cacheRoot);
                 try
                 {
-                    if (Directory.Exists(cacheBase) && Directory.GetFileSystemEntries(cacheBase).Length == 0)
-                        Directory.Delete(cacheBase, false);
+                    if (Directory.Exists(MigrationEngine.LongPath(cacheBase)) && Directory.GetFileSystemEntries(MigrationEngine.LongPath(cacheBase)).Length == 0)
+                        Directory.Delete(MigrationEngine.LongPath(cacheBase), false);
                 }
                 catch (Exception) { }
 
                 emit(4, 100, 100, I18n.F("status_done", plan.Version));
             }
+            catch (MigrationEngine.IncompleteRollbackException)
+            {
+                preserveStagingOnRollback = true;
+                throw;
+            }
             catch (Exception)
             {
-                MigrationEngine.SafeDeleteTree(stagingDir);
+                if (!preserveStagingOnRollback)
+                    MigrationEngine.SafeDeleteTree(stagingDir);
                 throw;
             }
         }
@@ -881,14 +893,14 @@ namespace VwaOnlineInstaller
 
                     if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
                     {
-                        Directory.CreateDirectory(dest);
+                        Directory.CreateDirectory(MigrationEngine.LongPath(dest));
                     }
                     else
                     {
                         string dir = Path.GetDirectoryName(dest);
-                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(MigrationEngine.LongPath(dir));
                         using (Stream src = entry.Open())
-                        using (var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024))
+                        using (var dst = new FileStream(MigrationEngine.LongPath(dest), FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024))
                             src.CopyTo(dst, 512 * 1024);
                     }
                     if (idx % 20 == 0 || idx == total) onEntry(idx, total);
@@ -896,12 +908,12 @@ namespace VwaOnlineInstaller
             }
 
             string verPath = Path.Combine(stagingDir, MigrationRules.VersionFile);
-            if (!File.Exists(verPath))
+            if (!File.Exists(MigrationEngine.LongPath(verPath)))
                 throw new InvalidDataException("Extracted archive is missing version.json.");
             if (!string.IsNullOrEmpty(expectedVersion))
             {
                 var ser = new JavaScriptSerializer();
-                string raw = File.ReadAllText(verPath, Encoding.UTF8).TrimStart('\uFEFF');
+                string raw = File.ReadAllText(MigrationEngine.LongPath(verPath), Encoding.UTF8).TrimStart('\uFEFF');
                 var doc = ser.DeserializeObject(raw) as Dictionary<string, object>;
                 string got = ReleaseCatalog.GetString(doc, MigrationRules.VersionKey).TrimStart('v', 'V');
                 string want = expectedVersion.TrimStart('v', 'V');
@@ -909,9 +921,9 @@ namespace VwaOnlineInstaller
                     throw new InvalidDataException("Extracted version mismatch: expected " + want + ", got " + got);
                 int majorVersion;
                 if (int.TryParse(got.Split('.')[0], out majorVersion) && majorVersion >= 4 &&
-                    (!File.Exists(Path.Combine(stagingDir, "VWA.exe")) ||
-                     !File.Exists(Path.Combine(stagingDir, "src", "launch.py")) ||
-                     !File.Exists(Path.Combine(stagingDir, "src", "vwa", "__init__.py"))))
+                    (!File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "VWA.exe"))) ||
+                     !File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "src", "launch.py"))) ||
+                     !File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "src", "vwa", "__init__.py")))))
                     throw new InvalidDataException("Extracted archive is missing the VWA 4 application source tree.");
             }
         }
@@ -928,11 +940,13 @@ namespace VwaOnlineInstaller
 
         private static void ApplyStagingToTarget(string stagingDir, string targetDir, InstallOptions opts, CancellationToken ct)
         {
-            bool existing = Directory.Exists(targetDir) && Directory.GetFileSystemEntries(targetDir).Length > 0;
+            string targetLong = MigrationEngine.LongPath(targetDir);
+            string stagingLong = MigrationEngine.LongPath(stagingDir);
+            bool existing = Directory.Exists(targetLong) && Directory.GetFileSystemEntries(targetLong).Length > 0;
             if (!existing)
             {
-                if (Directory.Exists(targetDir)) Directory.Delete(targetDir, false);
-                Directory.Move(stagingDir, targetDir);
+                if (Directory.Exists(targetLong)) Directory.Delete(targetLong, false);
+                Directory.Move(stagingLong, targetLong);
                 return;
             }
 

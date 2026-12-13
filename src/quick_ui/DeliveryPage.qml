@@ -22,8 +22,10 @@ Item {
 
     function fileName(path) { return String(path || "").split(/[\\/]/).pop() }
     function fileUrl(path) {
-        const value = String(path || "").replace(/\\/g, "/")
+        let value = String(path || "").replace(/\\/g, "/")
         if (!value) return ""
+        if (value.startsWith("//?/UNC/")) value = "//" + value.slice(8)
+        else if (value.startsWith("//?/")) value = value.slice(4)
         return (value.startsWith("//") ? "file:" : (value.startsWith("/") ? "file://" : "file:///"))
             + value.split("/").map(encodeURIComponent).join("/").replace(/%3A/i, ":")
     }

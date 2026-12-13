@@ -36,10 +36,13 @@ namespace VwaMigration
         internal static readonly string Presets = Text(Directories, "presets");
         internal static readonly string Publish = Text(Directories, "publish");
         internal static readonly string Accounts = Text(Directories, "accounts");
+        internal static readonly string TuningSessions = Text(Directories, "tuning_sessions");
         internal static readonly string Optional = Text(Directories, "optional");
-        internal static readonly string[] UserDataDirectories = { Jobs, Presets, Publish, Accounts, Optional };
+        internal static readonly string Runtimes = Text(Directories, "runtimes");
+        internal static readonly string[] UserDataDirectories = { Jobs, Presets, Publish, Accounts, TuningSessions, Optional, Runtimes };
         internal static readonly string[] UserStateJsonFiles = Paths(Policy, "state_json");
         internal static readonly string[] QwenWeightFiles = Paths(Policy, "qwen_weight_files");
+        internal static readonly string[] QwenRuntimeFiles = Paths(Policy, "qwen_runtime_files");
         internal static readonly string[] BaseModelDirectories = Paths(Policy, "base_model_directories");
         internal static readonly string[] V4DeltaModelDirectories = Paths(Policy, "v4_delta_model_directories");
         internal static readonly HashSet<string> ProtectedConfigKeys =
@@ -140,6 +143,16 @@ namespace VwaMigration
             return value;
         }
 
+        private static string LongPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            if (path.StartsWith("\\\\?\\", StringComparison.Ordinal)) return path;
+            string full = Path.GetFullPath(path);
+            if (full.StartsWith("\\\\?\\", StringComparison.Ordinal) || full.Length < 240) return full;
+            if (full.StartsWith("\\\\", StringComparison.Ordinal)) return "\\\\?\\UNC\\" + full.Substring(2);
+            return "\\\\?\\" + full;
+        }
+
         internal static int MigrateStateFiles(string oldRoot, string newRoot)
         {
             int count = 0;
@@ -148,22 +161,25 @@ namespace VwaMigration
             {
                 var source = Path.Combine(oldRoot, relative);
                 var target = Path.Combine(newRoot, relative);
-                if (!File.Exists(source) || File.Exists(target)) continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                var srcLong = LongPath(source);
+                var dstLong = LongPath(target);
+                if (!File.Exists(srcLong) || File.Exists(dstLong)) continue;
+                var parent = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
                 try
                 {
-                    string text = File.ReadAllText(source, Encoding.UTF8).TrimStart('\uFEFF');
+                    string text = File.ReadAllText(srcLong, Encoding.UTF8).TrimStart('\uFEFF');
                     string rewritten = serializer.Serialize(RewritePaths(serializer.DeserializeObject(text), oldRoot, newRoot));
-                    using (var stream = new FileStream(target, FileMode.CreateNew))
+                    using (var stream = new FileStream(dstLong, FileMode.CreateNew))
                     using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                         writer.WriteLine(rewritten);
                     count++;
                 }
                 catch (Exception)
                 {
-                    if (!File.Exists(target))
+                    if (!File.Exists(dstLong))
                     {
-                        File.Copy(source, target, false);
+                        File.Copy(srcLong, dstLong, false);
                         count++;
                     }
                 }

@@ -135,6 +135,10 @@ public static class RouteHarness
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+
     static MethodInfo Method(Type type, string name)
     {
         return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
@@ -149,6 +153,18 @@ public static class RouteHarness
         var json = new JavaScriptSerializer();
         try
         {
+            if (args[1] == "locked-root")
+            {
+                var migration = asm.GetType("VwaOnlineInstaller.MigrationEngine");
+                // FILE_LIST_DIRECTORY without FILE_SHARE_DELETE, as held by a directory reader.
+                using (var held = CreateFile(args[2], 1, 3, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+                {
+                    if (held.IsInvalid) throw new IOException("failed to lock test root");
+                    Method(migration, "MigrateForUpgrade").Invoke(null,
+                        new object[] { args[2], args[3], args[2], System.Threading.CancellationToken.None });
+                }
+                return 0;
+            }
             if (args[1] == "lockprobe")
             {
                 var migration = asm.GetType("VwaOnlineInstaller.MigrationEngine");
@@ -573,6 +589,94 @@ class OnlineInstallerTests(unittest.TestCase):
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
         return subprocess.run([str(self.route_harness), str(self.exe_path), *map(str, args)],
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+
+    def test_locked_root_rolls_back_then_retries_without_losing_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, stage = Path(tmp) / 'VWA', Path(tmp) / 'stage'
+            for root, version in ((old, '4.0.0-beta.4'), (stage, '4.0.0-beta.5')):
+                (root / 'dependencies').mkdir(parents=True)
+                (root / 'version.json').write_text(json.dumps({'version': version}))
+                (root / 'VWA.exe').write_text(version)
+            (old / 'jobs').mkdir()
+            song = old / 'jobs/song.txt'
+            song.write_text('song')
+            (old / 'cache/tuning-sessions').mkdir(parents=True)
+            session = old / 'cache/tuning-sessions/s1.json'
+            session.write_text('{"ok": true}')
+            (old / 'dependencies/runtimes/ort-webgpu').mkdir(parents=True)
+            rt_file = old / 'dependencies/runtimes/ort-webgpu/ort.dll'
+            rt_file.write_bytes(b'ort')
+            (old / 'BVWA.exe').write_text('legacy')
+            model = old / 'dependencies/optional/test.bin'
+            model.parent.mkdir()
+            model.write_bytes(b'model')
+            conflict = stage / 'dependencies/optional'
+            conflict.write_bytes(b'blocking file')
+            failed = self.run_harness('locked-root', old, stage)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual((old / 'VWA.exe').read_text(), '4.0.0-beta.4')
+            self.assertEqual(model.read_bytes(), b'model')
+            self.assertEqual(song.read_text(), 'song')
+            self.assertEqual(session.read_text(), '{"ok": true}')
+            self.assertEqual(rt_file.read_bytes(), b'ort')
+            self.assertTrue((old / 'BVWA.exe').is_file())
+            conflict.unlink()
+            result = self.run_harness('locked-root', old, stage)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((old / 'VWA.exe').read_text(), '4.0.0-beta.5')
+            self.assertEqual(model.read_bytes(), b'model')
+            self.assertEqual(song.read_text(), 'song')
+            self.assertEqual(session.read_text(), '{"ok": true}')
+            self.assertEqual(rt_file.read_bytes(), b'ort')
+            self.assertFalse((old / 'BVWA.exe').exists())
+            self.assertFalse(stage.exists())
+            self.assertFalse(list(old.parent.glob('VWA.old-*')))
+
+    def test_v3_upgrade_preserves_flat_config_output_dir_and_qwen_runtime(self):
+        from vwa.app import vwa_config
+        with tempfile.TemporaryDirectory() as tmp:
+            old, stage = Path(tmp) / 'VWA', Path(tmp) / 'stage'
+            custom_jobs = Path(tmp) / 'CustomSongs'
+            custom_jobs.mkdir()
+            for root, version in ((old, '3.0.0'), (stage, '4.0.0')):
+                (root / 'dependencies').mkdir(parents=True)
+                (root / 'version.json').write_text(json.dumps({'version': version}))
+                (root / 'VWA.exe').write_text(version)
+            # v3.0.0 schema_version=2 flat config + workspace.json output_directory + Qwen runtime DLL
+            (old / 'config.json').write_text(json.dumps({
+                'schema_version': 2,
+                'theme': 'light',
+                'download_source': 'direct',
+                'download_workers': 6,
+                'check_for_updates': False,
+            }), encoding='utf-8')
+            (old / 'cache').mkdir()
+            (old / 'cache/workspace.json').write_text(json.dumps({
+                'output_directory': str(custom_jobs),
+            }), encoding='utf-8')
+            qwen_dll = old / 'dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll'
+            qwen_dll.parent.mkdir(parents=True)
+            qwen_dll.write_bytes(b'llama-bin')
+            # v4 config.example.json with nested default sections
+            (stage / 'config.example.json').write_text(
+                (APP / 'packaging/config.example.json').read_text(encoding='utf-8'),
+                encoding='utf-8',
+            )
+            result = self.run_harness('locked-root', old, stage)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            merged_raw = json.loads((old / 'config.json').read_text(encoding='utf-8'))
+            self.assertEqual(merged_raw.get('schema_version'), 2)
+            self.assertNotIn('general', merged_raw)
+            self.assertTrue(qwen_dll.is_file())
+            self.assertEqual(qwen_dll.read_bytes(), b'llama-bin')
+            # Verify vwa_config migrates v3 flat keys + workspace.json output_directory cleanly
+            migrated, _ = vwa_config.load_validated_config(old)
+            self.assertEqual(migrated['general']['theme'], 'light')
+            self.assertEqual(migrated['network_storage']['preferred_mirror'], 'direct')
+            self.assertEqual(migrated['network_storage']['max_parallel_downloads'], 6)
+            self.assertFalse(migrated['updates']['auto_check'])
+            self.assertEqual(Path(migrated['network_storage']['default_jobs_dir']).resolve(), custom_jobs.resolve())
+            self.assertEqual(Path(migrated['output_directory']).resolve(), custom_jobs.resolve())
 
     def test_readonly_stale_marker_and_exclusive_handle(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

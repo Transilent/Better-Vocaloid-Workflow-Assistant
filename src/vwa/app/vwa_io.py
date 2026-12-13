@@ -110,7 +110,11 @@ def installation_version_data(root):
 @lru_cache(maxsize=16)
 def bundled_export_module(root, name):
     """Load an existing export runtime module without leaving it on sys.path."""
+    from vwa.app.vwa_paths import effective_components_root
+    comp_root = effective_components_root(root)
     candidates = [Path(root) / "dependencies/export"]
+    if comp_root != Path(root).resolve():
+        candidates.insert(0, comp_root / "dependencies/export")
     explicit = os.environ.get("VWA_EXPORT_RUNTIME", "").strip()
     if explicit:
         candidates.append(Path(explicit))

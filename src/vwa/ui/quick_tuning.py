@@ -630,7 +630,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             summary=self._summary,
             drafts_root=self._draft_folder(),
             preset_review=self._preset_review,
-            file_url_fn=QUrl.fromLocalFile,
+            file_url_fn=lambda path: QUrl.fromLocalFile(strip_extended_prefix(path)),
             draft_dirty=self._dirty,
             draft_saved_at=self._draft_saved_at,
         )

@@ -85,11 +85,63 @@ def providers(tools, device, label='MDX'):
     return module.resolve_onnx_providers(device, label=label)
 
 
-def create_session(model_path, options, tools, device, label='MDX'):
+def _is_software_adapter_name(name):
+    lowered = str(name or '').strip().lower()
+    return any(token in lowered for token in (
+        'microsoft basic render',
+        'warp',
+        'swiftshader',
+        'llvmpipe',
+        'software',
+    ))
+
+
+def _has_hardware_gpu_adapter(module):
+    if sys.platform != 'win32':
+        return True
+    try:
+        adapter = module.select_preferred_gpu_adapter()
+    except Exception:
+        adapter = None
+    if adapter is not None:
+        return not _is_software_adapter_name(getattr(adapter, 'name', ''))
+    try:
+        items = module._enumerate_dxgi_adapters()
+    except Exception:
+        return False
+    return any(
+        not getattr(item, 'is_software', False) and not _is_software_adapter_name(getattr(item, 'name', ''))
+        for item in (items or ())
+    )
+
+
+def create_session(model_path, options, tools, device, label='MDX', *, allow_cpu_fallback=False, options_factory=None):
     prepare_environment(tools)
     module = device_module()
     module.select_preferred_gpu_adapter.cache_clear()
-    return module.create_onnx_session(model_path, sess_options=options, device=device, label=label)
+    normalized = str(device or 'auto').strip().lower()
+
+    def _fresh_options():
+        if callable(options_factory):
+            return options_factory()
+        import onnxruntime as ort
+        fresh = ort.SessionOptions()
+        session_threads(fresh, default=6)
+        return fresh
+
+    if allow_cpu_fallback and normalized == 'webgpu' and not _has_hardware_gpu_adapter(module):
+        import onnxruntime as ort
+        print(f'[{label}] 未检测到可用硬件 GPU，已自动回退至 CPUExecutionProvider。', flush=True)
+        return 'cpu', ort.InferenceSession(str(model_path), sess_options=_fresh_options(), providers=['CPUExecutionProvider'])
+
+    try:
+        return module.create_onnx_session(model_path, sess_options=options, device=device, label=label)
+    except Exception as exc:
+        if not allow_cpu_fallback or normalized == 'cpu':
+            raise
+        import onnxruntime as ort
+        print(f'[{label}] {normalized.upper()} 初始化失败（{exc}），已自动回退至 CPUExecutionProvider。', flush=True)
+        return 'cpu', ort.InferenceSession(str(model_path), sess_options=_fresh_options(), providers=['CPUExecutionProvider'])
 
 
 def session_threads(options, default=0):

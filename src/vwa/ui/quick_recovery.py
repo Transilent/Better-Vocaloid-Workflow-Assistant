@@ -169,8 +169,9 @@ class QuickRecoveryBridge(QObject):
             self._chorus.openRecoveredDraft(project_file, source_path=source_path, on_finished=_done)
         else:
             self._chorus_meta = None
+            from vwa.app.vwa_paths import strip_extended_prefix
             self.changed.emit()
-            self._chorus.openProject(QUrl.fromLocalFile(str(project_file)), True)
+            self._chorus.openProject(QUrl.fromLocalFile(strip_extended_prefix(project_file)), True)
             self.toastRequested.emit(tr('已恢复上次未保存的修音草稿'), 'success')
 
     @Slot()
