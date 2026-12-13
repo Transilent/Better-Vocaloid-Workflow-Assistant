@@ -191,53 +191,78 @@ namespace VwaOnlineInstaller
                 });
             };
 
-            // Stage 1: Download all parts (parallel Range chunks + persistent resume)
-            var partPaths = new List<string>();
-            var demoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            long completedBefore = 0;
-            for (int i = 0; i < plan.Parts.Count; i++)
+            // Stage 1 & 2: Reuse already-verified merged archive on retry if present; otherwise download & merge parts.
+            string preMergedArchive = Path.Combine(cacheRoot, plan.ArchiveName);
+            string archivePath = null;
+            if (plan.Parts.Count > 1 && File.Exists(MigrationEngine.LongPath(preMergedArchive)))
             {
-                ct.ThrowIfCancellationRequested();
-                AssetPart part = plan.Parts[i];
-                string destPath = Path.Combine(cacheRoot, part.Name);
-                int partIdx = i + 1;
-                int partCount = plan.Parts.Count;
-
-                var candidates = ReleaseCatalog.CandidateUrls(part, opts.RouteSource, isLocal);
-                long baseOffset = completedBefore;
-                Action<long> onPartBytes = delegate (long partDone)
+                try
                 {
-                    emit(1, Math.Min(plan.TotalBytes, baseOffset + partDone), plan.TotalBytes,
-                        I18n.F("status_downloading", partIdx, partCount, part.Name));
-                };
-
-                await DownloadOnePartAsync(
-                    client, part, destPath, candidates, opts, onPartBytes, ct,
-                    url => activeRoute = ReleaseCatalog.RouteLabel(url, part), demoted).ConfigureAwait(false);
-
-                partPaths.Add(destPath);
-                completedBefore += part.Bytes;
-            }
-
-            // Stage 2: Merge split parts (if > 1) and verify full archive SHA-256
-            string archivePath;
-            if (partPaths.Count == 1 && string.Equals(Path.GetFileName(partPaths[0]), plan.ArchiveName, StringComparison.OrdinalIgnoreCase))
-            {
-                archivePath = partPaths[0];
-                emit(2, plan.TotalBytes, plan.TotalBytes, I18n.T("status_verifying"));
-            }
-            else
-            {
-                archivePath = Path.Combine(cacheRoot, plan.ArchiveName);
-                await MergePartsVerifiedAsync(partPaths, archivePath, plan,
-                    delegate (long done) { emit(2, done, plan.TotalBytes, I18n.F("status_merging", partPaths.Count)); },
-                    ct).ConfigureAwait(false);
-                // Free split parts immediately after full-archive SHA-256 passes (reclaims ~1x archive size before extract)
-                foreach (string partFile in partPaths)
-                {
-                    if (!string.Equals(partFile, archivePath, StringComparison.OrdinalIgnoreCase))
+                    var fi = new FileInfo(MigrationEngine.LongPath(preMergedArchive));
+                    if (fi.Length == plan.TotalBytes)
                     {
-                        try { if (File.Exists(partFile)) File.Delete(partFile); } catch (Exception) { }
+                        emit(2, 0, plan.TotalBytes, I18n.T("status_verifying"));
+                        string sha = await Task.Run(() => ComputeSha256(MigrationEngine.LongPath(preMergedArchive), ct), ct).ConfigureAwait(false);
+                        if (string.Equals(sha, plan.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            archivePath = preMergedArchive;
+                            emit(2, plan.TotalBytes, plan.TotalBytes, I18n.T("status_verifying"));
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception) { }
+            }
+
+            if (archivePath == null)
+            {
+                // Stage 1: Download all parts (parallel Range chunks + persistent resume)
+                var partPaths = new List<string>();
+                var demoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                long completedBefore = 0;
+                for (int i = 0; i < plan.Parts.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    AssetPart part = plan.Parts[i];
+                    string destPath = Path.Combine(cacheRoot, part.Name);
+                    int partIdx = i + 1;
+                    int partCount = plan.Parts.Count;
+
+                    var candidates = ReleaseCatalog.CandidateUrls(part, opts.RouteSource, isLocal);
+                    long baseOffset = completedBefore;
+                    Action<long> onPartBytes = delegate (long partDone)
+                    {
+                        emit(1, Math.Min(plan.TotalBytes, baseOffset + partDone), plan.TotalBytes,
+                            I18n.F("status_downloading", partIdx, partCount, part.Name));
+                    };
+
+                    await DownloadOnePartAsync(
+                        client, part, destPath, candidates, opts, onPartBytes, ct,
+                        url => activeRoute = ReleaseCatalog.RouteLabel(url, part), demoted).ConfigureAwait(false);
+
+                    partPaths.Add(destPath);
+                    completedBefore += part.Bytes;
+                }
+
+                // Stage 2: Merge split parts (if > 1) and verify full archive SHA-256
+                if (partPaths.Count == 1 && string.Equals(Path.GetFileName(partPaths[0]), plan.ArchiveName, StringComparison.OrdinalIgnoreCase))
+                {
+                    archivePath = partPaths[0];
+                    emit(2, plan.TotalBytes, plan.TotalBytes, I18n.T("status_verifying"));
+                }
+                else
+                {
+                    archivePath = Path.Combine(cacheRoot, plan.ArchiveName);
+                    await MergePartsVerifiedAsync(partPaths, archivePath, plan,
+                        delegate (long done) { emit(2, done, plan.TotalBytes, I18n.F("status_merging", partPaths.Count)); },
+                        ct).ConfigureAwait(false);
+                    // Free split parts immediately after full-archive SHA-256 passes (reclaims ~1x archive size before extract)
+                    foreach (string partFile in partPaths)
+                    {
+                        if (!string.Equals(partFile, archivePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { if (File.Exists(partFile)) File.Delete(partFile); } catch (Exception) { }
+                        }
                     }
                 }
             }
@@ -254,8 +279,15 @@ namespace VwaOnlineInstaller
                     delegate (int done, int total) { emit(3, done, total, I18n.F("status_extracting", done, total)); },
                     ct);
 
-                // Free merged archive immediately after verified extraction into stagingDir
-                try { if (File.Exists(MigrationEngine.LongPath(archivePath))) File.Delete(MigrationEngine.LongPath(archivePath)); } catch (Exception) { }
+                // Keep the verified archive in cacheRoot until Stage 4 succeeds so clicking "Retry"
+                // after a folder-lock error never forces re-downloading 545 MB / 5 GB from scratch.
+                // Only free it early on multi-part Full when remaining disk headroom is genuinely tight.
+                long postExtractFree = WindowsIntegration.GetAvailableFreeSpace(parentDir);
+                bool lowDiskAfterExtract = plan.Parts.Count > 1 && postExtractFree > 0 && postExtractFree < (1024L * 1024L * 1024L);
+                if (lowDiskAfterExtract)
+                {
+                    try { if (File.Exists(MigrationEngine.LongPath(archivePath))) File.Delete(MigrationEngine.LongPath(archivePath)); } catch (Exception) { }
+                }
 
                 // Stage 4: Zero-copy in-place upgrade if targetDir already exists, write initial config & shortcuts
                 emit(4, 25, 100, I18n.T("status_migrating"));

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -396,11 +397,83 @@ namespace VwaOnlineInstaller
             return code == 32 || code == 33;
         }
 
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static string TryGetProcessImagePath(int pid)
+        {
+            IntPtr hProc = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+                if (hProc == IntPtr.Zero) return "";
+                var sb = new StringBuilder(1024);
+                int len = sb.Capacity;
+                if (QueryFullProcessImageName(hProc, 0, sb, ref len) && len > 0)
+                    return sb.ToString(0, len);
+                return "";
+            }
+            catch (Exception) { return ""; }
+            finally
+            {
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
+        }
+
+        internal static List<string> FindProcessesInsideDirectory(string root)
+        {
+            var found = new List<string>();
+            if (string.IsNullOrEmpty(root)) return found;
+            string prefix;
+            try { prefix = Path.GetFullPath(root).TrimEnd('\\') + "\\"; }
+            catch (Exception) { return found; }
+            int selfPid = Process.GetCurrentProcess().Id;
+            try
+            {
+                foreach (Process proc in Process.GetProcesses())
+                {
+                    try
+                    {
+                        if (proc.Id == selfPid) continue;
+                        string img = TryGetProcessImagePath(proc.Id);
+                        if (!string.IsNullOrEmpty(img) && img.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found.Add(Path.GetFileName(img) + " (PID " + proc.Id + ")");
+                            if (found.Count >= 5) break;
+                        }
+                    }
+                    catch (Exception) { }
+                    finally
+                    {
+                        try { proc.Dispose(); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return found;
+        }
+
         private static IOException UpgradeError(string path, Exception ex)
         {
             string reason = SharingViolation(ex) ? I18n.T("err_dir_in_use") :
                 (ex.HResult & 0xffff) == 5 ? I18n.T("err_upgrade_access") : ex.Message;
-            return new IOException(reason + " [" + path + ", 0x" + ex.HResult.ToString("X8") + "]", ex);
+            string procNote = "";
+            if (SharingViolation(ex) || (ex.HResult & 0xffff) == 5)
+            {
+                string checkDir = Directory.Exists(LongPath(path)) ? path : Path.GetDirectoryName(path);
+                List<string> procs = FindProcessesInsideDirectory(checkDir);
+                if (procs.Count > 0)
+                    procNote = " | " + string.Join(", ", procs.ToArray());
+            }
+            return new IOException(reason + " [" + path + ", 0x" + ex.HResult.ToString("X8") + procNote + "]", ex);
         }
 
         internal static void CheckUpgradeTarget(string root)
@@ -413,6 +486,9 @@ namespace VwaOnlineInstaller
                 Environment.CurrentDirectory = Path.GetDirectoryName(prefix.TrimEnd('\\'));
             if (IsFolderLockedByVwa(root))
                 throw new IOException(I18n.T("err_dir_in_use") + " [" + root + "]");
+            List<string> runningInside = FindProcessesInsideDirectory(root);
+            if (runningInside.Count > 0)
+                throw new IOException(I18n.T("err_dir_in_use") + " [" + root + " | " + string.Join(", ", runningInside.ToArray()) + "]");
         }
 
         private static bool CanWriteInDirectory(string dir)
@@ -545,6 +621,10 @@ namespace VwaOnlineInstaller
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException(I18n.T("err_upgrade_access") + " [" + src + "]");
                 bool directory = (attributes & FileAttributes.Directory) != 0;
+                if (!directory && (attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    try { File.SetAttributes(from, attributes & ~FileAttributes.ReadOnly); } catch (Exception) { }
+                }
                 RetryIo(delegate
                 {
                     if (directory) Directory.Move(from, to);

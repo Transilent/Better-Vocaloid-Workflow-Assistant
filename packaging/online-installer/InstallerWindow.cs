@@ -81,6 +81,7 @@ namespace VwaOnlineInstaller
 
         // UI controls kept as fields for instant i18n & theme updates
         private Border _rootBorder, _headerBar, _tabBar, _footerBar, _fullCard, _jpnCard, _coreCard, _configCard, _progressCard;
+        private Grid _cardsGrid;
         private StackPanel _installPane;
         private Border _releasePill, _fullBadgeBox, _jpnBadgeBox, _fullSizeBox, _jpnSizeBox, _coreBadgeBox, _coreSizeBox, _freeSpacePill, _upgradeBanner;
         private Ellipse _fullDotOuter, _fullDotInner, _jpnDotOuter, _jpnDotInner, _coreDotOuter, _coreDotInner;
@@ -248,23 +249,11 @@ namespace VwaOnlineInstaller
             _lblChoose = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
             body.Children.Add(_lblChoose);
 
-            var cardsGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _cardsGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
             _coreCard = BuildEditionCard("core", out _coreDotOuter, out _coreDotInner, out _lblCoreTitle, out _coreBadgeBox, out _lblCoreBadge, out _lblCoreDesc, out _coreSizeBox, out _lblCoreSize);
             _jpnCard = BuildEditionCard("jpn", out _jpnDotOuter, out _jpnDotInner, out _lblJpnTitle, out _jpnBadgeBox, out _lblJpnBadge, out _lblJpnDesc, out _jpnSizeBox, out _lblJpnSize);
             _fullCard = BuildEditionCard("full", out _fullDotOuter, out _fullDotInner, out _lblFullTitle, out _fullBadgeBox, out _lblFullBadge, out _lblFullDesc, out _fullSizeBox, out _lblFullSize);
-            Grid.SetColumn(_coreCard, 0);
-            Grid.SetColumn(_jpnCard, 2);
-            Grid.SetColumn(_fullCard, 4);
-            cardsGrid.Children.Add(_coreCard);
-            cardsGrid.Children.Add(_jpnCard);
-            cardsGrid.Children.Add(_fullCard);
-            body.Children.Add(cardsGrid);
+            body.Children.Add(_cardsGrid);
 
             // Section 2: Install Dir & Network Config Card
             _configCard = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, 0, 0, 14) };
@@ -751,12 +740,44 @@ namespace VwaOnlineInstaller
 
         private void UpdateVariantCards()
         {
+            bool showCore = _release == null || _release.CorePlan != null;
+            bool showJpn = _release != null && _release.JpnPlan != null;
+            bool showFull = _release == null || _release.FullPlan != null;
+            if (!showCore && !showJpn && !showFull)
+            {
+                showCore = true;
+                showFull = true;
+            }
+
+            if (_cardsGrid != null)
+            {
+                var visibleCards = new List<Border>();
+                if (showCore) visibleCards.Add(_coreCard);
+                if (showJpn) visibleCards.Add(_jpnCard);
+                if (showFull) visibleCards.Add(_fullCard);
+                _cardsGrid.Children.Clear();
+                _cardsGrid.ColumnDefinitions.Clear();
+                for (int i = 0; i < visibleCards.Count; i++)
+                {
+                    if (i > 0)
+                        _cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                    _cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    int col = _cardsGrid.ColumnDefinitions.Count - 1;
+                    Grid.SetColumn(visibleCards[i], col);
+                    _cardsGrid.Children.Add(visibleCards[i]);
+                }
+            }
+
+            _coreCard.Visibility = showCore ? Visibility.Visible : Visibility.Collapsed;
+            _jpnCard.Visibility = showJpn ? Visibility.Visible : Visibility.Collapsed;
+            _fullCard.Visibility = showFull ? Visibility.Visible : Visibility.Collapsed;
+
             StyleCard(_fullCard, _fullDotOuter, _fullDotInner, _lblFullTitle, _fullBadgeBox, _lblFullBadge, _lblFullDesc, _fullSizeBox, _lblFullSize, _selectedVariant == "full");
             StyleCard(_jpnCard, _jpnDotOuter, _jpnDotInner, _lblJpnTitle, _jpnBadgeBox, _lblJpnBadge, _lblJpnDesc, _jpnSizeBox, _lblJpnSize, _selectedVariant == "jpn");
             StyleCard(_coreCard, _coreDotOuter, _coreDotInner, _lblCoreTitle, _coreBadgeBox, _lblCoreBadge, _lblCoreDesc, _coreSizeBox, _lblCoreSize, _selectedVariant == "core");
-            _coreCard.IsEnabled = _release == null || _release.CorePlan != null;
-            _jpnCard.IsEnabled = _release == null || _release.JpnPlan != null;
-            _fullCard.IsEnabled = _release == null || _release.FullPlan != null;
+            _coreCard.IsEnabled = showCore;
+            _jpnCard.IsEnabled = showJpn;
+            _fullCard.IsEnabled = showFull;
         }
 
         private void StyleCard(
