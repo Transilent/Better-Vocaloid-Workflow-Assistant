@@ -7,6 +7,7 @@ import ntpath
 import os
 from pathlib import Path
 import stat
+import sys
 
 from vwa import (
     APP_ROOT as ROOT,
@@ -44,6 +45,21 @@ def component_install_path(*parts: str | Path) -> Path:
 def data_path(*parts: str | Path) -> Path:
     """Target path for mutable user config, cache, presets, and logs (always in persistent DATA_ROOT)."""
     return DATA_ROOT.joinpath(*parts)
+
+
+def ensure_install_root_on_path() -> str:
+    """Make install-root modules (tools/) importable in packaged layouts.
+
+    Packaged instances start with only <install>/src on sys.path (see src/launch.py), while
+    several update helpers lazily import tools.update_apply from the install root. Development
+    checkouts export the repository root via PYTHONPATH=src;. and therefore never exercise the
+    packaged layout, which masked a packaged-only ``ModuleNotFoundError: No module named tools``.
+    Appending (instead of prepending) keeps site-packages precedence intact.
+    """
+    root = str(Path(ROOT).resolve())
+    if root not in sys.path:
+        sys.path.append(root)
+    return root
 
 
 def effective_data_root(module_root: Path | str | None = None) -> Path:

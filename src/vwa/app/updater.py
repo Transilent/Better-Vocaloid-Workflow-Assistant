@@ -13,6 +13,10 @@ from urllib.parse import quote
 from vwa.app.common import ROOT, file_hash, load_config, environment_value
 from vwa.app.vwa_net import mirror_records, mirrored_asset
 from vwa.preparation.download_sources import normalize_source, read_small
+from vwa.app.vwa_paths import ensure_install_root_on_path
+
+
+ensure_install_root_on_path()
 
 REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
 RELEASES = 'https://github.com/' + REPO + '/releases'

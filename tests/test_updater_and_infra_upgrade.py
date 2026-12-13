@@ -438,6 +438,28 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
         bridge_src = (APP / 'src/vwa/ui/quick_bridge.py').read_text(encoding='utf-8')
         self.assertIn("if self.state.route == 'updates' and self._settings_tab == 'about':", bridge_src)
 
+    def test_10_packaged_layout_can_import_update_tools_without_repo_root_on_syspath(self):
+        # Regression: packaged installs put only <install>/src on sys.path (src/launch.py), while
+        # updater.compatible_update lazily imports tools.update_apply from the install root. Dev
+        # checkouts had the repository root on PYTHONPATH, so real 4.0.0 installs raised
+        # ModuleNotFoundError: tools and silently broke update compatibility / full-package notices.
+        import subprocess
+        src = str(APP / 'src')
+        code = (
+            'import sys; '
+            f'sys.path.insert(0, {src!r}); '
+            'import vwa.app.updater; '
+            'import tools.update_apply; '
+            'print("PACKAGED_UPDATE_IMPORT_OK")'
+        )
+        env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+        env['PYTHONUTF8'] = '1'
+        # -I isolates the child from cwd/PYTHONPATH, leaving stdlib + the single <install>/src entry.
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', code], capture_output=True, text=True,
+                                cwd=str(APP), env=env, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('PACKAGED_UPDATE_IMPORT_OK', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
