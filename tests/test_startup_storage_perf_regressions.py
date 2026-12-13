@@ -487,9 +487,41 @@ class DesktopTests(unittest.TestCase):
             lock_path = root / 'cache/VWA.lock'
             lock_path.parent.mkdir(parents=True)
             lock_path.write_bytes(b'')
-            guard = acquire_application_lock(root, is_live_peer=lambda: False)
+            guard = acquire_application_lock(root, is_live_peer=lambda: quick_app._probe_existing_instance(root))
             self.assertIsNotNone(guard)
             guard.unlock()
+
+    def test_zero_byte_lock_probe_cleanup_does_not_leak_qcoreapplication(self):
+        # Regression: quick_app's corrupted-lock probe used to create a QCoreApplication and
+        # leave it alive; _run_workspace then failed with "Please destroy the QCoreApplication
+        # singleton before creating a new QGuiApplication instance", crashing the first launch
+        # after a power loss corrupted cache/VWA.lock. The probe must destroy its temporary app.
+        import subprocess
+        runtime = os.environ.get('VWA_TEST_QT6_ROOT') or ''
+        paths = [str(APP_ROOT / 'src'), str(APP_ROOT)] + ([runtime] if runtime else [])
+        env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+        env.update(QT_QPA_PLATFORM='offscreen',
+                   QT_QPA_FONTDIR=str(Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'),
+                   PYTHONUTF8='1')
+        # The embedded app interpreter ignores PYTHONPATH, so the child must inject sys.path itself.
+        code = (
+            f'import sys; sys.path[:0] = {paths!r}; '
+            'import tempfile; from pathlib import Path; '
+            'from PySide6.QtCore import QCoreApplication; '
+            'from vwa.ui import quick_app; '
+            'from vwa.ui.quick_runtime import acquire_application_lock; '
+            'tmp = Path(tempfile.mkdtemp()); (tmp / "cache").mkdir(parents=True); '
+            '(tmp / "cache/VWA.lock").write_bytes(b""); '
+            'guard = acquire_application_lock(tmp, is_live_peer=lambda: quick_app._probe_existing_instance(tmp)); '
+            'print("GUARD_OK" if guard is not None else "GUARD_NONE"); '
+            'print("SINGLETON_NONE" if QCoreApplication.instance() is None else "SINGLETON_LEFT"); '
+            'guard.unlock() if guard is not None else None'
+        )
+        result = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True,
+                                env=env, cwd=str(APP_ROOT), timeout=180)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('GUARD_OK', result.stdout)
+        self.assertIn('SINGLETON_NONE', result.stdout)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows legacy root presentation')
     def test_shell_mount_is_lazy_and_settings_warns_about_unsafe_root(self):

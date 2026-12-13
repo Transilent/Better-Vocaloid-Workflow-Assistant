@@ -44,6 +44,30 @@ def _notify_running_instance(root=None) -> bool:
         sock.disconnectFromServer()
 
 
+def _probe_existing_instance(data_root):
+    """Probe a live peer without leaking a temporary QCoreApplication into GUI startup.
+
+    Corrupted (0-byte/truncated) VWA.lock files can only be reclaimed after this probe
+    decides that no live peer exists (see quick_runtime.acquire_application_lock). Creating
+    a QCoreApplication for the probe and leaving the singleton alive makes the subsequent
+    QGuiApplication construction fail with "Please destroy the QCoreApplication singleton",
+    so the temporary singleton is destroyed before returning.
+    """
+    from PySide6.QtCore import QCoreApplication
+    created = QCoreApplication.instance() is None
+    app = QCoreApplication([sys.argv[0]]) if created else None
+    try:
+        return _notify_running_instance(data_root)
+    finally:
+        if created and app is not None:
+            try:
+                import shiboken6
+
+                shiboken6.delete(app)
+            except Exception:
+                pass
+
+
 def _start_instance_server(window, root=None):
     """Listen on a per-installation local socket so second launches raise the window."""
     try:
@@ -332,10 +356,7 @@ def main(argv=None):
         if not options.check:
             def _probe_live_instance():
                 try:
-                    from PySide6.QtCore import QCoreApplication
-                    if QCoreApplication.instance() is None:
-                        QCoreApplication([sys.argv[0]])
-                    return _notify_running_instance(data_root)
+                    return _probe_existing_instance(data_root)
                 except Exception:
                     return False
 
