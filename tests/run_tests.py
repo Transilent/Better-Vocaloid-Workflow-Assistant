@@ -94,6 +94,8 @@ L1_RUNTIME_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     'test_output_directory.py': ('yt_dlp', 'ffmpeg'),
     # backports.zstd codec for ACEP/UFData
     'test_ace_tuning.py': ('backports_zstd',),
+    # Native chorus pitch DLL + requests HTTP pool
+    'test_phase2a_backend_modernization.py': ('requests', 'chorus_native_dll'),
 }
 L1_OPTIONAL_TESTS: frozenset[str] = frozenset(L1_RUNTIME_REQUIREMENTS)
 

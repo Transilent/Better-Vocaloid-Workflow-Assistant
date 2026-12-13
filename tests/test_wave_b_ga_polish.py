@@ -173,9 +173,13 @@ class WaveBMixdownAndVideoTests(unittest.TestCase):
 
 class WaveBConfigRecommendationAndMirrorTests(unittest.TestCase):
     def test_config_canonical_preserves_beta_channel_when_omitted(self):
-        from vwa.app import updater, vwa_config
+        from vwa.app import vwa_config
 
-        with mock.patch.object(updater, 'current_channel', return_value='beta'):
+        with mock.patch.object(
+            vwa_config,
+            'installation_version_data',
+            return_value={'version': '4.0.0-beta.5', 'channel': 'beta'},
+        ):
             canon = vwa_config._canonical({'schema_version': 4, 'updates': {}})
             self.assertEqual(canon['updates']['channel'], 'beta')
 

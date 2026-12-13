@@ -38,7 +38,7 @@ class Wave3AVelopackSecurityAndToolingTest(unittest.TestCase):
         src = (ROOT / "packaging/online-installer/DownloadEngine.cs").read_text(encoding="utf-8")
         self.assertIn("PrewarmBytecodeBestEffort", src)
         self.assertIn("PYTHONPYCACHEPREFIX", src)
-        self.assertIn("-m compileall -q -j 0", src)
+        self.assertIn("compileall.compile_dir", src)
 
     def test_build_velopack_has_no_hardcoded_poc_path_and_builds_immutable_feed(self):
         src = (ROOT / "tools/build_velopack.py").read_text(encoding="utf-8")

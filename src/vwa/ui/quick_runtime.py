@@ -235,7 +235,7 @@ def acquire_application_lock(root, *, is_live_peer=None):
                 if not live:
                     try:
                         lock.removeStaleLockFile()
-                    except Exception:
+                    except (OSError, RuntimeError, AttributeError):
                         pass
                     try:
                         if lock_file.is_file() and lock_file.stat().st_size == 0:

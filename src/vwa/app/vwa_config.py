@@ -19,6 +19,7 @@ from vwa.app.vwa_io import (
     StatCache,
     atomic_json,
     exclusive_sidecar,
+    installation_version_data,
     preserve_corrupt_file,
     read_json_with_recovery,
 )
@@ -119,9 +120,17 @@ def _canonical(raw, *, override_flat=False):
         result[section] = {**defaults, **values}
         if section == 'updates' and 'channel' not in values and 'update_channel' not in raw:
             try:
-                from vwa.app.updater import current_channel
-                result[section]['channel'] = current_channel()
-            except Exception:
+                version_info = installation_version_data(ROOT)
+                declared = str(version_info.get('channel') or '').strip().lower()
+                if declared in ('beta', 'prerelease'):
+                    result[section]['channel'] = 'beta'
+                elif declared == 'stable':
+                    result[section]['channel'] = 'stable'
+                elif isinstance(version_info.get('version'), str) and '-' in version_info['version']:
+                    result[section]['channel'] = 'beta'
+                else:
+                    result[section]['channel'] = 'stable'
+            except (OSError, ValueError, TypeError):
                 pass
         for old, (group, key) in _ALIASES.items():
             if group != section or old not in raw or (key in values and not override_flat):

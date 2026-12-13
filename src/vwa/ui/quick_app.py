@@ -64,7 +64,7 @@ def _probe_existing_instance(data_root):
                 import shiboken6
 
                 shiboken6.delete(app)
-            except Exception:
+            except (ImportError, RuntimeError, AttributeError):
                 pass
 
 
@@ -380,7 +380,7 @@ def main(argv=None):
                             'VWA',
                             0x00000040,
                         )
-                    except Exception:
+                    except (OSError, AttributeError):
                         pass
                 return 2
         owns_probe = not check_mode and os.environ.get('VWA_TESTING') != '1'

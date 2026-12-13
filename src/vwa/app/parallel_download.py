@@ -279,8 +279,15 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                 raise ChecksumMismatch('分段下载 SHA-256 校验失败，正在尝试其他下载源。')
             from vwa.app.vwa_io import checked_tree
             checked_tree(stage, folder)
-            data.replace(target)
-            shutil.rmtree(stage)
+            for _attempt in range(5):
+                try:
+                    data.replace(target)
+                    break
+                except PermissionError:
+                    if _attempt == 4:
+                        raise
+                    time.sleep(0.05 * (_attempt + 1))
+            shutil.rmtree(stage, ignore_errors=True)
             progress(total, total, '下载完成，SHA-256 校验通过')
             if total > initial:
                 mirror_probe.record_host_result(route, ok=True, throughput_bps=(total - initial) / elapsed,

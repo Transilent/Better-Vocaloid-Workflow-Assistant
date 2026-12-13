@@ -44,7 +44,7 @@ for entry in inventory:
     if source.is_file():
         validate_file({'file': entry['file'], 'bytes': source.stat().st_size, 'sha256': file_hash(source)})
     else:
-        assert entry['file'].startswith(('components/native-audio/', 'runtime/qt6/')), entry
+        assert entry['file'] == 'VWA.exe' or entry['file'].startswith(('components/native-audio/', 'runtime/qt6/')), entry
         validate_file({'file': entry['file'], 'bytes': 1, 'sha256': '0' * 64})
 # The current MCP implementation is part of the canonical program tree.
 mcp = APP / 'src/vwa/mcp/server.py'

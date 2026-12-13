@@ -1527,7 +1527,7 @@ class QuickSupport(QObject):
                     if iface is not None:
                         active_rhi = str(iface.graphicsApi()).rsplit('.', 1)[-1]
                         break
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError, ValueError):
             pass
         from vwa.app.vwa_paths import LAYOUT
         theme_mode = f'{self.state.values.get("theme", "system")}/{self.state.values.get("material", "auto")}/rm={int(bool(self.state.values.get("reduce_motion", False)))}'
