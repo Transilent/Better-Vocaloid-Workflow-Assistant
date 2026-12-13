@@ -807,7 +807,8 @@ namespace VwaOnlineInstaller
                 ct.ThrowIfCancellationRequested();
                 string src = Path.Combine(backupRoot, rel);
                 if (!Directory.Exists(LongPath(src))) continue;
-                int moved = MoveTreeMerge(src, Path.Combine(targetRoot, rel), journal, ct);
+                bool skipRetiredOptional = string.Equals(rel, MigrationRules.Optional, StringComparison.OrdinalIgnoreCase);
+                int moved = MoveTreeMerge(src, Path.Combine(targetRoot, rel), journal, ct, skipRetiredOptional);
                 res.FilesTransferred += moved;
                 dirCounts[rel] = moved;
             }
@@ -878,7 +879,12 @@ namespace VwaOnlineInstaller
             return res;
         }
 
-        private static int MoveTreeMerge(string srcDir, string dstDir, UpgradeMoveJournal journal, CancellationToken ct)
+        private static bool IsRetiredOptionalSubdir(string name)
+        {
+            return string.Equals(name, "pedalboard", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int MoveTreeMerge(string srcDir, string dstDir, UpgradeMoveJournal journal, CancellationToken ct, bool skipRetiredTopSubdirs = false)
         {
             ct.ThrowIfCancellationRequested();
             string srcLong = LongPath(srcDir);
@@ -887,8 +893,9 @@ namespace VwaOnlineInstaller
 
             // Fast O(1) path: target directory does not exist in the new package at all
             // (always true for jobs/, user-presets/, publish-packages/, cache/accounts/, dependencies/optional/,
-            // and model dirs missing in Core). Moves whole tree in 1 NTFS metadata op with 0 extra disk space!
-            if (!Directory.Exists(dstLong))
+            // and model dirs missing in Core). When skipping retired GPL optional subdirs (e.g. pedalboard),
+            // descend one level so only active optional components move O(1) while retired ones stay behind.
+            if (!Directory.Exists(dstLong) && !skipRetiredTopSubdirs)
             {
                 string parent = Path.GetDirectoryName(dstDir);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
@@ -900,6 +907,7 @@ namespace VwaOnlineInstaller
             // Do not descend into NTFS junctions/symlinks when merging into an existing directory
             if (IsReparsePoint(srcDir)) return 0;
 
+            Directory.CreateDirectory(dstLong);
             int moved = 0;
             foreach (string file in Directory.GetFiles(srcLong))
             {
@@ -918,7 +926,8 @@ namespace VwaOnlineInstaller
             foreach (string sub in Directory.GetDirectories(srcLong))
             {
                 string subName = Path.GetFileName(sub);
-                moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct);
+                if (skipRetiredTopSubdirs && IsRetiredOptionalSubdir(subName)) continue;
+                moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct, false);
             }
             return moved;
         }
@@ -933,8 +942,10 @@ namespace VwaOnlineInstaller
             if (!Directory.Exists(LongPath(root)) || IsFolderLockedByVwa(root)) return false;
 
             string[] appDirs = {
-                "src", "runtime", "assets", "components", "tools", "packaging", "docs", "__pycache__",
-                "dependencies\\vocal2midi\\python", "dependencies\\ffmpeg", "cache\\updates"
+                "src", "runtime", "assets", "components", "tools", "packaging", "docs", "vendor", "__pycache__",
+                "dependencies\\vocal2midi\\python", "dependencies\\vocal2midi\\inference",
+                "dependencies\\vocal2midi2\\src", "dependencies\\export", "dependencies\\ffmpeg",
+                "dependencies\\optional\\pedalboard", "cache\\updates", "cache\\pycache"
             };
             foreach (string rel in appDirs)
             {
@@ -954,6 +965,17 @@ namespace VwaOnlineInstaller
                 try { if (File.Exists(LongPath(full))) File.Delete(LongPath(full)); }
                 catch (Exception) { }
             }
+            // Remove obsolete v3 top-level *.py entry scripts left behind in flat v3 layouts.
+            try
+            {
+                foreach (string entry in Directory.GetFiles(LongPath(root)))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (!IsObsoleteLegacyTopEntry(name)) continue;
+                    try { File.Delete(entry); } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
 
             // Prune now-empty directories left behind by Move mode (never deletes non-empty user folders)
             PruneEmptyDirectories(root);
@@ -1066,7 +1088,11 @@ namespace VwaOnlineInstaller
             foreach (string rel in MigrationRules.UserDataDirectories)
             {
                 string src = Path.Combine(oldRoot, rel);
-                if (Directory.Exists(LongPath(src))) CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct);
+                if (Directory.Exists(LongPath(src)))
+                {
+                    bool skipRetired = string.Equals(rel, MigrationRules.Optional, StringComparison.OrdinalIgnoreCase);
+                    CopyTreeMerge(src, Path.Combine(stagingRoot, rel), ct, skipRetired);
+                }
             }
 
             MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
@@ -1133,7 +1159,7 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static void CopyTreeMerge(string srcDir, string dstDir, CancellationToken ct)
+        private static void CopyTreeMerge(string srcDir, string dstDir, CancellationToken ct, bool skipRetiredTopSubdirs = false)
         {
             Directory.CreateDirectory(LongPath(dstDir));
             foreach (string file in Directory.GetFiles(LongPath(srcDir)))
@@ -1144,7 +1170,9 @@ namespace VwaOnlineInstaller
             }
             foreach (string sub in Directory.GetDirectories(LongPath(srcDir)))
             {
-                CopyTreeMerge(sub, Path.Combine(dstDir, Path.GetFileName(sub)), ct);
+                string subName = Path.GetFileName(sub);
+                if (skipRetiredTopSubdirs && IsRetiredOptionalSubdir(subName)) continue;
+                CopyTreeMerge(sub, Path.Combine(dstDir, subName), ct, false);
             }
         }
 
@@ -1358,14 +1386,15 @@ namespace VwaOnlineInstaller
                         result.MissingV4DeltaModels.Add(relDir);
                 }
 
+                // Step 3: Write migration-receipt.json BEFORE CleanupOldAppBody deletes old version.json
+                // so source_version is accurately recorded instead of "unknown".
+                result.ReceiptPath = WriteReceipt(oldRoot, newRoot, opts.MoveMode ? "move" : "copy", result, dirCounts);
+
                 // Optional post-move cleanup of obsolete old app body (preserves any unmoved user files)
                 if (opts.MoveMode && opts.CleanupOldApp)
                 {
                     result.CleanedOldApp = CleanupOldAppBody(oldRoot);
                 }
-
-                // Step 3: Write migration-receipt.json in target cache/updates/
-                result.ReceiptPath = WriteReceipt(oldRoot, newRoot, opts.MoveMode ? "move" : "copy", result, dirCounts);
 
                 string doneMsg = I18n.F("mig_status_done", result.FilesTransferred, ReleaseCatalog.FormatBytes(result.BytesTransferred), result.FilesSkipped);
                 if (result.MissingV4DeltaModels.Count > 0)
@@ -1448,6 +1477,8 @@ namespace VwaOnlineInstaller
                 foreach (string sub in Directory.GetDirectories(LongPath(cur)))
                 {
                     string subName = Path.GetFileName(sub);
+                    if (string.IsNullOrEmpty(relSub) && string.Equals(relDir, MigrationRules.Optional, StringComparison.OrdinalIgnoreCase) && IsRetiredOptionalSubdir(subName))
+                        continue;
                     stack.Push(string.IsNullOrEmpty(relSub) ? Path.Combine(srcBase, subName) : Path.Combine(srcBase, relSub, subName));
                 }
             }

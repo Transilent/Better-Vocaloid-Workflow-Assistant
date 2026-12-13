@@ -400,8 +400,10 @@ def curve_statistics(parameters, name, *, require_variation=False):
     failure = f'SVP 的{CONTROL_NAMES[name]}曲线无效，请查看导出日志。'
     if not isinstance(points, list) or len(points) % 2:
         raise ValueError(failure)
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in points):
+    if any(isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(float(value))
+           for value in points):
         raise ValueError(failure)
+    points = [float(value) for value in points]
     positions, values = points[::2], points[1::2]
     if any(a >= b for a, b in zip(positions, positions[1:])):
         raise ValueError(failure)

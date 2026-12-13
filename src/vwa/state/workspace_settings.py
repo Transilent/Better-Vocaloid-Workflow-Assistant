@@ -113,6 +113,8 @@ def load_update_recovery(root=DATA_ROOT):
             }
             if pending is None:
                 try:
+                    from vwa.app.vwa_paths import ensure_install_root_on_path
+                    ensure_install_root_on_path()
                     from tools.update_apply import cleanup_stale_stages
                     cleanup_stale_stages(root)
                 except (OSError, ValueError, ImportError):

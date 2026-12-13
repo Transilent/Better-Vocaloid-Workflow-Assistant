@@ -375,9 +375,11 @@ def _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, m
         return False
     saved = metadata.get('spectral_cues')
     saved = saved if isinstance(saved, dict) and saved.get('schema') == _SPECTRAL_CUE_SCHEMA else {}
-    cues = {name: values for name, values in saved.items()
+    import numbers
+    cues = {name: [float(value) for value in values] for name, values in saved.items()
             if isinstance(values, list) and len(values) == len(frames)
-            and all(type(value) in (int, float) and np.isfinite(value) for value in values)}
+            and all(not isinstance(value, bool) and isinstance(value, numbers.Real) and np.isfinite(float(value))
+                    for value in values)}
     need_falsetto = spectral and not {'h1_h2', 'rolloff'} <= cues.keys()
     need_mouth = mouth and 'f1_ratio' not in cues
     if need_falsetto or need_mouth:

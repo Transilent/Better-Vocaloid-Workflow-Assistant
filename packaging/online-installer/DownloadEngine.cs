@@ -350,7 +350,7 @@ namespace VwaOnlineInstaller
                 var psi = new ProcessStartInfo
                 {
                     FileName = pythonExe,
-                    Arguments = "-m compileall -q -j 0 \"" + srcDir + "\"",
+                    Arguments = "-c \"import compileall, sys; sys.pycache_prefix = sys.argv[1]; compileall.compile_dir(sys.argv[2], quiet=2, workers=0)\" \"" + pycacheDir + "\" \"" + srcDir + "\"",
                     WorkingDirectory = targetDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,

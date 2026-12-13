@@ -7,6 +7,7 @@ original vocal timbre for audition and mixdown.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -15,8 +16,8 @@ import time
 from typing import Any
 
 from vwa.app import component_health
-from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, cancelled, exclusive_sidecar, file_hash
-from vwa.app.optional_components import download, remove_owned_tree, replace_verified_tree
+from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, cancelled as job_cancelled, exclusive_sidecar, file_hash
+from vwa.app.optional_components import cancelled as check_cancelled, download, remove_owned_tree, replace_verified_tree
 from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 
 COMPONENT = COMPONENTS_ROOT / 'dependencies/optional/dereverb-foxjoy'
@@ -150,52 +151,60 @@ def full_verify(root=None, progress=None, check=None) -> dict[str, Any]:
     }
 
 
-def install(progress=print, check=None, root=None, *, force: bool = False, source: str = 'auto') -> dict[str, Any]:
+@contextmanager
+def _component_lock(root=None):
     owned = Path(COMPONENT if root is None else root)
-    source = normalize_component_source(source)
     lock_path = component_health.component_lock_path(owned)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive_sidecar(lock_path):
-            if not force and available(owned):
-                progress(1, 1, 'FoxJoy 去混响模型已就绪')
-                return status(owned)
-            items = (MODEL_SPEC, META_SPEC)
-            total = sum(i['bytes'] for i in items)
-            if shutil.disk_usage(owned).free < total * 3 + 128 * 1024**2:
-                raise OSError('磁盘空间不足，安装 FoxJoy 去混响模型至少需要 350 MB 空间。')
-            stage = owned / 'staging'
-            backup = owned / 'previous'
-            dest = owned / 'current'
-            remove_owned_tree(stage, owned)
-            stage.mkdir(parents=True, exist_ok=True)
-            completed = 0
-            downloads = []
-            try:
-                for idx, item in enumerate(items):
-                    cancelled(check)
-
-                    def update(done, count, message, base=completed, number=idx + 1):
-                        progress(base + done, total, f'{message} · 文件 {number}/{len(items)}')
-
-                    dl_path = download(pinned_component_item(item), owned / 'downloads', update, check, source=source)
-                    downloads.append(dl_path)
-                    shutil.copyfile(dl_path, stage / item['name'])
-                    completed += item['bytes']
-                atomic_json(stage / 'installed.json', {
-                    'component': 'dereverb_foxjoy',
-                    'files': {i['name']: i['sha256'] for i in items},
-                })
-                replace_verified_tree(stage, dest, backup, owned, lambda d: resolve_files(d) is not None)
-                for p in downloads:
-                    p.unlink(missing_ok=True)
-                remove_owned_tree(owned / 'downloads', owned)
-                progress(total, total, 'FoxJoy 去混响模型安装完成')
-                return status(owned)
-            finally:
-                remove_owned_tree(stage, owned)
+            yield owned
     except SidecarBusy:
-        raise RuntimeError('FoxJoy 去混响模型正在安装或校验，请稍后重试。') from None
+        raise RuntimeError('FoxJoy 去混响模型正在安装、校验或卸载，请稍后重试。') from None
+
+
+def install(progress=print, check=None, root=None, *, force: bool = False, source: str = 'auto') -> dict[str, Any]:
+    owned = Path(COMPONENT if root is None else root)
+    source = normalize_component_source(source)
+    with _component_lock(owned):
+        if not force and available(owned):
+            progress(1, 1, 'FoxJoy 去混响模型已就绪')
+            return status(owned)
+        items = (MODEL_SPEC, META_SPEC)
+        total = sum(i['bytes'] for i in items)
+        if shutil.disk_usage(owned).free < total * 3 + 128 * 1024**2:
+            raise OSError('磁盘空间不足，安装 FoxJoy 去混响模型至少需要 350 MB 空间。')
+        stage = owned / 'staging'
+        backup = owned / 'previous'
+        dest = owned / 'current'
+        remove_owned_tree(stage, owned)
+        stage.mkdir(parents=True, exist_ok=True)
+        completed = 0
+        downloads = []
+        try:
+            for idx, item in enumerate(items):
+                check_cancelled(check)
+
+                def update(done, count, message, base=completed, number=idx + 1):
+                    progress(base + done, total, f'{message} · 文件 {number}/{len(items)}')
+
+                dl_path = download(pinned_component_item(item), owned / 'downloads', update, check, source=source)
+                downloads.append(dl_path)
+                shutil.copyfile(dl_path, stage / item['name'])
+                completed += item['bytes']
+            check_cancelled(check)
+            atomic_json(stage / 'installed.json', {
+                'component': 'dereverb_foxjoy',
+                'files': {i['name']: i['sha256'] for i in items},
+            })
+            replace_verified_tree(stage, dest, backup, owned, lambda d: resolve_files(d) is not None)
+            for p in downloads:
+                p.unlink(missing_ok=True)
+            remove_owned_tree(owned / 'downloads', owned)
+            progress(total, total, 'FoxJoy 去混响模型安装完成')
+            return status(owned)
+        finally:
+            remove_owned_tree(stage, owned)
 
 
 def should_dereverb(dry_vocal_health: dict[str, Any] | None) -> tuple[bool, str]:
@@ -287,7 +296,7 @@ def dereverb_for_analysis(
     active_provider = session.get_providers()[0]
     log(f'分析专用去混响（FoxJoy · {active_provider}）：开始处理 {source_wav.name}（交付人声保持原样）……', flush=True)
     for idx, start in enumerate(positions):
-        cancelled(job)
+        job_cancelled(job)
         size = min(chunk, padded.shape[-1] - start)
         wave = np.pad(padded[:, start:start + size], ((0, 0), (0, chunk - size)))
         tensor = transform.forward(wave, bins)
@@ -320,7 +329,7 @@ def dereverb_for_analysis(
     pending = out_dry_wav.with_name(out_dry_wav.stem + '.pending.wav')
     try:
         sf.write(str(pending), dry.astype(np.float32, copy=False), sr, subtype='FLOAT')
-        cancelled(job)
+        job_cancelled(job)
         pending.replace(out_dry_wav)
     finally:
         pending.unlink(missing_ok=True)

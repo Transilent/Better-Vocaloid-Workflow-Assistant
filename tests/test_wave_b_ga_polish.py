@@ -245,5 +245,60 @@ class WaveBUiContractTests(unittest.TestCase):
         self.assertIn('def copyDiagnosticsWhenReady(', support_py)
 
 
+class WaveBPostDshRegressionTests(unittest.TestCase):
+    def test_foxjoy_install_and_component_lock_no_cancelled_collision(self):
+        from vwa.preparation import dereverb_analysis
+
+        with tempfile.TemporaryDirectory() as tmp:
+            owned = Path(tmp) / 'dereverb-foxjoy'
+            # Must expose _component_lock for component_operations uninstall
+            with dereverb_analysis._component_lock(owned) as locked:
+                self.assertEqual(locked, owned)
+
+            # Fake download writes exact expected sizes so install() runs end-to-end with callable check
+            def _fake_download(item, folder, update, check, source='auto'):
+                folder = Path(folder)
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / item['name']
+                # Create sparse/sized dummy file matching expected byte size for metadata check
+                with target.open('wb') as f:
+                    f.seek(item['bytes'] - 1)
+                    f.write(b'\x00')
+                return target
+
+            with mock.patch.object(dereverb_analysis, 'download', side_effect=_fake_download):
+                st = dereverb_analysis.install(
+                    progress=lambda *_a: None,
+                    check=lambda: False,
+                    root=owned,
+                )
+                self.assertTrue(st['ready'])
+
+            # Cancellation callable must raise InterruptedError (not TypeError: Path(function))
+            with self.assertRaises(InterruptedError):
+                dereverb_analysis.install(
+                    progress=lambda *_a: None,
+                    check=lambda: True,
+                    root=owned,
+                    force=True,
+                )
+
+    def test_curve_statistics_accepts_numpy_scalars(self):
+        import numpy as np
+        from vwa.tuning.vocal_expression import curve_statistics
+
+        params = {'loudness': {'points': [np.int64(0), np.float64(0.0), np.int64(480), np.float32(1.5)]}}
+        stats = curve_statistics(params, 'loudness', require_variation=True)
+        self.assertEqual(stats['point_count'], 2)
+        self.assertTrue(stats['has_variation'])
+
+    def test_installer_prewarm_and_retired_pedalboard_contracts(self):
+        dl_cs = (ROOT / 'packaging/online-installer/DownloadEngine.cs').read_text(encoding='utf-8')
+        self.assertIn('sys.pycache_prefix = sys.argv[1]', dl_cs)
+        mig_cs = (ROOT / 'packaging/online-installer/MigrationEngine.cs').read_text(encoding='utf-8')
+        self.assertIn('IsRetiredOptionalSubdir', mig_cs)
+        self.assertLess(mig_cs.index('result.ReceiptPath = WriteReceipt('), mig_cs.index('result.CleanedOldApp = CleanupOldAppBody('))
+
+
 if __name__ == '__main__':
     unittest.main()
