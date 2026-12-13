@@ -14,6 +14,7 @@ import numpy as np
 import soundfile as sf
 from vwa.analysis import vocal_analyzer
 from vwa.tuning.vocal_expression import analyze, apply_svp, energy_frames, settings, simplify, TempoMap, SV_QUARTER
+from vwa.tuning.vocal_expression import _automation_anchors
 
 
 def raises(exception, function, *args, **kwargs):
@@ -33,6 +34,13 @@ assert settings({}) == (False, .6)
 for strength in (True, float('nan'), float('inf'), -.1, 1.1, '0.6'):
     raises(ValueError, settings, {'dynamics_strength': strength})
 raises(ValueError, settings, {'reference_dynamics': 'true'})
+# Regression: measured SVP automation anchors can contain numpy scalars (legacy reference
+# expression path rounds np.float64 values); they must normalize, not raise.
+assert _automation_anchors([[np.float64(8.0), 0.0]])[0] == {'seconds': 8.0, 'value': 0.0, 'sample_index': 0}
+assert _automation_anchors([[8.0, np.float32(0.0)]])[0]['value'] == 0.0
+raises(ValueError, _automation_anchors, [['8.0', 0.0]])
+raises(ValueError, _automation_anchors, [[True, 0.0]])
+raises(ValueError, _automation_anchors, [[float('nan'), 0.0]])
 clock = TempoMap([{'position': 0, 'bpm': 120}, {'position': 4 * SV_QUARTER, 'bpm': 60}])
 assert clock.to_seconds(4 * SV_QUARTER) == 2
 assert clock.to_seconds(6 * SV_QUARTER) == 4

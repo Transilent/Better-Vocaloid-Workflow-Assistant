@@ -3,6 +3,7 @@ import bisect
 import copy
 import json
 import math
+import numbers
 from pathlib import Path
 from vwa.app.vwa_io import atomic_write_bytes
 from vwa.tuning.tuning_expression_helpers import (
@@ -118,9 +119,9 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
     edges = np.pad(active, 1)
     keep = active | edges[:-2] | edges[2:]
     raw = dict(zip(times[keep].round(6).tolist(), gains[keep].tolist()))
-    raw.update((round(edge, 6), 0.) for edge in boundaries)
+    raw.update((float(round(edge, 6)), 0.) for edge in boundaries)
     if active[-1]:
-        raw[round(metadata['duration_seconds'], 6)] = 0.
+        raw[float(round(metadata['duration_seconds'], 6))] = 0.
     samples = sorted(raw.items())
     points = samples if preserve_samples else simplify(samples)
     phrases = 0
@@ -132,7 +133,7 @@ def analyze(path, intervals, strength=.6, cancel=lambda: None, *, preserve_sampl
                   boundary_extension_seconds=round(float(np.count_nonzero(active & ~inside)) * hop, 3),
                   gain_min_db=round(min(active_values), 3), gain_max_db=round(max(active_values), 3),
                   point_count=len(points), frames_analyzed=len(times), samples_preserved=preserve_samples,
-                  points=[[round(t, 6), round(value, 3)] for t, value in points])
+                  points=[[float(round(t, 6)), float(round(value, 3))] for t, value in points])
     return report
 
 
@@ -327,8 +328,13 @@ def _automation_anchors(points):
         if not isinstance(point,(list,tuple)) or len(point)!=2:
             raise ValueError(f'参数自动化样本格式无效（样本={index}）。')
         seconds,value=point
-        if (type(seconds) not in (int,float) or not math.isfinite(seconds)
-                or type(value) not in (int,float) or not math.isfinite(value)):
+        # numpy scalars (np.float32/np.float64) are numbers.Real but were rejected by the old
+        # exact-type check, crashing legacy reference-expression exports; normalize to float.
+        if (isinstance(seconds,bool) or not isinstance(seconds,numbers.Real)
+                or isinstance(value,bool) or not isinstance(value,numbers.Real)):
+            raise ValueError(f'参数自动化样本不是有限数值（样本={index}，秒={seconds!r}，数值={value!r}）。')
+        seconds,value=float(seconds),float(value)
+        if not math.isfinite(seconds) or not math.isfinite(value):
             raise ValueError(f'参数自动化样本不是有限数值（样本={index}，秒={seconds!r}，数值={value!r}）。')
         if previous is not None:
             if seconds==previous:
