@@ -952,6 +952,7 @@ def _load_with_converter(converter, path: Path, fmt: str):
     if fmt == 'ccs':
         return _load_ccs(path, opts)[0]
     if fmt == 'svp':
+        from libresvip.core.tick_counter import skip_tempo_list
         from libresvip.plugins.svp.synthv_studio_converter import SynthVStudioConverter, SVProject, SynthVParser
         from vwa.formats.svp_adapter import json_payload
 
@@ -960,7 +961,16 @@ def _load_with_converter(converter, path: Path, fmt: str):
         model = SVProject.model_validate_json(json_payload(path.read_bytes()).decode('utf-8-sig'), context={'path': path})
         if options.instant and model.instant_mode_enabled is not None:
             options.instant = model.instant_mode_enabled
-        return SynthVParser(options).parse_project(model)
+        parsed = SynthVParser(options).parse_project(model)
+        # SynthVParser shifts non-zero tempo events by +first_bar_tick; normalize to
+        # unshifted song-time so SV1 matches SV2/USTX/ACEP/MIDI/CCS/SVIP3 loaders.
+        if parsed.time_signature_list and parsed.song_tempo_list:
+            first_bar = round(parsed.time_signature_list[0].bar_length())
+            if first_bar > 0:
+                parsed = parsed.model_copy(update={
+                    'song_tempo_list': skip_tempo_list(parsed.song_tempo_list, first_bar),
+                })
+        return parsed
     try:
         return converter.load(path, opts)
     except Exception as exc:
@@ -1178,12 +1188,19 @@ _USTX_PARAMS = {'dyn': 'volume', 'brec': 'breath', 'tenc': 'strength'}
 def _write_ustx_expressions(path, project):
     from vwa.formats.ustx_adapter import declare_reference_curve, encode, read
 
+    from libresvip.model.base import SingingTrack
+
     raw = path.read_bytes()
     data = read(raw)
     width = round(project.time_signature_list[0].bar_length())
     changed = False
     for part in data.get('voice_parts', []):
-        track = project.track_list[part['track_no']]
+        track_no = part.get('track_no')
+        if not isinstance(track_no, int) or not 0 <= track_no < len(project.track_list):
+            continue
+        track = project.track_list[track_no]
+        if not isinstance(track, SingingTrack) or getattr(track, 'edited_params', None) is None:
+            continue
         for abbr, channel in _USTX_PARAMS.items():
             points = {}
             for p in getattr(track.edited_params, channel).points.root:
@@ -1228,10 +1245,15 @@ def _dump_acep2(path, project, converter, language):
         for m in project.time_signature_list
     ]
     first_bar = round(project.time_signature_list[0].bar_length())
-    vocals = [t for t in project.track_list if isinstance(t, SingingTrack) and t.note_list]
+    vocals = [t for t in project.track_list if isinstance(t, SingingTrack)]
     native = [t for t in data['tracks'] if t['type'] == 'sing']
+    if len(vocals) != len(native):
+        vocals = [t for t in vocals if t.note_list]
+        native = [t for t in native if t.get('patterns')]
     for voice, target in zip(vocals, native, strict=True):
-        pattern, = target['patterns']
+        if not voice.note_list or not target.get('patterns'):
+            continue
+        pattern = target['patterns'][0]
         params = pattern['parameters']
         start = round(pattern['pos'])
         end = start + round(pattern['dur'])
@@ -1247,8 +1269,8 @@ def _dump_acep2(path, project, converter, language):
                         points = []
                 elif start <= tick <= end:
                     points.extend((tick - start, value))
-            if not segments:
-                raise ValueError('ACEP2 音高与片段没有交集，请检查音高时间轴。')
+            if points:
+                segments.append({'type': 'anchor', 'points': points})
         params['pitchDelta'] = segments
         for key, curve, low, neutral, high in (
             ('energy', source.volume, 0, 1, 2),
@@ -1349,19 +1371,15 @@ def _dump_and_verify_one(
                 pending.write_text(render(cues, target_format), encoding='utf-8', newline='\n')
             else:
                 writer_input = draft
-                if target_format == 'ustx':
-                    # UstxGenerator subtracts its first-bar prefix from every noninitial tempo.
-                    from libresvip.core.tick_counter import shift_tempo_list
-                    width = int(draft.time_signature_list[0].bar_length())
-                    writer_input = draft.model_copy(update={
-                        'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
-                    })
-                if target_format == 'ufdata':
+                if target_format in ('svp', 'ustx', 'ufdata') and draft.time_signature_list and draft.song_tempo_list:
+                    # SynthVGenerator, UstxGenerator and UFDataGenerator all call
+                    # skip_tempo_list(..., first_bar_tick) on write; pre-shift uniformly.
                     from libresvip.core.tick_counter import shift_tempo_list
                     width = round(draft.time_signature_list[0].bar_length())
-                    writer_input = draft.model_copy(update={
-                        'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
-                    })
+                    if width > 0:
+                        writer_input = draft.model_copy(update={
+                            'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
+                        })
                 if target_format == 'acep':
                     _dump_acep2(pending, writer_input, converter, language)
                 else:

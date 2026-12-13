@@ -1,0 +1,249 @@
+"""Wave B GA polish regression tests.
+
+Covers:
+1. SV2 pitchControls gap preservation & ACEP2 pointsVUV muting in tuning_native_pitch.
+2. USTX expression track_no guard and ACEP2 empty-track serialization logic.
+3. ACE Studio bridge flag-injection hardening, JSON banner skip & geometry validation.
+4. Mixdown native core auto-mode fallback to ScientificEffects on DLL failure.
+5. Video preview_alignment still-image (-loop 1 + even-dimension scale) command construction.
+6. Config canonicalization preserving beta channel when updates.channel is omitted.
+7. Preparation recommendation preferring duality_kara2.
+8. Pinned ModelScope mirror wiring for qwen_runtime, FoxJoy dereverb, and UVR MDX models.
+9. QML UI/Liquid Glass contracts (UiToastStack no live blurSource binding on UiGlassSurface,
+   UiSegmentedControl visibility gate, no hardcoded switch widths, copyDiagnosticsWhenReady).
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src'
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+
+class WaveBPitchAndFormatTests(unittest.TestCase):
+    def test_sv2_pitch_controls_split_per_item_no_cross_note_ramp(self):
+        from vwa.tuning import tuning_native_pitch
+
+        part = {
+            'pitchControls': [
+                {'type': 'point', 'pos': 480, 'pitch': 60.0},
+                {'type': 'curve', 'pos': 2400, 'pitch': 64.0, 'points': [0, 0.0, 240, 1.0]},
+            ]
+        }
+        curves = tuning_native_pitch._collect({}, 'svp', part)
+        self.assertEqual(len(curves), 2)
+        self.assertEqual(curves[0].mode, 'absolute_anchors')
+        self.assertEqual(curves[1].mode, 'absolute_anchors')
+        # Point at 480 and curve at 2400..2640 must NOT be merged into one curve across the 1920-tick gap.
+        self.assertEqual(len(curves[0].positions), 1)
+        self.assertEqual(len(curves[1].positions), 2)
+
+    def test_acep2_anchors_mute_unvoiced_points_vuv_no_spike(self):
+        from vwa.tuning import tuning_native_pitch
+
+        part = {
+            'parameters': {
+                'pitchDelta': [
+                    {
+                        'type': 'anchor',
+                        'points': [[0, 60.0], [120, 60.5], [240, 0.0], [360, 62.0]],
+                    }
+                ],
+                'pointsVUV': [[0, 1.0], [200, 0.0], [320, 1.0]],
+            }
+        }
+        curves = tuning_native_pitch._collect({}, 'acep', part)
+        self.assertEqual(len(curves), 2)
+        # All emitted anchor values should be valid MIDI-semitone * 100 values (> 5000), never 0 / -6000 spikes.
+        for curve in curves:
+            self.assertTrue(all(v > 5000.0 for v in curve.values), f'Unexpected low pitch value: {curve.values}')
+
+    def test_project_convert_worker_guards_ustx_track_no_and_empty_acep2(self):
+        worker_src = (ROOT / 'src/vwa/formats/project_convert_worker.py').read_text(encoding='utf-8')
+        # Guard present before indexing track_list in _write_ustx_expressions
+        self.assertIn('if not isinstance(track_no, int) or not 0 <= track_no < len(project.track_list):', worker_src)
+        # SV1 multi-tempo normalization present
+        self.assertIn('skip_tempo_list', worker_src)
+
+
+class WaveBAceBridgeTests(unittest.TestCase):
+    def test_ace_bridge_response_skips_banner_lines(self):
+        from vwa.formats import ace_bridge
+
+        payload = 'ACE Studio CLI v1.2\n[warn] loading bridge...\n{"ok": true, "state": "bridge-ready"}\n'
+        parsed = ace_bridge._response(payload)
+        self.assertEqual(parsed.get('state'), 'bridge-ready')
+
+    def test_ace_bridge_probe_kwarg_prevents_help_flag_injection(self):
+        from vwa.formats import ace_bridge
+
+        captured = []
+
+        class _FakeProc:
+            returncode = 0
+
+            def __init__(self, cmd, **kwargs):
+                captured.append(cmd)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def communicate(self, timeout=None):
+                if '--help' in captured[-1] and '--json' not in captured[-1]:
+                    return b'Usage: --track-index --with-tempo --with-time-signatures --pos', b''
+                return b'{"ok": true}', b''
+
+        with mock.patch.object(ace_bridge, 'find_cli', return_value=Path('C:/fake/acestudio-cli.exe')), \
+                mock.patch('subprocess.Popen', side_effect=_FakeProc):
+            call = ace_bridge._client(lambda: False)
+            # Passing '--help' as a user argument WITHOUT probe=True MUST still append '--json'
+            call('track', 'create', '--name', '--help')
+            self.assertIn('--json', captured[-1])
+            # Passing probe=True omits '--json' and returns raw help text
+            text = call('import', 'file', '--help', probe=True)
+            self.assertNotIn('--json', captured[-1])
+            self.assertIn('--track-index', text)
+
+    def test_ace_bridge_geometry_rejects_malformed_notes(self):
+        from vwa.formats import ace_bridge
+
+        with self.assertRaises(RuntimeError):
+            ace_bridge._geometry([{'pos': 'bad', 'dur': 100}], {'pos': 0, 'dur': 480}, {'notes': []})
+
+
+class WaveBMixdownAndVideoTests(unittest.TestCase):
+    def test_mixdown_auto_falls_back_to_scientific_on_dll_error(self):
+        from vwa.mixdown import mixdown_native_core
+
+        with mock.patch.dict(os.environ, {'VWA_MIXDOWN_ENGINE': 'auto'}), \
+                mock.patch.object(mixdown_native_core, 'NativeEffects', side_effect=OSError('missing dll')):
+            effects, backend_name = mixdown_native_core.resolve_mixdown_backend(root=ROOT)
+            self.assertEqual(backend_name, 'scipy')
+            self.assertEqual(type(effects).__name__, 'ScientificEffects')
+
+    def test_preview_alignment_still_image_uses_loop_and_even_scale(self):
+        from vwa.delivery import video_mixdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img = root / 'cover.png'
+            img.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\x00' * 16)
+            mix = root / 'mix.wav'
+            mix.write_bytes(b'RIFF' + b'\x00' * 40)
+            out_path = root / 'preview.mp4'
+
+            recorded_cmds = []
+
+            class _FakeProc:
+                returncode = 0
+
+                def __init__(self, cmd, **kwargs):
+                    recorded_cmds.append(cmd)
+                    Path(cmd[-1]).write_bytes(b'\x00' * 128)
+
+                def poll(self):
+                    return 0
+
+                def communicate(self, timeout=None):
+                    return b'', b''
+
+            with mock.patch.object(video_mixdown, 'load_config', return_value={'ffmpeg': 'ffmpeg.exe'}), \
+                    mock.patch('subprocess.Popen', side_effect=_FakeProc):
+                result = video_mixdown.preview_alignment(str(img), str(mix), 0.0, out_path, lambda: False)
+                self.assertTrue(Path(result).is_file())
+                self.assertTrue(recorded_cmds)
+                cmd = recorded_cmds[0]
+                self.assertIn('-loop', cmd)
+                self.assertIn('1', cmd)
+                self.assertTrue(any('trunc(iw/2)*2' in str(arg) for arg in cmd), f'Missing even-dim scale in {cmd}')
+
+
+class WaveBConfigRecommendationAndMirrorTests(unittest.TestCase):
+    def test_config_canonical_preserves_beta_channel_when_omitted(self):
+        from vwa.app import updater, vwa_config
+
+        with mock.patch.object(updater, 'current_channel', return_value='beta'):
+            canon = vwa_config._canonical({'schema_version': 4, 'updates': {}})
+            self.assertEqual(canon['updates']['channel'], 'beta')
+
+    def test_recommendation_prefers_duality_kara2(self):
+        from vwa.preparation import preparation_recommendation
+
+        resources = SimpleNamespace(preference='auto')
+        choice = preparation_recommendation._preferred_roformer_candidate(resources)
+        self.assertEqual(choice[0], 'duality_kara2')
+        self.assertEqual(choice[1], 'webgpu')
+
+        cpu_choice = preparation_recommendation._preferred_roformer_candidate(SimpleNamespace(preference='cpu'))
+        self.assertEqual(cpu_choice[0], 'duality_kara2')
+        self.assertEqual(cpu_choice[1], 'cpu')
+
+    def test_qwen_runtime_pack_and_mirrors_pinned_to_modelscope_commit(self):
+        from vwa.app import feature_components
+        from vwa.preparation import dereverb_analysis, download_sources
+
+        _spec, _items, rt_items = feature_components._validated('chinese', ROOT)
+        self.assertEqual(len(rt_items), 19)
+        asset = feature_components._runtime_archive_asset('chinese', ROOT, rt_items)
+        self.assertIsNotNone(asset)
+        self.assertIn('Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22', asset['url'])
+
+        for item in (dereverb_analysis.MODEL_SPEC, dereverb_analysis.META_SPEC):
+            urls = download_sources.component_download_urls(item, 'auto')
+            self.assertIn('Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22', urls[0])
+            self.assertTrue(any('pengzhendong' in u for u in urls[1:]), f'Missing fallback mirror in {urls}')
+
+        # Verify UVR MDX entries in runtime-features.json put Transilent mirror at priority 1
+        rf = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))
+        by_sha = {row['sha256']: row['mirrors'] for row in rf['component_mirrors']}
+        for sha in (
+            'bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4',
+            '317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc',
+        ):
+            mirrors = by_sha[sha]
+            self.assertEqual(mirrors[0]['priority'], 1)
+            self.assertIn('Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22', mirrors[0]['url'])
+            self.assertGreaterEqual(len(mirrors), 2)
+
+
+class WaveBUiContractTests(unittest.TestCase):
+    def test_qml_liquid_glass_and_switch_width_hygiene(self):
+        toast_qml = (ROOT / 'src/quick_ui/UiToastStack.qml').read_text(encoding='utf-8')
+        # Keep no-op property Item blurSource for call-site compatibility, but never bind blurSource inside UiGlassSurface
+        glass_block = re.search(r'UiGlassSurface\s*\{[^}]*\}', toast_qml)
+        self.assertIsNotNone(glass_block)
+        self.assertNotIn('blurSource', glass_block.group(0))
+
+        seg_qml = (ROOT / 'src/quick_ui/core/UiSegmentedControl.qml').read_text(encoding='utf-8')
+        self.assertIn('segments.visible', seg_qml)
+
+        for rel in (
+            'src/quick_ui/PreparationPage.qml',
+            'src/quick_ui/ProjectConvertPage.qml',
+            'src/quick_ui/SettingsPage.qml',
+        ):
+            text = (ROOT / rel).read_text(encoding='utf-8')
+            self.assertIsNone(
+                re.search(r'UiCheckBox\s*\{[^}]*implicitWidth\s*:\s*(?:35|40|45)\b', text),
+                f'Found hardcoded switch implicitWidth in {rel}',
+            )
+
+        support_py = (ROOT / 'src/vwa/ui/quick_support.py').read_text(encoding='utf-8')
+        self.assertIn('def copyDiagnosticsWhenReady(', support_py)
+
+
+if __name__ == '__main__':
+    unittest.main()

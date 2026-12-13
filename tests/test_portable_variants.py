@@ -55,7 +55,7 @@ for entry in portable_entries:
     if entry['file'] == 'config.json' or entry['file'].startswith(('dependencies/', 'models/', 'vendor/')):
         continue
     update_apply.validate_file({'file': entry['file'], 'bytes': 1, 'sha256': '0' * 64})
-assert len(actual_omitted)==33 and sum(e['bytes'] for e in actual_omitted)>4*1024**3
+assert len(actual_omitted)==22 and sum(e['bytes'] for e in actual_omitted)>4*1024**3
 assert not any('Qwen3-ASR-1.7B-dml/' in name or 'qwen3asr_dml/bin/' in name for name in set(actual_sources)|set(actual_dependencies))
 assert any('/romajiASR/' in name for name in actual_dependencies)
 # These docs are installed at the archive root, not beneath docs/. Resolve

@@ -1009,7 +1009,7 @@ class QuickSupport(QObject):
             if isinstance(error, InterruptedError):
                 return
             if error is None:
-                self.owner.pushToast(f'连接正常（{result} 可用）。', 'success')
+                self.owner.pushToast(tr('连接正常（{0} 可用）。', result), 'success')
             else:
                 self.owner.pushToast('连接失败，请检查代理地址或切换下载源。', 'warning')
 
@@ -1488,6 +1488,16 @@ class QuickSupport(QObject):
         self._diagnostics.update(open=True, message=''); self.refreshDiagnostics()
 
     @Slot()
+    def copyDiagnosticsWhenReady(self):
+        self._copy_diagnostics_pending = True
+        if self._diagnostics['open'] and not self._diagnostics['busy'] and self._diagnostics['text']:
+            self._copy_diagnostics_pending = False
+            self.copyDiagnostics()
+            return
+        self._diagnostics.update(open=True, message='')
+        self.refreshDiagnostics()
+
+    @Slot()
     def refreshDiagnostics(self):
         if not self._diagnostics['open'] or self._diagnostic_lane.kind: return
         self._diagnostics.update(busy=True, message=''); self.diagnosticsChanged.emit()
@@ -1503,9 +1513,27 @@ class QuickSupport(QObject):
         proxy_mode = str(self.state.values.get('network_proxy_mode', 'direct'))
         native_dir = resolve_component_path('components/native-audio')
         native_status = ', '.join(f'{d}={"ok" if (native_dir / d).is_file() else "missing"}'
-                                  for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'))
+                                  for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll', 'vwa_mixdown_core.dll'))
+        active_rhi = 'unknown'
+        dpr_text = 'unknown'
+        try:
+            app_inst = QGuiApplication.instance()
+            if app_inst is not None:
+                scr = app_inst.primaryScreen()
+                if scr is not None:
+                    dpr_text = f'{scr.devicePixelRatio():.2f}'
+                for win in app_inst.topLevelWindows():
+                    iface = getattr(win, 'rendererInterface', lambda: None)()
+                    if iface is not None:
+                        active_rhi = str(iface.graphicsApi()).rsplit('.', 1)[-1]
+                        break
+        except Exception:
+            pass
+        from vwa.app.vwa_paths import LAYOUT
+        theme_mode = f'{self.state.values.get("theme", "system")}/{self.state.values.get("material", "auto")}/rm={int(bool(self.state.values.get("reduce_motion", False)))}'
         lines = [
-            f'VWA: {self.version}', f'Qt Quick: {qVersion()}', f'{tr("渲染后端")}: {render_label}',
+            f'VWA: {self.version} ({LAYOUT.mode})', f'Qt Quick: {qVersion()} · RHI={active_rhi} · DPR={dpr_text}',
+            f'{tr("渲染后端")}: {render_label} · {theme_mode}',
             f'{tr("系统")}: {system} ({platform.machine()})',
             f'Python: {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
             f'{tr("界面语言")}: {self.state.values["ui_language"]}', f'{tr("界面缩放")}: {self.state.values["ui_scale"]}%',
@@ -1560,6 +1588,9 @@ class QuickSupport(QObject):
                 report += ['', tr('本机日志暂不可读写；摘要可能仅包含本次运行。')]
             self._diagnostics['text'] = '\n'.join(report)
             self.diagnosticsChanged.emit()
+            if getattr(self, '_copy_diagnostics_pending', False):
+                self._copy_diagnostics_pending = False
+                self.copyDiagnostics()
 
         self._diagnostic_lane.start('diagnostics', work, finish)
 

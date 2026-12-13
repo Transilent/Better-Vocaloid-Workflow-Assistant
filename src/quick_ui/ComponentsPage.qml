@@ -572,7 +572,7 @@ Rectangle {
                                 }
                                 Caption {
                                     visible: page.current.managed_kind === "builtin_core" && page.current.status !== "ready"
-                                        && (page.current.id !== "expression" || page.current.status === "error")
+                                        && (!page.current.can_install || page.current.status === "error")
                                     text: page.current.status === "error"
                                         ? page.t("请检查安装目录是否可读取，然后重新检查。")
                                         : page.t("请用 VWA 安装程序修复内置组件，再返回当前工作区。")

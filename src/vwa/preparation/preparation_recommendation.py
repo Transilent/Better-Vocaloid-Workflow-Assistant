@@ -78,8 +78,9 @@ def local_resources(draft, preference):
     # ONNX chooses its packaged WebGPU runtime and preferred local precision itself.
     amd = bool(adapter and adapter == preferred and vendor == 'AMD' and onnx.get('recommend_onnx'))
     ram = runtime_devices.available_memory() or None
+    from vwa.app.vwa_paths import effective_components_root
     return Resources(
-        ram, _free_bytes(draft.fields['output_directory'] or output_directory()), _free_bytes(ROOT),
+        ram, _free_bytes(draft.fields['output_directory'] or output_directory()), _free_bytes(effective_components_root(ROOT)),
         vendor, vram, shared, bool(adapter and gpu.get('dml_ready')) if gpu.get('onnxruntime', {}).get('version') else None,
         bool(cuda_headroom and preference in ('auto', 'cuda') and _cuda_128_driver()),
         amd, onnx.get('recommended_precision', ''), preference,
@@ -232,7 +233,7 @@ def probe_recommendation(draft, language, priority, preference, check):
     alternate = None
     if draft.voice_mode != 'import':
         core.append('builtin')
-        alternate = _higher_quality(resources)
+        alternate = _preferred_roformer_candidate(resources)
     rows = component_operations.preparation_catalog((*core, *lyric), alternate=alternate, check=check)
     return resources, recommend(draft, language, priority, resources, rows)
 

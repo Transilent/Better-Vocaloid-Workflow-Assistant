@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 4.0.0 — 2026-12-13
+
+### 正式版（GA）里程碑亮点
+- **纯 MIT C++17 原生 5 槽混音核（彻底告别 GPL 外部依赖）**：
+  - 内置自研 `vwa_mixdown_core.dll`（纯 MIT 许可），原生实现去齿音、4 段 EQ、门限、压缩、混响与真峰值限幅（实时处理性能 **25x+**），完全移除 GPL Pedalboard 与 LGPL `vwa_limiter.dll`，并在 DLL 不可用时自动安全回退科学处理路径。
+- **新一代人声分离、联合音高与去混响管线**：
+  - 引入 **Mel-Band RoFormer Duality+KARA2** 三轨高精度分离（Apache-2.0，跨厂商 ONNX WebGPU / CPU 自动回退，显存不足或 TDR 推理中断时自动切换 CPU 续跑）；
+  - 引入 **SwiftF0 + RMVPE** 联合音高分析与反常尖刺抑制，修复多轨音高下陷、强平与跳变；
+  - 引入非破坏性的 **FoxJoy Reverb_HQ** 分析专用去混响（仅作用于分析临时轨，绝不改动交付干声）；
+  - 准备工作流正式支持**粤语**识别与中／粤／英统一识别包，并整合「准备方案」推荐体系。
+- **Studio A + Liquid Glass 原生桌面体验（Qt 6.10.3）**：
+  - 适配 `CNDY1390/liquid-glass-surfaces` 与 `Kyant0/AndroidLiquidGlass` 的 Qt Quick 6 液态玻璃材质与弹簧动力学（支持纯软件渲染自动关闭 GPU 特效、休眠页面自动释放 FBO、消除 Toast 60fps 离屏抓帧开销）；
+  - 完善原生 `Win32FramelessHost`、全编辑器 `QUndoStack`、8 领域模块化中／英／日三语（修复全部 CJK 泄露与缺失键）。
+- **统一安装与维护助手（`VWA-Setup-4.0.0-x64.exe`）与瘦身发行体系**：
+  - 提供 **Core 轻量版**（单文件 ZIP）+ **Full 完整版**（分卷 ZIP）+ **`VWA-Setup-4.0.0-x64.exe`**，精简超过 150 MiB 未使用的运行库依赖（`pyopenjtalk`、`pythonwin`、`pip/setuptools/wheel` 及 11 个无引用 `llama` DLL）；
+  - 修复 v3.0.0 → v4.0.0 原地升级配置保留（完整保留旧版 `output_directory`、外观与 `qwen3asr_dml/bin` 运行库）、升级事务双轨回滚保护与 `VWA-Setup` 权限拒绝兜底；
+  - 所有核心修复包（含全新 `qwen_runtime` 24 MiB 补全包）、FoxJoy 去混响及 UVR MDX 模型均锁定不可变提交哈希镜像至 `Transilent/vwa-release-mirror`。
+- **关键稳定性、多格式与 ACE Studio 桥接修复**：
+  - 接入 **ACE Studio CLI 音高桥接**（致谢 `@reqiqiu111`）并修复参数注入、`-` 开头轨名、JSON 响应解析与 ACEP2 `pointsVUV` 锚点静默处理；
+  - 修复 SV1/SV2 多变速曲时间轴归一化、SV2 `pitchControls` 跨音符伪连线、ACEP2 空轨导出与静态图视频对齐预览；
+  - 修复 0 字节损坏 `VWA.lock` 自愈、扩展路径 `\\?\` 展示泄露、图形回退循环、`updates.channel` 保存覆盖、设置页环境诊断一键复制与诊断文本全路径／令牌脱敏。
+
+## 4.0.0-beta.5 — 2026-12-12
+
+### 本轮重点改动（内测版）
+- **后端现代化全面收口与 ACE Studio 桥接上线**：完成 Wave 2–4 后端架构重构（`Win32JobObject` 进程树托管、双代 `.bak` 持久化、SQLite WAL 预设索引、安全 `lxml` XML 引擎、纯 MIT `vwa_mixdown_core.dll` 切换与混音台频谱／控件修复），合入 `@reqiqiu111` 的 ACE Studio CLI 音高桥接 PR #42。
+- **新一代分离／音高／组件管理与液态玻璃体验落地**：集成 Mel-Band RoFormer Duality+KARA2、SwiftF0 联合音高去尖刺、FoxJoy 分析去混响、按语言／能力分类的一键下齐组件页、整合准备方案弹窗与 Qt Quick 6 液态玻璃界面微调。
+- **DSH 全链路真实素材端到端验收修复**：完成覆盖全部核心工作流与按钮组合的端到端验收并合入针对性修复，合并清理开发分支准备正式版收口。
+
+## 4.0.0-beta.4 — 2026-12-08
+
+### 本轮重点改动（内测版）
+- 开放准备工作流粤语支持，修复 beta.2 → beta.3「查看更新」弹窗无响应问题，并落地 Wave 2A 基础设施加固（含更新清单与目录结构边界修复）。
+
 ## 4.0.0-beta.3 — 2026-12-05
 
 ### 本轮重点改动（内测版，需要完整 Core 覆盖升级）

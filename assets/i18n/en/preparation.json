@@ -265,7 +265,7 @@
   "英文识别": "English recognition",
   "补充和声歌词": "Add harmony lyrics",
   "请先放入歌曲": "Add a song first",
-  "请填写 1–80 字的名称，不以“内置”开头。": "Enter a 1–80 character name that does not start with “内置”.",
+  "请填写 1–80 字的名称，不以“内置”开头。": "Enter a 1–80 character name that does not start with \"Built-in\".",
   "请粘贴完整的 B 站 BV 号或视频链接。": "Paste a complete Bilibili BV ID or video link.",
   "请连接音乐输入和分离节点；后续节点需接入同一条流程。": "Connect the music input and separation nodes; subsequent nodes must join the same flow.",
   "请选择一个本地 .lrc 文件。": "Choose one local .lrc file.",

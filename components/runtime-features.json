@@ -103,11 +103,6 @@
           "sha256": "b0c9815de80165ba875d4af3897abc3bb07b117cc5a453a56685bcbe101bb0bb"
         },
         {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-rpc.dll",
-          "bytes": 149504,
-          "sha256": "96ae992d91e4a6474006990003efef9b4d75866f2be892800d3e3b26d8415903"
-        },
-        {
           "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-vulkan.dll",
           "bytes": 58082816,
           "sha256": "4e14a5f2285cfbbf049408ce0b9a08f2805d07ba43b1f2b15f5d67ce6bc32bb1"
@@ -123,62 +118,12 @@
           "sha256": "9ab1cb787e52b2a36133899c01c1db1f876067d1471cd224ead85f40a8152b99"
         },
         {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-batched-bench-impl.dll",
-          "bytes": 69120,
-          "sha256": "6faa55412a4cff5dedad31928feeff797c6a0211f769c4bf33e097a00afa0dd1"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-bench-impl.dll",
-          "bytes": 392704,
-          "sha256": "e8ed799c4892a4ce733402eb8b381e8519122f5d879cfdc03896399a00b7110c"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-cli-impl.dll",
-          "bytes": 2633216,
-          "sha256": "daf96e947da3233937212882144494d754068055a970698cea5cac2bfcccb9c6"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-common.dll",
-          "bytes": 8074752,
-          "sha256": "6672fb9b3e6ee9f3bf741fa47332b44ee57353923a643786a71cba24d47db7d5"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-completion-impl.dll",
-          "bytes": 146432,
-          "sha256": "9209c21a682f67c51a150296710f19962c84b896f0d00850c7be65cd88a189c8"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-fit-params-impl.dll",
-          "bytes": 46080,
-          "sha256": "90f7e91f6dcf93d4a306a0adf73f396fae038290ef6cbde5a57efd9942506d4a"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-perplexity-impl.dll",
-          "bytes": 225792,
-          "sha256": "93abccca1d48d658c589ad23d1334fd3e9f80eb8c00ad7420280dc6adf8dabd4"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-quantize-impl.dll",
-          "bytes": 163328,
-          "sha256": "4388b1850a397667d725ca3631263071e1841a4593b8f7fb52afae46b3423aaa"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-server-impl.dll",
-          "bytes": 12365824,
-          "sha256": "b05ba10b7edb79ee02683d5713a0470397bd1a250ed6d7cb083cb128ed08a698"
-        },
-        {
           "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll",
           "bytes": 2573824,
           "sha256": "2ddc0d7eca228c66a980ddf4bab8797bdc200aca3199b62f253ef46b554c8a17"
-        },
-        {
-          "file": "dependencies/vocal2midi/inference/qwen3asr_dml/bin/mtmd.dll",
-          "bytes": 1302016,
-          "sha256": "5cb2a09182f108d3ff4674bf6ee63e037526d5a661d986a6d71c0708e063a7b4"
         }
       ],
-      "runtime_bytes": 104686648
+      "runtime_bytes": 79117880
     },
     "expression": {
       "files": [
@@ -231,9 +176,15 @@
       "mirrors": [
         {
           "id": "modelscope",
-          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR_MDXNET_KARA_2.onnx",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/UVR_MDXNET_KARA_2.onnx",
           "region": "cn",
           "priority": 1
+        },
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR_MDXNET_KARA_2.onnx",
+          "region": "cn",
+          "priority": 5
         }
       ]
     },
@@ -243,15 +194,21 @@
       "mirrors": [
         {
           "id": "modelscope",
-          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/UVR-MDX-NET-Inst_HQ_3.onnx",
           "region": "cn",
           "priority": 1
         },
         {
           "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/UVR-MDX-NET-Inst_HQ_3.onnx",
+          "region": "cn",
+          "priority": 5
+        },
+        {
+          "id": "modelscope",
           "url": "https://modelscope.cn/models/dudouer/aggapp-models/resolve/f7a5f7df01d422df51520417840e64f6da9ead67/UVR-MDX-NET-Inst_HQ_3.onnx",
           "region": "cn",
-          "priority": 2
+          "priority": 6
         }
       ]
     },
@@ -515,6 +472,23 @@
             "id": "modelscope",
             "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/0e6e496f8b56e29bc17ce6db5481644103848572/components/core-repair/VWA-Repair-ffmpeg-9d1e9c4b894a5f47.zip",
             "priority": 5,
+            "region": "cn"
+          }
+        ]
+      }
+    },
+    "qwen_runtime": {
+      "inventory_sha256": "895db0929b57f47de15aa8795fc9fbea8ca48948cc5d5076b6ca87912faffde1",
+      "asset": {
+        "name": "VWA-Repair-qwen_runtime-895db0929b57f47d.zip",
+        "bytes": 25247585,
+        "sha256": "7b0820aeab5942a5227c417e76f322b34809af05a6fffe567fa251738048b21d",
+        "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/core-repair/VWA-Repair-qwen_runtime-895db0929b57f47d.zip",
+        "mirrors": [
+          {
+            "id": "modelscope",
+            "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/core-repair/VWA-Repair-qwen_runtime-895db0929b57f47d.zip",
+            "priority": 1,
             "region": "cn"
           }
         ]

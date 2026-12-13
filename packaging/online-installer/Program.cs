@@ -21,7 +21,8 @@ namespace VwaOnlineInstaller
 
             string pinnedVersion = "";
             string manifestBase = "";
-            string variant = "full";
+            string variant = "core";
+            bool explicitVariant = false;
             string targetDir = WindowsIntegration.DefaultInstallDir();
             bool explicitTargetDir = false;
             string route = "auto";
@@ -60,7 +61,7 @@ namespace VwaOnlineInstaller
                 else if (a == "--theme" && i + 1 < args.Length) themeArg = args[++i].ToLowerInvariant();
                 else if (a == "--version" && i + 1 < args.Length) pinnedVersion = args[++i];
                 else if (a == "--manifest-base" && i + 1 < args.Length) manifestBase = args[++i];
-                else if (a == "--variant" && i + 1 < args.Length) variant = args[++i].ToLowerInvariant();
+                else if (a == "--variant" && i + 1 < args.Length) { variant = args[++i].ToLowerInvariant(); explicitVariant = true; }
                 else if (a == "--target-dir" && i + 1 < args.Length) { targetDir = args[++i]; explicitTargetDir = true; }
                 else if (a == "--wait-pid" && i + 1 < args.Length) int.TryParse(args[++i], out waitPid);
                 else if (a == "--route" && i + 1 < args.Length) route = args[++i].ToLowerInvariant();
@@ -103,7 +104,7 @@ namespace VwaOnlineInstaller
                     Console.Error.WriteLine("Choose the core, jpn or full edition.");
                     return 2;
                 }
-                return RunHeadlessInstall(pinnedVersion, manifestBase, variant, targetDir, route, proxyMode, proxyUrl,
+                return RunHeadlessInstall(pinnedVersion, manifestBase, variant, explicitVariant, targetDir, route, proxyMode, proxyUrl,
                     workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch);
             }
 
@@ -163,7 +164,7 @@ namespace VwaOnlineInstaller
         }
 
         private static int RunHeadlessInstall(
-            string pinnedVersion, string manifestBase, string variant, string targetDir,
+            string pinnedVersion, string manifestBase, string variant, bool explicitVariant, string targetDir,
             string route, string proxyMode, string proxyUrl, int workers, int chunkBytes, long parallelMin,
             bool shortcuts, bool launch)
         {
@@ -174,6 +175,14 @@ namespace VwaOnlineInstaller
                     ReleaseInfo rel = ReleaseCatalog.FetchReleaseAsync(
                         client, pinnedVersion, route, manifestBase, CancellationToken.None).GetAwaiter().GetResult();
                     PortableVariantPlan plan = rel.Plan(variant);
+                    if (plan == null && !explicitVariant)
+                    {
+                        foreach (string fallback in new[] { "core", "full", "jpn" })
+                        {
+                            plan = rel.Plan(fallback);
+                            if (plan != null) { variant = fallback; break; }
+                        }
+                    }
                     if (plan == null)
                         throw new InvalidOperationException("Variant '" + variant + "' is not available in v" + rel.Version);
 

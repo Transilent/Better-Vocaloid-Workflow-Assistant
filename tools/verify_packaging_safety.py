@@ -31,10 +31,12 @@ GENERATED_PLAN_RESERVE = 16 * MIB
 UNPINNED_FILE_LIMIT = 16 * MIB
 GENERATED = {'VWA.exe', 'Start-Quick.bat', 'components/native-audio/vwa_native_output.dll',
              'components/native-audio/vwa_chorus_pitch.dll', 'components/native-audio/chorus-pitch.json',
-             'components/native-audio/native-audio.json'}
+             'components/native-audio/native-audio.json',
+             'components/native-audio/vwa_mixdown_core.dll', 'components/native-audio/mixdown-core.json'}
 NATIVE = {
     'components/native-audio/vwa_native_output.dll': 'components/native-audio/native-audio.json',
     'components/native-audio/vwa_chorus_pitch.dll': 'components/native-audio/chorus-pitch.json',
+    'components/native-audio/vwa_mixdown_core.dll': 'components/native-audio/mixdown-core.json',
 }
 PYTHON = 'dependencies/vocal2midi/python/'
 QWEN_BIN = 'dependencies/vocal2midi/inference/qwen3asr_dml/bin/'
@@ -64,10 +66,7 @@ QWEN_RUNTIME_DLLS = (
     'ggml-cpu-cooperlake.dll', 'ggml-cpu-haswell.dll', 'ggml-cpu-icelake.dll', 'ggml-cpu-ivybridge.dll',
     'ggml-cpu-piledriver.dll', 'ggml-cpu-sandybridge.dll', 'ggml-cpu-sapphirerapids.dll',
     'ggml-cpu-skylakex.dll', 'ggml-cpu-sse42.dll', 'ggml-cpu-x64.dll', 'ggml-cpu-zen4.dll',
-    'ggml-rpc.dll', 'ggml-vulkan.dll', 'ggml.dll', 'libomp140.x86_64.dll',
-    'llama-batched-bench-impl.dll', 'llama-bench-impl.dll', 'llama-cli-impl.dll', 'llama-common.dll',
-    'llama-completion-impl.dll', 'llama-fit-params-impl.dll', 'llama-perplexity-impl.dll',
-    'llama-quantize-impl.dll', 'llama-server-impl.dll', 'llama.dll', 'mtmd.dll',
+    'ggml-vulkan.dll', 'ggml.dll', 'libomp140.x86_64.dll', 'llama.dll',
 )
 MODEL_FILES = {
     'separation': (('UVR-MDX-NET-Inst_HQ_3.onnx', 'mdx-model-data.json'),

@@ -662,7 +662,12 @@ def resolve_mixdown_backend(
         return nodes.ScientificEffects(), "scipy"
     if mode == "pedalboard":
         raise MixdownError("GPL Pedalboard 后端已退役，请使用内置纯 MIT 原生引擎 (native) 或 scipy。")
-    # Default ('auto' or empty): prefer pure MIT C++17 native mixdown core.
+    # Default ('auto' or empty): prefer pure MIT C++17 native mixdown core,
+    # falling back cleanly to SciPy if DLL loading or ABI validation fails.
     if mixdown_core_available(root=root, environment=env):
-        return NativeEffects(root=root), "native"
+        try:
+            return NativeEffects(root=root), "native"
+        except (OSError, RuntimeError, MixdownError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("Native mixdown core unavailable (%s); falling back to SciPy.", exc)
     return nodes.ScientificEffects(), "scipy"

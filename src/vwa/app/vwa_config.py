@@ -117,6 +117,12 @@ def _canonical(raw, *, override_flat=False):
         values = raw.get(section)
         values = values if isinstance(values, dict) else {}
         result[section] = {**defaults, **values}
+        if section == 'updates' and 'channel' not in values and 'update_channel' not in raw:
+            try:
+                from vwa.app.updater import current_channel
+                result[section]['channel'] = current_channel()
+            except Exception:
+                pass
         for old, (group, key) in _ALIASES.items():
             if group != section or old not in raw or (key in values and not override_flat):
                 continue

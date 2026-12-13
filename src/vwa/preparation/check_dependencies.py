@@ -81,7 +81,7 @@ def check(full=False, features=None, *, tool_paths=None):
         pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
     native_audio = {}
     native_dir = resolve_component_path('components/native-audio') if ROOT == APP_ROOT else ROOT / 'components/native-audio'
-    for dll in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll'):
+    for dll in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll', 'vwa_mixdown_core.dll'):
         present = (native_dir / dll).is_file()
         native_audio[dll] = present
         if selected is None and native_dir.is_dir() and not present:

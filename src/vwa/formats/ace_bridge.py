@@ -36,27 +36,29 @@ def find_cli():
 def _response(text):
     # Some CLI builds print a human-readable banner first.
     text = text.lstrip('\ufeff')
+    offset = 0
     for line in text.splitlines(keepends=True):
         if line.lstrip().startswith('{'):
             try:
-                obj = json.loads(text[text.index(line):].lstrip('\ufeff'))
+                obj = json.loads(text[offset:].lstrip('\ufeff'))
             except ValueError:
-                break
+                offset += len(line)
+                continue
             if isinstance(obj, dict) and obj and not obj.get('error') and not any(
                     obj.get(k) is False for k in ('ok', 'success')):
                 return obj
             break
+        offset += len(line)
     raise RuntimeError(tr('ACE Studio 返回失败或无法确认执行结果。'))
 
 
 def _client(cancelled):
     exe = find_cli()
 
-    def call(*args):
+    def call(*args, probe=False):
         if cancelled():
             raise InterruptedError(tr('已取消发送。'))
-        probe = args[-1] == '--help'
-        deadline = monotonic() + (120 if args[0] in ('import', 'app') else 45)
+        deadline = monotonic() + (120 if args and args[0] in ('import', 'app') else 45)
         with subprocess.Popen([str(exe), *args] + ([] if probe else ['--json']), cwd=exe.parent, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
@@ -67,8 +69,14 @@ def _client(cancelled):
                 except subprocess.TimeoutExpired:
                     if cancelled() or monotonic() >= deadline:
                         # Only stop this CLI request. Never terminate the editor.
-                        proc.kill()
-                        proc.wait()
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        try:
+                            proc.wait(timeout=5)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
                         if cancelled():
                             raise InterruptedError(tr('已取消发送。'))
                         raise TimeoutError(tr('ACE Studio 命令超时。'))
@@ -85,7 +93,7 @@ def _client(cancelled):
         if pitch:
             operations.append(('vocalpitch', 'write', ('--clip-uuid', '--points')))
         for group, action, flags in operations:
-            help_text = call(group, action, '--help')
+            help_text = call(group, action, '--help', probe=True)
             if not all(flag in help_text for flag in flags):
                 raise RuntimeError(tr('ACE Studio 命令不兼容，未写入工程：{0}', group + ' ' + action))
     call.capabilities = capabilities
@@ -318,7 +326,16 @@ def _geometry(call, clip, track):
     expected = sorted((n['tickOn'], n['key'], n['tickOff'] - n['tickOn']) for n in track['notes'])
     if not isinstance(actual, list) or len(actual) != len(expected):
         raise RuntimeError(tr('ACE 片段的音符数量、位置或音高与源工程不符。'))
-    rows = sorted((round(n['pos']), n['pitch'], n.get('dur', n.get('duration'))) for n in actual)
+    try:
+        rows = sorted(
+            (round(n['pos']), n['pitch'], n.get('dur', n.get('duration')))
+            for n in actual
+            if isinstance(n, dict) and isinstance(n.get('pos'), (int, float)) and isinstance(n.get('pitch'), (int, float))
+        )
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(tr('ACE 片段的音符数量、位置或音高与源工程不符。')) from exc
+    if len(rows) != len(expected):
+        raise RuntimeError(tr('ACE 片段的音符数量、位置或音高与源工程不符。'))
     shift = rows[0][0] - expected[0][0]
     for (pos, key, dur), (start, pitch, length) in zip(rows, expected):
         if pos != start + shift or key != pitch or (dur is not None and round(dur) != length):
@@ -357,7 +374,9 @@ def send(plan, *, tempo=False, meter=False, position='', cancelled, progress, ca
                 single = {**doc, 'project': {**doc['project'], 'tracks': [{**track, 'pitch': None}]}}
                 path = folder / f'voice-{i}.ufdata'
                 path.write_text(json.dumps(single, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-                name = str(track.get('name') or f'VWA {i+1}')
+                name = str(track.get('name') or f'VWA {i+1}').strip() or f'VWA {i+1}'
+                if name.startswith('-'):
+                    name = f'VWA {name}'
                 touched = True
                 created = call('track', 'create', '--type', 'sing', '--name', name)
                 idx = created.get('trackIndex')

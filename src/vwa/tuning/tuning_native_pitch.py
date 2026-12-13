@@ -78,19 +78,18 @@ def _collect(data, format, part):
             xs, ys = zip(*points)
             result.append(_curve('linear' if param.get('mode') == 'linear' else 'anchors', xs, ys))
         controls = part.get('pitchControls')
-        anchors = []
         for item in controls if isinstance(controls, list) else []:
             if not isinstance(item, dict) or not _number(item.get('pos')) or not _number(item.get('pitch')):
                 continue
             pos, key = item['pos'], item['pitch']
             if item.get('type') == 'point':
-                anchors.append((pos, key))
+                result.append(_curve('absolute_anchors', [pos], [float(key) * 100.]))
             elif item.get('type') == 'curve':
-                anchors.extend((pos + x, key + y) for x, y in _pairs(item.get('points'))
-                               if _number(x) and _number(y))
-        if anchors:
-            xs, ys = zip(*sorted(anchors))
-            result.append(_curve('absolute_anchors', xs, np.asarray(ys) * 100.))
+                pts = sorted((pos + x, key + y) for x, y in _pairs(item.get('points'))
+                             if _number(x) and _number(y))
+                if pts:
+                    xs, ys = zip(*pts)
+                    result.append(_curve('absolute_anchors', xs, np.asarray(ys, dtype=float) * 100.))
         return tuple(result)
     if format == 'ustx':
         from vwa.formats.ustx_adapter import _native_curve
@@ -168,6 +167,36 @@ def _collect(data, format, part):
                 vvals = np.asarray([_coerce_float(x) for x in vrow['values']], dtype=float)
                 voiced.append((vrow['offset'], vvals == 0.))
 
+        from vwa.formats.project_convert_compat import _parse_acep_anchor_runs
+
+        vuv_pairs = []
+        raw_vuv = params.get('pointsVUV')
+        if isinstance(raw_vuv, list) and len(raw_vuv) >= 2:
+            if isinstance(raw_vuv[0], (list, tuple)):
+                vuv_iter = ((p[0], p[1]) for p in raw_vuv if isinstance(p, (list, tuple)) and len(p) >= 2)
+            else:
+                vuv_iter = _pairs(raw_vuv)
+            for raw_t, raw_v in vuv_iter:
+                t_val, v_val = _coerce_float(raw_t), _coerce_float(raw_v)
+                if math.isfinite(t_val) and math.isfinite(v_val):
+                    vuv_pairs.append((t_val, v_val))
+            vuv_pairs.sort(key=lambda pair: pair[0])
+
+        def _is_vuv_muted(tick_val: float) -> bool:
+            if not vuv_pairs:
+                return False
+            # Step-hold lookup on sorted pointsVUV
+            lo, hi = 0, len(vuv_pairs) - 1
+            idx = -1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                if vuv_pairs[mid][0] <= tick_val:
+                    idx = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            return idx >= 0 and vuv_pairs[idx][1] == 0.0
+
         result = []
         for row in segments:
             if not isinstance(row, dict):
@@ -175,13 +204,19 @@ def _collect(data, format, part):
             row_type = str(row.get('type') or '').lower()
             has_points = isinstance(row.get('points'), list) and bool(row.get('points'))
             if row_type in ('anchor', 'curve', 'sparse') or (has_points and row_type != 'data'):
-                raw_pts = row.get('points')
-                if isinstance(raw_pts, list) and raw_pts and isinstance(raw_pts[0], (list, tuple)):
-                    pairs = [(p[0], p[1]) for p in raw_pts if isinstance(p, (list, tuple)) and len(p) >= 2]
-                else:
-                    pairs = _pairs(raw_pts)
-                if curve := _anchors(pairs, 100., mode='absolute_anchors'):
-                    result.append(curve)
+                for run in _parse_acep_anchor_runs(row.get('points')):
+                    sub: list[tuple[float, float]] = []
+                    for t_val, y_val in run:
+                        if _is_vuv_muted(t_val):
+                            if sub:
+                                xs, ys = zip(*sub)
+                                result.append(_curve('absolute_anchors', xs, np.asarray(ys, dtype=float) * 100.))
+                                sub = []
+                        else:
+                            sub.append((t_val, y_val))
+                    if sub:
+                        xs, ys = zip(*sub)
+                        result.append(_curve('absolute_anchors', xs, np.asarray(ys, dtype=float) * 100.))
             elif (row_type in ('data', '') and type(row.get('offset')) is int
                   and isinstance(row.get('values'), list) and row['values']):
                 start = row['offset']

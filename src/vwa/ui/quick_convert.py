@@ -53,7 +53,8 @@ class QuickConvert(QObject):
         self._ace_sent = False
 
     def _say(self, message, *, error: bool = False):
-        self._notice = str(message or '')
+        text = str(message or '')
+        self._notice = tr(text) if text else ''
         self._error = bool(error)
         self.changed.emit()
 
@@ -165,6 +166,7 @@ class QuickConvert(QObject):
             'aceReady': self._ace_plan is not None,
             'aceSent': self._ace_sent,
             'aceEligible': bool(info and self._selected_tracks and info['format'] != 'svip3'
+                                and (info['format'] != 'musicxml' or info.get('musicxmlBridgeReady'))
                                 and (info['format'] == 'ufdata' or self._catalog.get('runtimeAvailable'))),
             'nativeFormat': native_format,
             'canSaveCopy': bool(self._copy_source and not busy),
@@ -235,8 +237,18 @@ class QuickConvert(QObject):
             elif src_fmt == 'acep':
                 self._target_format = 'ufdata'
             if for_ace:
-                self._pitch_mode = 'keep'
-                self._ace_open = True
+                eligible = bool(
+                    self._selected_tracks
+                    and src_fmt != 'svip3'
+                    and (src_fmt != 'musicxml' or result.get('musicxmlBridgeReady'))
+                    and (src_fmt == 'ufdata' or self._catalog.get('runtimeAvailable'))
+                )
+                if eligible:
+                    self._pitch_mode = 'keep'
+                    self._ace_open = True
+                else:
+                    self._say('当前工程暂不支持直接发送到 ACE Studio。', error=True)
+                    return
             self._say(f"已载入 {result['fileName']}（{result['formatShort']} · {result['totalNotes']} 个音符）")
 
         self.worker.start('project-convert-inspect', work, finish, route='project_convert')
@@ -248,6 +260,9 @@ class QuickConvert(QObject):
         self._inspection = None
         self._copy_source = ''
         self._selected_tracks = []
+        self._ace_plan = None
+        self._ace_open = False
+        self._ace_sent = False
         if not self._custom_output_dir:
             self._output_dir = ''
         self._receipt = None

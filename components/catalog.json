@@ -154,8 +154,14 @@
       "mirrors": [
         {
           "id": "modelscope",
-          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/Reverb_HQ_By_FoxJoy.onnx",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/Reverb_HQ_By_FoxJoy.onnx",
           "priority": 1,
+          "region": "cn"
+        },
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/Reverb_HQ_By_FoxJoy.onnx",
+          "priority": 5,
           "region": "cn"
         }
       ]
@@ -167,8 +173,14 @@
       "mirrors": [
         {
           "id": "modelscope",
-          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/model_data/model_data.json",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/model_data.json",
           "priority": 1,
+          "region": "cn"
+        },
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/model_data/model_data.json",
+          "priority": 5,
           "region": "cn"
         }
       ]

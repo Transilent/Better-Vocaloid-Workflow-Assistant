@@ -130,7 +130,6 @@ Rectangle {
     }
     component Check: UiCheckBox {
         property string key
-        implicitWidth: 45
         theme: page.theme
         checked: !!page.settings[key]
         onToggled: page.controller.setSetting(key, checked)
@@ -474,8 +473,8 @@ Rectangle {
                         && page.update.update_state !== "downloading" && page.update.silent_download_state !== "downloading"
                     readonly property bool showApply: !!page.update.apply_ready
                     readonly property bool showFullMigrate: !!page.update.can_full_migrate && !page.update.apply_ready
-                    readonly property bool showRelease: !!page.update.can_full_migrate
-                        || (!page.update.can_update && !!page.update.url && page.update.update_state === "available")
+                    readonly property bool showRelease: !showFullMigrate
+                        && (!page.update.can_update && !!page.update.url && page.update.update_state === "available")
                     readonly property bool showCancel: (page.update.update_state === "downloading"
                         || !!page.update.auto_restart_active) && !!page.update.can_cancel
                     visible: showDownload || showApply || showFullMigrate || showRelease || showCancel
@@ -493,7 +492,7 @@ Rectangle {
                     action: RowLayout {
                         spacing: 6
                         Action { objectName: "showLocalDiagnostics"; leadingGlyph: "activity"; text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
-                        Action { glyph: "copy"; quiet: true; text: page.t("复制环境摘要"); helpText: page.t("复制环境摘要"); onClicked: { page.controller.showDiagnostics(); page.controller.copyDiagnostics() } }
+                        Action { glyph: "copy"; quiet: true; text: page.t("复制环境摘要"); helpText: page.t("复制环境摘要"); onClicked: page.controller.copyDiagnosticsWhenReady() }
                     }
                 }
             }

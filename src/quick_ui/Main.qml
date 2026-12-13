@@ -871,7 +871,7 @@ ApplicationWindow {
         }
         background: UiGlassSurface {
             theme: VwaTheme; elevated: true; highlighted: true; radius: 13
-            blurSource: shellBody
+            blurSource: songPopover.x >= shellBody.x ? shellBody : null
             blurOffsetX: Math.max(0, songPopover.x - shellBody.x)
             blurOffsetY: Math.max(0, songPopover.y - shellBody.y)
         }
@@ -1572,7 +1572,7 @@ ApplicationWindow {
             Layout.leftMargin: 8
             text: parent.group.label
             color: theme.muted
-            opacity: .78
+            opacity: theme.dark ? 0.78 : 0.94
             font.family: theme.uiFont
             font.pixelSize: 11
             font.weight: Font.DemiBold
@@ -1617,6 +1617,9 @@ ApplicationWindow {
                 onDownChanged: {
                     if (selected && sidebar.navLiquidActive) sidebar.navMotionActive = true
                 }
+                onPlayingChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
+                onReviewCountChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
+                onActivityChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
                 Component.onCompleted: {
                     if (selected) {
                         sidebar.activeNavItem = nav

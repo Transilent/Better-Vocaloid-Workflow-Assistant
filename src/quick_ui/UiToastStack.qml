@@ -119,9 +119,6 @@ Item {
                     elevated: true
                     highlighted: kind === "error" || kind === "warning"
                     radius: stack.theme.radiusLg
-                    blurSource: stack.blurSource
-                    blurOffsetX: stack.blurSource ? Math.max(0, stack.x + toastItem.x - stack.blurSource.x) : 0
-                    blurOffsetY: stack.blurSource ? Math.max(0, stack.y + toastItem.y - stack.blurSource.y) : 0
                 }
 
                 Rectangle {

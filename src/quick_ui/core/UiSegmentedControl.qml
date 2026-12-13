@@ -23,14 +23,15 @@ Item {
         return Math.ceil(widest + labelPadding)
     }
     implicitWidth: Math.max(128, labels.length * minimumSegmentWidth + 6)
-    implicitHeight: 36
+    implicitHeight: Math.round(36 * (segments.theme && segments.theme.scale ? segments.theme.scale : 1.0))
     readonly property real trackRadius: Math.max(8, Math.round(height / 2))
     readonly property real pillRadius: Math.max(4, trackRadius - 3)
     property real segmentWidth: Math.max(0, width - 6) / Math.max(1, labels.length)
 
-    // Liquid Glass optical pilot: active only when hardware effects + glass + motion are enabled.
+    // Liquid Glass optical pilot: active only when visible + hardware effects + glass are enabled.
     readonly property bool liquidGlassActive: Boolean(
-        segments.theme
+        segments.visible
+        && segments.theme
         && segments.theme.backdropBlurEnabled
         && segments.labels.length > 0
         && segments.currentIndex >= 0

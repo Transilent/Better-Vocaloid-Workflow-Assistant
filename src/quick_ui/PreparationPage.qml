@@ -887,7 +887,7 @@ Rectangle {
                                 title: modelData.label
                                 action: UiCheckBox {
                                     objectName: referenceDetail.modelData.name
-                                    theme: page.theme; implicitWidth: 35
+                                    theme: page.theme
                                     Accessible.name: referenceDetail.title
                                     enabled: !page.locked && (!referenceDetail.intonation || page.draft.expression_tier !== "notes_only")
                                     checked: page.draft[referenceDetail.modelData.key] ?? referenceDetail.intonation
@@ -910,7 +910,7 @@ Rectangle {
                                 && ["roformer", "roformer_onnx", "duality_karaoke"].includes(page.draft.separator_model)
                             title: page.t("独立主唱精修")
                             action: UiCheckBox {
-                                theme: page.theme; implicitWidth: 35; enabled: !page.locked
+                                theme: page.theme; enabled: !page.locked
                                 checked: page.draft.separation_flow === "independent"
                                 onToggled: page.set("separation_flow", checked ? "independent" : "cascade")
                             }
@@ -933,7 +933,7 @@ Rectangle {
                                 }
                                 UiCheckBox {
                                     objectName: "preparationAnalysisDereverb"
-                                    theme: page.theme; implicitWidth: 35; enabled: !page.locked
+                                    theme: page.theme; enabled: !page.locked
                                     Accessible.name: page.t("扒谱前自动去混响（仅分析）")
                                     checked: page.draft.analysis_dereverb ?? true
                                     onToggled: page.set("analysis_dereverb", checked)

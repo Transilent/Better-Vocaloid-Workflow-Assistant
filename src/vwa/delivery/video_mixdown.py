@@ -343,20 +343,66 @@ def _offset_filters(offset):
 def preview_alignment(video, audio, offset, output, cancelled_check):
     """Render the first five seconds using the same audio offset as the final MP4."""
     import subprocess
+    import time
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     pending = output.with_suffix('.pending.mp4')
-    command = [load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
-               '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0',
-               '-t', '5', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-               '-af', ','.join(_offset_filters(offset) + ['apad']), '-c:a', 'aac',
-               '-shortest', '-movflags', '+faststart', str(pending)]
+    still = _is_still_image(Path(video))
+    command = [load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-n']
+    if still:
+        command += ['-loop', '1', '-framerate', '30']
+    command += ['-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-t', '5']
+    if still:
+        command += ['-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2']
+    command += ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+                '-af', ','.join(_offset_filters(offset) + ['apad']), '-c:a', 'aac',
+                '-shortest', '-movflags', '+faststart', str(pending)]
     try:
         if cancelled_check():
             raise InterruptedError
-        subprocess.run(command, check=True, capture_output=True, timeout=60,
-                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        deadline = time.monotonic() + 60.0
+        try:
+            while True:
+                try:
+                    _out, err = proc.communicate(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancelled_check():
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        try:
+                            proc.wait(timeout=5)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
+                        raise InterruptedError
+                    if time.monotonic() >= deadline:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        try:
+                            proc.wait(timeout=5)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
+                        raise subprocess.TimeoutExpired(command, 60)
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, command, stderr=err)
         if cancelled_check():
             raise InterruptedError
         pending.rename(output)

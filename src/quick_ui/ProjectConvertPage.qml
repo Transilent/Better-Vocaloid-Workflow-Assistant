@@ -243,7 +243,6 @@ Rectangle {
                                     detail: page.t("{0} 个音符").replace("{0}", modelData.noteCount || 0)
                                     action: Toggle {
                                         theme: page.theme
-                                        implicitWidth: 40
                                         enabled: !page.view.busy
                                         checked: modelData.kind === "vocal" ? !!modelData.selected : !!page.view.includeInstrumental
                                         Accessible.name: String(modelData.name)

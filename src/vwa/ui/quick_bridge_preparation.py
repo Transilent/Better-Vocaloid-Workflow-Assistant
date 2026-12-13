@@ -443,7 +443,10 @@ class QuickBridgePreparationMixin:
 
     @Slot(str)
     def installPreparationComponent(self, component):
-        if component not in ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression'):
+        if component not in (
+            'roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression',
+            'builtin', 'uvr_inst', 'romaji_asr', 'tifa', 'game', 'rmvpe', 'kashi_g2p', 'export_engine', 'ffmpeg',
+        ):
             return
         previous = self.state.query
         if previous:

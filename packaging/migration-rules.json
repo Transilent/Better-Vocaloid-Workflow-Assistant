@@ -129,20 +129,9 @@
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-sse42.dll",
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-x64.dll",
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-cpu-zen4.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-rpc.dll",
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml-vulkan.dll",
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/ggml.dll",
     "dependencies/vocal2midi/inference/qwen3asr_dml/bin/libomp140.x86_64.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-batched-bench-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-bench-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-cli-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-common.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-completion-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-fit-params-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-perplexity-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-quantize-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama-server-impl.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll",
-    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/mtmd.dll"
+    "dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll"
   ]
 }
