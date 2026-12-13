@@ -1,7 +1,7 @@
 """Block DSP nodes and the frequency response shown by the four-band EQ."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 import copy
 import math
 from typing import Any, Optional, TYPE_CHECKING

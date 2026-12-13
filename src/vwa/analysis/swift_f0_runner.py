@@ -10,6 +10,10 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import threading
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from vwa.app.vwa_paths import ROOT, native_path, resolve_component_path
 

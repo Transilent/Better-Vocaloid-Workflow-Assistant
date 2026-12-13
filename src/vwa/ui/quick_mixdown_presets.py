@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy, json, logging, math
 from pathlib import Path
+from typing import Any
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from vwa.state.draft_recovery import apply_mixdown_draft
