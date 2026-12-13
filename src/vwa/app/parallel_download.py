@@ -198,7 +198,24 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                     validator = None
             initial = sum(lengths)
             lock = threading.Lock()
+            active_responses = set()
             started, notified, persisted = time.monotonic(), [0.0], [0.0]
+            def close_active_responses():
+                with lock:
+                    handles = list(active_responses)
+                for resp in handles:
+                    try:
+                        raw = getattr(resp, 'fp', None)
+                        sock = getattr(raw, 'raw', None)
+                        sock = getattr(sock, '_sock', None) if sock is not None else None
+                        if sock is not None:
+                            sock.close()
+                    except OSError:
+                        pass
+                    try:
+                        resp.close()
+                    except OSError:
+                        pass
             def notify(force=False):
                 now = time.monotonic()
                 if force or now - notified[0] >= .15:
@@ -222,19 +239,26 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
                         headers['If-Range'] = validator
                     try:
                         with trace.open(urllib.request.Request(route, headers=headers), timeout=watchdog.timeout(24)) as response:
-                            if response.status != 206 or response.headers.get('Content-Range') != f'bytes {offset}-{end}/{total}':
-                                raise RangeUnsupported('服务器返回的分段范围不正确。')
-                            with data.open('r+b', buffering=0) as output:
-                                output.seek(offset)
-                                while block := read_available(response, 256*1024):
-                                    cancelled()
-                                    if lengths[index] + len(block) > end-start+1:
-                                        raise RangeUnsupported('下载分段超出范围。')
-                                    output.write(block)
-                                    with lock:
-                                        lengths[index] += len(block)
-                                        notify()
-                                    watchdog.sample(len(block))
+                            with lock:
+                                active_responses.add(response)
+                            try:
+                                if response.status != 206 or response.headers.get('Content-Range') != f'bytes {offset}-{end}/{total}':
+                                    raise RangeUnsupported('服务器返回的分段范围不正确。')
+                                with data.open('r+b', buffering=0) as output:
+                                    output.seek(offset)
+                                    while block := read_available(response, 256*1024):
+                                        cancelled()
+                                        if lengths[index] + len(block) > end-start+1:
+                                            raise RangeUnsupported('下载分段超出范围。')
+                                        output.write(block)
+                                        with lock:
+                                            cancelled()
+                                            lengths[index] += len(block)
+                                            notify()
+                                        watchdog.sample(len(block))
+                            finally:
+                                with lock:
+                                    active_responses.discard(response)
                         if lengths[index] != end-start+1:
                             raise OSError('下载分段未完成。')
                         return
@@ -248,18 +272,17 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
             try:
                 pool = ThreadPoolExecutor(max_workers=workers)
                 futures = [pool.submit(fetch, index) for index in range(count)]
-                completed_cleanly = False
                 try:
                     for future in as_completed(futures):
                         future.result()
-                    completed_cleanly = True
                 except BaseException:
                     abort.set()
+                    close_active_responses()
                     for future in futures:
                         future.cancel()
                     raise
                 finally:
-                    pool.shutdown(wait=completed_cleanly, cancel_futures=not completed_cleanly)
+                    pool.shutdown(wait=True, cancel_futures=True)
             finally:
                 save()
             cancelled()
