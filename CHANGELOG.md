@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 4.0.1 — 2026-12-14
+
+### 增量热更修复（4.0.0 用户可在应用内一键无痛热更）
+- **修复纯 CPU / 核显双轨扒谱和声崩溃（`KeyError: 'encoder'`）**：移除 `transcription_quality` 对全局缓存 `GAME` 单例误调用 `model.shutdown()` 的隐患，并增加僵尸缓存自愈保护，彻底修复主唱完成后和声阶段复用到已清空会话崩溃的问题。
+- **修复 AMD / Intel 显卡算力误显示为 `CPU`**：移除 `shellStatus.accelerator` 仅识别 NVIDIA CUDA 的硬编码，通过轻量级 DXGI 探测准确显示 `AMD / Intel / NVIDIA WebGPU / DirectML` 状态与显卡型号，设置页切换显卡后端或安装 WebGPU 运行库后即时刷新；并将「AMD WebGPU」选项统一为「WebGPU（跨品牌显卡）」。
+- **修复「改用 CPU 重试」推倒已完成 GPU 分离的问题**：当分离阶段已完成、仅扒谱或后续阶段失败时，点击「改用 CPU 重试」只切换 `midi_device` 为 CPU，完整保留已完成的分离与去混响缓存。
+- **完善诊断包与界面细节**：`诊断包.zip` 自动附带最近失败任务的严格脱敏 Traceback 与阶段日志（绝不包含歌词、歌名或本机路径）；修复 `ComponentsPage` 等 4 处 QML `undefined -> bool` 警告。
+
 ## 4.0.0 — 2026-12-13
 
 ### 正式版（GA）里程碑亮点
