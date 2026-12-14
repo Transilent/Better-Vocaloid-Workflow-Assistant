@@ -28,7 +28,15 @@ Reused runtime files are checked by size and SHA-256 before staging and again be
 
 Private state schemas written by released clients remain readable. Compatibility identifiers remain where installed clients expect them, so the visible rename does not require a destructive reset of settings, tasks or sign-in profiles. Unchanged model files remain in place.
 
-## 3.0.0+ 2-Hop Full-Package Auto-Migrator & Online Installer
+## 4.0+ Editions, In-Place Hotfixes & `VWA-Setup`
+
+Starting with VWA 4.0, official releases ship **Core** (`VWA-Windows-x64-Core.zip`) and **Full** (`VWA-Windows-x64.zip.001`–`.003`) editions paired with the unified **`VWA-Setup-<version>-x64.exe`** assistant (retiring the legacy `VWA-Online-Installer-3.0.0-x64.exe` and `JPN` variant):
+
+- **Same-runtime in-place hotfixes (e.g. `4.0.0` → `4.0.1`)**: When the `dependencies/manifest.json` SHA-256 is unchanged, the release includes a compact `VWA-Program-Update.zip` (~3.5 MB) applied directly in-app after SHA-256 verification.
+- **Cross-runtime or legacy upgrades (`3.0.0` / `4.0.0-beta.*` / older)**: Run `VWA-Setup-<version>-x64.exe` pointed at the existing folder for a non-destructive in-place upgrade (or use its built-in **Offline Migration** tab), preserving all user data and cleaning obsolete runtime files per `migration-rules.json`.
+- **Two-stage pinned ModelScope mirrors**: Every release uploads binary payloads first to `Transilent/vwa-release-mirror/<tag>/` to lock an immutable commit hash, then stamps pinned `mirror_bases` into `release-assets.json`, `portable-metadata-*.json`, and `channels.json` so both in-app updates and `VWA-Setup` route to ModelScope first.
+
+## Historical: 3.0.0 2-Hop Full-Package Auto-Migrator & Online Installer
 
 When a major release upgrades the base portable runtime (changing the `dependencies/manifest.json` SHA-256, as in v3.0.0), VWA uses a dual **2-Hop Auto-Migrator + Online Bootstrapper Installer** architecture:
 

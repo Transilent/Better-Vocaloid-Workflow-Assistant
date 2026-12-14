@@ -12,7 +12,7 @@ Select the item to install in **Models & components**, then choose **Download so
 | BS-RoFormer (CPU / CUDA) | Verified ModelScope weights; GitHub for config; PyPI mirrors and SJTU for their respective dependencies. |
 | BS-RoFormer ONNX / WebGPU | Pinned GitHub weights/config; the extracted WebGPU wheel has a verified ModelScope route with PyPI fallback. |
 | Chinese / English lyric recognition (Qwen3-ASR DML) | The VWA ModelScope mirror hosts all three exact DML artifacts. Hugging Face and HF-Mirror remain fallback routes. Other ModelScope Qwen3-ASR formats are not interchangeable. |
-| Reference vocal timbre (WORLD) and Pedalboard | The pinned WORLD wheel is available from ModelScope or PyPI. Pedalboard retains its pinned PyPI source. |
+| Reference vocal timbre (WORLD) | The pinned WORLD wheel is available from ModelScope or PyPI (Pedalboard was retired in VWA 4.0 in favor of the built-in MIT native mixer). |
 
 **Automatic** tries official addresses first and falls back to matching alternatives. **Official direct** uses only official addresses. A named provider changes the order for the files it serves; other files use their own providers. If Hugging Face is unreachable, select either BS‑RoFormer alternative. Neither option uses Hugging Face. ModelScope serves the weights only; the config comes from the pinned GitHub release asset or its verified backup route. For offline installation, use a pinned package containing the exact model weights; the Core package does not contain Qwen3-ASR.
 
@@ -20,7 +20,7 @@ Every route uses the same file versions, sizes and SHA‑256 values. Downloads c
 
 App updates still support Automatic, Official direct, Prefer acceleration, GitProxy, GH‑Proxy and ghfast.top. Third-party routes apply only to public files. Sign-in, upload and signed requests retain their original services.
 
-The BS‑RoFormer and Pedalboard installers support `--download-source`. New IDs are `modelscope` and `github-release` for BS‑RoFormer, and `pypi-ustc` for PyPI dependencies. The existing `mirror` command-line mode is still accepted.
+The BS‑RoFormer installer supports `--download-source`. Supported IDs include `modelscope` and `github-release` for BS‑RoFormer, and `pypi-ustc` for PyPI dependencies. The existing `mirror` command-line mode is still accepted.
 
 ### Standalone repair for Core components
 

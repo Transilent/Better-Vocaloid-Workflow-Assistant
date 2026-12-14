@@ -1,4 +1,4 @@
-# VWA 3.0.0 User Guide
+# VWA 4.0.1 User Guide
 
 [English](UserGuide.en.md) | [简体中文](UserGuide.zh-CN.md) | [README](../README.md)
 
@@ -6,17 +6,17 @@
 
 ## Installation & startup
 
-Download VWA from the [**VWA v3.0.0 Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
+Download VWA from the [**VWA v4.0.1 Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
 
-- **Online Bootstrapper Installer (Recommended)**: Run `VWA-Online-Installer-3.0.0-x64.exe` (~139 KB, zero dependencies) to choose **Full** or **JPN** visually with automatic mirror racing, multi-threaded HTTP Range resume, and SHA-256 verification.
-- **Portable ZIP**: Follow the [portable guide](Portable.en.md) to merge the 3-part Full archive (~4.93 GiB) or extract the single JPN ZIP (~1.55 GiB) into a short writable folder.
+- **Unified Setup & Upgrade Assistant (Recommended)**: Run `VWA-Setup-4.0.1-x64.exe` (~228 KB, zero dependencies) to choose **Core** (~512 MB, add AI packs on demand) or **Full** (~4.67 GB, all core recognition models bundled) visually with automatic mirror racing, multi-threaded HTTP Range resume, and SHA-256 verification.
+- **Portable ZIP**: Follow the [portable guide](Portable.en.md) to extract the single Core ZIP or merge the 3-part Full archive into a short writable folder.
 
-Launch **`VWA.exe`** inside the `VWA` folder (first run includes a 4-scenario guided onboarding flow). Under **Music source**, choose **Bilibili BV/link** (batch queue supported) or **Local audio file** (copied before decoding so original files stay untouched).
+Launch **`VWA.exe`** inside the installation folder. Under **Music source**, choose **Bilibili BV/link** (batch queue supported) or **Local audio file** (copied before decoding so original files stay untouched).
 
 ## Upgrading
 
-- **`v2.0.0` / `v2.1.0`, `v1.0.0` / `v1.1.0`, and `v0.4.0`**: Check for updates under **Settings & support** (or **Settings & updates**) and follow the restart prompt. The Hop-1 bridge launches the zero-dependency local Web UI Full-Package Auto-Migrator, downloads and verifies v3.0.0, migrates `config.json`, `jobs/`, `user-presets/`, `cache/accounts/`, `publish-packages/`, `dependencies/optional/`, and downloaded Qwen weights into the new folder, and launches v3.0.0 while keeping your old folder untouched for rollback.
-- **`v0.3.x` / `v0.4.1` or custom installs**: Run **`VWA-Online-Installer-3.0.0-x64.exe`** pointed at your existing directory for non-destructive in-place upgrade. Close running VWA instances and back up active editor projects first; never manually unpack bridge ZIPs over an install.
+- **`v4.0.0` to `v4.0.1`**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no full download needed.
+- **`v3.0.0` / `v4.0.0` beta / older releases**: Close any running VWA instance, run **`VWA-Setup-4.0.1-x64.exe`**, and point it to your existing folder for a **zero-copy non-destructive in-place upgrade** (or install to a fresh folder and use the built-in **Offline Migration** tab). All `jobs/`, `config.json`, custom output paths, `user-presets/`, `cache/accounts/`, `publish-packages/`, and downloaded models are preserved while obsolete runtime files are cleaned up automatically. Back up active editor projects before upgrading, and never unpack incremental update ZIPs manually over an install.
 
 ## Save location
 
@@ -29,7 +29,7 @@ Under **输出内容** (Output) on Preparation, use **选择目录** (Choose fol
 | 自动分离 · 主唱 / 和声双轨 | Two-stage model separation and two-part MIDI |
 | 导入外部分轨 | Use full-length lead, backing, and accompaniment WAV stems |
 | 合并人声 · 单轨 MIDI | Combined vocal transcription |
-| 中文 / 日语 / 英文 | Chinese, Japanese or English lyric processing |
+| 普通话 / 粤语 / 日语 / 英文 | Mandarin, Cantonese, Japanese, or English lyric processing |
 | 中文歌词格式 | Characters or pinyin for both Chinese vocal tracks |
 | 识别歌词并写入 MIDI | Enable lyric recognition; unchecked gives notes only |
 | 准备工作流 → 歌词与音符 → 提取步数 | Choose 8, 16 or 32 GAME steps |
@@ -52,15 +52,16 @@ Use **歌词与语言** (Lyrics and language) to search NetEase or import and ed
 
 **Models & components** displays clear active-tier and readiness badges for every optional component:
 
-- **BS-RoFormer (PyTorch CUDA & CPU coexistence)**: Install CPU (~0.46 GB) and NVIDIA CUDA (~3.52 GB) runtimes side by side sharing one verified model weight set, and switch tiers at any time.
-- **BS-RoFormer ONNX (Experimental / WebGPU, opt-in)**: Isolated `onnxruntime-webgpu 1.27.0` backend for AMD, Intel, and other non-NVIDIA GPUs without altering base DirectML or PyTorch CUDA environments. Choose `10s FP16` for ≤8 GB VRAM / APUs, or `20s FP16` for ≥12 GB VRAM; weights are mirrored on this repository.
+- **Mel-Band RoFormer 3-Stem Separation**: Separates lead, backing, and instrumental cleanly in one pass with cross-vendor GPU acceleration.
+- **Analysis-Only De-Reverb (FoxJoy)**: Lightweight 64 MB ONNX component that cleans reverberant vocals exclusively for transcription and pitch analysis without modifying your exported dry vocal stems.
+- **BS-RoFormer (PyTorch CUDA/CPU & ONNX WebGPU)**: Flexible per-GPU tiers; AMD, Intel, and other non-NVIDIA GPUs are supported via an isolated `onnxruntime-webgpu` backend without affecting DirectML or CUDA.
 - All downloads verify pinned sizes and SHA-256 digests with resume and cancellation; use **Full verification** to check installed file integrity anytime. Keep `dependencies/optional` when moving installations.
 
 Models separate musical roles, not singer identities. Listen for leakage, missed notes, and lyric errors. More inference steps do not guarantee higher accuracy.
 
 Chinese and English share Qwen3-ASR. Japanese uses the bundled Romaji ASR model followed by HubertFA alignment. Chunks without usable words or alignment keep their notes and appear in the alignment report. Short Japanese mora repairs bridge pauses of up to 150 ms.
 
-Use **模型与组件 → 中文 / 英文歌词识别** (Models and components → Chinese / English lyric recognition) to download, verify or repair Qwen3-ASR. The full runtime includes these weights. JPN installations need a one-time download of about 4.39 GiB to transcribe either Chinese or English. Japanese and notes-only extraction can run independently.
+Use **Models & Components → Mandarin / Cantonese / English Pack** to download, verify, or repair Qwen3-ASR. The Full edition bundles these weights; Core installations can install them in one click inside VWA. Japanese and notes-only extraction can run independently.
 
 ## Run and recovery
 
@@ -98,19 +99,19 @@ To keep the continuous pitch curve in VOCALOID 6, enable **Write continuous pitc
 ## Tuning, Chorus Workbench, Project Converter & 16-Track Mixing
 
 - **Tuning**: Open task projects or local Synthesizer V Studio 1/2 SVP (`version: 203+` independent note groups supported; shared/cropped groups remain read-only), OpenUtau USTX, VOCALOID 5/6 VPR, VSQX, ACEP, or UFData. Save non-destructively alongside the matching `.tuning.json` sidecar.
-- **Chorus Workbench (New in v3.0.0)**: Load multi-track vocal stems and reference MIDI for phrase-by-phrase review, hand-drawn pitch editing, syllable dynamics, native high-fidelity Signalsmith Stretch auditioning (8 kHz tonality & formant preservation), and stem delivery.
-- **Project Converter (New in v3.0.0)**: Standalone safe conversion across 12 singing-synthesis formats with track splitting, post-convert readback checks, and timed LRC/SRT lyric export—source files are never overwritten.
-- **Simple Mixing (Upgraded to 16-track native engine)**: Up to 16 tracks on a native continuous PCM engine with WASAPI device enumeration and hot-plug reconnect, native limiter/output processing, 60 fps FBO waveforms, and draft crash recovery. See [Simple Mixing Component](SimpleMixingComponent.en.md).
+- **Chorus Workbench**: Load multi-track vocal stems and reference MIDI for phrase-by-phrase review, hand-drawn pitch editing, syllable dynamics, native high-fidelity Signalsmith Stretch auditioning, and stem delivery.
+- **Project Converter**: Standalone safe conversion across 12 singing-synthesis formats (including **direct ACE Studio pitch transfer**) with track splitting, post-convert readback checks, and timed LRC/SRT lyric export—source files are never overwritten.
+- **Simple Mixing (Built-in 16-track MIT native engine)**: Powered by VWA's built-in C++17 `vwa_mixdown_core.dll` with **zero external plugins**, WASAPI hot-plug reconnect, live spectrum, 60 fps waveforms, and draft crash recovery. See [Simple Mixing Component](SimpleMixingComponent.en.md).
 
 ## Troubleshooting FAQ
 
 | Symptom | Suggested fix |
 | --- | --- |
-| **DirectML GPU reset during inference (e.g. `0x887A0005`)** | v3.0.0 automatically falls back to CPU for RMVPE and related inference; if resets recur, select CPU or another adapter under **Device settings**. |
-| **Slow downloads or timeouts** | Switch to **Auto Race** or **Prefer Mirrors** (GitProxy / GH-Proxy / ghfast.top) in the Online Installer, Auto-Migrator, or Settings, and verify your proxy mode (System / Direct / Custom). |
+| **DirectML GPU reset during inference (e.g. `0x887A0005`)** | Inference automatically falls back to CPU; if resets recur, switch GPU mode or CPU under **Settings → Hardware & Engine**. Clicking **Retry with CPU** on a failed job preserves already-completed separation stems. |
+| **Slow downloads or timeouts** | Use **Auto Race** or **ModelScope Mirror** in `VWA-Setup` or **Settings → Downloads & Storage**, and verify your proxy mode (System / Direct / Custom). |
 | **Installer reports files in use** | Close all running `VWA.exe` windows and background tasks, then click **Retry (Resume)**—cached chunks are reused automatically. |
 | **Some SV2 note groups are read-only** | Shared and cropped SV2 groups remain read-only by design; independent groups on the same track can still be edited and saved safely. |
-| **Reporting a bug or crash** | Click **Settings & support → Support & logs → Local Diagnostics → Copy summary**, redact private paths per [SUPPORT.md](../.github/SUPPORT.md), and attach it to a GitHub Issue. |
+| **Reporting a bug or crash** | Click **Settings → Updates & About → Export diagnostic bundle** (privacy-redacted, automatically includes the latest failed job traceback) and attach it per [SUPPORT.md](../.github/SUPPORT.md). |
 
 ## Upload preparation
 

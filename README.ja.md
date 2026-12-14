@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>v4.0.0 をダウンロード</strong></a> ·
+  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>v4.0.1 をダウンロード</strong></a> ·
   <a href="docs/UserGuide.en.md">利用ガイド (EN)</a> ·
   <a href="docs/UserGuide.zh-CN.md">利用ガイド (中文)</a> ·
   <a href="CHANGELOG.md">変更履歴</a> ·
@@ -47,7 +47,7 @@
 
 ---
 
-## v4.0.0 の主な進化
+## v4.0 の主な進化
 
 - **よりクリアな分離と自然なピッチ抽出**
   - メイン・コーラス・伴奏を 1 回で高精度に分離する次世代 3 ステムモデル（各社 GPU 加速＆CPU 自動フォールバック対応）を追加；
@@ -60,17 +60,18 @@
   - ダーク／ライト両対応の洗練された UI、日本語・英語・中国語の即時切替、**ACE Studio ピッチ転送**、`Ctrl+K` コマンドパレット＆ウィンドウ全体へのドラッグ＆ドロップ対応。
 - **より軽く・速く、旧版からワンクリックで非破壊アップグレード**
   - 不要ランタイムを 150 MB 以上削減し、Full 版も v3.0.0 より軽量化；
-  - 統合ツール `VWA-Setup-4.0.0-x64.exe` で **Core 軽量版**（約 512 MB）と **Full 完全版**（約 4.67 GB）を自由に選択でき、旧版フォルダーを指定するだけで設定・プロジェクト・モデルを保持したまま上書き更新できます。
+  - 統合ツール `VWA-Setup-4.0.1-x64.exe` で **Core 軽量版**（約 512 MB）と **Full 完全版**（約 4.67 GB）を自由に選択でき、旧版フォルダーを指定するだけで設定・プロジェクト・モデルを保持したまま上書き更新できます（v4.0.0 からはアプリ内ホットフィックスで約 3.5 MB 更新可能）。
 
 ---
 
 ## ダウンロードとアップグレード
 
-[**VWA v4.0.0 リリースページ**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)から入手してください：
+[**VWA v4.0.1 リリースページ**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)から入手してください：
 
-- **⭐ おすすめ：`VWA-Setup-4.0.0-x64.exe`** — 起動して **Core** または **Full** と保存先を選ぶだけで、最速ミラーからの分割ダウンロード・SHA-256 検証・展開まで全自動で行います。
+- **⭐ おすすめ：`VWA-Setup-4.0.1-x64.exe`** — 起動して **Core** または **Full** と保存先を選ぶだけで、最速ミラーからの分割ダウンロード・SHA-256 検証・展開まで全自動で行います。
 - **ポータブル ZIP** — **Core** は `VWA-Windows-x64-Core.zip` を展開して `VWA.exe` を起動。**Full** は `.001`～`.003`、`portable-metadata-full.json`、`Merge-PortableParts.ps1` を同じフォルダーに置き `powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1` で結合して展開します。
-- **v3.0.0 / v4.0.0 ベータ版からのアップグレード** — 旧版 VWA を終了し、`VWA-Setup-4.0.0-x64.exe` で既存フォルダーを指定して上書き更新してください（タスク・設定・カスタム出力先・プリセット・追加モデルはすべて保持され、古い不要ファイルは自動整理されます）。
+- **v4.0.0 からの更新** — アプリ内の **設定 → 更新と情報 → 更新を確認** から約 3.5 MB の差分ホットフィックスを適用できます。
+- **v3.0.0 / v4.0.0 ベータ版からのアップグレード** — 旧版 VWA を終了し、`VWA-Setup-4.0.1-x64.exe` で既存フォルダーを指定して上書き更新してください（タスク・設定・カスタム出力先・プリセット・追加モデルはすべて保持され、古い不要ファイルは自動整理されます）。
 
 > 対応 OS：Windows 10 / 11 x64。歌声合成には対応エディターと歌声ライブラリが必要です。GitHub 自動生成の Source code はインストーラーではありません。
 

@@ -28,7 +28,15 @@ VWA 是产品和包名变更，远程仓库及其 Release 地址仍为 `Transile
 
 已发布客户端写入的私有状态格式仍可读取。兼容标识继续保留在安装客户端读取的位置，因此界面名称变更不要求清空设置、任务或登录信息。未变化的模型文件继续原地复用。
 
-## 3.0.0+ 二跳全量迁移器与在线引导安装器
+## 4.0+ 发行包型、应用内增量热更与 `VWA-Setup`
+
+自 VWA 4.0 起，官方发行统一采用 **Core 轻量版**（`VWA-Windows-x64-Core.zip`）与 **Full 完整版**（`VWA-Windows-x64.zip.001`～`.003`）双包型，并配套统一安装与维护助手 **`VWA-Setup-<version>-x64.exe`**（取代旧版 `VWA-Online-Installer-3.0.0-x64.exe` 与 `JPN` 变体）：
+
+- **同运行库增量热更（如 `4.0.0` → `4.0.1`）**：当 `dependencies/manifest.json` 摘要未变时，Release 提供轻量 `VWA-Program-Update.zip`（约 3.5 MB），应用内检查更新即可校验下载并原地无损热更，无需重新下载完整包。
+- **跨运行库或旧版升级（`3.0.0` / `4.0.0-beta.*` / 更早版本）**：运行 `VWA-Setup-<version>-x64.exe` 指向原目录执行原地无损覆盖升级（或在新目录使用「离线数据与模型迁移」），保留所有工程、设置、预设、会话与已下载模型，并按 `migration-rules.json` 自动清理旧版废弃运行库文件。
+- **两阶段魔搭镜像校验**：每次正式发版先上传二进制附件至 `Transilent/vwa-release-mirror/<tag>/` 锁固定提交哈希，再将固定哈希的 `mirror_bases` 写入 `release-assets.json`、`portable-metadata-*.json` 与 `channels.json`，确保应用内热更与 `VWA-Setup` 均默认优先命中已校验的魔搭直链。
+
+## 历史：3.0.0 二跳全量迁移器与在线引导安装器
 
 当主版本包含基础运行库升级（例如 3.0.0 升级便携版 Python 安全依赖，`dependencies/manifest.json` 摘要变化）时，VWA 3.0.0 采用 **二跳全量迁移 + 在线引导安装器** 双轨方案：
 

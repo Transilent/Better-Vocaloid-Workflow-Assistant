@@ -1,4 +1,4 @@
-# VWA 4.0.0 runtime notices / 运行库与对应源码
+# VWA 4.0 runtime notices / 运行库与对应源码
 
 The Windows packages load separate Qt shared libraries from `runtime/qt6`. These are unmodified files selected from the public PyPI Windows x64 wheels for **PySide6 Essentials 6.10.3** and **Shiboken6 6.10.3**; see the [wheel lock](../packaging/requirements-quick.lock.txt). VWA 4.0.0 ships a trimmed portable Python 3.12 runtime (omitting unused packaging/IDE modules such as `pip`, `setuptools`, `wheel`, `pyopenjtalk`, and `pythonwin`, while retaining updated security dependencies such as `certifi 2026.10.18`, `urllib3 2.8.0`, and `msgpack 1.2.3`), builds in VWA's original MIT **C++17 Mixdown Core** (`vwa_mixdown_core.dll`, retiring GPL Pedalboard and LGPL `vwa_limiter.dll`), integrates **Signalsmith Stretch** (MIT) for native chorus pitch shifting and **SwiftF0** (MIT) for pitch refinement, and offers optional isolated **Mel-Band RoFormer Duality+KARA2** (Apache-2.0) and **BS-RoFormer ONNX WebGPU** (`onnxruntime-webgpu 1.27.0`, MIT) separation components. VWA's original source is under MIT; third-party components retain their own terms.
 

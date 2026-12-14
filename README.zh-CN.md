@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载 v4.0.0</strong></a> ·
+  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载 v4.0.1</strong></a> ·
   <a href="docs/UserGuide.zh-CN.md">使用指南</a> ·
   <a href="docs/ChorusWorkspace.zh-CN.md">合唱修音</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -47,7 +47,7 @@
 
 ---
 
-## v4.0.0 最大亮点
+## v4.0 最大亮点
 
 - **分轨更干净、扒谱音高更像真人调教**
   - 新增新一代三轨高精度分离（一次拆清主唱、和声与伴奏），支持跨厂商显卡加速；
@@ -61,22 +61,23 @@
   - 调音、合唱修音与 12 格式互转深度打通（新增 **ACE Studio 音高线直接桥接导入**），随时按 `Ctrl+K` 唤出快捷命令、直接拖入任意音视频或工程文件即可开工。
 - **更轻更快的一键安装与无损升级**
   - 精简超 150 MB 冗余运行库，Full 完整版比上代还更轻；
-  - 全新三合一安装助手 `VWA-Setup-4.0.0-x64.exe` 自动走国内镜像高速下载，支持 **Core 轻量版**与 **Full 完整版**自由选择，老版本一键原地无损升级。
+  - 全新三合一安装助手 `VWA-Setup-4.0.1-x64.exe` 自动走国内镜像高速下载，支持 **Core 轻量版**与 **Full 完整版**自由选择，老版本一键原地无损升级，v4.0.0 用户可在应用内一键增量热更。
 
 ---
 
 ## 下载与升级
 
-前往 [**VWA v4.0.0 发布页**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)（国内用户优先使用发布页提供的魔搭镜像直链或 `VWA-Setup` 自动加速）：
+前往 [**VWA v4.0.1 发布页**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)（国内用户优先使用发布页提供的魔搭镜像直链或 `VWA-Setup` 自动加速）：
 
-- **⭐ 推荐：一键安装与升级助手 — `VWA-Setup-4.0.0-x64.exe`**
+- **⭐ 推荐：一键安装与升级助手 — `VWA-Setup-4.0.1-x64.exe`**
   - 双击运行，在界面中选择 **Core 轻量版**（约 512 MB，开箱可用，大体积语言/分离模型按需一键补装）或 **Full 完整版**（约 4.67 GB，开箱内置全套中/粤/英/日模型）；
   - 自动国内镜像竞速、断点续传与完整性校验，免手动合并分卷。
 - **绿色便携版（解压即用）**
   - **Core 轻量版**：下载单个 `VWA-Windows-x64-Core.zip`，解压后双击 `VWA.exe`；
   - **Full 完整版**：下载 `VWA-Windows-x64.zip.001`～`.003`、`portable-metadata-full.json` 与 `Merge-PortableParts.ps1` 放同一目录，运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1` 合并解压。
+- **从 v4.0.0 升级**：直接在应用内 **设置 → 更新与关于 → 检查更新** 即可一键增量热更（约 3.5 MB），无需重下完整包。
 - **从 v3.0.0 / v4.0.0 内测版 / 更早版本升级**
-  - 关闭旧版 VWA，运行 **`VWA-Setup-4.0.0-x64.exe`** 并指向原安装目录即可**原地无损覆盖升级**（或安装到新目录后使用安装器「离线数据与模型迁移」页签迁入）；
+  - 关闭旧版 VWA，运行 **`VWA-Setup-4.0.1-x64.exe`** 并指向原安装目录即可**原地无损覆盖升级**（或安装到新目录后使用安装器「离线数据与模型迁移」页签迁入）；
   - 你的任务工程、个人设置、自定义输出目录、预设库、账号会话与已下载模型均完整保留，旧版废弃文件自动清理。
 
 > 仅支持 Windows 10 / 11 x64；声库合成需自行准备对应的歌声合成编辑器与声库。请勿下载 GitHub 自动生成的 Source code 源码包当作安装包使用。

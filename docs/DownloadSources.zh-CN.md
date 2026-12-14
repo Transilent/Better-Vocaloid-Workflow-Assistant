@@ -12,7 +12,7 @@
 | BS-RoFormer（CPU/CUDA） | 魔搭权重、GitHub 配置；Python 依赖走 PyPI 镜像，固定 PyTorch wheel 可走上交镜像。 |
 | BS-RoFormer ONNX / WebGPU | 固定 GitHub 权重和配置继续使用原渠道；WebGPU wheel 有已验证的魔搭镜像和 PyPI 备用。 |
 | 中英文识别（Qwen3-ASR DML） | 魔搭自建镜像提供同版本的三个 DML 文件；Hugging Face 和 HF-Mirror 保留为备用。魔搭上的其他 Qwen3-ASR 格式不是可替换的权重。 |
-| 参考人声音色（WORLD）和 Pedalboard | WORLD 固定 wheel 提供魔搭和 PyPI 两种来源；Pedalboard 继续用固定 PyPI 渠道。 |
+| 参考人声音色（WORLD） | WORLD 固定 wheel 提供魔搭和 PyPI 两种来源（自 VWA 4.0 起简易混音已内置纯 MIT 原生引擎，不再需要 Pedalboard）。 |
 
 **自动选择**按文件切换到已核验备用源。**官方源直连**只用原始地址。指定魔搭只改变它实际托管的文件；其余文件继续使用各自的来源。Qwen 的离线安装必须使用包含固定版本权重的包，Core 包不带这些权重。
 
@@ -20,7 +20,7 @@
 
 程序更新仍支持自动、官方、优先加速及 GitProxy、GH‑Proxy、ghfast.top。第三方加速仅用于公开文件，登录、上传及带签名的请求不改道。
 
-BS‑RoFormer 与 Pedalboard 的命令行安装支持 `--download-source`。BS 新增 ID `modelscope`、`github-release`；PyPI 依赖新增 `pypi-ustc`。已有 `mirror` 命令仍可用，图形界面可直接选择实际站点。
+BS‑RoFormer 的命令行安装支持 `--download-source`。BS 新增 ID `modelscope`、`github-release`；PyPI 依赖新增 `pypi-ustc`。已有 `mirror` 命令仍可用，图形界面可直接选择实际站点。
 
 
 网络中断可重试；分段缓存不会因备用线路不支持 Range 而丢弃。暂存文件通过固定大小和 SHA-256 后才会安装。
