@@ -310,7 +310,7 @@ class PreparationDraft:
     def preferences(self):
         values = self.view
         values['voice_mode'] = self.separator_model if self.voice_mode == 'dual' else self.voice_mode
-        values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx', 'duality_karaoke') else 'cascade'
+        values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx') else 'cascade'
         separator = self.separator_model if self.voice_mode in ('single', 'dual') else values['voice_mode']
         if separator in ('roformer_onnx', 'duality', 'duality_karaoke') and values['roformer_device'] == 'cuda':
             values['roformer_device'] = 'auto'

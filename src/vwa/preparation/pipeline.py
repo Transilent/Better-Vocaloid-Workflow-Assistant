@@ -114,6 +114,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
             raise ValueError('导出偏好格式无效。')
         from vwa.preparation.workflow import export_preferences as checked_export_preferences
         export_preferences=checked_export_preferences(export_preferences)
+    if separation_flow == 'independent' and voice_mode == 'duality_karaoke':
+        separation_flow = 'cascade'
     if separation_flow not in ('cascade', 'independent') or separation_flow == 'independent' and voice_mode not in ('roformer', 'roformer_onnx'):
         raise ValueError('原曲独立提取目前需要选择 BS-RoFormer 分离组件。')
     if reference_calibration:

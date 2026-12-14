@@ -907,7 +907,7 @@ Rectangle {
                         }
                         Setting {
                             visible: !page.importing && page.draft.voice_mode !== "single"
-                                && ["roformer", "roformer_onnx", "duality_karaoke"].includes(page.draft.separator_model)
+                                && ["roformer", "roformer_onnx"].includes(page.draft.separator_model)
                             title: page.t("独立主唱精修")
                             action: UiCheckBox {
                                 theme: page.theme; enabled: !page.locked

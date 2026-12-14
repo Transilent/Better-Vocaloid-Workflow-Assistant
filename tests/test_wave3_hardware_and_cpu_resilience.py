@@ -291,6 +291,51 @@ class Wave3HardwareMatrixAndCpuResilienceTests(unittest.TestCase):
                 status_text = zf.read("last-failed-job/status.json").decode("utf-8")
                 self.assertNotIn("秘密私人歌曲名称", status_text)
 
+    def test_chinese_component_verify_handles_integer_progress_report(self):
+        """feature_components.verify('chinese') returns progress as int (0..100); verify UI & summary never raise AttributeError."""
+        from vwa.app import component_operations
+        from vwa.state import task_actions_service
+
+        fake_report = {
+            "feature": "chinese",
+            "name": "Qwen3-ASR 1.7B",
+            "ready": True,
+            "installed": True,
+            "verified": True,
+            "state": "ready",
+            "files": 4,
+            "complete_files": 4,
+            "bytes": 4787453997,
+            "downloaded_bytes": 4787453997,
+            "progress": 100,
+        }
+        req = SimpleNamespace(
+            operation_id="op-chinese-verify",
+            component_id="chinese",
+            action="verify",
+            runtime="",
+            precision="",
+            source="auto",
+            force=False,
+        )
+        stop = SimpleNamespace(is_set=lambda: False)
+        with patch.object(component_operations, "verify", return_value=fake_report):
+            status, message, report = task_actions_service.component_result(req, stop, lambda _ev: None)
+        self.assertEqual(status, "succeeded", message)
+        self.assertIn("4", message)
+        summary = component_operations.verification_summary(report)
+        self.assertTrue(summary["verified"])
+        self.assertEqual(summary["checked"], 4)
+        self.assertEqual(summary["expected"], 4)
+
+    def test_duality_karaoke_normalizes_legacy_independent_separation_flow(self):
+        """duality_karaoke is already direct 3-stem; legacy separation_flow='independent' must normalize to 'cascade'."""
+        from vwa.preparation import preparation_commands
+
+        draft = preparation_commands.PreparationDraft()
+        draft = draft.edit("voice_mode", "dual").edit("separator_model", "duality_karaoke").edit("separation_flow", "independent")
+        self.assertEqual(draft.preferences()["separation_flow"], "cascade")
+
 
 if __name__ == "__main__":
     unittest.main()

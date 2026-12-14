@@ -69,7 +69,10 @@ def component_result(request, stop, send):
     else:
         report = components.verify(request.component_id, progress=progress, check=stop.is_set)
     if report.get('verified') is True:
-        count = report.get('progress', {}).get('sha256_checked')
+        progress_info = report.get('progress')
+        count = (progress_info.get('sha256_checked') if isinstance(progress_info, dict) else None)
+        if count is None:
+            count = report.get('checked_files') or report.get('complete_files')
         return ('succeeded', tr('完整校验通过，已核对 {0} 个文件。', count) if count else '组件完整校验通过。',
                 report)
     if report.get('state') == 'cancelled':

@@ -1287,7 +1287,8 @@ def verification_summary(report):
                 if path or reason:
                     label = ' · '.join(str(part) for part in (path, reason) if part)[:480]
                     rows.setdefault(label, {'path': str(path)[:480], 'reason': str(reason)[:480]})
-    progress = report.get('progress') or {}
+    raw_progress = report.get('progress')
+    progress = raw_progress if isinstance(raw_progress, dict) else {}
     count = progress.get('sha256_checked', report.get('checked_files'))
     expected = progress.get('files_expected')
     if report.get('feature') == 'chinese':
